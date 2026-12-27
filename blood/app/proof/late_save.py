@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 root = Path(__file__).resolve().parents[2]
 exe = root/"build/late"
@@ -46,17 +47,19 @@ menu 52
 say
 menu 123
 menu 54
+menu 4
+private-paste settle
 say
 wait-for-writer
-menu 4
-say
-""")
+""" + "say\n"*12)
     with subprocess.Popen([exe,"--headless-drive",steps],env=env,stderr=subprocess.PIPE) as child:
         try:
             for line in child.stderr:
-                print(line)
-                if b"Stopped waiting." in line:
+                if b"copied [settle" in line:
+                    # The file is written, the answer is not here yet. Let it come.
+                    assert note.read_bytes() == b"minebase"
                     hold.unlink()
+                    time.sleep(1.2)
                     (d/".writer-done").touch()
                     break
             log = child.communicate(timeout=12)[1]
@@ -68,3 +71,4 @@ say
     print("disk", note.read_bytes(), "draft", draft, log)
     assert note.read_bytes() == b"minebase" and draft == b"base"
     assert b"status [Saved]" not in log
+    assert b"edited true" in log.splitlines()[-3], log[-700:]

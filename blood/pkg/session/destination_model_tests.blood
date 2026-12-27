@@ -19,6 +19,13 @@ priv fn MemoryDisk.add(mut d: MemoryDisk, path: str) -> u64 {
 priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk {
     fn track(_file: store.File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(file: store.File) -> bool {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            let found = false
+            for f in d.files { if f.id.inode == file.id.inode && f.path != "" && f.path != file.path { found = true } }
+            found
+        }
+    }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 fails { store.Problem } {
         if (std.sync.Shared.with_mutex(m) { mut d => d.limit }) { fail .DraftLimit }
         -1
@@ -277,7 +284,7 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
 }
 
 @timeout(ms: 300000)
-test "review million destination transitions" {
+test "destination model compares files, draft, failure and editor after a million transitions" {
     let seed = 45618933u64
     let counts = Vec.filled<u64>(17,0)
     let total = 0u64

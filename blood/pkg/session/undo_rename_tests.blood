@@ -1,0 +1,214 @@
+namespace session
+
+test "stop after publication then undo and disk sample" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("stop-review")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine",.Typing,1)?
+        assert s.save(w,2,"")
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        let receipt = write(move job)
+        assert receipt.error is .None && s.stop_waiting(w)
+        assert w.done.send(move receipt) is .Ok(_) && s.receive(w,true)
+        let _ = s.apply(.Undo,1100)?
+        assert s.check_disk(w)
+        let .Ok(check) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move check)) is .Ok(_)
+        let _ = s.outside(w,1200,true)?
+        w.finish()
+        w.drain()?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert !draft.torn && draft.doc.text().bytes(0,99) == std.bytes.of_str("base")
+        assert std.sys.Fs.read_text(path)? == "minebase"
+        assert s.state(1300) != .Saved
+    }
+}
+
+test "grouped undo keeps the original LF in recovery" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("undo-review")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"\nx\ry\r")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("ab\r",.Typing,1)?
+        let _ = s.insert("z",.Typing,2)?
+        let _ = s.apply(.Undo,3)?
+        assert s.saved()
+        let _ = s.insert("later",.Typing,4)?
+        let pool = Pool.new()
+        defer pool.close()?
+        w.dispatch(pool,s)?
+        pool.finish()
+        pool.journal()?
+        let .Some(reply) = pool.next() else { assert false; return }
+        w.accept(move reply)?
+        assert s.rev() == w.durable()
+        w.seal(s)?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert std.sys.Fs.read_text(path)? == "\nx\ry\r"
+        assert s.text().bytes(0,99) == std.bytes.of_str("later\nx\ry\r")
+        assert !draft.torn && draft.rev == s.rev()
+        assert draft.doc.text().bytes(0,99) == s.text().bytes(0,99)
+    }
+}
+
+priv fn next(mut seed: u64, limit: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 33) % limit
+}
+
+/// What the page, the syntax tree and the recovery draft do with a delta.
+priv fn follow(old: Vec<u8>, now: Vec<u8>, d: text.Delta) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at = 0u64
+    for i in 0..d.len() {
+        let c = d.splice(i)
+        out.push_bytes(old.view_of()[at..c.at])
+        out.push_bytes(now.view_of()[c.now..c.now+c.added])
+        at = c.at+c.gone
+    }
+    out.push_bytes(old.view_of()[at..old.len()])
+    out
+}
+
+@timeout(ms: 120000)
+test "every change and draft is right when line endings are mixed and typing is undone" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("mixed-endings")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let rng = 90417u64
+        let bits: [str; 9] = ["\r","\n","\r\n","x","猫"," ","\r\r","ab\r","\nb"]
+        for round in 0u64..250 {
+            let path = "$root/doc.md"
+            let start = ""
+            for _ in 0..next(mut rng,9) { start.push(bits[next(mut rng,9)]) }
+            std.sys.write_text(path,start)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log$round",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            // Vim keeps a whole insertion in one undo step.
+            s.join_insert = round % 2 == 1
+            for step in 0u64..200 {
+                let old = s.text().bytes(0,s.text().len())
+                let which = next(mut rng,9)
+                if which == 8 {
+                    let at = next(mut rng,old.len()+1)
+                    let c = stop(s.text(),at)
+                    s.place.selection = text.Selection { anchor:c,head:if next(mut rng,3) == 0 { stop(s.text(),next(mut rng,old.len()+1)) } else { c } }
+                    continue
+                }
+                let now = step*40
+                let u = if which <= 1 { s.apply(.Undo,now)? } else if which == 2 { s.apply(.Redo,now)? }
+                    else {
+                        let sel = s.place.selection
+                        let a = std.num.min(sel.anchor,sel.head)
+                        let b = std.num.max(sel.anchor,sel.head)
+                        let raw = if which == 3 { "" } else { bits[next(mut rng,9)] }
+                        let after = text.Selection.caret(a+raw.len())
+                        s.apply(.Edit { changes:[text.Change { from:a,to:b,text:raw.clone() }],kind:if which == 3 { .Deleting } else { .Typing },after:.Some(after) },now)?
+                    }
+                if u is .Some(done) {
+                    let fresh = s.text().bytes(0,s.text().len())
+                    assert follow(old,fresh,done.delta) == fresh
+                }
+            }
+            w.finish()
+            w.drain()?
+            let draft = store.recover(s.log)?
+            assert !draft.torn && draft.rev == s.rev()
+            assert draft.doc.text().bytes(0,draft.doc.text().len()) == s.text().bytes(0,s.text().len())
+            draft.close()?
+            assert std.sys.Fs.read_text(path)? == start
+            assert round < 250
+        }
+    }
+}
+
+test "another note at a renamed file's old name is never merged, a program's own replacement is" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for kept in [true,false] {
+            let td = std.r#test.TempDir.with_prefix("other-note")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"Title\nEast\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine",.Typing,1)?
+            // Hold the old file open, as the app's watcher does.
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            store.Disk.publish(path,"$root/moved.md",.Exclusive)?
+            std.sys.write_text(path,"Title\nWest\n")?
+            if !kept { store.Disk.remove("$root/moved.md")? }
+            assert s.check_disk(w)
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            assert w.samples.send(inspect(move job)) is .Ok(_)
+            let _ = s.outside(w,2,true)?
+            assert (s.incoming is .Some(_)) == kept
+            assert s.text().bytes(0,99) == std.bytes.of_str(if kept { "mineTitle\nEast\n" } else { "mineTitle\nWest\n" })
+            assert s.save(w,3,"") != kept
+            assert std.sys.Fs.read_text(path)? == "Title\nWest\n"
+            if kept { assert std.sys.Fs.read_text("$root/moved.md")? == "Title\nEast\n" }
+        }
+    }
+}
+
+test "a stopped Save As that finishes late leaves the document with its own file" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("late-copy")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine",.Typing,1)?
+        assert s.save(w,2,"$root/new.md")
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        let receipt = write(move job)
+        assert receipt.error is .None && s.stop_waiting(w)
+        assert w.done.send(move receipt) is .Ok(_) && s.receive(w,true)
+        assert !s.saved() && s.path == path && s.failed_destination()
+        let .Some(f) = s.base else { assert false; return }
+        assert f.path == path
+        assert std.sys.Fs.read_text(path)? == "base" && std.sys.Fs.read_text("$root/new.md")? == "minebase"
+        w.finish()
+        w.drain()?
+    }
+}
+
+test "a NUL never enters the text" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("nul")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.None,false,w)?
+        defer s.close()
+        assert (try s.insert("a\0b",.Other,1)) is .Err(.Nul) && s.text().len() == 0
+        w.finish()
+        w.drain()?
+    }
+}

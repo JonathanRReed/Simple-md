@@ -158,6 +158,7 @@ priv fn stop(c: text.Content, at: u64) -> u64 {
 
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
+    if action is .Edit { changes, .. } { for c in changes { if c.text.contains("\0") { fail .Nul } } }
     apply_file(mut s, move action, now, .None)?
 }
 

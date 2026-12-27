@@ -244,6 +244,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 if ui.WindowHost.clipboard_read(p.host, mut out) != n { return }
                 value = std.text.from_utf8_lossy(out)
             }
+            if value.contains("\0") {
+                value = value.replace("\0","")
+                p.tell("Pasted without invisible NUL characters. A text file can't hold them.")
+            }
             if tag == PASTE_MARKDOWN || (tag != PLAIN_PASTE && !o.headless) {
                 let html = ""
                 if !o.headless {

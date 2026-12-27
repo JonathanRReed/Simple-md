@@ -84,6 +84,7 @@ int smd_close(int fd) { return close(fd) ? error() : 0; }
 #include <sys/xattr.h>
 #include <sys/attr.h>
 #include <sys/mount.h>
+#include <sys/fsgetpath.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/file.h>
@@ -236,6 +237,21 @@ int smd_locate(int fd, char *out, size_t cap) {
     if (cap < PATH_MAX || fstat(fd,&st)) return -9;
     if (!st.st_nlink) return -1;
     return fcntl(fd,F_GETPATH,out) ? error() : 0;
+}
+
+// 1 when the file with this identity still has a name. A volume that cannot
+// tell answers 1 too: then the editor asks instead of merging two documents.
+int smd_elsewhere(const char *s, size_t n, const Identity *id) {
+    char p[PATH_MAX], at[PATH_MAX];
+    struct statfs fs;
+    struct stat st;
+    if (!path(p,s,n) || stat(p,&st) || (uint64_t)st.st_dev != id->device || statfs(p,&fs)) return 1;
+    for (int i=0; i<3; ++i) {
+        if (fsgetpath(at,sizeof at,&fs.f_fsid,id->inode) < 0) return errno != ENOENT;
+        if (!lstat(at,&st)) return st.st_nlink && st.st_ino == id->inode && ns(st.st_birthtimespec) == id->created;
+        if (errno != ENOENT) return 1;
+    }
+    return 1;
 }
 
 int smd_verify_name(int fd, const char *s, size_t n) {

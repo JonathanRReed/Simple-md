@@ -97,6 +97,8 @@ struct Receipt {
     source: u64
     state: u64
     base: Option<store.File>
+    /// The document's file from before a Save As, for a success that came after Stop Waiting.
+    prior: Option<store.File> = .None
     notice: store.Notice
     error: Option<store.Problem>
 }
@@ -218,12 +220,16 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
     stop.close()
     defer shot.close()
     let duplicate = ""
+    let prior: Option<store.File> = .None
     let error: Option<store.Problem> = .None
     match move result {
-        .Ok(file) => if action == .Duplicate { duplicate = file.path.clone() } else { base = .Some(move file) }
+        .Ok(file) => if action == .Duplicate { duplicate = file.path.clone() } else {
+            let old = std.mem.replace(mut base,.Some(move file))
+            if named && action == .Save { prior = move old }
+        }
         .Err(e) => error = .Some(move e)
     }
-    Receipt { ticket, named, duplicate, source: shot.source, state: shot.state, base: move base, notice: move notice, error: move error }
+    Receipt { ticket, named, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, notice: move notice, error: move error }
 }
 
 pub fn Workers.save_files(w: Workers) needs { store.Disk } {
@@ -256,6 +262,13 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     if r.source != s.doc.source() { s.failure = .Some(.Sequence); return false }
     if r.ticket < s.ticket { return true }
     if (std.sync.Shared.with_mutex(w.stop) { mut last => r.ticket <= last }) {
+        if r.error is .None {
+            // The disk already has this text. Under a new name it is not this document's
+            // file. In its own file it replaced the earlier text, so an Undo back to
+            // that text is unsaved too.
+            if r.prior is .Some(_) { r.base = std.mem.replace(mut r.prior,.None) }
+            else if r.duplicate == "" { s.doc.mark_saved(std.u64.MAX) }
+        }
         r.error = .Some(.Cancelled)
         r.duplicate = ""
     }

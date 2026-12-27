@@ -440,6 +440,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if !s.checking && s.path != "" {
             if s.missing && s.tracked() is .Some(id) && p.moved_to(o,id) != "" { p.check_at = 1 }
             Mac.watch(p.id.to_i32(), s.path)
+            if s.path != p.path { p.check_at = 1 }
         }
     }
     p.missing = s.missing

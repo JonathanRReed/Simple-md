@@ -41,6 +41,7 @@ priv fn Volume.tick(mut v: Volume) fails { Problem } {
 priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
     fn track(_file: File) -> i32 { 1 }
     fn locate(_fd: i32) -> str { "/doc" }
+    fn elsewhere(_file: File) -> bool { false }
     fn nonce() -> u64 { Shared.with_mutex(m) { mut v => v.next += 1; v.next } }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}

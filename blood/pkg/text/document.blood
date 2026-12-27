@@ -22,6 +22,8 @@ pub enum Refused {
     Damaged { at: u64 }
     /// The text would pass `MAX_BYTES`.
     TooLong
+    /// A NUL makes a file binary: this app and others would not open it again.
+    Nul
 }
 
 @derive(Copy)

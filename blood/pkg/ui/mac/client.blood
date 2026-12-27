@@ -243,8 +243,17 @@ pub fn mac_request(id: u64, op: u64, at: u64, len: u64, start: u64, size: u64, u
     let result = 0u64
     if op <= 5 {
         let value = std.text.from_utf8_lossy(bytes)
+        let count = units
+        let mark = MacRange { at: start, len: size }
+        if value.contains("\0") {
+            // A text file can't hold a NUL. Dropped text and services can bring one.
+            value = value.replace("\0","")
+            count = ui.edit_utf16(value,0,value.len(),value.len()).to_u64()
+            mark.at = std.num.min(start,count)
+            mark.len = std.num.min(size,count-mark.at)
+        }
         let r = MacRange { at, len }
-        if mac_edit(mut c, op, r, MacRange { at: start, len: size }, units, value, attrs) { result = 1 }
+        if mac_edit(mut c, op, r, mark, count, value, attrs) { result = 1 }
         else { c.pending.push(MacChange { range: r, value: move value, refused: true }) }
     } else if op == 6 { result = c.selection.at }
     else if op == 7 { result = c.selection.len }
@@ -270,7 +279,7 @@ pub fn mac_request(id: u64, op: u64, at: u64, len: u64, start: u64, size: u64, u
 }
 
 /// Use the same replacement and recovery path for a paste as for insertText.
-/// The caller supplies the full UTF-8 clipboard value, including embedded NULs.
+/// The caller supplies the clipboard value as UTF-8, already without NULs.
 pub fn MacClient.paste(mut c: MacClient, value: str) -> bool needs { ui.MacTextHost } {
     if value.is_empty() { return false }
     let units = ui.edit_utf16(value, 0, value.len(), value.len()).to_u64()

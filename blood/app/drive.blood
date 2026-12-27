@@ -211,7 +211,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "menu" => d.command(papers, n.to_i32(), host, jobs)
         "private-paste" => {
             if !d.office.headless { return false }
-            d.office.copied=rest.replace("␉","\t").replace("␊","\n")
+            d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
         "vim-mode" => return d.panes[k].editor.vim.status()==rest
         "source-drag" => {

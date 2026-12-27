@@ -1,0 +1,100 @@
+"""Headless. Quit and kill with saved, refused, replaced and untitled documents open. One file in two tabs."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+exe = Path(sys.argv[1]).resolve()
+PAUSE = "say\n"*12
+
+
+def play(root, steps, change=None, kill=False):
+    (root/"home").mkdir(exist_ok=True)
+    (root/"home/config").write_text("autosave = false\n")
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
+    script = root/"steps"
+    script.write_text(steps.replace("@", str(root))+"private-paste finished\nsay\nwait-for-writer\n")
+    done = root/".writer-done"
+    log = b""
+    with subprocess.Popen([exe,"--headless-drive",script],env=env,stderr=subprocess.PIPE) as child:
+        try:
+            for line in child.stderr:
+                log += line
+                if b"copied [now" in line:
+                    if change and not done.exists():
+                        change()
+                        done.touch()
+                if b"copied [finished" in line:
+                    if kill: child.kill()
+                    done.touch()
+                    break
+            log += child.communicate(timeout=15)[1]
+        finally:
+            if child.poll() is None: child.kill()
+    return log
+
+
+def drafts(root):
+    """Read each recovery draft by itself, the way a restart does."""
+    found = []
+    for log in (root/".drafts").glob("draft-*.smd"):
+        with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+            alone = Path(tmp)/"session-proof"
+            (alone/".drafts").mkdir(parents=True,mode=0o700)
+            alone.chmod(0o700)
+            (alone/".drafts").chmod(0o700)
+            shutil.copy2(log,alone/".drafts"/log.name)
+            found.append(subprocess.check_output([exe,"--journal-read"],timeout=8,
+                         env=dict(os.environ,SIMPLEMD_BLOOD_EDIT_ONLY=str(alone),SIMPLEMD_BLOOD_HOME=str(alone/"home"))))
+    return found
+
+
+def room(tmp):
+    root = Path(tmp).resolve()/"session-proof"
+    root.mkdir(mode=0o700)
+    return root
+
+
+for kill in (False,True):
+    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+        root = room(tmp)
+        good,refused,swapped = [root/n for n in ("good.md","refused.md","swapped.md")]
+        good.write_text("good\n")
+        refused.write_text("refused\n")
+        swapped.write_text("Title\nEast\n")
+        def change():
+            refused.chmod(0o400)
+            swapped.rename(root/"moved.md")
+            swapped.write_text("Title\nWest\n")
+        log = play(root,"open @/good.md\nmenu 51\ntype A1-\nopen @/refused.md\nmenu 51\ntype B2-\n"
+                   "open @/swapped.md\nmenu 51\ntype C3-\nmenu 3\nmenu 51\ntype D4 untitled\nprivate-paste now\nsay\nwait-for-writer\n"
+                   +PAUSE+
+                   "open @/good.md\nmenu 52\n"+PAUSE+"open @/refused.md\nmenu 52\n"+PAUSE+
+                   "open @/swapped.md\nmenu 117\n"+PAUSE+"menu 52\n"+PAUSE+"menu 7\n"+PAUSE+"menu 7\n"+PAUSE,change,kill)
+        left = drafts(root)
+        print("kill",kill,"drafts",sorted(left),flush=True)
+        assert good.read_text() == "A1-good\n", log[-900:]
+        assert refused.read_text() == "refused\n" and swapped.read_text() == "Title\nWest\n"
+        assert (root/"moved.md").read_text() == "Title\nEast\n"
+        for text in (b"B2-refused\n",b"C3-Title\nEast\n",b"D4 untitled"):
+            assert text in left,(text,log[-900:])
+        assert b"windows 3 " in log, "quitting must not close documents with unsaved text"
+        assert not list(root.glob("simplemd-*")),list(root.iterdir())
+
+for apart in (True,False):
+    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+        root = room(tmp)
+        note = root/"note.md"
+        note.write_text("one\ntwo\nthree\nfour\n")
+        end = "key 63233 1\n" if apart else ""
+        play(root,"open @/note.md\nmenu 51\ntype first-\nopen @/NOTE.md\nmenu 51\n"+end+"type last\n"
+             "menu 52\n"+PAUSE+"open @/note.md\nmenu 117\n"+PAUSE+"menu 52\n"+PAUSE+"open @/NOTE.md\nmenu 117\n"+PAUSE+"menu 7\n"+PAUSE)
+        left,text = drafts(root),note.read_text()
+        print("apart",apart,"file",repr(text),"drafts",left,flush=True)
+        if apart: assert text == "first-one\ntwo\nthree\nfour\nlast"
+        else:
+            assert text == "lastone\ntwo\nthree\nfour\n"
+            assert b"first-one\ntwo\nthree\nfour\n" in left
+print("mixed quit and shared file passed")

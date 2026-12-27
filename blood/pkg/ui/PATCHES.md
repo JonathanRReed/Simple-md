@@ -74,3 +74,6 @@ The base is Blood f3fc22cb0beab5bef698feaf274a7d472deb61af, copied in
   Only an explicit driver capture holds an offscreen texture for readback.
   `app/proof/atlases.py` checks fresh and shared renders of Latin, Chinese and
   emoji text. `app/proof/picker` checks tab switches in an inactive window.
+
+* `mac_request` drops NULs from inserted and marked text and counts its units
+  again. Dropped text and services can bring one, and a text file can't hold it.

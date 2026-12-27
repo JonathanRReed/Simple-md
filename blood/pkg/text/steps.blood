@@ -81,6 +81,8 @@ priv fn continue_text(mut h: History, step: Step, fresh: Vec<Entry>) -> u64 {
         t.added += p.sum.bytes()
         weight += p.sum.bytes()
     }
+    // The kept LF is no longer last. Undo must replace everything after the kept CR.
+    t.trail = 0
     set_item(mut h.turns, step.turns, t)
     weight
 }
@@ -109,6 +111,7 @@ priv fn rewrite_turns(mut d: Document, step: Step, kind: Kind) -> u64 {
         let fresh = d.fresh.view_of()[cut.fresh_from..cut.fresh_from + cut.fresh_count]
         t.added += size_of_pieces(fresh)
         t.added_count = push_joined(mut d.history.pieces, put, fresh)
+        if kind == .Typing { t.trail = 0 }
         set_item(mut d.history.turns, step.turns + i, t)
     }
     weigh_step(d.history, step)
