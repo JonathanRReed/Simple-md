@@ -709,10 +709,10 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [(id<NSTextInputClient>)v setMarkedText:value selectedRange:NSMakeRange(value.length,0) replacementRange:NSMakeRange(NSNotFound,0)];
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
-        } else if ([step isEqual:@"cmd"]) {
+        } else if ([step isEqual:@"cmd"] || [step isEqual:@"cmd-shift"] || [step isEqual:@"cmd-option"]) {
             BOOL quick = [value isEqual:@"quick"];
             if (quick) value = @"O";
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | (quick ? NSEventModifierFlagShift : [value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"B"] || [value isEqual:@"C"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([step isEqual:@"cmd-option"] ? NSEventModifierFlagOption : quick || [step isEqual:@"cmd-shift"] ? NSEventModifierFlagShift : [value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"B"] || [value isEqual:@"C"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];

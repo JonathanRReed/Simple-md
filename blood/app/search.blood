@@ -159,6 +159,15 @@ fn Pane.scan_part(mut p: Pane, mut s: session.Session) needs { Mac, ui.MacTextHo
 }
 
 fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac } {
+    if p.find.query.len()>512 {
+        let units=0u64
+        for c in p.find.query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
+        if units>512 {
+            p.find.problem = "Pattern too long"
+            p.find.search.done = true
+            return
+        }
+    }
     if Mac.pattern(p.find.query,if p.find.search.exact { 1 } else { 0 }) == 0 {
         p.find.problem = "Invalid pattern"
         p.find.search.done = true

@@ -108,6 +108,8 @@ pub struct Finder {
     pattern: bool = false
     problem: str = ""
     closed_at: u64 = 0
+    closed_reader: u64 = 0
+    closed_revision: u64 = 0
     resume: i32 = 0
     pub open: bool
     pub focus: bool

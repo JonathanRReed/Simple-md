@@ -1,0 +1,37 @@
+"""Run independent cases against the same generated notes and disposable profile."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+
+def source(text):
+    return "source-bytes " + text.replace("\r", "␍").replace("\n", "␊").replace(" ", "␠")
+
+
+def prove(cases):
+    assert os.environ["MAC_SLOT_HELD"]
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp).resolve() / "session-proof"
+        root.mkdir()
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"profile"),
+                   SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+        steps = root/"steps"
+        failures = []
+        for name, notes, actions in cases:
+            paths = []
+            for i, body in enumerate(notes):
+                path = root/f"{name}-{i}.md"
+                path.write_bytes(body.encode())
+                paths.append(path)
+            steps.write_text("\n".join([f"open {paths[0]}", *actions]).format(*paths))
+            run = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env,
+                                 capture_output=True, text=True, timeout=15)
+            for path, body in zip(paths, notes):
+                assert path.read_bytes() == body.encode(), path
+            if run.returncode:
+                print(name, run.stderr[-500:])
+                failures.append(name)
+        assert not failures, failures
+        print(len(cases), "cases passed")

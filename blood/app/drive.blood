@@ -289,6 +289,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return false
         }
         "match" => return d.panes[k].page.matches.len() == n.to_u64() && d.panes[k].page.match_now == m.to_u64()
+        "find-focus" => return d.panes[k].find.focus == (n!=0.0) && d.panes[k].find.open == (n!=0.0)
+        "find-case" => {
+            for b in d.panes[k].buttons {
+                if b.act is .Exact {
+                    at.x = b.at.x+10.0
+                    at.y = b.at.y+10.0
+                    return true
+                }
+            }
+            return false
+        }
         "find-error" => return d.panes[k].find.problem == rest
         "info-has" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return true } }

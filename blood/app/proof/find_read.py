@@ -1,0 +1,22 @@
+"""Find in rendered prose, code, disclosures and repeated results."""
+from drive_cases import prove, source
+
+text = "One **red** boat, RED boat and red boat."
+spaces = "A   blue **boat**.\n\n```\nA   blue boat\n```\n"
+details = "<details>\n<summary>More</summary>\n\nHarbor\n\n</details>\n"
+limit = "😀"*256
+prove([
+    ("resume", [text], ["menu 14", "type red boat", "match 3 0", "menu 15", "match 3 1",
+                        "key 27 0", "match 0 0", "menu 14", "match 3 1", "menu 16",
+                        "match 3 0", "key 27 0", "menu 16", "match 3 2", source(text)]),
+    ("focus", [text], ["menu 14", "type re", "find-focus 1", "type d", "find-focus 1",
+                       "match 3 0", "find-case", "click", "match 2 0", "key 27 0",
+                       "find-focus 0", "menu 14", "match 2 0", "find-case", "click", "match 3 0"]),
+    ("spaces", [spaces], ["menu 14", "type A blue boat", "match 1 0", source(spaces)]),
+    ("literal", [spaces], ["menu 14", "type A   blue boat", "match 2 0", source(spaces)]),
+    ("pattern", [limit], ["menu 14", "menu 87", "type "+limit, "match 1 0", "type x",
+                          "find-error Pattern too long", "key 127 0", "match 1 0"]),
+    ("dense", ["cat " * 5001], ["menu 14", "menu 87", "type ca.", "match 5001 0",
+                                "info-has 1 of 5001", "type [", "find-error Invalid pattern"]),
+    ("disclosure", [details], ["menu 14", "type Harbor", "match 1 0", "at Harbor", source(details)]),
+])

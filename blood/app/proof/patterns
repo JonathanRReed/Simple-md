@@ -16,12 +16,13 @@ key 13 0
 match 3 0
 cmd g
 match 3 1
+info-has 2 of 3
 key 27 0
 match 0 0
 cmd g
 match 3 2
 key 27 0
-menu 16
+cmd-shift G
 match 3 1
 type [
 find-error Invalid pattern

@@ -6,12 +6,21 @@ pub struct Search {
     pub query: str
     pub exact: bool
     priv folded: Vec<u8>
+    priv prose: Vec<u8>
     priv next: u64
     pub done: bool
 }
 
 pub fn Search.new(query: str, exact: bool) -> Search {
-    Search { query: query.clone(), exact, folded: if exact { std.bytes.of_str(query) } else { folded(std.bytes.of_str(query)) }, next: 0, done: query.len() == 0 }
+    let raw = if exact { std.bytes.of_str(query) } else { folded(std.bytes.of_str(query)) }
+    let prose: Vec<u8> = []
+    let gap = false
+    for b in raw {
+        let space = b==32 || b==9 || b==10 || b==12 || b==13
+        if !space || !gap { prose.push(if space { 32 } else { b }) }
+        gap = space
+    }
+    Search { query: query.clone(), exact, folded: move raw, prose: move prose, next: 0, done: query.len() == 0 }
 }
 
 /// Small letters, where a small letter takes as many bytes as the large one: places stay right.
@@ -60,12 +69,13 @@ pub fn Page.search_on(mut p: Page, tree: markdown.Tree, now: text.Content, mut s
         let shown = p.read(tree, now, f, side.leaf)
         let here = if s.exact { std.bytes.of_str("") } else { folded(shown.text.view_of()) }
         let d: [u8] = if s.exact { shown.text.view_of() } else { here }
+        let needle: [u8] = if side.leaf.kind==markdown.CODE { s.folded } else { s.prose }
         let start = p.source_of(f.from)
         let at: u64 = 0
         loop {
-            let a = std.bytes.find(d, at, d.len(), s.folded)
+            let a = std.bytes.find(d, at, d.len(), needle)
             if a >= d.len() { break }
-            at = a + s.folded.len()
+            at = a + needle.len()
             let from = f.from + shown.source_of(a.to_u32(), false).saturating_sub(start)
             let to = f.from + shown.source_of(at.to_u32(), true).saturating_sub(start)
             if to > from { p.matches.push(Match { from, to }) }
@@ -78,10 +88,22 @@ pub fn Page.show_match(mut p: Page, tree: markdown.Tree, now: text.Content, k: u
     if k >= p.matches.len() { return }
     p.match_now = k
     let place = p.matches[k].from
+    p.open_enclosing(tree, now, place)
+    p.reveal(tree, now, place)
+}
+
+pub fn Page.open_enclosing(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64) needs { Shaper } {
+    let source = p.source_of(place)
+    if p.facts.regions.hides(source) {
+        let open: Vec<u64> = []
+        for f in p.facts.regions.folds {
+            if !f.open && source>=f.body && source<f.to { open.push(f.from) }
+        }
+        for at in open { p.fold(tree,now,at) }
+    }
     while p.facts.components.hidden_by(p.source_of(place),p.facts.flipped) is .Some(at) {
         p.fold(tree,now,at)
     }
-    p.reveal(tree, now, place)
 }
 
 /// Brings a place into view if it isn't in it, with some room around it.
