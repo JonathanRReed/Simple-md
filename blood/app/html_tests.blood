@@ -53,3 +53,8 @@ test "HTML syntax colors share one code element and preserve newlines" {
     assert html.contains("<pre><code") && html.contains("</code></pre>")
     assert !html.contains("<code>") && !html.contains("<br")
 }
+
+test "HTML keeps empty rows and authored cells without layout padding" {
+    let html = article_for("<table><tr><td>a</td><td></td></tr><tr></tr><tr><td>b</td></tr></table>")?
+    assert html.contains("<table><tr><td>a</td><td></td></tr><tr></tr><tr><td>b</td></tr></table>")
+}
