@@ -44,7 +44,7 @@ pub struct Link {
 }
 
 pub enum Thing {
-    Picture { address: str, night: str, alt: str, width: f32, height: f32, part: f32 }
+    Picture { address: str, sources: Vec<PictureSource>, alt: str, width: f32, height: f32, part: f32 }
     Formula { source: str, display: bool }
     Check { done: bool }
 }

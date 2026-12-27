@@ -86,6 +86,14 @@ for key in 'OUT-48'.split():
 partly('app/proof/finished_file.py','OUT-57')
 for key in 'OUT-57'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' Checks the suggested name and source folder. Finder and the live save panel remain untested.'
+works('app/proof/picture_choices.py','READ-09 READ-10 READ-121 OUT-50')
+works('pkg/page/pictures_tests.blood','SEC-64')
+partly('app/proof/picture_choices.py','OUT-03 OUT-34')
+for key in 'OUT-03 OUT-34'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Embeds the chosen local raster. The exported page has no live source list.'
+partly('app/proof/picture_choices.py','SEC-15 SEC-16 SEC-42')
+for key in 'SEC-15 SEC-16 SEC-42'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks picture containment in the document folder. Project roots and link navigation need separate checks.'
 counts = Counter()
 missing = Counter()
 unmapped = []
