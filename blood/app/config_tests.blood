@@ -180,3 +180,14 @@ test "config requires an explicit remote picture preference" {
     assert parse_config(saved).prefs.remote
     assert !parse_config(patch_config(saved,on,defaults,false)).prefs.remote
 }
+
+test "config normalizes the image folder without allowing parent paths" {
+    let p=parse_config("image-folder = ./pics//summer photos/").prefs
+    assert p.assets.path()=="pics/summer photos"
+    let saved=patch_config("",Preferences {},p,true)
+    assert parse_config(saved).prefs.assets==p.assets
+    for bad in ["/tmp","../out","pics/../outside",".","a\\b","file:bad"] {
+        let c=parse_config("image-folder = $bad")
+        assert c.problems==1 && c.prefs.assets.path()=="assets"
+    }
+}

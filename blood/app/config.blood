@@ -3,6 +3,7 @@ namespace app
 
 @derive(Copy, Eq)
 struct Preferences {
+    assets: AssetFolder = AssetFolder {}
     remote: bool = false
     theme: u32 = 0
     light: u32 = 0
@@ -60,7 +61,7 @@ priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
 priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
-priv const KEYS: [str;35] = ["remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+priv const KEYS: [str;36] = ["image-folder","remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
     "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
     "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
     "code-font-family","code-font-size","code-line-height","code-content-width","tab-style","sidebar-width","sidebar-collapsed"]
@@ -143,6 +144,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             let divider = decimal(raw) ?? { return "Expected a percentage." }
             p.divider=(std.num.clamp(divider,20.0,80.0)+0.5).to_u32()
         }
+        "image-folder" => p.assets=asset_folder(value) ?? { return "Choose a relative image folder." }
         "mode" => p.mode = choice(v,MODES) ?? { return "Expected live, split or source." }
         "paper-size" => p.paper = choice(v,PAPER_SIZES) ?? { return "Expected auto, a4 or letter." }
         "reading-style" => {
@@ -234,6 +236,7 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "theme-dark" => DARK_NAMES[p.dark.to_u64()].clone()
         "vim" => "${p.vim}"
         "preview-divider" => "${p.divider}"
+        "image-folder" => "\"${p.assets.path()}\""
         "mode" => MODES[p.mode.to_u64()].clone()
         "paper-size" => PAPER_SIZES[p.paper.to_u64()].clone()
         "reading-style" => if p.github { "github" } else { "editorial" }

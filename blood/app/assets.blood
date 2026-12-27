@@ -1,0 +1,95 @@
+namespace app
+
+const DROP_IMAGE: i32 = 296
+const IMAGE_BYTES: u64 = 25*1024*1024
+
+@derive(Copy, Eq)
+struct AssetFolder { bytes:[u8;256]=[0;256], count:u64=0 }
+
+fn AssetFolder.path(f: AssetFolder) -> str {
+    if f.count==0 { "assets" } else { std.text.from_utf8_lossy(f.bytes[0..f.count]) }
+}
+
+fn asset_folder(raw: str) -> Option<AssetFolder> {
+    let value=raw.trim()
+    if value=="" || value.starts_with("/") || value.len()>256 { return .None }
+    let folder=AssetFolder {}
+    for part in value.split("/") {
+        if part=="." || part=="" { continue }
+        if part==".." { return .None }
+        if folder.count!=0 { folder.bytes[folder.count]=47; folder.count+=1 }
+        for b in std.bytes.of_str(part) {
+            if b<32 || b==127 || b==92 || b==34 || b==58 { return .None }
+            folder.bytes[folder.count]=b
+            folder.count+=1
+        }
+    }
+    if folder.count==0 { .None } else if folder.path()=="assets" { .Some(AssetFolder {}) } else { .Some(folder) }
+}
+
+fn asset_url(path: str) -> str {
+    path.replace("%","%25").replace("&","%26").replace(" ","%20").replace("#","%23").replace("?","%3F").replace("(","%28").replace(")","%29").replace("[","%5B").replace("]","%5D").replace("<","%3C").replace(">","%3E").replace("\n","%0A").replace("\r","%0D")
+}
+
+fn asset_name(path: str, nonce: u64, ext: str) -> str {
+    let name=name_of(path)
+    let end=name.len()
+    for i in 0..name.len() { if name.byte(i)==46 { end=i } }
+    let stem=""
+    for c in name[0..end].chars() {
+        if stem.len()>=100 { break }
+        let b=c.to_u64()
+        if b>=128 || (b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122) || b==95 || b==45 { stem.push_char(c) }
+        else if !stem.ends_with("-") { stem.push("-") }
+    }
+    if stem=="" { stem="image" }
+    "$stem-$nonce.$ext"
+}
+
+fn Pane.drop_image(mut p: Pane, path: str) {
+    if p.editor.client==0 || !p.editor.authorized || p.locked || p.editor.marked.at!=ui.MAC_NONE { return }
+    if p.dropped_images.is_empty() { p.editor.commands.push(DROP_IMAGE) }
+    p.dropped_images.push(path.clone())
+}
+
+fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, paste: u64, now: u64)
+    needs { Mac,store.Disk,page.Shaper,ui.WindowHost,ui.MacTextHost } {
+    if s.path=="" || !p.editor.authorized || !allowed(o,s.path) || s.tracked() is .None {
+        return p.tell("Save the document before inserting an image.")
+    }
+    if p.locked || p.missing || p.damaged || p.part { return }
+    if s.tracked() is .Some(id) && (id.writable==0 || id.links!=1) { return p.tell("This file is read only.") }
+    let dir=page.Shaper.real_folder(folder_of(s.path))
+    if dir=="" || dir=="/" || !allowed(o,"$dir/image") { return p.tell("Could not open the image folder.") }
+    let bytes: Vec<u8>=[]
+    let ext="png"
+    if paste!=0 {
+        if paste>IMAGE_BYTES { return p.tell("Images must be 25 MiB or smaller.") }
+        bytes=Vec.filled<u8>(paste,0)
+        if Mac.board_image(mut bytes)!=paste { return p.tell("The clipboard changed. Paste again.") }
+        if paste<8 || bytes[0]!=137 || bytes[1]!=80 || bytes[2]!=78 || bytes[3]!=71 || bytes[4]!=13 || bytes[5]!=10 || bytes[6]!=26 || bytes[7]!=10 {
+            return p.tell("Could not read this PNG.")
+        }
+    } else {
+        if path=="" { return }
+        let file=store.open(path) catch { _ => { return p.tell("Could not open this image.") } }
+        if !allowed(o,file.resolved) { return p.tell("Could not open this image.") }
+        let parts=name_of(file.resolved).split(".")
+        ext=parts[parts.len()-1].lower()
+        let supported=for kind in ["png","jpg","jpeg","gif","webp","svg","avif","heic","tiff"] { if kind==ext { break true } } else { false }
+        if !supported { return p.tell("Unsupported image type.") }
+        if file.bytes.len()>IMAGE_BYTES { return p.tell("Images must be 25 MiB or smaller.") }
+        if file.resolved.starts_with("$dir/") {
+            let url=asset_url(file.resolved[dir.len()+1..file.resolved.len()].clone())
+            let _=p.planned(mut s,.Image(url),now)
+            return
+        }
+        bytes=file.bytes.clone()
+    }
+    let name=asset_name(s.path,store.Disk.nonce(),ext)
+    let relative="${o.settings.prefs.assets.path()}/$name"
+    if Mac.asset(dir,relative,bytes)==0 { return p.tell("Could not import $relative.") }
+    let before=p.revision
+    let _=p.planned(mut s,.Image(asset_url(relative)),now)
+    if p.revision==before { p.tell("Image saved without a link: $relative") }
+}

@@ -4,6 +4,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 
 | Key | Values |
 | --- | --- |
+| image-folder | Relative folder for pasted and imported pictures. Defaults to `assets` beside the note. |
 | remote-images | Defaults to false. Set to true to load HTTPS pictures automatically. Websites can then see when you open a note. |
 | appearance | system, light, dark |
 | theme-light, theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
@@ -63,4 +64,4 @@ Astro paths try Markdown and MDX collections, pages and index files. Public imag
 
 Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. The frame proof checks the palette, sidebar, accessibility labels and Document Info.
 
-Fractional font sizes, image destinations, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.
+Fractional font sizes, Astro public image destinations, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.

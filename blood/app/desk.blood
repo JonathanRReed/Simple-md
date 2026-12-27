@@ -533,7 +533,8 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             8 => if d.pane_of(0,o.host) is .Some(k) {
-                if o.tag==1 && path!="" { d.panes[k].browse(path,2) }
+                if o.tag==2 { d.panes[k].drop_image(path) }
+                else if o.tag==1 && path!="" { d.panes[k].browse(path,2) }
                 else if path!="" {
                     let name = name_of(path)
                     let dot: u64 = 0

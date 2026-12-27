@@ -380,6 +380,23 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let raw=live.shown.plain(0,live.shown.here())
             return raw==rest
         }
+        "image-link" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let c=papers[i].content()
+            let source=source_string(c,0,c.len())
+            if !source.starts_with("![]($rest") || !source.ends_with(")Keep") { return false }
+            std.sys.Stdio.eprintln("Image link $source")
+            return true
+        }
+        "image-board" | "image-panel" => {
+            if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
+            return Mac.test_image(rest,if what=="image-panel" { 1 } else { 0 })!=0
+        }
+        "image-drop" => {
+            if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
+            d.panes[k].drop_image(rest)
+            return true
+        }
         "web-off" => {
             if !d.office.headless || d.office.guard=="" { return false }
             d.office.settings.prefs.select(21,0)

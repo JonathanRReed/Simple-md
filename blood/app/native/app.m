@@ -159,7 +159,10 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
             continue;
         }
         NSString *ext = u.pathExtension;
-        if (ext.length && [[UTType typeWithFilenameExtension:ext] conformsToType:UTTypeImage]) continue;
+        if (ext.length && [[UTType typeWithFilenameExtension:ext] conformsToType:UTTypeImage]) {
+            add(8,2,host_of(me.window),u.path);
+            continue;
+        }
         add(8,0,host_of(me.window),u.path);
     }
     return urls.count > 0;
@@ -997,18 +1000,25 @@ uint64_t sm_table_html(uint8_t *out, size_t cap) {
     }
 }
 
+#include "assets.inc"
 uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSString *path;
         NSString *base = text_of(folder,n);
-        if (testBoard) { path = panelPath; panelPath = nil; }
+        if (privateFind) { path = panelPath; panelPath = nil; }
         else {
             NSOpenPanel *panel = NSOpenPanel.openPanel;
+            NSMutableArray *types=[NSMutableArray new];
+            for (NSString *ext in assetTypes()) {
+                UTType *type=[UTType typeWithFilenameExtension:ext];
+                if (type) [types addObject:type];
+            }
+            panel.allowedContentTypes=types;
             if (n) panel.directoryURL = [NSURL fileURLWithPath:base isDirectory:YES];
             if ([panel runModal] != NSModalResponseOK) return 0;
             path = panel.URL.path;
         }
-        if (![@[@"png",@"jpg",@"jpeg",@"gif",@"webp",@"heic",@"tiff"] containsObject:path.pathExtension.lowercaseString]) return 0;
+        if (!path || ![assetTypes() containsObject:path.pathExtension.lowercaseString]) return 0;
         NSData *data = [path dataUsingEncoding:NSUTF8StringEncoding];
         if (!data.length || data.length > cap) return 0;
         memcpy(out,data.bytes,data.length);
