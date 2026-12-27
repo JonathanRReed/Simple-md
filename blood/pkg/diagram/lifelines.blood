@@ -209,7 +209,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 let bg = e.tint ?? color.Rgba { r:c.r,g:c.g,b:c.b,a:0.12 }
                 if bg.a==1.0 { bg.a = 0.24 }
                 box(mut d,left,4.0,right-left,1.0,bg,2.0)
-                let _ = multiline(mut d,m,e.at,e.text,x,10.0,ink(st.muted,over_page(bg,st.surface)),size,g)
+                let _ = multiline(mut d,m,e.at,e.text,x,10.0,if luminance(over_page(bg,st.surface))<0.46 { color.from_rgba_u32(0xffffffff) } else { color.from_rgba_u32(0x111111ff) },size,g)
             }
         } else if e.kind=="create" { creating = .Some(e.src)
             y+=height/2.0 }

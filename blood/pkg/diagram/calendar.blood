@@ -118,6 +118,9 @@ fn stamp(pattern: str,day: i64) -> str {
 
 fn moment(c: Calendar,s: str) -> Option<f64> {
     let token = s.trim()
+    if c.format=="ss" || c.format=="SSS" {
+        if number(token) is .Some(n) { return .Some(n/if c.format=="ss" { 86400.0 } else { 86400000.0 }) }
+    }
     if c.format=="X" || c.format=="x" {
         if number(token) is .Some(n) { return .Some(n/if c.format=="X" { 86400.0 } else { 86400000.0 }) }
     }

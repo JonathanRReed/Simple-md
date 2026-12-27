@@ -7,57 +7,80 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         return
     }
     let margin = a.rows[1].indent
-    let depth: u64 = 0
     let column: u64 = 0
     let widths: Vec<f32> = []
     let count: Vec<u64> = []
     let extra: f32 = 0.0
     let size = st.font_pt
-    for i in 1..a.rows.len() {
-        let row = a.rows[i]
-        let t = before(row.text,"@{")
-        let header = row.indent==margin
-        if row.indent<margin || (!header && depth!=0 && row.indent!=depth) || i>600 {
-            problem(mut d,row.at.line,"expected columns and one level of cards")
-            return
+    let i: u64 = 1
+    while i<a.rows.len() {
+        let row = a.rows[i].clone()
+        i+=1
+        while i<a.rows.len() && (row.text.split("\"").len()%2==0 || (row.text.contains("@{") && !row.text.contains("}"))) {
+            if row.text.len()>4096 { problem(mut d,row.at.line,"card text too long")
+                return }
+            let next = a.rows[i]
+            if row.text.split("\"").len()%2==0 { row.text.push("\n") }
+            else if !row.text.ends_with("{") && !row.text.ends_with(",") && next.text!="}" { row.text.push(",") }
+            row.text.push(next.text)
+            row.at.end = next.at.end
+            i+=1
         }
+        if row.text.starts_with(":::") || row.text.starts_with("::icon(") || row.text.starts_with("classDef ") { continue }
+        let source = before(row.text," %%")
+        let t = before(before(source,"@{"),":::")
+        if widths.is_empty() { margin = row.indent }
+        let header = row.indent==margin
+        if i>600 { problem(mut d,row.at.line,"expected at most 600 board entries")
+            return }
         let id = before(t,"[")
         let label = t.clone()
-        if t.contains("[") && t.ends_with("]") { label = after(before(t,"]"),"[") }
-        if id.is_empty() || label.is_empty() || (t.contains("[") && (!t.ends_with("]") || t.split("]").len()!=2)) || id.contains("]") || label.contains("[") || label.contains("]") ||
-           t.contains("{") || t.contains("}") || t.contains("<") || t.contains("::") || t.contains("(") ||
-           t.contains("\"") || t.contains("`") || t.contains("\\") || t.contains("%%") {
-            problem(mut d,row.at.line,"expected a plain card or id[label]")
+        if t.contains("[") {
+            if !t.ends_with("]") { problem(mut d,row.at.line,"expected closing card bracket")
+                return }
+            let start = t.find("[") ?? 0
+            label = decoded(t[start+1..t.len()-1])
+            if id.is_empty() { id = label.clone() }
+        } else if t.contains("]") || t.contains("{") || t.contains("(") {
+            problem(mut d,row.at.line,"expected a card or id[label]")
             return
         }
-        if row.text.contains("@{") {
-            if header || !row.text.ends_with("}") { problem(mut d,row.at.line,"expected metadata after a card")
+        if label.is_empty() { problem(mut d,row.at.line,"expected a card title")
+            return }
+        if source.contains("@{") {
+            if !source.ends_with("}") { problem(mut d,row.at.line,"expected closing metadata brace")
                 return }
             let fields: Vec<str> = []
-            for pair in before(after(row.text,"@{"),"}").split(",") {
+            for pair in before(after(source,"@{"),"}").split(",") {
                 let key = before(pair,":")
                 let value = unquote(after(pair,":"))
                 if value.len()>=2 && value.starts_with("'") && value.ends_with("'") { value = value[1..value.len()-1].clone() }
+                if key=="label" { label = value.clone()
+                    continue }
+                if key=="icon" || key=="class" || key=="shape" { continue }
                 if key=="assigned" { fields.push("@$value") }
                 else if key=="priority" || key=="ticket" { fields.push(move value) }
                 else { problem(mut d,row.at.line,"expected assigned, ticket or priority")
                     return }
             }
-            label.push("\n")
-            label.push(std.text.join(fields,"  ·  "))
-            extra = size*1.35
+            if !fields.is_empty() {
+                label.push("\n")
+                label.push(std.text.join(fields,"  ·  "))
+            }
         }
         if header {
             column = widths.len()
             widths.push(144.0)
             count.push(0)
         } else {
-            depth = row.indent
             count[column]+=1
         }
+        extra = std.num.max(extra,size*1.35*(label.split("\n").len()-1).to_f32())
         widths[column] = std.num.max(widths[column],seq_width(label,m,size)+40.0)
         d.items.push(Item { role:if header { "column" } else { "card" },id,text:move label,group:column.to_u32(),at:row.at })
     }
+    if widths.is_empty() { problem(mut d,a.header,"expected a column")
+        return }
     for item in d.items {
         if item.role=="column" {
             let k = item.group.to_u64()

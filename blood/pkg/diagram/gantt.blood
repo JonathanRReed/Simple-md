@@ -18,6 +18,7 @@ fn date(s: str) -> Option<f64> {
 
 fn finish(s: str,start: f64) -> Option<f64> {
     if date(s) is .Some(v) { return .Some(v) }
+    if s.ends_with("ms") { if number(before(s,"ms")) is .Some(v) { return .Some(start+v/86400000.0) } }
     if s.ends_with("s") { if number(s[0..s.len()-1]) is .Some(v) { return .Some(start+v/86400.0) } }
     if s=="0" { return .Some(start) }
     if s.is_empty() || (!s.ends_with("d") && !s.ends_with("w") && !s.ends_with("h") && !s.ends_with("m")) { return .None }

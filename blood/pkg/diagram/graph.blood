@@ -141,7 +141,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let body = after(pending,"\"")
             if body.is_empty() { problem(mut d,at.line,"expected note text")
                 break }
-            let key = "note-$notes-"
+            let key = "----note-$notes-"
             notes+=1
             let note = vertex(mut g,key,unquote(pending[pending.find("\"") ?? pending.len()..pending.len()]).replace("\\n","\n"))
             if !ns.is_empty() { g.nodes[note].subgraph = .Some(ns[ns.len()-1]) }
@@ -281,7 +281,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
         g = move styles.graph
     }
     if !er { for node in mut g.nodes {
-        if !node.key.starts_with("note") { node.label = class_order(node.label,g.headings.get(node.key) ?? 1) }
+        if !node.key.starts_with("----note-") { node.label = class_order(node.label,g.headings.get(node.key) ?? 1) }
     } }
     if block is .Some(_) { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected }") }
     g

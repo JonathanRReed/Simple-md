@@ -19,19 +19,23 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     let groups: Vec<Strip> = []
     let path: Vec<u64> = []
     let total: f64 = 0.0
+    let top: f32 = 12.0
+    for item in d.items { if item.text.starts_with("title:") { top+=st.font_pt*2.0 } }
     let levels: u64 = 0
     let previous_leaf = false
     let indent: u64 = 0
     for i in 1..a.rows.len() {
         let row = a.rows[i]
-        if row.text.starts_with("classDef ") { continue }
-        let parts = row.text.split("\"")
-        if parts.len()!=3 || !parts[0].is_empty() || parts[1].is_empty() || parts[1].contains("\\") || i>256 {
+        if row.text=="title" || row.text.starts_with("classDef ") { continue }
+        if row.text.starts_with("title ") { top = 12.0+st.font_pt*2.0
+            continue }
+        let parts = row.text.split(if row.text.starts_with("'") { "'" } else { "\"" })
+        if parts.len()!=3 || !parts[0].is_empty() || parts[1].is_empty() || i>256 {
             problem(mut d,row.at.line,"expected a quoted treemap name")
             return
         }
-        let name = parts[1].clone()
-        let tail = before(parts[2],":::")
+        let name = clean(parts[1]).replace("\\n"," ").replace("\n"," ")
+        let tail = before(before(parts[2],":::"),"%%").replace(",",":")
         while !path.is_empty() && row.indent<=groups[path[path.len()-1]].indent {
             let _ = path.pop() ?? 0
         }
@@ -72,23 +76,40 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         return }
     let x: f32 = 12.0
     let pitch = st.font_pt*1.4
-    let start = 12.0+levels.to_f32()*(pitch+8.0)
+    let start = top+levels.to_f32()*(pitch+8.0)
     let height = std.num.max(340.0,pitch*11.0)
-    d.scene.width = 672.0
+    // Increase both dimensions independently, keeping every leaf's
+    // share of the usable area. Never drop a name to fit a small tile.
+    let plot: f32 = 648.0
+    for group in groups {
+        let w = seq_width(group.title,m,st.font_pt)+seq_width(decimal(group.total),m,st.font_pt)+26.0
+        plot = std.num.max(plot,w/(group.total/total).to_f32())
+    }
+    for strip in strips {
+        for leaf in strip.leaves {
+            let w = std.num.max(seq_width(leaf.text,m,st.font_pt),seq_width(leaf.target,m,st.font_pt))+18.0
+            plot = std.num.max(plot,w/(strip.total/total).to_f32())
+            height = std.num.max(height,(pitch*2.0+14.0)/(leaf.values[0]/strip.total).to_f32())
+        }
+    }
+    if plot>50000.0 || height>50000.0 { problem(mut d,a.header,"treemap values too far apart to fit labels")
+        return }
+    d.scene.width = plot+24.0
     d.scene.height = start+height+12.0
+    heading(mut d,a,st,m)
     for i in 0..strips.len() {
         let strip = strips[i]
-        let width = (strip.total/total).to_f32()*648.0
+        let width = (strip.total/total).to_f32()*plot
         for group in groups {
             if group.first!=i { continue }
-            let span = (group.total/total).to_f32()*648.0
+            let span = (group.total/total).to_f32()*plot
             let sum = decimal(group.total)
             let tw = seq_width(group.title,m,st.font_pt)
             let sw = seq_width(sum,m,st.font_pt)
             if span<tw+sw+24.0 { problem(mut d,group.at.line,"treemap group too narrow")
                 return }
             let key = 2000+i.to_u32()
-            let y = 12.0+group.level.to_f32()*(pitch+8.0)
+            let y = top+group.level.to_f32()*(pitch+8.0)
             let _ = multiline(mut d,m,group.at,group.title,x+4.0+tw/2.0,y,st.text,st.font_pt,key)
             let _ = multiline(mut d,m,group.at,sum,x+span-6.0-sw/2.0,y,st.muted,st.font_pt,key)
             rule(mut d,x,y+pitch+2.0,x+span-3.0,y+pitch+2.0,st.node_border,false)
