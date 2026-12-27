@@ -36,7 +36,7 @@ map_checks('works','app/proof/nav_read.py','NAV-06 NAV-07 NAV-10 NAV-17 NAV-19 N
 works('app/proof/routes.py','NAV-08 NAV-53')
 works('app/picker_tests.blood','NAV-32 NAV-33 NAV-37')
 works('pkg/page/summary_tests.blood','NAV-39 NAV-40 NAV-41 NAV-42 NAV-43 NAV-44 NAV-45 NAV-46')
-map_checks('partly','pkg/page/READER.md','NAV-52','. Clipboard failure and unavailable source need separate checks.')
+works('app/proof/daily_navigation.py','NAV-52 TAB-100 TAB-112')
 map_checks('works','app/proof/tab_daily.py','TAB-01 TAB-02 TAB-03 TAB-04 TAB-14 TAB-24 TAB-25 TAB-27 TAB-28 TAB-35 TAB-36 TAB-37 TAB-38 TAB-43 TAB-44 TAB-45 TAB-46 TAB-47 TAB-49 TAB-50 TAB-51 TAB-52 TAB-53 TAB-101 TAB-105 TAB-106 TAB-122 TAB-123','checks the native strip, menu actions, actual shortcut dispatch and the private clipboard.')
 map_checks('works','app/proof/routes.py','TAB-19 TAB-20 TAB-21 TAB-109 TAB-128','checks order, surviving paths and pin protection. The horizontal strip offers Close Tabs to the Right.')
 map_checks('works','app/proof/tab_panes.py','TAB-29 TAB-30 TAB-32 TAB-33 TAB-118 TAB-120','checks both readers, divider geometry and Toggle Task in Read.')

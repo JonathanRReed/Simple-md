@@ -1130,8 +1130,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             page.heading_section(papers[i].syntax(),papers[i].content(),at) ?? { return p.tell("Choose the heading again.") }
         } else { page.section(papers[i].syntax(),papers[i].content(),at) }
         if source == "" { return p.tell("No Markdown section at this position.") }
-        if o.testing || o.headless { p.put_away(mut o,source) }
-        else if ui.WindowHost.clipboard_write(p.host,std.bytes.of_str(source)) == 0 { p.tell("Could not write to the clipboard.") }
+        if !p.write_copy(mut o,source) { p.tell("Could not write to the clipboard.") }
         return
     }
     if tag == WRAP_CODE || tag == COPY_CODE {
