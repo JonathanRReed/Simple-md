@@ -25,14 +25,32 @@ fn css_color(raw: str) -> Option<color.Rgba> {
     .None
 }
 
+priv fn declarations(text: str) -> Vec<str> {
+    if !text.contains("(") { return text.split(",") }
+    let result: Vec<str> = []
+    let start: u64 = 0
+    let inside = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c==40 { inside = true }
+        if c==41 { inside = false }
+        if c==44 && !inside {
+            result.push(text[start..i].clone())
+            start = i+1
+        }
+    }
+    result.push(text[start..text.len()].clone())
+    result
+}
+
 fn paint(text: str) -> mermaid.NodeStyle {
     let p = mermaid.NodeStyle {}
-    for prop in text.split(",") {
+    for prop in declarations(text) {
         let key = before(prop,":")
         let v = before(after(prop,":"),";")
         if key=="stroke-width" {
             if number(before(v,"px")) is .Some(w) { p.stroke_width = .Some(std.num.clamp(w,0.25,12.0).to_f32()) }
-        } else if key=="stroke-dasharray" { p.dashed = .Some(true) }
+        } else if key=="stroke-dasharray" { p.dashed = .Some(v!="none" && v!="0") }
         else if key=="border" {
             p.stroke = css_color(after(v,"solid "))
             if number(before(v,"px")) is .Some(w) { p.stroke_width = .Some(std.num.clamp(w,0.25,12.0).to_f32()) }
@@ -158,13 +176,22 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
             f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1])
         }
         if spec {
+            if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
+                let name = unquote(before(after(ts[pos].text,"shape:"),","))
+                if name=="div-rect" || name=="divided-rectangle" {
+                    let _ = f.graph.divided.insert(key.clone())
+                } else if name=="image" || name=="icon" || ts[pos].text.contains("img:") || ts[pos].text.contains("icon:") {
+                    problem(mut d,at.line,"embedded image and icon resources are not supported")
+                    return []
+                }
+            }
             let label = node_spec(mut f.graph.nodes[id],ts[pos],src)
             a.sites.insert(key.clone(),Range { start:at.start,end:ts[pos].at.end,line:at.line })
             a.node_labels.insert(key.clone(),label)
             pos+=1
         }
         if pos<ts.len() && ts[pos].kind==.Class {
-            f.assigned.insert(key.clone(),ts[pos].text.clone())
+            style_rule(mut f,"class",key,ts[pos].text)
             pos+=1
         }
         ids.push(id)
@@ -277,8 +304,10 @@ fn style_rule(mut f: Flow,cmd: str,key: str,spec: str) {
     if body.contains("font-weight:bold") || body.contains("font-weight:700") {
         let _ = f.bold.insert(if direct { "#$key" } else { key.clone() })
     }
-    if direct { f.styles.insert(key.clone(),paint(spec)) }
-    else { f.classes.insert(key.clone(),paint(spec)) }
+    let old = if direct { f.styles.lookup(key) } else { f.classes.lookup(key) }
+    let merged = mermaid.NodeStyle.merge(old ?? mermaid.NodeStyle {},paint(spec))
+    if direct { f.styles.insert(key.clone(),merged) }
+    else { f.classes.insert(key.clone(),merged) }
 }
 
 priv fn resolved(mut f: Flow,key: str) -> mermaid.NodeStyle {

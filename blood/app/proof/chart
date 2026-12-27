@@ -1,0 +1,45 @@
+#!/bin/sh
+# Exercise the actual diagram viewer with a disposable document and no window.
+set -eu
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+export SIMPLEMD_BLOOD_HOME="$dir/home" SIMPLEMD_BLOOD_EDIT_ONLY="$dir"
+cat >"$dir/chart.md" <<'MD'
+```mermaid
+---
+title: Request path
+config:
+  theme: forest
+  look: handDrawn
+---
+flowchart LR
+ A[Client] -->|GET| B[API] --> C[(Cache)]
+```
+MD
+cat >"$dir/steps" <<STEPS
+open $dir/chart.md
+size 900 640
+to 450 80
+click
+picture-zoom 0
+key 49 0
+picture-zoom 100
+key 61 0
+picture-zoom 125
+to 335 619
+click
+say
+to 450 619
+click
+say
+to 560 619
+click
+say
+key 27 0
+picture closed
+STEPS
+"$1" --headless-drive "$dir/steps" 2>"$dir/log" || { cat "$dir/log"; exit 1; }
+grep -q 'copied \[<svg xmlns="http://www.w3.org/2000/svg".*viewBox="0 0 ' "$dir/log"
+grep -q 'copied \[PNG [0-9]* × [0-9]*\]' "$dir/log"
+grep -q 'A\[Client\] -->|GET| B\[API\] --> C\[(Cache)\]\]' "$dir/log"
+echo 'Diagram zoom, SVG, picture and source passed'

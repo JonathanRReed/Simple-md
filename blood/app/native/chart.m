@@ -45,6 +45,11 @@ static void label(CGContextRef c, Ink p, const uint8_t *text) {
         NSString *s = [[NSString alloc] initWithBytes:text+p.start length:p.count encoding:NSUTF8StringEncoding];
         if (!s) return;
         CTFontRef font = CTFontCreateWithName(CFSTR("Charter"), p.a, NULL);
+        CTFontSymbolicTraits traits=(p.line>=600 ? kCTFontBoldTrait : 0) | (p.dash ? kCTFontItalicTrait : 0);
+        if (traits) {
+            CTFontRef styled=CTFontCreateCopyWithSymbolicTraits(font,p.a,NULL,traits,traits);
+            if (styled) { CFRelease(font); font=styled; }
+        }
         NSDictionary *attr = @{(__bridge NSString *)kCTFontAttributeName:(__bridge id)font,
             (__bridge NSString *)kCTForegroundColorFromContextAttributeName:@YES};
         NSAttributedString *str = [[NSAttributedString alloc] initWithString:s attributes:attr];

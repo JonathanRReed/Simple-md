@@ -1,0 +1,82 @@
+namespace diagram
+
+// Keep declaration order and the original spelling of numbers and strings.
+// Accept simple mappings only. Never resolve YAML tags, aliases or imports.
+fn data_chart<M: mermaid.TextMeasure>(mut d:Drawing,a:Source,st:mermaid.Style,m:M) {
+    let json = d.kind=="json"
+    if a.rows[0].text!=d.kind || !a.styles.is_empty() || !d.items.is_empty() {
+        problem(mut d,a.header,"expected a plain mapping without configuration or links")
+        return
+    }
+    if a.rows.len()<2 || a.rows.len()>301 { problem(mut d,a.header,"expected 1 to 300 mapping rows")
+        return }
+    let expected:u64 = 0
+    if json {
+        let body = ""
+        for i in 1..a.rows.len() { body.push(a.rows[i].text)
+            body.push("\n") }
+        if body.len()>32768 { problem(mut d,a.header,"JSON limit is 32768 bytes")
+            return }
+        let obj = try { std.json.decode_value_bytes(body,12)? } catch { bad => {
+            let offset:u64 = 0
+            for i in 1..a.rows.len() {
+                offset+=a.rows[i].text.len()+1
+                if bad.at<offset { problem(mut d,a.rows[i].at.line,"expected valid JSON")
+                    return }
+            }
+            problem(mut d,a.rows[a.rows.len()-1].at.line,"expected a complete JSON object")
+            return
+        } }
+        if obj is .Object { keys,.. } { expected = keys.len() }
+        else { problem(mut d,a.rows[1].at.line,"expected a JSON object")
+            return }
+    }
+    let depth:Vec<u64> = []
+    let rows:Vec<Row> = []
+    let width:f32 = 0.0
+    let last_parent = false
+    for i in 1..a.rows.len() {
+        let r = a.rows[i]
+        let t = r.text.clone()
+        if json {
+            if i==1 { t = t[1..t.len()].trim() }
+            if i+1==a.rows.len() && t.ends_with("}") { t = t[0..t.len()-1].trim() }
+            if t.is_empty() { continue }
+            if t.ends_with(",") { t = t[0..t.len()-1].trim() }
+        }
+        let key = before(t,":")
+        let value = after(t,":")
+        let indent = if json { 0u64 } else { r.indent }
+        if !t.contains(":") || key.is_empty() || t.contains("@{") || t.len()>512 ||
+            (json && (!key.starts_with("\"") || !key.ends_with("\"") || value.contains(",\"") || value.contains(", \"") || value.starts_with("{") || value.starts_with("["))) ||
+            (!json && (key.starts_with("-") || value.starts_with("&") || value.starts_with("*") || value.starts_with("!") || value.starts_with("|") || value.starts_with(">") || value.starts_with("{") || t.contains(" #"))) {
+            problem(mut d,r.at.line,"expected one plain key and value per line")
+            return
+        }
+        if depth.is_empty() || (last_parent && indent>depth[depth.len()-1]) { depth.push(indent) }
+        while depth.len()>1 && depth[depth.len()-1]>indent { let _ = depth.pop() ?? 0 }
+        if depth.len()>10 || depth[depth.len()-1]!=indent { problem(mut d,r.at.line,"unexpected mapping indentation")
+            return }
+        last_parent = value.is_empty()
+        let level = depth.len()-1
+        let text = if last_parent { key } else { "$key: $value" }
+        width = std.num.max(width,seq_width(text,m,st.font_pt)+level.to_f32()*22.0+48.0)
+        rows.push(Row { at:r.at,indent:level,text })
+    }
+    if json && rows.len()!=expected { problem(mut d,a.rows[1].at.line,"expected one JSON property per line")
+        return }
+    if rows.is_empty() { problem(mut d,a.header,"expected at least one key")
+        return }
+    let pitch = st.font_pt*1.5+9.0
+    d.scene.width = width
+    d.scene.height = pitch*rows.len().to_f32()+24.0
+    box(mut d,10.0,10.0,width-20.0,d.scene.height-20.0,st.node_fill,6.0)
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let y = 12.0+pitch*i.to_f32()
+        let x = 24.0+r.indent.to_f32()*22.0
+        if i>0 { rule(mut d,x,y,width-20.0,y,st.cluster_border,false) }
+        let _ = multiline(mut d,m,r.at,r.text,x+seq_width(r.text,m,st.font_pt)/2.0,y+5.0,ink(st.text,st.node_fill),st.font_pt,i.to_u32())
+        d.items.push(Item { role:"entry",at:r.at,text:r.text.clone(),group:r.indent.to_u32() })
+    }
+}

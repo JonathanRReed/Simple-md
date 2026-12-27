@@ -1,0 +1,101 @@
+namespace diagram
+
+// A deployment with one multi-host boundary and single-host clients
+// can share two rows. Reserve the space between columns for relations.
+fn deployment_grid(mut b: Placement,g: Graph) -> bool {
+    let n = g.nodes.len()
+    let root = n+g.groups.len()
+    let grid = Placement { rects:b.rects.clone(),tracks:b.tracks.clone() }
+    partition(mut grid,g)
+    let hub = root
+    for i in n..root {
+        if grid.children[i].len()==1 { continue }
+        if hub!=root || grid.parent[i]!=root || grid.children[i].is_empty() { return false }
+        hub = i
+    }
+    if hub==root || grid.children[root].len()>3 || grid.children[root].len()<2 { return false }
+    let cells: Vec<u64> = []
+    for v in grid.children[root] { if v!=hub { cells.push(v) } }
+    let clients = cells.len()
+    for v in grid.children[hub] { cells.push(v) }
+    if cells.len()!=n { return false }
+    let col = Vec.filled(n,0u64)
+    let row = Vec.filled(n,0u64)
+    let w: f32 = 0.0
+    for i in 0..cells.len() {
+        let v = cells[i]
+        let depth: f32 = 0.0
+        while v>=n {
+            w = std.num.max(w,grid.rects[v].w+depth+16.0)
+            depth+=16.0
+            v = grid.children[v][0]
+        }
+        w = std.num.max(w,grid.rects[v].w+depth)
+        col[v] = if i<clients { 0 } else { 1+(i-clients)/2 }
+        row[v] = if i<clients { i } else { (i-clients)%2 }
+    }
+    let gap: f32 = 28.0
+    let aisle: f32 = 32.0
+    for e in g.edges {
+        let u = e.from.index()
+        let v = e.to.index()
+        let r = grid.tracks[e.id.index()].label
+        if u==v || col[u]>col[v]+1 || col[v]>col[u]+1 { return false }
+        if col[u]==col[v] { gap = std.num.max(gap,r.h+24.0) }
+        else { aisle = std.num.max(aisle,r.w+40.0) }
+    }
+    let heights = Vec.filled(2,0.0f32)
+    for cell in cells {
+        let v = cell
+        let h: f32 = 0.0
+        while v>=n { h+=grid.rects[v].h+12.0
+            v = grid.children[v][0] }
+        let height = std.num.max(heights[row[v]],h+grid.rects[v].h)
+        heights[row[v]] = height
+    }
+    let top = grid.rects[root].h+12.0
+    let first = top+grid.rects[hub].h+12.0
+    let second = first+heights[0]+gap
+    let bottom = second+heights[1]+12.0
+    let right = 12.0+w+((n-clients+1)/2).to_f32()*(w+aisle)
+    if grid.rects[hub].w>right-w-aisle-12.0 || grid.rects[root].w>right { return false }
+    grid.rects[root] = mermaid.Rect.new(0.0,0.0,right+24.0,bottom+12.0)
+    grid.rects[hub] = mermaid.Rect.new(w+aisle,top,right+12.0-w-aisle,bottom-top)
+    for cell in cells {
+        let v = cell
+        while v>=n { v = grid.children[v][0] }
+        let x = 12.0+col[v].to_f32()*(w+aisle)
+        let y = if row[v]==0 { first } else { second }
+        let width = w
+        let end = y+heights[row[v]]
+        let k = cell
+        while k>=n {
+            let header = grid.rects[k].h
+            grid.rects[k] = mermaid.Rect.new(x,y,width,end-y)
+            k = grid.children[k][0]
+            x+=8.0
+            y+=header+4.0
+            width-=16.0
+            end-=8.0
+        }
+        grid.rects[v] = mermaid.Rect.new(x,y,width,end-y)
+    }
+    for e in g.edges {
+        let u = e.from.index()
+        let v = e.to.index()
+        let i = e.id.index()
+        let horizontal = col[u]!=col[v]
+        let mid = middle(grid.rects[u].center(),grid.rects[v].center())
+        if horizontal { mid.x = 12.0+std.num.min(col[u],col[v]).to_f32()*(w+aisle)+w+aisle/2.0 }
+        if row[u]!=row[v] { mid.y = second-gap/2.0 }
+        if !horizontal { mid.x+=grid.rects[v].w*0.36 }
+        let label = at_center(grid.tracks[i].label,mid)
+        grid.tracks[i].label = label
+        grid.tracks[i].horizontal = horizontal
+        grid.tracks[i].points = [mid]
+        grid.tracks[i].clearance = [0.0]
+    }
+    grid.deployment = true
+    b = move grid
+    true
+}

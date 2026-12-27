@@ -88,7 +88,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
                 break }
             if tips.len()>=600 { problem(mut d,r.at.line,"branch limit exceeded")
                 break }
-            let order = if s.contains("order:") { std.num.parse_u64(field(s,"order:")) ?? std.u64.MAX } else { g.branches.len() }
+            let order = if s.contains("order:") { std.num.parse_u64(field(s,"order:")) ?? std.u64.MAX } else { 0u64 }
             g.branches.push((order,g.branches.len(),arg.clone()))
             a.sites.insert(arg.clone(),statement_range(r))
             tips.insert(arg.clone(),parent)

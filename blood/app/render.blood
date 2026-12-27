@@ -115,7 +115,7 @@ pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Na
             s.quad(plain(box(width,0.0,1.0/scale,job.height),back.clip,page.solid(p.theme.rule,255),0,0.0),true)
             s.shift(width)
         }
-        let g = if job.viewer { gallery(s.seen.shots,photos,-1.0,-1.0) } else { Picker {} }
+        let g = if job.viewer { gallery(s.seen.shots,photos,p.room.charts,-1.0,-1.0) } else { Picker {} }
         showing = !g.items.is_empty()
         if showing { g.picture(mut s,mut photos,p.theme,back.clip,0.0,scale) }
         else { s.page(mut photos, scale, 0.0) }

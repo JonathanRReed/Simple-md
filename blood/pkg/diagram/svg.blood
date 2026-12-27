@@ -1,0 +1,14 @@
+namespace diagram
+
+// The page rotates vertical runs around the center of their measured box.
+pub fn svg(d: Drawing,st: mermaid.Style) -> str {
+    let result = mermaid.to_svg_bare(d.scene,st)
+    let .Some(index) = d.vertical_label else { return result }
+    let label = d.scene.labels[index]
+    let x = label.x+label.w/2.0
+    let y = label.y+label.h/2.0
+    let lines = result.split("<text ")
+    if index+1>=lines.len() { return result }
+    lines[index+1] = "transform=\"rotate(-90 $x $y)\" ${lines[index+1]}"
+    std.text.join(lines,"<text ")
+}

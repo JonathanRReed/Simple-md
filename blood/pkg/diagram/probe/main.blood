@@ -145,12 +145,12 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             let d = diagram.render(src,st,mermaid.HeadlessMeasure {})
             std.sys.write_text("$path.new",report(d))?
             if path.contains("sheet-") {
-                std.sys.write_text("$path.light.svg",svg(d,st))?
+                std.sys.write_text("$path.light.svg",diagram.svg(d,st))?
                 let dark = mermaid.Style.dark()
                 dark.font_pt = st.font_pt
                 dark.min_node_h = st.min_node_h
                 let other = diagram.render(src,dark,mermaid.HeadlessMeasure {})
-                std.sys.write_text("$path.dark.svg",svg(other,dark))?
+                std.sys.write_text("$path.dark.svg",diagram.svg(other,dark))?
             }
             if (path.contains("bench-") || path.contains("stress-")) && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) {
                 let times: Vec<u64> = []
@@ -168,17 +168,4 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         if !seeds.is_empty() && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) { fuzz(seeds,args[0]=="--damage")? }
         0
     }
-}
-
-// The page rotates vertical runs around the center of their measured box.
-fn svg(d: diagram.Drawing,st: mermaid.Style) -> str {
-    let result = mermaid.to_svg_bare(d.scene,st)
-    let .Some(index) = d.vertical_label else { return result }
-    let label = d.scene.labels[index]
-    let x = label.x+label.w/2.0
-    let y = label.y+label.h/2.0
-    let lines = result.split("<text ")
-    if index+1>=lines.len() { return result }
-    lines[index+1] = "transform=\"rotate(-90 $x $y)\" ${lines[index+1]}"
-    std.text.join(lines,"<text ")
 }

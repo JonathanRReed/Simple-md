@@ -1,0 +1,62 @@
+namespace diagram
+
+// Perturb the pen after routing. Ends, arrowheads, dash gaps and text
+// boxes stay fixed. The same source and seed produce the same drawing.
+priv fn pressure(mut seed: u64) -> f32 {
+    seed = (seed*48271)%2147483647
+    (seed%2001).to_f32()/1000.0-1.0
+}
+
+priv fn bow(mut line: mermaid.Stroke,mut seed: u64,amount: f32) {
+    let dx = line.p1.x-line.p0.x
+    let dy = line.p1.y-line.p0.y
+    let length = std.f32.hypot(dx,dy)
+    if length<8.0 || line.kind==.Arc { return }
+    if line.kind==.Line { line.kind = .QuadBezier
+        line.ctrl = middle(line.p0,line.p1) }
+    let bend = pressure(mut seed)*std.num.min(amount,length*0.055)/length
+    line.ctrl.x-=dy*bend
+    line.ctrl.y+=dx*bend
+    line.width*=1.0+pressure(mut seed)*0.12
+}
+
+fn sketch(mut s: mermaid.Scene,initial: u64) {
+    let seed = initial%2147483646+1
+    for i in 0..s.strokes.len() {
+        let line = s.strokes[i]
+        if line.dash_period!=0.0 { continue }
+        // Preserve solved tangents and vary only pressure on connectors.
+        if line.group!=0 {
+            s.strokes[i].width*=1.0+pressure(mut seed)*0.18
+            continue
+        }
+        bow(mut line,mut seed,3.4)
+        s.strokes[i] = line
+        if line.kind==.QuadBezier && i<8192 {
+            line.color.a*=0.5
+            bow(mut line,mut seed,4.0)
+            s.strokes.push(line)
+        }
+    }
+    // Solid borders are pairs of nested fills. Trace each pair twice
+    // with a lighter second pass, without adding ink to plain backdrops.
+    for i in 1u64..s.fills.len() {
+        let .Rect { x,y,w,h,radius,color:c,layer,.. } = s.fills[i-1] else { continue }
+        let .Rect { x:u,y:v,w:a,h:b,.. } = s.fills[i] else { continue }
+        let inset = u-x
+        if inset<=0.0 || inset>6.0 || std.f32.abs(v-y-inset)>0.01 ||
+            std.f32.abs(w-a-2.0*inset)>0.01 || std.f32.abs(h-b-2.0*inset)>0.01 ||
+            w<18.0 || h<18.0 || radius>12.0 { continue }
+        let r = std.num.min(radius,8.0)
+        let ends = [(x+r,y,x+w-r,y),(x+w,y+r,x+w,y+h-r),(x+w-r,y+h,x+r,y+h),(x,y+h-r,x,y+r)]
+        for (left,top,right,bottom) in ends {
+            for pass in 0..2u64 {
+                let col = c
+                if pass==1 { col.a*=0.55 }
+                let line = mermaid.Stroke { kind:.Line,p0:mermaid.Pt.new(left,top),p1:mermaid.Pt.new(right,bottom),color:col,width:if pass==0 { 1.25 } else { 0.85 },layer }
+                bow(mut line,mut seed,if pass==0 { 3.8 } else { 5.0 })
+                s.strokes.push(line)
+            }
+        }
+    }
+}

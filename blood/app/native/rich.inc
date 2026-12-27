@@ -101,3 +101,26 @@ uint32_t sm_rich(const uint8_t *s,size_t n,const uint8_t *a,size_t m,uint32_t te
         return [board writeObjects:@[item]];
     }
 }
+
+uint32_t sm_copy_chart(const uint8_t *svg,size_t n,const uint8_t *rgba,size_t len,
+                       uint32_t w,uint32_t h,uint32_t testing) {
+    @autoreleasepool {
+        NSPasteboard *board=testing ? testBoard : NSPasteboard.generalPasteboard;
+        if (!board) return 0;
+        NSPasteboardItem *item=[NSPasteboardItem new];
+        if (n) {
+            if (![item setData:[NSData dataWithBytes:svg length:n] forType:@"public.svg-image"] ||
+                ![item setString:text_of(svg,n) forType:NSPasteboardTypeString]) return 0;
+        } else {
+            if (!w || !h || w>4096 || h>4096 || len!=(size_t)w*h*4) return 0;
+            unsigned char *planes[5]={(unsigned char *)rgba};
+            NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:planes
+                pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+                isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:w*4 bitsPerPixel:32];
+            NSData *png=[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            if (!png || ![item setData:png forType:NSPasteboardTypePNG]) return 0;
+        }
+        [board clearContents];
+        return [board writeObjects:@[item]];
+    }
+}

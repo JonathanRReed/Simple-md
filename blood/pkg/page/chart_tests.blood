@@ -1,0 +1,35 @@
+namespace page
+
+test "diagram.failed math and Mermaid retain copyable source" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = "```math\n\\missing{abc\n```\n\n```mermaid\nunknown\n```\n"
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        assert(p.settle(tree,doc.text()))
+        let seen = Picture.new()
+        p.paint(mut seen)
+        assert(seen.shots.len()==1)
+        p.received(seen.shots[0].path,Chart { w:0.0,h:0.0,error:"Line 1: unknown diagram" })
+        assert(p.settle(tree,doc.text()))
+        let found:u64 = 0
+        for block in p.blocks {
+            for h in block.laid.hits {
+                if h.what is .CopyMath { at } {
+                    assert(p.formula_source(at)=="\\missing{abc")
+                    found+=1
+                }
+                if h.what is .Copy { at } {
+                    assert(p.code_at(tree,doc.text(),at).trim()=="unknown")
+                    found+=1
+                }
+            }
+        }
+        assert(found==2)
+    }
+}

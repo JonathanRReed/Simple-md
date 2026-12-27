@@ -1,5 +1,11 @@
 namespace diagram
 
+priv fn branch_color(neutral:bool,i:u64,dark:bool) -> color.Rgba {
+    if !neutral { return series_color(i,dark) }
+    let tones = [0x333333ffu32,0x646464ff,0x858585ff,0x505050ff]
+    color.from_rgba_u32(tones[i%4])
+}
+
 fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mermaid.Pt,c: color.Rgba,h: bool,turn: Option<(f32,f32)>,width: f32) {
     let i = e.from.index()
     let j = e.to.index()
@@ -151,7 +157,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let xy = point(h,u,col)
         let r = mermaid.Rect.new(xy.x-8.0,xy.y-8.0,16.0,16.0)
         branch_node(mut d,n,at,r,.Circle)
-        let c = series_color(track[k],dark)
+        let c = branch_color(d.neutral,track[k],dark)
         let mark = g.marks.get(k) ?? ""
         if mark=="HIGHLIGHT" {
             d.scene.fills.push(.Rect { x:r.x,y:r.y,w:r.w,h:r.h,color:c,radius:1.0,corners:.Rounded,layer:3 })
@@ -185,7 +191,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     for i in 0..keys.len() {
         let key = keys[i]
         let col = lane_centers[i]
-        let c = series_color(i,dark)
+        let c = branch_color(d.neutral,i,dark)
         let center = point(h,origin/2.0+if h { 0.0 } else { banner },col)
         if !g.show_branches { continue }
         let w = seq_width(key,m,size)+22.0
@@ -204,7 +210,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let p0 = point(h,along(p,h)+sign*8.0,along(p,!h))
         let p1 = point(h,along(q,h)-sign*8.0,along(q,!h))
         let merge = g.joins.contains(e.id.index())
-        let c = series_color(if merge && e.line!=.Dotted { track[i] } else { track[j] },dark)
+        let c = branch_color(d.neutral,if merge && e.line!=.Dotted { track[i] } else { track[j] },dark)
         let turn: Option<(f32,f32)> = .None
         if !h && track[i]!=track[j] {
             let pivot = if merge { q.y-sign*(if tagged[columns[j]] { 45.0 } else { 29.0 }) }
@@ -328,7 +334,7 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         sizes[i].x+=16.0-minx
         sizes[i].y = banner+center-sizes[i].h/2.0
         let r = sizes[i]
-        let c = series_color(group[i],dark)
+        let c = branch_color(d.neutral,group[i],dark)
         let fill = if i==0 { st.node_fill } else { color.Rgba { r:(c.r+st.surface.r*5.0)/6.0,g:(c.g+st.surface.g*5.0)/6.0,b:(c.b+st.surface.b*5.0)/6.0,a:1.0 } }
         let form = g.icons.get(n0.key) ?? ""
         if form==")" || form=="))" {
@@ -362,6 +368,6 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         let from = mermaid.Pt.new(p.x+side[j]*sizes[i].w/2.0,p.y)
         let to = mermaid.Pt.new(q.x-side[j]*sizes[j].w/2.0,q.y)
         let width = std.num.max(1.2,3.6-0.65*level[i].to_f32())
-        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,series_color(group[j],dark),true,.None,width)
+        branch_edge(mut d,e,edge_at(a,e.id.index()),from,to,branch_color(d.neutral,group[j],dark),true,.None,width)
     }
 }

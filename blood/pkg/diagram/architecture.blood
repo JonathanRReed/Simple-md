@@ -293,7 +293,7 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         centers[i] = b.rects[child].center()
     }
     let dense = g.groups.len()>3 && g.nodes.len()>6
-    let gap_x: f32 = if dense { 26.0 } else { 44.0 }
+    let gap_x: f32 = if dense { 26.0 } else { 52.0 }
     let gap_y = gap_x
     for edge in b.local[id] {
         let label = b.tracks[edge.id].label
@@ -346,7 +346,11 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         right[x] = u
         bottom[y] = v
     }
-    let pad = if dense { 8.0 } else { std.num.max(20.0,st.padding) }
+    let pad = if dense { 8.0 } else { std.num.max(24.0,st.padding) }
+    for edge in b.local[id] {
+        let (a,z) = g.ports[edge.id]
+        if a==z { pad = std.num.max(pad,36.0) }
+    }
     let title = b.rects[id]
     let x = pad
     let y = pad+title.h
@@ -438,12 +442,31 @@ fn service_routes(mut d: Drawing,b: Placement,g: Graph,st: mermaid.Style,caption
         } else if a==z {
             let u = along(p,h)
             let v = along(q,h)
-            let lane = if positive(a) { std.num.max(u,v)+16.0 } else { std.num.min(u,v)-16.0 }
+            let reach: f32 = if std.f32.abs(u-v)>1.0 { 26.0 } else { 14.0 }
+            let lane = if positive(a) { std.num.max(u,v)+reach } else { std.num.min(u,v)-reach }
             let x = along(p,!h)
             let y = along(q,!h)
             bend(mut d.scene,h,u,x,lane,x,group,pen)
-            bend(mut d.scene,!h,x,lane,y,lane,group,pen)
-            bend(mut d.scene,h,lane,y,v,y,group,pen)
+            // A nearer service in the destination row needs a separate
+            // approach in the gap above or below it.
+            let corner = point(h,lane,y)
+            let blocked = for j in 0..g.nodes.len() {
+                if j==e.from.index() || j==e.to.index() { continue }
+                if hits(corner,q,middle(corner,q),b.rects[j],1) { break true }
+            } else { false }
+            if blocked {
+                let r = b.rects[e.to.index()]
+                let across = if h { r.h } else { r.w }
+                let turn = y+(if y>x { -1.0 } else { 1.0 })*(across/2.0+14.0)
+                let stub = v+if positive(z) { 14.0 } else { -14.0 }
+                straight(mut d.scene,point(h,lane,x),point(h,lane,turn),pen)
+                straight(mut d.scene,point(h,lane,turn),point(h,stub,turn),pen)
+                straight(mut d.scene,point(h,stub,turn),point(h,stub,y),pen)
+                straight(mut d.scene,point(h,stub,y),q,pen)
+            } else {
+                bend(mut d.scene,!h,x,lane,y,lane,group,pen)
+                bend(mut d.scene,h,lane,y,v,y,group,pen)
+            }
         } else if h==east_west(z) {
             let sign: f32 = if positive(a) { 1.0 } else { -1.0 }
             let start = along(p,h)

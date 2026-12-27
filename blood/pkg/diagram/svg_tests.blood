@@ -1,0 +1,10 @@
+namespace diagram
+
+test "diagram.svg has no resource references or reusable IDs" {
+    let d = example("flowchart LR\nA[\"<script>bad()</script>\"] --> B\nclick B href \"https://example.org\"")
+    assert(d.error=="")
+    let output = svg(d,mermaid.Style.light())
+    assert(output.contains("xmlns=\"http://www.w3.org/2000/svg\"") && output.contains("viewBox=\"0 0 "))
+    assert(!output.contains(" id=") && !output.contains("<script") && !output.contains("href="))
+    assert(output.contains("&lt;script"))
+}

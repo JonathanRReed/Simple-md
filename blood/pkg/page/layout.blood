@@ -94,6 +94,7 @@ pub struct Area {
 @derive(Copy)
 pub enum Deed {
     Copy { at: u64 }
+    CopyMath { at:u64 }
     Wrap { at: u64 }
     Sort { col: Column }
     Fold { at: u64 }
@@ -176,6 +177,7 @@ pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
     for a in mut l.areas { a.key = by(a.key) }
     for h in mut l.hits {
         let what: Deed = match h.what {
+            .CopyMath { at } => .CopyMath { at:by(at) }
             .Copy { at } => .Copy { at: by(at) }
             .Sort { col } => .Sort { col: Column { at: by(col.at), ..col } }
             .Wrap { at } => .Wrap { at: by(at) }

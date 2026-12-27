@@ -310,6 +310,10 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         if t.looped { loops[u]+=1 }
         let a = if t.looped { -port } else { offsets[2*i] }
         let z = if t.looped { port } else { offsets[2*i+1] }
+        if b.deployment && !h {
+            a = b.rects[u].w*0.36
+            z = b.rects[v].w*0.36
+        }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
         let path: Vec<mermaid.Pt> = [start]
@@ -443,6 +447,9 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             path.push(point(side,along(end,side)+back*20.0,along(end,!side)))
         }
         path.push(end)
+        if has && d.edge_background {
+            d.scene.fills.push(.Rect { x:r.x,y:r.y,w:r.w,h:r.h,color:st.label_bg,radius:3.0,corners:.Rounded,layer:2 })
+        }
         if has { text_runs(mut d.scene,text[i],r,group,st.edge_font_pt,st.text,true) }
         d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,from_subgraph:e.from_subgraph,to_subgraph:e.to_subgraph,line:e.line,head_from:e.head_from,head_to:e.head_to,reversed:t.reverse,self_loop:u==v,waypoints:move path,label_rect:if has { .Some(r) } else { .None },label_lines:text[i].lines.clone() })
     }

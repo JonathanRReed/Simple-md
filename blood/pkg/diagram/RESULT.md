@@ -1,5 +1,70 @@
 # Native diagram results
 
+## Themes, fit and reader exports, December 27
+
+I replayed [the same 150 sources](third.tsv) against fc96ddd4 and the
+new renderer. All 150 drew in both builds. The independent geometry
+and 720 by 480 point fit check passed 147 before and 150 after.
+The three fixes cover closed-c4-10, closed-sequence-09 and closed-sequence-10.
+C4 still rejects three requested label offsets that would overlap other ink.
+
+I kept the [previous review](fidelity.tsv) and credited 15 more sources,
+for 55 of 150. This is a manual source review, separate from geometry.
+I compared the 83 changed drawings at equal scale. I also reviewed the
+40 existing reference pairs, which have different source hashes.
+The 150-source cache had no matching reference pictures. After normalizing
+line wrapping, both probes reported identical ordered non-configuration
+items and identical visible word counts per source. This checks for
+regressions but cannot detect a mistake shared by both builds.
+
+| Additional source | Reason |
+| --- | --- |
+| open-architecture-01 | separate return lanes |
+| open-er-05 | hand-drawn outlines |
+| closed-er-10 | hand-drawn outlines |
+| closed-er-11 | base palette and primary fill |
+| closed-er-13 | hand-drawn outlines |
+| open-flowchart-03 | dark palette |
+| open-flowchart-05 | divided rectangle |
+| closed-flowchart-07 | forest palette |
+| open-git-06 | neutral branch colors |
+| open-mindmap-03 | classic dark palette |
+| open-mindmap-04 | classic palette and hand-drawn bang outlines |
+| closed-mindmap-08 | dark palette |
+| closed-mindmap-11 | classic palette and hand-drawn square outlines |
+| open-requirement-04 | hand-drawn outlines and class precedence |
+| closed-requirement-10 | hand-drawn outlines and direct styles |
+
+I left approximate Neo and Redux palettes, uncertain styles and
+unsupported layout settings out of the count. The hand-drawn style
+uses native contours and preserves the original connector paths.
+The catalog repeats actor headings at the top of the second column.
+
+### Timing and limits
+
+I ran both release probes in mac-slot on the M4 Pro. I used the same
+150 files with names starting with `bench-` and no sheet output.
+The probe times 31 warm calls to `diagram.render` per file with fixed
+text widths. I summed the 150 medians per run and took the median of
+ten runs per build, alternating the order. Load went from 3.27, 5.69,
+6.31 to 4.22, 5.70, 6.29. The totals were 2.255 ms before and
+2.212 ms after. This measures layout only. An earlier five-run pass
+with extra SVG exports between files varied widely and gave medians
+of 2.793 and 3.030 ms.
+
+I ran `probe.main --fuzz` and `probe.main --damage` once each on the
+150 files with seed 2519. Load ended at 4.18, 5.64, 6.26. Each ran
+300000 cases. The slowest calls took 0.207 and 0.143 ms rounded up.
+`/usr/bin/time -l` reported peak footprints of 2359584 and 2130208
+bytes. The six `stress.py` cases ran 31 times each. The 500-node cycle
+drew and the five oversized inputs returned line errors.
+
+The reader checks use [a headless drive](../../app/proof/chart) and
+[a separate private pasteboard test](../../app/proof/chart_board.m).
+I checked the viewer and failure images and extracted text from both
+PDFs to confirm the controls were absent. The viewer magnifies a cached
+bitmap. These checks do not cover a live window or a physical display.
+
 ## Source fidelity and full-panel fit, December 26
 
 The release probe returned 150 drawings. **40 of 150 earned full source

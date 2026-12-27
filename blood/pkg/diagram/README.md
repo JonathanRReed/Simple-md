@@ -1,6 +1,6 @@
 # Native diagrams
 
-This package parses and lays out subsets of 33 Mermaid families in Blood 0.0.23.
+This package parses and lays out subsets of 35 Mermaid families in Blood 0.0.23.
 It uses Pele 1.8.0 as the reference. See [NOTICES](NOTICES) for the license.
 Blood's mermaid package supplies the scene types, text measurement interface,
 palette and headless SVG exporter. No parser or layout call goes to that package.
@@ -64,6 +64,13 @@ Call `diagram.draw(bytes, style)` for UTF-8 with a fixed text measure.
 Call `diagram.render(source, style, measure)` with a `mermaid.TextMeasure` for
 host fonts. Supply a `mermaid.Style.light()` or `mermaid.Style.dark()` palette
 and adjust its fields before rendering. Coordinates and font sizes use points.
+
+The reader opens a diagram in the picture viewer. Click the diagram, then
+use + or - to zoom, scroll to pan, and press 0 to fit. Copy SVG uses
+`diagram.svg`, which emits a static fragment with a namespace and viewBox.
+The fragment has no IDs or external references. Copy Picture sends PNG
+data to the pasteboard. Copy Source also works after a layout error.
+Printing uses the source and omits the controls.
 
 Use `Drawing.kind` for dispatch. The shared `scene` stores flat fills, triangles,
 strokes and text runs. Its own kind field has only the four Blood variants.
@@ -129,6 +136,8 @@ the source. A family count alone says little about document coverage.
 
 | Header | Accepted input |
 | --- | --- |
+| json | One object with one scalar property per line, up to 32768 bytes |
+| yaml | Indented plain mappings without aliases, tags or imports |
 | treeView-beta | Indented file and directory names with an optional title |
 | ishikawa, ishikawa-beta | An effect, causes and one level of details |
 | info | The header alone identifies the local renderer |
@@ -141,13 +150,17 @@ the source. A family count alone says little about document coverage.
 | wardley-beta | Anchors, components with coordinates and dependencies |
 | railroad-ebnf-beta | Named sequences of literals and references |
 
+The [mapping tests](data_tests.blood) also cover unsupported headers and
+resource syntax. ZenUML, c4-beta, grid layout and non-EBNF railroad
+grammars return an error with the source line.
+
 The page adapter and accessibility tree are outside this package.
 
 ## Author styling and layout
 
 I checked the [syntax pages at the fixture revision](https://github.com/mermaid-js/mermaid/tree/ef22d26f0e006097633e95145c004f625708b6da/packages/docs/syntax)
 and the [generated grammars](https://github.com/mermaid-js/mermaid/tree/ef22d26f0e006097633e95145c004f625708b6da/v13/docs/syntax).
-The tables describe the 33 families this package recognizes. They group
+The tables describe the 35 families this package recognizes. They group
 related settings by what they change. They do not certify every property,
 combination of settings or version of Mermaid.
 
@@ -159,12 +172,13 @@ the [fixture audit](fidelity.tsv), even when the omission is intentional.
 
 | Statement or option | Status | Scope and reason |
 | --- | --- | --- |
-| `style`, `classDef`, `class`, `:::`, class diagram `cssClass` | Honored in part | Flowchart, class, ER, state and requirement nodes accept fills, strokes, widths, text color and bold weight. Direct paint takes priority. Groups accept a subset of the same colors. Selectors, inheritance, combined classes and inline typography are incomplete. |
-| `fill`, `stroke`, `color`, `border`, `stroke-width`, `font-weight`, `stroke-dasharray` | Honored in part | Named and hex colors, simple solid borders, numeric widths, bold and a fixed dash pattern on box outlines. CSS functions containing commas in property lists, arbitrary dash patterns and custom shape outlines are incomplete. |
+| `style`, `classDef`, `class`, `:::`, class diagram `cssClass` | Honored in part | Flowchart, class, ER, state, block and requirement nodes accept fills, strokes, widths, text color and bold weight. Direct paint takes priority. Groups accept a subset of the same colors. Selectors, inheritance, combined classes and inline typography are incomplete. |
+| `fill`, `stroke`, `color`, `border`, `stroke-width`, `font-weight`, `stroke-dasharray` | Honored in part | RGB, named and hex colors, simple solid borders, numeric widths, bold and a fixed dash pattern on box outlines. Arbitrary dash patterns and custom shape outlines are incomplete. |
 | `linkStyle` with zero-based indexes or `default` | Honored in part | Graph lines, normal arrowheads and captions use stroke, width, dash and text colors. Curve interpolation, edge classes and CSS cascades are incomplete. |
-| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. Secondary, tertiary, background, chart series and type-specific palettes are incomplete. |
+| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. The background and edge label background accept overrides. Sequence notes use secondary colors. Groups use tertiary colors. Series and family-specific variables remain incomplete. |
 | `fontSize`, `nodeSpacing`, `rankSpacing` | Honored in part | Bounded numeric inputs with optional px suffix. Minimum gaps, dense layouts and family-specific measurements can override them. |
-| `theme`, `look`, `handDrawnSeed`, `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
+| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. Without a theme the reader supplies its own colors. Neo and Redux use approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
+| `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
 | `layout`, `defaultRenderer`, ELK, Dagre, grid placements, gaps, stacking, line hops, alignment, corner radius and layout seeds | Not honored | The engine has its own placement algorithms. Explicit directions work where listed below. The engine does not reproduce other layout engines. |
 | `useMaxWidth`, viewport height and responsive scaling | Not wanted | The reader owns zoom and horizontal scrolling. The fit test measures a separate 720 by 480 point panel. |
 | `click`, callbacks, links, HTML, remote images, icon packs, external CSS classes, animations, `securityLevel` | Not wanted | Document content cannot execute or load resources. Some link targets produce underlines. Static export does not play animations. |
@@ -185,9 +199,9 @@ substitution and display scale need separate checks in the reader.
 | C4 | UpdateElementStyle bgColor, borderColor and fontColor. UpdateRelStyle lineColor and textColor. External nodes have dashed outlines. UpdateLayoutConfig c4ShapeInRow and c4BoundaryInRow set limits for loose rows. | Connected graphs use ranks instead of fixed row counts. Rel direction suffixes do not choose ports. offsetX and offsetY apply only if the new label clears the drawing. A refused move adds an unapplied item. Sprites, tags and links stay inert. |
 | Architecture | Local symbols, text icons, side ports, group endpoints, sibling row and column alignment, junctions, edge captions and orthogonal bends | Cross-group alignment depends on compatible links. Force parameters randomize, seed, edgeElasticity, idealEdgeLengthMultiplier, nodeSeparation, numIter, iconSize and padding are not implemented. |
 | Git | LR, TB and BT, branch order, mainBranchName, showBranches, showCommitLabel, parallelCommits, IDs, multiple tags, highlights, reverse marks and cherry picks | rotateCommitLabel, mainBranchOrder, arbitrary commit messages, nodeRadius, legacy spacing and branch palette variables. Labels remain horizontal. |
-| Sequence | Aliases, participant types, autonumber, activations, loops, notes, rect highlights, box tints, messageAlign, noteAlign and inline wrap | Theme-specific actor, note and signal settings, diagramMarginX/Y, participant spacing, mirror placement, global wrapping, par_over, advanced arrows and some frame labels |
+| Sequence | Aliases, participant types, autonumber, activations, loops, notes, rect highlights, box tints, messageAlign, noteAlign, actor and note colors, signal ink and inline wrap | diagramMarginX/Y, participant spacing, mirror placement, global wrapping, par_over, advanced arrows and some frame labels |
 | Mind map | Indentation, common topic outlines and quoted markup | Icon packs, topic CSS classes, depth palettes, tidy-tree layout and padding |
-| Block | Explicit columns and square cells, simple vertical stacks | Spans, spaces, arbitrary shapes, connections, class styles and nested grid placement |
+| Block | Explicit columns, styled square cells and simple vertical stacks | Spans, spaces, arbitrary shapes, connections and nested grid placement |
 | Gantt | Date and duration inputs, sections, milestones, dependencies, exclusions and vertical markers | Custom CSS, compact display mode, tick intervals, calendar and axis formatting, marker styling and theme controls |
 | Journey | Section order, scores and people | Actor colors, custom dimensions, margins and task text placement |
 | Timeline | Sections, periods and event order | Direction, custom colors, per-period color rotation and padding |

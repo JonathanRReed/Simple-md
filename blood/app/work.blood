@@ -6,6 +6,7 @@ pub enum Job {
     Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
+    ChartCopy { pane:u64, turn:u64, path:str, theme:page.Theme, vector:bool }
     Chart { pane: u64, path: str, theme: page.Theme }
     Decode { pane: u64, path: str, w: u32, h: u32 }
 }
@@ -32,7 +33,7 @@ pub linear struct News {
     summary: page.Summary = page.Summary.new()
 }
 
-pub struct Decoded { pub chart: Option<page.Chart> = .None, pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
+pub struct Decoded { svg:str = "", export_chart:bool = false, pub chart: Option<page.Chart> = .None, pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
 
 /// Why a file can't be shown.
 @derive(Copy, Eq)
@@ -81,6 +82,13 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                 tell(move n,out)
             }
             .Read { pane, turn, path, measures, know } => read_file(pane, turn, path, measures, know, out)
+            .ChartCopy { pane,turn,path,theme,vector } => {
+                let n = news(pane,turn,path)
+                let x = chart_output(path,theme,vector)
+                x.export_chart = true
+                n.photo = .Some(move x)
+                tell(move n,out)
+            }
             .Chart { pane, path, theme } => {
                 let n = news(pane, 0, path)
                 n.photo = .Some(chart(path, theme))

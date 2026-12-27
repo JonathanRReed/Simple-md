@@ -135,7 +135,7 @@ fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Sty
             let radius: f32 = match n.shape {
                 .Circle | .DoubleCircle | .Stadium => r.h/2.0
                 .Rounded | .Cylinder => 8.0
-                _ => 1.0
+                _ => if d.neo { 7.0 } else { 1.0 }
             }
             let dashed = n.style.dashed ?? false
             if !dashed { box(mut d,r.x,r.y,r.w,r.h,border,radius) }
@@ -160,7 +160,10 @@ fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Sty
         }
         _ => polygon(mut d,r,n.shape,c,border)
     }
-    for k in first..d.scene.strokes.len() { d.scene.strokes[k].width = sw }
+    for k in first..d.scene.strokes.len() {
+        d.scene.strokes[k].width = sw
+        if n.style.dashed ?? false { d.scene.strokes[k].dash_period = 6.0 }
+    }
 }
 
 // Compare the longer side in a 3:2 viewport, penalizing lost text size.
@@ -176,6 +179,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     let n = g.nodes.len()
     let base = g.groups.len()
     let dense = d.kind.starts_with("C4") && n>=6 && base>0
+    let deployment = dense && d.kind=="C4Deployment" && base>=n
     let tight = dense && g.edges.len()>=8
     let fan = Vec.filled(if g.state { n } else { 0 },0u64)
     if g.state {
@@ -186,7 +190,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     }
     for node in g.nodes {
         let er = d.kind=="erDiagram"
-        let limit: f32 = if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
+        let limit: f32 = if deployment { 246.0 } else if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
         let t = measured_lines(node.label,m,st.font_pt,limit,g.state)
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
@@ -196,7 +200,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             if icon=="junction" { r = mermaid.Rect.new(0.0,0.0,10.0,10.0) }
             else if dense {
                 t.pitch = st.font_pt*1.06
-                if tight { r.w = t.w+14.0 }
+                if tight || deployment { r.w = t.w+14.0 }
                 t.h = t.pitch*t.lines.len().to_f32()
                 r.h = t.h+if node.shape==.Cylinder { 30.0 } else { 16.0 }
             } else if d.kind=="architecture-beta" {
@@ -223,20 +227,25 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             else { r.w = if node.shape==.Diamond { 34.0 } else { 16.0 }
                 r.h = r.w }
         }
+        if g.divided.contains(node.key) { r.h+=16.0 }
         b.rects.push(r)
         text.push(move t)
     }
     for group in g.groups {
         let t = measure(group.title,m,st.font_pt,if d.kind=="architecture-beta" { 144.0 } else { 250.0 })
+        if deployment {
+            t.pitch = st.font_pt*1.1
+            t.h = t.pitch*t.lines.len().to_f32()
+        }
         let extra: f32 = if g.icons.contains(group.key) { 28.0 } else { 0.0 }
-        let margin: f32 = if d.kind=="architecture-beta" && n>6 { 10.0 } else { 15.0 }
+        let margin: f32 = if deployment { 8.0 } else if d.kind=="architecture-beta" && n>6 { 10.0 } else { 15.0 }
         b.rects.push(mermaid.Rect.new(0.0,0.0,t.w+extra,if t.h>0.0 { t.h+margin } else { 0.0 }))
         titles.push(move t)
     }
-    let title = measure(g.title ?? "",m,st.font_pt,500.0)
+    let title = measure(g.title ?? "",m,st.font_pt,if deployment { 960.0 } else { 500.0 })
     b.rects.push(mermaid.Rect.new(0.0,0.0,title.w,if title.h>0.0 { title.h+16.0 } else { 0.0 }))
     for edge in g.edges {
-        let t = measure(edge.label ?? "",m,st.edge_font_pt,if d.kind=="architecture-beta" { 132.0 } else if tight && (g.nodes[edge.from.index()].subgraph is .None || g.nodes[edge.to.index()].subgraph is .None) { 90.0 }
+        let t = measure(edge.label ?? "",m,st.edge_font_pt,if d.kind=="architecture-beta" { 132.0 } else if deployment { 145.0 } else if tight && (g.nodes[edge.from.index()].subgraph is .None || g.nodes[edge.to.index()].subgraph is .None) { 90.0 }
             else if tight { 164.0 } else { 200.0 })
         if dense {
             t.pitch = st.font_pt*1.1
@@ -252,8 +261,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         other.rects = b.rects.clone()
         other.tracks = b.tracks.clone()
     }
-    if !place(mut b,g,st) { return false }
-    if (b.rects[n+base].w>700.0 || b.rects[n+base].h>820.0) && g.flexible {
+    let packed = deployment && deployment_grid(mut b,g)
+    if !packed && !place(mut b,g,st) { return false }
+    if (b.rects[n+base].w>700.0 || b.rects[n+base].h>820.0) && !packed && g.flexible {
         let original = g.dir
         // Keep the external actors beside the boundary. Stack its
         // contents vertically to avoid an unreadably long pipeline.
@@ -290,10 +300,20 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         let sub = g.groups[i]
         let r = b.rects[n+i]
         let t = titles[i]
-        let area = mermaid.Rect.new(r.x,r.y+if d.kind=="architecture-beta" && n>6 { 5.0 } else { 10.0 },r.w,t.h)
+        let area = mermaid.Rect.new(r.x,r.y+if deployment || (d.kind=="architecture-beta" && n>6) { 5.0 } else { 10.0 },r.w,t.h)
         if d.kind.starts_with("C4") || d.kind=="architecture-beta" {
-            area.x+=if tight { 12.0 } else if d.kind.starts_with("C4") { group_padding(b,n+i)-4.0 } else { 12.0 }
+            area.x+=if deployment { 8.0 } else if tight { 12.0 } else if d.kind.starts_with("C4") { group_padding(b,n+i)-4.0 } else { 12.0 }
             area.w = t.w
+            if d.kind=="architecture-beta" {
+                // Put the heading between incoming vertical runs when it fits.
+                let x = area.x
+                let width = area.w+if g.icons.contains(sub.key) { 28.0 } else { 0.0 }
+                for child in b.children[n+i] {
+                    let cx = b.rects[child].center().x
+                    if cx>=x-6.0 && cx<=x+width+6.0 { x = cx+8.0 }
+                }
+                if x+width<r.right()-6.0 { area.x = x }
+            }
             if g.icons.lookup(sub.key) is .Some(icon) {
                 symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.text)
                 area.x+=28.0
@@ -307,6 +327,12 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             }
             continue
         }
+        let frame = st.cluster_fill
+        if d.color_groups {
+            let tint = series_color(i,luminance(st.surface)<0.3)
+            tint.a = 0.14
+            frame = over_page(tint,st.surface)
+        }
         if g.state || d.kind.starts_with("C4") || d.kind=="architecture-beta" {
             let depth: u64 = 0
             let parent = sub.parent
@@ -317,17 +343,32 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             let wash = st.node_fill
             wash.a = std.num.min(0.85,0.40+0.12*depth.to_f32())
             let border = sub.style.stroke ?? st.cluster_border
+            if d.kind=="architecture-beta" {
+                border = st.line
+                border.a = 0.55
+                border = over_page(border,st.surface)
+                wash = st.cluster_border
+                wash.a = 0.10+depth.to_f32()*0.035
+            }
             box(mut d,r.x,r.y,r.w,r.h,border,10.0)
-            box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,sub.style.fill ?? over_page(wash,st.surface),9.0)
+            box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,sub.style.fill ?? (if d.color_groups { frame } else { over_page(wash,st.surface) }),9.0)
             if !t.lines.is_empty() {
-                let y = area.bottom()+8.0
+                let y = area.bottom()+if deployment { 3.0 } else { 8.0 }
+                if d.kind=="architecture-beta" {
+                    box(mut d,r.x+1.0,y,r.w-2.0,r.bottom()-y-1.0,st.surface,9.0)
+                    box(mut d,r.x+1.0,y,r.w-2.0,9.0,st.surface,0.0)
+                }
                 rule(mut d,r.x,y,r.right(),y,border,false)
             }
         } else {
-            box(mut d,r.x,r.y,r.w,r.h,sub.style.fill ?? st.cluster_fill,6.0)
+            box(mut d,r.x,r.y,r.w,r.h,sub.style.fill ?? frame,6.0)
             outline(mut d,r.x,r.y,r.w,r.h,sub.style.stroke ?? st.cluster_border)
         }
+        let start = d.scene.labels.len()
         text_runs(mut d.scene,t,area,i.to_u32(),st.font_pt,st.text,false)
+        if d.kind=="architecture-beta" {
+            for j in start..d.scene.labels.len() { d.scene.labels[j].font.weight = 600 }
+        }
     }
     for i in 0..n {
         let node = g.nodes[i]
@@ -349,6 +390,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             box(mut d,r.x,r.y,r.w,r.h,st.node_border,8.0)
             box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,st.node_fill,7.0)
         } else { draw_shape(mut d,node,r,st) }
+        if g.divided.contains(node.key) {
+            rule(mut d,r.x,r.y+10.0,r.right(),r.y+10.0,node.style.stroke ?? st.node_border,false)
+        }
         let t = text[i]
         d.scene.nodes.push(mermaid.LayoutNode { id:node.id,key:node.key.clone(),shape:node.shape,rect:r,lines:t.lines.clone(),style:node.style.clone(),rank:b.ranks[i],order:i.to_u32() })
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
@@ -357,6 +401,8 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             properties(mut d,t,r,st,(base+i).to_u32())
         } else {
             let body = r
+            if g.divided.contains(node.key) { body.y+=10.0
+                body.h-=10.0 }
             if dense && node.shape==.Cylinder {
                 body.y+=14.0
                 body.h-=14.0

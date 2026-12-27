@@ -2,11 +2,19 @@
 /// from the document or changes the page's scroll position.
 namespace app
 
-fn gallery(shots: [page.Shot], photos: Photos, x: f32, y: f32) -> Picker {
+fn gallery(shots: [page.Shot], photos: Photos, charts: Map<str,page.Chart>, x: f32, y: f32) -> Picker {
     let g = Picker { kind: PICTURE, zoom: 0.0 }
     for shot in shots {
-        if page.is_chart(shot.path) || !photos.loaded(shot.path) { continue }
-        if shot.at.holds(x,y) && shot.clip.holds(x,y) { g.selected = g.items.len() }
+        if !photos.loaded(shot.path) { continue }
+        let selected = shot.at.holds(x,y) && shot.clip.holds(x,y)
+        if page.is_chart(shot.path) {
+            if charts.get_view(shot.path) is .Some(c) && c.error=="" {
+                if selected { g.selected = g.items.len() }
+                g.items.push(chart_choice(shot.path,c))
+            }
+            continue
+        }
+        if selected { g.selected = g.items.len() }
         g.items.push(Choice { title: name_of(shot.path), hint: "", path: shot.path.clone(), at: g.items.len() })
     }
     g
@@ -14,16 +22,20 @@ fn gallery(shots: [page.Shot], photos: Photos, x: f32, y: f32) -> Picker {
 
 fn Pane.view_picture(mut p: Pane) needs { Mac, ui.WindowHost } {
     if !p.ready || p.part || (p.editor.client != 0 && !p.editor.split) || p.editor.search || p.editor.marked.at != ui.MAC_NONE { return }
-    let g = gallery(p.stage.seen.shots,p.photos,p.mouse.0,p.mouse.1)
+    let g = gallery(p.stage.seen.shots,p.photos,p.page.room.charts,p.mouse.0,p.mouse.1)
     if g.items.is_empty() { return p.tell("No loaded picture in view.") }
     p.picker = move g
     p.dirty = true
     Mac.picker(p.host,1)
 }
 
-fn Pane.picture_event(mut p: Pane, ev: ui.engine.HostEvent) needs { Mac } {
+fn Pane.picture_event(mut p: Pane, ev: ui.engine.HostEvent, mut o: Office,jobs: std.sync.Channel<Job>) needs { Mac,ui.WindowHost } {
     let n = p.picker.items.len()
-    if ev.kind == 7 {
+    let was = p.picker.selected
+    if ev.kind==6 && p.picker.diagram_open() {
+        p.picker.pan_x+=ev.a.to_f32()/16.0
+        p.picker.pan_y+=ev.b.to_f32()/16.0
+    } else if ev.kind == 7 {
         if ev.a == 27 || ev.a == 13 { return p.dismiss_picker() }
         if ev.a == 43 || ev.a == 61 { p.picker.magnify(LARGER) }
         if ev.a == 49 { p.picker.zoom = 1.0 }
@@ -34,12 +46,24 @@ fn Pane.picture_event(mut p: Pane, ev: ui.engine.HostEvent) needs { Mac } {
     } else if ev.kind == 4 {
         let x = ev.a.to_f32()/16.0
         let y = ev.b.to_f32()/16.0
+        if p.picker.diagram_open() && y>=p.h-42.0 {
+            for i in 0u64..3 {
+                if copy_area(p.w,p.h,i).holds(x,y) { return p.copy_chart(mut o,jobs,i) }
+            }
+            return
+        }
         if n > 1 && x < 48.0 { p.picker.selected = (p.picker.selected+n-1)%n }
         else if n > 1 && x >= p.w-48.0 && y > p.top+42.0 { p.picker.selected = (p.picker.selected+1)%n }
         else if !p.stage.seen.shots.is_empty() && p.stage.seen.shots[0].at.holds(x,y) && y > p.top+42.0 {
             p.picker.zoom = if p.picker.zoom == 0.0 { 1.0 } else { 0.0 }
         } else { return p.dismiss_picker() }
     } else { return }
+    if was!=p.picker.selected {
+        p.picker.chart_request = 0
+        p.picker.loading = false
+        p.picker.pan_x = 0.0
+        p.picker.pan_y = 0.0
+    }
     p.dirty = true
 }
 
@@ -54,14 +78,26 @@ fn Picker.picture(mut g: Picker, mut s: Stage, mut photos: Photos, t: page.Theme
         s.symbol("chevron.left",16.0,all.h*0.5,16.0,ink,all,5,true)
         s.symbol("chevron.right",all.w-32.0,all.h*0.5,16.0,ink,all,5,true)
     }
-    let size = page.Shaper.picture(item.path)
+    let diagram = page.is_chart(item.path)
+    let size = if diagram { item.diagram_size } else { page.Shaper.picture(item.path) }
+    if diagram {
+        for i in 0u64..3 {
+            let area = copy_area(all.w,all.h,i)
+            let label = if i==0 { "Copy SVG" } else if i==1 { "Copy Picture" } else { "Copy Source" }
+            let _ = s.say(label,area.x+6.0,area.y+23.0,13.0,500,page.solid(t.link,255),area,true)
+        }
+    }
     if size.w <= 0.0 || size.h <= 0.0 { return }
     let w = std.num.max(all.w - if n > 1 { 96.0 } else { 40.0 },1.0)
-    let h = std.num.max(all.h-top-62.0,1.0)
+    let h = std.num.max(all.h-top-if diagram { 90.0 } else { 62.0 },1.0)
     let fit = std.num.min(w/size.w,h/size.h)
     g.fit_zoom = fit*scale
     let by = if g.zoom == 0.0 { fit } else { g.zoom/scale }
-    let at = box((all.w-size.w*by)/2.0,top+42.0+(h-size.h*by)/2.0,size.w*by,size.h*by)
+    let dx = std.num.max(0.0,(size.w*by-w)/2.0)
+    let dy = std.num.max(0.0,(size.h*by-h)/2.0)
+    g.pan_x = std.num.clamp(g.pan_x,-dx,dx)
+    g.pan_y = std.num.clamp(g.pan_y,-dy,dy)
+    let at = box((all.w-size.w*by)/2.0+g.pan_x,top+42.0+(h-size.h*by)/2.0+g.pan_y,size.w*by,size.h*by)
     s.seen.clear()
     s.seen.shots.push(page.Shot { path: item.path.clone(), at, clip: box(0.0,top+42.0,all.w,h) })
     s.page(mut photos,scale,0.0)
@@ -75,4 +111,53 @@ fn Picker.magnify(mut g: Picker, tag: i32) {
         if tag == LARGER && steps[i] > current { g.zoom = steps[i]; return }
         if tag == SMALLER && steps[8-i] < current { g.zoom = steps[8-i]; return }
     }
+}
+
+fn Picker.diagram_open(g: Picker) -> bool {
+    g.kind==PICTURE && g.selected<g.items.len() && page.is_chart(g.items[g.selected].path)
+}
+
+priv fn chart_choice(path:str,c:page.Chart) -> Choice {
+    let w = std.f32.ceil(c.w).to_u32()
+    let h = std.f32.ceil(c.h).to_u32()
+    Choice { title:"$w × $h    ${c.caption}",hint:"",path:path.clone(),diagram_size:page.Size { w:c.w,h:c.h } }
+}
+
+fn Pane.view_chart(mut p:Pane,path:str) needs { Mac,ui.WindowHost } {
+    let .Some(c) = p.page.room.charts.get_view(path) else { return }
+    if c.error!="" { return }
+    p.picker = Picker { kind:PICTURE,zoom:0.0,items:[chart_choice(path,c)] }
+    p.dirty = true
+    Mac.picker(p.host,1)
+}
+
+priv fn copy_area(w:f32,h:f32,i:u64) -> page.Rect {
+    let step = std.num.min(110.0,w/3.0)
+    box((w-3.0*step)/2.0+step*i.to_f32(),h-40.0,step,36.0)
+}
+
+fn Pane.copy_chart(mut p:Pane,mut o:Office,jobs:std.sync.Channel<Job>,action:u64) needs { Mac,ui.WindowHost } {
+    let path = p.picker.items[p.picker.selected].path.clone()
+    p.picker.chart_request = 0
+    p.picker.loading = false
+    if action==2 { return p.put_away(mut o,path[2..path.len()].clone()) }
+    let turn = ui.WindowHost.now_ns()
+    if jobs.try_send(.ChartCopy { pane:p.id,turn,path,theme:p.theme.clone(),vector:action==0 }) is .Ok(_) {
+        p.picker.chart_request = turn
+        p.picker.loading = true
+    } else { p.tell("Could not prepare the diagram.") }
+}
+
+fn Pane.finish_chart_copy(mut p:Pane,mut o:Office,x:Decoded,turn:u64) needs { Mac,ui.WindowHost } {
+    if !p.picker.diagram_open() || p.picker.chart_request!=turn { return }
+    p.picker.loading = false
+    p.picker.chart_request = 0
+    if x.path!=p.picker.items[p.picker.selected].path || !p.selected || (!o.headless && Mac.key()!=p.host) { return }
+    if (x.svg=="" && x.pixels.is_empty()) ||
+        (!o.headless && Mac.copy_chart(x.svg,x.pixels,x.w,x.h,if o.testing { 1 } else { 0 })==0) {
+        p.tell("Could not copy the diagram.")
+        return
+    }
+    o.copied = if x.svg!="" { x.svg.clone() } else { "PNG ${x.w} × ${x.h}" }
+    p.dirty = true
 }
