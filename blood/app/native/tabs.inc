@@ -37,6 +37,20 @@ static CGFloat titleHeight(NSWindow *w) { return MAX(0,w.contentView.bounds.size
 - (void)choose:(id)sender { (void)sender; [self accessibilityPerformPress]; }
 @end
 
+// Same names get the nearest folders that tell them apart. VoiceOver and the Window menu say the whole path.
+static NSString *shortName(SmTabs *bar, SmTab *tab) {
+    NSArray<NSString *> *parts = tab.path.pathComponents;
+    NSString *name = parts.lastObject;
+    if (!name || [tab.accessibilityLabel isEqual:name]) return tab.accessibilityLabel;
+    for (NSUInteger n=2;n<=parts.count;n++) {
+        NSString *end = [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(parts.count-n,n)]];
+        NSUInteger same = 0;
+        for (SmTab *other in bar.tabs) same += [other.path isEqual:end] || [other.path hasSuffix:[@"/" stringByAppendingString:end]];
+        if (same<2) return [NSString stringWithFormat:@"%@ — %@",name,end.stringByDeletingLastPathComponent];
+    }
+    return tab.accessibilityLabel;
+}
+
 @implementation SmTabs
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isAccessibilityElement { return !self.hidden; }
@@ -138,7 +152,7 @@ static CGFloat titleHeight(NSWindow *w) { return MAX(0,w.contentView.bounds.size
             [self.paper setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,1,1) xRadius:6 yRadius:6] fill];
         }
-        [tab.accessibilityLabel drawInRect:NSInsetRect(r,25,6) withAttributes:attrs];
+        [shortName(self,tab) drawInRect:NSInsetRect(r,25,6) withAttributes:attrs];
         if (i==self.hover) [@"×" drawInRect:NSMakeRect(x+3,4,22,20) withAttributes:attrs];
         else if (tab.edited) { [self.ink setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+11,11,6,6)] fill]; }
         if (tab.pinned) [@"•" drawInRect:NSMakeRect(NSMaxX(r)-24,6,22,16) withAttributes:attrs];

@@ -31,7 +31,8 @@ pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk }
     let log = "$dir/draft-${Disk.nonce()}.smd"
     let base = encoded(shot)?
     let header = std.bytes.Bytes.new()
-    header.push_u64_le(MAGIC)
+    let literal = !shot.text().file().bom && std.bytes.starts_with(base,b"\xEF\xBB\xBF")
+    header.push_u64_le(if literal { MAGIC+1 } else { MAGIC })
     header.push_u64_le(shot.rev)
     header.push_u64_le(path.len())
     header.push_u64_le(base.len())
@@ -118,6 +119,10 @@ pub fn Journal.close(move j: Journal) needs { Disk } fails { Problem } {
 /// Only after a durable successor at this exact revision.
 pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
     defer j.close()?
+    j.remove(saved_rev)?
+}
+
+pub fn Journal.remove(j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
     if j.failed || j.rev != saved_rev { fail .Sequence }
     Disk.verify_name(j.fd, j.path)?
     Disk.remove(j.path)?

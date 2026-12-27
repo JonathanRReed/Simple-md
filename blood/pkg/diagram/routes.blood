@@ -59,7 +59,7 @@ fn anchor(r: mermaid.Rect,shape: mermaid.NodeShape,h: bool,sign: f32,delta: f32)
             if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w) }
         }
         .Trapezoid | .TrapezoidAlt | .Parallelogram | .ParallelogramAlt => {
-            offset = 0.0
+            if h { offset = 0.0 }
             if h { extent-=0.5*std.num.min(r.h*0.25,r.w*0.2) }
         }
         .Hexagon => { offset = 0.0 }
@@ -117,9 +117,14 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         }
     }
     for index in 0..faces.len() {
-        let face = std.mem.take(mut faces[index])
-        if face.is_empty() { continue }
-        if face.len()>1 { face.sort() }
+        if faces[index].is_empty() { continue }
+        if faces[index].len()==1 {
+            let (_,idx) = faces[index][0]
+            if offsets[idx]==1e9 { offsets[idx] = 0.0 }
+            continue
+        }
+        let face = faces[index].clone()
+        face.sort()
         let fits = true
         let prev: f32 = -1e9
         for (_,idx) in face {
@@ -147,6 +152,67 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         for k in 0..face.len() {
             let (_,idx) = face[k]
             offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step
+        }
+    }
+    // Where a wide face overlaps a narrower one, project the
+    // narrow port onto it without crossing its neighbours.
+    if !g.table && g.icons.is_empty() {
+        for i in 0..g.edges.len() {
+            let edge = g.edges[i]
+            let t = b.tracks[i]
+            if edge.label is .Some(_) || t.looped || t.points.is_empty() { continue }
+            let u = end_id(edge,true,n)
+            let v = end_id(edge,false,n)
+            if u>=n || v>=n { continue }
+            let h = t.horizontal
+            let forward = along(b.rects[u].center(),h)<along(b.rects[v].center(),h)
+            for j in 0u64..2 {
+                let id = if j==0 { u } else { v }
+                let other = if j==0 { v } else { u }
+                if g.nodes[id].shape!=.Rect && g.nodes[id].shape!=.Rounded { continue }
+                let r = b.rects[id]
+                let w = if h { r.h } else { r.w }
+                let s = b.rects[other]
+                if w<=(if h { s.h } else { s.w }) { continue }
+                let target = along(s.center(),!h)+offsets[2*i+1-j]-along(r.center(),!h)
+                let room = w/2.0-8.0
+                if room<=0.0 || std.f32.abs(target)>room+8.0 { continue }
+                let x = std.num.clamp(target,-room,room)
+                let face = 4*id+(if h { 2 } else { 0 })+if forward==(j==0) { 1 } else { 0 }
+                let old = offsets[2*i+j]
+                let clear = true
+                for (_,k) in faces[face] {
+                    if k!=2*i+j && (std.f32.abs(offsets[k]-x)<10.0 || (offsets[k]-x)*(offsets[k]-old)<0.0) { clear = false }
+                }
+                if clear { offsets[2*i+j] = x }
+            }
+        }
+    }
+    if g.state {
+        for face in faces {
+            if face.len()!=2 { continue }
+            let (_,i) = face[0]
+            let (_,j) = face[1]
+            if i%2!=1 || j%2!=1 { continue }
+            let a = g.edges[i/2]
+            let z = g.edges[j/2]
+            if a.from_subgraph is .Some(_) || z.from_subgraph is .Some(_) || a.to_subgraph is .Some(_) ||
+                a.label is .Some(_) || z.label is .Some(_) || b.tracks[i/2].points.len()!=1 || b.tracks[j/2].points.len()!=1 { continue }
+            let h = b.tracks[i/2].horizontal
+            let r = b.rects[a.to.index()]
+            let side = if along(b.rects[a.from.index()].center(),h)<along(r.center(),h) { 1u64 } else { 0u64 }
+            let face_id = (if h { 2u64 } else { 0u64 })+side
+            if faces[4*a.from.index()+face_id].len()!=1 || faces[4*z.from.index()+face_id].len()!=1 { continue }
+            if g.nodes[a.to.index()].shape!=.Rounded { continue }
+            let x = along(b.rects[a.from.index()].center(),!h)-along(r.center(),!h)
+            let y = along(b.rects[z.from.index()].center(),!h)-along(r.center(),!h)
+            if x*y>=0.0 || std.f32.abs(x+y)>1.0 { continue }
+            let span = std.num.min(std.f32.abs(x),(if h { r.h } else { r.w })/2.0-8.0)
+            if span<6.0 { continue }
+            offsets[i] = if x<0.0 { -span } else { span }
+            offsets[j] = -offsets[i]
+            offsets[i-1] = 0.0
+            offsets[j-1] = 0.0
         }
     }
     offsets
@@ -188,13 +254,15 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     lanes[slot]+=1
     // Use the nearer free corridor. Its upper lane sits below the
     // title, above every child, with the same inset as the lower lane.
-    let top = h && v<node.center().y && lanes[slot]==1
+    let top = h && v<node.center().y && (lanes[slot]==1 || (!g.icons.is_empty() && node.y<r.center().y))
     let lane = if top {
         let edge = r.bottom()
         for child in b.children[parent] { edge = std.num.min(edge,b.rects[child].y) }
         edge-10.0
     } else if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
-    let reach: f32 = if lanes[slot]%2==1 { 30.0 } else { 12.0 }
+    let reach: f32 = if !h && sign<0.0 && !g.icons.is_empty() {
+        if lanes[slot]%2==1 { 12.0 } else { 36.0 }
+    } else if lanes[slot]%2==1 { 30.0 } else { 12.0 }
     let turn = u+sign*std.num.min(reach,std.f32.abs(boundary-u)/2.0)
     bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
     bend(mut s,h,turn,lane,boundary,lane,stroke.group,stroke)
@@ -246,15 +314,19 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
         let path: Vec<mermaid.Pt> = [start]
         let group = (base+i).to_u32()
-        let stroke = mermaid.Stroke { p0:start,p1:end,group,kind:.Line,color:st.line,width:if e.line==.Thick { 2.5 } else { st.stroke_width },dash_period:if e.line==.Dotted { 5.0 } else { 0.0 } }
+        let style = g.edge_ink.get(i) ?? mermaid.NodeStyle {}
+        let col = style.stroke ?? st.line
+        let stroke = mermaid.Stroke { p0:start,p1:end,group,kind:.Line,color:col,
+            width:style.stroke_width ?? (if e.line==.Thick { 2.5 } else { st.stroke_width }),
+            dash_period:if e.line==.Dotted || (style.dashed ?? false) { 5.0 } else { 0.0 } }
         if !t.looped && t.points.len()>1 { align_track(mut t,start,end) }
         let r = t.label
         let has = r.h>0.0 && e.line!=.Invisible
         if e.line!=.Invisible {
             let op = if i<rels.len() { rels[i].clone() } else { "" }
             let er = d.kind=="erDiagram"
-            let first = cap(mut d,e.head_from,start,side,sign,st.line,relation_space(before(op,"--"),er))
-            let last = cap(mut d,e.head_to,end,side,back,st.line,relation_space(after(op,"--"),er))
+            let first = cap(mut d,e.head_from,start,side,sign,col,relation_space(before(op,"--"),er))
+            let last = cap(mut d,e.head_to,end,side,back,col,relation_space(after(op,"--"),er))
             path.push(point(side,along(start,side)+sign*20.0,along(start,!side)))
             let current = first
             if t.compact {
@@ -329,7 +401,8 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                         beside = true
                     }
                 }
-                let bridge = !has && t.points.len()==1 && along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)
+                let direct_state = g.state && !has && t.points.len()==1
+                let bridge = !has && t.points.len()==1 && (direct_state || (along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)))
                 let steps = if bridge { 0 } else { t.points.len() }
                 for j in 0..steps {
                     let p = t.points[j]
@@ -361,7 +434,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     current = point(h,x+reach,y)
                     path.push(p)
                 }
-                if shallow {
+                if shallow && !direct_state {
                     stroke.p0 = current
                     stroke.p1 = last
                     d.scene.strokes.push(stroke)

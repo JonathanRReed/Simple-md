@@ -1,0 +1,29 @@
+help	keys	before	after	undos
+change	2x	abcdef	cdef	1
+motion	2wx	one two three	one two hree	1
+motion	wbdw	one two three	two three	1
+motion	eX	abc def	ac def	1
+motion	G0x	first\nlast	first\nast	1
+motion	jggx	one\ntwo	ne\ntwo	1
+motion	$x	abc	ab	1
+motion	^x	  abc	  bc	1
+motion	diw	one two	 two	1
+motion	daw	one two	two	1
+motion	maw`ax	one two	ne two	1
+visual	vld	abcd	cd	1
+visual	Vjd	one\r\ntwo\r\nthree	three	1
+change	dd	one\ntwo	two	1
+change	yyp	one\ntwo	one\none\ntwo	1
+change	"ayyj"ap	one\ntwo	one\ntwo\none	1
+change	rX	abc	Xbc	1
+change	x	👩‍🚀猫	猫	1
+insert	iX<Esc>	abc	Xabc	1
+insert	aZ<Esc>	abc	aZbc	1
+insert	AX<Esc>	abc	abcX	1
+insert	IY<Esc>	  abc	  Yabc	1
+change	ciwZ<Esc>	one two	Z two	1
+repeat	x.	abcd	cd	2
+repeat	dw.	one two three	three	2
+pattern	/cat<Enter>x	dog cat	dog at	1
+pattern	/cat<Enter>nx	dog cat cat	dog cat at	1
+pattern	?cat<Enter>x	dog cat cat	dog cat at	1

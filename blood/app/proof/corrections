@@ -1,0 +1,31 @@
+#!/bin/sh
+# The private board supplies one deterministic system replacement.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf 'teh' >"$tmp/prose.md"
+printf '\140\140\140\nteh\n\140\140\140' >"$tmp/code.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/prose.md
+menu 51
+key 63233 1
+key 32 0
+source-bytes the␠
+cmd z
+source-bytes teh␠
+cmd z
+source-bytes teh
+open $tmp/code.md
+menu 51
+key 63233 0
+key 63235 0
+key 63235 0
+key 63235 0
+key 32 0
+source-bytes \`\`\`␊teh␠␊\`\`\`
+cmd z
+cmd q
+quit?
+STEPS
+perl -e 'alarm 7; exec @ARGV' "$1" --window-drive "$tmp/steps"

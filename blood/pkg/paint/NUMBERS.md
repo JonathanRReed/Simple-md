@@ -4,6 +4,145 @@ Metal is the default. Set `SIMPLEMD_BLOOD_DRAW=cpu` before starting the
 ordinary app to try the CPU path. The switch applies to all its windows.
 Both paths use the same document commands and CoreText glyphs.
 
+## Posted keys and frame completion
+
+I tested c881a4e and a change to the CPU scroll estimate on the M4 Pro.
+For each sampled glyph the estimator checks the same position from both
+ends of the old command list. An exact match fixes the distance at zero.
+Other glyphs still use the column search. The renderer still compares all
+commands before it decides which pixels to keep.
+
+The probe posts a key to the inactive window, polls AppKit and serves the
+desk until the expected selection and a submission both arrive. Timing
+starts before constructing the event. It includes editing, layout, drawing
+and return from the app loop. CPU includes the Core Animation flush.
+Metal also waits for the command buffer fence. Neither includes the delay
+before the display shows the frame. The Metal wait uses a polling loop,
+which counts toward process CPU time.
+
+Each run inserts 40 letters at the start of a generated file. It then
+alternates left and right 40 times and repeats with Shift. It checks every
+selection and the saved bytes. It allows at least 16.67 ms between keys.
+No warmup samples were removed. The source view fits 60 complete lines at
+50% zoom. The wide case uses the full screen delegate callbacks and a
+1728 point width. It does not switch Spaces. Both cases use 2x and light
+appearance. I reversed renderer order between widths and file sizes.
+
+Each pair of times gives median/p95 in ms. Load gives the one minute
+average before and after the change, sampled at the end of each run.
+The last column gives median time through renderer entry after the change.
+Each file repeats a sentence with a line break and no blank lines.
+
+| Bytes | Width | Draw | Load | Type before | Type after | Move after | Shift after | Before draw |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10240 | 900 | cpu | 7.57/7.99 | 0.59/2.56 | 0.58/2.67 | 0.41/0.53 | 0.37/0.64 | 0.34 |
+| 10240 | 900 | metal | 7.13/8.15 | 1.80/7.25 | 1.92/5.33 | 1.57/3.35 | 1.69/2.33 | 0.36 |
+| 10240 | 1728 | metal | 7.13/8.15 | 2.44/9.23 | 2.58/8.60 | 2.24/4.93 | 2.08/3.67 | 0.35 |
+| 10240 | 1728 | cpu | 7.04/9.50 | 0.59/3.20 | 0.62/3.49 | 0.36/1.34 | 0.36/0.54 | 0.35 |
+| 10485760 | 900 | metal | 8.79/9.30 | 17.67/19.12 | 16.52/19.96 | 1.57/8.10 | 1.63/2.44 | 15.18 |
+| 10485760 | 900 | cpu | 8.79/8.87 | 15.98/18.59 | 15.35/20.90 | 0.35/0.50 | 0.33/0.54 | 15.13 |
+| 10485760 | 1728 | cpu | 9.05/8.80 | 16.40/18.90 | 15.34/16.18 | 0.36/1.15 | 0.37/0.72 | 15.12 |
+| 10485760 | 1728 | metal | 9.13/8.80 | 19.15/25.07 | 18.08/24.65 | 3.82/7.53 | 3.03/6.32 | 15.00 |
+
+The change gave no consistent end to end typing improvement. A separate
+C comparison of changes on 1,920 glyphs with a single insertion at the
+front took 65.66 microseconds before and 11.62 after at the median of
+five batches of 1,000 calls per version, load 7.16. That comparison
+excludes the rest of the frame.
+
+A blank line every eight lines cut median time before drawing on the
+900 point 10 MiB CPU run from 15.13 to 0.33 ms. This isolates a
+document shape effect but does not identify the function responsible.
+
+### Short paragraphs
+
+These runs use the same keys at 900 points, then switch to Read and
+scroll 42 points per step, reversing every 20 steps. The clock starts
+at the scheduled time, so a late start counts against the 8.33 ms budget.
+Each run has 120 steps. Memory is process footprint after scrolling.
+The last column gives process CPU seconds per minute for typing, scrolling
+and rest, extrapolated from the short samples. Rest uses the second of two
+1.1 second intervals. These rates include the driver and exclude WindowServer.
+The 1x callback is simulated. Resize initially reset it to the display scale.
+I discarded those runs and checked the scale on submission in the repeat.
+
+| Bytes | Scale and theme | Draw | Load | Type | Move p95 | Shift p95 | Scroll | Late | MiB | CPU s/min |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10485760 | 2x light | cpu | 7.98 | 0.55/2.54 | 1.67 | 1.75 | 1.59/3.29 | 0 | 160.1 | 4.49/7.55/0.015 |
+| 10485760 | 2x light | metal | 7.76 | 2.93/10.33 | 6.98 | 6.06 | 4.62/7.25 | 1 | 283.6 | 13.72/16.62/0.013 |
+| 10240 | 2x dark | cpu | 6.84 | 0.57/3.82 | 0.55 | 0.56 | 1.65/1.78 | 0 | 59.6 | 4.53/5.92/0.018 |
+| 10240 | 2x dark | metal | 6.87 | 2.32/8.33 | 4.27 | 4.52 | 3.81/6.23 | 0 | 181.8 | 10.09/19.06/0.022 |
+| 10240 | 2x light | cpu | 7.68 | 0.56/2.79 | 0.51 | 0.51 | 1.65/1.82 | 0 | 60.8 | 4.53/6.26/0.023 |
+| 10240 | 2x light | metal | 7.48 | 1.90/7.75 | 4.54 | 3.71 | 5.84/7.88 | 3 | 183.2 | 8.90/27.65/0.023 |
+| 10240 | 1x light | cpu | 5.42 | 0.55/2.22 | 0.44 | 0.57 | 1.41/1.53 | 0 | 35.1 | 3.54/4.11/0.127 |
+| 10240 | 1x light | metal | 5.63 | 1.30/3.92 | 1.53 | 1.78 | 2.94/3.03 | 0 | 156.9 | 5.46/8.64/0.023 |
+| 10240 | 1x dark | cpu | 5.38 | 0.52/3.59 | 0.48 | 0.41 | 1.38/1.49 | 0 | 34.0 | 3.21/3.82/0.018 |
+| 10240 | 1x dark | metal | 5.11 | 1.32/4.69 | 1.54 | 1.80 | 2.80/3.10 | 0 | 155.9 | 5.72/7.77/0.019 |
+
+Run from blood. The probe writes build/keys.txt. Groups 0 through 3
+cover typing, moving, selecting and scrolling. The three timing pairs
+give submission, completion and renderer entry. The final fields give
+CPU seconds per minute and footprint in MiB. Scroll adds misses and idle
+CPU seconds per minute.
+
+```sh
+tools/when-free true && WAIT=0 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 110 -- python3 -B pkg/paint/keys.py
+tools/when-free true && WAIT=0 ~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 150 -- env KEY_PARAGRAPHS=1 KEY_SCROLL=1 KEY_SCALE=1x KEY_THEME=dark python3 -B pkg/paint/keys.py
+```
+
+### Other checks
+
+In a separate 2x CPU run with KEY_DEBUG=1 and SMD_CHECK_PAINT=1,
+the first 40 keys produced 41 draws. Two painted all 3,020,400 pixels.
+The other 39 painted at most 22,707 pixels each. The second full draw
+came with a second submission during key five. The pool needs a complete
+image for a new backing buffer. This test does not measure compositor
+traffic or prove one line of damage for every key.
+
+The baseline resize proof at load 7.97 to 8.21 missed 0 of 360 deadlines
+on CPU and 209 on Metal. The worst CPU step took 6.96 ms, including
+3.54 ms in setFrame. The worst Metal step took 47.04 ms. It started
+35.15 ms late and spent 8.52 ms in the renderer and 2.15 ms after
+submission. These sweeps change dimensions every step, so they skip
+the same size motion estimate. A repeat with the change at load 6.83
+to 6.99 missed zero of 360 on both paths. CPU p95 ranged from 3.01 to
+5.28 ms and Metal from 6.25 to 7.70 ms. The worst CPU step spent 5.77
+of 8.14 ms in AppKit polling. Load differed and the change cannot explain
+the Metal result. I did not get a matched run at load 12.
+
+Ten alternating starts at load 5.09 to 5.48 gave medians of 92.84 ms
+for bare AppKit, 152.80 for CPU and 137.31 for Metal. Metal beat CPU
+nine times. The ten tab proof at load 5.30 to 5.33 used 270 switches per
+renderer. CPU took 3.05/6.32 ms and 54.30 MiB at rest. Metal took
+5.26/8.73 ms and 64.67 MiB. At 100 tabs CPU used 75.69 MiB.
+The last Metal launch had no log when the nested proof stopped. A separate
+retry gave 85.28 MiB. The commands were the tab round commands
+below with START_COUNT=10 and STARTS="floor probe metal". These runs
+used the default appearance and actual screen scale.
+
+At load 9.14 the pictures command below matched all 20,000 generated
+frames to full draws. Across 80 headless CPU and Metal pairs, the largest
+channel difference was one. Neither that check nor the scale and full
+screen callbacks establish physical display behavior. Sleep and wake on
+hardware, Spaces, mixed scale displays, display profiles, wide gamut
+images, screen recording, sharing and reduced transparency still need
+manual checks. The CPU life.py sleep and geometry cases passed with injected
+notifications and callbacks. Metal remains the default.
+
+Both paths passed the 26 default proofs plus tabs.py, commands.py and
+open_policy.py. The first Metal window proof still showed byte 804
+after the external prepend instead of 812. It passed on retry. The log
+does not show whether the watch or the reload missed the sample.
+Both paths passed atlases.py. The app links and config files passed
+9 tests, paint passed 3. UI passed 1,176 of 1,197 after the Mac shell
+retest. Five Mac probes had failed to compile with -Wshadow because
+the Metal readback locals hid the CPU dimensions. Renaming those locals
+fixed the builds and left the release executable byte identical.
+The 21 remaining failures cover missing platform sources, shader scripts,
+headers and example files. Check and lint exited successfully. UI lint
+gave 102 advisories. Tracked .m, .h and .inc files in pkg/ui/mac and
+app/native grew from 24,881 lines to 24,886.
+
 ## Incremental drawing
 
 The renderer keeps the commands that produced each buffer. It estimates

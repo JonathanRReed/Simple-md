@@ -1,0 +1,48 @@
+#!/bin/sh
+# Use tools/proofs APP vim-window.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf abc >"$tmp/note.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+menu 51
+stroke 7 x
+editor-value xabc
+cmd z
+menu 167
+vim-mode NORMAL
+stroke 7 x
+editor-value bc
+key 13 0
+key 9 0
+key 127 0
+editor-value bc
+stroke 34 i
+vim-mode INSERT
+stroke 0 a
+key 27 0
+vim-mode NORMAL
+editor-value abc
+stroke 9 v
+vim-mode VISUAL
+key 27 0
+vim-mode NORMAL
+stroke 15 r
+stroke 6 z
+editor-value zbc
+cmd s
+menu 167
+stroke 7 x
+editor-value xzbc
+cmd z
+editor-value zbc
+menu 167
+vim-mode NORMAL
+cmd q
+quit?
+STEPS
+perl -e 'alarm 9; exec @ARGV' "$1" --window-drive "$tmp/steps"
+test "$(cat "$tmp/note.md")" = zbc
+grep -q '^vim = true' "$tmp/home/config"

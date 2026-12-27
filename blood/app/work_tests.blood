@@ -1,0 +1,30 @@
+namespace app
+
+test "reload checks the bytes when the identity and size match" {
+    let doc = text.Document.open(std.bytes.of_str("first\r\n"), text.Options {})?
+    defer doc.close()
+    assert same_file(doc.text(), b"first\r\n")
+    assert !same_file(doc.text(), b"other\r\n")
+    assert !same_file(doc.text(), b"first")
+    assert !same_file(doc.text(), b"first\r\nmore")
+}
+
+test "reload holds the driver between dispatch and the worker reply" {
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p = new_pane(1, ui.Window.headless(.Light), 900.0, 820.0, page.Theme.make(false, 1.0))
+        p.path = "first.md"
+        p.ready = true
+        p.check_at = 1
+        assert p.waits()
+        p.check_at = 0
+        p.checking = true
+        assert p.waits()
+        p.check_at = 2
+        p.checking = false
+        assert p.waits()
+        p.check_at = 0
+        assert !p.waits()
+    }
+}

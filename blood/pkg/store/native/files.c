@@ -18,6 +18,7 @@ static int error(void) {
         case EROFS: case EPERM: case EACCES: return -2;
         case EDQUOT: case ENOSPC: return -3;
         case EEXIST: return -4;
+        case EXDEV: return -10;
         case ENOTSUP: case ENOSYS: return -5;
         case EWOULDBLOCK: case ELOOP: return -6;
         case ENAMETOOLONG: return -8;
@@ -151,7 +152,10 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     int src = open(p,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC|O_NOCTTY);
     if (src < 0) return error();
     int rc = -6;
-    if (fstat(src,&st) || !S_ISREG(st.st_mode) || !same(*expected,identity(st))) goto done;
+    if (fstat(src,&st)) goto done;
+    if (!S_ISREG(st.st_mode)) { rc = -7; goto done; }
+    if ((st.st_flags & (UF_IMMUTABLE|SF_IMMUTABLE)) || access(p,W_OK)) { rc = -2; goto done; }
+    if (!same(*expected,identity(st))) goto done;
     rc = attributes(src,fd,names,cap);
     struct attrlist attrs = {.bitmapcount=ATTR_BIT_MAP_COUNT, .commonattr=ATTR_CMN_CRTIME};
     if (fsetattrlist(fd,&attrs,&st.st_birthtimespec,sizeof st.st_birthtimespec,0)) rc |= BIRTH;
@@ -177,19 +181,6 @@ done:
     if (close(src) && rc >= 0) return error();
     return rc;
 }
-// For volumes with nothing but plain rename: take the free name with an empty file, then replace it.
-static int claim_name(const char *from, const char *to) {
-    struct stat st;
-    int fd = open(to,O_CREAT|O_EXCL|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0600);
-    if (fd < 0) return error();
-    close(fd);
-    if (lstat(to,&st)) return error();
-    if (!S_ISREG(st.st_mode) || st.st_size) return -4;
-    if (!rename(from,to)) return 0;
-    int e = error();
-    if (!lstat(to,&st) && S_ISREG(st.st_mode) && !st.st_size) unlink(to);
-    return e;
-}
 // Ask before trying: macOS's FAT driver can hang forever in renamex_np while another program renames.
 static int renames(const char *p, uint32_t flag) {
     struct statfs fs;
@@ -202,13 +193,6 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     char x[PATH_MAX], y[PATH_MAX];
     if (!path(x,a,an) || !path(y,b,bn)) return -8;
     if (op == 2) return link(x,y) ? error() : 0;
-    if (op == 3) return claim_name(x,y);
-    if (op == 4) {
-        // Nobody can open an empty stand-in here, which another program would take for the document.
-        struct stat st;
-        if (!lstat(y,&st)) return -4;
-        return errno != ENOENT || rename(x,y) ? error() : 0;
-    }
     if (!renames(x,op ? VOL_CAP_INT_RENAME_SWAP : VOL_CAP_INT_RENAME_EXCL)) return -5;
     if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) return 0;
     return errno == EINVAL ? -5 : error();
@@ -260,4 +244,30 @@ int smd_verify_name(int fd, const char *s, size_t n) {
     if (!path(p,s,n)) return -8;
     if (fstat(fd,&held) || lstat(p,&named)) return error();
     return held.st_nlink == 1 && held.st_dev == named.st_dev && held.st_ino == named.st_ino ? 0 : -6;
+}
+
+// Detach the public name before checking it. Unlink only inside a private
+// directory. If a new file won the race, put it back without replacing one.
+int smd_remove_version(const char *s, size_t n, const Identity *expected) {
+    char p[PATH_MAX], tmp[PATH_MAX];
+    if (!path(p,s,n)) return -8;
+    const char *slash = strrchr(p,'/');
+    int len = slash ? (int)(slash-p+1) : 0;
+    if (snprintf(tmp,sizeof tmp,"%.*s.simplemd-XXXXXX",len,p) >= (int)sizeof tmp) return -8;
+    if (!mkdtemp(tmp)) return error();
+    int dir = open(tmp,O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    int rc = 0;
+    struct stat st;
+    if (dir < 0 || renameatx_np(AT_FDCWD,p,dir,"old",RENAME_EXCL)) rc = error();
+    else if (fstatat(dir,"old",&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+             st.st_dev != expected->device || st.st_ino != expected->inode ||
+             st.st_size != expected->size || ns(st.st_mtimespec) != expected->modified ||
+             (st.st_mode & 07777) != expected->mode || st.st_nlink != expected->links ||
+             unlinkat(dir,"old",0)) {
+        renameatx_np(dir,"old",AT_FDCWD,p,RENAME_EXCL);
+        rc = -6;
+    }
+    if (dir >= 0) close(dir);
+    rmdir(tmp);
+    return rc;
 }

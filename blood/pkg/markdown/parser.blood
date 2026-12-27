@@ -21,6 +21,7 @@ priv struct Line {
 }
 
 priv struct Parser {
+    plain: u64 = 0
     o: Options
     s: State
     x: Inline

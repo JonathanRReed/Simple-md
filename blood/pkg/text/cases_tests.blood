@@ -377,3 +377,12 @@ test "file BOM is an undoable edit even on empty text" {
         assert d.text().file().bom && says(d, value)
     }
 }
+
+test "the dominant line ending must beat both alternatives" {
+    for f in [FileFacts {}, FileFacts { cr: 2, crlf: 2 }, FileFacts { lf: 2, crlf: 2 },
+        FileFacts { lf: 2, cr: 2 }, FileFacts { lf: 2, cr: 2, crlf: 2 }] {
+        assert f.ending() == .Lf
+    }
+    assert (FileFacts { lf: 1, cr: 3, crlf: 2 }).ending() == .Cr
+    assert (FileFacts { lf: 1, cr: 2, crlf: 3 }).ending() == .CrLf
+}

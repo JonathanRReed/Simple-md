@@ -1,6 +1,6 @@
 """Run with the judge's dependencies. The examples are in points."""
 from xml.etree import ElementTree as ET
-from geometry import Picture, Point, rect, kink, pele
+from geometry import right_angle, service_contacts, fitted_type, Picture, Point, rect, kink, pele
 
 
 def test_crossings():
@@ -9,9 +9,18 @@ def test_crossings():
     p.labels = [(rect(45,45,20,10),0),(rect(61,45,22,10),1)]
     p.edge(1,[(10,50),(120,50)])
     p.edge(2,[(100,50),(130,50)])
-    assert p.inspect() == {'foreign label':1,'label overlap':1,'edge through node':1,'edge through text':1,'shared path':1}
+    assert p.inspect() == {'foreign label':1,'label overlap':1,'edge through node':1,'edge through text':2,'shared path':1}
     assert kink([(0,0),(0,20),(4,30),(4,50)])
     assert not kink([(0,0),(2,25),(4,50)])
+
+
+def test_own_label_and_shaft():
+    p = Picture(rect(0,0,100,100))
+    p.labels = [(rect(16,14,8,12),1)]
+    p.edge(1,[(15,20),(22.5,20)])
+    p.tips = [Point(30,20)]
+    p.check_shafts()
+    assert p.inspect() == {'edge through text':1,'short shaft':1}
 
 
 def test_svg():
@@ -38,6 +47,18 @@ def test_frames_and_tips():
     assert p.inspect() == {'wrong members':1,'split member':1,'crossed frames':1,'covered tip':2,'stacked tips':1}
 
 
+def test_architecture():
+    assert right_angle(1,10,10,20,10,20,20)
+    assert not right_angle(1,10,10,100,10,100,100)
+    assert not right_angle(0,10,10,0,0,20,11)
+    p = Picture(rect(0,0,120,80))
+    p.nodes = {0:rect(0,0,20,20),1:rect(90,0,20,20),2:rect(50,10,20,20)}
+    p.names = {0:'a',1:'b',2:'c'}
+    p.edge(3,[(20,10),(90,10)])
+    service_contacts(p,[dict(role='edge',id='a',target='b')])
+    assert p.faults=={'foreign box contact':1}
+
+
 def test_metrics():
     from beauty import metrics, turns
     assert turns([(0,0),(1,0),(1,2),(2,2)]) == (2,180)
@@ -48,6 +69,13 @@ def test_metrics():
 
 
 if __name__ == '__main__':
+    test_architecture()
+    assert fitted_type({'size':[942,1707],'fonts':[[14.4]]})<9
+    assert fitted_type({'size':[1209,1446],'fonts':[[16]]})<9
+    test_own_label_and_shaft()
+    assert fitted_type({'size':[1280,200],'fonts':[[16],[18]]}) == 9
+    assert fitted_type({'size':[1281,200],'fonts':[[16]]}) < 9
+    assert fitted_type({'size':[300,200],'fonts':[[8]]}) == 8
     test_metrics()
     test_frames_and_tips()
     test_crossings()

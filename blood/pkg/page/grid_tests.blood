@@ -1,0 +1,77 @@
+namespace page
+
+test "table navigation stops before a list and ignores fenced pipes" {
+    let raw = "> |a|b|\r\n> |:-|-:|\r\n> |猫|x\\|y|\r\n- unrelated | pipe\r\n\r\n```\r\n|a|b|\r\n|-|-|\r\n```"
+    let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let grid = grid_at(tree,doc.text(),raw.find("x")?) ?? { assert false; return }
+    assert grid.row==2 && grid.col==1 && grid.width==2 && grid.rows.len()==3
+    assert grid.rows[2].stop(1)==raw.find("x")?
+    assert grid_at(tree,doc.text(),raw.find("unrelated")?) is .None
+    assert grid_at(tree,doc.text(),raw.len()-8) is .None
+}
+
+test "Live table clicks reach both headers, empty cells and body text without hiding the row" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "| Alpha | Beta |\n| --- | --- |\n|  | Yes |"
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let cells = p.blocks[0].laid.cell_boxes
+        assert cells.len()==4
+        for i in 0..4u64 {
+            let box = cells[i]
+            let x = p.left+box.rect.x+1.0
+            let y = box.rect.y+box.rect.h/2.0-p.into
+            let at = p.cell_hit(x,y) ?? { assert false; return }
+            let grid = grid_at(tree,doc.text(),at) ?? { assert false; return }
+            assert grid.col==i%2 && grid.row==if i<2 { 0u64 } else { 2u64 }
+            let live = p.focus(tree,doc.text(),at)
+            defer live.close()
+            assert live.found && live.hidden.is_empty()
+            assert live.caret>=x && live.caret<x+box.rect.w
+        }
+    }
+}
+
+test "the reader and editor use the same separators in 2000 generated table rows" {
+    let seed=551073u64
+    let choices: [str;8]=["\\","|","`","x","猫"," ","*","a"]
+    for k in 0..2000u64 {
+        let row="|a"
+        for _ in 0..12 {
+            seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1)
+            row.push(choices[(seed>>32)%8])
+        }
+        row.push("z|")
+        if k==0 { row="|dir\\\\|keep|" }
+        if k==1 { row="|`x|y`|z|" }
+        let head="|${"h|".repeat(16)}\n|${"-|".repeat(16)}\n"
+        let raw="$head$row"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let g=grid_at(tree,doc.text(),head.len()+1) ?? { assert false; return }
+        let parsed: Vec<u64>=[]
+        tree.tokens(head.len(),raw.len()) { t =>
+            if t.kind==markdown.CELL { parsed.push(t.from) }
+            if t.kind==markdown.PLAIN_CELL { parsed.push(t.from+t.cell().pipe+t.cell().lead) }
+        }
+        if k==0 { assert parsed.len()==1 }
+        if k==1 { assert parsed.len()==3 }
+        let source: view GridRow=g.rows[2]
+        assert parsed.len()==source.cells.len()
+        for j in 0..parsed.len() {
+            if source.cells[j].trim()!="" { assert parsed[j]==source.stop(j) }
+        }
+    }
+}

@@ -58,9 +58,11 @@ priv fn end_segment(mut p: Parser) -> Shared<Segment> {
     let start = std.mem.replace(mut p.start, copy_state(p.s))
     p.x.wanted.sort()
     let done = Shared.new(Segment {
+        plain: p.plain > 0 && p.plain == p.from - p.segment_from && p.leaves == 1,
         len: p.from - p.segment_from, tape: copy_u32(p.tape), start, kept: p.kept, loose: std.mem.take(mut p.loose),
         wanted: unique(p.x.wanted), defs: std.mem.take(mut p.defs), heads: std.mem.take(mut p.heads), leaves: p.leaves,
     })
+    p.plain = 0
     p.segment_from = p.from
     p.tape.clear()
     p.x.wanted.clear()

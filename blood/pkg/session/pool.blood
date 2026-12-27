@@ -117,7 +117,7 @@ pub fn Workers.accept(w: Workers, move reply: Reply) needs { store.Disk } fails 
     if move sample is .Some(r) { assert w.samples.try_send(move r) is .Ok(_) }
 }
 
-pub fn Workers.dispatch(w: Workers, p: Pool, rev: u64) needs { store.Disk } fails { store.Problem } {
+pub fn Workers.dispatch(w: Workers, p: Pool, s: Session) needs { store.Disk } fails { store.Problem } {
     if w.jobs.try_recv() is .Ok(job) {
         match p.files.try_send(FileJob { key: w.key(), job: move job }) {
             .Ok(_) => {}
@@ -129,7 +129,7 @@ pub fn Workers.dispatch(w: Workers, p: Pool, rev: u64) needs { store.Disk } fail
             }
         }
     }
-    if rev == w.durable() { return }
+    if s.rev() == w.durable() && !s.destination.pending() { return }
     let .Ok(log) = w.first.try_recv() else { return }
     let batch = Batch { key: w.key(), log: move log, records: [], checkpoint: .None, path: "" }
     while batch.records.len() < 256 {
@@ -167,13 +167,27 @@ pub fn Workers.seal(w: Workers, s: Session) needs { store.Disk } fails { store.P
 }
 
 pub fn Workers.seal_revision(w: Workers, s: Session, discard: Option<u64>) needs { store.Disk } fails { store.Problem } {
+    if s.destination.pending() { fail .Busy }
     if discard is .Some(rev) {
         if w.key() != s.doc.source() || rev != s.rev() || rev != w.durable() || s.checking || s.incoming is .Some(_) ||
-            s.log_error is .Some(_) || s.failure is .Some(_) { fail .Busy }
+            s.log_error is .Some(_) || (s.failure is .Some(_) && !s.missing) || s.started is .Some(_) || s.alternate is .Some(_) { fail .Busy }
+    }
+    // Check before taking the journal. Failure must leave a working editor.
+    if discard is .None && s.saved() {
+        if s.base is .Some(f) {
+            let now = store.open(f.path)?
+            if now.resolved != f.resolved || now.bytes != f.bytes { fail .Conflict(f.path.clone()) }
+        }
     }
     let .Ok(j) = w.first.try_recv() else { fail .Busy }
-    if discard is .Some(_) || (s.path.is_empty() && s.saved() && s.text().len() == 0) { j.retire(s.rev())? }
-    else { j.close()? }
+    if discard is .Some(_) || (s.path.is_empty() && s.saved() && s.text().len() == 0) {
+        j.remove(s.rev()) catch { e => {
+            park(w,move j)?
+            let _ = w.errors.try_send(.Err(e.clone()))
+            fail e
+        } }
+    }
+    j.close()?
     w.finish()
     w.ended.store(true, .Release)
 }

@@ -363,8 +363,11 @@ pub fn Tree.shown_text(t: Tree, text: [u8], from: u64, to: u64) -> str {
         let d = if whole { text[token.from..token.to] } else { text[std.num.max(token.from, from)..std.num.min(token.to, to)] }
         if kind == IMAGE || kind == DEFINITION { deep += 1 } else if kind == IMAGE_END || kind == DEFINITION_END { deep = deep.saturating_sub(1) } else if deep > 0 {} else if kind == EMOJI { out.push_str(emoji_named(d[1..d.len() - 1]) ?? "") } else if kind == PLAIN_CELL {
             let c = token.cell()
-            out.push_bytes(d[c.pipe + c.lead..c.pipe + c.lead + c.text])
-            out.push_byte('\t')
+            let start = token.from + c.pipe + c.lead
+            let a = std.num.max(from, start)
+            let b = std.num.min(to, start + c.text)
+            if a < b { out.push_bytes(text[a..b]) }
+            if token.to <= to { out.push_byte('\t') }
         } else if kind == CELL_END { out.push_byte('\t') } else if kind == PARA_END || kind == HEADING_END || kind == ROW_END || kind == CODE_END { out.push_byte('\n') } else { push_shown(mut out, kind, d, t.options.modern) }
     }
     std.text.from_utf8_lossy(out.view_of())

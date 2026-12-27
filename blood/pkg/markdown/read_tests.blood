@@ -121,3 +121,10 @@ test "local open nodes match the complete segment walk across page and container
     }
     assert t.open_at(raw.len()+1) == open_across_segments(t,raw.len()+1)
 }
+
+test "shown text clips a packed cell to the selected bytes" {
+    let raw = "|a|b|\n|-|-|\n|abcdefgh|second|\n"
+    let tree = parse(raw, Options.github())
+    defer tree.close()
+    assert tree.shown_text(raw, 15, 18) == "cde"
+}

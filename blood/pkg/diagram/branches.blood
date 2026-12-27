@@ -8,7 +8,22 @@ fn branch_edge(mut d: Drawing,e: mermaid.FlowEdge,at: Range,p: mermaid.Pt,q: mer
     if turn is .Some((x,y)) {
         let a = along(p,!h)
         let b = along(q,!h)
-        if e.line==.Dotted && y-x>48.0 {
+        if !h && e.line==.Dotted && std.f32.abs(y-x)>64.0 {
+            let sign: f32 = if y>x { 1.0 } else { -1.0 }
+            // Center the pick in the space between branch names and
+            // the next lane, keeping it distinct from either history.
+            let right = std.num.max(a,b)
+            let left = std.num.min(a,b)
+            let free = left
+            for l in d.scene.labels {
+                if l.y+l.h<=std.num.min(x,y) || l.y>=std.num.max(x,y) { continue }
+                if l.x>left && l.x<right { free = std.num.max(free,l.x+l.w+4.0) }
+            }
+            let lane = std.num.min(right-12.0,(free+right)/2.0)
+            bend(mut d.scene,h,along(p,h),a,x+sign*20.0,lane,group,pen)
+            bend(mut d.scene,h,x+sign*20.0,lane,y-sign*20.0,lane,group,pen)
+            bend(mut d.scene,h,y-sign*20.0,lane,y,b,group,pen)
+        } else if e.line==.Dotted && y-x>48.0 {
             let lane = std.num.min(a,b)+39.0
             bend(mut d.scene,h,along(p,h),a,x,a,group,pen)
             bend(mut d.scene,h,x,a,x+22.0,lane,group,pen)
@@ -46,7 +61,7 @@ priv fn branch_title<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,s
 
 fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermaid.Style,m: M) {
     let count = g.nodes.len()
-    if count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
+    if count==0 || count>600 { problem(mut d,a.header,"expected 1 to 600 commits")
         return }
     let lanes: Map<str,u64> = Map.new()
     let track: Vec<u64> = []
@@ -54,7 +69,8 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     let h = g.dir==.Right
     let left: f32 = 0.0
     let widths: Vec<f32> = []
-    let step: f32 = 72.0
+    let step: f32 = 64.0
+    let spans = Vec.filled(g.branches.len(),64.0f32)
     let parallel = false
     for item in d.items {
         if item.role=="config" && item.text.replace(" ","").contains("parallelCommits:true") { parallel = true }
@@ -63,7 +79,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let id = lanes.len()
         lanes.insert(key.clone(),id)
         left = std.num.max(left,seq_width(key,m,size)+46.0)
-        if !h { step = std.num.max(step,seq_width(key,m,size)+54.0) }
+        if !h { spans[id] = std.num.max(72.0,seq_width(key,m,size)+44.0) }
     }
     let dark = luminance(st.surface)<0.3
     for n in g.nodes {
@@ -71,13 +87,21 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         if !lanes.contains(name) {
             let k = lanes.len()
             lanes.insert(name.clone(),k)
+            spans.push(72.0)
         }
         track.push(lanes.get(name) ?? 0)
         left = std.num.max(left,seq_width(name,m,size)+42.0)
         let w = std.num.max(18.0,seq_width(after(n.label,"\n"),m,size))
-        if h && n.label.split("\n").len()>2 { step = 84.0 }
+        if g.tags.lookup(n.id.index()) is .Some(tag) {
+            w = std.num.max(w,seq_width(tag,m,size)+12.0)
+            if h { step = std.num.max(84.0,size*5.25) }
+        }
         widths.push(w)
-        if !h { step = std.num.max(step,w*2.0) }
+        if !h {
+            let id = track[track.len()-1]
+            let width = std.num.max(spans[id],w+38.0)
+            spans[id] = width
+        }
     }
     let merged = Vec.filled(count,false)
     let forks = Vec.filled(count,0u64)
@@ -89,8 +113,13 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     let banner = if g.title is .Some(_) { size*1.5+12.0 } else { 0.0 }
     let origin = if !g.show_branches { 16.0 } else if h { left } else { 64.0 }
     let cursor = origin+if h { 0.0 } else { banner }
-    if count==0 { cursor+=78.0 }
-    let lane = step/2.0+if h { banner } else { 0.0 }
+    let lane = if h { step/2.0+banner } else { left/2.0 }
+    let lane_centers: Vec<f32> = []
+    let next_lane = lane
+    for span in spans {
+        lane_centers.push(next_lane)
+        next_lane+=if h { step } else { span }
+    }
     let columns: Vec<u64> = Vec.filled(count,0u64)
     for e in g.edges {
         let i = e.from.index()
@@ -105,26 +134,28 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let w = std.num.max(widths_by_column[col],widths[k])
         widths_by_column[col] = w
     }
+    let tagged = Vec.filled(count,false)
+    for i in 0..count { if g.tags.contains(i) { tagged[columns[i]] = true } }
     let center_u: Vec<f32> = []
     for w in widths_by_column {
         if w==0.0 { break }
-        let stride = if h { w+28.0 } else { 70.0 }
+        let stride = if h { w+28.0 } else if tagged[center_u.len()] { 90.0 } else { 58.0 }
         center_u.push(cursor+stride/2.0)
         cursor+=stride
     }
     for k in 0..count {
         let n = g.nodes[k]
         let at = location(a,n.key)
-        let col = lane+track[k].to_f32()*step
+        let col = lane_centers[track[k]]
         let u = if g.dir==.Up { cursor+origin+banner-center_u[columns[k]] } else { center_u[columns[k]] }
         let xy = point(h,u,col)
-        let r = mermaid.Rect.new(xy.x-7.0,xy.y-7.0,14.0,14.0)
+        let r = mermaid.Rect.new(xy.x-8.0,xy.y-8.0,16.0,16.0)
         branch_node(mut d,n,at,r,.Circle)
         let c = series_color(track[k],dark)
         let mark = g.marks.get(k) ?? ""
         if mark=="HIGHLIGHT" {
             d.scene.fills.push(.Rect { x:r.x,y:r.y,w:r.w,h:r.h,color:c,radius:1.0,corners:.Rounded,layer:3 })
-        } else { commit_dot(mut d,xy,7.0,c) }
+        } else { commit_dot(mut d,xy,8.0,c) }
         if mark=="REVERSE" || mark=="pick" {
             for slope in [-4.0f32,4.0] {
                 let start = mermaid.Pt.new(xy.x-4.0,xy.y-slope)
@@ -137,20 +168,23 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
             commit_dot(mut d,xy,2.5,c)
         }
         let text = after(n.label,"\n")
-        let label = if h { point(h,u,col+11.0) } else { point(h,u-10.0,col+seq_width(text,m,size)/2.0+13.0) }
-        let tag = after(text,"\n")
-        let run = if h && !tag.is_empty() { before(text,"\n") } else { text.clone() }
-        let _ = multiline(mut d,m,at,run,label.x,label.y,st.text,size,1000+k.to_u32())
-        if h && !tag.is_empty() {
+        let tag = g.tags.get(k) ?? ""
+        let shift: f32 = if tag.is_empty() { 0.0 } else { size*0.85 }
+        let label = if h { point(h,u,col+11.0) } else { point(h,u-size*0.675+shift,col+seq_width(text,m,size)/2.0+14.0) }
+        let _ = multiline(mut d,m,at,text,label.x,label.y,st.text,size,1000+k.to_u32())
+        if !tag.is_empty() {
             let w = seq_width(tag,m,size)+12.0
-            box(mut d,u-w/2.0,col-37.0,w,25.0,st.node_fill,4.0)
-            let _ = multiline(mut d,m,at,tag,u,col-35.0,st.muted,size,1000+k.to_u32())
+            let height = size*1.35+4.0
+            let x = if h { u-w/2.0 } else { col+12.0 }
+            let y = if h { col-height-11.0 } else { u-height-2.0 }
+            box(mut d,x,y,w,height,st.node_fill,4.0)
+            let _ = multiline(mut d,m,at,tag,x+w/2.0,y+2.0,ink(st.muted,st.node_fill),size,1000+k.to_u32())
         }
     }
     let keys = lanes.keys_view()
     for i in 0..keys.len() {
         let key = keys[i]
-        let col = lane+i.to_f32()*step
+        let col = lane_centers[i]
         let c = series_color(i,dark)
         let center = point(h,origin/2.0+if h { 0.0 } else { banner },col)
         if !g.show_branches { continue }
@@ -167,12 +201,21 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
         let p = d.scene.nodes[i].rect.center()
         let q = d.scene.nodes[j].rect.center()
         let sign: f32 = if g.dir==.Up { -1.0 } else { 1.0 }
-        let p0 = point(h,along(p,h)+sign*7.0,along(p,!h))
-        let p1 = point(h,along(q,h)-sign*7.0,along(q,!h))
+        let p0 = point(h,along(p,h)+sign*8.0,along(p,!h))
+        let p1 = point(h,along(q,h)-sign*8.0,along(q,!h))
         let merge = g.joins.contains(e.id.index())
         let c = series_color(if merge && e.line!=.Dotted { track[i] } else { track[j] },dark)
         let turn: Option<(f32,f32)> = .None
-        if h && track[i]!=track[j] {
+        if !h && track[i]!=track[j] {
+            let pivot = if merge { q.y-sign*(if tagged[columns[j]] { 45.0 } else { 29.0 }) }
+                else { p.y+sign*(if tagged[columns[i]] { 45.0 } else { 29.0 }) }
+            let offset: f32 = if p.x<q.x { 5.0 } else { -5.0 }
+            if !merge || e.line==.Dotted { p0 = mermaid.Pt.new(p.x+offset,p.y+sign*6.0) }
+            if merge { p1 = mermaid.Pt.new(q.x-offset,q.y-sign*6.0) }
+            if e.line==.Dotted && std.f32.abs(p.y-q.y)>100.0 {
+                turn = .Some((p.y+sign*12.0,q.y-sign*32.0))
+            } else { turn = .Some((pivot-sign*16.0,pivot+sign*16.0)) }
+        } else if h && track[i]!=track[j] {
             // A fork enters the new row immediately. A merge stays on
             // that row until the last open gap before its destination.
             let x = p.x+widths_by_column[columns[i]]/2.0+3.0
@@ -192,9 +235,9 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
                 turn = .Some((x,x+span))
             }
         }
-        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn,1.8)
+        branch_edge(mut d,e,edge_at(a,e.id.index()),p0,p1,c,h,turn,2.4)
     }
-    let end = point(h,cursor+12.0,step*lanes.len().to_f32()+16.0)
+    let end = point(h,cursor+12.0,if h { step*lanes.len().to_f32()+16.0 } else { next_lane })
     d.scene.width = std.num.max(d.scene.width,end.x)
     d.scene.height = end.y+if h { banner } else { 0.0 }
     branch_title(mut d,g,a,st,m)

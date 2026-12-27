@@ -1,10 +1,13 @@
 namespace app
 
 struct Editor {
+    link_candidates: Vec<str> = []
+    vim: page.Vim = page.Vim.new(false)
     jump: Option<(u64,u64)> = .None
     active: bool = false
     clean: bool = false
     edited: bool = false
+    correction: Option<text.Span> = .None
     spelling: bool = true
     errors: Vec<text.Span> = []
     spell_at: u64 = 0
@@ -13,6 +16,11 @@ struct Editor {
     spell_rev: u64 = 0
     stop_blink: u64 = 0
     search: bool = false
+    scope: text.Selection = text.Selection {}
+    near: Vec<text.Span> = []
+    peak_scan: u64 = 0
+    scanning: bool = false
+    supplied: u64 = 0
     search_rev: u64 = 0
     matches: Vec<text.Span> = []
     authorized: bool = false
@@ -21,6 +29,10 @@ struct Editor {
     paused: u64 = 0
     live: bool = false
     split: bool = false
+    divider: u32 = 50
+    resizing: bool = false
+    over_preview: bool = false
+    preview_leads: bool = false
     preview: page.Live = page.Live {}
     source: page.Source = page.Source.new()
     input: Vec<ui.engine.HostEvent> = []
@@ -28,6 +40,10 @@ struct Editor {
     at: Option<u64> = .None
     status: str = ""
     drag: bool = false
+    toggle: i32 = 0
+    styled: text.Selection = text.Selection {}
+    reverse: session.Plan = session.Plan {}
+    others: Vec<text.Selection> = []
     column: Option<f32> = .None
     reveal: bool = true
     geometry: Vec<(u64,u32,f32)> = []
@@ -143,21 +159,23 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
     p.dirty = true
 }
 
-fn save_name(guard: str) -> (str,bool) needs { Mac } {
+fn save_name(guard: str, name: str) -> (str,bool) needs { Mac } {
     let bytes = Vec.filled<u8>(4096, 0)
     let out = bytes.items.slice_mut(0, 4096)
-    let n = Mac.save_panel(guard, mut out)
+    let n = Mac.save_panel(guard, name, mut out)
     (std.text.from_utf8_lossy(out[0..n%4096]), n >= 4096)
 }
 
 fn status(s: session.Session, io: session.Workers, now: u64) -> str {
-    if s.log_error is .Some(_) { return "Recovery unavailable. Retrying…" }
+    if s.log_error is .Some(_) { return "Recovery failed. Save your changes now." }
+    if s.missing { return "File missing. Choose Recreate Missing File or Save As in File." }
     if s.incoming is .Some(file) {
         let draft = source_string(s.text(), 0, 48).replace("\n", " ")
         let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
         return "Draft: $draft    Disk: $disk    File > Compare Versions"
     }
-    if s.failure is .Some(e) { return session.reason(e) }
+    if s.failure is .Some(e) { return "${session.reason(e)}  ⌘S to retry." }
+    if s.notice != (store.Notice {}) { return "Saved, but some permissions, tags or file details could not be copied." }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
         .Slow => "Still saving. Use Save As to write elsewhere."
@@ -188,7 +206,8 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
             p.output_tag = 0
             if p.ready && paper_of(papers,p.id) is .Some(i) { p.output(d.office,papers[i],tag) }
         }
-        if p.locked && !p.editor.commands.is_empty() {
+        if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
+        if p.locked && !p.editor.commands.is_empty() && !(p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) {
             p.editor.commands.clear()
             p.editor.at = .None
             p.tell("Unlock review to edit this file.")
@@ -198,6 +217,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
             p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
         }
         if !p.editor.active { continue }
+        if p.editor.client != 0 { p.paused_tail = false }
         let i = paper_of(papers, p.id) ?? { continue }
         let .Ok(s) = try papers[i].writing.pop_linear() else { continue }
         let before = p.editor.edited
@@ -207,7 +227,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
-            papers[i].io.dispatch(pool, papers[i].writing[0].rev()) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
+            papers[i].io.dispatch(pool, papers[i].writing[0]) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
         }
     }
     for copy in copies { d.open_file(copy.1,copy.0,jobs) }
@@ -216,7 +236,8 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
 
 fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, now: u64) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
-    let _ = s.poll(io, now, o.settings.prefs.autosave)
+    let _ = s.poll(io, now, o.settings.prefs.autosave && !p.locked && !p.editor.closing && !p.closing)
+    p.missing = s.missing
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     if std.mem.take(mut p.editor.jump) is .Some(jump) {
         if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
@@ -227,65 +248,120 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let commands = std.mem.take(mut p.editor.commands)
     for command in commands {
         let tag = if command == EDIT && p.editor.client == 0 { o.settings.prefs.edit_mode() } else { command }
+        // Resolve this modal answer against the offered bytes before polling any new sample.
+        if tag == COMPARE {
+            if s.checking { p.tell("Checking the file. Compare again in a moment."); continue }
+            let .Some(f) = s.incoming else { continue }
+            tag = compare_versions(p.host,s.text(),f.bytes)
+            if tag == 0 { continue }
+        }
         if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
+            p.editor.others.clear()
             p.editor.source.folds.clear()
             if tag != EDIT {
                 if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
                 if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
                 p.editor.live = tag == LIVE
                 p.editor.split = tag == SIDE
+                p.editor.divider = o.settings.prefs.divider
+                p.editor.resizing=false
+                p.editor.preview_leads=false
             }
             if p.editor.search { p.end_search() }
             p.mode(mut s, tag != EDIT || p.editor.client == 0)
-            if p.page.width != p.column() {
+            if p.editor.client==0 && p.editor.vim.enabled { Mac.picker(p.host,0) }
+            if p.page.width != p.preview_width() {
                 let anchor = p.editor.source.top
-                p.page.change(s.tree(),s.text(),p.theme.clone(),p.column(),p.room())
+                p.page.change(s.tree(),s.text(),p.theme.clone(),p.preview_width(),p.room())
                 let where_ = p.page.display_place(anchor)
                 p.page.go(s.tree(),s.text(),where_,8.0)
             }
             p.dirty = true
         }
-        else if tag == COMPARE {
-            if s.incoming is .Some(f) { Mac.compare(p.host,s.text().bytes(0,s.text().len()),f.bytes) }
+        else if tag == RECREATE {
+            if s.missing && p.editor.authorized && allowed(o,s.path) {
+                let path = s.path.clone()
+                let _ = s.save(io,now,path)
+            }
+        }
+        else if tag == REVERT {
+            if s.path == "" || !p.editor.authorized || s.checking || s.incoming is .Some(_) || p.editor.marked.at != ui.MAC_NONE || o.headless { continue }
+            if Mac.close_choice(s.path,1) != 2 { continue }
+            let old = s.snapshot()
+            defer old.close()
+            let u = s.revert(now) catch { e => { p.tell(session.reason(e)); continue } }
+            if u is .Some(update) { p.changed(s,old.text(),update) }
         }
         else if tag == KEEP || tag == ACCEPT {
             if s.checking || p.editor.marked.at != ui.MAC_NONE { continue }
             let .Some(f) = s.incoming else { continue }
-            if !p.editor.authorized || !allowed(o,f.path) || !allowed(o,f.resolved) || f.id.links != 1 { p.tell("Use Save As to choose a destination."); continue }
+            if (tag == KEEP && !p.editor.authorized) || !allowed(o,f.path) || !allowed(o,f.resolved) || f.id.links != 1 { p.tell("Use Save As to choose a destination."); continue }
             let old = s.snapshot()
             defer old.close()
-            let u = s.choose(tag == ACCEPT, now) catch { e => { p.tell(session.reason(e)); continue } }
+            let u = s.choose(tag == ACCEPT, now) catch { e => {
+                p.tell(session.reason(e))
+                if tag == ACCEPT { let _ = s.check_disk(io) }
+                continue
+            } }
             if u is .Some(update) { p.changed(s, old.text(), update) }
             if tag == KEEP { let _ = s.save(io, now, "") }
         }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); continue }
-            if tag == SAVE && s.path != "" && p.editor.authorized {
+            if tag == SAVE && s.path != "" && p.editor.authorized && !s.failed_destination() {
                 if s.incoming is .Some(_) { p.tell("Choose which version to keep in File."); continue }
                 let _ = s.save(io,now,"")
                 continue
             }
             if o.headless { continue }
-            let (path, existing) = save_name(o.guard)
+            let (path, existing) = save_name(if s.path == "" { o.guard.clone() } else { folder_of(s.path) }, suggestion(s.path,tag))
             if path == "" { continue }
             if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
+            if action == .Move && o.other_files.contains(path) { p.tell("Close the destination tab before moving."); continue }
             let request = session.Request { path: path.clone(), action }
-            if existing {
+            if existing && !(action == .Move && path.lower() == s.path.lower() && path != s.path) {
                 if action != .Save { p.tell("Choose a new name."); continue }
-                if path == s.path && p.editor.authorized { let _ = s.save(io,now,""); continue }
+                if path == s.path {
+                    if s.incoming is .Some(_) || s.missing || !p.editor.authorized { p.tell("Choose a different file."); continue }
+                    let _ = s.save(io,now,"")
+                    continue
+                }
                 let target = store.open(path) catch { e => { p.tell(session.reason(e)); continue } }
                 if target.id.links != 1 || !allowed(o,target.resolved) || target.path != target.resolved {
                     p.tell("Choose an unlinked file in the editing folder.")
                     continue
                 }
+                if s.alias(target) { p.tell("Choose a different file."); continue }
+                if Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); continue }
                 request.approved = .Some(move target)
             }
             if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
         } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
     }
     if s.saved() && s.path != "" { p.editor.authorized = true }
+    if s.failure == .Some(.Busy) && !s.failed_destination() && p.check_at == 0 && !s.checking {
+        p.check_at = (now + 150)*1_000_000
+    }
+    if p.check_at != 0 && now >= p.check_at / 1_000_000 && s.path == p.path {
+        if s.tracked() is .Some(id) {
+            let moved = p.moved_to(o,id)
+            if moved != "" { s.follow(moved) }
+        }
+    }
     if s.path != p.path {
+        if p.editor.draft == "" || s.saved() { s.record_path() }
+        p.editor.draft = ""
+        if p.page.room.folder != folder_of(s.path) {
+            p.page.room.folder = folder_of(s.path)
+            p.page.forget_all()
+            p.dirty = true
+            if p.path != "" { p.tell("Check relative links and images in the new folder.") }
+        }
+        p.changes = page.ChangesOnDisk {}
+        p.page.changed = .None
+        p.page.marks.clear()
+        p.page.mark_index = .None
         if p.pinned {
             o.settings.pin(p.path,false)
             o.settings.pin(s.path,true)
@@ -295,10 +371,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if p.selected { Mac.title(p.host, name_of(p.path), p.path) }
         Mac.watch(p.id.to_i32(), p.path)
     }
-    if p.check_at != 0 && now >= p.check_at / 1_000_000 && (s.incoming is .Some(_) || s.check_disk(io)) { p.check_at = 0 }
+    if p.check_at != 0 && now >= p.check_at / 1_000_000 && (!p.editor.authorized || s.check_disk(io)) { p.check_at = 0 }
     if s.checking && p.editor.marked.at == ui.MAC_NONE {
         let old = s.snapshot()
         defer old.close()
+        let place = p.page.reading()
         let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e)); .None } }
         if update is .Some(u) {
             p.changed(s, old.text(), u)
@@ -308,33 +385,58 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.page.marks = std.mem.take(mut p.changes.marks)
                 p.page.mark_index = .None
                 if p.following { p.jump(true) }
+                else {
+                    let at = moved_place(old.text(),s.text(),place.0)
+                    p.page.go(s.tree(),s.text(),at,place.1)
+                }
             }
         }
         if !s.checking && s.path != "" { Mac.watch(p.id.to_i32(), s.path) }
     }
+    p.missing = s.missing
     if p.editor.search && p.editor.search_rev != s.rev() && p.editor.marked.at == ui.MAC_NONE { p.find_source(mut s,76,now) }
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
-    let words = if p.editor.client == 0 && p.editor.clean { "" } else { status(s, io, now) }
+    let words = if p.editor.client == 0 && p.editor.clean && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
+        if !p.editor.commands.is_empty() || s.rebinding() {
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        }
         if s.failure is .Some(_) || s.incoming is .Some(_) || s.log_error is .Some(_) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
             p.closing = false
+            let quitting = o.quitting
             o.quitting = false
             p.editor.closing = false
-            p.tell("Finish editing or save a copy before closing.")
-            if s.failure is .Some(_) && s.saved() { let _ = s.save(io, now, "") }
+            if s.incoming is .Some(_) && !o.headless {
+                p.editor.commands.push(COMPARE)
+            } else if s.failure is .Some(e) {
+                p.tell(session.reason(e))
+                if !o.headless {
+                    let choice = Mac.save_problem(s.path,session.reason(e),if s.missing { 1 } else { 0 })
+                    if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
+                        io.seal_revision(s,.Some(s.rev())) catch { err => { p.tell(session.reason(err)); return 50 } }
+                        p.closing = true
+                        o.quitting = quitting
+                        return 0
+                    }
+                    if choice == 1 { p.editor.commands.push(if s.missing { RECREATE } else if s.failed_destination() { SAVE_AS } else { SAVE }) }
+                    if choice == 2 { p.editor.commands.push(SAVE_AS) }
+                }
+            } else { p.tell("Finish editing or save a copy before closing.") }
             return 50
         }
         let discard: Option<u64> = .None
-        if !o.settings.prefs.autosave && !s.saved() {
-            if s.checking || s.state(now) != .Editing || io.durable() != s.rev() {
+        if (!o.settings.prefs.autosave || s.guarded()) && !s.saved() {
+            if s.checking || s.state(now) != .Editing || s.pending(io) > 0 || io.durable() != s.rev() {
                 p.closing = false
                 p.editor.closing = true
                 return 5
             }
             let rev = s.rev()
-            let choice = if o.headless { 0u32 } else { Mac.close_choice(s.path) }
+            let choice = if o.headless { 0u32 } else { Mac.close_choice(s.path,0) }
             if choice == 2 { discard = .Some(rev) }
             else {
                 p.closing = false
@@ -353,7 +455,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.closing = true
             return 5
         } else {
-            io.seal_revision(s,discard) catch { e => { p.tell(session.reason(e)); p.closing = false; o.quitting = false; return 50 } }
+            io.seal_revision(s,discard) catch { e => {
+                p.tell(session.reason(e))
+                p.closing = false
+                p.editor.closing = false
+                o.quitting = false
+                if discard is .None { p.check_at = 1 }
+                return 50
+            } }
             if s.path != "" && s.saved() {
                 s.check_closed(io) catch { e => { p.tell(session.reason(e)); o.quitting = false } }
             }
@@ -363,6 +472,21 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     }
     let wait = if (s.pending(io) > 0 && (s.log_error is .None || now >= s.retry_at)) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 86_400_000u64 }
     if p.selected && p.editor.client != 0 {
+        if p.editor.vim.enabled!=o.settings.prefs.vim && p.editor.marked.at==ui.MAC_NONE {
+            p.editor.vim=page.Vim.new(o.settings.prefs.vim)
+            if !p.editor.vim.enabled { Mac.picker(p.host,0) }
+            p.dirty=true
+        }
+        if p.editor.vim.enabled && p.picker.kind==0 {
+            Mac.picker(p.host,if p.editor.vim.mode!=.Insert && !p.editor.search { 1 } else { 0 })
+            Mac.state(VIM_KEYS,1,1)
+        }
+        if p.editor.scanning && p.editor.marked.at==ui.MAC_NONE {
+            let began = std.perf.now_ns()
+            p.scan_part(mut s)
+            p.editor.peak_scan=std.num.max(p.editor.peak_scan,std.perf.now_ns()-began)
+            if p.editor.scanning { wait=1 }
+        }
         let layout = p.dirty
         if now >= p.editor.blink {
             if now >= p.editor.stop_blink {
@@ -378,6 +502,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         wait = std.num.min(wait, p.editor.blink.saturating_sub(now))
         if !o.headless { wait = std.num.min(wait,p.check_spelling(s,now)) }
     }
+    if !p.editor.commands.is_empty() { return 0 }
     if !o.settings.prefs.autosave && s.log_error is .None { return wait }
     std.num.min(wait,s.wait_ms(now))
 }
@@ -389,7 +514,14 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
     let logs: Option<Vec<str>> = try store.drafts(dir)
     let .Some(paths) = logs else { return }
     for path in paths {
-        let .Ok(draft) = try store.recover(path) else { continue }
+        let draft = store.recover(path) catch { e => {
+            if e != .Busy {
+                let id = d.open_window(0)
+                if d.pane_of(id,0) is .Some(i) { d.panes[i].words = ("Could not open a recovery draft.",name_of(path)) }
+            }
+            continue
+        } }
+        let torn = draft.torn
         let identical = false
         if draft.disk is .Ok(f) {
             let raw: Vec<u8> = []
@@ -403,6 +535,7 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
         if (try draft.close()) is .Err(_) { continue }
         let id = d.open_window(0)
         if d.pane_of(id, 0) is .Some(i) {
+            if torn { d.panes[i].tell("The draft was damaged. Recovered up to the last complete edit.") }
             d.panes[i].editor.draft = path.clone()
             d.panes[i].editor.commands.push(SOURCE)
         }

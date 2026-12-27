@@ -76,7 +76,12 @@ static int motion(Painted a,Painted b) {
         const PaintItem *q=b.items+j;
         if (q->kind!=1) continue;
         int nearest=b.h;
-        for (unsigned i=0;i<a.count;i++) {
+        // A stationary glyph is already the closest possible match. Try
+        // the same index from either end across an insertion or deletion.
+        unsigned tail=a.count-(b.count-j);
+        if ((j<a.count && !memcmp(a.items+j,q,sizeof(*q))) ||
+            (tail<a.count && tail!=j && !memcmp(a.items+tail,q,sizeof(*q)))) nearest=0;
+        for (unsigned i=0;nearest && i<a.count;i++) {
             const PaintItem *p=a.items+i;
             if (p->kind!=1 || p->offset!=q->offset || p->x!=q->x) continue;
             float v=q->y-p->y;

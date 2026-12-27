@@ -680,6 +680,7 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
     let head = false
     let row_start: u64 = 0
     let cell_from: u32 = 0
+    let source = 0u64
     let in_cell = false
     let align: u8 = 0
     let done = false
@@ -696,10 +697,11 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
             in_cell = true
             align = t.value.to_u8()
             cell_from = r.out.here()
+            source = t.from
         } else if t.kind == markdown.CELL_END {
             finish(mut r)
             r.gap_len = 0
-            cells.push(Cell { from: cell_from, to: r.out.here(), align, head })
+            cells.push(Cell { from: cell_from, to: r.out.here(), align, head, source })
             in_cell = false
             r.out.text.push_byte('\t')
         } else if t.kind == markdown.PLAIN_CELL {
@@ -707,7 +709,7 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
             let a = r.out.here()
             let at = t.from + c.pipe + c.lead
             show(mut r, src[at - from..at - from + c.text], at, c.text)
-            cells.push(Cell { from: a, to: r.out.here(), align: 0, head })
+            cells.push(Cell { from: a, to: r.out.here(), align: 0, head, source:at })
             r.out.text.push_byte('\t')
         } else if t.kind == markdown.ROW_END {
             while (cells.len() - row_start).to_u32() < columns { cells.push(Cell { from: r.out.here(), to: r.out.here(), align: 0, head }) }

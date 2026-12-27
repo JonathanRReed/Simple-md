@@ -1,0 +1,10 @@
+namespace app
+
+test "saving suggests Markdown names and compares changed lines in UTF16 units" {
+    assert suggestion("",SAVE_AS) == "Untitled.md"
+    assert suggestion("/a/Intro.MDX",DUPLICATE) == "Intro copy.MDX"
+    assert suggestion("/a/Intro",SAVE_AS) == "Intro.md"
+    assert comparison_ranges("first","first").is_empty()
+    assert comparison_ranges("a\nold\nc\nlast","a\n🐾\nc\n終") == [2,5,7,8]
+    assert comparison_ranges("a\nb","a\r\nb") == [0,3]
+}

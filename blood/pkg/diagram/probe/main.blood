@@ -14,6 +14,7 @@ struct Report {
     ends: Vec<Vec<f32>> = []
     strokes: Vec<Vec<f32>> = []
     rects: Vec<Vec<f32>> = []
+    backdrops: Vec<u64> = []
     groups: Vec<Vec<f32>> = []
     tips: Vec<Vec<f32>> = []
     heads: Vec<Vec<f32>> = []
@@ -61,12 +62,14 @@ fn report(d: diagram.Drawing) -> str {
         if outside(p.p0,s) || (p.kind!=.Arc && outside(p.p1,s)) { r.outside+=1 }
     }
     for t in s.tris { if outside(t.a,s) || outside(t.b,s) || outside(t.c,s) { r.outside+=1 } }
-    for f in s.fills {
+    for index in 0..s.fills.len() {
+        let f = s.fills[index]
         if f is .Tris { from,len:1,.. } {
             let t = s.tris[from.to_u64()]
             r.tips.push([t.a.x,t.a.y])
         }
         if f is .Rect { x,y,w,h,.. } {
+            if d.backdrops.contains(index) { r.backdrops.push(r.rects.len()) }
             r.rects.push([x,y,w,h])
             if outside(mermaid.Pt.new(x,y),s) || outside(mermaid.Pt.new(x+w,y+h),s) { r.outside+=1 }
         }
@@ -79,7 +82,7 @@ fn next(mut seed: u64,n: u64) -> u64 {
     seed%n
 }
 
-fn fuzz(seeds: Vec<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn fuzz(seeds: Vec<str>,damage: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let seed: u64 = 2519
     let alphabet = " []{}():;\n\r\t@+0123#%-_>*|/Aabz=\""
     let worst: u64 = 0
@@ -88,8 +91,26 @@ fn fuzz(seeds: Vec<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let style = mermaid.Style.dark()
     for i in 0u64..300000 {
         let buf: Vec<u8> = []
-        if i%3!=0 { buf = std.bytes.of_str(seeds[next(mut seed,seeds.len())]) }
-        let n = if buf.is_empty() { 1+next(mut seed,200) } else { 1+next(mut seed,6) }
+        if damage {
+            // Cycle over the entire corpus twice per round. Each seed
+            // gets both truncations and swaps, including inside UTF-8.
+            let bytes = std.bytes.of_str(seeds[(i/2)%seeds.len()])
+            if bytes.len()>0 && i%2==0 {
+                let end = next(mut seed,bytes.len())
+                for j in 0..end { buf.push(bytes[j]) }
+            } else {
+                buf = move bytes
+                if buf.len()>1 {
+                    let a = next(mut seed,buf.len())
+                    let b = (a+1+next(mut seed,buf.len()-1))%buf.len()
+                    let tmp = buf[a]
+                    let swap = buf[b]
+                    buf[a] = swap
+                    buf[b] = tmp
+                }
+            }
+        } else if i%3!=0 { buf = std.bytes.of_str(seeds[next(mut seed,seeds.len())]) }
+        let n = if damage { 0u64 } else if buf.is_empty() { 1+next(mut seed,200) } else { 1+next(mut seed,6) }
         for _ in 0..n {
             let b = alphabet.byte(next(mut seed,alphabet.len()))
             if i%3==0 || buf.is_empty() { buf.push(b) }
@@ -117,9 +138,9 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         st.font_pt = 16.0
         st.min_node_h = 48.0
         for path in args {
-            if path=="--fuzz" { continue }
+            if path=="--fuzz" || path=="--damage" { continue }
             let src = std.sys.Fs.read_text(path)?
-            if args[0]=="--fuzz" { seeds.push(move src)
+            if args[0]=="--fuzz" || args[0]=="--damage" { seeds.push(move src)
                 continue }
             let d = diagram.render(src,st,mermaid.HeadlessMeasure {})
             std.sys.write_text("$path.new",report(d))?
@@ -144,7 +165,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
                 std.sys.Stdio.write_out("$path ${times[15]} ns max ${times[30]} ns $count labels ${d.error}\n")?
             }
         }
-        if !seeds.is_empty() && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) { fuzz(seeds)? }
+        if !seeds.is_empty() && std.sys.Env.var("MAC_SLOT_HELD") is .Some(_) { fuzz(seeds,args[0]=="--damage")? }
         0
     }
 }

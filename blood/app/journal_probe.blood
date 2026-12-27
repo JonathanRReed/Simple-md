@@ -96,6 +96,9 @@ priv layer Interrupted(calls: std.sync.Shared<std.sync.Mutex<u64>>, at: u64): st
     fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
         provide { store.Mac } { store.Disk.publish(a, b, operation)? }
     }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.remove_version(path,expected)? }
+    }
     fn remove(path: str) fails { store.Problem } {
         provide { store.Mac } { store.Disk.remove(path)? }
     }

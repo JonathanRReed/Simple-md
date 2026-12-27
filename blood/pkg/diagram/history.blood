@@ -5,8 +5,23 @@ fn field(t: str,key: str) -> str {
     if v.starts_with("\"") { before(v[1..v.len()],"\"") } else { part(v) }
 }
 
+// A tag can contain spaces or the literal text "tag:".
+priv fn git_tags(s: str) -> str {
+    let tags: Vec<str> = []
+    let quoted = false
+    for i in 0..s.len() {
+        if s.byte(i)==34 { quoted = !quoted }
+        if !quoted && s.byte(i)==32 && s[i..s.len()].starts_with(" tag:") {
+            let tag = field(s[i..s.len()],"tag:")
+            if !tag.is_empty() { tags.push(tag) }
+        }
+    }
+    std.text.join(tags," · ")
+}
+
 fn history(mut d: Drawing,mut a: Source) -> Graph {
     let g = Graph { dir:.Right }
+    let duplicates: Set<str> = Set.new()
     let tips: Map<str,u64> = Map.new()
     let current = "main"
     let empty: u64 = 1000
@@ -92,7 +107,10 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         }
         let other = tips.get(arg) ?? empty
         if op=="cherry-pick" {
-            other = g.ids.get(field(s,"id:")) ?? empty
+            let source = field(s,"id:")
+            if duplicates.contains(source) { problem(mut d,r.at.line,"cherry-pick needs a unique commit name")
+                break }
+            other = g.ids.get(source) ?? empty
             if other==empty { problem(mut d,r.at.line,"expected a known commit")
                 break }
         }
@@ -103,19 +121,25 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         if raw.is_empty() || op=="cherry-pick" {
             while named.contains(key) { key.push("_") }
         }
-        if g.ids.contains(key) { problem(mut d,r.at.line,"duplicate commit id")
-            return g }
-        let tag = field(s,"tag:")
-        let display = key.clone()
+        if g.ids.lookup(key) is .Some(other_id) {
+            if before(g.nodes[other_id].label,"\n")==current { problem(mut d,r.at.line,"duplicate commit id")
+                return g }
+            let _ = duplicates.insert(raw.clone())
+            key = "$current:$raw"
+            if g.ids.contains(key) || named.contains(key) { problem(mut d,r.at.line,"ambiguous commit id")
+                return g }
+        }
+        let tag = git_tags(s)
+        let display = if raw.is_empty() { key.clone() } else { raw.clone() }
         if op=="merge" && raw.is_empty() { display = "" }
         if op=="cherry-pick" {
             let branch = field(s,"parent:")
             display = if branch.is_empty() { "cherry-pick:$raw" } else { "cherry-pick:$raw|parent:$branch" }
         }
-        let label = if display.is_empty() { current.clone() } else { "$current\n$display" }
-        if (op=="cherry-pick" && s.contains("tag:")) || !g.show_commits { label = current.clone() }
-        if !tag.is_empty() { label.push("\n$tag") }
+        let label = current.clone()
+        if g.show_commits && !display.is_empty() { label.push("\n$display") }
         let id = vertex(mut g,key,label)
+        if !tag.is_empty() { g.tags.insert(id,tag) }
         a.sites.insert(key.clone(),r.at)
         let mark = field(s,"type:")
         if op=="cherry-pick" { g.marks.insert(id,"pick") }

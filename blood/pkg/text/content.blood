@@ -32,7 +32,7 @@ pub enum Ending { Lf, CrLf, Cr }
 
 /// The line ending the file uses most: what Enter should type. LF when there is none or a tie.
 pub fn FileFacts.ending(f: FileFacts) -> Ending {
-    if f.lf >= f.crlf && f.lf >= f.cr { .Lf } else if f.crlf >= f.cr { .CrLf } else { .Cr }
+    if f.crlf > f.lf && f.crlf > f.cr { .CrLf } else if f.cr > f.lf && f.cr > f.crlf { .Cr } else { .Lf }
 }
 
 pub fn Ending.text(e: Ending) -> str {

@@ -1,0 +1,175 @@
+namespace session
+
+test "lossprobe queuedSave" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        std.sys.write_text("$root/taken","other")?
+        let _ = s.insert("mine",.Typing,1)?
+
+        assert s.save(w,2,"$root/taken")
+        assert s.save(w,3,"")
+        for now in 4u64..6 {
+            let .Ok(job) = w.jobs.try_recv() else { break }
+            assert w.done.send(write(move job)) is .Ok(_)
+            assert s.poll(w,now,false)
+        }
+        assert std.sys.Fs.read_text(path)? == "before"
+        assert s.failed_destination()
+    }
+}
+
+test "lossprobe lateOriginal" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        std.sys.write_text("$root/taken","other")?
+        let _ = s.insert("mine",.Typing,1)?
+
+        assert s.save(w,2,"")
+        let .Ok(old) = w.jobs.try_recv() else { assert false; return }
+        let first = write(move old)
+        let _ = s.insert("new",.Typing,1100)?
+        assert s.save(w,1200,"$root/taken")
+        let .Ok(alt) = w.jobs.try_recv() else { assert false; return }
+        assert w.done.send(write(move alt)) is .Ok(_)
+        assert s.poll(w,1300,true) && s.failed_destination()
+        assert w.done.send(move first) is .Ok(_)
+        assert s.poll(w,2500,true)
+        if w.jobs.try_recv() is .Ok(job) { assert w.done.send(write(move job)) is .Ok(_) }
+        assert std.sys.Fs.read_text(path)? == "minebefore"
+        assert s.failed_destination()
+    }
+}
+
+test "lossprobe mergeUndo" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"a b")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        s.place.selection = text.Selection { anchor:0, head:3 }
+        let _ = s.insert("red blue",.Other,1)?
+        std.sys.write_text(path,"red b")?
+        assert s.check_disk(w)
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move job)) is .Ok(_)
+        let _ = s.outside(w,2,true)?
+        assert s.incoming is .None && !s.saved()
+        let _ = s.apply(.Undo,3)?
+        assert !s.saved() || s.text().bytes(0,99) == std.bytes.of_str("red b")
+    }
+}
+
+test "lossprobe cleanFailure" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        std.sys.write_text("$root/taken","other")?
+
+
+        assert s.save(w,2,"$root/taken")
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        assert w.done.send(write(move job)) is .Ok(_)
+        assert s.poll(w,3,false) && s.failed_destination()
+        assert s.check_disk(w)
+        let .Ok(check) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move check)) is .Ok(_)
+        let _ = s.outside(w,4,true)?
+        assert s.failed_destination() && !s.ready_to_close(w,5)
+    }
+}
+
+test "lossprobe discardFailure" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let pool = Pool.new()
+        defer pool.close()?
+        let _ = s.insert("first",.Other,1)?
+        w.dispatch(pool,s)?
+        pool.finish()
+        pool.journal()?
+        let .Some(r) = pool.next() else { assert false; return }
+        w.accept(move r)?
+        assert w.durable() == s.rev()
+        store.Disk.publish(s.log,"$root/displaced",.Exclusive)?
+        assert (try w.seal_revision(s,.Some(s.rev()))) is .Err(.Missing)
+        let _ = s.insert("later",.Other,2)?
+        let next = Pool.new()
+        defer next.close()?
+        w.dispatch(next,s)?
+        next.finish()
+        next.journal()?
+        if move next.next() is .Some(reply) { reply.close()?; return }
+        assert s.log_error is .Some(_)
+    }
+}
+
+test "lossprobe doubleBind" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let pool = Pool.new()
+        defer pool.close()?
+        for name in ["A","B"] {
+            assert s.save(w,1,"$root/$name")
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            assert w.done.send(write(move job)) is .Ok(_)
+            assert s.receive(w,true) && s.saved()
+            s.record_path()
+            w.dispatch(pool,s)?
+        }
+        pool.finish()
+        pool.journal()?
+        let .Some(r) = pool.next() else { assert false; return }
+        w.accept(move r)?
+        let _ = s.poll(w,5,false)
+        if s.ready_to_close(w,6) {
+            w.seal(s)?
+            let draft = store.recover(s.log)?
+            defer draft.close()?
+            assert draft.path == "$root/B"
+        }
+    }
+}

@@ -61,7 +61,10 @@ fn columns<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
                 cell.text = cells[j].clone()
                 cell.align = .Left
                 cell.x = x
-                if j==0 { cell.color = ink(st.muted,st.node_fill) }
+                if j==0 {
+                    let style = d.scene.nodes[g-base].style
+                    cell.color = style.text_color ?? ink(st.muted,style.fill ?? st.node_fill)
+                }
                 cell.w = m.measure_line(cell.text,cell.font).w
                 cell.key = d.labels.len()+100000
                 d.scene.labels.push(move cell)

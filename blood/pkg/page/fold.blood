@@ -3,6 +3,13 @@
 namespace page
 
 pub fn Source.fold_heading(mut s: Source, tree: markdown.Tree, c: text.Content, head: u64) -> Option<u64> {
+    for node in tree.nodes_around(head) {
+        if node.kind!=markdown.CODE && node.kind!=markdown.FRONT { continue }
+        let first = c.point_at(node.from).line
+        let last = c.point_at(node.to.saturating_sub(1)).line
+        if last<=first || c.point_at(head).line>last { continue }
+        return s.fold_lines(c,first,last+1)
+    }
     let headings = tree.headings_in(c.bytes(0,c.len()))
     let i = headings.len()
     while i > 0 && headings[i-1].from > head { i -= 1 }
@@ -15,6 +22,10 @@ pub fn Source.fold_heading(mut s: Source, tree: markdown.Tree, c: text.Content, 
         i += 1
     }
     if end <= line+1 { return .None }
+    s.fold_lines(c,line,end)
+}
+
+priv fn Source.fold_lines(mut s: Source,c: text.Content,line: u64,end: u64) -> Option<u64> {
     let old = std.mem.take(mut s.folds)
     for f in old {
         if f.to <= line || f.from >= end { s.folds.push(f) }

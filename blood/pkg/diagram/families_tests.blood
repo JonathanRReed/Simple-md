@@ -17,7 +17,8 @@ test "diagram.C4 quotes boundaries and unsupported macros" {
     assert(d.error.is_empty() && d.scene.subgraphs.len()==1)
     assert(d.scene.nodes[0].lines[0]=="A, B" && d.scene.nodes[1].lines[2]=="Runs locally")
     assert(d.scene.edges[0].head_from==.Normal && d.scene.edges[0].label_lines[1]=="[HTTPS]")
-    assert(example(src.replace("BiRel","Rel_Up")).line==7)
+    assert(example(src.replace("BiRel","Rel_Up")).error.is_empty())
+    assert(example(src.replace("BiRel","Rel_Sideways")).line==7)
     assert(example(src.replace("a, b","a, c")).line==7)
     assert(example(src.replace("A, B","A\", \"B\", \"C")).line==3)
 }
@@ -29,7 +30,8 @@ test "diagram.architecture service ports and limits" {
     assert(d.scene.nodes[0].shape==.Cylinder && d.scene.nodes[0].rect.x<d.scene.nodes[1].rect.x)
     assert(d.scene.edges[0].head_to==.Normal)
     assert(example(src.replace("L:app","Q:app")).line==5)
-    assert(example(src.replace("server","custom")).line==4)
+    assert(example(src.replace("server","custom")).scene.nodes[1].lines[1]=="custom")
+    assert(example(src.replace("server","bad icon")).line==4)
     assert(example(src.replace("in api","in elsewhere")).line==3)
 }
 
@@ -178,4 +180,164 @@ test "diagram.equal pie labels do not discard values" {
     assert(d.error.is_empty() && d.items.len()==2)
     assert(d.scene.labels[0].text=="75%" && d.scene.labels[2].text=="25%")
     drawn_words("graph LR\nA[\"`This _is_ read_file`\"]","This is read_file")
+}
+
+test "diagram.frontmatter and empty requirement declarations" {
+    let src = "---\nconfig:\n  look: neo\n  layout: elk\n---\nrequirementDiagram\nrequirement \"Read only\" {}\nelement File {\n type: data\n}\nFile - satisfies -> \"Read only\""
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.scene.nodes[0].lines[1]=="Read only")
+    assert(example("$src\nclick File callback").line==12)
+}
+
+test "diagram.dynamic C4 and deployment nodes" {
+    let src = "C4Dynamic\nPerson(a, \"Reader\", $$sprite=\"user\")\nSystem(b, \"Notes\", $$descr=\"Offline\")\nRelIndex(1, a, b, \"Opens\")\nRel_Back(a, b, \"Shows\")"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges[0].label_lines[0]=="1: Opens")
+    assert(d.scene.edges[1].label_lines[0]=="2: Shows")
+    assert(d.scene.nodes[1].lines[2]=="Offline")
+    let deployed = example("C4Deployment\nDeployment_Node(host, \"Laptop\", \"Mac\", \"Offline\") {\nContainer(web, \"Editor\", \"Swift\")\n}")
+    assert(deployed.error.is_empty() && deployed.scene.subgraphs.len()==1)
+    assert(example(src.replace("$$sprite","$$bad")).line==2)
+}
+
+test "diagram.service caption and frame endpoint" {
+    let src = "architecture-beta\ngroup cloud1(cloud)[Office]\nservice db(database)[Files] in cloud1\nservice api(server)[Web]\ndb{group}:R -[reads: HTTP]-> L:api"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==1)
+    let e = d.scene.edges[0]
+    assert(e.from_subgraph==.Some(mermaid.SubgraphId.of(0)))
+    assert(e.waypoints[0].x==d.scene.subgraphs[0].rect.right())
+    assert(e.label_lines[0]=="reads: HTTP" && e.head_to==.Normal)
+    assert(example(src.replace("L:api","L:api{group}")).line==5)
+    assert(example(src.replace("reads: HTTP]","reads")).line==5)
+}
+
+test "diagram.architecture alignments constrain the grid" {
+    let src = "architecture-beta\nservice a(server)[App]\nservice b(internet)[Net]\nservice c \"S3\" [Storage]\nalign row a b\nalign column a c\na:B --> T:c"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==3)
+    assert(d.scene.nodes[0].rect.center().y==d.scene.nodes[1].rect.center().y)
+    assert(d.scene.nodes[0].rect.center().x==d.scene.nodes[2].rect.center().x)
+    assert(example(src.replace("row a b","row a a")).line==5)
+}
+
+test "diagram.tags and repeated commit names across branches" {
+    let src = "gitGraph BT:\ncommit id: \"base\"\nbranch fix\ncommit id: \"update\"\ncheckout main\ncommit id: \"update\"\nmerge fix tag: \"v1\" tag: \"latest\""
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==4)
+    assert(d.scene.nodes[1].key!=d.scene.nodes[2].key)
+    assert(d.scene.nodes[1].lines[1]==d.scene.nodes[2].lines[1])
+    assert(d.scene.labels[3].text=="v1 · latest")
+}
+
+test "diagram.align a grid without connections" {
+    let d = example("architecture-beta\nservice a\nservice b\nservice c\nservice d\nalign row a b\nalign row c d\nalign column a c\nalign column b d")
+    assert(d.error.is_empty())
+    let nodes = d.scene.nodes
+    assert(nodes[0].rect.x==nodes[2].rect.x && nodes[0].rect.y==nodes[1].rect.y)
+    assert(nodes[3].rect.x==nodes[1].rect.x && nodes[3].rect.y==nodes[2].rect.y)
+    assert(nodes[3].rect.x>nodes[0].rect.x && nodes[3].rect.y>nodes[0].rect.y)
+}
+
+test "diagram.quoted ER group and multiline mind map" {
+    let er = example("erDiagram\nsubgraph \"Customer Domain\"\nCUSTOMER\nend\n\"Customer Domain\" ||--o{ ORDER : contains")
+    assert(er.error.is_empty() && er.scene.nodes.len()==2 && er.scene.edges[0].from_subgraph is .Some(_))
+    let map = example("mindmap\n  id1[`**Start** with\n  another line`]\n    id2[Child]")
+    assert(map.error.is_empty() && map.scene.nodes.len()==2 && map.scene.nodes[0].lines[0].starts_with("`**Start**"))
+}
+
+test "diagram.folded and expanded flows have local identities" {
+    let src = "stateDiagram-v2\nstate Shop {\n[*] --> cart\nmermaid cart[\"Cart\"] {\nflowchart LR\nAdd --> Review\n}\ncart@{ view: collapsed }\ncart --> pay\nmermaid pay[\"Payment\"] {\nflowchart LR\nReview --> Done\n}\n}"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes.len()==4 && d.scene.subgraphs.len()==2)
+    assert(d.scene.nodes[1].lines[0]=="Cart" && d.scene.nodes[2].key=="pay/Review")
+    assert(example(src.replace("Add --> Review","bad flow")).line==6)
+}
+
+test "diagram.C4 authored colors and offsets reach labels strokes and arrowheads" {
+    let src = "C4Context\nPerson(p, \"Person\")\nSystem_Ext(s, \"Shop\")\nRel(p, s, \"Uses\")"
+    let old = example(src)
+    let d = example("$src\nUpdateElementStyle(p, $$fontColor=\"white\", $$bgColor=\"purple\", $$borderColor=\"black\")\nUpdateRelStyle(p, s, $$textColor=\"blue\", $$lineColor=\"blue\", $$offsetX=\"5\", $$offsetY=\"-10\")")
+    assert(d.error.is_empty())
+    let style = d.scene.nodes[0].style
+    assert(style.fill==.Some(color.from_rgba_u32(0x800080ff)) && style.stroke==.Some(color.from_rgba_u32(0x000000ff)))
+    assert(d.scene.labels[0].color==color.from_rgba_u32(0xffffffff))
+    assert(d.scene.nodes[1].style.dashed==.Some(true))
+    let blue = color.from_rgba_u32(0x0000ffff)
+    let changed = false
+    let arrow = false
+    for s in d.scene.strokes {
+        if s.group==2 { assert(s.color==blue)
+            changed = true }
+    }
+    for f in d.scene.fills { if f is .Tris { color:c,.. } && c==blue { arrow = true } }
+    assert(changed && arrow)
+    let a = old.scene.edges[0].label_rect ?? mermaid.Rect {}
+    let b = d.scene.edges[0].label_rect ?? mermaid.Rect {}
+    assert(b.x==a.x+5.0 && b.y==a.y-10.0)
+    for l in d.scene.labels { if l.text=="Uses" { assert(l.color==blue) } }
+}
+
+test "diagram.C4 shape count controls loose rows" {
+    let d = example("C4Context\nSystem(a,A)\nSystem(b,B)\nSystem(c,C)\nSystem(d,D)\nUpdateLayoutConfig($$c4ShapeInRow=\"2\", $$c4BoundaryInRow=\"1\")")
+    assert(d.error.is_empty())
+    let n = d.scene.nodes
+    assert(n[0].rect.y==n[1].rect.y && n[2].rect.y==n[3].rect.y && n[2].rect.y>n[0].rect.y)
+}
+
+test "diagram.authored state ink takes precedence over automatic contrast" {
+    let d = example("stateDiagram-v2\nA --> B\nclassDef hot fill:#f00,color:white,font-weight:bold\nclass B hot")
+    assert(d.error.is_empty())
+    let b = d.scene.labels[1]
+    assert(b.text=="B" && b.font.weight==700 && b.color==color.from_rgba_u32(0xffffffff))
+    let er = example("---\nconfig:\n  themeVariables:\n    primaryColor: '#335577'\n---\nerDiagram\nUSER {\nstring name\n}")
+    assert(er.error.is_empty())
+    for label in er.scene.labels { assert(luminance(label.color)>0.5) }
+}
+
+test "diagram.architecture junction shares its straight ink" {
+    let d = example("architecture-beta\nservice a(server)[A]\nservice b(server)[B]\njunction j\nj:L -- R:a\nj:R -- L:b\na:R -- L:b")
+    assert(d.error.is_empty() && d.scene.edges.len()==3)
+    let count: u64 = 0
+    for s in d.scene.strokes {
+        if s.group==0 { continue }
+        count+=1
+        assert(s.kind==.Line && s.p0.y==s.p1.y)
+    }
+    assert(count==2)
+}
+
+test "diagram.service elbow is short and tangent to both runs" {
+    let d = example("architecture-beta\nservice a(server)[A]\nservice b(server)[B]\nservice c(server)[C]\na:R -- L:c\na:R -- T:b")
+    assert(d.error.is_empty())
+    let turns: u64 = 0
+    for s in d.scene.strokes {
+        if s.group==0 { continue }
+        if s.kind==.Line { assert(s.p0.x==s.p1.x || s.p0.y==s.p1.y) }
+        if s.kind==.QuadBezier {
+            turns+=1
+            assert(std.f32.abs(s.p0.x-s.p1.x)<8.0 && std.f32.abs(s.p0.y-s.p1.y)<8.0)
+        }
+    }
+    assert(turns>0)
+}
+
+test "diagram.aligned multiline sequence text and colored region" {
+    let src = "---\nconfig:\n  sequence:\n    messageAlign: right\n---\nsequenceDiagram\nrect rgb(191, 223, 255)\nA->>B: word<br>longer line\nend"
+    let d = example(src)
+    assert(d.error.is_empty() && d.backdrops.len()==1)
+    let a = d.scene.labels[0]
+    let b = d.scene.labels[1]
+    assert(std.f32.abs(a.x+a.w-b.x-b.w)<0.01)
+    let found = false
+    for f in d.scene.fills {
+        if f is .Rect { color:c,.. } && c==color.from_rgba_u32(0xbfdfffff) { found = true }
+    }
+    assert(found)
+}
+
+test "diagram.numbered reverse self message leaves the badge clear" {
+    let d = example("sequenceDiagram\nautonumber 37\nAlice/|-Alice: loop\nAlice<<->>Alice: reply")
+    assert(d.error.is_empty() && d.scene.labels.len()>=4)
 }

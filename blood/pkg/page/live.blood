@@ -111,12 +111,20 @@ priv fn shaped(mut l: Live, t: Theme, style: Style, width: f32) needs { Shaper }
     l.caret = l.x + offset
 }
 
+// Let the revealed punctuation borrow space beside the row. The shaped
+// caret stays on its reader stop when the entire row still fits.
+priv fn anchor_caret(mut l: Live,original: f32,width: f32) {
+    let x=l.x+original-l.caret
+    if l.id!=0 && x>=4.0 && x+l.width<=width-4.0 { l.x=x; l.caret=original }
+}
+
 fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text.Content, at: u64) -> Live needs { Shaper } {
     let src: view Shown = b.laid.shown
     let x = p.left + r.x - p.shift_of(b, r.area)
     let pos = src.place_of(at)
     let l = Live { x, y: y + r.top, base: p.snap(y + r.base), height: r.height, at, found: true,
         caret: x + Shaper.caret(r.text, r.line, std.num.clamp(pos, r.from, r.to) - r.origin) }
+    let original_caret = l.caret
     let line = c.line_span(c.point_at(at).line)
     let kind = p.index.at(b.i).entry.kind.to_u32()
     let t: view Theme = p.theme
@@ -141,6 +149,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
             l.shown.add(c.bytes(pair.close,pair.after),pair.close,pair.after-pair.close,tag)
             copy_shown(mut l.shown,src,end,r.to)
             shaped(mut l,t,live_style(t,0,false),p.width)
+            anchor_caret(mut l,original_caret,p.width)
             return l
         }
     }
@@ -264,6 +273,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         }
     }
     shaped(mut l,t,style,p.width)
+    if !mono && !l.hidden.is_empty() { anchor_caret(mut l,original_caret,p.width) }
     l
 }
 
@@ -280,6 +290,9 @@ pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Liv
     for k in p.slot(p.first)..p.blocks.len() {
         let b: view Block = p.blocks[k]
         if b.i == entry.i {
+            if !b.laid.cell_boxes.is_empty() {
+                if p.cell_caret(b,c,at,y) is .Some(live) { return live }
+            }
             let pos = b.laid.shown.place_of(at)
             let candidate = 0u64
             for i in 0..b.laid.rows.len() { if b.laid.rows[i].from <= pos { candidate = i } }
@@ -363,6 +376,96 @@ pub fn Page.task_at(p: Page, tree: markdown.Tree, c: text.Content, x: f32, y: f3
             }
         }
         top += b.laid.height
+    }
+    .None
+}
+
+@derive(Copy)
+struct CellBox { rect: Rect, area: u32, source: u64, first: u64, end: u64 }
+
+/// Constrain clicks to one cell even when another column has taller text.
+pub fn Page.cell_hit(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if top>y { break }
+        for cell in b.laid.cell_boxes {
+            let left = p.left+cell.rect.x-p.shift_of(b,cell.area)
+            if x<left || x>=left+cell.rect.w || y<top+cell.rect.y || y>=top+cell.rect.y+cell.rect.h { continue }
+            if cell.first==cell.end { return .Some(cell.source) }
+            let index = cell.first
+            for i in cell.first..cell.end { if top+b.laid.rows[i].top<=y { index=i } }
+            let r = b.laid.rows[index]
+            let pos = Shaper.at(r.text,r.line,x-left+cell.rect.x-r.x)+r.origin
+            return .Some(b.laid.shown.source_of(std.num.clamp(pos,r.from,r.to),pos>=r.to))
+        }
+        top+=b.laid.height
+    }
+    .None
+}
+
+priv fn Page.cell_caret(p: Page,b: Block,c: text.Content,at: u64,y: f32) -> Option<Live> needs { Shaper } {
+    let line = c.line_span(c.point_at(at).line)
+    let chosen: Option<CellBox> = .None
+    for cell in b.laid.cell_boxes {
+        if cell.source<line.from || cell.source>line.to { continue }
+        if cell.source>at && chosen is .Some(_) {
+            if std.text.from_utf8_lossy(c.bytes(at,cell.source)).contains("|") { break }
+        }
+        chosen = .Some(cell)
+    }
+    let cell = chosen ?? { return .None }
+    let left = p.left-p.shift_of(b,cell.area)
+    if cell.first==cell.end {
+        return .Some(Live { at,found:true,caret:left+cell.rect.x+PAD_X,
+            y:y+cell.rect.y+PAD_Y,height:p.theme.line })
+    }
+    let pos = b.laid.shown.place_of(at)
+    let index = cell.first
+    for i in cell.first..cell.end { if b.laid.rows[i].from<=pos { index=i } }
+    let r = b.laid.rows[index]
+    let offset = Shaper.caret(r.text,r.line,std.num.clamp(pos,r.from,r.to)-r.origin)
+    .Some(Live { at,found:true,caret:left+r.x+offset,y:y+r.top,height:r.height })
+}
+
+/// A picture or a diagram may have no neighboring text row to hit.
+pub fn Page.object_hit(p: Page,x: f32,y: f32) -> Option<u64> {
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if top>y { break }
+        if y<top+b.laid.height {
+            for pic in b.laid.pics {
+                let left = p.left+pic.x-p.shift_of(b,pic.area)
+                if x>=left && x<left+pic.w && y>=top+pic.y && y<top+pic.y+pic.h {
+                    return .Some(b.laid.shown.source_of(pic.at,false))
+                }
+            }
+            if b.laid.rows.is_empty() { return .Some(b.from) }
+            break
+        }
+        top+=b.laid.height
+    }
+    .None
+}
+
+/// The reader can toggle a disclosure from the whole row. In Live Preview
+/// its label is editable, so reserve only the arrow for folding.
+pub fn Page.disclosure_at(p: Page,x: f32,y: f32) -> Option<u64> {
+    let top = -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b: view Block = p.blocks[k]
+        if top>y { break }
+        if y<top+b.laid.height {
+            for hit in b.laid.hits {
+                if hit.what is .Fold { at } {
+                    let left=p.left+hit.x-p.shift_of(b,hit.area)
+                    if x>=left && x<left+p.theme.size*0.9 && y>=top+hit.y && y<top+hit.y+hit.h { return .Some(at) }
+                }
+            }
+            break
+        }
+        top+=b.laid.height
     }
     .None
 }

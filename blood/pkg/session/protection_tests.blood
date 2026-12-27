@@ -1,0 +1,246 @@
+namespace session
+
+test "a watch event cannot turn a failed Save As into permission to autosave the original" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-write")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        std.sys.write_text("$root/taken","other")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),true,w)?
+        defer s.close()
+        let _ = s.insert("x",.Typing,1)?
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            assert s.save(w,2,"$root/taken") && s.receive(w,true)
+            assert s.failure == .Some(.Occupied)
+            assert s.check_disk(w)
+            let _ = s.outside(w,3,true)?
+            assert !s.due(4000) && s.failure == .Some(.Occupied)
+            assert !s.ready_to_close(w,4000)
+            assert s.save(w,4001,"$root/new") && s.receive(w,true)
+            assert s.saved() && s.failure is .None
+        }
+        w.drain()?
+        s.check_closed(w)?
+        assert std.sys.Fs.read_text(path)? == "before"
+        assert std.sys.Fs.read_text("$root/taken")? == "other"
+        assert std.sys.Fs.read_text("$root/new")? == "xbefore"
+    }
+}
+
+test "a missing document stays dirty until its bytes return" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-missing")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),true,w)?
+        defer s.close()
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            store.Disk.remove(path)?
+            assert s.check_disk(w)
+            assert (try s.outside(w,1,true)) is .Err(.Missing)
+            assert !s.saved() && !s.due(4000)
+            std.sys.write_text(path,"before")?
+            assert s.check_disk(w)
+            let _ = s.outside(w,2,true)?
+            assert s.saved() && s.failure is .None
+        }
+        w.drain()?
+        s.check_closed(w)?
+    }
+}
+
+test "continuous editing saves at five seconds without skipping the first edit guard" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-steady")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),true,w)?
+        defer s.close()
+        for i in 0u64..13 { let _ = s.insert("x",.Typing,100+i*400)? }
+        assert !s.due(5099) && s.due(5100) && s.wait_ms(5010) == 90
+        w.finish()
+        w.drain()?
+    }
+}
+
+test "accepting a stale conflict must never retire local edits" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-conflict")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("local",.Typing,1)?
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            std.sys.write_text(path,"first")?
+            assert s.check_disk(w)
+            let _ = s.outside(w,2,true)?
+            assert s.incoming is .Some(_)
+            store.Disk.remove(path)?
+            assert (try s.choose(true,3)) is .Err(.Missing)
+            assert !s.saved() && s.text().bytes(0,99) == std.bytes.of_str("localbefore")
+            std.sys.write_text(path,"second")?
+            assert s.check_disk(w)
+            let _ = s.outside(w,4,true)?
+            std.sys.write_text(path,"third")?
+            assert (try s.choose(true,4)) is .Err(.Conflict(_))
+            assert !s.saved() && s.text().bytes(0,99) == std.bytes.of_str("localbefore")
+            assert s.incoming == .Some(store.open(path)?)
+            let _ = s.choose(true,5)?
+            assert s.saved() && s.text().bytes(0,99) == std.bytes.of_str("third")
+        }
+        w.drain()?
+    }
+}
+
+test "the file limit includes the BOM and rejects an entire oversized edit" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-limit")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"﻿a")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),true,w)?
+        defer s.close()
+        let large = Vec.filled<u8>(store.LIMIT-3,97)
+        let change = text.Change { from: 0, to: 0, text: std.text.from_utf8(large)? }
+        assert (try s.apply(.Edit { changes: [move change], kind: .Other, after: .None },1)) is .Err(.TooLong)
+        assert s.rev() == 0 && s.saved()
+        w.finish()
+        w.drain()?
+    }
+}
+
+test "a pooled editor rebinds the journal after Save As without waiting for another edit" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-rebind")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.None,false,w)?
+        defer s.close()
+        let pool = Pool.new()
+        defer pool.close()?
+        let _ = s.insert("body",.Typing,1)?
+        assert s.save(w,2,"$root/target")
+        w.dispatch(pool,s)?
+        let .Ok(job) = pool.files.try_recv() else { assert false; return }
+        let FileJob { job: first, .. } = move job
+        assert w.done.send(write(move first)) is .Ok(_)
+        assert s.receive(w,true) && s.saved()
+        s.record_path()
+        assert !s.ready_to_close(w,3)
+        let .Ok(batch) = pool.logs.try_recv() else { assert false; return }
+        let Batch { log, records, checkpoint, .. } = move batch
+        if move checkpoint is .Some(shot) { shot.close(); assert false }
+        write_batch(mut log,records) catch { e => { log.close()?; fail e } }
+        w.accept(Reply { key:w.key(), journal:.Some(move log) })?
+        assert w.durable() == s.rev() && !s.ready_to_close(w,4)
+        w.dispatch(pool,s)?
+        pool.finish()
+        pool.journal()?
+        let .Some(r) = pool.next() else { assert false; return }
+        w.accept(move r)?
+        let _ = s.poll(w,5,false)
+        assert s.ready_to_close(w,6)
+        w.seal(s)?
+        assert store.drafts("$root/log")?.len() == 1
+        let draft = store.recover(s.log)?
+        assert draft.path == "$root/target" && draft.doc.text().bytes(0,9) == std.bytes.of_str("body")
+        draft.clear_saved()?
+    }
+}
+
+test "paste, simultaneous replacements and grouped undo preserve untouched line endings and spaces" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-endings")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        for pair in [("one\rtwo\r\nthree","\n"),("one\rtwo\rthree\n","\r"),("one\r\ntwo\r\nthree\n","\r\n")] {
+            let source = "${pair.0}  "
+            std.sys.write_text(path,source)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),true,w)?
+            defer s.close()
+            s.place.selection = text.Selection.caret(3)
+            let _ = s.insert("\npaste\r\nmore\rtext",.Other,1)?
+            let ending = pair.1
+            assert s.text().bytes(0,99) == std.bytes.of_str("one${ending}paste${ending}more${ending}text${source[3..source.len()]}")
+            let _ = s.apply(.Undo,2)?
+            let start = s.text().line_start(1)
+            let changes: Vec<text.Change> = [text.Change { from: 0, to: 3, text: "A" },text.Change { from: start, to: start+3, text: "B" }]
+            let _ = s.apply(.Edit { changes,kind:.Other,after:.None },3)?
+            assert s.text().bytes(0,99) == std.bytes.of_str("A${source[3..start]}B${source[start+3..source.len()]}")
+            let _ = s.apply(.Undo,4)?
+            s.place.selection = text.Selection { anchor:3,head:s.text().line_start(2) }
+            let _ = s.insert("",.Deleting,5)?
+            let _ = s.apply(.Undo,6)?
+            assert s.saved() && s.text().bytes(0,99) == std.bytes.of_str(source)
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+test "retry ordinary autosave failures at increasing intervals and stop on missing" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-retry")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("after",.Typing,0)?
+        let now = 900u64
+        for delay in [2000u64,4000,8000,16000,30000,30000,0] {
+            assert s.poll(w,now,true)
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            let Write { base, shot, ticket, .. } = move job
+            let error: store.Problem = if delay == 0 { .Missing } else { .Full }
+            let result = Receipt { ticket, named:false, duplicate:"", source:shot.source, state:shot.state, base:move base,
+                notice:store.Notice {}, error:.Some(error) }
+            shot.close()
+            assert w.done.send(move result) is .Ok(_)
+            assert s.poll(w,now,true)
+            if delay == 0 { assert !s.due(now+60000); break }
+            assert s.wait_ms(now) == delay && !s.due(now+delay-1)
+            now += delay
+        }
+        assert !s.saved() && std.sys.Fs.read_text(path)? == "before"
+        w.finish()
+        w.drain()?
+    }
+}

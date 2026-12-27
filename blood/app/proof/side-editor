@@ -1,0 +1,29 @@
+#!/bin/sh
+# Use tools/proofs APP side-editor.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export SIMPLEMD_BLOOD_HOME="$tmp/home" SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
+printf 'note' >"$tmp/note.md"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+menu 84
+drag-divider 33
+divider 33
+cmd q
+quit?
+STEPS
+perl -e 'alarm 7; exec @ARGV' "$1" --window-drive "$tmp/steps"
+grep -q '^preview-divider = 33' "$tmp/home/config"
+cat >"$tmp/steps" <<STEPS
+open $tmp/note.md
+menu 84
+divider 33
+size 900 800
+to 297 350
+click 2
+divider 50
+cmd q
+quit?
+STEPS
+perl -e 'alarm 7; exec @ARGV' "$1" --window-drive "$tmp/steps"

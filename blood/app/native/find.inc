@@ -1,16 +1,73 @@
 // Native text fields and pattern matching. Only Blood may mutate the note.
 extern NSView *blood_ui_editor_view(uint64_t host);
 enum { Preview = 76, Replace = 77, ReplaceAll = 78, Finish = 79, Forward = 80, Backward = 81 };
+// Background matching reads only immutable data copied from one revision.
+@interface SmScan : NSObject
+@property (atomic) BOOL cancelled;
+@property NSMutableArray<NSData *> *chunks;
+@property NSString *pattern, *source, *problem;
+@property NSRegularExpression *regex;
+@property NSArray<NSTextCheckingResult *> *hits;
+@property NSRange scope;
+@property BOOL exact, scoped, ready;
+@end
+@implementation SmScan
+@end
+
+static void scanText(SmScan *scan) {
+    @autoreleasepool {
+        if (scan.cancelled) return;
+        NSMutableData *bytes = [NSMutableData data];
+        for (NSData *chunk in scan.chunks) {
+            if (scan.cancelled) return;
+            [bytes appendData:chunk];
+        }
+        scan.chunks = nil;
+        scan.source = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+        scan.regex = [NSRegularExpression regularExpressionWithPattern:scan.pattern
+            options:scan.exact ? 0 : NSRegularExpressionCaseInsensitive error:nil];
+        if (!scan.regex) { scan.problem = @"Invalid pattern"; return; }
+        NSRange range = scan.scoped ? scan.scope : NSMakeRange(0,scan.source.length);
+        if (!scan.source || NSMaxRange(range)>scan.source.length) { scan.problem = @"Search failed"; return; }
+        NSMutableArray *hits = [NSMutableArray array];
+        NSTimeInterval end = NSProcessInfo.processInfo.systemUptime + 0.75;
+        [scan.regex enumerateMatchesInString:scan.source options:NSMatchingReportProgress |
+            NSMatchingWithTransparentBounds | NSMatchingWithoutAnchoringBounds range:range
+            usingBlock:^(NSTextCheckingResult *hit, NSMatchingFlags flags, BOOL *stop) {
+                if (scan.cancelled) { *stop = YES; return; }
+                if ((flags & NSMatchingInternalError) || NSProcessInfo.processInfo.systemUptime > end || hits.count>=100000) {
+                    scan.problem = @"Narrow search"; *stop = YES; return;
+                }
+                if (hit.range.length) [hits addObject:hit];
+            }];
+        if (!scan.problem && !scan.cancelled) scan.hits = hits;
+    }
+}
+
 @interface SmSearch : NSView <NSTextFieldDelegate>
 @property uint64_t host;
 @property NSTextField *query, *replacement, *count;
-@property NSButton *pattern, *exact;
+@property NSButton *pattern, *exact, *words, *selection;
+@property SmScan *scan;
 @end
 @implementation SmSearch
 - (BOOL)isFlipped { return YES; }
-- (void)request:(NSControl *)sender { add(1,(int)sender.tag,self.host,nil); }
+- (void)invalidateScan {
+    SmScan *scan = self.scan;
+    if (!scan) return;
+    scan.cancelled = YES;
+    self.scan = nil;
+    // Releasing many captures also belongs off the main thread.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{ (void)scan.cancelled; });
+}
+- (void)cancelPreview { [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(preview) object:nil]; }
+- (void)preview { if (self.superview) add(1,Preview,self.host,nil); }
+- (void)request:(NSControl *)sender { [self cancelPreview]; add(1,(int)sender.tag,self.host,nil); }
 - (void)controlTextDidChange:(NSNotification *)note {
-    if (note.object == self.query) add(1,Preview,self.host,nil);
+    if (note.object != self.query) return;
+    [self invalidateScan];
+    [self cancelPreview];
+    [self performSelector:@selector(preview) withObject:nil afterDelay:0.15];
 }
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)view doCommandBySelector:(SEL)sel {
     if (sel != @selector(cancelOperation:)) return NO;
@@ -20,8 +77,11 @@ enum { Preview = 76, Replace = 77, ReplaceAll = 78, Finish = 79, Forward = 80, B
 - (void)layout {
     [super layout];
     CGFloat w = self.bounds.size.width;
-    self.query.frame = NSMakeRect(12,4,MAX(58,w-282),24);
-    self.replacement.frame = NSMakeRect(12,34,MAX(58,w-282),24);
+    CGFloat extra = MIN(136,MAX(58,w-348));
+    self.query.frame = NSMakeRect(12,4,MAX(40,w-296-extra),24);
+    self.replacement.frame = NSMakeRect(12,34,MAX(40,w-296-extra),24);
+    self.words.frame = NSMakeRect(w-278-extra,36,extra,22);
+    self.selection.frame = NSMakeRect(w-278-extra,6,extra,22);
     self.count.frame = NSMakeRect(w-264,8,100,20);
     self.pattern.frame = NSMakeRect(w-264,36,60,22);
     self.exact.frame = NSMakeRect(w-206,36,48,22);
@@ -43,6 +103,8 @@ void sm_search(uint64_t host, uint32_t open) {
         if (!w) return;
         SmSearch *bar = barFor(host);
         if (!open) {
+            [bar cancelPreview];
+            [bar invalidateScan];
             [w makeFirstResponder:blood_ui_editor_view(host)];
             [bar removeFromSuperview];
             objc_setAssociatedObject(w,&FindKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -69,7 +131,10 @@ void sm_search(uint64_t host, uint32_t open) {
             bar.pattern = [NSButton checkboxWithTitle:@"Regex" target:bar action:@selector(request:)];
             bar.exact = [NSButton checkboxWithTitle:@"Aa" target:bar action:@selector(request:)];
             bar.exact.toolTip = @"Match case";
-            for (NSButton *b in @[bar.pattern,bar.exact]) { b.tag = Preview; [bar addSubview:b]; }
+            bar.words = [NSButton checkboxWithTitle:@"Whole words" target:bar action:@selector(request:)];
+            bar.selection = [NSButton checkboxWithTitle:@"In selection" target:bar action:@selector(request:)];
+            bar.selection.enabled = open == 2;
+            for (NSButton *b in @[bar.pattern,bar.exact,bar.words,bar.selection]) { b.tag = Preview; [bar addSubview:b]; }
             NSArray *titles = @[@"Replace",@"All",@"Done",@"›",@"‹"];
             for (NSInteger i=0; i<(NSInteger)titles.count; ++i) {
                 NSButton *b = [NSButton buttonWithTitle:titles[i] target:bar action:@selector(request:)];
@@ -89,36 +154,106 @@ void sm_search(uint64_t host, uint32_t open) {
     }
 }
 
-uint64_t sm_matches(uint64_t host, uint64_t *positions, size_t cap) {
-    @autoreleasepool {
-        SmSearch *bar = barFor(host);
-        NSString *pattern = bar.query.stringValue;
-        if (!pattern.length) { bar.count.stringValue = @""; return 0; }
-        if (!bar.pattern.state) pattern = [NSRegularExpression escapedPatternForString:pattern];
-        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern
-            options:bar.exact.state ? 0 : NSRegularExpressionCaseInsensitive error:nil];
-        if (!re) { bar.count.stringValue = @"Invalid pattern"; return 0; }
-        NSString *source = [blood_ui_editor_view(host) accessibilityValue];
-        __block NSUInteger count = 0;
-        __block BOOL stopped = NO;
-        NSTimeInterval end = NSProcessInfo.processInfo.systemUptime + 0.15;
-        [re enumerateMatchesInString:source options:NSMatchingReportProgress range:NSMakeRange(0,source.length)
-            usingBlock:^(NSTextCheckingResult *hit, NSMatchingFlags flags, BOOL *stop) {
-                (void)flags;
-                if ((!hit && NSProcessInfo.processInfo.systemUptime > end) || count+2 > cap) {
-                    stopped = YES; *stop = YES; return;
-                }
-                if (!hit || !hit.range.length) return;
-                positions[count++] = hit.range.location;
-                positions[count++] = NSMaxRange(hit.range);
-            }];
-        bar.count.stringValue = stopped ? @"Narrow search" : [NSString stringWithFormat:@"%lu matches",count/2];
-        return stopped ? 0 : count/2;
-    }
+uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
+    SmSearch *bar = barFor(host);
+    [bar cancelPreview];
+    [bar invalidateScan];
+    NSString *pattern = bar.query.stringValue;
+    if (!pattern.length) { bar.count.stringValue = @""; return 0; }
+    if (pattern.length>2048) { bar.count.stringValue = @"Narrow search"; return 0; }
+    if (!bar.pattern.state) pattern = [NSRegularExpression escapedPatternForString:pattern];
+    if (bar.words.state) pattern = [NSString stringWithFormat:@"(?<!\\w)(?:%@)(?!\\w)",pattern];
+    SmScan *scan = [SmScan new];
+    scan.pattern = pattern;
+    scan.exact = bar.exact.state;
+    scan.scoped = bar.selection.state;
+    scan.scope = NSMakeRange(at,len);
+    scan.chunks = [NSMutableArray array];
+    bar.scan = scan;
+    bar.count.stringValue = @"Searching";
+    return 1;
 }
 
-uint64_t sm_replacement(uint64_t host, uint8_t *out, size_t cap) {
-    NSData *data = [barFor(host).replacement.stringValue dataUsingEncoding:NSUTF8StringEncoding];
+// A provisional literal match can be shown before the worker finishes.
+// Regex and word boundaries need context outside this short sample.
+uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) {
+    SmSearch *bar = barFor(host);
+    if (!bar.scan || bar.words.state || bar.pattern.state) return 0;
+    NSView *view = blood_ui_editor_view(host);
+    NSRange range = [view accessibilityVisibleCharacterRange];
+    if (!range.length || range.location==NSNotFound) return 0;
+    range.length = MIN(range.length,4096);
+    if (bar.scan.scoped) range = NSIntersectionRange(range,bar.scan.scope);
+    if (!range.length) return 0;
+    NSString *source = [view accessibilityStringForRange:range];
+    NSUInteger count = 0, start = 0;
+    while (start<source.length && count+2<=cap) {
+        NSRange r = [source rangeOfString:bar.query.stringValue
+            options:bar.exact.state ? NSLiteralSearch : NSLiteralSearch|NSCaseInsensitiveSearch
+            range:NSMakeRange(start,source.length-start)];
+        if (!r.length) break;
+        positions[count++] = range.location+r.location;
+        start = NSMaxRange(r);
+        positions[count++] = range.location+start;
+    }
+    return count/2;
+}
+
+uint32_t sm_search_chunk(uint64_t host, const uint8_t *data, size_t n, uint32_t last) {
+    SmSearch *bar = barFor(host);
+    SmScan *scan = bar.scan;
+    if (!scan) return 0;
+    [scan.chunks addObject:[NSData dataWithBytes:data length:n]];
+    if (last) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            scanText(scan);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (scan.cancelled) return;
+                scan.ready = YES;
+                sm_wake();
+            });
+        });
+    }
+    return 1;
+}
+
+// Only the active job can supply ranges or replacement captures.
+uint64_t sm_matches(uint64_t host, uint64_t offset, uint64_t *positions, size_t cap) {
+    SmSearch *bar = barFor(host);
+    SmScan *scan = bar.scan;
+    if (!scan) return 0;
+    if (!scan.ready) return UINT64_MAX;
+    NSUInteger count = scan.hits.count;
+    if (!offset) bar.count.stringValue = scan.problem ?: [NSString stringWithFormat:@"%lu matches",count];
+    for (NSUInteger i=0; i<cap/2 && offset+i<count; ++i) {
+        NSRange r = scan.hits[offset+i].range;
+        positions[2*i] = r.location;
+        positions[2*i+1] = NSMaxRange(r);
+    }
+    return count;
+}
+
+uint32_t sm_search_ready(uint64_t host) {
+    return barFor(host).scan.ready;
+}
+
+uint32_t sm_expand(uint64_t host) {
+    SmSearch *bar = barFor(host);
+    return bar.pattern.state && [bar.replacement.stringValue containsString:@"$"];
+}
+
+uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap) {
+    SmSearch *bar = barFor(host);
+    NSString *value = bar.replacement.stringValue;
+    if (sm_expand(host)) {
+        if (index >= bar.scan.hits.count || value.length > cap) return cap+1;
+        NSTextCheckingResult *hit = bar.scan.hits[index];
+        NSUInteger longest = 0;
+        for (NSUInteger i=0; i<hit.numberOfRanges; ++i) longest = MAX(longest,[hit rangeAtIndex:i].length);
+        if (longest && [value componentsSeparatedByString:@"$"].count-1 > cap/longest) return cap+1;
+        value = [bar.scan.regex replacementStringForResult:hit inString:bar.scan.source offset:0 template:value];
+    }
+    NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
     if (data.length && data.length <= cap) memcpy(out,data.bytes,data.length);
     return data.length;
 }
