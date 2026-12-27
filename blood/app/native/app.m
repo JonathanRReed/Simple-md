@@ -626,9 +626,44 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         NSString *step = text_of(a, n), *value = text_of(b, m);
         if ([step isEqual:@"expire-copy"]) return checkLease();
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
+        if ([step isEqual:@"swatches"]) {
+            for (NSInteger i=1;i<=2;i++) {
+                NSSegmentedControl *control = (NSSegmentedControl *)preferences.fields[i];
+                if (control.segmentCount!=4) return NO;
+                NSArray *names = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
+                for (NSInteger j=0;j<4;j++) {
+                    if (![[control labelForSegment:j] isEqual:names[j]] || ![control imageForSegment:j]) return NO;
+                }
+            }
+            return YES;
+        }
+        if ([step isEqual:@"settings-key"]) {
+            NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                windowNumber:preferences.window.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@""
+                isARepeat:NO keyCode:value.intValue];
+            [preferences.sections keyDown:event];
+            return preferences!=nil;
+        }
+        if ([step isEqual:@"section"]) {
+            NSInteger index=preferences.sections.selectedSegment;
+            return preferences && [[preferences.sections labelForSegment:index] isEqual:value] &&
+                !preferences.groups[index].hidden && preferences.window.firstResponder==preferences.sections;
+        }
+        if ([step isEqual:@"config-actions"]) {
+            if (!preferences.disclosure.isAccessibilityExpanded || preferences.more.hidden ||
+                ![preferences.config.stringValue isEqual:value]) return NO;
+            [preferences.openConfig performClick:nil];
+            [preferences.revealConfig performClick:nil];
+            return YES;
+        }
+        if ([step isEqual:@"settings-step"]) {
+            NSStepper *field=(NSStepper *)preferences.fields[value.integerValue];
+            field.doubleValue+=field.increment;
+            return [field sendAction:field.action to:field.target];
+        }
         if ([step isEqual:@"settings-toggle"]) {
             [preferences.disclosure performClick:nil];
-            return [preferences.disclosure.title isEqual:value];
+            return preferences.more.hidden == [value isEqual:@"More"];
         }
         if ([step isEqual:@"settings-fit"]) {
             NSWindow *panel = preferences.window;

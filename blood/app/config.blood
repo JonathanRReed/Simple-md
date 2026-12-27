@@ -74,6 +74,56 @@ priv fn flag(value: str) -> Option<bool> {
     }
 }
 
+priv fn suggest_key(key: str) -> str {
+    if key.len()>32 { return "" }
+    let typed=key.lower().replace("_","-")
+    if typed=="theme" { return "appearance" }
+    if typed=="live-preview" { return "mode" }
+    for name in KEYS { if name==typed { return name.clone() } }
+    if typed.len()<4 { return "" }
+    for name in KEYS { if name.ends_with("-$typed") { return name.clone() } }
+    for name in KEYS {
+        if name.len()>typed.len()+2 || typed.len()>name.len()+2 { continue }
+        let row: [u64;33]=[0;33]
+        for j in 0..typed.len()+1 { row[j]=j }
+        for i in 0..name.len() {
+            let diagonal=row[0]
+            row[0]=i+1
+            for j in 0..typed.len() {
+                let old=row[j+1]
+                if name.byte(i)!=typed.byte(j) { diagonal+=1 }
+                row[j+1]=std.num.min(diagonal,std.num.min(old,row[j])+1)
+                diagonal=old
+            }
+        }
+        if row[typed.len()]<=2 { return name.clone() }
+    }
+    ""
+}
+
+fn decimal(raw: str) -> Option<f64> {
+    let start:u64=if raw.starts_with("+") || raw.starts_with("-") { 1 } else { 0 }
+    let dot=false
+    let digit=false
+    for i in start..raw.len() {
+        let b=raw.byte(i)
+        if b=='.' && !dot { dot=true; continue }
+        if b<'0' || b>'9' { return .None }
+        digit=true
+    }
+    if !digit { return .None }
+    let value=raw[start..raw.len()].clone()
+    if value.starts_with(".") { value="0$value" }
+    if value.ends_with(".") { value.push("0") }
+    let n=std.num.parse_f64(value) ?? { return .None }
+    if raw.starts_with("-") { .Some(-n) } else { .Some(n) }
+}
+
+priv fn rounded_value(raw: str, low: u64, high: u64) -> u64 {
+    let n=decimal(raw) ?? { return 0 }
+    if n>=low.to_f64() && n<=high.to_f64() { (n+0.5).to_u64() } else { 0 }
+}
+
 priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
     let value = if raw.starts_with("\"") {
         let text: Option<str> = try std.json.decode_bytes<str>(std.bytes.of_str(raw))
@@ -85,7 +135,10 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
         "theme-light" => p.light = choice(v,LIGHT_NAMES) ?? { return "Expected a light theme." }
         "theme-dark" => p.dark = choice(v,DARK_NAMES) ?? { return "Expected a dark theme." }
         "vim" => p.vim=flag(v) ?? { return "Expected true or false for vim." }
-        "preview-divider" => p.divider = std.num.clamp(std.num.parse_u64(value) ?? { return "Expected a percentage." },20,80).to_u32()
+        "preview-divider" => {
+            let divider = decimal(raw) ?? { return "Expected a percentage." }
+            p.divider=(std.num.clamp(divider,20.0,80.0)+0.5).to_u32()
+        }
         "mode" => p.mode = choice(v,MODES) ?? { return "Expected live, split or source." }
         "paper-size" => p.paper = choice(v,PAPER_SIZES) ?? { return "Expected auto, a4 or letter." }
         "reading-style" => {
@@ -93,8 +146,8 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.github = v == "github"
         }
         "reading_size" | "reading-font-size" | "writing-font-size" | "code-font-size" => {
-            let n = std.num.parse_u64(value) ?? 0
-            if n < 10 || n > 40 { return "Expected a whole number between 10 and 40." }
+            let n = rounded_value(raw,10,40)
+            if n < 10 || n > 40 { return "Expected a number between 10 and 40." }
             if key=="writing-font-size" { p.writing_size=n.to_u32() }
             else if key=="code-font-size" { p.code_size=n.to_u32() }
             else { p.reading_size=n.to_u32() }
@@ -104,7 +157,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             if !p.choose_font(field,value,raw.starts_with("\"")) { return "Unknown font. Choose a font in Settings." }
         }
         "reading-line-height" | "writing-line-height" | "code-line-height" => {
-            let n = std.num.parse_f64(value) ?? 0.0
+            let n = decimal(raw) ?? 0.0
             if !(n >= 1.0 && n <= 2.5) { return "Expected a line height between 1 and 2.5." }
             let ratio=(n*100.0+0.5).to_u32()
             if key=="writing-line-height" { p.writing_height=ratio }
@@ -112,8 +165,8 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             else { p.height=ratio }
         }
         "content-width" | "writing-content-width" | "code-content-width" => {
-            let n = std.num.parse_u64(value) ?? 0
             let max=if key=="code-content-width" { 200u64 } else { 160u64 }
+            let n = rounded_value(raw,40,max)
             if n<40 || n>max { return "Expected a width between 40 and $max." }
             if key=="writing-content-width" { p.writing_width=n.to_u32() }
             else if key=="code-content-width" { p.code_width=n.to_u32() }
@@ -129,7 +182,8 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
         }
         "outline-rail" => p.rail = flag(v) ?? { return "Expected true or false for $key." }
         "outline-rail-levels" => {
-            let level=std.num.parse_u64(v) ?? 0
+            let level=rounded_value(raw,1,6)
+            if decimal(raw) != .Some(level.to_f64()) { return "Expected a whole outline level." }
             if level<1 || level>6 { return "Expected an outline level between 1 and 6." }
             p.levels=level.to_u32()
         }
@@ -233,12 +287,19 @@ fn parse_config(source: str) -> Config {
             if has_light { c.prefs.light = previous.light }
             if has_dark { c.prefs.dark = previous.dark }
         }
+        if key=="theme" { issue="Use appearance instead of theme." }
         if issue == "" {
             if key == "theme-light" { has_light = true }
             if key == "theme-dark" { has_dark = true }
         } else {
             c.problems += 1
-            if c.first == "" { c.first = "Line $number: $issue" }
+            if c.first == "" {
+                c.first = "Line $number: $issue"
+                if issue.starts_with("Unknown setting:") {
+                    let near = suggest_key(key)
+                    if near!="" { c.first.push(" Did you mean $near?") }
+                }
+            }
         }
     }
     c

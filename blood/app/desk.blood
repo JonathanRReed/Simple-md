@@ -69,7 +69,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let f = d.office.settings.frame
     let known = f[2] > 200.0 && f[3] > 150.0
     let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (900.0, 820.0) }
-    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 360.0, min_h_pt: 240.0, start_hidden: beside != 0 || d.office.testing } }
+    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing } }
     let id = d.office.next
     d.office.next += 1
     let theme = d.theme()
@@ -525,7 +525,8 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             9 => {
-                if path!="" && (o.tag==10 || o.tag==18 || o.tag==19) {
+                if o.tag==20 && o.host<4 { d.office.settings.section=o.host.to_u32() }
+                else if path!="" && (o.tag==10 || o.tag==18 || o.tag==19) {
                     let _=d.office.settings.prefs.choose_font(o.tag,path,true)
                 } else { d.office.settings.prefs.select(o.tag,o.host) }
             }

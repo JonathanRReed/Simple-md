@@ -27,7 +27,7 @@ def partly(source, ids):
 
 works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-40 CFG-41 CFG-64 CFG-72')
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
-partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-67 CFG-83 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
+partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
 partly('app/proof/typography','CFG-115')
 partly('app/proof/themes.py','CFG-108 CFG-111')
 works('app/proof/links','LINK-02 LINK-03 LINK-04')
@@ -94,6 +94,15 @@ for key in 'OUT-03 OUT-34'.split():
 partly('app/proof/picture_choices.py','SEC-15 SEC-16 SEC-42')
 for key in 'SEC-15 SEC-16 SEC-42'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' Checks picture containment in the document folder. Project roots and link navigation need separate checks.'
+works('app/config_tests.blood','CFG-94 CFG-136 CFG-149 CFG-150')
+works('app/proof/watch_profile.py','CFG-14 CFG-68 CFG-83')
+works('app/proof/settings.py','CFG-67')
+partly('app/proof/profile_files.py','CFG-107')
+for key in 'CFG-107'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Rejects a config of one million bytes. No legacy migration.'
+partly('app/proof/watch_profile.py','CFG-69')
+for key in 'CFG-69'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Tests a live atomic replacement. No forced edit during watch setup.'
 counts = Counter()
 missing = Counter()
 unmapped = []

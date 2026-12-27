@@ -374,6 +374,22 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
+        "config-watch" => {
+            let retry=d.office.settings.retry
+            let now=ui.WindowHost.now_ns()/1_000_000
+            if rest=="healthy" { return retry==0 }
+            return rest=="retry" && retry>now && retry<=now+2000
+        }
+        "welcome-action" => {
+            for button in d.panes[k].buttons {
+                if (rest=="open" && button.act is .Panel) || (rest=="new" && button.act is .New) {
+                    at.x=button.at.x+button.at.w*0.5
+                    at.y=button.at.y+button.at.h*0.5
+                    return true
+                }
+            }
+            return false
+        }
         "welcome" => {
             let rows = ""
             for button in d.panes[k].buttons {
