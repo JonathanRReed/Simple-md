@@ -105,7 +105,8 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     let style = Style { size: t.code_size, line: t.code_line, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
     let small = Style { size: 11.0 * z, line: 16.0 * z, weight: 500, ink: solid(t.muted, OPAQUE), ..style }
     let place = out.marks.len()
-    if first { at += 17.0 }
+    // Reserve the hover tools' line so the code never jumps or sits under them.
+    if first { at += 17.0 + if headed { std.f32.round(29.0*z) } else { 0.0 } }
     let area = out.areas.len().to_u32() + 1
     let from_y = at
     let inside = w - 34.0
@@ -133,8 +134,8 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
             let n = out.labels.len()
             let width = put_label(mut out,language,small,0.0,top+14.0*z,0,true)
             if out.labels.len()>n {
-                if right-width-12.0>x+widest+20.0 { out.labels[n].x=right-width-12.0 }
-                else { Shaper.drop(out.labels[n].text); out.labels.truncate(n) }
+                if right-width-12.0>x+8.0 { out.labels[n].x=right-width-12.0 }
+                else { out.labels.truncate(n) }
             }
         }
     }
