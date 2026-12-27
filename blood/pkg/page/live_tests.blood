@@ -134,3 +134,49 @@ test "Read and Live give inline and display math the same source" {
         }
     }
 }
+
+test "Live references use the chosen label and ignore code, unused alt labels and explicit targets" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="![alt][ONE] ![alt](./inline.png) `[one]` [two][] [one]\n\n[alt]: ./unused.png\n[one]: ./one.png\n[two]: ./two.png\n\nEnd"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        let shown: view Shown=p.blocks[0].laid.shown
+        let images: Vec<str>=[]
+        for item in shown.items {
+            if item.thing is .Picture { address,.. } { images.push(address.clone()) }
+        }
+        assert images==["./one.png","./inline.png"]
+        assert shown.links.len()==2
+        assert shown.links[0].url=="./two.png" && shown.links[1].url=="./one.png"
+        assert shown.plain(0,shown.here()).contains("[one] two one")
+    }
+}
+
+test "Live table links use the document destination and the multiline title inside a container" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for def in ["> [site]: ./logo.png\n>   \"Nested title\"","- [site]: ./logo.png\n    \"Nested title\""] {
+            let raw="| Link |\n| --- |\n| [Site][site] |\n\n$def\n\nEnd"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            assert shown.links.len()==1 && shown.links[0].url=="./logo.png"
+            assert shown.links[0].title=="Nested title"
+        }
+    }
+}

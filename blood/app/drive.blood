@@ -459,6 +459,19 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let ranges=papers[i].syntax().mdx_ranges(data.bytes(0,data.len()))
             return ranges.problem=="" && ranges.ranges.len()==1 && ranges.ranges[0].start==n.to_u64() && ranges.ranges[0].end==m.to_u64()
         }
+        "live-link" => {
+            let p: view Pane=d.panes[k]
+            if !p.editor.live { return false }
+            let found=false
+            for block in p.page.blocks {
+                let shown: view page.Shown=block.laid.shown
+                for link in shown.links {
+                    if found || link.url!=a || shown.plain(link.at,link.to)!=b.replace("␠"," ") { return false }
+                    found=true
+                }
+            }
+            return found
+        }
         "live-wrapped" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }

@@ -21,10 +21,13 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('pkg/page/summary_tests.blood','READ-93')
+works('pkg/page/live_tests.blood','LIVE-22')
+partly('pkg/page/live_tests.blood','LIVE-17 LIVE-21','Table links retain destinations and multiline titles in quotes and lists. Images retain addresses but drop titles.')
+works('app/proof/daily_labels.py','CLIP-44')
 works('app/proof/daily_clicks.py','LIVE-06 LIVE-07 SRC-19 SRC-25')
 works('app/proof/daily_images.py','LIVE-08')
 partly('app/proof/daily_images.py','READ-25','Enter opens a picture in Read. In split view, View Picture opens it and Enter remains with the editor.')
-partly('app/proof/daily_clicks.py','CLIP-44','All 18 destinations reach the headless handler unchanged. The full label and destination matrix remains open.')
 works('app/mdx_ranges_tests.blood','MDX-34 MDX-40')
 works('app/proof/daily_mdx.py','MDX-23 MDX-26')
 partly('app/proof/daily_mdx.py','MDX-24','Nested labels, emphasis and escaped text render. The outer Card omits the title expression.')
