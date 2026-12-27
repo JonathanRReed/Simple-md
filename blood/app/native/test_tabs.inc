@@ -47,6 +47,17 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
         return bar.superview && !bar.hidden && NSHeight(r)==28 && NSWidth(r)<=225 &&
             NSEqualRects(r,[bar visibleTab:bar.selected]) && NSMaxX(r)<=NSWidth(bar.bounds)-27;
     }
+    if ([op isEqual:@"captions"]) {
+        NSMutableSet *seen = [NSMutableSet new];
+        for (NSUInteger j=bar.pins;j<bar.count;j++) {
+            if (NSWidth([bar visibleTab:j])<bar.width-1) continue;
+            NSString *caption=bar.tabs[j].caption;
+            if (![caption hasPrefix:[NSString stringWithFormat:@"%lu · ",j]] ||
+                ![caption hasSuffix:@"dule.md"] || [seen containsObject:caption]) return NO;
+            [seen addObject:caption];
+        }
+        return seen.count>=3;
+    }
     if ([op isEqual:@"pin"]) {
         NSRect pin=[bar tabRect:0];
         return bar.pins==1 && NSMinX(pin)==0 && NSWidth(pin)==62 && bar.leading-NSMaxX(pin)>=12 &&

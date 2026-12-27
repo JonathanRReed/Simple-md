@@ -3,7 +3,7 @@
 @class SmTabs;
 @interface SmTab : NSAccessibilityElement
 @property uint64_t number;
-@property NSString *path;
+@property NSString *path, *caption;
 @property BOOL edited, pinned;
 @end
 
@@ -188,11 +188,21 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:7 yRadius:7] stroke];
         }
         NSString *label=shortName(self,tab);
+        NSString *file=tab.path.lastPathComponent;
+        if (file.length && label.length>file.length+3 && [label hasPrefix:file]) {
+            // Keep the first differing ancestor in front of the ellipsis.
+            NSString *folder=[[label substringFromIndex:file.length+3] componentsSeparatedByString:@"/"].firstObject;
+            label=[NSString stringWithFormat:@"%@ · %@",folder,file];
+        }
         NSRect title=NSInsetRect(r,0,6);
         title.origin.x+=22;
         title.size.width=MAX(0,NSWidth(r)-28);
         if (tab.pinned) {
             label=label.stringByDeletingPathExtension;
+            if (self.pins>1 && label.length) {
+                NSRange first=[label rangeOfComposedCharacterSequenceAtIndex:0];
+                label=[NSString stringWithFormat:@"%@%lu",[label substringWithRange:first],i+1];
+            }
             style.lineBreakMode=NSLineBreakByTruncatingMiddle;
         } else {
             style.lineBreakMode=NSLineBreakByTruncatingHead;
@@ -209,6 +219,7 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
                 label=[[label substringToIndex:n] stringByAppendingString:end];
             }
         }
+        tab.caption=label;
         [label drawInRect:title withAttributes:attrs];
         if (i==self.hover) [@"×" drawInRect:NSMakeRect(x+3,4,22,20) withAttributes:attrs];
         else if (tab.edited) { [self.ink setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+11,11,6,6)] fill]; }

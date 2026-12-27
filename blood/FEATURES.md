@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 71 | 178 |
-| partly | 100 | 853 |
-| missing | 73 | 452 |
+| works | 73 | 187 |
+| partly | 101 | 855 |
+| missing | 72 | 441 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -121,9 +121,11 @@ A working group has evidence for every check. A partial group names what the pro
 | Rank outline matches | NAV 34-36, 38 | 4 | missing |  |
 | Select sections by heading range | NAV 39-42, 44, 46 | 6 | works | `blood/pkg/page/summary_tests.blood` checks six levels, both fence types, Setext, thematic breaks, empty sections, final headings and offsets after metadata. |
 | Recognize heading levels and ranges | NAV 43, 45 | 2 | missing |  |
-| Top tabs, names and overflow | TAB 1-2, 4, 34-37, 101, 105 | 9 | missing | Native checks await a run of `blood/app/proof/tab_strip.py`. |
+| Top tabs, paths and sizes | TAB 1-2, 4, 36-37, 101 | 6 | works | `blood/app/proof/tab_strip.py` checks the native strip, path tooltip, maximum width, pin width, gap and selected tab after a resize and a keyboard jump. |
+| Wheel scrolling | TAB 34-35 | 2 | partly | `blood/app/proof/tab_strip.py` scrolls the ordinary tabs with the first pin fixed. The other wheel modes need tests. |
+| Duplicate names and visible endings | TAB 3, 105-106 | 3 | works | `blood/app/proof/tab_strip.py` checks two matching ancestors, the differing folder and the last seven units in the labels drawn at 740 points. |
 | Recent files | TAB 108 | 1 | works | "tab recent names include the first differing ancestor" in `blood/app/tabs_tests.blood` compares three paths. |
-| More tab titles and controls | TAB 3, 5-9, 39, 63, 102-104, 106-107 | 13 | missing |  |
+| More tab titles and controls | TAB 5-9, 39, 63, 102-104, 107 | 11 | missing |  |
 | Resize and hide the tab sidebar | TAB 10-12, 114, 116-117, 134 | 7 | missing |  |
 | Reveal Zen controls | TAB 13, 38, 131 | 3 | partly | `blood/app/proof/zen` toggles chrome. |
 | Reorder tabs by dragging | TAB 14 | 1 | works | `blood/app/proof/tabs.py` drags the first tab and reads its new position through accessibility. |
@@ -141,7 +143,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Switch by bracket and number shortcuts | TAB 44-45, 123 | 3 | works | `blood/app/proof/tabs.py` checks both shifted brackets, the first eight tabs and the last of twelve. |
 | Last active tab | TAB 113 | 1 | partly | `blood/app/proof/tab_keys.py` toggles twice in one window. Split panes and replacement need checks. |
 | Tab keyboard navigation | TAB 115, 136 | 2 | partly | `blood/app/proof/tab_keys.py` checks wrapping, Home and End, Escape, Enter and Space on top tabs. "tab arrow keys wrap" in `blood/app/tabs_tests.blood` checks boundaries. The sidebar is still open. |
-| Accessible tab state and close | TAB 135 | 1 | partly | `blood/app/proof/tab_keys.py` requests close with Delete. Edited state and split positions need tests. |
+| Accessible tab state and close | TAB 135 | 1 | partly | `blood/app/proof/tab_strip.py` checks selection and the pin description. `blood/app/proof/tab_keys.py` requests close with Delete. Edited state and split positions need tests. |
 | Keyboard layout and composition | TAB 124 | 1 | missing |  |
 | Copy and quit by keyboard | TAB 49, 51 | 2 | works | `blood/app/proof/window` checks clipboard text and quit. |
 | Create files and edit by keyboard | TAB 50, 52-53, 141 | 4 | partly | `blood/app/proof/editor` selects all before formatting. |

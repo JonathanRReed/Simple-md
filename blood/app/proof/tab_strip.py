@@ -32,6 +32,7 @@ tabs pin
 tabs tooltip
 shot {out}/tabs.png.page.png
 frame-picture {out}/tabs.png
+tabs captions
 cmd 1
 tabs press 1
 shown {files[1]}
