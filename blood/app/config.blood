@@ -13,6 +13,9 @@ struct Preferences {
     width: u32 = 58
     window: bool = false
     keep_info: bool = false
+    rail: bool = true
+    levels: u32 = 3
+    motion: bool = true
     folders: bool = true
     autosave: bool = true
     everywhere: bool = false
@@ -41,8 +44,8 @@ priv const LOOKS: [str;3] = ["system","light","dark"]
 priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
-priv const KEYS: [str;20] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
-    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info"]
+priv const KEYS: [str;23] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion"]
 
 priv fn choice(value: str, names: [str]) -> Option<u32> {
     for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
@@ -101,6 +104,16 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             if v != "repo" && v != "everywhere" { return "Expected repo or everywhere." }
             p.everywhere = v == "everywhere"
         }
+        "outline-rail" => p.rail = flag(v) ?? { return "Expected true or false for $key." }
+        "outline-rail-levels" => {
+            let level=std.num.parse_u64(v) ?? 0
+            if level<1 || level>6 { return "Expected an outline level between 1 and 6." }
+            p.levels=level.to_u32()
+        }
+        "ui-motion" => {
+            if v!="off" && v!="subtle" { return "Expected subtle or off." }
+            p.motion=v=="subtle"
+        }
         "show-document-info" => p.keep_info = flag(v) ?? { return "Expected true or false for $key." }
         "folder-files" => p.folders = flag(v) ?? { return "Expected true or false for $key." }
         "autosave" => p.autosave = flag(v) ?? { return "Expected true or false for $key." }
@@ -141,6 +154,9 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "reading-line-height" => "${p.height/100}.${p.height/10%10}${p.height%10}"
         "content-width" => "${p.width}"
         "open-in" => if p.window { "window" } else { "tab" }
+        "outline-rail" => "${p.rail}"
+        "outline-rail-levels" => "${p.levels}"
+        "ui-motion" => if p.motion { "subtle" } else { "off" }
         "show-document-info" => "${p.keep_info}"
         "folder-files" => "${p.folders}"
         "autosave" => "${p.autosave}"

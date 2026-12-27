@@ -65,6 +65,7 @@ pub struct Pane {
     info_opacity: u32 = 255
     info: bool = false
     keep_info: bool = false
+    rail_depth: u32 = 3
     choice: i32 = 0
     picker: Picker = Picker {}
     outline: Outline = Outline {}
@@ -198,6 +199,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     if p.ready && p.editor.client==0 {
+        p.draw_rail(all)
         if reading_bar(p.page.offset(),p.page.most(),p.left(),down,p.page.width) is .Some(bar) {
             p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
         }

@@ -467,22 +467,13 @@ fn Stage.result_title(mut s: Stage, title: str, query: str, weight: u32, ink: u3
         let lower=title.lower()
         let start=0u64
         if lower.len()==title.len() {
-            if (try lower.find(q)) is .Ok(at) {
-                if title.is_char_boundary(at) && title.is_char_boundary(at+q.len()) {
-                    if at>0 { runs.push(page.Run { to:at.to_u32(),font:normal,rgba:ink }) }
-                    start=at+q.len()
-                    runs.push(page.Run { to:start.to_u32(),font:strong,rgba:ink })
-                }
-            } else if rank(title,q)==3 {
-                let k=0u64
-                for i in 0..title.len() {
-                    if lower.byte(i)!=q.byte(k) || lower.byte(i)>=128 { continue }
-                    if i>start { runs.push(page.Run { to:i.to_u32(),font:normal,rgba:ink }) }
-                    start=i+1
-                    runs.push(page.Run { to:start.to_u32(),font:strong,rgba:ink })
-                    k+=1
-                    if k==q.len() { break }
-                }
+            let matched=heading_match(title,q)
+            for i in matched.bytes {
+                if !title.is_char_boundary(i) { continue }
+                if i>start { runs.push(page.Run { to:i.to_u32(),font:normal,rgba:ink }) }
+                start=i+1
+                while start<title.len() && !title.is_char_boundary(start) { start+=1 }
+                runs.push(page.Run { to:start.to_u32(),font:strong,rgba:ink })
             }
         }
         if start<title.len() { runs.push(page.Run { to:title.len().to_u32(),font:normal,rgba:ink }) }

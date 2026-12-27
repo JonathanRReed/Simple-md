@@ -123,3 +123,20 @@ test "reader task selection excludes parents when the selection starts in a nest
     assert selected_task(tree,doc.text(),other,other) is .None
     assert selected_task(tree,doc.text(),other,raw.len())==.Some(raw.find("[ ] Last")?)
 }
+
+test "outline section keeps CR and CRLF after BOM and rejects stale positions" {
+    for eol in ["\r","\r\n"] {
+        let body="# Lake${eol}${eol}Walk"
+        let raw="\u{FEFF}$body${eol}${eol}# Ferry${eol}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let c=doc.text()
+        let bytes=c.bytes(0,c.len())
+        let tree=markdown.parse(std.text.from_utf8_lossy(bytes),markdown.Options.github())
+        defer tree.close()
+        assert heading_section(tree,c,0)==.Some(body)
+        assert heading_section(tree,c,c.line_start(2)) is .None
+        assert heading_section(tree,c,c.len()+10) is .None
+        assert heading_section(tree,c,c.line_start(4))==.Some("# Ferry")
+    }
+}

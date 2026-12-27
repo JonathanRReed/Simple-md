@@ -513,6 +513,12 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     p.find.focus = false
     if !p.ready { return }
     let at = y - down
+    if x>=0.0 && x<22.0 && !p.split.routing {
+        if p.rail_hit(at) is .Some(target) && paper_of(papers,p.id) is .Some(i) {
+            p.page.go(papers[i].syntax(),papers[i].content(),target,8.0)
+            return
+        }
+    }
     if x > p.column() - 16.0 {
         if p.page.knob() is .Some(r) {
             let inside = at >= r.y && at < r.y + r.h
@@ -962,7 +968,9 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             if p.revision!=picked.1 { return p.tell("The document changed. Choose the section again.") }
             at = picked.0
         }
-        let source = page.section(papers[i].syntax(),papers[i].content(),at)
+        let source = if tag==OUTLINE_SECTION {
+            page.heading_section(papers[i].syntax(),papers[i].content(),at) ?? { return p.tell("Choose the heading again.") }
+        } else { page.section(papers[i].syntax(),papers[i].content(),at) }
         if source == "" { return p.tell("No Markdown section at this position.") }
         if o.testing || o.headless { p.put_away(mut o,source) }
         else if ui.WindowHost.clipboard_write(p.host,std.bytes.of_str(source)) == 0 { p.tell("Could not write to the clipboard.") }

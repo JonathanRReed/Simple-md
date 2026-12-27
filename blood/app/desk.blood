@@ -538,6 +538,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
+        let depth=if d.office.settings.prefs.rail { d.office.settings.prefs.levels } else { 0u32 }
+        if depth!=p.rail_depth { p.rail_depth=depth; p.dirty=true }
         if p.selected && !p.resizing_side {
             p.sidebar = d.office.settings.sidebar
             if p.picker.docked { p.picker.width = p.sidebar }
@@ -585,7 +587,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if p.info_until!=0 {
             let left = p.info_until.saturating_sub(now)
             if left==0 { p.info=false; p.info_until=0; p.info_opacity=255; p.dirty=true }
-            else if left<=140_000_000 && Mac.reduce_motion()!=0 { wait=std.num.min(wait,left/1_000_000+1) }
+            else if left<=140_000_000 && !animate_chrome(d.office.settings.prefs,Mac.reduce_motion()!=0) {
+                if p.info_opacity!=255 { p.info_opacity=255; p.dirty=true }
+                wait=std.num.min(wait,left/1_000_000+1)
+            }
             else if left<=140_000_000 {
                 p.info_opacity=(left*255/140_000_000).to_u32()
                 p.dirty=true

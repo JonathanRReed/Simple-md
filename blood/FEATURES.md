@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 73 | 187 |
+| works | 77 | 197 |
 | partly | 101 | 855 |
-| missing | 72 | 441 |
+| missing | 69 | 431 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -118,9 +118,9 @@ A working group has evidence for every check. A partial group names what the pro
 | Browse tasks | NAV 20-22 | 3 | partly | `blood/app/proof/picker` selects the second task. |
 | Return to a passage after a rewrite | NAV 31, 58 | 2 | missing |  |
 | Prefer word starts and compact heading matches | NAV 32-33, 37 | 3 | works | `blood/app/picker_tests.blood` compares word, camel case, substring and subsequence matches. |
-| Rank outline matches | NAV 34-36, 38 | 4 | missing |  |
+| Rank outline matches | NAV 34-36, 38 | 4 | works | "outline ranks tokens" and "outline limits ranked results" in `blood/app/outline_tests.blood` check byte highlights, token order, one edit, ties and zero results. `blood/app/proof/outline_levels.py` jumps with a transposed query. |
 | Select sections by heading range | NAV 39-42, 44, 46 | 6 | works | `blood/pkg/page/summary_tests.blood` checks six levels, both fence types, Setext, thematic breaks, empty sections, final headings and offsets after metadata. |
-| Recognize heading levels and ranges | NAV 43, 45 | 2 | missing |  |
+| Recognize heading levels and ranges | NAV 43, 45 | 2 | works | "outline section keeps CR and CRLF after BOM and rejects stale positions" in `blood/pkg/page/summary_tests.blood` checks exact source bytes. |
 | Top tabs, paths and sizes | TAB 1-2, 4, 36-37, 101 | 6 | works | `blood/app/proof/tab_strip.py` checks the native strip, path tooltip, maximum width, pin width, gap and selected tab after a resize and a keyboard jump. |
 | Wheel scrolling | TAB 34-35 | 2 | partly | `blood/app/proof/tab_strip.py` scrolls the ordinary tabs with the first pin fixed. The other wheel modes need tests. |
 | Duplicate names and visible endings | TAB 3, 105-106 | 3 | works | `blood/app/proof/tab_strip.py` checks two matching ancestors, the differing folder and the last seven units in the labels drawn at 740 points. |
@@ -160,7 +160,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Change reading typography | CFG 29, 31-32 | 3 | works | `blood/app/proof/preferences.py` checks defaults, both readers and restart. |
 | Set reading presets in the palette | CFG 116-117 | 2 | works | `blood/app/proof/preferences.py` checks both faces and all three widths. |
 | Browse installed fonts and fallback choices | CFG 87, 119, 124-125, 130-131 | 6 | missing |  |
-| Choose outline depth | CFG 33-34 | 2 | missing |  |
+| Choose outline depth | CFG 33-34 | 2 | works | `blood/app/proof/outline_levels.py` clicks a level four marker with three configurations. `blood/app/outline_tests.blood` checks the defaults. |
 | Set search scope and folder collapse | CFG 48, 54 | 2 | partly | `blood/app/proof/project-links` checks both scopes. |
 | Show or hide the folder list | CFG 53 | 1 | works | `blood/app/proof/preferences.py` hides the command and restores the setting. |
 | Open ordinary files in tabs or windows | CFG 49 | 1 | works | `blood/app/proof/project-links` compares native tab counts before and after the switch. |
@@ -308,7 +308,8 @@ A working group has evidence for every check. A partial group names what the pro
 | Reload a crashed renderer | APP 80 | 1 | not wanted | No Electron renderer runs. |
 | Expose the selected picker option | A11Y 2 | 1 | works | `blood/app/proof/routes.py` moves to Brook and reads its row through the native accessibility tree. |
 | Read task, table and navigation states | A11Y 4, 7-10, 12-14, 22-23 | 10 | partly | `blood/app/proof/controls` checks accessibility roles and values. |
-| Reduce motion | A11Y 5-6, 16-19, 27 | 7 | missing |  |
+| Reduce motion | A11Y 5-6 | 2 | works | "outline depth and motion settings round trip and respect Reduce Motion" in `blood/app/outline_tests.blood` checks that either preference disables the Document Info fade. |
+| Animate controls and respond to preference changes | A11Y 16-19, 27 | 5 | missing |  |
 | Keyboard focus and announcements | A11Y 11, 20-21, 24-26 | 6 | partly | `blood/app/proof/picker` checks typing over an editor. |
 | Restrict author markup | SEC 1-10, 45-51, 56-57 | 19 | partly | `blood/app/proof/hostile.py` checks copied text and no connection. |
 | Block active and remote content | SEC 11-14, 18-22, 26, 29, 41-42, 61-64, 68 | 18 | partly | `blood/app/proof/hostile.py` listens for unexpected requests. |

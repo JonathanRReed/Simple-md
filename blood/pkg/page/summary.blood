@@ -8,6 +8,7 @@ pub struct Summary {
     pub limited: bool = false
     priv pending_space: bool = false
     priv stop: u64 = std.u64.MAX
+    pub headings: Vec<(u64,u32)> = []
     pub tasks: Vec<u64> = []
     pub checked: u64 = 0
     pub done: bool = false
@@ -75,6 +76,7 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
         if k == markdown.FRONT_END && t.from <= 65536 {
             s.title = metadata_title(std.text.from_utf8_lossy(now.bytes(0,t.from)))
         }
+        if k==markdown.HEADING && s.stop==std.u64.MAX { s.headings.push((t.from,t.value & 7)) }
         if k == markdown.HEADING && t.value & 7 == 1 && s.first {
             s.heading = s.title == ""
             s.first = false
@@ -203,4 +205,14 @@ pub fn selected_task(tree: markdown.Tree,now: text.Content,from: u64,to: u64) ->
         if mark is .None && t.kind==markdown.TASK_BOX && t.from>=start && t.from<end { mark=.Some(t.from) }
     }
     mark
+}
+
+/// A request from the outline names an exact heading. Reject stale
+/// positions instead of copying the surrounding section.
+pub fn heading_section(tree: markdown.Tree,now: text.Content,at: u64) -> Option<str> {
+    if at>=tree.len { return .None }
+    let found=false
+    tree.tokens(at,at+1) { h => if h.kind==markdown.HEADING && h.from==at { found=true } }
+    if !found { return .None }
+    .Some(section(tree,now,at))
 }
