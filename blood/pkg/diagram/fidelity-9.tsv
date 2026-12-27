@@ -1,0 +1,96 @@
+input	prior cause	result	observed change or remaining limit
+open-class-01	Class titles	credited	One multiline heading per class
+open-class-03	Class titles	credited	One multiline heading per class
+closed-git-14	Git messages	credited	Unique generated ids and visible message
+open-architecture-03	Inline text	credited	Emphasis, literal backticks and baseline shifts
+open-architecture-04	Inline text	credited	Emphasis, literal backticks and baseline shifts
+open-sequence-00	Sequence arrows and frames	credited	Message tips, rings, margins and frame headings
+open-sequence-03	Sequence arrows and frames	credited	Message tips, rings, margins and frame headings
+open-sequence-05	Sequence arrows and frames	credited	Message tips, rings, margins and frame headings
+closed-sequence-07	Sequence arrows and frames	credited	Message tips, rings, margins and frame headings
+closed-sequence-09	Sequence arrows and frames	credited	Message tips, rings, margins and frame headings
+closed-sequence-13	Sequence arrows and frames	credited	Message tips, rings, margins and frame headings
+open-architecture-02	Symbols	credited	Local placeholder, sprite or topic symbol
+open-c4-02	Symbols	excluded	Neo palette
+open-c4-03	Symbols	credited	Local placeholder, sprite or topic symbol
+open-c4-05	Symbols	excluded	Neo palette
+closed-c4-13	Symbols	credited	Local placeholder, sprite or topic symbol
+closed-c4-14	Symbols	credited	Local placeholder, sprite or topic symbol
+closed-mindmap-12	Symbols	credited	Local placeholder, sprite or topic symbol
+open-flowchart-01	Shapes	excluded	Redux palette and approximate outlines
+open-flowchart-06	Shapes	excluded	Redux palette and approximate outlines
+open-class-02	Missing class definitions	source	Line 9: unsupported diagram setting: htmlLabels
+open-class-06	Missing class definitions	source	Line 9: unsupported diagram setting: htmlLabels
+closed-class-13	Missing class definitions	source	Line 9: class style exClass2 needs a local classDef
+open-flowchart-00	Directive or rotation	source	Line 3: expected }%% to close the diagram directive
+open-git-07	Directive or rotation	source	Line 8: unsupported diagram setting: rotateCommitLabel
+open-c4-00	C4 offsets	excluded	Five limited moves
+closed-c4-10	C4 offsets	excluded	Direction suffixes do not select ports
+closed-architecture-07	Placement	credited	Ranked services or one-sided topic tree
+closed-architecture-09	Placement	source	Line 9: unsupported diagram setting: randomize
+closed-architecture-11	Placement	credited	Ranked services or one-sided topic tree
+closed-architecture-14	Placement	source	Line 5: unsupported diagram setting: layout
+open-er-00	Placement	excluded	Native layout differs from requested engine
+closed-er-12	Placement	excluded	Native layout differs from requested engine
+closed-er-14	Placement	excluded	Native layout differs from requested engine
+closed-flowchart-10	Placement	source	Line 8: unsupported diagram setting: htmlLabels
+closed-flowchart-11	Placement	excluded	Native layout differs from requested engine
+closed-mindmap-13	Placement	credited	Ranked services or one-sided topic tree
+open-requirement-01	Placement	excluded	Native layout differs from requested engine
+closed-requirement-08	Placement	source	Line 5: unsupported diagram setting: layout
+closed-requirement-14	Placement	excluded	Native layout differs from requested engine
+open-state-07	Placement	source	Line 8: unsupported diagram setting: fontFamily
+closed-state-12	Placement	source	Line 9: unsupported diagram setting: fontFamily
+open-class-00	HTML	source	Line 7: unsupported diagram setting: htmlLabels
+open-class-04	HTML	source	Line 10: unsupported diagram setting: htmlLabels
+closed-class-07	HTML	source	Line 9: unsupported diagram setting: htmlLabels
+closed-class-10	HTML	source	Line 7: unsupported diagram setting: htmlLabels
+closed-class-11	HTML	source	Line 7: unsupported diagram setting: htmlLabels
+open-flowchart-04	Fonts	source	Line 9: unsupported diagram setting: fontFamily
+closed-flowchart-08	Fonts	source	Line 7: unsupported diagram setting: fontFamily
+closed-flowchart-12	Fonts	source	Line 9: unsupported diagram setting: fontFamily
+closed-flowchart-14	Fonts	source	Line 9: unsupported diagram setting: fontFamily
+open-state-03	Fonts	source	Line 10: unsupported diagram setting: fontFamily
+closed-state-10	Fonts	source	Line 8: unsupported diagram setting: fontFamily
+closed-state-13	Fonts	source	Line 8: unsupported diagram setting: fontFamily
+open-architecture-06	Glyph fit or sizing	excluded	Icon and padding resize, text and arrowheads retain reader sizes
+closed-architecture-08	Glyph fit or sizing	excluded	Emoji missing in headless raster
+closed-sequence-08	Classic colors	credited	Default rect and explicit theme overrides
+open-class-05	Neo or Redux	excluded	Approximate palette
+open-er-01	Neo or Redux	excluded	Approximate palette
+open-er-02	Neo or Redux	excluded	Approximate palette
+open-er-03	Neo or Redux	excluded	Approximate palette
+open-er-07	Neo or Redux	excluded	Approximate palette
+closed-er-08	Neo or Redux	excluded	Approximate palette
+closed-er-09	Neo or Redux	excluded	Approximate palette
+open-git-00	Neo or Redux	excluded	Approximate palette
+open-git-01	Neo or Redux	excluded	Approximate palette
+closed-git-09	Neo or Redux	excluded	Approximate palette
+closed-git-10	Neo or Redux	excluded	Approximate palette
+open-mindmap-01	Neo or Redux	excluded	Approximate palette
+open-mindmap-02	Neo or Redux	excluded	Approximate palette
+open-mindmap-05	Neo or Redux	excluded	Approximate palette
+open-mindmap-06	Neo or Redux	excluded	Approximate palette
+closed-mindmap-07	Neo or Redux	excluded	Approximate palette
+closed-mindmap-09	Neo or Redux	excluded	Approximate palette
+closed-mindmap-10	Neo or Redux	excluded	Approximate palette
+open-requirement-00	Neo or Redux	excluded	Approximate palette
+open-requirement-02	Neo or Redux	excluded	Approximate palette
+open-requirement-03	Neo or Redux	excluded	Approximate palette
+open-requirement-05	Neo or Redux	excluded	Approximate palette
+open-requirement-06	Neo or Redux	excluded	Approximate palette
+open-requirement-07	Neo or Redux	excluded	Approximate palette
+closed-requirement-09	Neo or Redux	excluded	Approximate palette
+closed-requirement-11	Neo or Redux	excluded	Approximate palette
+closed-requirement-12	Neo or Redux	excluded	Approximate palette
+closed-requirement-13	Neo or Redux	excluded	Approximate palette
+open-sequence-04	Neo or Redux	excluded	Approximate palette
+closed-sequence-10	Neo or Redux	excluded	Approximate palette
+open-state-02	Neo or Redux	excluded	Approximate palette
+open-state-04	Neo or Redux	excluded	Approximate palette
+open-state-05	Neo or Redux	excluded	Approximate palette
+open-state-06	Neo or Redux	excluded	Approximate palette
+closed-state-08	Neo or Redux	excluded	Approximate palette
+closed-state-09	Neo or Redux	excluded	Approximate palette
+closed-state-11	Neo or Redux	excluded	Approximate palette
+closed-state-14	Neo or Redux	excluded	Approximate palette
