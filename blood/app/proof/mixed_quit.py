@@ -1,4 +1,4 @@
-"""Headless. Quit and kill with saved, refused, replaced and untitled documents open. One file in two tabs."""
+"""Headless. Quit and kill with saved, refused, replaced and untitled documents open. One file under two names is one document."""
 import os
 from pathlib import Path
 import shutil
@@ -94,7 +94,6 @@ for apart in (True,False):
         left,text = drafts(root),note.read_text()
         print("apart",apart,"file",repr(text),"drafts",left,flush=True)
         if apart: assert text == "first-one\ntwo\nthree\nfour\nlast"
-        else:
-            assert text == "lastone\ntwo\nthree\nfour\n"
-            assert b"first-one\ntwo\nthree\nfour\n" in left
+        else: assert text == "first-lastone\ntwo\nthree\nfour\n"
+        assert not left
 print("mixed quit and shared file passed")

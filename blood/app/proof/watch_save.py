@@ -76,7 +76,8 @@ menu 7
 say
 """+("menu 119\nmenu 7\nquit?\n" if action=="missing" else ""),change)
             expected = {"permission":"read-only","missing":"moved or deleted","folder":"folder or another"}[action]
-            assert expected in log,log
+            # The change can also land in the middle of the save itself. That save must stop too.
+            assert expected in log or (action!="permission" and "changed during saving" in log),log
             if action=="missing":
                 assert path.read_bytes()==b"aLongPendingEditbase"
             if action=="permission":
