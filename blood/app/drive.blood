@@ -583,6 +583,35 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return state.source && state.wrap==(n!=0.0) && state.numbers==(m!=0.0) &&
                 p.editor.source.wrap==state.wrap && p.editor.source.numbers==state.numbers
         }
+        "code-type" => {
+            let p: view Pane=d.panes[k]
+            let t: view page.Theme=p.page.theme
+            let zero=page.Shaper.font("Menlo",16.0,400,page.CODE_FONT).zero
+            if t.code_name()!="Menlo" || t.code_size!=16.0 || t.code_line!=32.0 || std.f32.abs(t.code_measure-44.0*zero)>0.01 { return false }
+            let seen=0u64
+            for block in p.page.blocks {
+                let l: view page.Laid=block.laid
+                let shown: view page.Shown=l.shown
+                let text=shown.plain(0,shown.here())
+                let i=text.find("WififiW") ?? { continue }
+                if seen>0 {
+                    if l.areas.is_empty() || std.f32.abs(l.areas[0].w-32.0-44.0*zero)>0.1 { return false }
+                }
+                let hit=false
+                for row in l.rows {
+                    if row.from.to_u64()>i || row.to.to_u64()<i+7 { continue }
+                    if seen>0 && std.f32.abs(row.height-32.0)>0.1 { return false }
+                    for j in 1u32..6 {
+                        let pos=i.to_u32()+j-row.origin
+                        let w=page.Shaper.caret(row.text,row.line,pos+1)-page.Shaper.caret(row.text,row.line,pos)
+                        if std.f32.abs(w-zero)>0.05 { return false }
+                    }
+                    hit=true
+                }
+                if hit { seen+=1 }
+            }
+            return seen==3 && p.editor.live==(rest=="live")
+        }
         "source-geometry" => {
             let p: view Pane=d.panes[k]
             let s: view page.Source=p.editor.source

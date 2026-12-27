@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/type_roles.py','CFG-128 CFG-129',
+           'Checks actual character advances across fi pairs, code row height, column width and the chosen face in Read and Live.')
 works('app/proof/daily_images.py','READ-25')
 works('app/proof/daily_config.py','CFG-92 CFG-148')
 map_checks('works','pkg/page/mdx_tests.blood','MDX-33',
