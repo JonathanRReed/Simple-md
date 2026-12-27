@@ -39,7 +39,10 @@ def readback(pdf):
 
 def bounds(pdf):
     raw = subprocess.check_output(['pdftotext','-bbox',pdf,'-'])
-    pages = ET.fromstring(raw).findall('.//{*}page')
+    # Poppler can emit the two UTF-16 halves of a non-BMP PDF title
+    # as separate UTF-8 sequences. Recombine pairs, reject lone halves.
+    xml = raw.decode('utf-8', 'surrogatepass').encode('utf-16', 'surrogatepass').decode('utf-16')
+    pages = ET.fromstring(xml).findall('.//{*}page')
     assert pages
     for page in pages:
         for word in page.findall('.//{*}word'):
@@ -49,7 +52,8 @@ def bounds(pdf):
 
 print("load",os.getloadavg(),flush=True)
 with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as folder:
-    src = Path(folder)/'page.md'
+    folder = Path(folder).resolve()
+    src = folder/'page.md'
     if 'large' in sys.argv:
         src.write_bytes((b'# Notes\n\n'+(b'A line of plain text for printing. '*26+b'\n\n')*6000)[:5000000])
         start = time.monotonic()

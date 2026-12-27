@@ -12,6 +12,9 @@ with tempfile.TemporaryDirectory() as tmp:
     home = root/"profile"
     home.mkdir()
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
+    reader=root/"read_pdf"
+    subprocess.run(["clang","-fobjc-arc","-framework","PDFKit","-framework","CoreGraphics","-framework","Foundation",
+                    Path(__file__).with_name("read_pdf.m"),"-o",reader],check=True,timeout=25)
     note = root/"Route.md"
     pdf = root/"Route.pdf"
     graph = "```mermaid\ngraph LR\n  A[Start]-->B[End]\n```"
@@ -34,6 +37,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 out.mkdir(exist_ok=True,parents=True)
                 subprocess.run(["pdftoppm","-r","105","-singlefile","-png",pdf,out/f"sheet-{paper}"],check=True)
             assert words==["Route","Return.","1"], words
+            tagged=subprocess.check_output([reader,pdf],text=True,timeout=10)
+            assert "".join(tagged.split())=="RoutegraphLRA[Start]-->B[End]Return.",tagged
             images = subprocess.check_output(["pdfimages","-list",pdf],text=True)
             assert sum(line.split()[2]=="image" for line in images.splitlines()[2:])==1,images
             if mode=="light":

@@ -110,7 +110,9 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
             let total=pic.top+pic.height
             if used>0.0 && used+total>height { Mac.sheet(); used=0.0 }
             Mac.band(used,0.0,1.0)
+            Mac.actual(l.shown.plain(0,l.shown.here()))
             Mac.pdf_chart(pic.image.pixels,pic.image.w,pic.image.h,(width-pic.width)*0.5,pic.top,pic.width,pic.height)
+            Mac.end_actual()
             used+=total
             if std.mem.take(mut header) is .Some(old) { old.drop() }
             head_height=0.0
