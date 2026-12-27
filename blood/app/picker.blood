@@ -11,6 +11,8 @@ struct Choice {
 }
 
 struct Picker {
+    direction: i32 = 0
+    wheel: f32 = 0.0
     revision: u64 = 0
     deadline: u64 = 0
     incomplete: bool = false
@@ -50,7 +52,14 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
-        if t == SIBLINGS && !state.folders { continue }
+        if t == CLOSE_OTHERS || t == CLOSE_RIGHT || (t == HEADING_LINK && state.reader) {
+            p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t })
+            continue
+        }
+        if t == SIBLINGS || t == NEXT_FILE || t == PREV_FILE {
+            if state.folders { p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t }) }
+            continue
+        }
         if (t == MARK_SEEN && !state.changed) || (t == PIN && !state.saved) { continue }
         if t == SMALL_TEXT && (state.github || state.size <= 10) { continue }
         if t == BIG_TEXT && (state.github || state.size >= 40) { continue }
@@ -138,7 +147,7 @@ fn Picker.filter(mut p: Picker) {
         if p.kind==QUICK && q=="" && p.scanned && scores.len()>=p.initial { break }
         let score = rank(x.title, q)
         // Loose letters would match almost any long folder path.
-        if score == 9 && x.path.lower().contains(q) { score = 4 }
+        if score == 9 && !x.path.is_empty() && x.path.lower().contains(q) { score = 4 }
         scores.push(score)
     }
     for score in 0..5u64 {
@@ -147,6 +156,29 @@ fn Picker.filter(mut p: Picker) {
             if p.kind==QUICK && p.rows.len()>=200 { return }
         }
     }
+}
+
+// A running editor owns its file, even between an edit and a save.
+fn Desk.neighbor(mut d: Desk, k: u64, path: str, separate: bool, papers: Vec<Paper>, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    let host = d.panes[k].host
+    if separate || d.panes[k].pinned || d.panes[k].editor.active || !d.panes[k].ready || d.panes[k].split.id != 0 {
+        return d.open_in(path,host,jobs,false)
+    }
+    for p in d.panes {
+        if p.path == path { return d.open_in(path,host,jobs,false) }
+    }
+    if d.panes[k].stop() is .Some(s) { d.panes[k].back.push(s) }
+    d.panes[k].ahead.clear()
+    d.panes[k].go_to(mut d.office,papers,path,.None,jobs)
+    d.panes[k].editor.authorized = true
+}
+
+fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
+    p.choice += 1
+    p.picker = Picker { kind: SIBLINGS, loading: true, direction }
+    p.dirty = true
+    Mac.picker(p.host, 1)
+    Mac.siblings(p.id, p.choice, direction, file)
 }
 
 fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
@@ -177,9 +209,8 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         for r in d.office.settings.recent { picker.file(r.path, 0) }
     } else {
         if d.panes[k].path == "" || !d.panes[k].ready { return }
-        d.panes[k].choice += 1
-        picker.loading = true
-        Mac.siblings(d.panes[k].id, d.panes[k].choice, folder_of(d.panes[k].path))
+        let file = d.panes[k].path.clone()
+        return d.panes[k].browse(file,0)
     }
     picker.filter()
     d.panes[k].picker = picker
@@ -194,6 +225,7 @@ fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
 }
 
 fn Picker.frame(p: Picker, w: f32, h: f32, top: f32) -> page.Rect {
+    if p.kind == SIBLINGS { return box(0.0,top,std.num.min(310.0,w*0.72),h-top) }
     let width = std.num.min(520.0, w - 32.0)
     let count = std.num.clamp(((h - top - 100.0) / 32.0).to_u64(), 1, 9)
     let height = 58.0 + std.num.max(1, std.num.min(count, p.rows.len())).to_f32() * 32.0
@@ -208,8 +240,13 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     let host = d.panes[k].host
     let picker = std.mem.replace(mut d.panes[k].picker, Picker {})
     let enter = false
-    if ev.kind == 8 {
-        if ev.b >= 32 && ev.b != 127 && ev.mods & 1 == 0 && picker.query.len() < 256 {
+    if ev.kind == 6 {
+        picker.wheel -= ev.b.to_f32()/16.0
+        let lines = (picker.wheel/32.0).to_i32().to_f32()
+        picker.wheel -= lines*32.0
+        picker.selected = std.num.clamp(picker.selected.to_f32()+lines,0.0,picker.rows.len().saturating_sub(1).to_f32()).to_u64()
+    } else if ev.kind == 8 {
+        if ev.b >= 32 && ev.b != 127 && ev.mods & 9 == 0 && picker.query.len() < 256 {
             picker.query.push_char(std.text.Char(ev.b.to_u32()))
             picker.filter()
         }
@@ -221,16 +258,18 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             picker.query = picker.query[0..i].clone()
             picker.filter()
         }
-        if ev.a == 63232 { picker.selected = picker.selected.saturating_sub(1) }
-        if ev.a == 63233 { picker.selected = std.num.min(picker.selected + 1, picker.rows.len().saturating_sub(1)) }
+        if ev.a == 63273 { picker.selected = 0 }
+        if ev.a == 63275 { picker.selected = picker.rows.len().saturating_sub(1) }
+        if ev.a == 63232 || (ev.mods & 8 != 0 && ev.a == 112) { picker.selected = picker.selected.saturating_sub(1) }
+        if ev.a == 63233 || (ev.mods & 8 != 0 && ev.a == 110) { picker.selected = std.num.min(picker.selected + 1, picker.rows.len().saturating_sub(1)) }
         enter = ev.a == 13
     } else if ev.kind == 4 {
         let r = picker.frame(d.panes[k].w, d.panes[k].h, d.panes[k].top)
         let y = ev.b.to_f32()/16.0
         if !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
         if y >= r.y + 50.0 && y < r.y + r.h - 8.0 {
-            picker.selected = picker.first(r) + ((y - r.y - 50.0)/32.0).to_u64()
-            enter = true
+            let row = picker.first(r) + ((y - r.y - 50.0)/32.0).to_u64()
+            if row < picker.rows.len() { picker.selected = row; enter = true }
         }
     }
     if enter && picker.selected < picker.rows.len() {
@@ -257,10 +296,23 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
+        else if picker.kind == QUICK && ev.mods & 1 != 0 && d.panes[k].ready && d.panes[k].editor.client == 0 {
+            let source = d.panes[k].id
+            if item.host == source { d.panes[k].focus_reader(false); return }
+            let target = item.host
+            if target == 0 {
+                d.open_in(item.path,host,jobs,false)
+                for other in d.panes { if other.path == item.path { target = other.id } }
+            }
+            if d.pane_of(source,0) is .Some(i) && target != 0 && target != source {
+                d.select_tab(i)
+                d.panes[i].split.pending = target
+            }
+        }
         else if item.host != 0 {
             if d.pane_of(item.host,0) is .Some(i) { d.select_tab(i) }
         } else if picker.kind == QUICK { d.open_in(item.path,host,jobs,false) }
-        else { d.open_file(item.path, host, jobs) }
+        else { d.neighbor(k,item.path,picker.direction == 2 || ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs) }
         return
     }
     if picker.kind==QUICK && !picker.scanned && !picker.query.trim().is_empty() &&
@@ -281,7 +333,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         Mac.nearby(d.panes[k].id,d.panes[k].choice,folders)
     }
     d.panes[k].picker = picker
-    if ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }
+    if ev.kind == 6 || ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }
 }
 
 fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32) needs { page.Shaper } {
@@ -309,8 +361,9 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32)
         let row = box(r.x+7.0,y,r.w-14.0,32.0)
         if i == p.selected { s.quad(plain(row,r,page.solid(t.select,255),0,6.0),true) }
         let right = r.x+r.w-18.0
-        let hint = std.num.min(135.0,r.w*0.33)
+        let hint = if p.kind == SIBLINGS { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let _ = s.say(item.title,r.x+18.0,y+21.0,14.0,500,ink,box(r.x+16.0,y,r.w-hint-36.0,32.0),true)
+        if hint == 0.0 { y += 32.0; continue }
         let width = s.measure_hint(item.hint,muted)
         let _ = s.say(item.hint,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)
         y += 32.0

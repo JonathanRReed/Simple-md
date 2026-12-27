@@ -24,7 +24,7 @@ pub struct Settings {
     priv state_was: str
 }
 
-priv const MOST_RECENT: u64 = 30
+priv const MOST_RECENT: u64 = 100
 
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
 pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
@@ -42,11 +42,13 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
                 i += 1
             }
         }
-        if key == "pin" && value.starts_with("/") && !s.pins.contains(value) { s.pins.push(value.clone()) }
+        if key == "pin" && s.pins.len() < 100 && value.starts_with("/") && !value.contains("\u{0}") && !s.pins.contains(value) { s.pins.push(value.clone()) }
         if key == "recent" && s.recent.len() < MOST_RECENT {
             let (place, rest) = cut(value, ' ')
             let (down, path) = cut(rest, ' ')
-            if path.len() > 0 { s.recent.push(Recent { path, place: std.num.parse_u64(place) ?? 0, down: (std.num.parse_f64(down) ?? 0.0).to_f32() }) }
+            if !path.starts_with("/") || path.contains("\u{0}") { continue }
+            let known = for r in s.recent { if r.path == path { break true } } else { false }
+            if !known { s.recent.push(Recent { path, place: std.num.parse_u64(place) ?? 0, down: (std.num.parse_f64(down) ?? 0.0).to_f32() }) }
         }
     }
     s

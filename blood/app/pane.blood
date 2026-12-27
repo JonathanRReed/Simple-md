@@ -96,7 +96,7 @@ pub struct Finder {
     pub fresh: bool
 }
 
-pub struct Stop { pub path: str, pub place: u64, pub down: f32 }
+pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32 }
 
 @derive(Copy)
 pub enum Drag { Nothing, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
