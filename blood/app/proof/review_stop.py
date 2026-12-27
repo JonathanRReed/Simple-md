@@ -1,0 +1,70 @@
+"""Hold a successful save after publication. Expose editor status in a headless drive."""
+from pathlib import Path
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[2]
+exe = root/"build/late"
+if sys.argv[1] == "build":
+    app = root/"app"
+    cache = Path(os.getenv("SIMPLEMD_BLOOD_ROOT", Path.home()/".t3/projects/simple-md-blood"))/"cache/alone"
+    mirror = cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]
+    subprocess.run([app/"alone","check","app"],check=True)
+    disk = mirror/"pkg/store/native/files.c"
+    drive = mirror/"app/drive.blood"
+    original = disk.read_text(), drive.read_text()
+    try:
+        disk.write_text(original[0].replace("    rmdir(tmp);",'''    rmdir(tmp);
+    if (!rc && getenv("HOLD")) {
+        for (int i=0; i<900 && !access(getenv("HOLD"),F_OK); ++i) usleep(10000);
+    }'''))
+        drive.write_text(original[1].replace("        let waits = d.waits()", """        let waits = d.waits()
+        if !d.panes.is_empty() && d.panes[d.driver_pane()].editor.waiting { wait = 100; waits = false }""")
+                         .replace("if d.office.testing {\n        let p: view Pane", "if d.office.headless {\n        let p: view Pane"))
+        subprocess.run([root/"bloodw","build","app.main","--release","-o",exe],cwd=mirror,check=True)
+    finally:
+        disk.write_text(original[0])
+        drive.write_text(original[1])
+    sys.exit()
+
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    d = Path(tmp)/"session-proof"
+    d.mkdir(mode=0o700)
+    note = d/"note.md"
+    note.write_bytes(b"base")
+    hold = d/"hold"
+    hold.touch()
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(d/"home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(d), HOLD=str(hold))
+    steps = d/"steps"
+    steps.write_text(f"""open {note}
+menu 51
+type mine
+menu 52
+say
+menu 123
+menu 54
+say
+wait-for-writer
+menu 4
+say
+""")
+    with subprocess.Popen([exe,"--headless-drive",steps],env=env,stderr=subprocess.PIPE) as child:
+        try:
+            for line in child.stderr:
+                print(line)
+                if b"Stopped waiting." in line:
+                    hold.unlink()
+                    (d/".writer-done").touch()
+                    break
+            log = child.communicate(timeout=12)[1]
+            assert child.returncode == 0 and not hold.exists(), log
+        finally:
+            if child.poll() is None:
+                child.kill()
+    draft = subprocess.check_output([exe,"--journal-read"],env=env,timeout=8)
+    print("disk", note.read_bytes(), "draft", draft, log)
+    assert note.read_bytes() == b"minebase" and draft == b"base"
+    assert b"status [Saved]" not in log

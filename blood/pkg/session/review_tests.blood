@@ -1,0 +1,67 @@
+namespace session
+
+test "review stop after publication then undo and disk sample" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("stop-review")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine",.Typing,1)?
+        assert s.save(w,2,"")
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        let receipt = write(move job)
+        assert receipt.error is .None && s.stop_waiting(w)
+        assert w.done.send(move receipt) is .Ok(_) && s.receive(w,true)
+        let _ = s.apply(.Undo,1100)?
+        assert s.check_disk(w)
+        let .Ok(check) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move check)) is .Ok(_)
+        let _ = s.outside(w,1200,true)?
+        w.finish()
+        w.drain()?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert !draft.torn && draft.doc.text().bytes(0,99) == std.bytes.of_str("base")
+        assert std.sys.Fs.read_text(path)? == "minebase"
+        assert s.state(1300) != .Saved
+    }
+}
+
+test "review grouped undo keeps the original LF in recovery" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("undo-review")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"\nx\ry\r")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("ab\r",.Typing,1)?
+        let _ = s.insert("z",.Typing,2)?
+        let _ = s.apply(.Undo,3)?
+        assert s.saved()
+        let _ = s.insert("later",.Typing,4)?
+        let pool = Pool.new()
+        defer pool.close()?
+        w.dispatch(pool,s)?
+        pool.finish()
+        pool.journal()?
+        let .Some(reply) = pool.next() else { assert false; return }
+        w.accept(move reply)?
+        assert s.rev() == w.durable()
+        w.seal(s)?
+        let draft = store.recover(s.log)?
+        defer draft.close()?
+        assert std.sys.Fs.read_text(path)? == "\nx\ry\r"
+        assert s.text().bytes(0,99) == std.bytes.of_str("later\nx\ry\r")
+        assert !draft.torn && draft.rev == s.rev()
+        assert draft.doc.text().bytes(0,99) == s.text().bytes(0,99)
+    }
+}

@@ -2,7 +2,7 @@ namespace session
 
 // A file descriptor indexes an inode, independent of its current name.
 // The journal is read at simulated crash points, even while the writer holds its lock.
-priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false }
+priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false, limit: bool = false }
 
 priv fn MemoryDisk.find(d: MemoryDisk, path: str) -> Option<u64> {
     if path != "" { for i in 0..d.files.len() { if d.files[i].path == path { return .Some(i) } } }
@@ -19,7 +19,10 @@ priv fn MemoryDisk.add(mut d: MemoryDisk, path: str) -> u64 {
 priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk {
     fn track(_file: store.File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
-    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 fails { store.Problem } {
+        if (std.sync.Shared.with_mutex(m) { mut d => d.limit }) { fail .DraftLimit }
+        -1
+    }
     fn secure(_dir: str) {}
     fn verify_name(_fd: i32, _path: str) {}
     fn claim(_path: str) -> i32 { 0 }
@@ -130,7 +133,8 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
     let pending: Option<ExpectedWrite> = .None
     for i in 1u64..=50 {
         rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
-        let op = (rng >> 32) % 11
+        let op = (rng >> 32) % 17
+        if op == 11 { continue }
         if i == 50 { op = 8 }
         if pending is .Some(_) && op >= 3 && op != 7 { op = 8 }
         if op <= 2 {
@@ -193,6 +197,71 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 e.value = value.clone()
                 e.failed = e.blocked
             }
+        } else if op >= 12 {
+            if e.failed || e.conflict { continue }
+            if op == 12 {
+                let name = "/m$i"
+                store.Disk.publish(e.path,name,.Exclusive)?
+                assert (try store.open(e.path)) is .Err(.Missing)
+                s.follow(name)
+                s.record_path()
+                for f in mut e.files { if f.0 == e.path { f.0 = name.clone() } }
+                e.path = name
+            } else if op == 13 {
+                store.Disk.remove(e.path)?
+                assert s.check_disk(w)
+                let .Ok(check) = w.jobs.try_recv() else { assert false; return }
+                assert w.samples.send(inspect(move check)) is .Ok(_)
+                assert (try s.outside(w,i,true)) is .Err(.Missing)
+                assert !s.saved() && !s.ready_to_close(w,i)
+                assert s.save(w,i,e.path)
+                let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+                assert w.done.send(write(move job)) is .Ok(_) && s.receive(w,true)
+                e.put(e.path.clone(),e.value)
+                e.saved = e.value.clone()
+            } else if op == 14 {
+                if e.saved == e.value { continue }
+                assert s.save(w,i,"")
+                let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+                let slow = s.state(i+1100) == .Slow && !s.ready_to_close(w,i+1100)
+                let stopped = s.stop_waiting(w)
+                assert w.done.send(write(move job)) is .Ok(_)
+                assert slow && stopped && s.receive(w,true) && s.failure == .Some(.Cancelled)
+                e.failed = true
+            } else if op == 15 {
+                s.place.selection = text.Selection.caret(s.text().len())
+                let _ = s.insert("a",.Other,i)?
+                std.sync.Shared.with_mutex(m) { mut d => d.limit = true }
+                checkpoint(mut s,w)?
+                let _ = s.insert("b",.Other,i)?
+                assert s.log_error == .Some(.DraftLimit) && !s.ready_to_close(w,i)
+                let old = store.recover(s.log)?
+                defer old.close()?
+                assert old.doc.text().bytes(0,999) == std.bytes.of_str(e.value)
+                std.sync.Shared.with_mutex(m) { mut d => d.limit = false }
+                let _ = s.journal(w,100000)
+                e.value.push("ab")
+            } else {
+                if e.saved != e.value { continue }
+                let other = Workers.new()
+                defer other.close()?
+                let tab = open("/log",.Some(store.open(e.path)?),false,other)?
+                defer tab.close()
+                tab.place.selection = text.Selection { anchor:0,head:tab.text().len() }
+                let _ = tab.insert("tab$i",.Other,i)?
+                checkpoint(mut tab,other)?
+                assert tab.save(other,i,"")
+                let .Ok(job) = other.jobs.try_recv() else { assert false; return }
+                assert other.done.send(write(move job)) is .Ok(_) && tab.receive(other,true)
+                e.value = "tab$i"
+                e.saved = e.value.clone()
+                e.put(e.path.clone(),e.value)
+                e.check(tab,other)?
+                assert s.check_disk(w)
+                let .Ok(check) = w.jobs.try_recv() else { assert false; return }
+                assert w.samples.send(inspect(move check)) is .Ok(_)
+                let _ = s.outside(w,i,true)?
+            }
         } else {
             if i < 30 || e.conflict || e.failed { continue }
             w.seal_revision(s,.Some(s.rev()))?
@@ -207,16 +276,17 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
     }
 }
 
-test "destination model compares files, draft, failure and editor after 200000 transitions" {
+@timeout(ms: 300000)
+test "review million destination transitions" {
     let seed = 45618933u64
-    let counts = Vec.filled<u64>(12,0)
+    let counts = Vec.filled<u64>(17,0)
     let total = 0u64
-    while total < 200000 {
+    while total < 1000000 {
         let m = std.sync.Shared.new_mutex(MemoryDisk {})
         defer std.sync.Shared.release_mutex(move m)
         provide { ModelDisk(m) } { sequence(m,mut seed,mut counts)? }
         total = 0
-        for i in 0u64..11 { total += counts[i] }
+        for i in 0u64..17 { if i != 11 { total += counts[i] } }
     }
     for n in counts { assert n > 100 }
 }
