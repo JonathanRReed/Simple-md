@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_lines.py','FMT-98')
+works('app/proof/daily_lines.py','SRC-34 FMT-58 FMT-103 FMT-107 FMT-108 FMT-113 FMT-116 FMT-118')
+map_checks('works','app/proof/daily_lines.py','FMT-01',
+           'Checks exact bytes after undo and protected selections. `blood/app/proof/writing_parity.py` checks redo and caret positions.')
 works('pkg/session/commands_tests.blood','FMT-109')
 map_checks('works','app/proof/daily_history.py','SRC-36 SRC-37',
            'Tab switches retain the BOM, mixed endings and undo/redo. The newest edits survive 80 separate 25,000-byte pastes.')
@@ -63,7 +67,6 @@ map_checks('works','app/proof/pin_paths.py','TAB-137','checks 100 distinct absol
 map_checks('works','app/config_tests.blood','CFG-40 CFG-41','and `blood/app/proof/type_roles.py` in Source and Side by Side')
 works('app/proof/source_native.py','SRC-01 SRC-02 SRC-03 SRC-15 SRC-18 SRC-33 SRC-48 SRC-53')
 works('app/proof/source_keys.py','SRC-05 SRC-10 SRC-11 SRC-12 SRC-13 SRC-14 SRC-16 SRC-17 SRC-26 SRC-27 SRC-28 SRC-29 SRC-30 SRC-31 SRC-38 SRC-39 SRC-43 SRC-44 SRC-51')
-map_checks('partly','pkg/session/commands_tests.blood','SRC-34','. Protected metadata and JSX need native typing checks.')
 works('app/proof/mode_place.py','SRC-41')
 works('pkg/page/fold_tests.blood','SRC-47')
 map_checks('works','app/proof/side_keys.py','SIDE-02 SIDE-06 SIDE-07 SIDE-13','checks both directions, four-point keyboard steps, Home, limits and focus release.')
@@ -163,7 +166,6 @@ works('pkg/page/summary_tests.blood','READ-49')
 partly('pkg/diagram/diagram_tests.blood','READ-107')
 partly('pkg/markdown/extras_tests.blood','GH-18 GH-21 CFG-84 CFG-85')
 works('pkg/markdown/extras_tests.blood','GH-02')
-partly('pkg/session/commands_tests.blood','FMT-01')
 works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
 
 partly('pkg/store/open_tests.blood','SAVE-04')
@@ -179,7 +181,7 @@ works('pkg/page/NUMBERS.md','PERF-04 PERF-07')
 partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
 
 works('app/proof/writing_parity.py','FMT-02 FMT-03 FMT-04 FMT-05 FMT-06 FMT-08 FMT-09 FMT-11 FMT-12 FMT-13 FMT-16 FMT-17 FMT-20 FMT-21 FMT-22 FMT-23 FMT-24 FMT-25 FMT-26 FMT-27 FMT-28 FMT-29 FMT-31 FMT-32 FMT-34 FMT-35 FMT-36 FMT-37 FMT-38 FMT-39 FMT-40 FMT-41 FMT-42 FMT-43 FMT-44 FMT-45 FMT-48 FMT-49 FMT-50 FMT-52 FMT-53 FMT-54 FMT-56 FMT-59 FMT-62 FMT-63 FMT-64 FMT-65 FMT-66 FMT-67 FMT-68 FMT-69 FMT-70 FMT-71 FMT-72 FMT-73 FMT-74 FMT-75 FMT-76 FMT-78 FMT-86 FMT-90 FMT-91 FMT-92 FMT-93 FMT-94 FMT-95 FMT-96 FMT-97 FMT-100 FMT-101 FMT-102 FMT-104 FMT-105 FMT-106 FMT-114 FMT-115 FMT-117 FMT-119 FMT-120')
-partly('app/proof/writing_parity.py','FMT-58 FMT-77 FMT-113 FMT-116')
+partly('app/proof/writing_parity.py','FMT-77')
 
 works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 CLIP-21 CLIP-24 CLIP-42 CLIP-46')
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')

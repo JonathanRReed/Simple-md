@@ -923,6 +923,9 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
     }
     let plan = session.Plan {}
     if tag==TASK { return task_changes(tree,c,first,last) }
+    if tag==HEADING || (tag>BODY && tag<=QUOTE) {
+        if list_edit(tree,c,first,last,tag) is .Some(items) { return move items }
+    }
     let count = 0u64
     for i in first..=last {
         let span = c.line_span(i)
@@ -951,6 +954,15 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
         }
         let row = source_string(c,span.from,span.to)
         if row.trim()=="" && (first!=last || a!=b) { continue }
+        if i>0 && first==last && span.to==c.len() && (tag==BODY || tag==HEADING || (tag>BODY && tag<BULLETS)) {
+            let hashes=row.trim()
+            let level=if tag==HEADING { 1u64 } else { (tag-BODY).to_u64() }
+            if hashes.len()>=1 && hashes.len()<=6 && hashes==padding(hashes.len(),"#") &&
+                (tag==BODY || hashes.len()==level) && row.starts_with("#") {
+                let start=c.line_span(i-1).to
+                return single_edit(start,c.len(),"",start,start)
+            }
+        }
         if tag==HEADING || (tag>BODY && tag<BULLETS) {
             let cmd: session.Command = if tag==HEADING { .Heading(1) } else { .Heading((tag-BODY).to_u64()) }
             let part = session.plan(c,text.Selection.caret(span.from),cmd)
