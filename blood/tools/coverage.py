@@ -56,7 +56,6 @@ partly('pkg/markdown/ranges_tests.blood','GH-15 GH-20')
 partly('pkg/page/source_tests.blood','LIVE-01 LIVE-13 LIVE-23')
 partly('pkg/session/commands_tests.blood','FMT-01 SRC-33 SRC-34 SRC-40')
 works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
-partly('pkg/session/commands_tests.blood','SPELL-13 SPELL-17 SPELL-18')
 partly('app/proof/editor','SRC-53')
 partly('pkg/store/open_tests.blood','SAVE-04')
 partly('pkg/store/save_tests.blood','SAVE-01 SAVE-29 SAVE-63 SAVE-95 SAVE-115 SAVE-122 SAVE-191')
@@ -77,6 +76,12 @@ works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 C
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
 map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inline code needs a rendering check.')
 map_checks('partly','app/proof/clipboard_parity.py','CLIP-44 CLIP-45','Parentheses and unmatched brackets pass. Entity spellings remain open.')
+
+works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
+partly('app/spelling_tests.blood','SPELL-07')
+for key in 'SPELL-07'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' A moved caret rejects the reply. A delayed AppKit reply still needs a window check.'
+partly('app/spelling_tests.blood','SPELL-13 SPELL-17')
 
 counts = Counter()
 missing = Counter()

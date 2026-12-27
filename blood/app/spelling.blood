@@ -29,3 +29,13 @@ fn Pane.check_spelling(mut p: Pane, s: session.Session, now: u64) -> u64 needs {
     p.dirty = true
     86_400_000
 }
+
+// The native reply belongs to one revision. Its range must still end at
+// the insertion point on the same line before it can become an edit.
+fn correction_plan(c: text.Content,sel: text.Selection,range: text.Span,move value: str) -> session.Plan {
+    if sel.anchor!=sel.head || sel.head!=range.to || range.from>=range.to || range.to>c.len() ||
+        c.line_start(c.point_at(range.to).line)!=range.from || value=="" ||
+        value.contains("\r") || value.contains("\n") { return session.Plan {} }
+    let end=range.from+value.len()
+    single_edit(range.from,range.to,move value,end,end)
+}

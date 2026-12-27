@@ -33,7 +33,7 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | CLIP-23 | works | navigation checks the private clipboard for Copy as Markdown with an empty selection and again after Select All. The reader drive checks a partial selection. |
 | FIND-15 | works | The window opened the native editor bar, rejected an invalid pattern and previewed two matches. |
 | FIND-17 | works | app/proof/actions replaces two matches around a CJK character, then checks capture groups in a selection. It undoes each replacement in one step. |
-| SPELL-01 | partly | Source asks NSSpellChecker about visible prose. The exclusion test covers code, URLs and tags. Live underlines and dictionary checks remain open. |
+| SPELL-01 | partly | `blood/app/spelling_tests.blood` The default and the prose ranges pass. Live underlines still need a check. |
 | VIM-02 | works | Edit > Vim Mode enables Normal, Insert, Visual and Visual Line in all three editors. See the command table below. |
 | SAVE-07 | works | BOM fixtures passed. Outside BOM changes survived undo, redo and recovery. |
 | SAVE-08 | works | The session preserves mixed endings and uses the dominant ending on paste. |

@@ -107,9 +107,8 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         let n=Mac.correction(p.host,p.revision,mut bytes)
         if n==0 { return }
         let value=std.text.from_utf8_lossy(bytes[0..n])
-        if value.contains("\r") || value.contains("\n") { return }
-        let end=range.from+value.len()
-        let _=p.execute_plan(mut s,single_edit(range.from,b,move value,end,end),now)
+        let plan=correction_plan(s.text(),sel,range,move value)
+        let _=p.execute_plan(mut s,move plan,now)
         return
     }
     if p.editor.toggle==tag && tag!=0 && p.editor.styled==sel {
