@@ -115,8 +115,11 @@ priv fn fits_cell(t: [u8], c: CellParts) -> bool {
 
 /// How many bytes the tree takes, without what the allocator adds.
 pub fn Tree.memory(t: Tree) -> u64 {
-    let sum = copy_u64(t.known).len() * 8
-    let pages: [Shared<Page>] = t.pages.view_linear()
+    copy_u64(t.known).len() * 8 + page_bytes(t.pages.view_linear()) + page_bytes(t.under.view_linear())
+}
+
+priv fn page_bytes(pages: [Shared<Page>]) -> u64 {
+    let sum: u64 = 0
     for i in 0..pages.len() {
         Shared.with(pages[i]) { p =>
             sum += 256 + p.list.len_linear() * 8

@@ -38,6 +38,7 @@ priv fn may_have(f: Bloom, key: u64) -> bool {
 
 pub linear struct Tree {
     priv pages: Vec<Shared<Page>>
+    priv under: Vec<Shared<Page>> = Vec.new_linear<Shared<Page>>()
     pub options: Options
     /// Bytes of source, all of them covered by tokens.
     pub len: u64
@@ -92,8 +93,9 @@ pub fn Tree.has_definitions(t: Tree) -> bool {
 }
 
 pub fn Tree.close(move t: Tree) {
-    let Tree { pages, known, .. } = move t
+    let Tree { pages, under, known, .. } = move t
     Shared.release(move known)
+    release_pages(move under)
     release_pages(move pages)
 }
 

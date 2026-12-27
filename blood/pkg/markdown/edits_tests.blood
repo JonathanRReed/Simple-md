@@ -88,3 +88,25 @@ test "letters in a styled line preserve markers, but a new bare link reparses" {
         std.mem.replace(mut tree, move next).close()
     }
 }
+
+test "a closing delimiter split across edits still ends the block" {
+    let source = "a\n${"word\n\n".repeat(4000)}-\nlast"
+    let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+    defer doc.close()
+    let tree = parse(std.bytes.of_str(source), Options.github())
+    defer tree.close()
+    let end = source.len() - 5
+    let edits = [
+        text.Change { from: end, to: end, text: "->" },
+        text.Change { from: 0, to: 1, text: "<!--" },
+        text.Change { from: end+3, to: end+5, text: "" },
+        text.Change { from: 0, to: 4, text: "[a]: /url" },
+    ]
+    for c in edits {
+        let change = text.Change { from: c.from, to: c.to, text: c.text.clone() }
+        let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 })?
+        let (next, _) = tree.edited(doc.text(), delta)
+        assert check_same(next, doc.text().bytes(0, doc.text().len())).wrong == ""
+        std.mem.replace(mut tree, move next).close()
+    }
+}

@@ -1,0 +1,84 @@
+/// An unindented fence or HTML comment can hide the rest of the document.
+/// Keep the underlying pages while the opener is being edited. Other edits
+/// use the normal segmented tree and discard the underlying pages.
+namespace markdown
+
+/// A closing fence needs at least two adjacent marks, as do --> and ---.
+/// A pair split between pieces counts too. A possible match sends the
+/// document through the usual grammar.
+priv fn has_pair(now: text.Content, from: u64, b: u8) -> bool {
+    let found = false
+    let last = false
+    now.read(from, now.len()) { d =>
+        if found || d.is_empty() { return }
+        if last && d[0] == b { found = true; return }
+        let i: u64 = 0
+        while i + 1 < d.len() {
+            i = std.bytes.find_byte(d, i, d.len(), b)
+            if i + 1 >= d.len() { break }
+            if d[i+1] == b { found = true; return }
+            i += 2
+        }
+        last = d[d.len()-1] == b
+    }
+    found
+}
+
+priv fn block_count(pages: [Shared<Page>]) -> u64 {
+    let count: u64 = 0
+    for i in 0..pages.len() { Shared.with(pages[i]) { p => count += p.leaves } }
+    count
+}
+
+priv fn replaced_all(old: Tree, tree: Tree) -> Changes {
+    let part = Part {
+        old: Span { to: old.len }, now: Span { to: tree.len }, old_block: 0, block: 0,
+        old_blocks: block_count(old.pages.view_linear()), blocks: block_count(tree.pages.view_linear()),
+    }
+    let labels = copy_u64(tree.known)
+    labels.sort()
+    let i: u64 = 0
+    while i < labels.len() && labels[i] == 0 { i += 1 }
+    Changes { parts: [part], lists: [], labels: unique(labels[i..labels.len()]) }
+}
+
+/// Both edits must fit in the first saved segment. Restoring it always
+/// reparses its prefix, even if the new opener resembles the previous one.
+priv const PREFIX_EDIT: u64 = 256
+
+priv fn opening(t: Tree, now: text.Content, edit: text.Splice) -> Option<Parser> {
+    let head = now.bytes(0, PREFIX_EDIT + 2)
+    if head.len() < 5 || (head[0] != '`' && head[0] != '~' && head[0] != '<') { return .None }
+    let p = new_parser(t.options, new_state(), 0)
+    p.end = line_stop(head, 0, head.len())
+    p.next = skip_eol(head, p.end)
+    if p.next >= head.len() || edit.at + edit.added > p.next { return .None }
+    let _ = read_line(mut p, head, [], false)
+    let leaf = p.s.leaf
+    let fence = leaf.kind == IN_FENCE && leaf.rule == 0
+    if !fence && !(leaf.kind == IN_HTML && leaf.rule == 2) { return .None }
+    .Some(move p)
+}
+
+priv fn cover(t: Tree, now: text.Content, edit: text.Splice) -> Option<Tree> {
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    if t.front != NO_FRONT || t.options.mdx || first_len(pages[0]) <= 2 * PREFIX_EDIT { return .None }
+    let p = opening(t, now, edit) ?? { return .None }
+    let fence = p.s.leaf.kind == IN_FENCE
+    if t.has_definitions() || has_pair(now, p.next, if fence { p.s.leaf.mark } else { '-' }) { return .None }
+
+    // A page already ends at a line boundary. Keep those cuts so an edit
+    // inside the block still has nearby places at which to restart.
+    let out = Vec.new_linear<Shared<Segment>>()
+    let under = Vec.new_linear<Shared<Page>>()
+    let end = edit.added
+    for i in 0..pages.len() {
+        under.push_linear(Shared.share(pages[i]))
+        Shared.with(pages[i]) { page => end += page.len }
+        p.from = end - edit.gone
+        write_to(mut p, if fence { CODE_TEXT } else { RAW }, p.from)
+        if i + 1 == pages.len() { close_leaf(mut p, [], []) }
+        out.push_linear(end_segment(mut p))
+    }
+    .Some(Tree { pages: make_pages(move out), options: t.options, len: now.len(), known: Shared.share(t.known), front: NO_FRONT, under: move under })
+}
