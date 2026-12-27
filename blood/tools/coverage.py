@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_paper.py','READ-48')
 partly('app/proof/daily_mac_keys.py','SRC-54 FMT-111',
        'Checks Mac letter bindings, grapheme deletion, selections and Option line edits. Control-arrow syntax jumps and every app shortcut collision remain open.')
 map_checks('works','app/proof/daily_mac_keys.py','VIM-04 VIM-08',

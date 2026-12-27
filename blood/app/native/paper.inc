@@ -238,6 +238,19 @@ static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
     return image;
 }
 
+// The diagram renderer supplies premultiplied RGBA, never a URL or markup.
+void sm_pdf_chart(const uint8_t *pixels, size_t n, uint32_t pw, uint32_t ph, float x, float y, float w, float h) {
+    if (!pw || !ph || pw>4096 || ph>4096 || n!=(size_t)pw*ph*4) return;
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CFDataRef bytes = CFDataCreate(NULL,pixels,n);
+    CGDataProviderRef data = CGDataProviderCreateWithCFData(bytes);
+    CFRelease(bytes);
+    CGImageRef image = CGImageCreate(pw,ph,8,32,pw*4,rgb,(CGBitmapInfo)kCGImageAlphaPremultipliedLast,data,NULL,false,kCGRenderingIntentDefault);
+    if (image) { CGContextDrawImage(pdf,onPaper(x,y,w,h),image); CGImageRelease(image); }
+    CGDataProviderRelease(data);
+    CGColorSpaceRelease(rgb);
+}
+
 void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, float h) {
     @autoreleasepool {
         CGImageRef image = raster(path,n,w,h);
