@@ -233,3 +233,28 @@ test "reader double click starts only in prose, outside links and preformatted c
         assert tested==3
     }
 }
+
+test "Copy as Markdown takes whole touched blocks and nothing of the next one" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for end in ["\n","\r\n"] {
+            let source = "A first line\nand its second.\n\n- [x] done\n- plain\n\n> quoted\n\n# Title\n\nLast **bold** one\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n```js\nlet x\n\nlet y\n```\n\nEnd\n".replace("\n",end)
+            let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(source, markdown.Options.github())
+            defer tree.close()
+            let p = new_page(tree, doc.text())
+            for (word,last,want) in [("first","second","A first line\nand its second.\n"),("done","done","- [x] done\n"),
+                ("second","plain","A first line\nand its second.\n\n- [x] done\n- plain\n"),
+                ("quoted","quoted","> quoted\n"),("Title","Title","# Title\n"),("bold","bold","Last **bold** one\n"),
+                ("| 1","2","| a | b |\n| - | - |\n| 1 | 2 |\n"),("let x","let y","```js\nlet x\n\nlet y\n```\n"),("End","End","End\n")] {
+                let a = source.find(word) ?? 0
+                let z = (source.find(last) ?? 0) + last.len()
+                let got = p.touched(tree,doc.text(),a,z)
+                if got != want.replace("\n",end) { std.sys.Stdio.eprintln("$word: [$got]") }
+                assert got == want.replace("\n",end)
+            }
+        }
+    }
+}

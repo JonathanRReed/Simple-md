@@ -1,8 +1,10 @@
 windows 1 file first.md ready true offset 0.0 chosen [] copied [] hover [] find [] matches 0 toast []
 windows 1 file first.md ready true offset 0.0 chosen [cellone] copied [] hover [] find [] matches 0 toast []
 windows 1 file first.md ready true offset 0.0 chosen [cellone] copied [cellone] hover [] find [] matches 0 toast []
-windows 1 file first.md ready true offset 0.0 chosen [aragraph with bold and slanted ] copied [aragraph with **bold** and *slanted* ] hover [] find [] matches 0 toast []
-windows 1 file first.md ready true offset 0.0 chosen [aragraph with bold and slanted ] copied [aragraph with **bold** and *slanted* ] hover [https://example.com/page?x=1] find [] matches 0 toast []
+windows 1 file first.md ready true offset 0.0 chosen [aragraph with bold and slanted ] copied [A first paragraph with **bold** and *slanted* words and a [weblink](https://example.com/page?x=1), a [jumplink](#last-part) and a [filelink](second.md#middle).
+] hover [] find [] matches 0 toast []
+windows 1 file first.md ready true offset 0.0 chosen [aragraph with bold and slanted ] copied [A first paragraph with **bold** and *slanted* words and a [weblink](https://example.com/page?x=1), a [jumplink](#last-part) and a [filelink](second.md#middle).
+] hover [https://example.com/page?x=1] find [] matches 0 toast []
 windows 1 file first.md ready true offset 0.0 chosen [] copied [open https://example.com/page?x=1] hover [https://example.com/page?x=1] find [] matches 0 toast []
 windows 1 file first.md ready true offset 900.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [] matches 0 toast []
 windows 1 file first.md ready true offset 940.0 chosen [] copied [open https://example.com/page?x=1] hover [] find [needle] matches 59 toast []

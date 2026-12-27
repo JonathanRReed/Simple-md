@@ -337,21 +337,38 @@ pub fn Page.selected_runs(mut p: Page,tree: markdown.Tree,now: text.Content,from
     }
 }
 
-/// Copy as Markdown takes complete touched blocks with their original
-/// line endings. A trailing blank separator belongs to neither block.
+/// Copy as Markdown takes complete touched blocks with their original line
+/// endings and the blank lines between them, none after the last.
 pub fn Page.touched(mut p: Page,tree: markdown.Tree,now: text.Content,from: u64,to: u64) -> str {
     let out=std.bytes.Bytes.new()
+    let blank=(0u64,0u64)
     p.each_shown(tree,now,from,to) { part =>
         if part.a>=part.z { return }
         let start=if part.entry.flags & COUNTS!=0 { now.line_span(now.point_at(part.start).line).from } else { part.start }
-        let end=part.start+part.entry.len
+        let limit=part.start+part.entry.len
+        let end=limit
+        // An entry runs up to the next block's text, past that block's list or quote marks.
+        let leaf=part.side.leaf
+        for node in tree.nodes_around(part.start) {
+            if node.kind!=leaf.kind || node.from!=leaf.from || node.to<=start { continue }
+            let next=now.point_at(node.to-1).line+1
+            if next<now.line_count() { end=std.num.min(end,now.line_start(next)) }
+        }
         while end>start {
-            let line=now.point_at(end-1).line
-            let span=now.line_span(line)
+            let span=now.line_span(now.point_at(end-1).line)
             if span.from!=span.to || span.from<=start { break }
             end=span.from
         }
+        now.read(blank.0,blank.1) { bytes => out.push_bytes(bytes) }
         now.read(start,end) { bytes => out.push_bytes(bytes) }
+        let after=end
+        while after<limit {
+            let line=now.point_at(after).line
+            let span=now.line_span(line)
+            if span.from!=after || span.to!=after || line+1>=now.line_count() { break }
+            after=std.num.min(limit,now.line_start(line+1))
+        }
+        blank=(end,after)
     }
     std.text.from_utf8_lossy(out.view_of())
 }
