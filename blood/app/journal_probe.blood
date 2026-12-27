@@ -64,6 +64,9 @@ priv layer Interrupted(calls: std.sync.Shared<std.sync.Mutex<u64>>, at: u64): st
     fn locate(fd: i32) -> str fails { store.Problem } {
         provide { store.Mac } { store.Disk.locate(fd)? }
     }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.reserve(dir,bytes,replacing)? }
+    }
     fn secure(dir: str) fails { store.Problem } {
         provide { store.Mac } { store.Disk.secure(dir)? }
     }

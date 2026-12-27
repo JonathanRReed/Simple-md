@@ -232,6 +232,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             }
             if p.ready && why == .Missing {
                 p.missing = true
+                if p.identity is .Some(id) && p.moved_to(o,id) != "" { p.check_at = 1 }
                 p.editor.status = "File missing. Choose Recreate Missing File or Save As in File."
                 p.dirty = true
             }
@@ -246,7 +247,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.dirty = true
             }
         } else {
-            let News { doc, tree, read, summary, part, id, .. } = move n
+            let News { doc, tree, read, summary, part, id, damaged, .. } = move n
             let kept: Option<(u64, f32)> = p.goal
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
@@ -269,6 +270,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || p.picker.kind == SIBLINGS { p.dismiss_picker() }
                     p.show(papers[i], move r, kept, same)
+                    p.damaged = damaged
                     p.summary = summary
                     p.page.changed = p.changes.span
                     p.page.marks = std.mem.take(mut p.changes.marks)
@@ -276,7 +278,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.part = part
                     if o.logs != "" {
                         p.editor.status = if part { "Read only while loading" }
-                            else if papers[i].content().file().damaged_at is .Some(_) { "Read only. This file is not UTF-8." }
+                            else if p.damaged { "Read only. This file is not UTF-8." }
                             else if id.writable == 0 || id.links != 1 { "Read only. Check write access and links." }
                             else if !p.editor.authorized { "Read only. Use Open to edit this file." }
                             else { "" }
@@ -621,6 +623,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.page = true
         out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
         out.links = !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
+        out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
@@ -670,7 +673,9 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
     }
     if d.office.logs == "" { return false }
     if d.panes[k].locked && !(d.panes[k].missing && (tag == RECREATE || tag == SAVE_AS)) {
-        if (tag >= EDIT && tag <= MOVE) || tag == REVERT || tag == SIDE || tag == RECREATE || tag == COMMENT {
+        if (tag >= EDIT && tag <= MOVE) || (tag >= ROW_ABOVE && tag <= 168) ||
+            tag == 77 || tag == 78 || tag == REVERT || tag == SIDE || tag == RECREATE || tag == COMMENT ||
+            (tag == PASTE && !d.panes[k].find.focus) {
             d.panes[k].tell("Unlock review to edit this file.")
             return true
         }

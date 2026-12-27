@@ -26,6 +26,17 @@ priv fn valid_path(path: str) -> bool {
 }
 
 pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk } fails { Problem } {
+    checkpoint(dir,path,shot,-1)?
+}
+
+/// Serialize the size check and append only. Release before the full disk flush.
+priv fn write_draft(dir: str, fd: i32, bytes: [u8], replacing: i32) needs { Disk } fails { Problem } {
+    let lease = Disk.reserve(dir,bytes.len(),replacing)?
+    defer { if lease >= 0 { Disk.close(lease)? } }
+    Disk.write(fd,bytes)?
+}
+
+fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32) -> Journal needs { Disk } fails { Problem } {
     if !valid_path(path) { fail .InvalidPath }
     Disk.secure(dir)?
     let log = "$dir/draft-${Disk.nonce()}.smd"
@@ -45,7 +56,7 @@ pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk }
     errdefer {
         if (try Disk.verify_name(fd, log)) is .Ok(_) { let _ = try Disk.remove(log) }
     }
-    Disk.write(fd, header)?
+    write_draft(dir,fd,header,replacing)?
     Disk.flush(fd)?
     Disk.sync(dir)?
     Disk.verify_name(fd, log)?
@@ -93,9 +104,9 @@ pub fn Journal.append(mut j: Journal, batch: [Record]) needs { Disk } fails { Pr
         bytes.push_u64_le(hash)
         rev = r.rev
     }
-    if j.length + bytes.len() > CAP { fail .Full }
+    if j.length + bytes.len() > CAP { fail .DraftLimit }
     j.failed = true
-    Disk.write(j.fd, bytes)?
+    write_draft(folder(j.path),j.fd,bytes,-1)?
     j.failed = false
     j.rev = rev
     j.hash = hash
@@ -138,7 +149,7 @@ pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { D
 /// flushed checkpoint. A failed cleanup may leave a second complete log.
 pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     if shot.source != j.source || shot.rev < j.rev { fail .Sequence }
-    let next = begin(folder(j.path), path, shot)?
+    let next = checkpoint(folder(j.path),path,shot,j.fd)?
     let Journal { fd, path: log, hash, rev, length, .. } = move next
     let old = j.fd
     let prior = j.path.clone()

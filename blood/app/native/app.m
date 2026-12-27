@@ -496,6 +496,8 @@ void sm_unwatch(int32_t id) {
     [watches removeObjectForKey:@(id)];
 }
 
+static char DirectName;
+
 // The old name must be gone and both the descriptor and new name must
 // refer to the exact inode the reader opened. Never follow a backup to Trash.
 uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
@@ -503,7 +505,9 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
         dispatch_source_t file = watches[@(id)].firstObject;
         struct stat st;
         char path[PATH_MAX];
-        if (!file || !lstat(text_of(old,n).fileSystemRepresentation,&st) || errno != ENOENT) return 0;
+        NSString *name = text_of(old,n);
+        if (!file || ![objc_getAssociatedObject(file,&DirectName) isEqual:name]) return 0;
+        if (!lstat(name.fileSystemRepresentation,&st) || errno != ENOENT) return 0;
         int fd = (int)dispatch_source_get_handle(file);
         if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
             (uint64_t)st.st_dev != dev || st.st_ino != ino || fcntl(fd,F_GETPATH,path) ||
@@ -517,14 +521,21 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
 
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     @autoreleasepool {
-        sm_unwatch(id);
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
         dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+        // A read can finish after a rename. Keep the old descriptor until
+        // we can either follow that inode or watch a replacement at its name.
+        dispatch_source_t previous = watches[@(id)].firstObject;
+        if (!file && id > 0 && previous && [objc_getAssociatedObject(previous,&DirectName) isEqual:p]) return;
+        struct stat named;
+        if (file && !lstat(p.fileSystemRepresentation,&named) && S_ISREG(named.st_mode))
+            objc_setAssociatedObject(file,&DirectName,p,OBJC_ASSOCIATION_COPY_NONATOMIC);
         dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
         NSMutableArray *sources = [NSMutableArray new];
         if (file) [sources addObject:file];
         if (folder) [sources addObject:folder];
+        sm_unwatch(id);
         watches[@(id)] = sources;
     }
 }
@@ -593,6 +604,17 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"locked-routes"]) {
+            if (![find_item(NSApp.mainMenu,44).title isEqual:@"Unlock Tab"]) return 0;
+            for (NSNumber *tag in @[@50,@51,@52,@53,@54,@55,@57,@59,@60,@61,@62,@67,@68,@69,@71,@72,@73,@74,@75,@84,@99,@120,@130,@162]) {
+                NSMenuItem *item = find_item(NSApp.mainMenu,tag.intValue);
+                if (!item || item.enabled) { fprintf(stderr,"enabled or absent %d\n",tag.intValue); return 0; }
+            }
+            if ([v validRequestorForSendType:nil returnType:NSPasteboardTypeString]) return 0;
+            [testBoard clearContents];
+            [testBoard setString:@"pasted" forType:NSPasteboardTypeString];
+            return [v draggingEntered:(id)[SmDrop new]] == NSDragOperationNone;
+        }
         if ([step isEqual:@"tabs"]) return tabStep(w,value);
         if ([step isEqual:@"shown"]) {
             SmTabs *bar = tabsFor(w);

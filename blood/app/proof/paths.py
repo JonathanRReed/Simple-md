@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     outside.write_text("elsewhere")
     env = dict(os.environ,SIMPLEMD_BLOOD_EDIT_ONLY=tmp,SIMPLEMD_BLOOD_HOME=tmp+"/home")
     steps = root/"steps"
-    blocked = [50,51,52,53,54,55,57,59,60,61,62,67,68,69,71,72,73,74,75,84,119,120]
+    blocked = [12,50,51,52,53,54,55,57,59,60,61,62,67,68,69,71,72,73,74,75,77,78,84,99,119,120,*range(130,169)]
     steps.write_text(f"""open {outside}
 menu 118
 say
@@ -33,7 +33,7 @@ say
 menu 7
 quit?
 """)
-    run = subprocess.run([exe,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=25)
+    run = subprocess.run([exe,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=40)
     output = run.stderr
     assert run.returncode == 0, output
     assert f"copied [{path}]" in output and "copied [notes/Night sky.md]" in output, output

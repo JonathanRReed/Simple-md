@@ -4,7 +4,7 @@ Blood 0.0.23. Open files, save snapshots, journal edits, recover drafts, watch a
 
 ## Use
 
-Provide `store.Native` and `store.Mac` at the root. Grant the store dependency `allow_ffi: true`. The portable code asks for `store.Disk`. Its Mac implementation calls 247 lines of C in `native/files.c`. The kill supervisor and plain write comparison use another 51 lines of test C.
+Provide `store.Native` and `store.Mac` at the root. Grant the store dependency `allow_ffi: true`. The portable code asks for `store.Disk`. Its Mac implementation calls 313 lines of C in `native/files.c`. The kill supervisor and plain write comparison use another 51 lines of test C.
 
 This example runs on a worker. The editor sends a snapshot and the file it opened. It keeps its document and any later edits.
 
@@ -19,7 +19,7 @@ fn write_snapshot(base: store.File, move shot: text.Snapshot) -> u64
 
 - `open(path)` reads a regular file up to 64 MiB through a nonblocking descriptor. It checks the descriptor and the path again after reading. Keep the returned `File` as the baseline. It includes bytes, original and resolved names, device, inode, size, times in nanoseconds, mode, link count and writable flag. Copy its bytes into `text.Document.open`. Use read-only mode for damaged UTF-8, NUL or no write access.
 - `save(base, shot)` writes `read_file` bytes to an exclusive sibling. It copies ownership, ordinary permissions, ACL, extended attributes and creation time before F_FULLFSYNC. It rechecks the path and bytes, swaps the resolved target with renamex_np, verifies displaced bytes, syncs the directory, checks both files again and removes the old version. A link stays a link. It refuses encoded baselines and targets with multiple hard links. The text is saved even when something about the file can't be kept, and the returned `Notice` says what: owner, group, mode, access list, creation date, or attributes by name. Warn once per file. Access never gets wider than before.
-- A failed exchange check tries to restore the displaced file if our bytes still occupy the target. A second replacement can leave the foreign version at the target and its predecessor under the sibling name. `Problem.Conflict(path)` identifies a retained name. Inspect both files before deciding. A volume with exclusive rename but no swap saves in steps. the old version moves to `simplemd-old-*`, is checked, the new one takes the free name, then the old one is removed. Another program's version is never overwritten. The document's name is free for a moment; a crash right there leaves both versions under their sibling names. `create(path, shot)` uses RENAME_EXCL or a hard link. If neither is available, creation fails safely. It never requests overwrite. Full, ReadOnly, Missing, Busy and Occupied are distinct errors.
+- A failed exchange check tries to restore the displaced file if our bytes still occupy the target. A second replacement can leave the foreign version at the target and its predecessor under the sibling name. `Problem.Conflict(path)` identifies a retained name. Inspect both files before deciding. A volume with exclusive rename but no swap saves in steps. The old version moves to `simplemd-old-*`, is checked, the new one takes the free name, then the old one is removed. Another program's version is never overwritten. The document's name is free for a moment; a crash right there leaves both versions under their sibling names. `create(path, shot)` uses RENAME_EXCL or a hard link. If neither is available, creation fails safely. It never requests overwrite. Full, ReadOnly, Missing, Busy and Occupied are distinct errors.
 - Mark only the returned snapshot state saved. Before the next save, reopen and check the new baseline against the saved snapshot. Keep the journal if anything differs or a call fails. A directory sync error after new publication can leave a complete new file.
 - `watch(move file)` keeps an open descriptor. Call `poll(monotonic_ms, dirty)` on a worker. It waits for equal observations at least 80 ms apart. It reports unchanged, reload, conflict, replacement, moved path, deletion, permission loss or invalid text. Check `sample()` for the observed bytes or error. Re-arm after accepting a change and close the old watcher. A writer can pause longer than the interval.
 - `merge(base, local, disk)` returns exact clean text or all three originals and a conflict count. It uses unique line anchors, preserves endings and handles a leading BOM separately. It accepts disjoint word substitutions with identical whitespace. Ambiguous overlaps require a choice. The combined limit for nontrivial diffs is 4,000,000 UTF-8 bytes, stricter than the old UTF-16 count.
@@ -30,9 +30,9 @@ Pass `begin(dir, absolute_document_path, shot)` a dedicated absolute subdirector
 
 After each nonempty edit, undo or redo, call `record(doc, delta)` while the revision still matches. Send the result to a FIFO channel. On a worker, `drain` appends batches of up to 256 records, then fully flushes each batch. Read its written and durable revision counters with acquire ordering. Closing the input drains it. Handle worker or send failure immediately and keep the current document. Never call an edit stored just because it entered the channel.
 
-For direct control use `Journal.append`, `flush`, `compact`, `retire` and `close`. Compaction writes and syncs the replacement before removing the previous file. Retire only after saving that exact revision with no pending edits. Closing alone leaves the log. A write failure stops further appends to that stream. Begin a fresh checkpoint from the live document. The 512 MiB limit applies per journal. There is no automatic eviction.
+For direct control use `Journal.append`, `flush`, `compact`, `retire` and `close`. Compaction writes and syncs the replacement before removing the previous file. Retire only after saving that exact revision with no pending edits. Closing alone leaves the log. A write failure stops further appends to that stream. Begin a fresh checkpoint from the live document. The Mac store allows 64 active drafts and 512 MiB across their journals. A replacement counts in place of the locked journal it succeeds. At capacity the writer returns `DraftLimit` and keeps the older drafts.
 
-On startup enumerate `drafts(dir)`. Call `recover(log)` for each. Skip Busy files. Recovery verifies a chained FNV-1a checksum over the base and each record and stops at the first incomplete or bad record. A damaged header fails. A damaged tail sets `torn`. After a durable restart, the original remains beside the new log with a `.damaged` suffix. Inspect `disk` before choosing. `take_document()` transfers the rebuilt document with undo history. Replay keeps the text of each edit, without the original grouping, selections or redo stack. `clear_saved()` rereads disk and refuses a difference or torn tail. Otherwise close the draft. Interrupted cleanup can leave duplicates.
+On startup enumerate `drafts(dir)`. Call `recover(log)` for each. Skip Busy files. Recovery verifies a chained FNV-1a checksum over the base and each record and stops at the first incomplete or bad record. A damaged header fails. A distinct header marks a literal leading U+FEFF so replay keeps its byte offsets. Older headers still open. A damaged tail sets `torn`. After a durable restart, the original remains beside the new log with a `.damaged` suffix. Inspect `disk` before choosing. `take_document()` transfers the rebuilt document with undo history. Replay keeps the text of each edit, without the original grouping, selections or redo stack. `clear_saved()` rereads disk and refuses a difference or torn tail. Otherwise close the draft. Interrupted cleanup can leave duplicates.
 
 ## Evidence and limits
 
@@ -65,6 +65,21 @@ Known limits:
 - FAT on macOS 27.4: the system's driver hung forever inside `renamex_np` while another process renamed in the same folder, twice in two runs. Nothing was lost, but the call never came back. We now ask the volume what it supports and don't make that call there. Whether plain rename can hang the same way is unknown. Saves run on a worker, so typing goes on; the app must say when a save takes longer than a second. **Don't test this on a Mac in use:** the hang blocked mounting for the whole system until a restart.
 
 An edit is safe once the worker has written it, usually within 0.1 ms. What sits in the channel at a kill is lost: about one keystroke in normal typing, more if the disk stalls. The app should show it when `written` falls behind.
+
+## Draft write frequency
+
+The editor used to dispatch all pending journal entries as soon as its worker returned. Slower event loops give a flush time to finish between edits, so the same edit sequence can cause more writes. The first edit still goes straight to the worker. The session groups subsequent edits for at most a 20 ms scheduling interval or 16 queued revisions. Save, close, recovery retries and path changes bypass that interval. The durable revision still advances only after the file flush and name check.
+
+One queued run per row used four parallel 50,000-step seeds. The command from `blood/` was `SIMPLEMD_BLOOD_DRAW=cpu python3 -B app/proof/editor_measure.py mixed 50000 922448 922449 922450 922451`, repeated with `metal`. The harness used frozen source copies of the combined base and the batch change. Counts include the injected failures and retries.
+
+| Revision | Drawing | Starting load, 1/5/15 min | Mean draft write attempts per 50,000 steps |
+| --- | --- | --- | ---: |
+| f866a0c5 | CPU | 10.13 / 10.43 / 9.03 | 3,723 |
+| 8d0dc1b8 | CPU | 8.53 / 9.65 / 9.13 | 3,546.25 |
+| f866a0c5 | Metal | 12.20 / 10.54 / 9.31 | 10,105.25 |
+| 8d0dc1b8 | Metal | 9.48 / 9.79 / 9.22 | 9,052.5 |
+
+Load differed between runs. These counts describe the measured runs only. They do not establish a fixed rate for human typing.
 
 ## Measurements
 

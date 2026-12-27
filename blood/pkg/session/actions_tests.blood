@@ -66,3 +66,35 @@ test "Save As can finish before a stalled save and a late receipt never changes 
         w.drain()?
     }
 }
+
+test "stop waiting retires queued saves and a late acknowledgement cannot say Saved" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-stop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine",.Typing,1)?
+        assert s.save(w,2,"") && s.save(w,3,"")
+        let .Ok(first) = w.jobs.try_recv() else { assert false; return }
+        defer first.close()
+        assert s.state(1003) == .Slow && s.stop_waiting(w)
+        assert (try store.save_unless_stopped(store.open(path)?,first.shot,.Some(first.stop))) is .Err(.Cancelled)
+        assert store.open(path)?.bytes == std.bytes.of_str("base")
+        assert w.done.send(Receipt { ticket:first.ticket, state:first.shot.state, source:first.shot.source,
+            named:false, duplicate:"", base:.Some(store.open(path)?), notice:store.Notice {}, error:.None }) is .Ok(_)
+        assert s.receive(w,true) && !s.saved() && s.failure == .Some(.Cancelled)
+        assert !s.ready_to_close(w,1200)
+        assert s.save(w,1201,"$root/copy.md")
+        let .Ok(next) = w.jobs.try_recv() else { assert false; return }
+        assert w.done.send(write(move next)) is .Ok(_)
+        assert s.receive(w,true) && s.saved()
+        assert std.sys.Fs.read_text("$root/copy.md")? == "minebase"
+        w.finish()
+        w.drain()?
+    }
+}

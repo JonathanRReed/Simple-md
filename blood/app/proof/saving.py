@@ -1,5 +1,6 @@
 """Run with tools/proofs APP saving.py. All writes are in a disposable editing folder."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -26,7 +27,9 @@ def drive(root, script, change=None):
                         change(root/"note.md")
                         break
             log = "".join(lines)+app.communicate(timeout=12)[0]
-            assert app.returncode == 0, log
+            if app.returncode:
+                (exe.parent/"saving-failure.log").write_text(script+"\n"+log)
+            assert app.returncode == 0, repr(log[:1200])
             return log
         finally:
             if app.poll() is None:
@@ -192,6 +195,57 @@ quit?
     assert (root/"Note.md").read_bytes()==b"note"
 
 
+def move_position(root):
+    path = root/"note.md"
+    raw = "".join(f"Passage {i}\n\n" for i in range(300)).encode()
+    path.write_bytes(raw)
+    log = drive(root,"""open @/note.md
+scroll -830
+state
+panel @/renamed.md
+menu 75
+state
+cmd q
+quit?
+""")
+    places = re.findall(r"place (\d+) ([-.0-9]+) size",log)
+    assert len(places)==2 and int(places[0][0])>0 and places[0]==places[1],places
+    assert (root/"renamed.md").read_bytes()==raw and not path.exists()
+
+
+def pinned_move(root):
+    before = root/"note.md"
+    (root/"sub").mkdir()
+    target = root/"sub/renamed.md"
+    raw = b"[notes](relative.md)\r\nlast  "
+    before.write_bytes(raw)
+    log = drive(root,"""open @/note.md
+menu 39
+menu 51
+panel @/sub/renamed.md
+menu 75
+state
+cmd q
+quit?
+""")
+    pins = [line for line in (root/"settings/state").read_text().splitlines() if line.startswith("pin = ")]
+    assert pins == [f"pin = {target}"],pins
+    assert not before.exists() and target.read_bytes()==raw
+    assert "Check relative links" in log,log
+
+
+def malformed(root):
+    path = root/"note.md"
+    path.write_bytes(b"a\xffb")
+    log = drive(root,"""open @/note.md
+menu 51
+state
+cmd q
+quit?
+""")
+    assert "not UTF-8" in log and path.read_bytes()==b"a\xffb",log
+
+
 def readonly(root):
     path = root/"note.md"
     path.write_text("base")
@@ -208,7 +262,7 @@ quit?
     assert path.read_bytes()==(root/"safe.md").read_bytes()==b"base"
 
 
-for case in (failed_save_as,permission,missing,locked,conflict,revert,rename,readonly):
+for case in (failed_save_as,permission,missing,locked,conflict,revert,rename,readonly,malformed,pinned_move,move_position):
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         print(case.__name__,flush=True)
         case(Path(tmp))

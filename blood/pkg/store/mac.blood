@@ -2,6 +2,7 @@ namespace store
 
 pub shareable extern service Native {
     fn locate(fd: i32, mut target: [u8]) -> i32 = "smd_locate"
+    fn reserve(dir: [u8], bytes: u64, replacing: i32) -> i32 = "smd_reserve"
     fn secure(dir: [u8]) -> i32 = "smd_private"
     fn verify_name(fd: i32, path: [u8]) -> i32 = "smd_verify_name"
     fn claim(path: [u8]) -> i32 = "smd_claim"
@@ -31,6 +32,7 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
         7 => fail .NotRegular
         8 => fail .InvalidPath
         10 => fail .CrossDevice
+        11 => fail .DraftLimit
         _ => fail .Io
     }
 }
@@ -49,6 +51,9 @@ pub layer Mac: Disk needs { Native } {
         let n: u64 = 0
         while n < target.len() && target[n] != 0 { n += 1 }
         std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
+    }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem } {
+        checked(Native.reserve(std.bytes.of_str(dir),bytes,replacing))?
     }
     fn secure(dir: str) fails { Problem } { let _ = checked(Native.secure(std.bytes.of_str(dir)))? }
     fn verify_name(fd: i32, path: str) fails { Problem } {

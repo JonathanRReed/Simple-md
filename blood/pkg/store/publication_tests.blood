@@ -1,8 +1,8 @@
 namespace store
 
-test "lossprobe literalBOM" {
+test "a literal leading U+FEFF keeps replay offsets distinct from a BOM" {
     provide { std.sys.Host, Native, Mac, std.tasks.PoolTasks } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("publication")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let d = text.Document.open(std.bytes.of_str("abcdef"),text.Options {})?
@@ -31,6 +31,7 @@ test "lossprobe literalBOM" {
 priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
     fn verify_name(_fd: i32, _path: str) {}
     fn claim(_path: str) -> i32 { 0 }
@@ -42,6 +43,7 @@ priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
     fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
         provide { Mac } {
+            if which == 5 && operation is .Exclusive { fail .CrossDevice }
             if which == 4 && operation is .Swap {
                 run("chmod",["600",b.clone()]) catch { _ => fail .Io }
             }
@@ -72,9 +74,9 @@ priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
     }
 }
 
-test "lossprobe unlinkRace" {
+test "cleanup preserves a foreign file that takes the displaced name" {
     provide { std.sys.Host, Native, Interleave(1) } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("publication")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc"
@@ -92,9 +94,9 @@ test "lossprobe unlinkRace" {
     }
 }
 
-test "lossprobe emptyRace" {
+test "an empty replacement keeps its own metadata and inode" {
     provide { std.sys.Host, Native, Interleave(2) } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("publication")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc"
@@ -112,9 +114,9 @@ test "lossprobe emptyRace" {
     }
 }
 
-test "lossprobe stageRace" {
+test "exclusive creation cannot acknowledge substituted staging bytes" {
     provide { std.sys.Host, Native, Interleave(3) } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("publication")?
         defer std.r#test.TempDir.close_quiet(move td)
         let path = "${std.r#test.TempDir.path(td)}/doc"
         std.sys.write_text("$path.other","foreign")?
@@ -123,9 +125,9 @@ test "lossprobe stageRace" {
     }
 }
 
-test "lossprobe modeRace" {
+test "exchange never accepts a change that widens private permissions" {
     provide { std.sys.Host, Native, Interleave(4) } {
-        let td = std.r#test.TempDir.with_prefix("lossprobe")?
+        let td = std.r#test.TempDir.with_prefix("publication")?
         defer std.r#test.TempDir.close_quiet(move td)
         let path = "${std.r#test.TempDir.path(td)}/doc"
         std.sys.write_text(path,"before")?
@@ -134,7 +136,45 @@ test "lossprobe modeRace" {
         defer d.close()
         let shot = d.snapshot()
         defer shot.close()
-        let _ = save(open(path)?,shot) catch { _ => return }
-        assert open(path)?.id.mode == 384
+        let result = try save(open(path)?,shot)
+        assert result is .Err(.Conflict(_)) || result is .Ok(_)
+        let final = open(path)?
+        assert final.id.mode == 384
+        if result is .Err(_) { assert final.bytes == std.bytes.of_str("before") }
+    }
+}
+
+test "an occupied staging name is never reused or removed, including a symlink" {
+    provide { std.sys.Host, Native, Interleave(0) } {
+        let td = std.r#test.TempDir.with_prefix("staging")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let tmp = "$root/.simplemd-42"
+        let note = "$root/document.md"
+        std.sys.write_text(tmp,"outside")?
+        assert (try create_bytes(note,b"body")) is .Err(.Occupied)
+        assert std.sys.Fs.read_text(tmp)? == "outside"
+        Disk.publish(tmp,"$root/real",.Exclusive)?
+        run("ln",["-s","$root/real",tmp.clone()])?
+        assert (try create_bytes(note,b"body")) is .Err(.Occupied)
+        let source = open("$root/real")?
+        source.resolved = tmp.clone()
+        let fd = Disk.create("$root/metadata-target")?
+        defer Disk.close(fd)?
+        assert (try Disk.metadata(fd,source)) is .Err(_)
+        assert (try open(note)) is .Err(.Missing) && std.sys.Fs.read_text(tmp)? == "outside"
+    }
+}
+
+test "a cross-device move fails without falling back to copying and unlinking" {
+    provide { std.sys.Host, Native, Interleave(5) } {
+        let td = std.r#test.TempDir.with_prefix("move-volume")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let old = "$root/original.md"
+        std.sys.write_text(old,"original")?
+        let base = open(open(old)?.resolved)?
+        assert (try relocate(base,"$root/other.md")) is .Err(.CrossDevice)
+        assert open(old)?.bytes == base.bytes && (try open("$root/other.md")) is .Err(.Missing)
     }
 }

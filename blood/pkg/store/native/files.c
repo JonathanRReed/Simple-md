@@ -271,3 +271,43 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     rmdir(tmp);
     return rc;
 }
+
+#include <dirent.h>
+
+// The new empty file is already visible. Count its data once. A successor
+// replaces the locked inode, never another draft that happens to share a name.
+int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
+    char pathbuf[PATH_MAX];
+    if (!path(pathbuf,s,n)) return -8;
+    int fd = open(pathbuf,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if (fd < 0) return error();
+    struct stat prior, item;
+    int status = -9;
+    if (flock(fd,LOCK_EX) || (replacing >= 0 && fstat(replacing,&prior))) goto fail;
+    int list = dup(fd);
+    if (list < 0) goto fail;
+    DIR *dir = fdopendir(list);
+    if (!dir) { close(list); goto fail; }
+    unsigned count = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { status = errno ? error() : 0; break; }
+        const char *name = entry->d_name;
+        if (entry->d_namlen < 10 || strncmp(name,"draft-",6) || strcmp(name+entry->d_namlen-4,".smd")) continue;
+        if (fstatat(fd,name,&item,AT_SYMLINK_NOFOLLOW)) {
+            if (errno == ENOENT) continue;
+            status = error();
+            break;
+        }
+        if (!S_ISREG(item.st_mode)) continue;
+        if (replacing >= 0 && item.st_dev == prior.st_dev && item.st_ino == prior.st_ino) continue;
+        bytes += (uint64_t)item.st_size;
+        if (++count > 64 || bytes > 536870912) { status = -11; break; }
+    }
+    closedir(dir);
+    if (!status) return fd;
+fail:
+    close(fd);
+    return status;
+}

@@ -118,6 +118,13 @@ pub fn Workers.accept(w: Workers, move reply: Reply) needs { store.Disk } fails 
 }
 
 pub fn Workers.dispatch(w: Workers, p: Pool, s: Session) needs { store.Disk } fails { store.Problem } {
+    w.dispatch_at(p,s,0,true)?
+}
+
+/// The first edit leaves immediately. During a burst, collect at most
+/// 16 edits or one 20 ms interval. The deadline never slides on input.
+/// A save, close, path change or recovery retry bypasses the interval.
+pub fn Workers.dispatch_at(w: Workers, p: Pool, s: Session, now: u64, closing: bool) needs { store.Disk } fails { store.Problem } {
     if w.jobs.try_recv() is .Ok(job) {
         match p.files.try_send(FileJob { key: w.key(), job: move job }) {
             .Ok(_) => {}
@@ -130,6 +137,8 @@ pub fn Workers.dispatch(w: Workers, p: Pool, s: Session) needs { store.Disk } fa
         }
     }
     if s.rev() == w.durable() && !s.destination.pending() { return }
+    if !closing && !s.destination.pending() && s.started is .None && s.alternate is .None &&
+        s.pending(w) < 16 && now < w.next_batch.load(.Acquire) { return }
     let .Ok(log) = w.first.try_recv() else { return }
     let batch = Batch { key: w.key(), log: move log, records: [], checkpoint: .None, path: "" }
     while batch.records.len() < 256 {
@@ -151,7 +160,7 @@ pub fn Workers.dispatch(w: Workers, p: Pool, s: Session) needs { store.Disk } fa
         return
     }
     match p.logs.try_send(move batch) {
-        .Ok(_) => {}
+        .Ok(_) => w.next_batch.store(now + 20,.Release)
         .Err(back) => {
             let returned = match move back { .Full { item } => move item, .Closed { item } => move item }
             let Batch { log: old, checkpoint, .. } = move returned
