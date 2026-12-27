@@ -311,6 +311,22 @@ static NSView *titleStrip(NSWindow *w) {
 }
 
 static NSMenuItem *find_item(NSMenu *m, int32_t tag);
+// Probe stored pins without opening their documents or blocking the first frame.
+void sm_probe_pin(uint64_t host,int32_t index,const uint8_t *raw,size_t n) {
+    @autoreleasepool {
+        NSString *path=text_of(raw,n);
+        static NSOperationQueue *queue;
+        if (!queue) { queue=[NSOperationQueue new]; queue.maxConcurrentOperationCount=4; }
+        [queue addOperationWithBlock:^{
+            int fd=open(path.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOCTTY);
+            struct stat st;
+            BOOL ok=fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size<=64*1024*1024;
+            if (fd>=0) close(fd);
+            add(16,index,host,ok ? path : nil);
+        }];
+    }
+}
+
 #include "tabs.inc"
 
 void sm_zen(uint64_t host, uint32_t enabled) {

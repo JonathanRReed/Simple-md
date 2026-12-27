@@ -1,0 +1,44 @@
+"""Launch a file beside inactive pins. A duplicate path must keep the original edit."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+assert os.environ["MAC_SLOT_HELD"]
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp).resolve()
+    home=root/"profile"
+    home.mkdir()
+    (home/"config").write_text("autosave = false\n")
+    paths=[root/(name+".md") for name in ("North","West","East","South")]
+    for file in paths: file.write_text(file.stem)
+    link=root/"Other.md"
+    link.symlink_to(paths[0])
+    unavailable=root/"Unavailable.md"
+    unavailable.touch(mode=0)
+    steps=root/"steps"
+
+    def check(state,actions):
+        (home/"state").write_text(state)
+        steps.write_text("\n".join(actions))
+        run=subprocess.run([sys.argv[1],"--headless-drive",steps,paths[0]],env=dict(os.environ,
+            SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_DRAW="cpu"),
+            timeout=15,capture_output=True,text=True)
+        assert run.returncode==0,(run.stderr[-600:],actions)
+        assert all(file.read_text()==file.stem for file in paths)
+
+    state="".join(f"pin = {p}\n" for p in [paths[2],unavailable,root/"gone.md",paths[1],paths[2],paths[3]])
+    check(state,["source-bytes North","sleeping-pins East.md|West.md|South.md",
+        "menu 194","choices East.md|West.md|South.md|North.md","hints Pinned|Pinned|Pinned|"+root.name,
+        "menu 194","source-bytes North","menu 109","source-bytes West","sleeping-pins East.md|South.md",
+        "menu 108","source-bytes East","menu 110","source-bytes South","sleeping-pins","menu 111","source-bytes North"])
+    check("",["menu 51","type Hello",f"open {paths[1]}",f"open {link}","source-bytes HelloNorth",
+        "menu 194","choices North.md|West.md","hints Edited|"+root.name,"menu 194","menu 54","source-bytes North"])
+    check("",[f"open {paths[1]}","menu 51","writing-select 2 2","menu 101","source-bytes North",
+        "menu 38","source-bytes West","in-read"])
+    check("",[f"open {paths[2]}","menu 39",f"open {paths[1]}","menu 39","menu 7","quit?"])
+    saved=(home/"state").read_text()
+    assert [line for line in saved.splitlines() if line.startswith("pin = ")]==[f"pin = {paths[2]}",f"pin = {paths[1]}"]
+    check(saved,["source-bytes North","sleeping-pins East.md|West.md","menu 194","choices East.md|West.md|North.md"])
+    print("Stored pin order, lazy reads, launch focus, alias identity and path-only reopen passed")

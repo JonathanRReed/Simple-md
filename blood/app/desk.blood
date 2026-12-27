@@ -26,6 +26,7 @@ pub struct Office {
     tab_file: str = ""
     recorded: bool = false
     switches: u64 = 0
+    pin_probes: u64 = 0
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -122,7 +123,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
 
 fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, window: bool) needs { ui.WindowHost, Mac, page.Shaper } {
     for i in 0..d.panes.len() {
-        if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking) {
+        if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking || d.panes[i].sleeping_pin) {
             if !d.panes[i].editor.authorized {
                 d.panes[i].editor.authorized = true
                 d.panes[i].toast = ""
@@ -470,7 +471,19 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
     loop {
         match move news.try_recv() {
             .Ok(n) => {
-                if d.pane_of(n.pane, 0) is .Some(k) { if d.panes[k].take(mut d.office, mut papers, move n) { d.list_recent() } } else { n.close() }
+                if d.pane_of(n.pane, 0) is .Some(k) {
+                    if d.panes[k].closing { n.close(); continue }
+                    if n.id.inode!=0 && n.turn==1 && d.panes[k].turn==1 && !d.panes[k].ready &&
+                        !d.panes[k].editor.active && d.panes[k].editor.authorized && n.path==d.panes[k].path {
+                        if d.same_document(k,n.id) is .Some(j) {
+                            if d.panes[k].selected { d.select_tab(j) }
+                            d.panes[k].closing=true
+                            n.close()
+                            continue
+                        }
+                    }
+                    if d.panes[k].take(mut d.office, mut papers, move n) { d.list_recent() }
+                } else { n.close() }
             }
             .Err(_) => break
         }
@@ -493,6 +506,10 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             }
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
             ORDER_OPEN => d.open_file(path, o.host, jobs)
+            16 => {
+                d.office.pin_probes=d.office.pin_probes.saturating_sub(1)
+                if path!="" && !d.office.quitting { d.add_pin(o.host,path) }
+            }
             15 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].picker.kind==SIBLINGS && d.panes[k].choice==o.tag {
                     d.panes[k].dismiss_picker()
@@ -580,6 +597,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
+        if p.selected && p.sleeping_pin {
+            p.sleeping_pin=false
+            let path=p.path.clone()
+            p.read(d.office.settings,path,jobs)
+        }
         let depth=if d.office.settings.prefs.rail { d.office.settings.prefs.levels } else { 0u32 }
         if depth!=p.rail_depth { p.rail_depth=depth; p.dirty=true }
         if p.selected && !p.resizing_side {

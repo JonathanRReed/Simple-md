@@ -180,6 +180,7 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
+    if d.office.pin_probes!=0 { return true }
     for p in d.panes { if p.waits() { return true } }
     false
 }
@@ -945,6 +946,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 if marks[i].1!=0 || (i!=0 && marks[i].0<=marks[i-1].0) { return false }
             }
             return true
+        }
+        "sleeping-pins" => {
+            let names=""
+            for j in d.tab_indices(host) {
+                if d.panes[j].sleeping_pin {
+                    if d.panes[j].ready || paper_of(papers,d.panes[j].id) is .Some(_) { return false }
+                    if names!="" { names.push("|") }
+                    names.push(name_of(d.panes[j].path))
+                }
+            }
+            return names==rest
         }
         "picker-row" => {
             let p: view Picker=d.panes[k].picker
