@@ -849,6 +849,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if tag == SIBLINGS && d.panes[k].picker.kind == SIBLINGS { return d.panes[k].dismiss_picker() }
+        d.panes[k].divider_focus=false
         let mode = tag==SOURCE || tag==LIVE || tag==SIDE || tag==EDIT
         if mode && (d.panes[k].picker.docked || d.panes[k].outline.open) {
             d.panes[k].picker.focus = false

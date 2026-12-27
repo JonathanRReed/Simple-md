@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 88 | 247 |
+| works | 89 | 249 |
 | partly | 110 | 887 |
-| missing | 60 | 349 |
+| missing | 59 | 347 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -194,11 +194,11 @@ A working group has evidence for every check. A partial group names what the pro
 | Multiple cursors and selection commands | SRC 35, 50-51, 54-55 | 5 | partly | `blood/app/proof/editor_cursors.py` checks motion, deletion, paste and undo at 1, 2 and 200 cursors. Independent selection history remains open. |
 | Restore history and selections | SRC 36-39, 41-42 | 6 | partly | `blood/app/proof/mixed.py` checks undo and redo. `blood/app/proof/transactions.in` compares declared ranges and selections. |
 | Highlight and wrap source | SRC 52, 56-60 | 6 | partly | `blood/pkg/page/source_tests.blood` checks wrapping. |
+| Adjust the divider by keyboard | SIDE 6-7 | 2 | works | `blood/app/proof/side_keys.py` clicks the divider, moves both ways, clamps at 20 and 80, resets with Home and returns to the caret. |
 | Scroll from preview to source | SIDE 2 | 1 | works | `blood/app/proof/writing.py` checks both directions at three widths and compares the anchor block while scrolling past a tall image and diagram. |
 | Link source and preview scrolling | SIDE 10-12 | 3 | missing |  |
 | Refresh split previews | SIDE 3-5, 8-9, 16 | 6 | missing |  |
 | Remember and reset the divider | SIDE 13-15 | 3 | works | `blood/app/proof/writing.py` checks 20 and 80 percent limits. `blood/app/proof/side-editor` reopens at 33 percent and double clicks to restore half width. |
-| Adjust the divider by keyboard | SIDE 6-7 | 2 | missing |  |
 | Switch to plain editing for large files | LIVE 2-4, 11, 37 | 5 | missing |  |
 | Open images, links and code in Live | LIVE 5-9, 34 | 6 | partly | `blood/app/proof/writing.py` checks keyboard edits in an image, formula, fence, diagram and disclosure. Clicks reach the expected line in fences and disclosure labels. Image gestures remain open. |
 | Click a Live table cell | LIVE 10, 19 | 2 | works | `blood/pkg/page/grid_tests.blood` clicks both headers and a blank and a filled body cell. The row stays visible. |
@@ -1038,21 +1038,21 @@ A working group has evidence for every check. A partial group names what the pro
 | ID | Feature | Old code and old tests | Planned check and Blood evidence | State |
 | --- | --- | --- | --- | --- |
 | SIDE-01 | Track source scrolling in the preview. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Interaction test<br>Blood: `blood/pkg/page/EDITOR.md` | works |
-| SIDE-02 | Track preview scrolling in source. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-03 | Start Markdown preview delay at 110 ms. | `app/src/renderer/scroll-sync.ts` `app/src/renderer/preview-delay.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: No mapped proof | missing |
-| SIDE-04 | Start MDX preview delay at 200 ms. | `app/src/renderer/scroll-sync.ts` `app/src/renderer/preview-delay.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: No mapped proof | missing |
-| SIDE-05 | Use four times the previous render cost rounded up with a 30 ms floor and the initial delay as ceiling. | `app/src/renderer/scroll-sync.ts` `app/src/renderer/preview-delay.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: No mapped proof | missing |
-| SIDE-06 | Resize the preview divider by 4 percentage points with Left or Right. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-07 | Reset the preview divider to 50 percent with Home. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-08 | Apply pane styles to every instance without duplicating template IDs. | `app/src/renderer/scroll-sync.ts`<br>`app/test/pane-styles.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-09 | The preview wait is never longer than the fixed delay it replaced. | `app/src/renderer/preview-delay.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: No mapped proof | missing |
-| SIDE-10 | Deep Split scrolling finds the same passage with bounded geometry reads. | `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-geometry.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-11 | BlockAnchor skips .change-deleted markers without sourceEnd instead of returning NaN. | `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-geometry.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-12 | Source blocks retain position across modes, late layout and Back navigation. | `app/src/renderer/scroll-sync.ts` `app/src/main/markdown.ts`<br>`app/test/scroll-sync.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| SIDE-13 | Clamp the preview divider to 20 through 80 percent. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: No mapped proof | missing |
-| SIDE-14 | Restore the saved preview ratio. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: No mapped proof | missing |
-| SIDE-15 | Reset preview width to 50 percent on double-click. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: No mapped proof | missing |
-| SIDE-16 | Report preview rendering failures without discarding the source. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: No mapped proof | missing |
+| SIDE-02 | Track preview scrolling in source. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Interaction test<br>Blood: `blood/app/proof/side_keys.py` checks both directions, four-point keyboard steps, Home, limits and focus release. | works |
+| SIDE-03 | Start Markdown preview delay at 110 ms. | `app/src/renderer/scroll-sync.ts` `app/src/renderer/preview-delay.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: `blood/app/proof/side_keys.py` checks Markdown and MDX refresh after typing and undo. No frame deadline measured. | missing |
+| SIDE-04 | Start MDX preview delay at 200 ms. | `app/src/renderer/scroll-sync.ts` `app/src/renderer/preview-delay.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: `blood/app/proof/side_keys.py` checks Markdown and MDX refresh after typing and undo. No frame deadline measured. | missing |
+| SIDE-05 | Use four times the previous render cost rounded up with a 30 ms floor and the initial delay as ceiling. | `app/src/renderer/scroll-sync.ts` `app/src/renderer/preview-delay.ts`<br>`app/test/scroll-sync.test.ts` `app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: `blood/app/proof/side_keys.py` checks Markdown and MDX refresh after typing and undo. No frame deadline measured. | missing |
+| SIDE-06 | Resize the preview divider by 4 percentage points with Left or Right. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` | Interaction test<br>Blood: `blood/app/proof/side_keys.py` checks both directions, four-point keyboard steps, Home, limits and focus release. | works |
+| SIDE-07 | Reset the preview divider to 50 percent with Home. | `app/src/renderer/pane.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-sync.test.ts` | Interaction test<br>Blood: `blood/app/proof/side_keys.py` checks both directions, four-point keyboard steps, Home, limits and focus release. | works |
+| SIDE-08 | Apply pane styles to every instance without duplicating template IDs. | `app/src/renderer/scroll-sync.ts`<br>`app/test/pane-styles.test.ts` | Interaction test<br>Blood: Multiple previews need style checks. | missing |
+| SIDE-09 | The preview wait is never longer than the fixed delay it replaced. | `app/src/renderer/preview-delay.ts` `app/src/renderer/scroll-sync.ts`<br>`app/test/preview-delay.test.ts` | Timed fixture test<br>Blood: `blood/app/proof/side_keys.py` checks Markdown and MDX refresh after typing and undo. No frame deadline measured. | missing |
+| SIDE-10 | Deep Split scrolling finds the same passage with bounded geometry reads. | `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-geometry.test.ts` | Interaction test<br>Blood: `blood/app/proof/side_keys.py` checks deep scrolling. Geometry reads remain uncounted. | missing |
+| SIDE-11 | BlockAnchor skips .change-deleted markers without sourceEnd instead of returning NaN. | `app/src/renderer/scroll-sync.ts`<br>`app/test/scroll-geometry.test.ts` | Interaction test<br>Blood: Needs a watched deletion. | missing |
+| SIDE-12 | Source blocks retain position across modes, late layout and Back navigation. | `app/src/renderer/scroll-sync.ts` `app/src/main/markdown.ts`<br>`app/test/scroll-sync.test.ts` | Interaction test<br>Blood: `blood/app/proof/mode_place.py` checks mode changes. Back after late layout remains open. | missing |
+| SIDE-13 | Clamp the preview divider to 20 through 80 percent. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: `blood/app/proof/side_keys.py` checks both directions, four-point keyboard steps, Home, limits and focus release. | works |
+| SIDE-14 | Restore the saved preview ratio. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: `blood/app/proof/side-editor` checks restart and double-click. | works |
+| SIDE-15 | Reset preview width to 50 percent on double-click. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: `blood/app/proof/side-editor` checks restart and double-click. | works |
+| SIDE-16 | Report preview rendering failures without discarding the source. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: No injected preview failure. | missing |
 
 ## Live Preview
 

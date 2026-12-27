@@ -1217,7 +1217,22 @@ priv fn Pane.divider_event(mut p: Pane,s: session.Session,mut o: Office,ev: ui.e
         p.dirty=true
         return true
     }
-    if ev.kind==4 && std.f32.abs(x-edge)<=5.0 {
+    if ev.kind==4 || ev.kind==8 {
+        p.divider_focus = ev.kind==4 && std.f32.abs(x-edge)<=5.0
+        p.dirty=true
+    }
+    if p.divider_focus && ev.kind==7 {
+        if ev.mods==0 && (ev.a==63234 || ev.a==63235 || ev.a==63273) {
+            let ratio=if ev.a==63273 { 50u32 } else if ev.a==63234 { p.editor.divider-4 } else { p.editor.divider+4 }
+            p.resize_preview(s,std.num.clamp(ratio,20,80))
+            o.settings.prefs.divider=p.editor.divider
+            return true
+        }
+        p.divider_focus=false
+        p.dirty=true
+        return ev.a==27
+    }
+    if ev.kind==4 && p.divider_focus {
         p.editor.resizing=true
         p.editor.drag=false
     }
@@ -1230,13 +1245,17 @@ priv fn Pane.divider_event(mut p: Pane,s: session.Session,mut o: Office,ev: ui.e
     if ev.kind!=3 && ev.kind!=4 { return false }
     let ratio=if ev.kind==4 && ev.mods>>18>=2 { 50u32 }
         else { std.num.clamp(x*100.0/std.num.max(1.0,p.column())+0.5,20.0,80.0).to_u32() }
+    p.resize_preview(s,ratio)
+    return true
+}
+
+priv fn Pane.resize_preview(mut p: Pane,s: session.Session,ratio: u32) needs { page.Shaper } {
     if ratio!=p.editor.divider {
         p.editor.divider=ratio
         p.page.change(s.tree(),s.text(),p.theme.clone(),p.preview_width(),p.room())
         p.editor.reveal=false
         p.dirty=true
     }
-    true
 }
 
 // Only send the current plain prose line. A tag, address, formula, code

@@ -21,6 +21,7 @@ pub struct Pane {
     copying: bool = false
     output_tag: i32 = 0
     split: Split = Split {}
+    divider_focus: bool = false
     zen: bool = false
     revealed: bool = false
     damaged: bool = false
@@ -183,7 +184,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             p.page.paint(mut p.stage.seen)
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)
-            p.stage.quad(plain(box(split,down,1.0/p.scale,p.room()),all,page.solid(p.theme.rule,255),0,0.0),true)
+            p.stage.quad(plain(box(split,down,if p.divider_focus { 2.0 } else { 1.0/p.scale },p.room()),all,page.solid(if p.divider_focus { p.theme.link } else { p.theme.rule },255),0,0.0),true)
         }
     } else if p.ready {
         p.page.paint(mut p.stage.seen)

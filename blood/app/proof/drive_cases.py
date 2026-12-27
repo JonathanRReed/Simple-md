@@ -22,7 +22,8 @@ def prove(cases):
         for name, notes, actions in cases:
             paths = []
             for i, body in enumerate(notes):
-                path = root/f"{name}-{i}.md"
+                suffix = "mdx" if name.endswith("-mdx") else "md"
+                path = root/f"{name}-{i}.{suffix}"
                 path.write_bytes(body.encode())
                 paths.append(path)
             steps.write_text("\n".join([f"open {paths[0]}", *actions]).format(*paths))
