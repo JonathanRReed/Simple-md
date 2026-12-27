@@ -218,16 +218,29 @@ pub fn prove_edits(seed: u64, size: u64, count: u64, mut made: u64) -> str {
     let options = if dice.next(3) == 0 { Options.gfm() } else { Options.github() }
     let source = random_document(mut dice,size)
     if size >= 20000 && seed % 8 == 0 {
-        source = match (seed / 8) % 6 {
+        source = match (seed / 8) % 15 {
             0 => "A long paragraph.\n".repeat(1300)
             1 => "a".repeat(size)
             2 => "> ".repeat(10000)
             3 => "${"[".repeat(10000)}x${"]".repeat(10000)}"
             4 => "```\n${"code\n".repeat(4000)}"
-            _ => "<!--\n${"text\n".repeat(4000)}"
+            5 => "<!--\n${"text\n".repeat(4000)}"
+            6 => "<details>\n${"text\n\n".repeat(3000)}"
+            7 => "$$\n${"a + b\n".repeat(3000)}"
+            8 => "---\n${"title: x\n".repeat(2000)}"
+            9 => "|a|b|\n|-|-|\n${"|cell|b|\n".repeat(2200)}"
+            10 => "- first item\n".repeat(1600)
+            11 => "[a]: /url\n\n${"a link [here][a].\n\n".repeat(1000)}"
+            12 => "[".repeat(20000)
+            13 => "Some *words* and [a link](/url) with `code`. ".repeat(500)
+            _ => {
+                let notes = ""
+                for i in 0u64..5000 { notes.push("[^$i]: note\n") }
+                notes
+            }
         }
     }
-    edits_with(move dice,source,options,size,count,mut made)
+    edits_with(move dice,source,options,if size >= 20000 { std.num.max(size,source.len()) } else { size },count,mut made)
 }
 
 fn prove_mdx(seed: u64,count: u64,mut made: u64) -> str {

@@ -40,3 +40,34 @@ test "word edits preserve the whole paragraph and fall back at a line break" {
         std.mem.replace(mut tree, move next).close()
     }
 }
+
+test "the first line can hide and reveal the whole document" {
+    let prose = "A paragraph with [a link](/url) and *emphasis*.\n\n".repeat(800)
+    for mark in ["```", "~~~", "<!--", "---"] {
+        for end in ["", "\n```\n", "\n~~~\n", "\n-->\n", "\n---\n"] {
+            let source = "\n$prose${end}last\n"
+            let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+            defer doc.close()
+            let tree = parse(std.bytes.of_str(source), Options.github())
+            defer tree.close()
+            let seen = check_same(tree, std.bytes.of_str(source))
+            for c in [
+                text.Change { from: 0, to: 0, text: mark.clone() },
+                text.Change { from: 0, to: mark.len(), text: "" },
+                text.Change { from: 0, to: 0, text: mark.clone() },
+                text.Change { from: 8192, to: 8193, text: "z" },
+                text.Change { from: 0, to: mark.len(), text: "" },
+            ] {
+                let was = doc.text().bytes(0, doc.text().len())
+                let delta = doc.edit([text.Change { from: c.from, to: c.to, text: c.text.clone() }], [], text.Context { kind: .Other, at_ms: 0 })?
+                let is = doc.text().bytes(0, doc.text().len())
+                let (next, changes) = tree.edited(doc.text(), delta)
+                let now = check_same(next, is)
+                assert now.wrong == ""
+                assert check_changes(changes, seen, now, was, is) == ""
+                seen = now
+                std.mem.replace(mut tree, move next).close()
+            }
+        }
+    }
+}
