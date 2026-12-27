@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_spelling.py','SPELL-01 SPELL-13',
+           'The Mac checker returns only the prose range in Source and Live. This checks eligibility, not the drawing of underlines.')
 works('app/proof/daily_sidebar.py','TAB-15 CFG-51 CFG-52')
 map_checks('works','app/proof/daily_sidebar.py','TAB-116 TAB-134 CFG-50',
            '`blood/app/proof/native_controls.py` checks the native strip, labels and folder command visibility.')
@@ -162,7 +164,6 @@ partly('app/proof/daily_navigation.py','NAV-11 NAV-12',
        'Hover shows a relative destination in Read. Keyboard focus and split preview need checks.')
 map_checks('partly','app/proof/daily_edges.py','VIM-04','Insert mode continues lists. Other Markdown bindings still need checks.')
 works('app/proof/native_controls.py','FMT-18 FMT-33')
-map_checks('partly','app/proof/native_controls.py','SPELL-01','Source checks prose by default and skips inline code. Live underlines remain open.')
 works('app/proof/routes.py','APP-15 APP-16')
 map_checks('partly','app/proof/themes.py','NAV-26 NAV-47 MDX-13','Eight palettes pass contrast checks. Rendered labels and forced colors need verification.')
 works('app/proof/native_controls.py','FIND-33')
@@ -222,7 +223,7 @@ map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inlin
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
 map_checks('partly','app/spelling_tests.blood','SPELL-07','A moved caret rejects the reply. A delayed AppKit reply still needs a window check.')
-partly('app/spelling_tests.blood','SPELL-13 SPELL-17')
+partly('app/spelling_tests.blood','SPELL-17')
 
 works('app/proof/github_writing.py','GH-14 GH-15 GH-16 GH-17 GH-19 GH-22 GH-24 GH-25 GH-27 GH-28 GH-29')
 map_checks('partly','app/proof/github_writing.py','GH-13','External addresses pass. Export drops local hrefs.')
