@@ -600,6 +600,17 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"locked-routes"]) {
+            if (![find_item(NSApp.mainMenu,44).title isEqual:@"Unlock Tab"]) return 0;
+            for (NSNumber *tag in @[@50,@51,@52,@53,@54,@55,@57,@59,@60,@61,@62,@67,@68,@69,@71,@72,@73,@74,@75,@84,@99,@120,@130,@162]) {
+                NSMenuItem *item = find_item(NSApp.mainMenu,tag.intValue);
+                if (!item || item.enabled) { fprintf(stderr,"enabled or absent %d\n",tag.intValue); return 0; }
+            }
+            if ([v validRequestorForSendType:nil returnType:NSPasteboardTypeString]) return 0;
+            [testBoard clearContents];
+            [testBoard setString:@"pasted" forType:NSPasteboardTypeString];
+            return [v draggingEntered:(id)[SmDrop new]] == NSDragOperationNone;
+        }
         if ([step isEqual:@"tabs"]) return tabStep(w,value);
         if ([step isEqual:@"shown"]) {
             SmTabs *bar = tabsFor(w);

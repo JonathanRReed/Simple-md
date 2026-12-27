@@ -647,7 +647,9 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
     }
     if d.office.logs == "" { return false }
     if d.panes[k].locked && !(d.panes[k].missing && (tag == RECREATE || tag == SAVE_AS)) {
-        if (tag >= EDIT && tag <= MOVE) || tag == REVERT || tag == SIDE || tag == RECREATE || tag == COMMENT {
+        if (tag >= EDIT && tag <= MOVE) || (tag >= ROW_ABOVE && tag <= 168) ||
+            tag == 77 || tag == 78 || tag == REVERT || tag == SIDE || tag == RECREATE || tag == COMMENT ||
+            (tag == PASTE && !d.panes[k].find.focus) {
             d.panes[k].tell("Unlock review to edit this file.")
             return true
         }
