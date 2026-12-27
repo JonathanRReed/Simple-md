@@ -409,6 +409,19 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                         beside = true
                     }
                 }
+                if has && !g.offsets.is_empty() && g.offsets.lookup(i) is .Some(by) {
+                    let slot = ((t.points.len()+1)/4)*2
+                    let moved = caption_position(d,b,i,r,by,beside)
+                    if moved.x!=r.x+by.x || moved.y!=r.y+by.y {
+                        d.items.push(Item { role:"unapplied",at:Range {},text:"C4 label offset",group,values:[(moved.x-r.x).to_f64(),(moved.y-r.y).to_f64()] })
+                    }
+                    r = moved
+                    if !beside && slot<t.points.len() {
+                        t.points[slot] = r.center()
+                        t.clearance[slot] = 0.0
+                        shallow = false
+                    }
+                }
                 let direct_state = g.state && !has && t.points.len()==1
                 let bridge = !has && t.points.len()==1 && (direct_state || (along(current,h)!=along(first,h) && along(last,h)!=along(entry,h)))
                 let steps = if bridge { 0 } else { t.points.len() }

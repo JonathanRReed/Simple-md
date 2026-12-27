@@ -61,7 +61,7 @@ fn c4_hint(op: str,body: str,mut g: Graph) -> bool {
 
 // Only quoted commas are literal. Reject escapes and misplaced quotes
 // instead of guessing which field the remaining text belongs to.
-fn arguments(body: str) -> Vec<str> {
+fn arguments(body: str,mut sprite: str) -> Vec<str> {
     let out: Vec<str> = []
     let quoted = false
     let begin: u64 = 0
@@ -78,6 +78,7 @@ fn arguments(body: str) -> Vec<str> {
         if field.starts_with("$$") {
             let raw = after(field,"=")
             if !raw.starts_with("\"") || !raw.ends_with("\"") || raw.len()<2 || unquote(raw).contains("\"") { return [] }
+            if attr=="$$sprite" { sprite = unquote(raw) }
             if attr=="$$sprite" || attr=="$$tags" || attr=="$$link" {
                 begin = i+1
                 continue
@@ -141,7 +142,12 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             d.items.push(Item { at:r.at,role:"config",text:s.clone() })
             continue
         }
-        let fields = arguments(body)
+        let sprite = ""
+        let fields = arguments(body,mut sprite)
+        if !sprite.is_empty() && sprite!="user" && sprite!="browser" && sprite!="terminal" && sprite!="component" {
+            problem(mut d,line,"unsupported local C4 sprite: $sprite")
+            break
+        }
         if body.contains("$$") { d.items.push(Item { at:r.at,role:"config",text:s.clone() }) }
         let index_label = ""
         if op=="RelIndex" {
@@ -181,7 +187,8 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
         }
         let owner: Option<mermaid.SubgraphId> = if stack.is_empty() { .None } else { .Some(stack[stack.len()-1]) }
         let text = fields[1].clone()
-        if !frame { text.push("\n${op.replace("_Ext"," (external)")}") }
+        if !frame { text.push("\n${op.replace("_Ext"," (external)").replace("Db"," DB").replace("Queue"," Queue")}") }
+        else if op.ends_with("_Boundary") { text.push(" [${before(op,"_")}]") }
         for i in 2..fields.len() {
             if !fields[i].is_empty() { text.push("\n${fields[i]}") }
         }
@@ -197,6 +204,8 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             if g.nodes.len()>=600 { problem(mut d,line,"node limit exceeded")
                 break }
             let icon = if kind=="Person" { "person" } else if kind.ends_with("Db") { "database" } else { "server" }
+            if sprite=="user" { icon = "person" }
+            if sprite=="browser" || sprite=="terminal" { icon = sprite.clone() }
             g.icons.insert(key.clone(),icon)
             let duplicate = g.ids.contains(key)
             let id = vertex(mut g,key,text)
@@ -210,44 +219,43 @@ fn c4(mut d: Drawing,mut a: Source) -> Graph {
             if op.ends_with("_Ext") { g.nodes[id].style.dashed = .Some(true) }
             if kind=="Person" { g.nodes[id].shape = .Rounded }
             if kind.ends_with("Db") { g.nodes[id].shape = .Cylinder }
+            if sprite=="component" { g.nodes[id].shape = .Subroutine }
         }
     }
     if !stack.is_empty() { problem(mut d,a.header,"expected the end of a boundary") }
     g
 }
 
-// Offsets use the author's coordinate system in points. If a requested
-// position would cover another item, retain the reserved slot and report it.
-fn move_captions(mut d: Drawing,g: Graph) {
-    let base = g.nodes.len()+g.groups.len()
-    for i in 0..d.scene.edges.len() {
-        let .Some(by) = g.offsets.lookup(i) else { continue }
-        let .Some(r) = d.scene.edges[i].label_rect else { continue }
-        let rect = mermaid.Rect.new(r.x+by.x,r.y+by.y,r.w,r.h)
-        let group = (base+i).to_u32()
-        let clear = rect.x>=0.0 && rect.y>=0.0 && rect.right()<=d.scene.width && rect.bottom()<=d.scene.height
-        for node in d.scene.nodes { if node.rect.overlaps(rect,0.0) { clear = false
-            break } }
-        for label in d.scene.labels {
-            if label.group!=group && rect.overlaps(mermaid.Rect.new(label.x,label.y,label.w,label.h),0.0) { clear = false
-                break }
-        }
-        for s in d.scene.strokes {
-            if s.kind==.Arc { continue }
-            let c = if s.kind==.Line { middle(s.p0,s.p1) } else { s.ctrl }
-            if hits(s.p0,s.p1,c,rect,6) { clear = false
-                break }
-        }
-        if !clear {
-            d.items.push(Item { role:"unapplied",at:Range {},text:"C4 label offset",group })
-            continue
-        }
-        d.scene.edges[i].label_rect = .Some(rect)
-        for label in mut d.scene.labels {
-            if label.group==group { label.x+=by.x
-                label.y+=by.y }
-        }
+// Move the opening in the connector with its caption. Keep a blocked
+// offset in its own lane, approaching the requested position in eighths.
+// Other tracks still need their original space until they are routed.
+fn caption_position(d: Drawing,b: Placement,index: u64,r: mermaid.Rect,by: mermaid.Pt,beside: bool) -> mermaid.Rect {
+    let delta = by
+    if !beside && !b.deployment {
+        // A large shift across a short gap can put the label on a
+        // different connection, even when the point itself is empty.
+        delta.x = std.num.clamp(by.x,-r.w/2.0,r.w/2.0)
+        delta.y = std.num.clamp(by.y,-r.h,r.h)
     }
+    for k in 0u64..8 {
+        let scale = (8-k).to_f32()/8.0
+        let rect = mermaid.Rect.new(r.x+delta.x*scale,r.y+delta.y*scale,r.w,r.h)
+        if rect.x<0.0 || rect.y<0.0 || rect.right()>d.scene.width || rect.bottom()>d.scene.height { continue }
+        let nodes_clear = for node in d.scene.nodes {
+            if node.rect.overlaps(rect,1.0) { break false }
+        } else { true }
+        if !nodes_clear { continue }
+        let labels_clear = for label in d.scene.labels {
+            if rect.overlaps(mermaid.Rect.new(label.x,label.y,label.w,label.h),1.0) { break false }
+        } else { true }
+        if !labels_clear { continue }
+        let clear = for j in index+1..b.tracks.len() {
+            let next = b.tracks[j].label
+            if next.h>0.0 && next.overlaps(rect,1.0) { break false }
+        } else { true }
+        if clear { return rect }
+    }
+    r
 }
 
 // A feedback edge can stretch the entire outer rank beyond its boundary.

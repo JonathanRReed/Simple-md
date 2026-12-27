@@ -18,6 +18,11 @@ priv fn measured_lines<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32,ba
     let t = Text {}
     if s.is_empty() { return t }
     let font = mermaid.FontSpec { size_pt:pt }
+    if !s.contains("\n") && !s.contains(" ") && s.len()==std.text.char_count(s) {
+        let b = m.measure_line(s,font)
+        let pitch = std.num.max(pt*1.25,b.h)
+        return Text { lines:[s.clone()],w:b.w,h:pitch,pitch,heading_lines:1 }
+    }
     for row in s.split("\n") {
         if t.heading_lines==0 && !t.lines.is_empty() { t.heading_lines = t.lines.len() }
         let b = m.measure_line(row,font)
@@ -241,7 +246,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             else { r.w = if node.shape==.Diamond { 34.0 } else { 16.0 }
                 r.h = r.w }
         }
-        if g.outlines.lookup(node.key) is .Some(form) {
+        if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
             if form=="divided" || form=="anchor" { r.h+=16.0 }
             if form=="lined" { r.w+=16.0 }
             if form=="display" || form=="bow" { r.w+=32.0 }
@@ -410,7 +415,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         } else if d.kind=="architecture-beta" {
             box(mut d,r.x,r.y,r.w,r.h,st.node_border,8.0)
             box(mut d,r.x+1.0,r.y+1.0,r.w-2.0,r.h-2.0,st.node_fill,7.0)
-        } else if g.outlines.lookup(node.key) is .Some(form) {
+        } else if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
             extended_shape(mut d,node,r,st,form)
         } else { draw_shape(mut d,node,r,st) }
         let t = text[i]
@@ -421,7 +426,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             properties(mut d,t,r,st,(base+i).to_u32())
         } else {
             let body = r
-            if g.outlines.lookup(node.key) is .Some(form) {
+            if !g.outlines.is_empty() && g.outlines.lookup(node.key) is .Some(form) {
                 if form=="divided" || form=="anchor" || form=="lined-doc" { body.y+=12.0
                     body.h-=12.0 }
                 if form=="lined" { body.x+=12.0
@@ -455,7 +460,6 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     if !g.ports.is_empty() { service_routes(mut d,b,g,st,captions) }
     else { route_graph(mut d,g,b,captions,st) }
     text_runs(mut d.scene,title,mermaid.Rect.new(0.0,st.padding,page.w,title.h),std.u32.MAX,st.font_pt,st.text,false)
-    if !g.offsets.is_empty() { move_captions(mut d,g) }
     true
 }
 
