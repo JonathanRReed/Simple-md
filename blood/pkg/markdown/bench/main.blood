@@ -10,6 +10,7 @@
 ///   md FILE...                        Blood's own `md` on the same files
 ///   again FILE                        parses a file 1,000 times, for a profiler
 ///   shapes                            time edits in large blocks
+///   worst FOLDER                      type and delete one character in large documents
 ///   typing FOLDER                     one typed character in every kind of block
 ///   outline FILE                      the anchors of all headings, one in a line
 ///   noise SEED COUNT                  random bytes
@@ -39,6 +40,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, text.Refused } {
             tree.close()
             return if good { 0 } else { 1 }
         }
+        if args[0] == "worst" { measure_worst(args[1])? }
         if args[0] == "typing" { measure_typing(args[1])? }
         if args[0] == "serve" { return serve(args[1])? }
         if args[0] == "compare" && args.len() > 2 && args[2] == "dump" { return compare(args[1], NO_SHOW)? }
