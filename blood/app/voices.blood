@@ -135,6 +135,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
     }
     if p.info_visible() && p.ready && p.summary.done && p.picker.kind==0 {
         let stats = "${p.summary.words} words, ${reading_minutes(p.summary.words)} minutes, ${p.summary.checked} of ${p.summary.tasks.len()} tasks"
+        if p.summary.limited { stats=COUNT_LIMIT }
         out.push(Control { label:stats,role:.Label,at:box(0.0,p.h-ROW,p.w,ROW) })
     }
     out

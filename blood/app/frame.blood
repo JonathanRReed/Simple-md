@@ -23,10 +23,17 @@ fn Pane.info_visible(p: Pane) -> bool {
     false
 }
 
+const LARGE_COUNTS: str = "Large file (counts off)"
+const COUNT_LIMIT: str = "Counts stop above 2,000,000 characters to keep typing fast."
+
+fn Pane.over_counts(p: Pane) -> bool {
+    p.summary.limited && p.mouse.0+p.left()>=p.w-210.0 && p.mouse.1>=p.h-FOOTER
+}
+
 fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let label = if p.summary.words == 1 { "1 word" } else { "${p.summary.words} words" }
     let time = "${reading_minutes(p.summary.words)} min"
-    if p.summary.limited { label=""; time="" }
+    if p.summary.limited { label=LARGE_COUNTS; time="" }
     else {
         label.push(" · ${p.summary.characters} ${if p.summary.characters==1 { "character" } else { "characters" }}")
         if p.count_range.0!=p.count_range.1 && p.selected_count.done {
@@ -52,6 +59,12 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let r = box(edge-w-INSET,p.h-FOOTER,w,ROW-STEP)
     let bar = if p.keep_info { box(0.0,p.h-FOOTER,p.w,FOOTER) } else { r }
     p.stage.quad(plain(bar,bar,page.solid(frame_color(p.theme),p.info_opacity),0,if p.keep_info { 0.0 } else { CORNER }),true)
+    if p.over_counts() {
+        let tip_width=std.num.min(p.w-2.0*INSET,p.stage.measure_hint(COUNT_LIMIT,ink)+2.0*PANEL)
+        let tip=box(p.w-tip_width-INSET,r.y-ROW-STEP,tip_width,ROW)
+        p.stage.quad(plain(tip,tip,page.solid(frame_color(p.theme),255),page.solid(p.theme.rule,255),CORNER),true)
+        let _=p.stage.say(COUNT_LIMIT,tip.x+PANEL,tip.y+20.0,CAPTION,400,ink,tip,true)
+    }
     let x = r.x+PANEL
     for text in [label,time,tasks.clone()] {
         x += p.stage.say(text,x,r.y+18.0,CAPTION,400,if text==tasks { link } else { ink },r,true)+16.0

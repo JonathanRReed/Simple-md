@@ -391,9 +391,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "find-query" => return d.panes[k].find.query==rest
         "find-board" => return find_seed("")==rest
         "find-error" => return d.panes[k].find.problem == rest
-        "info-has" => {
-            for line in d.panes[k].stage.said { if line.text.contains(rest) { return true } }
-            return false
+        "info-has" | "info-lacks" => {
+            for line in d.panes[k].stage.said { if line.text.contains(rest) { return what=="info-has" } }
+            return what=="info-lacks"
         }
         "review" => return d.panes[k].locked==(n!=0.0)
         "tail-on" => return d.panes[k].following

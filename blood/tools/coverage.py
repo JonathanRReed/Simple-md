@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_counts.py','READ-105 NAV-55')
 works('app/proof/daily_footnotes.py','FMT-83 FMT-87')
 partly('app/proof/daily_footnotes.py','MDX-54','Live ignores the click until the user completes the tag. Source can still toggle a task before the error.')
 map_checks('works','app/proof/daily_images.py','LIVE-17 LIVE-21',
@@ -124,7 +125,6 @@ map_checks('works','app/proof/selection_keys.py','LOCK-05','Review mode folds an
 map_checks('works','app/proof/selection_keys.py','FIND-28','and `blood/app/proof/source_native.py` reveal the match in Read and Source.')
 map_checks('partly','app/proof/selection_keys.py','SRC-46','Review mode folds in Read. The source editor remains unavailable under lock.')
 works('app/proof/nav_controls.py','NAV-48 NAV-54 NAV-56')
-map_checks('partly','app/proof/nav_controls.py','NAV-55','Rounded progress passes. Empty and large editor cases need checks.')
 works('pkg/page/fence_languages_tests.blood','SRC-56 SRC-57 SRC-58 SRC-60')
 map_checks('partly','pkg/page/fence_languages_tests.blood','SRC-59','All aliases color tokens. F# uses the OCaml lexer and needs a dedicated syntax check.')
 map_checks('works','app/proof/commands.py','TAB-54 TAB-55 TAB-56 TAB-57 TAB-58 TAB-60 TAB-61 TAB-62','checks the AppKit selector and shortcut without changing other windows.')
