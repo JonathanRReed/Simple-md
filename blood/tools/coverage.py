@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_pins.py','TAB-107')
+map_checks('works','app/proof/tab_strip.py','TAB-05 TAB-06',
+           '`blood/app/native/test_tabs.inc` checks the shared 18-point action slot and 27-point window drag area.')
+partly('app/proof/tab_strip.py','TAB-07','Rows measure 28 points. AppKit supplies a 32-point title bar on this Mac.')
 map_checks('works','app/proof/daily_spelling.py','SPELL-01 SPELL-13',
            'The Mac checker returns only the prose range in Source and Live. This checks eligibility, not the drawing of underlines.')
 works('app/proof/daily_sidebar.py','TAB-15 CFG-51 CFG-52')

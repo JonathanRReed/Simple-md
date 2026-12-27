@@ -93,10 +93,16 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         let single = count == 1
         if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
         Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink,if d.office.settings.prefs.tab_side { 1 } else { 0 })
+        let pins: Vec<str>=[]
         for j in group {
-            let other: view Pane=d.panes[j]
+            if !d.panes[j].pinned { break }
+            pins.push(name_of(d.panes[j].path))
+        }
+        let labels=pin_labels(pins)
+        for i in 0..group.len() {
+            let other: view Pane=d.panes[group[i]]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
-            Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 })
+            Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 },if other.pinned { labels[i].clone() } else { "" })
         }
         let top = Mac.top(host)
         if d.panes[k].needs_fit || top != d.panes[k].top {
@@ -330,4 +336,51 @@ fn Desk.restore_sidebar(mut d: Desk,papers: Vec<Paper>) needs { Mac } {
             Mac.picker(d.panes[k].host,0)
         }
     }
+}
+
+// Only the first six characters distinguish compact pin labels. Count
+// each prefix once per tab so long shared names do not require pairwise scans.
+priv fn pin_labels(names: Vec<str>) -> Vec<str> {
+    let labels: Vec<str>=[]
+    let stems: Vec<str>=[]
+    for name in names {
+        let stem=name.clone()
+        let lower=name.lower()
+        for ext in [".md",".mdx",".markdown",".mdown",".mkd"] {
+            if name.len()>ext.len() && lower.ends_with(ext) {
+                stem=name[0..name.len()-ext.len()].clone()
+                break
+            }
+        }
+        stems.push(move stem)
+        labels.push("")
+    }
+    if names.is_empty() { return labels }
+    let short: Vec<str>=[]
+    for width in 3..=6u64 {
+        let counts: Map<str,u64>=Map.new()
+        let fragments: Vec<str>=[]
+        for stem in stems {
+            let part=""
+            let n=0u64
+            for ch in stem.chars() {
+                part.push_char(ch)
+                n+=1
+                if n==width { break }
+            }
+            let key=part.lower()
+            let count=counts.get(key) ?? 0
+            counts.insert(key,count+1)
+            if width==3 { short.push(part.clone()) }
+            fragments.push(move part)
+        }
+        for i in 0..names.len() {
+            if labels[i]!="" { continue }
+            let part: view str=fragments[i]
+            if width<6 && part.len()<stems[i].len() && (part.ends_with("_") || part.ends_with(" ") || part.ends_with(".") || part.ends_with("-")) { continue }
+            if (counts.get(part.lower()) ?? 0)==1 { labels[i]=part.to_owned() }
+            else if width==6 { labels[i]="${short[i]}·${i+1}" }
+        }
+    }
+    labels
 }

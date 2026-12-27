@@ -45,8 +45,18 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
     if ([op isEqual:@"no-strip"]) return bar.count==i && !bar.superview;
     if ([op isEqual:@"geometry"]) {
         NSRect r = [bar tabRect:bar.selected];
+        NSRect slot = [bar actionSlot:bar.selected];
         return bar.superview && !bar.hidden && NSHeight(r)==28 && NSWidth(r)<=225 &&
+            NSWidth(bar.superview.bounds)-NSMaxX(bar.frame)>=27 &&
+            NSWidth(slot)==18 && NSHeight(slot)==18 && NSContainsRect(r,slot) &&
             NSEqualRects(r,[bar visibleTab:bar.selected]) && NSMaxX(r)<=NSWidth(bar.bounds)-27;
+    }
+    if ([op isEqual:@"fragments"]) {
+        NSMutableArray *labels = [NSMutableArray array];
+        for (SmTab *tab in bar.tabs) if (tab.pinned) [labels addObject:tab.caption ?: @""];
+        NSString *got = [labels componentsJoinedByString:@"|"];
+        if (![got isEqual:args.lastObject]) fprintf(stderr,"pinned %s\n",got.UTF8String);
+        return [got isEqual:args.lastObject];
     }
     if ([op isEqual:@"captions"]) {
         NSMutableSet *seen = [NSMutableSet new];

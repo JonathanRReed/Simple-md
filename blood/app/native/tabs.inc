@@ -76,6 +76,9 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     if (i<self.pins) return NSMakeRect(i*self.pinWidth,0,self.pinWidth,28);
     return NSMakeRect(self.leading+(i-self.pins)*self.width-self.offset,0,self.width,28);
 }
+- (NSRect)actionSlot:(NSUInteger)i {
+    return NSMakeRect(NSMinX([self tabRect:i])+3,5,18,18);
+}
 - (NSRect)visibleTab:(NSUInteger)i {
     NSRect lane = i<self.pins ? self.bounds : NSMakeRect(self.leading,0,self.lane,28);
     return NSIntersectionRect([self tabRect:i],lane);
@@ -158,7 +161,7 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     if (i==self.count) { add(1,3,host_of(self.window),nil); return; }
     if (i>=self.count) return;
     int32_t doc = (int32_t)self.tabs[i].number;
-    if (fabs(self.start.x-NSMinX([self tabRect:i])-12)<9) { add(11,doc,0,nil); return; }
+    if (NSPointInRect(self.start,[self actionSlot:i])) { add(11,doc,0,nil); return; }
     self.pressed = doc;
     add(10,doc,0,nil);
 }
@@ -201,7 +204,6 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
         if (NSIsEmptyRect(visible)) continue;
         [NSGraphicsContext saveGraphicsState];
         NSRectClip(visible);
-        CGFloat x = NSMinX(r);
         if (i==self.selected || i==self.hover) {
             [self.paper setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:8 yRadius:8] fill];
@@ -219,13 +221,9 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
         }
         NSRect title=NSInsetRect(r,0,6);
         title.origin.x+=22;
-        title.size.width=MAX(0,NSWidth(r)-28);
+        title.size.width=MAX(0,NSWidth(r)-(tab.pinned ? 23 : 28));
         if (tab.pinned) {
-            label=label.stringByDeletingPathExtension;
-            if (self.pins>1 && label.length) {
-                NSRange first=[label rangeOfComposedCharacterSequenceAtIndex:0];
-                label=[NSString stringWithFormat:@"%@%lu",[label substringWithRange:first],i+1];
-            }
+            label=tab.caption;
             style.lineBreakMode=NSLineBreakByTruncatingMiddle;
         } else {
             style.lineBreakMode=NSLineBreakByTruncatingHead;
@@ -243,10 +241,16 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
             }
         }
         tab.caption=label;
-        [label drawInRect:title withAttributes:attrs];
-        if (i==self.hover) [@"×" drawInRect:NSMakeRect(x+3,4,22,20) withAttributes:attrs];
-        else if (tab.edited) { [self.ink setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+11,11,6,6)] fill]; }
-        else if (tab.pinned) [@"•" drawInRect:NSMakeRect(x+3,5,18,16) withAttributes:attrs];
+        NSDictionary *textStyle = attrs;
+        if (tab.pinned && [label sizeWithAttributes:attrs].width>NSWidth(title)) {
+            textStyle = @{NSFontAttributeName:[NSFont systemFontOfSize:9],NSForegroundColorAttributeName:self.ink,
+                          NSParagraphStyleAttributeName:style};
+        }
+        [label drawInRect:title withAttributes:textStyle];
+        NSRect slot = [self actionSlot:i];
+        if (i==self.hover) [@"×" drawInRect:slot withAttributes:attrs];
+        else if (tab.edited) { [self.ink setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(slot,6,6)] fill]; }
+        else if (tab.pinned) [@"•" drawInRect:slot withAttributes:attrs];
         [NSGraphicsContext restoreGraphicsState];
     }
     [NSGraphicsContext restoreGraphicsState];
@@ -289,14 +293,14 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
             NSView *parent = titleStrip(w) ?: w.contentView;
             CGFloat inset = NSMaxX([parent convertRect:[w standardWindowButton:NSWindowZoomButton].bounds
                                                   fromView:[w standardWindowButton:NSWindowZoomButton]]) + 12;
-            bar.frame = NSMakeRect(inset,round((NSHeight(parent.bounds)-28)/2),MAX(1,NSWidth(parent.bounds)-inset-8),28);
+            bar.frame = NSMakeRect(inset,round((NSHeight(parent.bounds)-28)/2),MAX(1,NSWidth(parent.bounds)-inset-27),28);
             bar.autoresizingMask = NSViewWidthSizable|NSViewMinYMargin;
             [parent addSubview:bar positioned:NSWindowAbove relativeTo:nil];
         }
     }
 }
 
-void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint32_t flags) {
+void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint32_t flags, const uint8_t *label, size_t length) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
         SmTabs *bar = tabsFor(w);
@@ -305,7 +309,7 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
         tab.number = number;
         tab.edited = flags&1;
         tab.pinned = !!(flags&2);
-        if (tab.pinned) bar.pins++;
+        if (tab.pinned) { bar.pins++; tab.caption=text_of(label,length); }
         tab.path = text_of(path,n);
         tab.accessibilityParent = bar;
         tab.accessibilityHelp = [NSString stringWithFormat:@"%@%@%lu of %lu, %@",

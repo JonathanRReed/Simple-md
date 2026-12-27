@@ -91,7 +91,7 @@ pub extern service Mac {
     fn tab_focus(host: u64,id: u64) = "sm_tab_focus"
     fn select_tab(host: u64, id: u64) = "sm_select_tab"
     fn tabs(host: u64, count: u64, selected: u64, background: u32, ink: u32, sidebar: u32) = "sm_tabs"
-    fn tab(host: u64, id: u64, path: [u8], flags: u32) = "sm_tab"
+    fn tab(host: u64, id: u64, path: [u8], flags: u32, label: [u8]) = "sm_tab"
     fn prefer(host: u64) -> u32 = "sm_prefer"
     fn picker(host: u64, open: u32) = "sm_picker"
     fn nearby(host: u64, turn: i32, folder: [u8]) = "sm_nearby"
