@@ -91,3 +91,28 @@ test "config retains selected font names even on a machine without them" {
         assert t.code_name()=="Cascadia Mono"
     }
 }
+
+test "profile defaults and explicit editor, paper and palette choices round trip" {
+    let d=Preferences {}
+    assert d.face==0 && d.height==168 && d.width==58 && d.reading_size==19
+    assert d.writing_face==0 && d.writing_size==19 && d.writing_height==168 && d.writing_width==58
+    assert d.code_face==0 && d.code_size==14 && d.code_height==155 && d.code_width==100
+    assert d.paper==0 && !d.vim && !d.everywhere && !d.window && d.folders && d.autosave
+    for (mode,tag) in [("source",SOURCE),("live",LIVE),("split",SIDE)] {
+        let p=parse_config("mode=$mode\nvim=yes\nzen-mode=true").prefs
+        assert p.vim && p.edit_mode()==tag
+        assert parse_config(patch_config("",d,p,true)).prefs==p
+    }
+    for (name,value) in [("auto",0u32),("a4",1u32),("letter",2u32)] {
+        let p=parse_config("paper-size=$name").prefs
+        assert p.paper==value && parse_config(patch_config("",d,p,true)).prefs==p
+    }
+    for (name,index) in [("editorial",0u32),("github",1u32),("solarized",2u32),("contrast",3u32)] {
+        let c=parse_config("theme-light=$name-light\ntheme-dark=$name-dark")
+        assert c.problems==0 && c.prefs.family(false)==index && c.prefs.family(true)==index
+    }
+    for (bad,why) in [("broken","key = value"),("vim=maybe","true or false"),("reading-font-size=999","10 and 40"),("mode=read","live, split or source")] {
+        let c=parse_config("# Note\n$bad\ninvalid")
+        assert c.problems==2 && c.first.starts_with("Line 2:") && c.first.contains(why)
+    }
+}

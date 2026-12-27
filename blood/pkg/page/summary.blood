@@ -136,7 +136,7 @@ priv fn Summary.count(mut s: Summary, bytes: [u8]) {
     }
 }
 
-priv fn metadata_title(source: str) -> str {
+fn metadata_title(source: str) -> str {
     let title = ""
     let folded = false
     let seen = false

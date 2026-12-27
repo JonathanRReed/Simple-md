@@ -18,6 +18,31 @@ pub fn paper(tree: markdown.Tree, now: text.Content, folder: str, width: f32, he
     p
 }
 
+/// Paper hides the metadata disclosure. Lay its title as literal text so
+/// punctuation in the title cannot turn into Markdown links or pictures.
+pub fn Page.next_print_block(mut p: Page, tree: markdown.Tree, now: text.Content, has_h1: bool) -> Option<Laid> needs { Shaper } {
+    while p.shown_from(p.first,false) is .Some(f) {
+        if f.entry.kind.to_u32()!=markdown.FRONT { break }
+        p.first=f.i+1
+        if has_h1 || f.from!=0 { continue }
+        let title=""
+        tree.tokens(0,std.num.min(tree.len,65537)) { token =>
+            if token.kind==markdown.FRONT_END && token.from<=65536 {
+                title=metadata_title(std.text.from_utf8_lossy(now.bytes(0,token.from)))
+            }
+        }
+        if title=="" { continue }
+        let a=p.around(tree,now,f)
+        a.me.leaf.kind=markdown.HEADING
+        a.me.leaf.value=1
+        let shown=Shown.new()
+        shown.add(std.bytes.of_str(title),0,0,Look { to:0,bits:0 })
+        shown.pieces.push(Piece { part:.Heading { level:1 },from:0,to:shown.here() })
+        return .Some(lay_block(move shown,a,p.facts,p.room,p.theme,mut p.tables,mut p.maths))
+    }
+    p.next_block(tree,now)
+}
+
 pub fn Page.next_block(mut p: Page, tree: markdown.Tree, now: text.Content) -> Option<Laid> needs { Shaper } {
     while p.shown_from(p.first, false) is .Some(f) {
         p.first = f.i + 1

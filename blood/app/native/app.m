@@ -572,12 +572,23 @@ void sm_pump(double seconds) {
     }
 }
 
+static BOOL pressCheckbox(NSArray *nodes, NSString *title) {
+    for (id<NSAccessibility> node in nodes) {
+        if ([node.accessibilityRole isEqual:NSAccessibilityCheckBoxRole] &&
+            [node.accessibilityTitle isEqual:title]) return [node accessibilityPerformPress];
+        if (pressCheckbox(node.accessibilityChildren,title)) return YES;
+    }
+    return NO;
+}
+
 static void read_tree(NSArray *nodes) {
     for (id<NSAccessibility> node in nodes) {
         NSString *role = node.accessibilityRole;
         id label = node.accessibilityLabel ?: node.accessibilityValue ?: node.accessibilityTitle;
         NSNumber *level = [role isEqual:@"AXHeading"] ? [(id)node valueForKey:@"accessibilityHeadingLevel"] : nil;
         fprintf(stderr, "%s %d %s\n", role.UTF8String, level.intValue, [[label description] UTF8String] ?: "");
+        if ([role isEqual:NSAccessibilityCheckBoxRole] && node.accessibilityTitle.length)
+            fprintf(stderr, "AXCheckBox 0 %d %s\n", [node.accessibilityValue intValue], node.accessibilityTitle.UTF8String);
         read_tree(node.accessibilityChildren);
     }
 }
@@ -764,6 +775,8 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             NSApp.appearance = [NSAppearance appearanceNamed:[value isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         } else if ([step isEqual:@"pause"]) {
             [NSThread sleepForTimeInterval:0.15];
+        } else if ([step isEqual:@"press-checkbox"]) {
+            return pressCheckbox(v.accessibilityChildren,value);
         } else if ([step isEqual:@"tree"]) {
             read_tree(v.accessibilityChildren);
         } else if ([step isEqual:@"state"]) {

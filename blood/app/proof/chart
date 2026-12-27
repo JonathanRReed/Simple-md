@@ -27,6 +27,13 @@ size 900 640
 to 450 80
 click
 picture-zoom 0
+info-has ×
+info-has Request path
+to 450 320
+click
+picture-zoom 100
+click
+picture-zoom 0
 key 49 0
 picture-zoom 100
 key 61 0

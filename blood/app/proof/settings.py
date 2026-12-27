@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ("one", "two"):
         (root/f"{name}.md").write_text(name)
     steps = root/"steps"
+    recovery = "pause\n"*18
     steps.write_text(f"""open {root}/one.md
 menu 51
 open {root}/two.md
@@ -50,6 +51,15 @@ pause
 pause
 setting-is 0 2
 all-preferences true 1 18 true false true
+shot {root}/updated.png
+pause
+pause
+pause
+settings-issue Config missing
+typography 19 1
+shot {root}/missing.png
+{recovery}
+typography 24 1
 cmd q
 quit?
 """)
@@ -74,8 +84,14 @@ quit?
         assert config.read_bytes() == edit.replace(b"20",b"29").replace(b"27",b"29"), config.read_bytes()
         final = b"appearance=dark\ntheme-dark=github-dark\nreading-font-size=18"
         config.write_bytes(final)
-        assert proc.wait(timeout=8) == 0
+        wait("updated.png")
         assert config.read_bytes() == final
+        config.parent.rename(root/"removed")
+        wait("missing.png")
+        config.parent.mkdir(exist_ok=True)
+        config.write_text("reading-font-size=24\n")
+        assert proc.wait(timeout=8) == 0
+        assert config.read_text()=="reading-font-size=24\n"
         for name in ("one", "two"):
             assert (root/f"{name}.md").read_text() == name
         print("Settings, two editors, atomic replacement, patch and in-place edit passed")

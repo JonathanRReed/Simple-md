@@ -14,6 +14,7 @@ pub struct Voice {
     pub at: Rect
     pub label: str
     /// 1 to 6 for headings.
+    pub task: Option<u64> = .None
     pub pressed: Option<bool> = .None
     pub level: u32
 }
@@ -65,14 +66,34 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
             .Heading { level } => t.out.push(Voice { id, parent, role: .Heading, at, label: shown.plain(x.from, x.to), level })
             .Table { cells, .. } => {
                 t.out.push(Voice { id, parent, role: .Table, at, label: "table", level: 0 })
-                for c in cells {
+                for j in 0..cells.len() {
+                    let c: view Cell = cells[j]
                     if n >= 240 { break }
-                    if p.box_of(b, y, c.from, c.to) is .Some(r) { t.out.push(Voice { id: name_of(b.place, n), parent: id, role: .Cell, at: r, label: shown.plain(c.from, c.to), level: 0 }) }
+                    if p.box_of(b, y, c.from, c.to) is .Some(r) {
+                        let label = shown.plain(c.from, c.to)
+                        if c.head && p.room.order is .Some(col) && col.at==b.from && col.index==j {
+                            label.push(if col.descending { ", descending" } else { ", ascending" })
+                        }
+                        t.out.push(Voice { id: name_of(b.place, n), parent: id, role: .Cell, at: r, label, level: 0 })
+                    }
                     n += 1
                 }
             }
             .Code { language, .. } => t.out.push(Voice { id, parent, role: .Code, at, label: if language == "" { shown.plain(x.from, x.to) } else { "$language code: ${shown.plain(x.from, x.to)}" }, level: 0 })
             _ => {
+                if item is .Some(f) && f.value>0 && n==1 {
+                    let first = true
+                    if b.around.before is .Some(prev) {
+                        for frame in prev.frames {
+                            if frame.kind==markdown.ITEM && frame.from==f.from { first=false }
+                        }
+                    }
+                    if first {
+                        t.out.push(Voice { id,parent,role:.Item,at,label:shown.plain(x.from,x.to),level:0,
+                            pressed:.Some(f.value==2),task:.Some(f.from) })
+                        continue
+                    }
+                }
                 let mark = if item is .Some(f) { if f.value == 2 { "done: " } else if f.value == 1 { "to do: " } else if f.number > 0 { "${f.number}. " } else { "" } } else { "" }
                 t.out.push(Voice { id, parent, role: if item is .Some(_) { .Item } else { .Text }, at, label: "$mark${shown.plain(x.from, x.to)}", level: 0 })
             }

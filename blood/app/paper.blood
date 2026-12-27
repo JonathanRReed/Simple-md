@@ -58,16 +58,18 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32,impor
     let p = page.paper(tree,now,folder,width,height)
     p.facts.fill(imports)
     let anchors: Map<str,bool> = Map.new()
+    let has_h1=false
     for h in tree.headings_in(now.bytes(0,now.len())) {
+        if h.level==1 { has_h1=true }
         if h.anchor != "" && h.anchor == markdown.anchor_of(h.title) { anchors.insert("#${h.anchor}",true) }
     }
     let used: f32 = 0.0
     let header: Option<page.Laid> = .None
     let head_height: f32 = 0.0
     let head_scale: f32 = 1.0
-    let next = p.next_block(tree,now)
+    let next = p.next_print_block(tree,now,has_h1)
     while std.mem.take(mut next) is .Some(l) {
-        next = p.next_block(tree,now)
+        next = p.next_print_block(tree,now,has_h1)
         let bands = l.bands()
         let room = if !bands[0].head && !l.table_rows.is_empty() { height - head_height*head_scale } else { height }
         let scale = l.print_scale(width,std.num.max(room,1.0),bands)
