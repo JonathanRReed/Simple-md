@@ -232,6 +232,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             }
             if p.ready && why == .Missing {
                 p.missing = true
+                if p.identity is .Some(id) && p.moved_to(o,id) != "" { p.check_at = 1 }
                 p.editor.status = "File missing. Choose Recreate Missing File or Save As in File."
                 p.dirty = true
             }

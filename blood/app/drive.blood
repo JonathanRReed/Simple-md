@@ -14,6 +14,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        if what == "wait-for-writer" {
+            let d = std.hot.box_take<Desk>(id)
+            let guard = d.office.guard.clone()
+            let enabled = d.office.headless && guard != ""
+            std.hot.box_put<Desk>(id,move d)
+            if !enabled { return 1 }
+            let end = ui.WindowHost.now_ns() + 3_000_000_000
+            while (try store.open("$guard/.writer-done")) is .Err(_) {
+                if ui.WindowHost.now_ns() >= end { return 1 }
+                Mac.pump(0.002)
+            }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what == "benchmark-picker" {
             let d = std.hot.box_take<Desk>(id)
             let host = d.panes[d.panes.len() - 1].host
