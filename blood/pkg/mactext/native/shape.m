@@ -35,13 +35,20 @@ static NSFont *base_font(NSString *family, CGFloat size, uint32_t weight, uint32
     static const NSFontWeight *weights[] = {&NSFontWeightRegular, &NSFontWeightMedium, &NSFontWeightSemibold, &NSFontWeightBold};
     NSFontWeight w = *weights[weight < 450 ? 0 : weight < 550 ? 1 : weight < 650 ? 2 : 3];
     NSFont *f = nil;
-    if ([family isEqualToString:@"mono"]) f = [NSFont monospacedSystemFontOfSize:size weight:w];
+    if ([family isEqualToString:@"ui-monospace"]) family=@"mono";
+    if ([family isEqualToString:@"system-ui"] || [family isEqualToString:@"sans-serif"]) family=@"sans";
+    if ([family isEqualToString:@"ui-serif"] || [family isEqualToString:@"serif"] || [family isEqualToString:@"New York"]) {
+        NSFontDescriptor *serif=[[NSFont systemFontOfSize:size weight:w].fontDescriptor fontDescriptorWithDesign:NSFontDescriptorSystemDesignSerif];
+        f=[NSFont fontWithDescriptor:serif size:size] ?: [NSFont fontWithName:@"Georgia" size:size];
+    } else if ([family isEqualToString:@"mono"]) f = [NSFont monospacedSystemFontOfSize:size weight:w];
     else if ([family isEqualToString:@"sans"]) f = [NSFont systemFontOfSize:size weight:w];
     else if ([family isEqualToString:@"math"]) f = [NSFont fontWithName:@"STIXTwoMath-Regular" size:size] ?: [NSFont systemFontOfSize:size];
     else {
         NSFontDescriptor *d = [NSFontDescriptor fontDescriptorWithFontAttributes:@{
             NSFontFamilyAttribute: family, NSFontTraitsAttribute: @{NSFontWeightTrait: @(weight >= 550 ? NSFontWeightBold : NSFontWeightRegular)}}];
-        f = [NSFont fontWithDescriptor:d size:size] ?: [NSFont systemFontOfSize:size weight:w];
+        f = [NSFont fontWithDescriptor:d size:size];
+        if (!f && (flags & PLAIN_CODE)) f=[NSFont monospacedSystemFontOfSize:size weight:w];
+        if (!f) f=[NSFont systemFontOfSize:size weight:w];
     }
     if (flags & ITALIC) {
         NSFontDescriptor *d = [f.fontDescriptor fontDescriptorWithSymbolicTraits:f.fontDescriptor.symbolicTraits | NSFontDescriptorTraitItalic];

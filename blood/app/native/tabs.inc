@@ -3,13 +3,15 @@
 @class SmTabs;
 @interface SmTab : NSAccessibilityElement
 @property uint64_t number;
-@property NSString *path;
+@property NSString *path, *caption;
 @property BOOL edited, pinned;
 @end
 
 @interface SmTabs : NSView
 @property NSMutableArray<SmTab *> *tabs;
-@property NSUInteger count, selected, first, hover, pressed;
+@property NSUInteger count, selected, pins, hover, pressed;
+@property CGFloat offset;
+@property uint64_t focus;
 @property NSPoint start;
 @property BOOL dragging;
 @property NSColor *paper, *ink;
@@ -58,15 +60,36 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
 - (NSArray *)accessibilityTabs { return self.tabs; }
 - (NSArray *)accessibilityChildren { return self.tabs; }
 - (id)accessibilityValue { return self.selected < self.tabs.count ? self.tabs[self.selected] : nil; }
-- (NSUInteger)capacity {
-    return MAX(1,MIN((CGFloat)self.count,floor((NSWidth(self.bounds)-30)/112)));
+- (CGFloat)available { return MAX(1,NSWidth(self.bounds)-30); }
+- (CGFloat)pinWidth {
+    if (!self.pins) return 0;
+    return MIN(62,MAX(1,self.available-(self.pins<self.count ? 92 : 0))/self.pins);
 }
-- (CGFloat)width { return MAX(1,(NSWidth(self.bounds)-30)/self.capacity); }
+- (CGFloat)leading { return self.pins ? self.pins*self.pinWidth+12 : 0; }
+- (CGFloat)lane { return MAX(1,self.available-self.leading); }
+- (CGFloat)width {
+    CGFloat share = self.lane/MAX(1,self.count-self.pins);
+    return MIN(self.lane,MIN(225,MAX(112,share)));
+}
+- (CGFloat)limit { return MAX(0,(self.count-self.pins)*self.width-self.lane); }
+- (NSRect)tabRect:(NSUInteger)i {
+    if (i<self.pins) return NSMakeRect(i*self.pinWidth,0,self.pinWidth,28);
+    return NSMakeRect(self.leading+(i-self.pins)*self.width-self.offset,0,self.width,28);
+}
+- (NSRect)visibleTab:(NSUInteger)i {
+    NSRect lane = i<self.pins ? self.bounds : NSMakeRect(self.leading,0,self.lane,28);
+    return NSIntersectionRect([self tabRect:i],lane);
+}
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor]; }
 - (void)reveal {
-    if (self.selected < self.first) self.first = self.selected;
-    if (self.selected >= self.first+self.capacity) self.first = self.selected+1-self.capacity;
-    self.first = MIN(self.first,self.count-MIN(self.count,self.capacity));
+    NSUInteger i = self.selected;
+    if (self.focus) for (SmTab *t in self.tabs)
+        if (t.number==self.focus) { i=[self.tabs indexOfObjectIdenticalTo:t]; break; }
+    if (i>=self.pins && i<self.count) {
+        CGFloat x=(i-self.pins)*self.width;
+        self.offset=MIN(x,MAX(self.offset,x+self.width-self.lane));
+    }
+    self.offset=MIN(self.limit,MAX(0,self.offset));
     self.needsDisplay = YES;
 }
 - (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; [self reveal]; }
@@ -80,18 +103,24 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
 - (NSUInteger)index:(NSPoint)p {
     if (!NSPointInRect(p,self.bounds)) return NSNotFound;
     if (p.x>=NSWidth(self.bounds)-30) return self.count;
-    return MIN(self.count-1,self.first+(NSUInteger)(p.x/self.width));
+    if (p.x<self.pins*self.pinWidth) return (NSUInteger)(p.x/self.pinWidth);
+    if (p.x<self.leading) return NSNotFound;
+    NSUInteger i = self.pins+(NSUInteger)((p.x-self.leading+self.offset)/self.width);
+    return i<self.count ? i : NSNotFound;
 }
 - (void)mouseMoved:(NSEvent *)e {
     self.hover = [self index:[self convertPoint:e.locationInWindow fromView:nil]];
+    self.toolTip = self.hover<self.tabs.count ? self.tabs[self.hover].path : nil;
     self.needsDisplay = YES;
 }
 - (void)mouseEntered:(NSEvent *)e { [self mouseMoved:e]; }
 - (void)mouseExited:(NSEvent *)e { (void)e; self.hover = NSNotFound; self.needsDisplay = YES; }
 - (void)scrollWheel:(NSEvent *)e {
+    if (e.modifierFlags & NSEventModifierFlagControl) return;
     CGFloat delta = fabs(e.scrollingDeltaX)>fabs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY;
-    if (delta>0 && self.first) self.first--;
-    if (delta<0 && self.first+self.capacity<self.count) self.first++;
+    self.offset=MIN(self.limit,MAX(0,self.offset-delta*(e.hasPreciseScrollingDeltas ? 1 : 28)));
+    self.hover=NSNotFound;
+    self.toolTip=nil;
     self.needsDisplay = YES;
 }
 - (void)otherMouseDown:(NSEvent *)e {
@@ -106,7 +135,7 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     if (i==self.count) { add(1,3,host_of(self.window),nil); return; }
     if (i>=self.count) return;
     int32_t doc = (int32_t)self.tabs[i].number;
-    if (self.start.x-(i-self.first)*self.width < 25) { add(11,doc,0,nil); return; }
+    if (fabs(self.start.x-NSMinX([self tabRect:i])-12)<9) { add(11,doc,0,nil); return; }
     self.pressed = doc;
     add(10,doc,0,nil);
 }
@@ -142,19 +171,60 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
                             NSParagraphStyleAttributeName:style};
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(NSMakeRect(0,0,NSWidth(self.bounds)-30,28));
-    for (NSUInteger i=self.first;i<self.count && i<self.first+self.capacity;i++) {
+    for (NSUInteger i=0;i<self.tabs.count;i++) {
         SmTab *tab = self.tabs[i];
-        CGFloat x = (i-self.first)*self.width;
-        NSRect r = NSMakeRect(x,0,self.width,28);
-        tab.accessibilityFrameInParentSpace = r;
+        NSRect r = [self tabRect:i], visible = [self visibleTab:i];
+        tab.accessibilityFrameInParentSpace = visible;
+        if (NSIsEmptyRect(visible)) continue;
+        [NSGraphicsContext saveGraphicsState];
+        NSRectClip(visible);
+        CGFloat x = NSMinX(r);
         if (i==self.selected || i==self.hover) {
             [self.paper setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:8 yRadius:8] fill];
         }
-        [shortName(self,tab) drawInRect:NSInsetRect(r,25,6) withAttributes:attrs];
+        if (self.focus==tab.number) {
+            [NSColor.keyboardFocusIndicatorColor setStroke];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:7 yRadius:7] stroke];
+        }
+        NSString *label=shortName(self,tab);
+        NSString *file=tab.path.lastPathComponent;
+        if (file.length && label.length>file.length+3 && [label hasPrefix:file]) {
+            // Keep the first differing ancestor in front of the ellipsis.
+            NSString *folder=[[label substringFromIndex:file.length+3] componentsSeparatedByString:@"/"].firstObject;
+            label=[NSString stringWithFormat:@"%@ · %@",folder,file];
+        }
+        NSRect title=NSInsetRect(r,0,6);
+        title.origin.x+=22;
+        title.size.width=MAX(0,NSWidth(r)-28);
+        if (tab.pinned) {
+            label=label.stringByDeletingPathExtension;
+            if (self.pins>1 && label.length) {
+                NSRange first=[label rangeOfComposedCharacterSequenceAtIndex:0];
+                label=[NSString stringWithFormat:@"%@%lu",[label substringWithRange:first],i+1];
+            }
+            style.lineBreakMode=NSLineBreakByTruncatingMiddle;
+        } else {
+            style.lineBreakMode=NSLineBreakByTruncatingHead;
+            if (label.length>10 && [label sizeWithAttributes:attrs].width>NSWidth(title)) {
+                NSRange suffix=[label rangeOfComposedCharacterSequencesForRange:NSMakeRange(label.length-7,7)];
+                NSString *end=[@"…" stringByAppendingString:[label substringWithRange:suffix]];
+                NSUInteger n=0;
+                while (n<suffix.location) {
+                    NSRange next=[label rangeOfComposedCharacterSequenceAtIndex:n];
+                    NSString *candidate=[[label substringToIndex:NSMaxRange(next)] stringByAppendingString:end];
+                    if ([candidate sizeWithAttributes:attrs].width>NSWidth(title)) break;
+                    n=NSMaxRange(next);
+                }
+                label=[[label substringToIndex:n] stringByAppendingString:end];
+            }
+        }
+        tab.caption=label;
+        [label drawInRect:title withAttributes:attrs];
         if (i==self.hover) [@"×" drawInRect:NSMakeRect(x+3,4,22,20) withAttributes:attrs];
         else if (tab.edited) { [self.ink setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x+11,11,6,6)] fill]; }
-        if (tab.pinned) [@"•" drawInRect:NSMakeRect(NSMaxX(r)-24,6,22,16) withAttributes:attrs];
+        else if (tab.pinned) [@"•" drawInRect:NSMakeRect(x+3,5,18,16) withAttributes:attrs];
+        [NSGraphicsContext restoreGraphicsState];
     }
     [NSGraphicsContext restoreGraphicsState];
     [@"+" drawInRect:NSMakeRect(NSWidth(self.bounds)-30,4,30,20)
@@ -185,6 +255,7 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
             objc_setAssociatedObject(w,&TabsKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         bar.tabs = [NSMutableArray new];
+        bar.pins = 0;
         bar.count = count;
         bar.selected = selected;
         bar.paper = tabColor(back);
@@ -211,8 +282,11 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
         tab.number = number;
         tab.edited = flags&1;
         tab.pinned = !!(flags&2);
+        if (tab.pinned) bar.pins++;
         tab.path = text_of(path,n);
         tab.accessibilityParent = bar;
+        tab.accessibilityHelp = [NSString stringWithFormat:@"%@%@%lu of %lu, %@",
+            tab.pinned ? @"Pinned, " : @"",tab.edited ? @"Edited, " : @"",bar.tabs.count+1,bar.count,tab.path];
         tab.accessibilityRole = NSAccessibilityRadioButtonRole;
         tab.accessibilitySubrole = NSAccessibilityTabButtonSubrole;
         tab.accessibilityLabel = n ? tab.path.lastPathComponent : @"Untitled";
@@ -250,6 +324,12 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
 }
 @end
 
+void sm_tab_focus(uint64_t host, uint64_t number) {
+    SmTabs *bar=tabsFor(window_of(host));
+    bar.focus=number;
+    [bar reveal];
+}
+
 void sm_select_tab(uint64_t host, uint64_t number) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
@@ -259,6 +339,7 @@ void sm_select_tab(uint64_t host, uint64_t number) {
             SmTab *old = bar.accessibilityValue;
             old.accessibilitySelected = NO;
             old.accessibilityValue = @NO;
+            bar.focus=0;
             bar.selected = [bar.tabs indexOfObjectIdenticalTo:tab];
             tab.accessibilitySelected = YES;
             tab.accessibilityValue = @YES;

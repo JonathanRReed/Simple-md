@@ -1,0 +1,73 @@
+namespace app
+
+struct NotePopup {
+    number: u64 = 0
+    focus: Option<u64> = .None
+    x: f32 = 0.0
+    y: f32 = 0.0
+    body: str = ""
+    bounds: page.Rect = page.Rect { x:0.0,y:0.0,w:0.0,h:0.0 }
+    due: u64 = 0
+}
+
+fn NotePopup.point(mut n: NotePopup,number: u64,x: f32,y: f32,now: u64) {
+    if number==0 {
+        if n.bounds.holds(x,y) { n.due=0; return }
+        if n.body=="" { n.number=0; n.due=0 }
+        else if n.due==0 { n.due=now+180_000_000 }
+        n.focus=.None
+    } else if number!=n.number {
+        n=NotePopup { number,x,y,due:now+100_000_000 }
+    } else if n.body!="" { n.due=0 }
+}
+
+fn Pane.note_step(mut p: Pane,paper: Paper,now: u64) {
+    if p.note.due==0 || p.note.due>now { return }
+    if p.note.body=="" && p.ready && p.editor.client==0 {
+        p.note.body=p.page.note_text(paper.syntax(),paper.content(),p.note.number)
+        p.note.due=0
+        if p.note.body=="" { p.note=NotePopup {} }
+    } else { p.note=NotePopup {} }
+    p.dirty=true
+}
+
+fn Pane.focus_note(mut p: Pane,back: bool) -> bool needs { page.Shaper } {
+    let refs=p.page.references_in_view()
+    if refs.is_empty() { return false }
+    let index=if back { refs.len()-1 } else { 0u64 }
+    for i in 0..refs.len() {
+        if p.note.focus==.Some(refs[i].at) {
+            if (back && i==0) || (!back && i+1==refs.len()) {
+                p.note=NotePopup {}
+                p.dirty=true
+                return false
+            }
+            index=if back { (i+refs.len()-1)%refs.len() } else { (i+1)%refs.len() }
+            break
+        }
+    }
+    let r=refs[index]
+    p.note=NotePopup { number:r.number,focus:.Some(r.at),x:r.x,y:r.y+p.down(),due:1 }
+    p.dirty=true
+    true
+}
+
+fn Pane.draw_note(mut p: Pane,all: page.Rect) needs { page.Shaper } {
+    let width=std.num.max(40.0,std.num.min(344.0,p.column()-2.0*INSET))
+    let x=p.left()+std.num.clamp(p.note.x-24.0,INSET,std.num.max(INSET,p.column()-width-INSET))
+    let ink=page.solid(p.theme.ink,255)
+    let body=p.note.body.replace("\n"," ")
+    let font=page.Shaper.font("sans",14.0,400,0)
+    let lines: Vec<page.Line>=[]
+    let id=page.Shaper.shape(std.bytes.of_str(body),[page.Run { to:body.len().to_u32(),font:font.id,rgba:ink }],width-24.0,0.0,0,mut lines)
+    p.stage.said.push(Said { text:body,size:14.0,weight:400,rgba:ink,id,width,used:true,query:"note" })
+    let count=std.num.min(lines.len(),std.num.clamp((p.room()-32.0)/20.0,1.0,8.0).to_u64())
+    let height=20.0+count.to_f32()*20.0
+    let y=if p.note.y+18.0+height<=p.h-INSET { p.note.y+18.0 } else { std.num.max(p.down()+INSET,p.note.y-18.0-height) }
+    let panel=box(x,y,width,height)
+    p.note.bounds=box(x-p.left(),y,width,height)
+    p.stage.quad(plain(panel,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),CORNER),true)
+    for i in 0..count {
+        p.stage.words(page.Words { text:id,line:i.to_u32(),x:x+12.0,base:y+25.0+i.to_f32()*20.0,clip:panel },true)
+    }
+}

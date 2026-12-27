@@ -102,7 +102,7 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     let headed = language.len() > 0
     let edge = solid(mix(t.ink, t.code_back, 12), OPAQUE)
     let wraps = room.printing || p.imported || room.wrapped.contains(key)
-    let style = Style { size: t.code_size, line: t.code_line, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
+    let style = Style { size: t.code_size, line: t.code_line, code_face:t.code_face, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
     let small = Style { size: 11.0 * z, line: 16.0 * z, weight: 500, ink: solid(t.muted, OPAQUE), ..style }
     let place = out.marks.len()
     // Reserve the hover tools' line so the code never jumps or sits under them.
@@ -176,7 +176,7 @@ pub fn Tables.forget(mut t: Tables) { t.known.clear() }
 const PAD_X: f32 = 14.0
 const PAD_Y: f32 = 8.0
 /// The most columns that are drawn, and the widest a cell wants to be.
-priv const MOST_COLUMNS: u32 = 200
+const MOST_COLUMNS: u32 = 200
 
 priv fn table_style(s: Style, t: Theme) -> Style {
     if t.github { return s }
@@ -297,7 +297,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
                 start += w
             }
         }
-        if room.printing { out.table_rows.push(Band { top: at, bottom: at + tall + PAD_Y * 2.0 + 1.0, head }) }
+        if room.printing || (first && head && i==0) { out.table_rows.push(Band { top: at, bottom: at + tall + PAD_Y * 2.0 + 1.0, head }) }
         at += tall + PAD_Y * 2.0
         out.marks.push(area_mark(plain_mark(x, at, whole, 1.0, solid(t.rule, OPAQUE)), area))
         at += 1.0

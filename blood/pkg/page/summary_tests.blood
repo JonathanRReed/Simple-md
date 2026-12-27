@@ -81,3 +81,62 @@ test "setext sections include deeper headings and stop at a peer" {
     assert section(tree,doc.text(),headings[0].from) == "One\n===\n\nTwo\n---\n\n### Three"
     assert section(tree,doc.text(),headings[1].from) == "Two\n---\n\n### Three"
 }
+
+test "reader statistics count visible characters and keep document and selection separate" {
+    let raw="---\ntitle: hidden\n---\n# Lake\n\n    skipped code\n\n**Two**  [boats](harbor.md) 🚤\n\n```\nignored\n```\n"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let all=Summary.new()
+    all.step(tree,doc.text())
+    assert all.words==3 && all.characters==16
+    let chosen=Summary.selection(tree,raw.find("Two")?,raw.find(" 🚤")?)
+    chosen.step(tree,doc.text())
+    assert chosen.words==2 && chosen.characters==9
+    let code=Summary.selection(tree,raw.find("ignored")?,raw.len())
+    code.step(tree,doc.text())
+    assert code.words==0 && code.characters==0
+    assert all.words==3 && all.characters==16
+}
+
+test "reader statistics stop above two million UTF-16 units" {
+    let text="a".repeat(1_999_998)
+    let exact=summarize("${text}🚤")
+    assert !exact.limited && exact.characters==1_999_999
+    let large=summarize("${text}🚤z")
+    assert large.limited && large.characters==0 && large.words==0
+}
+
+test "reader task selection excludes parents when the selection starts in a nested list" {
+    let raw="Intro\n\n- [ ] Parent\n  - [x] Child\n  - Other\n- [ ] Last\n"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let first=raw.find("[ ]")?
+    let second=raw.find("[x]")?
+    let nested=raw.find("Child")?
+    let other=raw.find("Other")?
+    assert selected_task(tree,doc.text(),0,raw.len())==.Some(first)
+    assert selected_task(tree,doc.text(),nested,nested)==.Some(second)
+    assert selected_task(tree,doc.text(),other,other) is .None
+    assert selected_task(tree,doc.text(),other,raw.len())==.Some(raw.find("[ ] Last")?)
+}
+
+test "outline section keeps CR and CRLF after BOM and rejects stale positions" {
+    for eol in ["\r","\r\n"] {
+        let body="# Lake${eol}${eol}Walk"
+        let raw="\u{FEFF}$body${eol}${eol}# Ferry${eol}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let c=doc.text()
+        let bytes=c.bytes(0,c.len())
+        let tree=markdown.parse(std.text.from_utf8_lossy(bytes),markdown.Options.github())
+        defer tree.close()
+        assert heading_section(tree,c,0)==.Some(body)
+        assert heading_section(tree,c,c.line_start(2)) is .None
+        assert heading_section(tree,c,c.len()+10) is .None
+        assert heading_section(tree,c,c.line_start(4))==.Some("# Ferry")
+    }
+}

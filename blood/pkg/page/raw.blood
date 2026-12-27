@@ -20,6 +20,9 @@ priv struct Raw {
     cell_head: bool
     cell_align: u8
     cell_span: u32
+    cell_depth: u32 = 1
+    row_number: u32 = 0
+    occupied: Vec<u32> = []
     fold: u64
     fold_open: bool
 }
@@ -142,6 +145,16 @@ priv fn end_cell(mut w: Raw) {
     w.r.gap_len = 0
     let to = w.r.out.here()
     while to > w.from && is_gap(w.r.out.text.view_of()[to.to_u64() - 1]) { to -= 1 }
+    // A row span occupies columns until the end of its row group at most.
+    while w.row.to_u64()<w.occupied.len() && w.occupied[w.row.to_u64()]>w.row_number && w.cells.len()<20_000 {
+        w.cells.push(Cell { from:w.from, to:w.from, head:false, align:0 })
+        w.row+=1
+    }
+    if w.cell_depth>1 && w.cells.len()<20_000 {
+        let end = (w.row+w.cell_span).to_u64()
+        while w.occupied.len()<end { w.occupied.push(0) }
+        for j in w.row.to_u64()..end { w.occupied[j]=w.row_number+w.cell_depth }
+    }
     if w.cells.len() < 20_000 { w.cells.push(Cell { from: w.from, to, align: w.cell_align, head: w.cell_head, span: w.cell_span }) }
     w.row += w.cell_span
     w.in_cell = false
@@ -156,6 +169,7 @@ priv fn end_row(mut w: Raw) {
     w.columns = std.num.max(w.columns, w.row)
     // A row's end is marked by a cell of span 0.
     w.cells.push(Cell { from: w.from, to: w.from, align: 0, head: false, span: 0 })
+    w.row_number+=1
     w.row = 0
     w.r.out.text.push_byte('\n')
     w.from = w.r.out.here()
@@ -184,6 +198,8 @@ priv fn end_table(mut w: Raw) {
     let align = align_here(w)
     if columns > 0 { w.pieces.push(Piece { part: .Table { columns, cells, first: true, last: true }, from: 0, to: w.from, align, indent: w.indent }) }
     w.cells.clear()
+    w.occupied.clear()
+    w.row_number = 0
     w.columns = 0
 }
 
@@ -209,6 +225,7 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
         }
         if w.in_table == 1 && (name == "tr" || name == "thead" || name == "tbody" || name == "tfoot") {
             end_row(mut w)
+            if name!="tr" { w.occupied.clear() }
             return
         }
         if w.in_table == 1 && (name == "td" || name == "th") {
@@ -217,6 +234,8 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
                 w.in_cell = true
                 w.cell_head = name == "th"
                 w.cell_align = align_of(t)
+                let depth = t.get("rowspan")
+                w.cell_depth = if depth.trim()=="0" { 100_000 } else { number_in(depth).to_u32() }
                 w.cell_span = std.num.clamp(number_in(t.get("colspan")).to_u32(), 1, 50)
                 w.from = w.r.out.here()
             }

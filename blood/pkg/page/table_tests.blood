@@ -88,7 +88,7 @@ test "table sorts text, percentages, durations and byte sizes with blanks last" 
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { Even(state) } {
-        for (a,b) in [("File 2","file 10"),("999","1,001"),("7%","11%"),("950 ns","1 µs"),("900 us","1 ms"),("999 ms","1 s"),("59 s","1 min"),("58 min","1 h"),("23 h","1 d"),("1 MB","980 KiB"),("1 GB","999 MiB")] {
+        for (a,b) in [("File 2","file 10"),("999","1,001"),("7%","11%"),("950 ns","1 µs"),("900 us","1 ms"),("999 ms","1 s"),("59 s","1 min"),("58 min","1 h"),("23 h","1 d"),("1 MB","980 KiB"),("1 GB","999 MiB"),("950 μs","1 ms"),("−1 day","−23 hrs"),("59 secs","1 min"),("59 mins","1 hr"),("900 bytes","1 kb"),("1 PB","1 PiB")] {
             let raw = "| Key |\n| --- |\n| $b |\n| |\n| $a |\n"
             let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
             defer doc.close()
@@ -103,6 +103,83 @@ test "table sorts text, percentages, durations and byte sizes with blanks last" 
                 assert p.settle(tree,doc.text())
                 assert p.table_tsv(tree,doc.text()) == want
             }
+        }
+    }
+}
+
+test "table header follows a jump across slices and gives links priority" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "| [Pier](port.md) | Time |\n| --- | --- |\n"
+        for i in 0..220u64 { raw.push("| Row $i | $i |\n") }
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        p.first = 4
+        p.into = 60.0
+        assert p.settle(tree,doc.text())
+        assert p.first == 4
+        let choice = p.table_choice() ?? { assert false; return }
+        assert choice.labels.len()==2 && choice.labels[0]=="Pier"
+        let pic = Picture.new()
+        p.paint(mut pic)
+        let b: view Block = p.blocks[0]
+        let r = b.laid.rows[0]
+        let painted = false
+        for w in pic.words {
+            if w.text==r.text && w.base>0.0 && w.base<w.clip.h && w.clip.y==0.0 { painted = true }
+        }
+        assert painted
+        let x = p.left+r.x+2.0
+        if p.under(x,16.0) is .Link { url, .. } { assert url=="port.md" } else { assert false }
+        if p.under(p.left+2.0,16.0) is .Press { what } { assert what is .Sort { .. } } else { assert false }
+        p.cycle(Column { at:choice.at,index:0 })
+        assert p.settle(tree,doc.text()) && p.first==0
+        assert p.table_tsv(tree,doc.text()).starts_with("Pier\tTime\nRow 0\t0\nRow 1\t1\n")
+        let row = p.blocks[0].laid.rows[0]
+        assert p.under(p.left+row.x+2.0,row.top-p.into+2.0) is .Link { .. }
+    }
+}
+
+test "table with one body row offers no sort hit or column command" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "| Pier |\n| --- |\n| North |\n"
+        let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        assert p.settle(tree,doc.text())
+        let choice = p.table_choice() ?? { assert false; return }
+        assert choice.labels.is_empty() && p.blocks[0].laid.hits.is_empty()
+        assert p.table_tsv(tree,doc.text())=="Pier\nNorth"
+    }
+}
+
+test "table TSV flattens breaks and fills spans within each row group" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (raw,want) in [
+            ("<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2<br><br>continued</td></tr></table>\n","A\tB\n1\t2 continued"),
+            ("| A | B |\n|---|---|\n| 1 | `2\tcontinued` |\n","A\tB\n1\t2 continued"),
+            ("<table><thead><tr><th colspan='3'>Headers</th></tr></thead><tbody><tr><td rowspan='0'>A</td><td colspan='2'>B</td></tr><tr><td>C</td><td rowspan='2'>D</td></tr><tr><td>E</td></tr></tbody><tbody><tr><td>F</td><td>G</td><td>H</td></tr></tbody></table>\n","Headers\t\t\nA\tB\t\n\tC\tD\n\tE\t\nF\tG\tH")
+        ] {
+            let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p = new_page(tree,doc.text())
+            defer p.forget_all()
+            assert p.settle(tree,doc.text())
+            assert p.table_tsv(tree,doc.text())==want
         }
     }
 }

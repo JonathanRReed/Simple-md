@@ -71,6 +71,12 @@ fn Page.aside(p: Page, a: Area) -> f32 {
 pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
     out.clear()
     let view_ = Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
+    if p.pinned_header() is .Some(header) {
+        let strip = Rect { h:header.height, ..view_ }
+        p.paint_block(p.blocks[header.slot],header.top,strip,mut out)
+        view_.y = header.height
+        view_.h -= header.height
+    }
     let y = -p.into
     let k = p.slot(p.first)
     while k < p.blocks.len() && y < p.height {
@@ -100,7 +106,7 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
         if m.quiet && !hovered { continue }
         let i = m.area.to_u64()
         let r = Rect { x: shifts[i] + m.x, y: y + m.y, w: m.w, h: m.h }
-        if r.y + r.h < 0.0 || r.y > p.height { continue }
+        if r.y+r.h < view_.y || r.y > view_.y+view_.h { continue }
         let clip = clips[i]
         if m.cut != 0 {
             // It goes on in the next slice: draw it longer and cut it at the edge.
@@ -109,7 +115,7 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
                 r.h += 20.0
             }
             if m.cut & 2 != 0 { r.h += 20.0 }
-            clip = whole
+            clip = meet(whole,view_)
         }
         out.quads.push(Quad { at: r, clip, fill: m.fill, edge: m.edge, line: m.line, radii: m.radii })
     }
@@ -125,17 +131,17 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
     for q in l.pics {
         let i = q.area.to_u64()
         let r = Rect { x: p.snap(shifts[i] + q.x), y: p.snap(y + q.y), w: q.w, h: q.h }
-        if r.y + r.h >= 0.0 && r.y <= p.height { out.shots.push(Shot { path: q.path.clone(), at: r, clip: clips[i] }) }
+        if r.y+r.h >= view_.y && r.y <= view_.y+view_.h { out.shots.push(Shot { path: q.path.clone(), at: r, clip: clips[i] }) }
     }
     for i in l.icons { out.icons.push(Drawn { icon: Icon { x: x + i.x, y: p.snap(y + i.y), ..i }, clip: view_ }) }
     for r in l.rows {
-        if y + r.top + r.height < -4.0 || y + r.top > p.height + 4.0 { continue }
+        if y+r.top+r.height < view_.y-4.0 || y+r.top > view_.y+view_.h+4.0 { continue }
         let i = r.area.to_u64()
         out.words.push(Words { text: r.text, line: r.line, x: shifts[i] + r.x, base: p.snap(y + r.base), clip: clips[i] })
     }
     for w in l.labels {
         if w.quiet && !hovered { continue }
-        if y + w.base < -40.0 || y + w.base > p.height + 40.0 { continue }
+        if y+w.base < view_.y-40.0 || y+w.base > view_.y+view_.h+40.0 { continue }
         let i = w.area.to_u64()
         out.words.push(Words { text: w.text, line: 0, x: shifts[i] + w.x, base: p.snap(y + w.base), clip: clips[i] })
     }

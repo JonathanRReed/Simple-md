@@ -24,8 +24,11 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     if p.outline.open { p.outline.load(paper) }
     p.damaged = paper.content().file().damaged_at is .Some(_)
     p.revision += 1
+    p.note=NotePopup {}
     p.page = x
     p.summary = page.Summary.new()
+    p.count_due=0
+    p.count_range=(0,0)
     p.ready = true
     p.find.search = page.Search.new(p.find.query, p.find.search.exact)
     p.dirty = true
@@ -33,7 +36,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
 
 /// Another size or theme of the window.
 pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
-    let (w, h, theme) = (p.preview_width(), p.room(), p.theme.clone())
+    let (w, h, theme) = (p.preview_width(), p.room(), if p.editor.client!=0 && p.editor.live { p.theme.for_writing() } else { p.theme.clone() })
     if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].syntax(), papers[i].content(), move theme, w, h) } }
     p.dirty = true
 }
@@ -65,6 +68,7 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
         if p.ready { p.page.copied(.None) }
         p.dirty = true
     }
+    p.note_step(paper,now)
     let down = p.mouse.1
     if p.ready {
         if p.find.open && !p.find.search.done && !p.part {
@@ -82,7 +86,8 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
             if anchor_in(paper, name) is .Some(at) { p.page.go(paper.syntax(), paper.content(), at, 12.0) }
             p.dirty = true
         }
-        if !p.part && !p.summary.done && !p.dirty && (p.editor.client==0 || p.info_visible()) {
+        if !p.part && p.count_work(paper,now) { more=true }
+        if !p.part && p.count_due==0 && !p.summary.done && !p.dirty && (p.editor.client==0 || p.info_visible()) {
             p.summary.step(paper.syntax(), paper.content())
             if p.summary.done {
                 Mac.title(p.host,p.summary.title_of(name_of(p.path)),p.path)
@@ -111,6 +116,7 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
     if p.editor.client != 0 { return true }
+    if p.ready && p.page.theme.writing { p.fit(papers) }
     p.right_frame(papers)
     let text = papers[i].content()
     let down = p.down()
@@ -145,6 +151,7 @@ fn Pane.scroll_by(mut p: Pane, by: f32) {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if d.panes[k].tab_focus!=0 && d.tab_key(k,ev) { return }
     if ev.kind==ui.engine.EV_A11Y_ACTION && ev.mods==ui.engine.A11Y_ACT_PRESS {
         let id = (ev.b.to_u32().to_u64()<<32) | ev.a.to_u32().to_u64()
         if !d.panes[k].voices.contains(id) { return }
@@ -177,7 +184,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             }
         }
     }
-    if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 {
+    if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 && d.panes[k].editor.marked.at==ui.MAC_NONE {
         return d.tab_order(k,if ev.mods & 2!=0 { PREV_TAB } else { NEXT_TAB })
     }
     if ((d.panes[k].outline.open && d.panes[k].picker.kind==0) || d.panes[k].picker.docked) && ev.kind>=3 && ev.kind<=8 {
@@ -254,7 +261,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         d.panes[k].editor.input.push(ev)
         return
     }
-    if ev.kind==7 && ev.a==27 && d.panes[k].zen && !d.panes[k].find.open {
+    if ev.kind==7 && ev.a==27 && d.panes[k].note.number==0 && d.panes[k].zen && !d.panes[k].find.open {
         return d.command(papers,ZEN,host,jobs)
     }
     let (x, y) = (ev.a.to_f32() / 16.0, ev.b.to_f32() / 16.0)
@@ -327,6 +334,21 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
 
 fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.HostEvent,x: f32,y: f32,jobs: std.sync.Channel<Job>)
     needs { ui.WindowHost, Mac, page.Shaper } {
+    if p.note.number!=0 && (ev.kind==4 || ev.kind==6 || (ev.kind==7 && ev.a!=9 && ev.a!=25)) {
+        let note=p.note.number
+        let activated=p.note.focus is .Some(_) && ev.kind==7 && ev.a==13
+        let inside=ev.kind==4 && p.note.bounds.holds(x,y)
+        p.note=NotePopup {}
+        p.dirty=true
+        if activated || inside { return p.follow(mut o,papers,"",note,jobs) }
+        if ev.kind==7 && ev.a==27 { return }
+    }
+    if ev.kind==7 && p.ready && !p.part && !p.split.routing && !p.find.open && !p.outline.focus {
+        if (ev.a==9 || ev.a==25) && ev.mods & 13==0 && p.focus_note(ev.mods & 2!=0 || ev.a==25) { return }
+        if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
+            if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0,jobs) }
+        }
+    }
     match ev.kind {
         3 => p.moved(x, y)
         4 => {
@@ -390,6 +412,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
     let down = p.down()
     let shape: u32 = 0
     let hover = ""
+    let reference=0u64
     let over: u64 = 0
     if p.ready {
         match p.drag {
@@ -418,7 +441,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
                 match p.page.under(x, y - down) {
                     .Link { url, note, .. } => {
                         shape = 1
-                        if note == 0 { hover = url.clone() }
+                        if note == 0 { hover = url.clone() } else { reference=note }
                     }
                     .Press { .. } => shape = 1
                     .Hint { full } => { hover = full.clone(); shape = 2 }
@@ -440,13 +463,21 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
         }
     }
     let _ = ui.WindowHost.set_cursor(p.host, shape)
+    if !p.split.routing && (reference!=0 || p.note.number!=0) && p.ready && !p.part { p.note.point(reference,x,y,ui.WindowHost.now_ns()) }
     if over != p.over || hover != p.hover { p.dirty = true }
     p.over = over
     p.hover = hover
 }
 
+priv fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
+    if !p.ready || p.part || p.locked || p.damaged || p.missing || p.checking || p.split.routing { return false }
+    if !p.editor.commands.is_empty() || o.logs=="" || !p.editor.authorized { return false }
+    if p.identity is .Some(id) { return id.writable!=0 && id.links==1 }
+    p.path==""
+}
+
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if x>=0.0 && !p.split.routing && clicks == 2 && p.ready && !p.part && o.logs != "" && y >= p.down() {
+    if x>=0.0 && clicks==2 && y>=p.down() && p.can_edit_reading(o) {
         if p.page.edit_start(x,y - p.down()) is .Some(at) {
             p.editor.at = .Some(at)
             let tag = o.settings.prefs.edit_mode()
@@ -483,6 +514,12 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     p.find.focus = false
     if !p.ready { return }
     let at = y - down
+    if x>=0.0 && x<22.0 && !p.split.routing {
+        if p.rail_hit(at) is .Some(target) && paper_of(papers,p.id) is .Some(i) {
+            p.page.go(papers[i].syntax(),papers[i].content(),target,8.0)
+            return
+        }
+    }
     if x > p.column() - 16.0 {
         if p.page.knob() is .Some(r) {
             let inside = at >= r.y && at < r.y + r.h
@@ -565,6 +602,7 @@ fn Pane.stop(p: Pane) -> Option<Stop> {
 }
 
 fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    p.note=NotePopup {}
     let low = url.lower()
     if note == 0 && (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")) {
         o.copied = "open $url"
@@ -768,6 +806,20 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
+        if d.panes[k].tab_focus!=0 {
+            d.panes[k].tab_focus=0
+            Mac.tab_focus(host,0)
+        }
+        if tag==FOCUS_TABS || tag==LAST_TAB || tag==NEXT_TAB || tag==PREV_TAB {
+            if d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
+            if d.panes[k].picker.kind!=0 && !d.panes[k].picker.docked { d.panes[k].dismiss_picker() }
+            return d.tab_order(k,tag)
+        }
+        if tag==READ_MODE {
+            if d.panes[k].editor.client!=0 { d.command(papers,EDIT,host,jobs) }
+            return
+        }
+        if d.panes[k].note.number!=0 { d.panes[k].note=NotePopup {}; d.panes[k].dirty=true }
         if tag == CLOSE_OTHERS || tag == CLOSE_RIGHT {
             for i in 0..d.panes.len() {
                 if i == k || (tag == CLOSE_RIGHT && i < k) { continue }
@@ -903,6 +955,19 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag==TASK && p.editor.client==0 {
+        if !p.can_edit_reading(o) { return }
+        let pair=p.page.picked ?? { return }
+        let i=paper_of(papers,p.id) ?? { return }
+        let start=p.page.source_of(std.num.min(pair.0,pair.1))
+        let end=p.page.source_of(std.num.max(pair.0,pair.1))
+        let at=page.selected_task(papers[i].syntax(),papers[i].content(),start,end) ?? { return }
+        p.editor.at=.Some(at)
+        p.editor.commands.push(SOURCE)
+        p.editor.commands.push(TASK)
+        p.editor.commands.push(EDIT)
+        return
+    }
     if tag == SECTION || tag == OUTLINE_SECTION {
         if !p.ready || p.part || p.editor.client != 0 { return }
         let i = paper_of(papers,p.id) ?? { return }
@@ -912,7 +977,9 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             if p.revision!=picked.1 { return p.tell("The document changed. Choose the section again.") }
             at = picked.0
         }
-        let source = page.section(papers[i].syntax(),papers[i].content(),at)
+        let source = if tag==OUTLINE_SECTION {
+            page.heading_section(papers[i].syntax(),papers[i].content(),at) ?? { return p.tell("Choose the heading again.") }
+        } else { page.section(papers[i].syntax(),papers[i].content(),at) }
         if source == "" { return p.tell("No Markdown section at this position.") }
         if o.testing || o.headless { p.put_away(mut o,source) }
         else if ui.WindowHost.clipboard_write(p.host,std.bytes.of_str(source)) == 0 { p.tell("Could not write to the clipboard.") }

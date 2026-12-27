@@ -613,6 +613,16 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
+        if ([step isEqual:@"settings-toggle"]) {
+            [preferences.disclosure performClick:nil];
+            return [preferences.disclosure.title isEqual:value];
+        }
+        if ([step isEqual:@"settings-fit"]) {
+            NSWindow *panel = preferences.window;
+            NSScrollView *scroll = panel.contentView.subviews.firstObject;
+            CGFloat gap = NSHeight(scroll.contentView.bounds)-NSHeight([scroll.documentView bounds]);
+            return panel && gap<=1 && (gap>=-1 || NSHeight(panel.frame)>=NSHeight((panel.screen ?: NSScreen.mainScreen).visibleFrame)-1);
+        }
         if ([step isEqual:@"settings-picture"]) return framePicture(preferences.window,value,NO);
         if ([step isEqual:@"locked-routes"]) {
             if (![find_item(NSApp.mainMenu,44).title isEqual:@"Unlock Tab"]) return 0;
@@ -638,6 +648,18 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
                 if (nearbyRoot(name,home)) return 0;
             return nearbyRoot(@"/Users/Proof/Docs",home) && nearbyRoot(@"/tmp/project",home);
+        }
+        if ([step isEqual:@"font-list"]) {
+            NSPopUpButton *font=(NSPopUpButton *)preferences.fields[10];
+            if (![font.titleOfSelectedItem isEqual:value]) return NO;
+            for (NSString *name in @[@"Apple Color Emoji",@"Apple Symbols",@"Symbol",@"Zapf Dingbats",@"Wingdings 2",
+                                     @"Webdings",@"Apple Braille",@"LastResort",@"Segoe MDL2 Assets",@"Noto Sans Math"])
+                if (textFamily(name) || [font itemWithTitle:name]) return NO;
+            for (NSString *name in @[@"New York",@"Charter",@"Noto Sans",@"Arial",@"Lexicon",@"STIX Two Text",@"ui-serif",@"SF Pro Text"])
+                if (!textFamily(name)) return NO;
+            for (NSString *name in @[@"system-ui",@"ui-serif",@"serif",@"sans-serif",@"ui-monospace",@"New York",@"Arial"])
+                if (![font itemWithTitle:name]) return NO;
+            return YES;
         }
         if ([step isEqual:@"setting"] || [step isEqual:@"setting-is"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];

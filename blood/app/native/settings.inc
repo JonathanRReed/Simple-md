@@ -18,22 +18,52 @@ static void setSetting(NSControl *c, NSInteger value) {
 - (BOOL)isFlipped { return YES; }
 @end
 
+static BOOL textFamily(NSString *name) {
+    static NSRegularExpression *exclude;
+    if (!exclude) exclude=[NSRegularExpression regularExpressionWithPattern:
+        @"emoji|symbol|dingbat|wingding|webding|braille|last *resort|ornament|pictograph|music|engraver|segoe mdl2 assets|(^|[ -])(icons?|math|extras?)($|[ -])"
+        options:NSRegularExpressionCaseInsensitive error:nil];
+    return name.length && ![name hasPrefix:@"."] && [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=160 &&
+        ![exclude firstMatchInString:name options:0 range:NSMakeRange(0,name.length)];
+}
+
 @interface SmPreferences : NSObject
 @property NSWindow *window;
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
+@property NSButton *disclosure;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
 static SmPreferences *preferences;
 
 @implementation SmPreferences
 - (void)change:(NSControl *)sender {
-    add(9,(int32_t)sender.tag,(uint64_t)settingValue(sender),nil);
+    NSString *name=nil;
+    if (sender.tag==10 || sender.tag==18 || sender.tag==19) {
+        name=((NSPopUpButton *)sender).titleOfSelectedItem;
+        if ([name isEqual:@"System"]) name=@"system-ui";
+    }
+    add(9,(int32_t)sender.tag,(uint64_t)settingValue(sender),name);
+}
+- (void)fitControls {
+    NSScrollView *scroll = _window.contentView.subviews.firstObject;
+    [_window.contentView layoutSubtreeIfNeeded];
+    CGFloat height = ceil([scroll.documentView fittingSize].height);
+    NSScreen *screen = _window.screen ?: NSScreen.mainScreen;
+    NSRect frame = _window.frame;
+    CGFloat top = NSMaxY(frame);
+    CGFloat chrome = NSHeight(frame) - NSHeight(_window.contentView.bounds);
+    _window.contentMaxSize = NSMakeSize(CGFLOAT_MAX,height);
+    frame.size.height = MIN(height + chrome, NSHeight(screen.visibleFrame));
+    frame.origin.y = MAX(NSMinY(screen.visibleFrame), top - NSHeight(frame));
+    [_window setFrame:[_window constrainFrameRect:frame toScreen:screen] display:YES];
+    [_window.contentView layoutSubtreeIfNeeded];
 }
 - (void)expand:(NSButton *)sender {
     _more.hidden = sender.state==NSControlStateValueOff;
     sender.title = _more.hidden ? @"More" : @"Less";
+    [self fitControls];
     if (!_more.hidden) [_more scrollRectToVisible:_more.bounds];
     else [((NSScrollView *)_window.contentView.subviews.firstObject).contentView scrollToPoint:NSZeroPoint];
 }
@@ -53,11 +83,19 @@ static SmPreferences *preferences;
     NSArray *labels = @[@"Appearance",@"Light theme",@"Dark theme",@"Reading style",@"Size",
         @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
         @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
-        @"Autosave",@"Open Quickly",@"Always show document info"];
+        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font"];
     NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
+    NSArray *families=[NSFontManager.sharedFontManager.availableFontFamilies sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
+    NSMutableArray *prose=[@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"] mutableCopy];
+    NSMutableArray *code=[@[@"ui-monospace",@"Menlo",@"Monaco",@"Courier New",@"Courier"] mutableCopy];
+    for (NSString *name in [@[@"system-ui",@"ui-serif",@"serif",@"sans-serif",@"ui-monospace",@"New York"] arrayByAddingObjectsFromArray:families ?: @[]]) {
+        if (!textFamily(name)) continue;
+        if (![prose containsObject:name]) [prose addObject:name];
+        if (![code containsObject:name]) [code addObject:name];
+    }
     NSDictionary *choices = @{@0:@[@"System",@"Light",@"Dark"],@1:themes,@2:themes,@3:@[@"Editorial",@"GitHub"],
         @8:@[@"Live Preview",@"Side by Side",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
-        @10:@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"],
+        @10:prose,@18:prose,@19:code,
         @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"All open folders"]};
     NSMutableArray *fields = [NSMutableArray array];
     _values = [NSMutableDictionary dictionary];
@@ -80,10 +118,11 @@ static SmPreferences *preferences;
     _notice = [NSTextField wrappingLabelWithString:@""];
     [_notice.widthAnchor constraintEqualToConstant:472].active = YES;
     [body addArrangedSubview:_notice];
-    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@6,@7,@17,@13,@14,@16,@9]) {
+    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9]) {
         NSInteger i=key.integerValue;
         if (i==5) {
             NSButton *more = [NSButton buttonWithTitle:@"More" target:self action:@selector(expand:)];
+            _disclosure = more;
             [more setButtonType:NSButtonTypePushOnPushOff];
             [body addArrangedSubview:more];
             group = [NSStackView stackViewWithViews:@[]];
@@ -153,12 +192,20 @@ static NSImage *swatch(const uint32_t *colors) {
 }
 
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
-                    const uint8_t *issue, size_t n) {
+                    const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames) {
     @autoreleasepool {
         if (open && !preferences) preferences = [SmPreferences new];
         SmPreferences *p=preferences;
         if (!p || count!=p.fields.count || length!=24) return;
         for (NSUInteger i=0;i<count;i++) setSetting(p.fields[i],v[i]);
+        NSArray *custom=[text_of(names,sizeNames) componentsSeparatedByString:@"\n"];
+        for (NSUInteger i=0;i<MIN(3,custom.count);i++) {
+            NSString *name=custom[i];
+            if (!name.length) continue;
+            NSPopUpButton *field=(NSPopUpButton *)p.fields[i==0 ? 10 : 17+i];
+            if (![field itemWithTitle:name]) [field addItemWithTitle:name];
+            [field selectItemWithTitle:name];
+        }
         for (NSNumber *i in @[@4,@10,@11,@12]) p.fields[i.unsignedIntegerValue].enabled = !v[3];
         for (NSInteger i=0;i<8;i++)
             [(NSSegmentedControl *)p.fields[1+i/4] setImage:swatch(colors+3*i) forSegment:i%4];
@@ -181,6 +228,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         p.sample.preferredMaxLayoutWidth=v[3] ? 472 : MIN(472, (40+v[12])*size*.36);
         p.sample.attributedStringValue=[[NSAttributedString alloc] initWithString:@"We crossed the footbridge at dawn. Across the lake, the first ferry pulled away from the pier."
             attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:tabColor(theme[1]),NSParagraphStyleAttributeName:style}];
+        [p fitControls];
         if (open && !testBoard) [p.window makeKeyAndOrderFront:nil];
     }
 }

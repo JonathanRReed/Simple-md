@@ -182,3 +182,54 @@ test "footnote return links point to each mention" {
         assert targets.len() == 2 && targets[0] == 1 && targets[1] == 7
     }
 }
+
+test "footnote targets use each document's label even beside an identically named heading" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for label in ["harbor","bridge"] {
+            let raw="# $label\n\nNorth[^$label] and south[^other].\n\n[^$label]: The **north** pier.\n\n[^other]: Ferry stop.\n"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            assert p.settle(tree,doc.text())
+            let refs=p.references_in_view()
+            assert refs.len()==2 && refs[0].number==1 && refs[1].number==2
+            assert tree.headings_in(std.bytes.of_str(raw))[0].anchor==label
+            let target=p.note_at(1) ?? { assert false; return }
+            assert target>=p.len && p.source_of(target)==raw.find("[^$label]:")?
+            assert p.note_text(tree,doc.text(),1)=="The north pier."
+            assert p.note_text(tree,doc.text(),2)=="Ferry stop."
+        }
+    }
+}
+
+test "reader double click starts only in prose, outside links and preformatted code" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="[Pier](walk.md)\n\n```\nsample\n```\n\nWalk.\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        assert p.settle(tree,doc.text())
+        let y= -p.into
+        let tested=0u64
+        for b in p.blocks {
+            if !b.laid.rows.is_empty() {
+                let r=b.laid.rows[0]
+                let start=p.edit_start(p.left+r.x+3.0,y+r.top+r.height/2.0)
+                if b.from==raw.find("Walk.")? { assert start==.Some(b.from) } else { assert start is .None }
+                tested+=1
+            }
+            y+=b.laid.height
+        }
+        assert tested==3
+    }
+}

@@ -29,35 +29,94 @@ fn Outline.load(mut o: Outline, paper: Paper) {
     o.filter()
 }
 
-// Keep source order for ties. Prefer a word start, then a compact match.
-fn heading_rank(title: str, query: str) -> u64 {
-    if query == "" { return 0 }
-    let lower = title.lower()
-    if lower == query { return 0 }
-    if lower.starts_with(query) { return 1 }
-    if lower.contains(query) {
-        for i in 1..lower.len() {
-            if !lower.is_char_boundary(i) || !lower[i..lower.len()].starts_with(query) { continue }
-            let prev = lower.byte(i-1)
-            if prev == ' ' || prev == '-' || prev == '_' || prev == '/' { return 2 }
-            if lower.len() == title.len() && title.byte(i) >= 'A' && title.byte(i) <= 'Z' && prev >= 'a' && prev <= 'z' { return 2 }
-        }
-        return 3
-    }
-    let at = 0u64
-    let first = 0u64
-    for i in 0..lower.len() {
-        if lower.byte(i) != query.byte(at) { continue }
-        if at == 0 { first = i }
-        at += 1
-        if at == query.len() { return 4+i-first }
-    }
-    std.u64.MAX
+// Keep the byte positions that the text shaper needs. The scorer and
+// the highlighter must choose the same occurrence of each token.
+struct HeadingMatch { score: u64 = std.u64.MAX, bytes: Vec<u64> = [] }
+
+fn heading_query(raw: str) -> str {
+    let q=raw.trim().lower()
+    let i=0u64
+    while i<q.len() && (q.byte(i)=='.' || q.byte(i)=='/') { i+=1 }
+    q[i..q.len()].trim().clone()
 }
 
-fn Outline.filter(mut o: Outline) {
+// At the first differing letter try a substitution, a transposition or
+// a stray query letter. A missing query letter already matched as a gap.
+priv fn typo_length(s: str,q: str) -> u64 {
+    if q.len()<3 || q.len()>64 || s.len()+1<q.len() { return 0 }
+    let i=0u64
+    while i<q.len() && i<s.len() && q.byte(i)==s.byte(i) { i+=1 }
+    if i==q.len() { return i }
+    if s.len()>=q.len() {
+        if s[i+1..q.len()]==q[i+1..q.len()] { return q.len() }
+        if i+1<q.len() && s.byte(i)==q.byte(i+1) && s.byte(i+1)==q.byte(i) && s[i+2..q.len()]==q[i+2..q.len()] { return q.len() }
+    }
+    if q.len()>=4 && s[i..q.len()-1]==q[i+1..q.len()] { return q.len()-1 }
+    0
+}
+
+priv fn token_match(title: str,lower: str,q: str) -> HeadingMatch {
+    let m=HeadingMatch {}
+    if (try lower.find(q)) is .Ok(at) {
+        m.score=if lower==q { 0 } else if at==0 { 1 } else { 3 }
+        if at>0 {
+            let prev=lower.byte(at-1)
+            if prev==' ' || prev=='-' || prev=='_' || prev=='/' ||
+                (title.len()==lower.len() && title.byte(at)>='A' && title.byte(at)<='Z' && prev>='a' && prev<='z') { m.score=2 }
+        }
+        for i in at..at+q.len() { m.bytes.push(i) }
+        return m
+    }
+    let k=0u64
+    for i in 0..lower.len() {
+        if lower.byte(i)!=q.byte(k) { continue }
+        m.bytes.push(i)
+        k+=1
+        if k==q.len() { m.score=4+i-m.bytes[0]; return m }
+    }
+    m.bytes.clear()
+    if q.len()<3 || q.len()>64 { return m }
+    // Never take a substring in the middle of a UTF-8 scalar.
+    for b in std.bytes.of_str(q) { if b>=128 { return m } }
+    for i in 0..lower.len() {
+        if lower.byte(i)>=128 { continue }
+        let end=std.num.min(i+q.len(),lower.len())
+        let ascii=true
+        for j in i..end { if lower.byte(j)>=128 { ascii=false; break } }
+        if !ascii { continue }
+        let n=typo_length(lower[i..end],q)
+        if n==0 { continue }
+        m.score=1000+i
+        for j in i..i+n { m.bytes.push(j) }
+        break
+    }
+    m
+}
+
+fn heading_match(title: str,query: str) -> HeadingMatch {
+    let lower=title.lower()
+    let q=heading_query(query)
+    let out=HeadingMatch { score:0 }
+    if q=="" { return out }
+    if lower.contains(q) { return token_match(title,lower,q) }
+    for token in q.replace("\t"," ").split(" ") {
+        if token=="" { continue }
+        let m=token_match(title,lower,token)
+        if m.score==std.u64.MAX { return HeadingMatch {} }
+        out.score+=m.score
+        for b in m.bytes { if !out.bytes.contains(b) { out.bytes.push(b) } }
+    }
+    out.bytes.sort_by { a,b => a.cmp(b) }
+    out
+}
+
+fn heading_rank(title: str,query: str) -> u64 { heading_match(title,query).score }
+
+fn Outline.filter(mut o: Outline) { o.best(200) }
+
+fn Outline.best(mut o: Outline,limit: u64) {
     o.rows.clear()
-    let query = o.query.trim().lower()
+    let query = heading_query(o.query)
     o.cursor = 0
     let scores: Vec<u64> = []
     for i in 0..o.headings.len() {
@@ -70,6 +129,7 @@ fn Outline.filter(mut o: Outline) {
         o.rows.sort_by { a,b =>
             if scores[a] == scores[b] { a.cmp(b) } else { scores[a].cmp(scores[b]) }
         }
+        if o.rows.len()>limit { o.rows.truncate(limit) }
     }
     o.first = 0
     o.active = std.u64.MAX
@@ -144,7 +204,79 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let row = box(x + INSET, top, width - 16.0, ROW)
         let on = k == p.outline.active
         if on || (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0+p.left(), p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, CORNER), true) }
-        let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 21.0, LABEL, if on { 600 } else { 400 }, if on { link } else { ink }, row, true)
+        let left=x+13.0+h.level.saturating_sub(1).to_f32()*10.0
+        p.stage.result_title(h.title,q,if on && q=="" { 600 } else { 400 },if on { link } else { ink },box(left,top,width-left-INSET,ROW))
         top += ROW
+    }
+}
+
+fn animate_chrome(p: Preferences,reduce: bool) -> bool { p.motion && !reduce }
+
+/// Draw a bounded sample in the margin. Use the same positions for clicks.
+fn rail_y(at: u64,length: u64,room: f32) -> f32 {
+    12.0+std.f32.floor((room-24.0)*at.to_f32()/std.num.max(1,length).to_f32())
+}
+
+struct Rail {
+    revision: u64 = 0
+    depth: u32 = 0
+    capacity: u64 = 0
+    marks: Vec<(u64,u32)> = []
+}
+
+// Sample after filtering so a run of deep headings cannot hide a chapter.
+// Keep the targets far enough apart for the six-point click tolerance.
+fn Rail.update(mut r: Rail,headings: [(u64,u32)],revision: u64,depth: u32,room: f32) {
+    let capacity=std.num.clamp((room-24.0)/16.0,2.0,120.0).to_u64()
+    if r.capacity==capacity && r.revision==revision && r.depth==depth { return }
+    r.capacity=capacity
+    r.revision=revision
+    r.depth=depth
+    r.marks.clear()
+    let n=0u64
+    for h in headings { if h.1<=depth { n+=1 } }
+    if n==0 { return }
+    let count=std.num.min(n,capacity)
+    let i=0u64
+    for h in headings {
+        if h.1>depth { continue }
+        if i==r.marks.len()*(n-1)/std.num.max(1,count-1) { r.marks.push(h) }
+        i+=1
+    }
+}
+
+fn Pane.has_rail(p: Pane) -> bool {
+    p.rail_depth!=0 && !p.zen && p.page.left>=28.0 && p.summary.done && !p.summary.headings.is_empty() && p.page.most()>24.0
+}
+
+fn Pane.rail_hit(p: Pane,y: f32) -> Option<u64> {
+    if !p.has_rail() { return .None }
+    let best: Option<u64> = .None
+    let gap=6.0f32
+    for (at,_) in p.rail.marks {
+        let d=std.f32.abs(rail_y(at,p.page.len,p.room())-y)
+        if d<gap { gap=d; best=.Some(at) }
+    }
+    best
+}
+
+fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
+    if !p.has_rail() { return }
+    let room=p.room()
+    let down=p.down()
+    let left=p.left()
+    p.rail.update(p.summary.headings,p.revision,p.rail_depth,room)
+    let marks=p.rail.marks.view_of()
+    if marks.is_empty() { return }
+    let here=p.page.reading().0
+    let active=marks[0].0
+    for (at,_) in marks { if at<=here { active=at } }
+    for (at,level) in marks {
+        let y=down+rail_y(at,p.page.len,room)
+        let on=at==active
+        let ink=if on { page.solid(p.theme.link,255) } else { page.solid(p.theme.muted,120) }
+        let w=16.0-level.to_f32()*1.8
+        let mark=box(left+8.0,y,w,if on { 2.0 } else { 1.0 })
+        p.stage.quad(plain(mark,all,ink,0,0.5),true)
     }
 }

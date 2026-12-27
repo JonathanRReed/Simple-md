@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 60 | 156 |
-| partly | 96 | 859 |
-| missing | 77 | 468 |
+| works | 79 | 209 |
+| partly | 104 | 859 |
+| missing | 69 | 415 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -71,31 +71,37 @@ A working group has evidence for every check. A partial group names what the pro
 | Copy diagram and formula source | READ 7-8, 47-48 | 4 | missing |  |
 | Missing and local images | READ 9-10, 54, 75-76, 78, 118, 121 | 8 | partly | `blood/app/proof/hostile.py` checks blocked inputs. |
 | Network images | READ 77 | 1 | not wanted | The reader never fetches a document resource. |
-| Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` checks thousands, percentages, time, byte units, mixed case and numbered labels in both directions. |
-| Sort and scroll tables | READ 12, 14-15 | 3 | missing |  |
-| Copy complex cells as TSV | READ 23-24 | 2 | missing |  |
-| Cycle and zoom images | READ 27-30 | 4 | works | `blood/app/proof/viewer` checks both directions, actual size, all nine zoom steps and reset to fit. |
-| View and zoom pictures | READ 26, 31, 104, 106, 117 | 5 | partly | `blood/app/proof/viewer` advances and dismisses in two modes. |
+| Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` runs "table sorts text, percentages, durations and byte sizes with blanks last" in both directions, including thousands, mixed case and numbered labels. |
+| Sort and scroll tables | READ 12, 14-15 | 3 | works | `blood/pkg/page/table_tests.blood` checks "table header follows a jump across slices and gives links priority" and "table with one body row offers no sort hit or column command". |
+| Copy complex cells as TSV | READ 23-24 | 2 | works | `blood/pkg/page/table_tests.blood` checks "table TSV flattens breaks and fills spans within each row group". |
+| Cycle and zoom images | READ 27-30 | 4 | works | `blood/app/proof/reader_keys.py` and `blood/app/proof/viewer` check both directions, actual size, all nine zoom steps and reset to fit. |
+| Linked pictures and focus | READ 26, 31 | 2 | works | `blood/app/proof/reader_keys.py` checks that Option+Enter opens the picture and Enter jumps to its local heading. Escape restores reader key handling at the original scroll offset. |
+| Other viewer controls | READ 104, 106, 117 | 3 | partly | `blood/app/proof/reader_keys.py` checks the scroll position and keyboard routing after Escape. `blood/app/proof/viewer` covers two modes. |
 | Inspect a diagram | READ 32-35 | 4 | missing |  |
-| Preview and follow footnotes | READ 36-40, 82, 90, 116 | 8 | partly | `blood/pkg/page/select_tests.blood` checks return links. |
-| Estimate reading time | READ 50 | 1 | works | `blood/app/picker_tests.blood` checks zero words and both sides of the 230 word boundary. |
-| Count prose and selections | READ 42-44, 46, 92-98, 105 | 12 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
+| Preview and follow footnotes | READ 36-40 | 5 | works | "footnote hover waits 100 ms and leaves 180 ms to reach the popup" in `blood/app/notes_tests.blood` checks both deadlines. `blood/app/proof/reader_keys.py` checks Tab, Shift+Tab, Escape and Enter. |
+| More footnote interactions | READ 82, 90, 116 | 3 | partly | `blood/pkg/page/select_tests.blood` checks return links to repeated mentions. |
+| Estimate reading time | READ 50 | 1 | works | `blood/app/picker_tests.blood` runs "picker reports at least one minute and rounds up at 230 words". |
+| Count characters and selections | READ 42, 44, 46 | 3 | works | The "reader statistics" cases in `blood/pkg/page/summary_tests.blood` check Unicode, markup, separate counts and the two million unit limit. `blood/app/proof/reader_keys.py` checks both footer labels. |
+| Wait for idle | READ 43 | 1 | works | "reader counts restart after 350 ms idle" in `blood/app/notes_tests.blood` checks the deadline and a second edit. |
+| Other prose counts | READ 92-98, 105 | 8 | partly | `blood/pkg/page/summary_tests.blood` checks visible prose. |
 | Require a closing metadata fence | READ 87 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks a closed block and an unfinished one. |
 | Expand metadata | READ 52-53, 86, 88-89, 91 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks the metadata parser. Clicks remain open. |
-| Read commands and protected click targets | READ 56, 101, 119 | 3 | missing |  |
-| Zoom shortcuts | READ 58-59 | 2 | works | `blood/app/proof/preferences.py` invokes Zoom Out and Actual Size. |
+| Read shortcut | READ 56 | 1 | works | "reader shortcuts separate Read, Actual Size and Zoom Out" in `blood/app/notes_tests.blood` checks the modifiers. `blood/app/proof/reader_keys.py` switches to Read twice. |
+| Protected click targets | READ 101 | 1 | partly | "reader double click starts only in prose" in `blood/pkg/page/select_tests.blood` checks links and code. `blood/app/proof/reader_keys.py` checks a read-only file. |
+| Toggle the first selected task | READ 119 | 1 | works | "reader task selection excludes parents" in `blood/pkg/page/summary_tests.blood` checks nested lists. `blood/app/proof/reader_keys.py` checks successive toggles in Read against exact source bytes. |
+| Zoom shortcuts | READ 58-59 | 2 | works | `blood/app/proof/preferences.py` invokes Zoom Out and Actual Size. The "reader shortcuts" test in `blood/app/notes_tests.blood` checks the modifiers. |
 | Derive a safe title | READ 64-65 | 2 | partly | `blood/pkg/page/summary_tests.blood` checks title precedence. |
 | Render a labeled alert | READ 67 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks the alert title and ordinary quote output. |
 | Render tasks | READ 66 | 1 | partly | `blood/app/proof/controls` checks both task states. |
 | Highlight and copy code | READ 68-70, 74, 85, 103, 108-114 | 13 | partly | `blood/app/proof/controls` checks fence contents. |
 | Limit formula rendering | READ 73, 120 | 2 | missing |  |
 | Refresh anchors and references | READ 79-81 | 3 | partly | `blood/pkg/markdown/extras_tests.blood` checks heading slugs. |
-| Show reading progress | READ 115 | 1 | missing |  |
+| Show reading progress | READ 115 | 1 | works | "reader progress starts past 24 points of travel and clamps at the end" in `blood/app/notes_tests.blood` checks the bar geometry and threshold. |
 | Choose picture sources | GH 5-7, 12, 26 | 5 | missing |  |
 | Compare GitHub articles | GH 8-11, 32 | 5 | missing |  |
 | Autolinks and inline syntax | GH 14, 25, 27-28 | 4 | partly | `blood/pkg/markdown/extras_tests.blood` checks address parsing. |
 | Recognize GitHub math | GH 19, 22-24, 31, 33 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks math delimiters. |
-| Disambiguate footnote targets | GH 29-30 | 2 | missing |  |
+| Disambiguate footnote targets | GH 29-30 | 2 | works | "footnote targets use each document's label" in `blood/pkg/page/select_tests.blood` checks two documents and heading collisions. `blood/app/proof/reader_keys.py` jumps to the note. |
 | Preserve MDX tab views | MDX 13, 16-17 | 3 | missing |  |
 | Edit prose around components | MDX 18-19, 47, 50, 52-54 | 7 | partly | `blood/pkg/markdown/mdx_tests.blood` checks inert ranges. |
 | Render MDX text and math | MDX 20-21, 30-33, 39 | 7 | partly | `blood/app/proof/mdx_pages.py` checks text in exported pages. |
@@ -112,10 +118,14 @@ A working group has evidence for every check. A partial group names what the pro
 | Browse tasks | NAV 20-22 | 3 | partly | `blood/app/proof/picker` selects the second task. |
 | Return to a passage after a rewrite | NAV 31, 58 | 2 | missing |  |
 | Prefer word starts and compact heading matches | NAV 32-33, 37 | 3 | works | `blood/app/picker_tests.blood` compares word, camel case, substring and subsequence matches. |
-| Rank outline matches | NAV 34-36, 38 | 4 | missing |  |
+| Rank outline matches | NAV 34-36, 38 | 4 | works | "outline ranks tokens" and "outline limits ranked results" in `blood/app/outline_tests.blood` check byte highlights, token order, one edit, ties and zero results. `blood/app/proof/outline_levels.py` jumps with a transposed query. |
 | Select sections by heading range | NAV 39-42, 44, 46 | 6 | works | `blood/pkg/page/summary_tests.blood` checks six levels, both fence types, Setext, thematic breaks, empty sections, final headings and offsets after metadata. |
-| Recognize heading levels and ranges | NAV 43, 45 | 2 | missing |  |
-| Display tab titles and overflow | TAB 1-9, 34-37, 39, 63, 101-108 | 23 | missing |  |
+| Recognize heading levels and ranges | NAV 43, 45 | 2 | works | "outline section keeps CR and CRLF after BOM and rejects stale positions" in `blood/pkg/page/summary_tests.blood` checks exact source bytes. |
+| Top tabs, paths and sizes | TAB 1-2, 4, 36-37, 101 | 6 | works | `blood/app/proof/tab_strip.py` checks the native strip, path tooltip, maximum width, pin width, gap and selected tab after a resize and a keyboard jump. |
+| Wheel scrolling | TAB 34-35 | 2 | partly | `blood/app/proof/tab_strip.py` scrolls the ordinary tabs with the first pin fixed. The other wheel modes need tests. |
+| Duplicate names and visible endings | TAB 3, 105-106 | 3 | works | `blood/app/proof/tab_strip.py` checks two matching ancestors, the differing folder and the last seven units in the labels drawn at 740 points. |
+| Recent files | TAB 108 | 1 | works | "tab recent names include the first differing ancestor" in `blood/app/tabs_tests.blood` compares three paths. |
+| More tab titles and controls | TAB 5-9, 39, 63, 102-104, 107 | 11 | missing |  |
 | Resize and hide the tab sidebar | TAB 10-12, 114, 116-117, 134 | 7 | missing |  |
 | Reveal Zen controls | TAB 13, 38, 131 | 3 | partly | `blood/app/proof/zen` toggles chrome. |
 | Reorder tabs by dragging | TAB 14 | 1 | works | `blood/app/proof/tabs.py` drags the first tab and reads its new position through accessibility. |
@@ -131,7 +141,10 @@ A working group has evidence for every check. A partial group names what the pro
 | Split the window | TAB 26-30, 110, 118-120, 133, 139 | 11 | partly | `blood/app/proof/split` checks focus in two panes. |
 | Search commands and tabs | TAB 32-33, 125-127, 138 | 6 | partly | `blood/app/proof/picker` invokes a filtered command. |
 | Switch by bracket and number shortcuts | TAB 44-45, 123 | 3 | works | `blood/app/proof/tabs.py` checks both shifted brackets, the first eight tabs and the last of twelve. |
-| Navigate tabs by keyboard | TAB 113, 115, 124, 135-136 | 5 | missing |  |
+| Last active tab | TAB 113 | 1 | partly | `blood/app/proof/tab_keys.py` toggles twice in one window. Split panes and replacement need checks. |
+| Tab keyboard navigation | TAB 115, 136 | 2 | partly | `blood/app/proof/tab_keys.py` checks wrapping, Home and End, Escape, Enter and Space on top tabs. "tab arrow keys wrap" in `blood/app/tabs_tests.blood` checks boundaries. The sidebar is still open. |
+| Accessible tab state and close | TAB 135 | 1 | partly | `blood/app/proof/tab_strip.py` checks selection and the pin description. `blood/app/proof/tab_keys.py` requests close with Delete. Edited state and split positions need tests. |
+| Keyboard layout and composition | TAB 124 | 1 | missing |  |
 | Copy and quit by keyboard | TAB 49, 51 | 2 | works | `blood/app/proof/window` checks clipboard text and quit. |
 | Create files and edit by keyboard | TAB 50, 52-53, 141 | 4 | partly | `blood/app/proof/editor` selects all before formatting. |
 | Application and window menus | TAB 54-58, 60-62, 87-89 | 11 | missing |  |
@@ -140,14 +153,19 @@ A working group has evidence for every check. A partial group names what the pro
 | Reload and protect the config | CFG 13-14, 68-69, 71, 92, 95 | 7 | partly | `blood/app/proof/settings.py` checks atomic replacement. |
 | Edit a linked config | CFG 70, 74 | 2 | works | `blood/app/proof/preferences.py` verifies the link and target bytes. |
 | Reject oversized files and FIFOs | CFG 80-81 | 2 | works | `blood/app/proof/config-files.py` checks startup and unchanged file identity. |
-| Set editor and code typography | CFG 18, 36-39, 42-45, 126-129, 145 | 14 | missing |  |
+| Writing and code preferences | CFG 18, 36-39, 42-45, 127 | 10 | works | "config separates writing and code metrics" in `blood/app/config_tests.blood` checks Georgia, Menlo and independent metrics. `blood/app/proof/type_roles.py` switches modes. "Source uses writing metrics" in `blood/pkg/page/source_tests.blood` checks the 1.4 width ratio and gutter. |
+| Code font fallback | CFG 126 | 1 | missing |  |
+| Rendered and inline code | CFG 128-129 | 2 | partly | `blood/app/config_tests.blood` checks rendered code metrics. Ligature and Live Preview glyph checks remain open. |
+| Wrapped Source and horizontal scrolling | CFG 145 | 1 | partly | `blood/pkg/page/source_tests.blood` checks wrapping, the centered column, gutter and horizontal caret reveal. The number size needs a drawing check. |
 | Theme spacing, color and zoom | CFG 19-20, 109-110, 114, 123, 140-144 | 11 | partly | `blood/pkg/page/theme_tests.blood` checks GitHub metrics. |
 | Navigate Settings and diagnose errors | CFG 23, 65, 105-106, 132-133, 137, 139, 149-151 | 11 | partly | `blood/app/proof/settings.py` checks the line number. |
 | Choose an image folder | CFG 24, 35 | 2 | missing |  |
 | Change reading typography | CFG 29, 31-32 | 3 | works | `blood/app/proof/preferences.py` checks defaults, both readers and restart. |
 | Set reading presets in the palette | CFG 116-117 | 2 | works | `blood/app/proof/preferences.py` checks both faces and all three widths. |
-| Browse installed fonts and fallback choices | CFG 87, 119, 124-125, 130-131 | 6 | missing |  |
-| Choose outline depth | CFG 33-34 | 2 | missing |  |
+| Installed text and system fonts | CFG 87, 130 | 2 | works | `blood/app/proof/installed_fonts.py` opens the native font lists and checks exclusions, generic choices, an installed font and a missing configured family. "config retains selected font names" in `blood/app/config_tests.blood` checks all three roles. |
+| Font list order and failures | CFG 131 | 1 | partly | `blood/app/proof/installed_fonts.py` checks the local catalog and system entries. Sorting and error notices still need coverage. |
+| Reading options and missing font fallbacks | CFG 119, 124-125 | 3 | missing |  |
+| Choose outline depth | CFG 33-34 | 2 | works | `blood/app/proof/outline_levels.py` clicks a level four marker with three configurations. `blood/app/outline_tests.blood` checks the defaults. |
 | Set search scope and folder collapse | CFG 48, 54 | 2 | partly | `blood/app/proof/project-links` checks both scopes. |
 | Show or hide the folder list | CFG 53 | 1 | works | `blood/app/proof/preferences.py` hides the command and restores the setting. |
 | Open ordinary files in tabs or windows | CFG 49 | 1 | works | `blood/app/proof/project-links` compares native tab counts before and after the switch. |
@@ -162,7 +180,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Page and Finder preview defaults | CFG 86, 112 | 2 | missing |  |
 | Resolve picker paths, links and math | CFG 88-90 | 3 | missing |  |
 | Wrap selections and match delimiters | SRC 1, 3, 18, 48-49 | 5 | partly | `blood/pkg/session/commands_tests.blood` checks emphasis. |
-| Continue and indent lists | SRC 5, 17, 26-32 | 9 | partly | `blood/pkg/session/commands_tests.blood` checks nested lists. |
+| Continue and indent lists | SRC 5, 17, 26-32 | 9 | partly | `blood/pkg/session/commands_tests.blood` checks nested lists. `blood/app/proof/reader_keys.py` checks successive toggles in Read against exact source bytes. |
 | Unfold the current region | SRC 12 | 1 | works | `blood/app/proof/fold` checks the fold count before and after. |
 | Fold code and frontmatter | SRC 10-11, 44 | 3 | works | `blood/app/proof/writing.py` folds from the body, unfolds and compares the source. |
 | Fold and reveal regions | SRC 13-16, 43, 45-47 | 8 | missing |  |
@@ -295,7 +313,8 @@ A working group has evidence for every check. A partial group names what the pro
 | Reload a crashed renderer | APP 80 | 1 | not wanted | No Electron renderer runs. |
 | Expose the selected picker option | A11Y 2 | 1 | works | `blood/app/proof/routes.py` moves to Brook and reads its row through the native accessibility tree. |
 | Read task, table and navigation states | A11Y 4, 7-10, 12-14, 22-23 | 10 | partly | `blood/app/proof/controls` checks accessibility roles and values. |
-| Reduce motion | A11Y 5-6, 16-19, 27 | 7 | missing |  |
+| Reduce motion | A11Y 5-6 | 2 | works | "outline depth and motion settings round trip and respect Reduce Motion" in `blood/app/outline_tests.blood` checks that either preference disables the Document Info fade. |
+| Animate controls and respond to preference changes | A11Y 16-19, 27 | 5 | missing |  |
 | Keyboard focus and announcements | A11Y 11, 20-21, 24-26 | 6 | partly | `blood/app/proof/picker` checks typing over an editor. |
 | Restrict author markup | SEC 1-10, 45-51, 56-57 | 19 | partly | `blood/app/proof/hostile.py` checks copied text and no connection. |
 | Block active and remote content | SEC 11-14, 18-22, 26, 29, 41-42, 61-64, 68 | 18 | partly | `blood/app/proof/hostile.py` listens for unexpected requests. |
@@ -357,7 +376,7 @@ A working group has evidence for every check. A partial group names what the pro
 | READ-42 | Show prose character count. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Headless picture<br>Blood: No mapped proof | missing |
 | READ-43 | Recompute reading statistics after 350 ms of idle time. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Timed interaction test<br>Blood: No mapped proof | missing |
 | READ-44 | Count the selection separately. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| READ-45 | Exclude frontmatter, fenced and indented code, import lines, markup and link destinations. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Fixture test<br>Blood: `blood/pkg/page/summary_tests.blood` | partly |
+| READ-45 | Exclude frontmatter, fenced and indented code, import lines, markup and link destinations. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Fixture test<br>Blood: `blood/pkg/page/summary_tests.blood` checks "reader statistics count visible characters" and "prose counts static HTML and MDX children" | works |
 | READ-46 | Stop full prose counts above 2,000,000 characters. | `app/src/shared/prose-count.ts` `app/src/renderer/prose-counter.ts` `app/src/renderer/pane.ts`<br>`app/test/prose-count.test.ts` | Fixture test<br>Blood: No mapped proof | missing |
 | READ-47 | Copy a diagram as SVG with its namespace and viewBox. | `app/src/renderer/diagrams.ts` `app/src/renderer/read-image-view.ts`<br>`app/test/reader-superpowers-dom.test.ts` | Clipboard comparison<br>Blood: No mapped proof | missing |
 | READ-48 | Omit diagram controls from printed output. | `app/src/renderer/diagrams.ts` `app/src/renderer/style.css`<br>`app/test/reader-superpowers-dom.test.ts` | Inspect printed PDF<br>Blood: No mapped proof | missing |
@@ -830,8 +849,8 @@ A working group has evidence for every check. A partial group names what the pro
 | CFG-37 | Set Live text size and scale Source text from it with `writing-font-size`. Default `19`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-38 | Set editor line height with `writing-line-height`. Default `1.68`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-39 | Set the writing column width in characters with `writing-content-width`. Default `58`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
-| CFG-40 | Wrap Source and Side by side lines with `source-wrap`. Default `true`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` | works |
-| CFG-41 | Number Source and Side by side lines with `source-line-numbers`. Default `false`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` | works |
+| CFG-40 | Wrap Source and Side by side lines with `source-wrap`. Default `true`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` and `blood/app/proof/type_roles.py` in Source and Side by Side | works |
+| CFG-41 | Number Source and Side by side lines with `source-line-numbers`. Default `false`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` and `blood/app/proof/type_roles.py` in Source and Side by Side | works |
 | CFG-42 | Choose the face for code and Source with `code-font-family`. Default `ui-monospace`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-43 | Set code size in pixels with `code-font-size`. Default `14`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-44 | Set code line height with `code-line-height`. Default `1.55`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |

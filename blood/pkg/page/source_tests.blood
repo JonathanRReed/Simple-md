@@ -173,3 +173,31 @@ test "wrapped long ASCII line keeps the caret and bounded neighboring rows" {
         }
     }
 }
+
+test "Source uses writing metrics and scrolls unwrapped text to the caret" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="word ".repeat(90)
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let s=Source.new()
+        defer s.clear()
+        let t=Theme.make(false,1.0)
+        t.writing_size=20
+        t.writing_height=150
+        t.writing_width=40
+        s.numbers=true
+        s.layout(tree,doc.text(),t,1000.0,700.0,0,true)
+        assert s.pitch==25.5 && s.rows.len()>1
+        assert s.rows[0].x==262.0 && s.gutter==198.0
+        s.wrap=false
+        s.layout(tree,doc.text(),t,1000.0,700.0,raw.len(),true)
+        assert s.rows.len()==1 && s.horizontal>0.0 && s.rows[0].caret(raw.len())<=1000.0
+        s.wrap=true
+        s.layout(tree,doc.text(),t,1000.0,700.0,0,true)
+        assert s.horizontal==0.0
+    }
+}

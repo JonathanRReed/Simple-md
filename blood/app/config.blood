@@ -8,11 +8,25 @@ struct Preferences {
     dark: u32 = 0
     github: bool = false
     reading_size: u32 = 19
+    reading_font: FontName = FontName {}
+    writing_font: FontName = FontName {}
+    code_font: FontName = FontName {}
+    writing_face: u32 = 0
+    writing_size: u32 = 19
+    writing_height: u32 = 168
+    writing_width: u32 = 58
+    code_face: u32 = 0
+    code_size: u32 = 14
+    code_height: u32 = 155
+    code_width: u32 = 100
     face: u32 = 0
     height: u32 = 168
     width: u32 = 58
     window: bool = false
     keep_info: bool = false
+    rail: bool = true
+    levels: u32 = 3
+    motion: bool = true
     folders: bool = true
     autosave: bool = true
     everywhere: bool = false
@@ -41,8 +55,11 @@ priv const LOOKS: [str;3] = ["system","light","dark"]
 priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
-priv const KEYS: [str;20] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
-    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info"]
+priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
+priv const KEYS: [str;31] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+    "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
+    "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
+    "code-font-family","code-font-size","code-line-height","code-content-width"]
 
 priv fn choice(value: str, names: [str]) -> Option<u32> {
     for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
@@ -75,23 +92,32 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             if v != "github" && v != "editorial" { return "Expected editorial or github." }
             p.github = v == "github"
         }
-        "reading_size" | "reading-font-size" => {
+        "reading_size" | "reading-font-size" | "writing-font-size" | "code-font-size" => {
             let n = std.num.parse_u64(value) ?? 0
             if n < 10 || n > 40 { return "Expected a whole number between 10 and 40." }
-            p.reading_size = n.to_u32()
+            if key=="writing-font-size" { p.writing_size=n.to_u32() }
+            else if key=="code-font-size" { p.code_size=n.to_u32() }
+            else { p.reading_size=n.to_u32() }
         }
-        "reading-font-family" => {
-            p.face = choice(v,FONTS) ?? { return "Unknown reading font. Choose a font in Settings." }
+        "reading-font-family" | "writing-font-family" | "code-font-family" => {
+            let field=if key=="reading-font-family" { 10 } else if key=="writing-font-family" { 18 } else { 19 }
+            if !p.choose_font(field,value,raw.starts_with("\"")) { return "Unknown font. Choose a font in Settings." }
         }
-        "reading-line-height" => {
+        "reading-line-height" | "writing-line-height" | "code-line-height" => {
             let n = std.num.parse_f64(value) ?? 0.0
             if !(n >= 1.0 && n <= 2.5) { return "Expected a line height between 1 and 2.5." }
-            p.height = (n*100.0+0.5).to_u32()
+            let ratio=(n*100.0+0.5).to_u32()
+            if key=="writing-line-height" { p.writing_height=ratio }
+            else if key=="code-line-height" { p.code_height=ratio }
+            else { p.height=ratio }
         }
-        "content-width" => {
+        "content-width" | "writing-content-width" | "code-content-width" => {
             let n = std.num.parse_u64(value) ?? 0
-            if n < 40 || n > 160 { return "Expected a width between 40 and 160." }
-            p.width = n.to_u32()
+            let max=if key=="code-content-width" { 200u64 } else { 160u64 }
+            if n<40 || n>max { return "Expected a width between 40 and $max." }
+            if key=="writing-content-width" { p.writing_width=n.to_u32() }
+            else if key=="code-content-width" { p.code_width=n.to_u32() }
+            else { p.width=n.to_u32() }
         }
         "open-in" => {
             if v != "tab" && v != "window" { return "Expected tab or window." }
@@ -100,6 +126,16 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
         "open-quickly-scope" => {
             if v != "repo" && v != "everywhere" { return "Expected repo or everywhere." }
             p.everywhere = v == "everywhere"
+        }
+        "outline-rail" => p.rail = flag(v) ?? { return "Expected true or false for $key." }
+        "outline-rail-levels" => {
+            let level=std.num.parse_u64(v) ?? 0
+            if level<1 || level>6 { return "Expected an outline level between 1 and 6." }
+            p.levels=level.to_u32()
+        }
+        "ui-motion" => {
+            if v!="off" && v!="subtle" { return "Expected subtle or off." }
+            p.motion=v=="subtle"
         }
         "show-document-info" => p.keep_info = flag(v) ?? { return "Expected true or false for $key." }
         "folder-files" => p.folders = flag(v) ?? { return "Expected true or false for $key." }
@@ -137,10 +173,21 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "reading-font-size" | "reading_size" => "${p.reading_size}"
         "source-wrap" | "wrap" => "${p.wrap}"
         "source-line-numbers" | "line_numbers" => "${p.numbers}"
-        "reading-font-family" => FONTS[p.face.to_u64()].clone()
+        "writing-font-family" => p.writing_font.config(FONTS[p.writing_face.to_u64()])
+        "writing-font-size" => "${p.writing_size}"
+        "writing-line-height" => "${p.writing_height/100}.${p.writing_height/10%10}${p.writing_height%10}"
+        "writing-content-width" => "${p.writing_width}"
+        "code-font-family" => p.code_font.config(MONO[p.code_face.to_u64()])
+        "code-font-size" => "${p.code_size}"
+        "code-line-height" => "${p.code_height/100}.${p.code_height/10%10}${p.code_height%10}"
+        "code-content-width" => "${p.code_width}"
+        "reading-font-family" => p.reading_font.config(FONTS[p.face.to_u64()])
         "reading-line-height" => "${p.height/100}.${p.height/10%10}${p.height%10}"
         "content-width" => "${p.width}"
         "open-in" => if p.window { "window" } else { "tab" }
+        "outline-rail" => "${p.rail}"
+        "outline-rail-levels" => "${p.levels}"
+        "ui-motion" => if p.motion { "subtle" } else { "off" }
         "show-document-info" => "${p.keep_info}"
         "folder-files" => "${p.folders}"
         "autosave" => "${p.autosave}"
@@ -238,4 +285,34 @@ fn patch_config(source: str, before: Preferences, after: Preferences, fresh: boo
         out.push("$key = $value$eol")
     }
     out
+}
+
+/// Preserve a chosen family across machines. Unknown unquoted settings
+/// remain untouched when patching older profiles.
+@derive(Copy, Eq)
+struct FontName { bytes: [u8;160] = [0;160], count: u64 = 0 }
+
+fn FontName.name(f: FontName) -> str { std.text.from_utf8_lossy(f.bytes[0..f.count]) }
+
+fn FontName.config(f: FontName,fallback: str) -> str {
+    if f.count==0 { fallback.clone() } else { "\"${f.name()}\"" }
+}
+
+fn Preferences.choose_font(mut p: Preferences,field: i32,name: str,custom: bool) -> bool {
+    let v=name.trim().lower()
+    let index=if field==19 { choice(v,MONO) } else { choice(v,FONTS) }
+    let font=FontName {}
+    if index is .None {
+        if !custom || v=="" || name.len()>160 { return false }
+        for b in std.bytes.of_str(name) {
+            if b<32 || b==127 || b==34 || b==92 { return false }
+            font.bytes[font.count]=b
+            font.count+=1
+        }
+    }
+    if field==10 { p.face=index ?? 0; p.reading_font=font }
+    else if field==18 { p.writing_face=index ?? 0; p.writing_font=font }
+    else if field==19 { p.code_face=index ?? 0; p.code_font=font }
+    else { return false }
+    true
 }

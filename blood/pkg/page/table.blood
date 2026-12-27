@@ -13,6 +13,12 @@ pub fn Page.cycle(mut p: Page, col: Column) needs { Shaper } {
     for b in p.blocks {
         if b.from==col.at && b.around.me.leaf.kind==markdown.TABLE { columns = b.around.me.leaf.value; break }
     }
+    // Sorting from a pinned header shows the first sorted row, even when
+    // joining slices would otherwise remove the current top entry.
+    if p.pinned_header() is .Some(header) && p.blocks[header.slot].from==col.at {
+        p.first = p.index.holding(col.at).i
+        p.into = 0.0
+    }
     p.picked = .None
     p.forget_all()
     p.restore_table()
@@ -87,27 +93,29 @@ priv fn natural(a: str, b: str) -> std.Ordering {
 priv fn quantity(words: str) -> Option<f64> {
     let end = words.len()
     while end > 0 && ((words.byte(end-1) >= 'a' && words.byte(end-1) <= 'z') || words.byte(end-1) == '%') { end -= 1 }
-    if end >= 2 && words.byte(end-2) == 0xc2 && words.byte(end-1) == 0xb5 { end -= 2 }
+    if end >= 2 && ((words.byte(end-2) == 0xc2 && words.byte(end-1) == 0xb5) || (words.byte(end-2)==0xce && words.byte(end-1)==0xbc)) { end -= 2 }
     let unit = words[end..words.len()]
     let factor: f64 = match unit {
-        "" | "%" | "s" | "b" => 1.0
+        "" | "%" | "s" | "sec" | "secs" | "b" | "byte" | "bytes" => 1.0
         "ns" => 0.000000001
-        "us" | "µs" => 0.000001
+        "us" | "µs" | "μs" => 0.000001
         "ms" => 0.001
-        "m" | "min" => 60.0
-        "h" => 3600.0
-        "d" => 86400.0
+        "m" | "min" | "mins" => 60.0
+        "h" | "hr" | "hrs" => 3600.0
+        "d" | "day" | "days" => 86400.0
         "kb" => 1000.0
         "mb" => 1000000.0
         "gb" => 1000000000.0
         "tb" => 1000000000000.0
+        "pb" => 1000000000000000.0
+        "pib" => 1125899906842624.0
         "kib" => 1024.0
         "mib" => 1048576.0
         "gib" => 1073741824.0
         "tib" => 1099511627776.0
         _ => return .None
     }
-    let value = std.num.parse_f64(words[0..end].trim().replace(",","")) ?? { return .None }
+    let value = std.num.parse_f64(words[0..end].trim().replace(",","").replace("−","-")) ?? { return .None }
     .Some(value*factor)
 }
 
@@ -151,14 +159,18 @@ pub fn Page.table_choice(p: Page) -> Option<TableChoice> {
         if y >= p.height { break }
         let b: view Block = p.blocks[i]
         y += b.laid.height
-        if y <= 0.0 || b.around.me.leaf.kind != markdown.TABLE { continue }
-        for piece in b.laid.shown.pieces {
+        let kind = b.around.me.leaf.kind
+        if y <= 0.0 || (kind!=markdown.TABLE && kind!=markdown.HTML) { continue }
+        let slot = if b.from==b.around.me.leaf.from { i } else { p.slot(p.index.holding(b.around.me.leaf.from).i) }
+        if slot>=p.blocks.len() || p.blocks[slot].from!=b.around.me.leaf.from { continue }
+        let header: view Block = p.blocks[slot]
+        for piece in header.laid.shown.pieces {
             if piece.part is .Table { columns, cells, first, last } {
                 let labels: Vec<str> = []
-                if first && (last || b.laid.shown.join_table) && cells.len() >= columns.to_u64()*3 {
+                if kind==markdown.TABLE && first && (last || header.laid.shown.join_table) && columns<=MOST_COLUMNS && cells.len() >= columns.to_u64()*3 {
                     for j in 0..columns.to_u64() {
                         let cell = cells[j]
-                        let title = b.laid.shown.plain(cell.from,cell.to)
+                        let title = header.laid.shown.plain(cell.from,cell.to)
                         labels.push(if title == "" { "Column ${j+1}" } else { title.clone() })
                     }
                 }
@@ -175,20 +187,25 @@ pub fn Page.table_tsv(mut p: Page, tree: markdown.Tree, now: text.Content) -> st
     let i = p.index.holding(choice.at).i
     while i < p.index.count {
         let f = p.index.at(i)
-        if f.entry.kind.to_u32() != markdown.TABLE { break }
+        if f.entry.kind.to_u32()!=markdown.TABLE && f.entry.kind.to_u32()!=markdown.HTML { break }
         let leaf = p.side(tree,now,f).leaf
         if leaf.from != choice.at { break }
         let s = p.read(tree,now,f,leaf)
         for piece in s.pieces {
             if piece.part is .Table { columns, cells, first, last } && columns > 0 {
-                let list = if first && last && p.room.order is .Some(col) && col.at == choice.at {
+                let list = if leaf.kind==markdown.TABLE && first && last && p.room.order is .Some(col) && col.at == choice.at {
                     ordered_cells(s,cells,columns.to_u64(),col)
                 } else { cells.clone() }
                 for j in 0..list.len() {
                     if j%columns.to_u64() != 0 { out.push("\t") }
                     else if j > 0 || !first { out.push("\n") }
                     let c = list[j]
-                    out.push(s.plain(c.from,c.to).replace("\t"," ").replace("\r"," ").replace("\n"," "))
+                    let gap = false
+                    for ch in s.plain(c.from,c.to).chars() {
+                        let separator = ch=='\t' || ch=='\r' || ch=='\n'
+                        if !separator { out.push_char(ch) } else if !gap { out.push(" ") }
+                        gap = separator
+                    }
                 }
                 if last { return out }
             }
@@ -196,4 +213,35 @@ pub fn Page.table_tsv(mut p: Page, tree: markdown.Tree, now: text.Content) -> st
         i += 1
     }
     out
+}
+
+/// A second view of the first slice. Paint and hit testing use the same
+/// clipped strip, including when the bottom of the table pushes it away.
+@derive(Copy)
+struct Header { slot: u64, top: f32, height: f32 }
+
+fn Page.pinned_header(p: Page) -> Option<Header> {
+    if p.room.printing || p.blocks.is_empty() { return .None }
+    let k = p.slot(p.first)
+    if k>=p.blocks.len() || p.blocks[k].around.me.leaf.kind!=markdown.TABLE { return .None }
+    let start = p.blocks[k].around.me.leaf.from
+    let at = p.slot(p.index.holding(start).i)
+    if at>=p.blocks.len() || p.blocks[at].from!=start || p.blocks[at].laid.table_rows.is_empty() { return .None }
+    let band = p.blocks[at].laid.table_rows[0]
+    if at==k {
+        if p.into<=band.top { return .None }
+        let next = p.first+1
+        if p.blocks[k].laid.height-band.top<=p.height && (next>=p.index.count || p.index.at(next).entry.flags & COUNTS!=0 || p.index.at(next).entry.kind.to_u32()!=markdown.TABLE) { return .None }
+    }
+    let h = band.bottom-band.top
+    if h>p.height*0.5 { return .None }
+    let bottom = -p.into
+    for i in k..p.blocks.len() {
+        if p.blocks[i].around.me.leaf.from!=start { break }
+        bottom+=p.blocks[i].laid.height
+        if bottom>=h { break }
+    }
+    if bottom<=0.0 { return .None }
+    let height = std.num.min(bottom,h)
+    .Some(Header { slot:at, top:height-band.bottom, height })
 }

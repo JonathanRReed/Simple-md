@@ -14,6 +14,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        if what=="reader-idle" {
+            let until=ui.WindowHost.now_ns()+380_000_000
+            while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what == "wait-for-writer" {
             let d = std.hot.box_take<Desk>(id)
             let guard = d.office.guard.clone()
@@ -284,6 +290,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "match" => return d.panes[k].page.matches.len() == n.to_u64() && d.panes[k].page.match_now == m.to_u64()
         "find-error" => return d.panes[k].find.problem == rest
+        "info-has" => {
+            for line in d.panes[k].stage.said { if line.text.contains(rest) { return true } }
+            return false
+        }
+        "in-read" => return d.panes[k].editor.client==0 && d.panes[k].ready
+        "note-is" => {
+            let note: view NotePopup=d.panes[k].note
+            if rest=="closed" { return note.number==0 && note.body=="" }
+            return note.bounds.h>0.0 && note.body.contains(rest)
+        }
         "picture-zoom" => return d.panes[k].picker.kind == PICTURE && (d.panes[k].picker.zoom*100.0).to_u64() == n.to_u64()
         "picture" => {
             let g: view Picker = d.panes[k].picker
@@ -298,6 +314,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 if got != rest { return false }
             }
             return d.panes.len() == 2
+        }
+        "source-layout" => {
+            let p: view Pane=d.panes[k]
+            let source: view page.Source=p.editor.source
+            return p.editor.client!=0 && !p.editor.live && source.wrap && source.numbers &&
+                std.f32.abs(source.pitch-n.to_f32())<0.001 && source.rows.len()>1 && p.theme.code_name()==b
         }
         "reading-layout" => {
             let (line,width) = cut(b,' ')

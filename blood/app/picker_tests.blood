@@ -73,3 +73,16 @@ test "picker sidebar fits a narrow window without changing its preferred width" 
     assert narrow.w==264.0 && narrow.x==0.0
     assert p.frame(1600.0,840.0,32.0).w==320.0
 }
+
+test "picker keeps search at the same height when filtering in short windows" {
+    let p = Picker { kind: PALETTE, selected: 11 }
+    for h in [320.0f32,400.0,480.0,820.0,1200.0] {
+        let empty = p.frame(600.0,h,32.0)
+        for i in 0..12u64 { p.rows.push(i) }
+        let full = p.frame(600.0,h,32.0)
+        assert full.y == empty.y && full.y >= h*0.12 && full.y <= h*0.15
+        assert full.y+full.h+INSET <= h
+        assert (12-p.first(full)).to_f32()*ROW == full.h-SEARCH_HEAD-INSET
+        p.rows.clear()
+    }
+}

@@ -4,6 +4,11 @@ namespace page
 /// including when an earlier code block contains apparent task markers.
 pub struct Summary {
     pub words: u64 = 0
+    pub characters: u64 = 0
+    pub limited: bool = false
+    priv pending_space: bool = false
+    priv stop: u64 = std.u64.MAX
+    pub headings: Vec<(u64,u32)> = []
     pub tasks: Vec<u64> = []
     pub checked: u64 = 0
     pub done: bool = false
@@ -19,12 +24,25 @@ pub struct Summary {
 
 pub fn Summary.new() -> Summary { Summary {} }
 
+/// A selection starts inside the same parse tree. Do not reinterpret
+/// selected code or a link destination as a separate Markdown document.
+pub fn Summary.selection(tree: markdown.Tree,from: u64,to: u64) -> Summary {
+    let s=Summary { at:from,stop:to }
+    for t in tree.open_at(from) { if t.kind==markdown.CODE { s.code=true } }
+    s
+}
+
+pub fn Summary.started(s: Summary) -> bool { s.at>0 }
+
 pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
     if s.done { return }
+    if s.at==0 && now.sum().utf16()>2_000_000 { s.limited=true }
+    let limit=std.num.min(tree.len,s.stop)
     let start = s.at
-    let end = std.num.min(tree.len, start + 131072)
+    if start>=limit { s.done=true; return }
+    let end = std.num.min(limit, start + 131072)
     // A single text token may span the file. Cut only between UTF-8 scalars.
-    if end < tree.len {
+    if end < limit {
         let tail = now.bytes(end, std.num.min(tree.len, end+3))
         for b in tail { if b & 192 != 128 { break }; end += 1 }
     }
@@ -42,21 +60,23 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
             s.html = .None
             // Count the same inert text the reader displays. Keep a single
             // unbroken HTML block from taking over the idle pass.
-            if t.from>at && t.from-at<=524288 {
+            if !s.limited && t.from>at && t.from-at<=524288 {
                 let shown = read_html(tree,now.bytes(at,t.from),Facts.new(),at,t.from)
                 for piece in shown.pieces {
+                    s.pending_space=true
                     s.word = false
                     s.count(shown.text.view_of()[piece.from.to_u64()..piece.to.to_u64()])
                 }
                 s.word = false
             }
         }
-        if k == markdown.CODE { s.code = true }
+        if k == markdown.CODE { s.code = true; s.pending_space=true; s.word=false }
         if k == markdown.CODE_END { s.code = false }
         if s.code { return }
         if k == markdown.FRONT_END && t.from <= 65536 {
             s.title = metadata_title(std.text.from_utf8_lossy(now.bytes(0,t.from)))
         }
+        if k==markdown.HEADING && s.stop==std.u64.MAX { s.headings.push((t.from,t.value & 7)) }
         if k == markdown.HEADING && t.value & 7 == 1 && s.first {
             s.heading = s.title == ""
             s.first = false
@@ -76,20 +96,23 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
             if s.heading && s.title.len() < 1024 { s.title.push(value) }
             s.count(std.bytes.of_str(value))
         } else if k == markdown.LINE_END || k == markdown.SOFT_BREAK || k == markdown.HARD_BREAK || k == markdown.CELL_END || k == markdown.BLANK || k == markdown.CODE_BREAK {
+            s.pending_space=true
             s.word = false
             if s.heading { s.title.push(" ") }
         }
     }
     s.at = end
-    s.done = end == tree.len
+    s.done = end == limit
 }
 
 priv fn Summary.count(mut s: Summary, bytes: [u8]) {
+    if s.limited { return }
     let i: u64 = 0
     while i < bytes.len() {
         let b = bytes[i]
         let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
         let apostrophe = b == 39
+        let space = b==32 || (b>=9 && b<=13)
         i += 1
         if b >= 128 {
             let start = i-1
@@ -97,7 +120,15 @@ priv fn Summary.count(mut s: Summary, bytes: [u8]) {
             for c in std.text.from_utf8_lossy(bytes[start..i]).chars() {
                 letter = markdown.is_word_scalar(c.to_u64().to_u32())
                 apostrophe = c.to_u64() == 0x2019
+                let u=c.to_u64()
+                space=u==160 || u==0x1680 || (u>=0x2000 && u<=0x200a) || u==0x2028 || u==0x2029 || u==0x202f || u==0x205f || u==0x3000 || u==0xfeff
             }
+        }
+        if space { s.pending_space=true }
+        else {
+            if s.pending_space && s.characters>0 { s.characters+=1 }
+            s.pending_space=false
+            s.characters+=1
         }
         if letter && !s.word { s.words += 1 }
         s.quoted = s.word && apostrophe && !s.quoted
@@ -158,4 +189,30 @@ pub fn section(tree: markdown.Tree, now: text.Content, at: u64) -> str {
     let stop = source.len()
     while stop > 0 && (source.byte(stop-1) == 10 || source.byte(stop-1) == 13) { stop -= 1 }
     source[0..stop].clone()
+}
+
+/// Only the innermost list item owns the selection start. A selection
+/// beginning outside a task can still extend to its first checkbox.
+pub fn selected_task(tree: markdown.Tree,now: text.Content,from: u64,to: u64) -> Option<u64> {
+    if from>=tree.len { return .None }
+    let start=from
+    for item in tree.open_at(from+1) {
+        if item.kind==markdown.ITEM { start=if item.value!=0 { item.from } else { from } }
+    }
+    let end=std.num.max(to,now.line_span(now.point_at(from).line).to)
+    let mark: Option<u64> = .None
+    tree.tokens(start,end) { t =>
+        if mark is .None && t.kind==markdown.TASK_BOX && t.from>=start && t.from<end { mark=.Some(t.from) }
+    }
+    mark
+}
+
+/// A request from the outline names an exact heading. Reject stale
+/// positions instead of copying the surrounding section.
+pub fn heading_section(tree: markdown.Tree,now: text.Content,at: u64) -> Option<str> {
+    if at>=tree.len { return .None }
+    let found=false
+    tree.tokens(at,at+1) { h => if h.kind==markdown.HEADING && h.from==at { found=true } }
+    if !found { return .None }
+    .Some(section(tree,now,at))
 }

@@ -22,7 +22,7 @@ fn gallery(shots: [page.Shot], photos: Photos, charts: Map<str,page.Chart>, x: f
 
 fn Pane.view_picture(mut p: Pane) needs { Mac, ui.WindowHost } {
     if !p.ready || p.part || (p.editor.client != 0 && !p.editor.split) || p.editor.search || p.editor.marked.at != ui.MAC_NONE { return }
-    let g = gallery(p.stage.seen.shots,p.photos,p.page.room.charts,p.mouse.0,p.mouse.1)
+    let g = gallery(p.stage.seen.shots,p.photos,p.page.room.charts,p.mouse.0+p.left(),p.mouse.1)
     if g.items.is_empty() { return p.tell("No loaded picture in view.") }
     p.picker = move g
     p.dirty = true
@@ -160,4 +160,31 @@ fn Pane.finish_chart_copy(mut p:Pane,mut o:Office,x:Decoded,turn:u64) needs { Ma
     }
     o.copied = if x.svg!="" { x.svg.clone() } else { "PNG ${x.w} × ${x.h}" }
     p.dirty = true
+}
+
+/// Enter follows the link of the picture the viewer would open. Option
+/// bypasses this lookup and takes the normal viewer path.
+fn Pane.picture_link(p: Pane) -> Option<str> needs { page.Shaper } {
+    let first: Option<str> = .None
+    let seen = false
+    for shot in p.stage.seen.shots {
+        if !p.photos.loaded(shot.path) { continue }
+        let pointed = shot.at.holds(p.mouse.0+p.left(),p.mouse.1) && shot.clip.holds(p.mouse.0+p.left(),p.mouse.1)
+        if seen && !pointed { continue }
+        if page.is_chart(shot.path) {
+            if p.page.room.charts.get_view(shot.path) is .Some(c) && c.error=="" {
+                if pointed { return .None }
+                seen=true
+            }
+            continue
+        }
+        let x=std.num.max(shot.at.x,shot.clip.x)+1.0
+        let y=std.num.max(shot.at.y,shot.clip.y)+1.0
+        if p.page.under(x-p.left(),y-p.down()) is .Link { url,.. } {
+            if pointed { return .Some(url.clone()) }
+            first=.Some(url.clone())
+        } else if pointed { return .None }
+        seen=true
+    }
+    first
 }
