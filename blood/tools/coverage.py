@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/copying_tests.blood','CLIP-27 CLIP-29 CLIP-30')
+works('app/proof/daily_paste.py','FMT-124')
 works('app/proof/daily_tables.py','FMT-77 FMT-79')
 map_checks('works','app/proof/daily_boundaries.py','READ-86',
            'Checks 42 combinations of fold limits, protected paste, outline and Live definitions through 60,000 characters.')
@@ -235,7 +237,6 @@ works('app/proof/writing_parity.py','FMT-02 FMT-03 FMT-04 FMT-05 FMT-06 FMT-08 F
 
 works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 CLIP-21 CLIP-24 CLIP-42 CLIP-46')
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
-map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inline code needs a rendering check.')
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
 map_checks('partly','app/spelling_tests.blood','SPELL-07','A moved caret rejects the reply. A delayed AppKit reply still needs a window check.')

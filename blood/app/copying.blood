@@ -54,20 +54,61 @@ fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str)
     o.copied=plain.clone()
 }
 
-priv fn pasted_inline(s: page.Shown,from: u32,to: u32) -> str {
+// Escape block syntax only after the inline runs have been joined.
+priv fn paste_prose_lines(value: str) -> str {
+    let out=""
+    for part in value.split("\n") {
+        let line=part.trim()
+        if out!="" { out.push("  \n") }
+        let n=0u64
+        while n<line.len() && n<9 && line.byte(n)>=48 && line.byte(n)<=57 { n+=1 }
+        if n>0 && n<line.len() && (line.byte(n)==46 || line.byte(n)==41) && (n+1==line.len() || line.byte(n+1)==32) {
+            out.push(line[0..n])
+            out.push("\\")
+            out.push(line[n..line.len()])
+        } else {
+            if line.starts_with("#") || line.starts_with(">") || line.starts_with("- ") || line.starts_with("+ ") ||
+                line=="+" || (line!="" && (line.replace("-","")=="" || line.replace("=","")=="")) { out.push("\\") }
+            out.push(line)
+        }
+    }
+    out
+}
+
+priv fn pasted_inline(s: page.Shown,from: u32,to: u32,cell: bool = false) -> str {
     let out=""
     let a=from
     while a<to {
         let look=s.look_at(a)
         let b=std.num.min(to,look.to)
         if b<=a { break }
-        let words=std.text.from_utf8_lossy(s.text.view_of()[a.to_u64()..b.to_u64()])
-        if look.bits & (page.KBD|page.CODE)!=0 && !words.contains("`") { words="`$words`" }
-        else {
-            words=words.replace("\\","\\\\").replace("*","\\*").replace("[","\\[").replace("<","&lt;")
-            if look.bits & page.BOLD!=0 { words="**$words**" }
-            if look.bits & page.ITALIC!=0 { words="*$words*" }
-            if look.bits & page.STRIKE!=0 { words="~~$words~~" }
+        let raw=std.text.from_utf8_lossy(s.text.view_of()[a.to_u64()..b.to_u64()])
+        let core=raw.trim()
+        if core=="" { out.push(raw); a=b; continue }
+        let start=raw.find(core) ?? 0
+        out.push(raw[0..start])
+        let words=core.clone()
+        if look.bits & (page.KBD|page.CODE)!=0 {
+            if cell && words.contains("\\|") {
+                let literal="<code>"
+                for ch in words.chars() { literal.push("&#${ch.to_u64()};") }
+                words="$literal</code>"
+            } else {
+                let fence="`"
+                while words.contains(fence) && fence.len()<32 { fence.push("`") }
+                let pad=if words.starts_with("`") || words.ends_with("`") { " " } else { "" }
+                words="$fence$pad$words$pad$fence"
+            }
+        } else {
+            words=words.replace("&","&amp;").replace("\\","\\\\").replace("*","\\*").replace("[","\\[").replace("<","&lt;")
+            words=words.replace("~","\\~").replace("`","\\`").replace("_","\\_").replace("$$","\\$$")
+            let styled=page.BOLD|page.ITALIC|page.STRIKE
+            let before=a>from && start==0 && s.look_at(a-1).bits & styled!=0
+            let after=b<to && core.len()+start==raw.len() && s.look_at(b).bits & styled!=0
+            let tags=before || after || (b<to && core.ends_with("\"")) || (a>from && core.starts_with("\""))
+            if look.bits & page.BOLD!=0 { words=if tags { "<strong>$words</strong>" } else { "**$words**" } }
+            if look.bits & page.ITALIC!=0 { words=if tags { "<em>$words</em>" } else { "*$words*" } }
+            if look.bits & page.STRIKE!=0 { words=if tags { "<s>$words</s>" } else { "~~$words~~" } }
         }
         if look.link>0 && look.link.to_u64()<=s.links.len() {
             let link=s.links[look.link.to_u64()-1].url.clone()
@@ -77,6 +118,7 @@ priv fn pasted_inline(s: page.Shown,from: u32,to: u32) -> str {
             }
         }
         out.push(words)
+        out.push(raw[start+core.len()..raw.len()])
         a=b
     }
     out
@@ -115,7 +157,7 @@ fn paste_as_markdown(html: str,plain: str) -> str {
                 if columns==0 { return "" }
                 for i in 0..cells.len() {
                     if i%n==0 { if i>0 { out.push("\n") }; out.push("|") }
-                    let cell=shown.plain(cells[i].from,cells[i].to).trim().replace("\\","\\\\").replace("|","\\|").replace("\n","<br>")
+                    let cell=pasted_inline(shown,cells[i].from,cells[i].to,true).trim().replace("|","\\|").replace("\n","<br>")
                     out.push(" $cell |")
                     if i+1==n { out.push("\n|"); for _ in 0..n { out.push(" --- |") } }
                 }
@@ -123,7 +165,9 @@ fn paste_as_markdown(html: str,plain: str) -> str {
             }
             _ => ()
         }
-        out.push(pasted_inline(shown,piece.from,piece.to))
+        let body=pasted_inline(shown,piece.from,piece.to)
+        if piece.part is .Heading { .. } { out.push(body.replace("\n"," ")) }
+        else { out.push(paste_prose_lines(body)) }
     }
     if out.contains(page.OBJECT) { return "" }
     out

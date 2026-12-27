@@ -696,6 +696,10 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [testBoard setString:@"pasted" forType:NSPasteboardTypeString];
             return [v draggingEntered:(id)[SmDrop new]] == NSDragOperationNone;
         }
+        if ([step isEqual:@"html-board"] && testBoard) {
+            [testBoard clearContents];
+            return [testBoard setString:value forType:NSPasteboardTypeHTML];
+        }
         if ([step isEqual:@"menu-check"]) {
             NSMenuItem *item = find_item(NSApp.mainMenu,value.intValue);
             NSString *got = [NSString stringWithFormat:@"%ld %d %d %d %@",(long)item.tag,item.enabled,item.hidden,item.state==NSControlStateValueOn,item.title];

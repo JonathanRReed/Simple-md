@@ -99,6 +99,7 @@ pub struct Piece {
 struct Detail { at: u32, source: str }
 struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
+    new_run: bool = false
     note_marker: str = ""
     expressions: Vec<Expression> = []
     details: Vec<Detail> = []
@@ -138,7 +139,7 @@ pub fn Shown.add(mut s: Shown, d: [u8], from: u64, len: u64, look: Look) {
 pub fn Shown.dress(mut s: Shown, look: Look) {
     let to = s.here()
     let n = s.looks.len()
-    if n > 0 && s.looks[n - 1].bits == look.bits && s.looks[n - 1].ink == look.ink && s.looks[n - 1].link == look.link { s.looks[n - 1].to = to } else { s.looks.push(Look { to, ..look }) }
+    if !std.mem.take(mut s.new_run) && n > 0 && s.looks[n - 1].bits == look.bits && s.looks[n - 1].ink == look.ink && s.looks[n - 1].link == look.link { s.looks[n - 1].to = to } else { s.looks.push(Look { to, ..look }) }
 }
 
 /// The source of a shown byte. With `end` it is the end of what is before the place.

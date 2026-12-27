@@ -53,6 +53,7 @@ priv struct Reader {
     keep: bool
     picture: bool = false
     writing: bool = false
+    clipboard: bool = false
     sources: Vec<PictureSource>
 }
 
@@ -463,12 +464,26 @@ priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
         return true
     }
     let bits = look_of(t.name)
+    if r.clipboard && !t.close && t.has("style") {
+        for rule in t.get("style").lower().split(";") {
+            let colon=rule.find(":") ?? { continue }
+            let key=rule[0..colon].trim()
+            let value=rule[colon+1..rule.len()].trim()
+            if key=="font-weight" {
+                if value=="bold" || (std.num.parse_u64(value) ?? 0)>=600 { bits|=BOLD }
+                else if t.name=="b" && (value=="normal" || value=="400") { bits=0 }
+            }
+            if key=="font-style" && value=="italic" { bits|=ITALIC }
+            if (key=="text-decoration" || key=="text-decoration-line") && value.contains("line-through") { bits|=STRIKE }
+        }
+    }
     if bits == 0 && t.name != "a" && t.name != "span" { return false }
     if t.close {
         let i = r.worn.len()
         while i > 0 {
             i -= 1
             if r.worn[i].name == t.name {
+                if r.clipboard && r.worn[i].bits!=0 { r.out.new_run=true }
                 let link = r.worn[i].link
                 if link > 0 { r.out.links[link.to_u64() - 1].to = r.out.here() }
                 r.worn.remove(i) catch { NotFound => assert false }
