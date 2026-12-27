@@ -4,7 +4,9 @@ A running list of what we run into in the Blood language and its packages, so
 the finds can help the Blood project too. We build with Blood 0.0.23.
 Last compared with Blood 0.0.25 and the public issues on 2026-12-27.
 
-**Nothing here has been sent.** Posting needs Jonathan's yes, each time.
+**Nothing here has been sent.** Jonathan decided on 2026-12-27 to wait until the
+app is finished. Then we run every open entry again on the newest Blood, search
+the reports again, and choose with Jonathan what to send.
 Blood's README welcomes bug reports and ideas as
 [issues](https://github.com/anomalyco/blood/issues) and says it takes no outside
 pull requests. A fix of ours can only go in as information on an issue.
