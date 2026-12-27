@@ -71,3 +71,47 @@ static BOOL gitNotes(int fd,NSString *folder,unsigned *left,NSMutableArray<NSStr
     }
     return YES;
 }
+
+// Keep the query out of Spotlight's expression language. Blood ranks the same
+// bounded set as the user types, including noncontiguous name matches.
+static NSArray *spotlightNotes(NSProgress *scan,unsigned left) {
+    NSString *home=NSHomeDirectory();
+    NSData *data;
+    if (getenv("SIMPLEMD_BLOOD_HOME") || getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) {
+        const char *root=getenv("SIMPLEMD_BLOOD_EDIT_ONLY"), *sample=getenv("SIMPLEMD_BLOOD_TEST_SPOTLIGHT");
+        if (!root || !sample || *root!='/') return @[];
+        home=@(root);
+        data=[[@(sample) stringByReplacingOccurrencesOfString:@"\n" withString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
+    } else {
+        NSTask *task=[NSTask new];
+        task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/mdfind"];
+        task.environment=@{@"HOME":home,@"PATH":@"/usr/bin:/bin"};
+        task.arguments=@[@"-0",@"-onlyin",home,
+            @"kMDItemFSName == '*.md'cd || kMDItemFSName == '*.mdx'cd || kMDItemFSName == '*.markdown'cd || kMDItemFSName == '*.mdown'cd || kMDItemFSName == '*.mkd'cd"];
+        data=indexOutput(task,8u<<20,10,scan);
+    }
+    NSMutableArray *paths=[NSMutableArray array];
+    const char *bytes=data.bytes;
+    NSString *prefix=[home stringByAppendingString:@"/"];
+    for (NSUInteger at=0;at<data.length && left && !scan.cancelled;) {
+        const char *end=memchr(bytes+at,0,data.length-at);
+        if (!end) break;
+        size_t length=end-(bytes+at);
+        NSString *path=[[NSString alloc] initWithBytes:bytes+at length:length encoding:NSUTF8StringEncoding];
+        at+=length+1;
+        if (!path.length || length>8190 || ![path hasPrefix:prefix] ||
+            [path containsString:@"\n"] || [path containsString:@"\r"] ||
+            ![@[@"md",@"mdx",@"markdown",@"mdown",@"mkd"] containsObject:path.pathExtension.lowercaseString]) continue;
+        NSString *relative=[[path substringFromIndex:prefix.length] lowercaseString];
+        if ([relative hasPrefix:@"library/"]) continue;
+        BOOL allowed=YES;
+        for (NSString *part in relative.pathComponents) {
+            if ([part hasPrefix:@"."] || [part hasSuffix:@".app"] || [@[@"cache",@"caches",@"node_modules"] containsObject:part]) {
+                allowed=NO;
+                break;
+            }
+        }
+        if (allowed) { [paths addObject:path]; left--; }
+    }
+    return paths;
+}

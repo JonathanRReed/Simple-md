@@ -31,6 +31,8 @@ struct Picker {
     kind: i32 = 0
     loading: bool = false
     scanned: bool = false
+    everywhere: bool = false
+    scope_focus: bool = false
     known: Map<str,bool> = Map.new()
     roots: Vec<str> = []
     initial: u64 = 0
@@ -231,9 +233,9 @@ fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
     Mac.siblings(p.id, p.choice, direction, file)
 }
 
-fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
+fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = "") needs { Mac } {
     if kind == SIBLINGS && !d.menu_for(k).folders { return }
-    let picker = Picker { kind }
+    let picker = Picker { kind, everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
     if kind==TAB_LIST {
         if d.panes[k].split.id!=0 { return }
         d.panes[k].outline=Outline {}
@@ -307,7 +309,11 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         let file = d.panes[k].path.clone()
         return d.panes[k].browse(file,0)
     }
-    if kind!=TAB_LIST { picker.filter() }
+    if kind!=TAB_LIST {
+        picker.query=query.clone()
+        picker.filter()
+        if query!="" { d.scan_picker(k,papers,mut picker) }
+    }
     d.panes[k].picker = picker
     d.panes[k].dirty = true
     Mac.picker(d.panes[k].host, 1)
@@ -350,13 +356,26 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     let host = d.panes[k].host
     let picker = std.mem.replace(mut d.panes[k].picker, Picker {})
     let enter = false
-    if ev.kind == 6 {
+    let scope=picker.scope_button(picker.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top))
+    if picker.kind==QUICK && ev.kind==7 && ev.a==9 {
+        picker.scope_focus=!picker.scope_focus
+    } else if picker.kind==QUICK && ((ev.kind==4 && scope.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)) ||
+        (picker.scope_focus && ev.kind==7 && (ev.a==13 || ev.a==32))) {
+        let query=picker.query.clone()
+        Mac.cancel_nearby(d.panes[k].id)
+        d.office.scopes.insert(host,!picker.everywhere)
+        d.pick(k,QUICK,papers)
+        picker=std.mem.replace(mut d.panes[k].picker,Picker {})
+        picker.query=query
+        picker.filter()
+    } else if ev.kind == 6 {
         picker.wheel -= ev.b.to_f32()/16.0
         let lines = (picker.wheel/32.0).to_i32().to_f32()
         picker.wheel -= lines*32.0
         picker.selected = std.num.clamp(picker.selected.to_f32()+lines,0.0,picker.rows.len().saturating_sub(1).to_f32()).to_u64()
     } else if ev.kind == 8 {
         if ev.b >= 32 && ev.b != 127 && ev.mods & 9 == 0 && picker.accepts(ev.b.to_u32()) {
+            picker.scope_focus=false
             picker.query.push_char(std.text.Char(ev.b.to_u32()))
             picker.filter()
         }
@@ -366,6 +385,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             return d.panes[k].dismiss_picker()
         }
         if ev.a == 127 {
+            picker.scope_focus=false
             let i = picker.query.len().saturating_sub(1)
             while i > 0 && !picker.query.is_char_boundary(i) { i -= 1 }
             picker.query = picker.query[0..i].clone()
@@ -382,13 +402,18 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if ev.a==63233 && before==n-1 { picker.selected=0 }
         }
         enter = ev.a == 13 || (ev.a==32 && picker.kind==TAB_LIST)
-    } else if ev.kind == 4 {
+    } else if ev.kind==4 || (ev.kind==3 && picker.kind==QUICK) {
         let r = picker.frame(d.panes[k].w, d.panes[k].h, d.panes[k].top)
         let y = ev.b.to_f32()/16.0
-        if !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
-        if y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
+        if ev.kind==4 && !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
+        if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
-            if row < picker.rows.len() { picker.selected = row; enter = true }
+            if row < picker.rows.len() {
+                if picker.selected!=row { d.panes[k].dirty=true }
+                picker.selected=row
+                picker.scope_focus=false
+                enter=ev.kind==4
+            }
         }
     }
     if enter && picker.selected < picker.rows.len() {
@@ -450,39 +475,14 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         else { d.neighbor(k,item.path,picker.direction == 2 || ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs) }
         return
     }
-    if (picker.kind==QUICK || picker.kind==PALETTE) && !picker.scanned && !picker.query.trim().is_empty() {
-        picker.initial = picker.items.len()
-        picker.scanned = true
-        if picker.kind==PALETTE && !d.panes[k].part && d.panes[k].ready {
-            if paper_of(papers,d.panes[k].id) is .Some(i) {
-                let index = Outline {}
-                index.load(papers[i])
-                for h in move index.headings {
-                    picker.items.push(Choice { title:h.title, heading:true, hint:"Heading", at:h.from })
-                }
-                picker.filter()
-            }
-        }
-        if d.panes[k].path=="" || !d.panes[k].editor.authorized {
-            d.panes[k].picker = move picker
-            d.panes[k].dirty = true
-            return
-        }
-        picker.loading = true
-        d.panes[k].choice+=1
-        let roots: Vec<str> = []
-        for pane in d.panes {
-            if !pane.editor.authorized || pane.path == "" || pane.path.contains("\n") || pane.path.contains("\r") { continue }
-            if pane.id != d.panes[k].id && !d.office.settings.prefs.everywhere { continue }
-            let folder = folder_of(pane.path)
-            if !roots.contains(folder) { roots.push(folder) }
-        }
-        let folders = ""
-        for root in roots { folders.push("$root\n") }
-        Mac.nearby(d.panes[k].id,d.panes[k].choice,folders)
-    }
+    d.scan_picker(k,papers,mut picker)
     d.panes[k].picker = picker
     if ev.kind == 6 || ev.kind == 7 || ev.kind == 8 { d.panes[k].dirty = true }
+}
+
+fn Picker.scope_button(p: Picker,r: page.Rect) -> page.Rect {
+    let w=if p.everywhere { 102.0 } else { 82.0 }
+    box(r.x+r.w-w-14.0,r.y+14.0,w,28.0)
 }
 
 fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32, current: str) needs { page.Shaper } {
@@ -500,9 +500,16 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let field = box(r.x+INSET,r.y+INSET,r.w-16.0,40.0)
         s.quad(plain(field,r,page.solid(frame_color(t),255),0,CORNER),true)
         s.symbol("magnifyingglass",r.x+20.0,r.y+20.0,FIELD,muted,field,ICON,true)
+        if p.kind==QUICK {
+            let scope=p.scope_button(r)
+            field.w=scope.x-field.x-4.0
+            s.quad(plain(scope,r,page.solid(t.back,255),if p.scope_focus { page.solid(t.link,255) } else { page.solid(t.rule,255) },6.0),true)
+            let _=s.say(if p.everywhere { "Everywhere" } else { "Project" },scope.x+10.0,scope.y+18.0,CAPTION,500,ink,scope,true)
+            s.symbol("chevron.down",scope.x+scope.w-19.0,scope.y+9.0,10.0,muted,scope,ICON,true)
+        }
         let width = s.say(q,r.x+48.0,r.y+34.0,FIELD,400,if p.query == "" { muted } else { ink },field,true)
         let dx = if p.query=="" { 0.0 } else { width }
-        s.quad(plain(box(r.x+46.0+dx,r.y+18.0,1.5,20.0),field,page.solid(t.link,255),0,0.0),true)
+        if !p.scope_focus { s.quad(plain(box(r.x+46.0+dx,r.y+18.0,1.5,20.0),field,page.solid(t.link,255),0,0.0),true) }
     }
     let y = r.y+p.head()
     if p.rows.is_empty() { let _ = s.say(if p.kind == CHECK_LINKS && p.loading { "Checking local links…" }
@@ -582,4 +589,34 @@ fn Stage.result_title(mut s: Stage, title: str, query: str, weight: u32, ink: u3
         s.said.push(Said { query:q,text:title.clone(),size:LABEL,weight,rgba:ink,id,width:0.0,used:true })
     }
     s.words(page.Words { text:id,line:0,x:row.x,base:row.y+21.0,clip:row },true)
+}
+
+fn Desk.scan_picker(mut d: Desk,k: u64,papers: Vec<Paper>,mut picker: Picker) needs { Mac } {
+    if (picker.kind==QUICK || picker.kind==PALETTE) && !picker.scanned && !picker.query.trim().is_empty() {
+        picker.initial = picker.items.len()
+        picker.scanned = true
+        if picker.kind==PALETTE && !d.panes[k].part && d.panes[k].ready {
+            if paper_of(papers,d.panes[k].id) is .Some(i) {
+                let index = Outline {}
+                index.load(papers[i])
+                for h in move index.headings {
+                    picker.items.push(Choice { title:h.title, heading:true, hint:"Heading", at:h.from })
+                }
+                picker.filter()
+            }
+        }
+        if (d.panes[k].path=="" || !d.panes[k].editor.authorized) && !(picker.kind==QUICK && picker.everywhere) { return }
+        picker.loading = true
+        d.panes[k].choice+=1
+        let roots: Vec<str> = []
+        for pane in d.panes {
+            if !pane.editor.authorized || pane.path == "" || pane.path.contains("\n") || pane.path.contains("\r") { continue }
+            if pane.id != d.panes[k].id && !picker.everywhere { continue }
+            let folder = folder_of(pane.path)
+            if !roots.contains(folder) { roots.push(folder) }
+        }
+        let folders = ""
+        for root in roots { folders.push("$root\n") }
+        Mac.nearby(d.panes[k].id,d.panes[k].choice,if picker.kind==QUICK && picker.everywhere { 1 } else { 0 },folders)
+    }
 }

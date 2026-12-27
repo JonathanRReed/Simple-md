@@ -210,7 +210,7 @@ static SmPreferences *preferences;
     NSDictionary *choices = @{@0:@[@"System",@"Light",@"Dark"],@1:themes,@2:themes,@3:@[@"Editorial",@"GitHub"],
         @8:@[@"Live Preview",@"Side by Side",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
         @10:prose,@18:prose,@19:code,
-        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"All open folders"]};
+        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"Everywhere"]};
     NSMutableArray *fields = [NSMutableArray array];
     _values = [NSMutableDictionary dictionary];
     NSStackView *body = [NSStackView stackViewWithViews:@[]];

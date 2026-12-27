@@ -30,7 +30,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | paper-size | auto, a4, letter |
 | open-in | tab or window |
 | folder-files, autosave | true or false, yes or no, on or off |
-| open-quickly-scope | repo or everywhere |
+| open-quickly-scope | `repo` searches the project. `everywhere` adds open folders and Spotlight. The picker remembers changes for the window. |
 
 Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. Use More to choose separate writing and code fonts. Settings lists installed text families and keeps a quoted name if the family is missing. Quote other names in the config, for example `writing-font-family = "New York"`. Unknown unquoted names produce a warning.
 

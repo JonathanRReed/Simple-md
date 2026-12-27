@@ -176,7 +176,20 @@ void sm_cancel_nearby(uint64_t host) {
     }
 }
 
-void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
+static void publishNotes(uint64_t host,int32_t turn,NSArray *paths) {
+    NSMutableString *batch = [NSMutableString string];
+    for (NSString *name in paths) {
+        if (batch.length && [batch lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+
+            [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1 > 8192) {
+            add(7,turn,host,[batch copy]);
+            [batch setString:@""];
+        }
+        [batch appendFormat:@"%@\n",name];
+    }
+    if (batch.length) add(7,turn,host,[batch copy]);
+}
+
+void sm_nearby(uint64_t host, int32_t turn, uint32_t everywhere, const uint8_t *path, size_t n) {
     @autoreleasepool {
         sm_cancel_nearby(host);
         NSProgress *scan=[NSProgress discreteProgressWithTotalUnitCount:1];
@@ -209,21 +222,18 @@ void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
                         } else close(fd);
                     }
                 }
+                if (scan.cancelled) return;
+                [paths sortUsingSelector:@selector(localizedStandardCompare:)];
+                publishNotes(host,turn,paths);
+                if (everywhere && paths.count<20000) {
+                    add(18,turn,host,nil);
+                    NSArray *more=spotlightNotes(scan,20000-(unsigned)paths.count);
+                    if (!scan.cancelled) publishNotes(host,turn,more);
+                }
                 @synchronized (NSProgress.class) {
                     if (searches[@(host)]!=scan) return;
                     [searches removeObjectForKey:@(host)];
                 }
-                [paths sortUsingSelector:@selector(localizedStandardCompare:)];
-                NSMutableString *batch = [NSMutableString string];
-                for (NSString *name in paths) {
-                    if (batch.length && [batch lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+
-                        [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1 > 8192) {
-                        add(7,turn,host,[batch copy]);
-                        [batch setString:@""];
-                    }
-                    [batch appendFormat:@"%@\n",name];
-                }
-                if (batch.length) add(7,turn,host,[batch copy]);
                 add(7,turn,host,nil);
             }
         });

@@ -57,7 +57,9 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
     }
     let focus = if ids.contains(p.task_focus) { p.task_focus } else { 0u64 }
     if p.editor.client==0 && focus==0 { p.task_focus=0 }
-    if p.picker.focus && p.picker.selected < p.picker.rows.len() {
+    if p.picker.kind==QUICK && p.picker.scope_focus {
+        focus=FIRST_CONTROL+controls.len()-1
+    } else if p.picker.focus && p.picker.selected < p.picker.rows.len() {
         let g: view Picker = p.picker
         let r = g.frame(p.w,p.h,p.top)
         let item: view Choice = g.items[g.rows[g.selected]]
@@ -138,7 +140,12 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
     } else if p.picker.kind!=0 && p.picker.kind!=PICTURE {
         let r = p.picker.frame(p.w,p.h,p.top)
         let label = if p.picker.kind==PALETTE { "Command Palette" } else { "Filter" }
-        out.push(Control { label:"$label ${p.picker.query}",role:.TextField,at:box(r.x,r.y,r.w,SEARCH_HEAD) })
+        let scope=p.picker.scope_button(r)
+        let width=if p.picker.kind==QUICK { scope.x-r.x } else { r.w }
+        out.push(Control { label:"$label ${p.picker.query}",role:.TextField,at:box(r.x,r.y,width,SEARCH_HEAD) })
+        if p.picker.kind==QUICK {
+            out.push(Control { label:if p.picker.everywhere { "Search everywhere" } else { "Search project" },role:.Button,at:scope })
+        }
     }
     if p.info_visible() && p.ready && p.summary.done && p.picker.kind==0 {
         let stats = "${p.summary.words} words, ${reading_minutes(p.summary.words)} minutes, ${p.summary.checked} of ${p.summary.tasks.len()} tasks"

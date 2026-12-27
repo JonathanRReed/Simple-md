@@ -1062,6 +1062,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].dirty = true
             return
         }
+        if tag==QUICK && d.panes[k].picker.docked {
+            let query=d.panes[k].picker.query.clone()
+            d.panes[k].dismiss_picker()
+            return d.pick(k,QUICK,papers,query)
+        }
         if tag == SIBLINGS && d.panes[k].picker.kind == SIBLINGS { return d.panes[k].dismiss_picker() }
         d.panes[k].divider_focus=false
         d.panes[k].preview_image=.None

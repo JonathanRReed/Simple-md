@@ -263,6 +263,7 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     }
     let prefs = d.office.settings.prefs
     if before != prefs {
+        if before.everywhere!=prefs.everywhere { d.office.scopes=Map.new() }
         for p in mut d.panes {
             if before.remote && !prefs.remote {
                 p.drop_pictures()

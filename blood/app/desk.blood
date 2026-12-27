@@ -29,6 +29,7 @@ pub struct Office {
     feed: Feed = Feed {}
     wait_batch: bool = false
     exit_on_close: bool = false
+    scopes: Map<u64,bool> = Map.new()
     pin_probes: u64 = 0
 }
 
@@ -545,6 +546,12 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                         d.panes[k].picker = move p
                         d.panes[k].dirty = true
                     }
+                }
+            }
+            18 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
+                    d.panes[k].picker.filter()
+                    d.panes[k].dirty=true
                 }
             }
             17 => if d.pane_of(o.host,0) is .Some(k) {
