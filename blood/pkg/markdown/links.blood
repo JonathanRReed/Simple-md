@@ -261,6 +261,7 @@ priv fn read_www(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u64 
     let end = finish_address(t, scan_host(t, false), o)
     if end == 0 { return i + 1 }
     add_node(mut x, i, AUTO, AUTO_WWW)
+    if !o.slips { address_entities(mut x,d,i,i+end,o) }
     add_node(mut x, i + end, AUTO_END, 0)
     i + end
 }
@@ -270,6 +271,25 @@ priv fn finish_address(d: [u8], host: u64, o: Options) -> u64 {
     if host == 0 { return 0 }
     let end = host
     while end < d.len() && !is_space(d[end], false) && d[end] != '<' && !(d[end] == '>' && !o.slips) { end += 1 }
+    if !o.slips {
+        // Keep a final encoded equals sign inside the query. A closing quote
+        // or punctuation still belongs to the surrounding prose.
+        let query = std.bytes.find_byte(d,host,end,'?')
+        let stop = end
+        while stop > host {
+            if d[stop-1] == ';' {
+                let a = stop-1
+                while a > host && stop-a <= 12 && d[a] != '&' { a -= 1 }
+                if d[a] != '&' { break }
+                let e = read_entity(d,a,o.modern)
+                if e.end != stop { break }
+                if e.bytes == 61 { return if a > query { stop } else { a } }
+                if e.bytes != 34 && e.bytes != 39 { break }
+                stop = a
+            } else if d[stop-1] == '.' || d[stop-1] == ',' || d[stop-1] == '!' { stop -= 1 }
+            else { break }
+        }
+    }
     trim_address(d, end)
 }
 
@@ -288,6 +308,17 @@ priv fn read_colon(mut x: Inline, d: [u8], i: u64, first: u64, o: Options) -> u6
     let end = finish_address(d[i..d.len()], host + 3, o)
     if end == 0 { return i + 1 }
     add_node(mut x, start, AUTO, AUTO_URL)
+    if !o.slips { address_entities(mut x,d,i,i+end,o) }
     add_node(mut x, i + end, AUTO_END, 0)
     i + end
+}
+
+
+priv fn address_entities(mut x: Inline,d: [u8],from: u64,to: u64,o: Options) {
+    let i = from
+    while i < to {
+        i = std.bytes.find_byte(d,i,to,'&')
+        if i == to { return }
+        i = read_reference(mut x,d[0..to],i,o)
+    }
 }

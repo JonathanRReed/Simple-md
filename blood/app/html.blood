@@ -29,7 +29,8 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32) needs { Mac 
         while i < s.items.len() && s.items[i].at < at { i += 1 }
         if i < s.items.len() && s.items[i].at == at {
             match s.items[i].thing.clone() {
-                .Picture { alt, .. } => {
+                .Picture { address, alt, .. } => {
+                    if page.hidden_picture(address,false) { at += 3; continue }
                     let image=image_html(l,at,alt)
                     let link=s.look_at(at).link.to_u64()
                     if link>0 && link<=s.links.len() && external_link(s.links[link-1].url) {
@@ -124,6 +125,9 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
     let out="<article>"
     let p = page.paper(tree,now,folder,735.0,900.0)
     p.facts.fill(imports)
+    if !copy && now.len() > 0 {
+        tree.tokens(0,1) { t => if t.kind == markdown.FRONT { p.facts.flipped.push(t.from) } }
+    }
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
         if l.quote {
@@ -160,6 +164,7 @@ fn article_html(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
+                .Front { cells, open, first, last } => if open { table_html(mut out,l,cells,2,first,last) } else { inline_html(mut out,l,piece.from,piece.to) }
                 .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
                 .Rule => out.push("<hr/>")
                 .Summary { .. } => {

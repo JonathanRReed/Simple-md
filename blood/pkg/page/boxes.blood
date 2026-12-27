@@ -93,6 +93,9 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
 
 priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
     let z = t.zoom
+    if hidden_picture(address,t.dark) {
+        return Boxed { at, w: 0.0, up: 0.0, down: 0.0, pic: .None, chip: 0, chip_w: 0.0, formula: .None }
+    }
     if !is_far(address) && address.len() > 0 {
         let path = path_of(room.folder, address)
         let inside = room.folder.starts_with("/") && room.folder != "/" && path.starts_with("${room.folder}/")
@@ -182,4 +185,8 @@ pub fn Page.formula_source(p:Page,at:u64) -> str {
         }
     }
     ""
+}
+
+pub fn hidden_picture(address: str, dark: bool) -> bool {
+    address.ends_with(if dark { "#gh-light-mode-only" } else { "#gh-dark-mode-only" })
 }
