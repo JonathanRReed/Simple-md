@@ -126,7 +126,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
     let link = page.solid(p.theme.link, 255)
     let muted = page.solid(p.theme.muted, 255)
     let q = p.outline.query.clone()
-    p.stage.side_head(p.theme,all,false,p.outline.focus,q)
+    p.stage.side_head(p.theme,all,OUTLINE,p.outline.focus,q)
     if p.outline.rows.is_empty() {
         let _ = p.stage.say(if q == "" { "No headings" } else { "No matches" }, x + 14.0, y + SIDE_HEAD+21.0, LABEL, 400, muted, all, true)
     }

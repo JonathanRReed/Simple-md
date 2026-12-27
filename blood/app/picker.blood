@@ -377,7 +377,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32)
     let all = box(0.0,top,w,h-top)
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
-    if p.docked { s.side_head(t,r,true,p.focus,p.query) } else {
+    if p.docked { s.side_head(t,r,SIBLINGS,p.focus,p.query) } else {
         s.quad(plain(all,all,if t.dark { 0x00000066 } else { 0x1c191530 },0,0.0),true)
         s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),PANEL),true)
         let label = if p.kind == CHECK_LINKS {

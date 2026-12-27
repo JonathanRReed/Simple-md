@@ -41,16 +41,20 @@ test "MDX reported pages keep frame edges, steps and columns inside the measure"
                         if row.area==0 { assert row.x>=0.0 && row.x+row.width<=width+0.5 }
                     }
                     for area in l.areas { assert area.x>=0.0 && area.x+area.w<=width+0.5 }
+                    // The alert tint now reaches both edges. Locate that fill by
+                    // its width and continuation, independent of the step rail.
+                    let continued = for m in l.marks { if m.w>3.0 && m.cut==1 { break true } } else { false }
+                    let starts = for m in l.marks { if m.w>3.0 && m.cut==2 && m.y>0.0 { break true } } else { false }
                     if body.contains("npm install") {
-                        assert l.marks[1].cut==1
+                        assert continued
                         tabs=true
                     }
                     if body.contains("Download") {
-                        assert tabs && l.marks[1].cut==2 && l.marks[1].y>0.0
+                        assert tabs && starts
                         steps=true
                     }
                     if body.contains("check two") {
-                        assert steps && l.rows[0].x>60.0 && l.marks[1].cut==1
+                        assert steps && l.rows[0].x>60.0 && continued
                     }
                     if body.contains("Inside a list") {
                         assert l.marks[0].x>=p.theme.size*1.5

@@ -112,9 +112,10 @@ fn side_width(w: f32, wanted: f32) -> f32 {
     std.f32.floor(std.num.min(w*0.44,std.num.clamp(wanted,172.0,420.0)))
 }
 
-fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, files: bool, focus: bool, query: str) needs { page.Shaper } {
+fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: bool, query: str) needs { page.Shaper } {
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
+    let files = kind==SIBLINGS
     let width = (r.w-INSET*2.0)*0.5
     s.quad(plain(r,r,page.solid(frame_color(t),255),0,0.0),true)
     for i in 0..2u64 {
