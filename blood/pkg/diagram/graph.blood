@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    divided:Set<str> = Set.new()
     shape_columns: u64 = 0
     boundary_columns: u64 = 0
     bold: Set<str> = Set.new()

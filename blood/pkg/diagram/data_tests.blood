@@ -1,0 +1,39 @@
+namespace diagram
+
+test "diagram.data mappings keep declaration order and indentation" {
+    let j = example("json\n{\n  \"city\": \"Austin\",\n  \"stops\": 12\n}")
+    assert(j.error=="" && j.items.len()==2 && j.items[1].text=="\"stops\": 12")
+    let y = example("yaml\nservices:\n  web:\n    ports: [80, 443]\n  worker: local")
+    assert(y.error=="" && y.items.len()==4 && y.items[2].group==2 && y.items[3].group==1)
+    assert(example("json\n{\n \"wrong\": ]\n}").line==3)
+    assert(example("yaml\nname: &host localhost\ncopy: *host").line==2)
+}
+
+test "diagram.unsupported diagrams and resources name the source line" {
+    for header in ["zenuml","c4-beta context","railroad-peg-beta","railroad-abnf-beta"] {
+        let d = example("%% comment\n$header\nA")
+        assert(d.line==2 && d.error.contains("unsupported diagram"))
+    }
+    assert(example("---\nconfig:\n  layout: grid\n---\nflowchart LR\nA --> B").line==3)
+    assert(example("flowchart LR\nA@{ img: \"file:///tmp/private.png\" }").line==2)
+    drawn_words("flowchart LR\nA --> B@{shape: div-rect, label: \"Two parts\"}","A Two parts")
+}
+
+test "diagram.blocks share class styles with other nodes" {
+    let d = example("block-beta\ncolumns 2\na[A]\nb[B]\nclassDef light fill:#ddffdd\nclass a,b light\nstyle b stroke:red")
+    assert(d.error=="" && d.scene.nodes.len()==2)
+    assert(d.scene.nodes[0].style.fill==css_color("#ddffdd"))
+    assert(d.scene.nodes[1].style.stroke==css_color("red"))
+}
+
+test "diagram.expanded style lists have a budget" {
+    let src = "flowchart TD\nA\nclass "
+    for _ in 0u64..1000 { src.push("A,") }
+    src.push("B hot")
+    assert(example(src).line==3)
+}
+
+test "diagram.unordered branches precede positive explicit orders" {
+    let d = example("gitGraph LR:\ncommit\nbranch later order: 2\ncommit\nbranch early\ncommit")
+    assert(d.error=="" && d.scene.nodes[2].rect.y<d.scene.nodes[1].rect.y)
+}

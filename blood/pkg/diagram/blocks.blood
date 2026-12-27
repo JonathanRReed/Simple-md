@@ -18,6 +18,7 @@ fn block_id(id: str) -> bool {
 // Accept explicit grids of square blocks, including one-column stacks.
 // Parse the whole grid before placing any text.
 fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let styles = Flow {}
     let cells: Vec<Cell> = []
     let seen: Set<str> = Set.new()
     let columns: u64 = 0
@@ -28,6 +29,13 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     for r in a.rows {
         let t = r.text
         if r.at.line==a.header && t==d.kind { continue }
+        let cmd = part(t)
+        if cmd=="style" || cmd=="classDef" || cmd=="class" {
+            let spec = after(t," ")
+            let props = before(after(spec," "),";")
+            for id in part(spec).split(",") { style_rule(mut styles,cmd,id,props) }
+            continue
+        }
         if columns==0 || needs_columns {
             let count = std.num.parse_u64(after(t," ")) ?? 0
             if part(t)!="columns" || count==0 || count>64 || (needs_columns && count!=1) {
@@ -95,10 +103,16 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
                 let r = mermaid.Rect.new(x+12.0,y,w,pitch-10.0)
                 let id = d.scene.nodes.len()
                 let lines = item.text.split("\n")
-                box(mut d,r.x,r.y,r.w,r.h,st.node_fill,2.0)
-                outline(mut d,r.x,r.y,r.w,r.h,st.node_border)
-                let _ = multiline(mut d,m,item.at,item.text,r.center().x,r.center().y-lines.len().to_f32()*st.font_pt*0.675,st.text,st.font_pt,id.to_u32())
-                d.scene.nodes.push(mermaid.LayoutNode { id:mermaid.NodeId.of(id),key:item.id.clone(),shape:.Rect,rect:r,lines,style:mermaid.NodeStyle {},rank:0,order:id.to_u32() })
+                let style = resolved(mut styles,item.id)
+                let fill = style.fill ?? st.node_fill
+                let color = style.text_color ?? ink(st.text,fill)
+                draw_shape(mut d,mermaid.FlowNode { id:mermaid.NodeId.of(id),key:item.id.clone(),label:item.text.clone(),declared:true,style:style.clone() },r,st)
+                let start = d.scene.labels.len()
+                let _ = multiline(mut d,m,item.at,item.text,r.center().x,r.center().y-lines.len().to_f32()*st.font_pt*0.675,color,st.font_pt,id.to_u32())
+                if styles.graph.bold.contains(item.id) {
+                    for k in start..d.scene.labels.len() { d.scene.labels[k].font.weight = 700 }
+                }
+                d.scene.nodes.push(mermaid.LayoutNode { id:mermaid.NodeId.of(id),key:item.id.clone(),shape:.Rect,rect:r,lines,style,rank:0,order:id.to_u32() })
                 d.items.push(item.clone())
             }
         }

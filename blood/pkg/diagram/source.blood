@@ -20,6 +20,8 @@ pub struct Item {
 
 pub struct Drawing {
     sketch_seed: Option<u64> = .None
+    neo: bool = false
+    neutral: bool = false
     color_groups: bool = false
     edge_background: bool = false
     background: Option<color.Rgba> = .None
@@ -99,6 +101,7 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
     let directive = false
     let has_end = src.contains("}%%")
     let prose = false
+    let style_work:u64 = 0
     let start: u64 = 0
     let line: u64 = 1
     for raw in src.split("\n") {
@@ -144,6 +147,15 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
             if d.kind=="treemap" { d.kind = "treemap-beta" }
         }
         let row = Row { at, text: t.clone(), indent: raw.find(t) ?? 0 }
+        // A comma-separated selector list applies its entire rule to
+        // each member. Bound the expanded work, including repeated rows.
+        if t.starts_with("class ") || t.starts_with("classDef ") || t.starts_with("style ") || t.starts_with("cssClass ") {
+            style_work+=t.len()*part(after(t," ")).split(",").len()
+            if style_work>524288 {
+                problem(mut d,at.line,"style expansion limit exceeded")
+                break
+            }
+        }
         if t.starts_with("linkStyle ") { a.styles.push(move row)
             continue }
         a.rows.push(move row)

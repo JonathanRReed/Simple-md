@@ -4,7 +4,7 @@ namespace diagram
 fn settings(mut a: Source,t: str) -> bool {
     if t.starts_with("title:") { return false }
     let common = true
-    for pair in t.replace("{",",").replace("}",",").split(",") {
+    for pair in declarations(t.replace("{",",").replace("}",",")) {
         if !pair.contains(":") { continue }
         let key = before(pair,":").replace("'","").replace("\"","")
         let v = after(pair,":").replace("'","").replace("\"","")
@@ -42,6 +42,9 @@ fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
         d.sketch_seed = .Some(std.num.parse_u64(a.options.get("handDrawnSeed") ?? "") ?? 1583)
     }
     let name = a.options.get("theme") ?? ""
+    d.neutral = name=="neutral"
+    d.neo = a.options.lookup("look")==.Some("neo")
+    if d.neo { st.stroke_width = 2.0 }
     d.color_groups = name.ends_with("-color")
     d.edge_background = d.color_groups || a.options.contains("edgeLabelBackground")
     match name {
@@ -54,6 +57,19 @@ fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
         "neo-dark" | "redux-dark" | "redux-dark-color" => palette(mut st,[0x161b26ff,0xecf1ffff,0x273955ff,0x87adf3ff,0xa3b5daff,0x202939ff,0x566f96ff])
         _ => {}
     }
+    if a.options.len()>0 {
+        let look_keys:u64 = if a.options.contains("look") { 1 } else { 0 }
+        let palette_keys:u64 = if a.options.contains("theme") { 1 } else { 0 }
+        if a.options.len()>look_keys+palette_keys { overrides(mut st,mut d,a) }
+    }
+    if !name.is_empty() || a.options.contains("background") {
+        d.background = .Some(st.surface)
+        let _ = d.backdrops.insert(0)
+        box(mut d,0.0,0.0,1.0,1.0,st.surface,0.0)
+    }
+}
+
+priv fn overrides(mut st:mermaid.Style,mut d:Drawing,a:Source) {
     for key in ["background","primaryColor","mainBkg","textColor","primaryTextColor","nodeTextColor","primaryBorderColor","nodeBorder","lineColor","tertiaryColor","clusterBkg","tertiaryBorderColor","clusterBorder","edgeLabelBackground","secondaryColor","secondaryBorderColor","secondaryTextColor","noteBkgColor","noteBorderColor","noteTextColor","actorBkg","actorBorder","actorTextColor","signalColor","signalTextColor"] {
         let .Some(raw) = a.options.lookup(key) else { continue }
         let .Some(c) = css_color(raw) else { continue }
@@ -87,10 +103,5 @@ fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
         if key=="strokeWidth" { st.stroke_width = std.num.clamp(v,0.25,12.0).to_f32() }
         if key=="fontSize" { st.font_pt = std.num.min(n,32.0)
             st.edge_font_pt = st.font_pt }
-    }
-    if !name.is_empty() || a.options.contains("background") {
-        d.background = .Some(st.surface)
-        let _ = d.backdrops.insert(0)
-        box(mut d,0.0,0.0,1.0,1.0,st.surface,0.0)
     }
 }

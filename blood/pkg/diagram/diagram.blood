@@ -46,6 +46,12 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     d.font_pt = st.font_pt
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
+    if d.kind=="json" || d.kind=="yaml" { data_chart(mut d,a,st,m)
+        return d }
+    if d.kind=="zenuml" || d.kind=="c4-beta" || d.kind=="railroad-peg-beta" || d.kind=="railroad-abnf-beta" {
+        problem(mut d,a.header,"unsupported diagram syntax: ${d.kind}")
+        return d
+    }
     let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
         if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {
@@ -73,6 +79,12 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="flowchart" || d.kind=="graph" {
+        for item in d.items {
+            if item.role=="config" && item.text.replace(" ","")=="layout:grid" {
+                problem(mut d,item.at.line,"grid placement is not supported")
+                return d
+            }
+        }
         let g = flow(mut d,mut a,src)
         graph_layout(move g,mut d,a,st,m,src)
         return d

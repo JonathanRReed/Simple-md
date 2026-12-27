@@ -176,6 +176,15 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
             f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1])
         }
         if spec {
+            if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
+                let name = unquote(before(after(ts[pos].text,"shape:"),","))
+                if name=="div-rect" || name=="divided-rectangle" {
+                    let _ = f.graph.divided.insert(key.clone())
+                } else if name=="image" || name=="icon" || ts[pos].text.contains("img:") || ts[pos].text.contains("icon:") {
+                    problem(mut d,at.line,"embedded image and icon resources are not supported")
+                    return []
+                }
+            }
             let label = node_spec(mut f.graph.nodes[id],ts[pos],src)
             a.sites.insert(key.clone(),Range { start:at.start,end:ts[pos].at.end,line:at.line })
             a.node_labels.insert(key.clone(),label)
