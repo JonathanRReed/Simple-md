@@ -212,21 +212,17 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
             p.apply_style(mut s,tag,move plan,now)
             return
         }
+        if tag!=INLINE_CODE && mixed_style(s.tree(),s.text(),a,b,tag) is .Some(plan) {
+            p.apply_style(mut s,tag,move plan,now)
+            return
+        }
         if (tag==BOLD || tag==ITALIC) && a<b && b<=span.to {
+            // Only unwrap matched parser tokens. Literal stars may belong to code.
             let raw=source_string(s.text(),a,b)
             let body=raw.trim()
             if body=="" { return }
-            if body!=raw {
-                let start=a+(raw.find(body) ?? 0)
-                let range=text.Selection { anchor:start,head:start+body.len() }
-                let plan=session.plan(s.text(),range,if tag==BOLD { .Bold } else { .Italic })
-                p.apply_style(mut s,tag,move plan,now)
-                return
-            }
-        }
-    }
-    if tag==BOLD || tag==ITALIC || tag==STRIKE {
-        if mixed_style(s.tree(),s.text(),a,b,tag) is .Some(plan) {
+            let start=a+(raw.find(body) ?? 0)
+            let plan=wrap_emphasis(s.text(),span,start,start+body.len(),tag)
             p.apply_style(mut s,tag,move plan,now)
             return
         }

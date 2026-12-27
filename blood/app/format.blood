@@ -67,6 +67,39 @@ fn underline(tree: markdown.Tree,span: text.Span) -> bool {
 
 // Only unwrap punctuation the parser paired. Underscores inside words
 // and escaped tildes have no matching open and close tokens.
+// A selection can touch the outside of a nested run, as in ***word***.
+priv fn touches_mark(c: text.Content,at: u64,t: markdown.Token,symbol: u8) -> bool {
+    if at>=t.from && at<=t.to { return true }
+    let start=std.num.min(at,t.to)
+    let end=std.num.max(at,t.from)
+    let i=start
+    while i<end {
+        let next=std.num.min(i+32,end)
+        for b in c.bytes(i,next) { if b!=symbol { return false } }
+        i=next
+    }
+    true
+}
+
+priv fn word_byte(b: u8) -> bool {
+    (b>=48 && b<=57) || (b>=65 && b<=90) || (b>=97 && b<=122)
+}
+
+// A punctuation mark next to a word cannot flank emphasis. Include the word.
+fn wrap_emphasis(c: text.Content,span: text.Span,a: u64,b: u64,tag: i32) -> session.Plan {
+    let row=c.bytes(span.from,span.to)
+    let start=a-span.from
+    let end=b-span.from
+    if row[start]<128 && !word_byte(row[start]) {
+        while start>0 && word_byte(row[start-1]) { start-=1 }
+    }
+    if row[end-1]<128 && !word_byte(row[end-1]) {
+        while end<row.len() && word_byte(row[end]) { end+=1 }
+    }
+    let sel=text.Selection { anchor:span.from+start,head:span.from+end }
+    session.plan(c,sel,.Wrap(if tag==BOLD { "**" } else { "*" }))
+}
+
 fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> Option<session.Plan> {
     if a==b { return .None }
     let kind=match tag { BOLD => markdown.STRONG_OPEN, ITALIC => markdown.EM_OPEN,
@@ -77,7 +110,16 @@ fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> O
         if t.kind==kind { starts.push(t) }
         if t.kind!=kind+1 || starts.is_empty() { return }
         let open=starts.pop() ?? { return }
-        if !(open.from==a && t.to==b || open.to==a && t.from==b) { return }
+        if !(open.from==a && t.to==b || open.to==a && t.from==b) {
+            if (tag!=ITALIC && tag!=BOLD) || t.to<=a || open.from>=b { return }
+            let symbol=c.bytes(open.from,open.to)[0]
+            if !touches_mark(c,a,open,symbol) || !touches_mark(c,b,t,symbol) { return }
+            let start=a-(std.num.clamp(a,open.from,open.to)-open.from)
+            let end=b-(std.num.clamp(b,t.from,t.to)-t.from)-(open.to-open.from)
+            result=.Some(session.Plan { changes:[text.Change { from:open.from,to:open.to,text:"" },
+                text.Change { from:t.from,to:t.to,text:"" }],after:.Some(text.Selection { anchor:start,head:end }) })
+            return
+        }
         let body=source_string(c,open.to,t.from)
         if tag==INLINE_CODE && body.starts_with(" ") && body.ends_with(" ") && body.trim()!="" {
             body=body[1..body.len()-1].clone()
