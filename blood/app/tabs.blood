@@ -89,6 +89,12 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         if !d.panes[k].selected { continue }
         let host = d.panes[k].host
         let group=d.tab_indices(host)
+        if d.panes[k].picker.kind==TAB_LIST {
+            let tabs=d.sidebar_tabs(host)
+            let active=d.panes[k].id
+            d.panes[k].picker.update_tabs(move tabs,active)
+            d.panes[k].dirty=true
+        }
         let count=group.len()
         let single = count == 1
         if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
@@ -427,7 +433,7 @@ fn Desk.add_pin(mut d: Desk, host: u64, path: str) needs { Mac,page.Shaper } {
     tab.words=("Loading…","")
     tab.selected=false
     tab.pinned=true
-    tab.editor.authorized=true
+    tab.editor.authorized=false
     tab.tab_changed=true
     tab.keep_info=d.office.settings.prefs.keep_info
     tab.find.pattern=d.office.settings.find_pattern
@@ -441,4 +447,38 @@ fn Desk.add_pin(mut d: Desk, host: u64, path: str) needs { Mac,page.Shaper } {
     d.panes.push(move tab)
     let end=d.panes.len()-1
     while end>slot { d.panes.swap(end,end-1); end-=1 }
+}
+
+// A Finder launch or a user action that arrived during the probes wins.
+fn Desk.finish_pin_launch(mut d: Desk) needs { Mac,ui.WindowHost,page.Shaper } {
+    let home=std.mem.take(mut d.office.pin_home)
+    let k=d.pane_of(home,0) ?? { return }
+    if !d.panes[k].selected || d.panes[k].ready || d.panes[k].path!="" || d.panes[k].closing ||
+        d.panes[k].editor.active || !d.panes[k].editor.commands.is_empty() || d.office.quitting { return }
+    let last:Option<u64> = .None
+    for j in d.tab_indices(d.panes[k].host) {
+        if d.panes[j].sleeping_pin && !d.panes[j].closing { last=.Some(j) }
+    }
+    if last is .Some(j) {
+        d.select_tab(j)
+        d.panes[k].closing=true
+    }
+}
+
+fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
+    let items:Vec<Choice>=[]
+    for j in d.tab_indices(host) {
+        let tab:view Pane=d.panes[j]
+        let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
+        let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { name_of(folder_of(tab.path)) }
+        items.push(Choice { title,hint,host:tab.id,path:tab.path.clone(),pinned:tab.pinned,edited:tab.editor.edited })
+    }
+    items
+}
+
+fn Picker.update_tabs(mut p:Picker,move items:Vec<Choice>,active:u64) {
+    let keep=if p.focus && p.selected<p.rows.len() { p.items[p.rows[p.selected]].host } else { active }
+    p.items=move items
+    p.filter()
+    for i in 0..p.rows.len() { if p.items[p.rows[i]].host==keep { p.selected=i; break } }
 }

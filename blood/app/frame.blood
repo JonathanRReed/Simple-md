@@ -111,7 +111,9 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let action = y+if home { 48.0 } else { 64.0 }
     let half = (w-PANEL)*0.5
     if home { p.start_action(box(x,action,half,40.0),"New","⌘N","square.and.pencil",.New) }
-    p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel)
+    if !home && p.pinned && !p.checking && p.open_problem is .Some(_) {
+        p.start_action(box(x,action,half,40.0),"Retry","","arrow.clockwise",.Open { path:p.path.clone() })
+    } else { p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel) }
     if !home && p.open_problem is .Some(why) {
         let known=for item in recent { if item.path==p.path { break true } } else { false }
         let forget=why==.Missing && known

@@ -49,7 +49,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         nodes.push(ui.engine.A11yNode {
             id, parent:0, x:r.x, y:r.y, w:r.w, h:r.h
             label_at:bytes.len().to_u32(), label_len:c.label.len().to_u32(), value_at:0, value_len:0
-            pos_in_set:0, set_size:0, role:c.role.raw(), flags:0, reserved:0, pad:0
+            pos_in_set:0, set_size:0, role:c.role.raw(), flags:if c.selected { ui.SELECTED } else { 0 }, reserved:0, pad:0
         })
         bytes.push_str(c.label)
         origin.insert(id,r)
@@ -80,7 +80,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
 
 /// Use the same rectangles as pointer input. Keep the document's IDs separate.
 const FIRST_CONTROL: u64 = 0xFFFF_FFFF_0000_0000
-struct Control { label: str, role: ui.engine.Role, at: page.Rect }
+struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool = false }
 
 fn Pane.controls(p: Pane) -> Vec<Control> {
     let out: Vec<Control> = []
@@ -92,7 +92,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .LoadPictures => p.web.action.clone()
                 .New => "New"
                 .Panel => "Open"
-                .Open { path } => path.clone()
+                .Open { path } => if p.pinned && p.open_problem is .Some(_) && b.at.h==40.0 { "Retry" } else { path.clone() }
                 .Previous => "Find Previous"
                 .Next => "Find Next"
                 .Close => "Close Find"
@@ -126,7 +126,9 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 if top+ROW>p.h-INSET { break }
                 let item: view Choice = g.items[g.rows[i]]
                 let label = if item.folder { "Folder ${item.title}" } else { item.title.clone() }
-                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW) })
+                if tabs && item.pinned { label.push(", Pinned") }
+                if tabs && item.edited { label.push(", Edited") }
+                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW),selected:tabs && p.id==item.host })
                 top+=ROW
             }
             for row in g.folder_rows(r) {

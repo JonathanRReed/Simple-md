@@ -997,6 +997,22 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return names==rest
         }
+        "selected-control" => {
+            for control in d.panes[k].controls() { if control.selected && control.label==rest { return true } }
+            return false
+        }
+        "retry-pin" => {
+            let p: view Pane=d.panes[k]
+            if !p.pinned || p.open_problem is .None { return false }
+            for b in p.buttons {
+                if b.act is .Open { path } && path==p.path && b.at.h==40.0 {
+                    at.x=b.at.x+20.0
+                    at.y=b.at.y+16.0
+                    return true
+                }
+            }
+            return false
+        }
         "open-failure" => {
             let p: view Pane=d.panes[k]
             if !p.words.0.contains(name_of(p.path)) || p.words.1=="" { return false }

@@ -1004,6 +1004,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             else { d.pick(k,tag,papers) }
             return d.panes[k].fit(papers)
         }
+        if tag==FOCUS_TABS && d.panes[k].picker.kind==TAB_LIST {
+            d.panes[k].picker.focus=true
+            d.panes[k].dirty=true
+            return Mac.picker(host,1)
+        }
         if tag==FOCUS_TABS && d.panes[k].zen { d.panes[k].reveal_zen(papers,true) }
         if tag==FOCUS_TABS || tag==LAST_TAB || tag==NEXT_TAB || tag==PREV_TAB {
             if d.panes[k].editor.marked.at!=ui.MAC_NONE { return }

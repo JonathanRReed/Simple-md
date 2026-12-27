@@ -1,6 +1,8 @@
 namespace app
 
 struct Choice {
+    pinned: bool = false
+    edited: bool = false
     diagram_size: page.Size = page.Size {}
     title: str
     hint: str
@@ -255,14 +257,7 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         picker.docked=true
         picker.width=d.office.settings.prefs.tab_width.to_f32()
         d.panes[k].sidebar=picker.width
-        for j in d.tab_indices(d.panes[k].host) {
-            let tab: view Pane=d.panes[j]
-            let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
-            let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { name_of(folder_of(tab.path)) }
-            picker.items.push(Choice { title,hint,host:tab.id,path:tab.path.clone() })
-            picker.rows.push(picker.items.len()-1)
-            if j==k { picker.selected=picker.items.len()-1 }
-        }
+        picker.update_tabs(d.sidebar_tabs(d.panes[k].host),d.panes[k].id)
     } else if kind == PALETTE {
         picker.revision = d.panes[k].revision
         for j in d.tab_indices(d.panes[k].host) {
@@ -395,6 +390,12 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         if ev.a == 27 {
             if picker.kind==TAB_LIST { d.office.settings.prefs.tab_collapsed=true }
             return d.panes[k].dismiss_picker()
+        }
+        if picker.kind==TAB_LIST && picker.query=="" && ev.mods==0 && (ev.a==127 || ev.a==63272) && picker.selected<picker.rows.len() {
+            let target=picker.items[picker.rows[picker.selected]].host
+            d.panes[k].dismiss_picker()
+            if d.pane_of(target,0) is .Some(j) { d.close_tab(j) }
+            return
         }
         if ev.a == 127 {
             picker.scope_focus=false

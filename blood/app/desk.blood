@@ -31,6 +31,7 @@ pub struct Office {
     exit_on_close: bool = false
     scopes: Map<u64,bool> = Map.new()
     pin_probes: u64 = 0
+    pin_home: u64 = 0
 }
 
 priv const IDLE: u64 = 86_400_000
@@ -541,6 +542,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             16 => {
                 d.office.pin_probes=d.office.pin_probes.saturating_sub(1)
                 if path!="" && !d.office.quitting { d.add_pin(o.host,path) }
+                if d.office.pin_probes==0 && d.office.pin_home!=0 { d.finish_pin_launch() }
             }
             15 => if d.pane_of(o.host,0) is .Some(k) {
                 if d.panes[k].choice!=o.tag { continue }
@@ -670,6 +672,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         p.refresh_section(d.office.settings.prefs)
         if p.selected && p.sleeping_pin {
             p.sleeping_pin=false
+            p.editor.authorized=true
             let path=p.path.clone()
             p.read(d.office.settings,path,jobs)
         }
