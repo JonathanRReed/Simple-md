@@ -1,9 +1,10 @@
 namespace app
 
-const USAGE: str = "Usage: simplemd-blood [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+const USAGE: str = "Usage: simplemd-blood [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
 
 struct Opening {
     path: str
+    follow: bool = false
     line: u64 = 0
     slug: str = ""
     at: u64 = 0
@@ -119,11 +120,17 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
     let literal = false
     let stdin = false
     let named = false
+    let follow = false
     let i: u64 = 0
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
         if !literal && arg == "--" { literal = true; continue }
+        if !literal && arg=="--follow" {
+            if follow { return diagnostic("Repeated --follow",2) }
+            follow=true
+            continue
+        }
         if !literal && arg == "-" {
             if stdin { return diagnostic("Stdin requires a single input",2) }
             stdin = true
@@ -142,11 +149,27 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
             continue
         }
         if !literal && arg.starts_with("-") { return diagnostic("Unknown option: $arg",2) }
+        if arg.lower().starts_with("simplemd:") {
+            let opened=open_url(arg) ?? { return diagnostic("Invalid SimpleMD open URL",2) }
+            launch.files.push(opened)
+            continue
+        }
+        if arg.lower().starts_with("file:") {
+            let path=local_url(arg) ?? { continue }
+            if path_fits(path) && exists(path) { launch.files.push(Opening { path }) }
+            continue
+        }
         let target = Opening { path: absolute_path(here,arg) }
         let error = location(here,arg,mut target)
         if error != "" { return diagnostic(error,2) }
         if !path_fits(target.path) { return diagnostic("Path exceeds 32768 UTF-16 units",2) }
         launch.files.push(target)
+    }
+    if follow {
+        if stdin || launch.files.len()!=1 || launch.files[0].line!=0 || launch.files[0].slug!="" {
+            return diagnostic("--follow requires one file without a location",2)
+        }
+        launch.files[0].follow=true
     }
     if stdin {
         if !launch.files.is_empty() { return diagnostic("Stdin requires a single input",2) }
@@ -174,7 +197,8 @@ fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) nee
     d.open_file(file.path,0,jobs)
     for p in mut d.panes {
         if p.path != file.path { continue }
-        p.launch_line = if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
+        p.following=file.follow
+        p.launch_line = if file.follow { 0 } else if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
         if file.slug != "" { p.goal = .Some((file.at,12.0)) }
         return
     }
