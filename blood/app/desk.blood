@@ -108,10 +108,10 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     id
 }
 
-fn Desk.list_recent(d: Desk) needs { Mac } {
+fn Office.list_recent(o: Office) needs { Mac } {
     let paths = ""
-    for i in 0..std.num.min(12,d.office.settings.recent.len()) { paths.push("${d.office.settings.recent[i].path}\n") }
-    if !d.office.headless && d.office.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
+    for i in 0..std.num.min(12,o.settings.recent.len()) { paths.push("${o.settings.recent[i].path}\n") }
+    if !o.headless && o.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
 }
 
 /// Which window has a number or a host.
@@ -195,6 +195,8 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.identity = .None
     p.part = false
     p.goal = goal
+    p.open_problem=.None
+    p.opening_since=0
     p.words = ("", "")
 }
 
@@ -273,6 +275,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.check_at = 1
                 }
             } else if why == .Busy { p.check_at = ui.WindowHost.now_ns() + 150_000_000 } else if p.ready { p.tell(words_for(why, p.path).0) } else {
+                p.open_problem=.Some(why)
                 p.words = words_for(why, p.path)
                 p.identity = .None
                 p.dirty = true
@@ -511,7 +514,7 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
                             continue
                         }
                     }
-                    if d.panes[k].take(mut d.office, mut papers, move n) { d.list_recent() }
+                    if d.panes[k].take(mut d.office, mut papers, move n) { d.office.list_recent() }
                 } else { n.close() }
             }
             .Err(_) => break
@@ -654,6 +657,16 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
+        if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
+            let now=ui.WindowHost.now_ns()
+            if p.opening_since==0 { p.opening_since=now }
+            let left=opening_wait(p.opening_since,now)
+            if left==0 {
+                p.open_problem=.Some(.Busy)
+                p.words=("${name_of(p.path)} is taking a while","The file is still opening.")
+                p.dirty=true
+            } else { wait=std.num.min(wait,left) }
+        }
         p.refresh_section(d.office.settings.prefs)
         if p.selected && p.sleeping_pin {
             p.sleeping_pin=false
@@ -776,7 +789,7 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
     if first { build_menus(d.office.logs != "") }
     if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
     d.office.menu = state
-    if first { d.list_recent() }
+    if first { d.office.list_recent() }
 }
 
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {
@@ -877,4 +890,9 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
         return true
     }
     false
+}
+
+// Milliseconds until the reader should offer to dismiss a slow open.
+fn opening_wait(start: u64, now: u64) -> u64 {
+    (15000000000u64.saturating_sub(now.saturating_sub(start))+999999)/1000000
 }

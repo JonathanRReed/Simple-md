@@ -87,6 +87,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
     if p.picker.kind==0 || p.picker.docked {
         for b in p.buttons {
             let label = match b.act {
+                .OpenProblem { forget } => if forget { "Remove from Recents" } else { "OK" }
                 .LoadRight => p.split.web_action.clone()
                 .LoadPictures => p.web.action.clone()
                 .New => "New"

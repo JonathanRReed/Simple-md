@@ -169,3 +169,10 @@ test "picker shortens project parents at scalar boundaries and separates highlig
     assert quick_terms("West pier.md","East pier")==("pier","east")
     assert quick_terms("West pier.md","Trips/East/pier")==("pier","trips east")
 }
+
+test "picker reports a slow document after fifteen seconds" {
+    assert opening_wait(20,20)==15000
+    assert opening_wait(20,15000000019)==1
+    assert opening_wait(20,15000000020)==0
+    assert opening_wait(20,19000000000)==0
+}

@@ -997,6 +997,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return names==rest
         }
+        "open-failure" => {
+            let p: view Pane=d.panes[k]
+            if !p.words.0.contains(name_of(p.path)) || p.words.1=="" { return false }
+            for b in p.buttons {
+                if b.act is .OpenProblem { forget } {
+                    at.x=b.at.x+18.0
+                    at.y=b.at.y+12.0
+                    return rest==(if forget { "Remove from Recents" } else { "OK" })
+                }
+            }
+            return false
+        }
         "folder-section" | "folder-choice" => {
             let p: view Picker=d.panes[k].picker
             if p.kind!=TAB_LIST { return false }

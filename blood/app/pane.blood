@@ -66,6 +66,8 @@ pub struct Pane {
     pub goal: Option<(u64, f32)>
     pub anchor: str
     /// Words instead of a page: a title and a line.
+    open_problem: Option<Trouble> = .None
+    opening_since: u64 = 0
     pub words: (str, str)
     pub stage: Stage
     pub photos: Photos
@@ -139,7 +141,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { LoadPictures, LoadRight, New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 

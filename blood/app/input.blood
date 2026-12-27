@@ -609,6 +609,18 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.editor.authorized = true
                 p.read(o.settings, path, jobs)
             }
+            .OpenProblem { forget } => {
+                if p.ready || p.editor.active { return }
+                if forget && p.open_problem==.Some(.Missing) {
+                    for i in 0..o.settings.recent.len() {
+                        if o.settings.recent[i].path!=p.path { continue }
+                        let _=try o.settings.recent.remove(i)
+                        o.list_recent()
+                        break
+                    }
+                }
+                p.closing=true
+            }
             .New => p.editor.commands.push(SOURCE)
             .LoadRight => ()
             .LoadPictures => p.allow_pictures()
@@ -1176,7 +1188,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
                     p.dirty=true
                 }
             }
-            return d.list_recent()
+            return d.office.list_recent()
         }
         EDITORIAL | GITHUB | SOLARIZED | CONTRAST => {
             let family = (tag - EDITORIAL).to_u32()

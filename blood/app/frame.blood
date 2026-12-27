@@ -112,6 +112,12 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let half = (w-PANEL)*0.5
     if home { p.start_action(box(x,action,half,40.0),"New","⌘N","square.and.pencil",.New) }
     p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel)
+    if !home && p.open_problem is .Some(why) {
+        let known=for item in recent { if item.path==p.path { break true } } else { false }
+        let forget=why==.Missing && known
+        p.start_action(box(x+half+PANEL,action,half,40.0),if forget { "Remove from Recents" } else { "OK" },"",
+            if forget { "minus.circle" } else { "checkmark" },.OpenProblem { forget })
+    }
     if rows==0 {
         if home { let _ = p.stage.say("Drop a Markdown file here to read it.",x,action+72.0,LABEL,400,muted,all,false) }
         return
