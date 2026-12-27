@@ -1,5 +1,8 @@
 # Native diagram results
 
+See the [third trial](THIRD.md) for the latest results. Blood won 39 of
+90 anonymous comparisons and drew 102 clean diagrams in the new 150.
+
 ## Second routing trial, December 26
 
 I froze [150 public examples](round.tsv) at `56b1e91`. I searched public
