@@ -38,3 +38,65 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
         x += p.stage.say(text,x,r.y+18.0,CAPTION,400,if text==tasks { link } else { ink },r,true)+16.0
     }
 }
+
+fn opened_ago(opened: u64, now: u64) -> str {
+    if opened == 0 || now < opened { return "" }
+    let seconds = now-opened
+    if seconds < 60 { return "Just now" }
+    if seconds < 3600 { return "${seconds/60} min ago" }
+    if seconds < 86400 { return "${seconds/3600} hr ago" }
+    if seconds < 172800 { return "1 day ago" }
+    "${seconds/86400} days ago"
+}
+
+fn Pane.start_action(mut p: Pane, r: page.Rect, label: str, key: str, symbol: str, move act: Act) needs { page.Shaper } {
+    let hot = r.holds(p.mouse.0,p.mouse.1)
+    let ink = page.solid(p.theme.ink,255)
+    let muted = page.solid(p.theme.muted,255)
+    let fill = if hot { p.theme.select } else { frame_color(p.theme) }
+    p.stage.quad(plain(r,r,page.solid(fill,255),0,CORNER),false)
+    p.stage.symbol(symbol,r.x+PANEL,r.y+PANEL,FIELD,page.solid(p.theme.link,255),r,ICON,false)
+    let _ = p.stage.say(label,r.x+36.0,r.y+25.0,LABEL,500,ink,r,false)
+    let width = p.stage.measure_hint(key,muted)
+    let _ = p.stage.say(key,r.x+r.w-PANEL-width,r.y+24.0,CAPTION,400,muted,r,false)
+    p.buttons.push(Press { at:r,act })
+}
+
+fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.Shaper } {
+    if p.words.0 == "" { return }
+    let ink = page.solid(p.theme.ink,255)
+    let muted = page.solid(p.theme.muted,255)
+    let count = 0u64
+    for item in recent { if markdown_path(item.path) { count+=1; if count==5 { break } } }
+    let w = std.num.min(448.0,p.w-48.0)
+    let x = std.f32.floor((p.w-w)*0.5)
+    let home = p.path == ""
+    let rows = std.num.min(count, (std.num.max(p.h-p.top-184.0,0.0)/44.0).to_u64())
+    let height = if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0 }
+    let y = p.top+std.f32.floor(std.num.max(24.0,(p.h-p.top-height)*0.45))
+    let _ = p.stage.say(if home { "SimpleMD Blood" } else { p.words.0.clone() },x,y+TITLE,TITLE,600,ink,box(x,y,w,ROW),false)
+    if !home { let _ = p.stage.say(p.words.1,x,y+48.0,LABEL,400,muted,all,false) }
+    let action = y+if home { 48.0 } else { 64.0 }
+    let half = (w-PANEL)*0.5
+    p.start_action(box(x,action,half,40.0),"New","⌘N","square.and.pencil",.New)
+    p.start_action(box(x+half+PANEL,action,half,40.0),"Open…","⌘O","folder",.Panel)
+    if rows==0 { return }
+    let top = action+84.0
+    let _ = p.stage.say("Recent",x,top-12.0,CAPTION,600,muted,all,false)
+    let shown = 0u64
+    for item in recent {
+        if !markdown_path(item.path) { continue }
+        let row = box(x-INSET,top,w+16.0,44.0)
+        if row.holds(p.mouse.0,p.mouse.1) { p.stage.quad(plain(row,all,page.solid(p.theme.select,255),0,CORNER),false) }
+        let age = opened_ago(item.opened,p.now)
+        let width = p.stage.measure_hint(age,muted)
+        let clip = box(x,top,w-width-PANEL,row.h)
+        let _ = p.stage.say(name_of(item.path),x,top+17.0,LABEL,500,ink,clip,false)
+        let _ = p.stage.say(name_of(folder_of(item.path)),x,top+34.0,CAPTION,400,muted,clip,false)
+        let _ = p.stage.say(age,x+w-width,top+26.0,CAPTION,400,muted,row,false)
+        p.buttons.push(Press { at:row, act:.Open { path:item.path.clone() } })
+        shown+=1
+        if shown==rows { break }
+        top+=row.h
+    }
+}

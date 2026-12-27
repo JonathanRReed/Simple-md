@@ -291,7 +291,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             }
             if recent {
                 if p.selected { Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path) }
-                o.settings.seen(p.path, .None)
+                o.settings.seen(p.path, .None, Mac.seconds())
             }
             return recent
         }
@@ -581,6 +581,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let _ = p.frame(papers, at, now)
             let moving = p.glide is .Some(_) || p.pulls()
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
+            if !p.ready { p.now = Mac.seconds() }
             p.draw(recent, if moving { 7 } else { 6 } | off | sync)
             if !d.office.headless && p.editor.client == 0 { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)

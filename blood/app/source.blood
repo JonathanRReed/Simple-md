@@ -39,7 +39,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             s.place.top = p.editor.source.top
             if p.editor.split && !p.editor.preview_leads {
                 let place = p.page.display_place(s.place.top)
-                p.page.go(s.tree(),s.text(),place,8.0)
+                p.page.go(s.tree(),s.text(),place,if place==0 { p.theme.top } else { 8.0 })
                 while !p.page.settle(s.tree(),s.text()) {}
             }
         }

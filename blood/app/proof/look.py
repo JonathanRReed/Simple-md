@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 
 assert os.environ["MAC_SLOT_HELD"]
@@ -43,7 +44,7 @@ for mode in os.getenv("LOOK_MODES","light dark").split():
         files = [root/(name+".md") for name in ["Lake trail","Birds","Ferry schedule","Map","冬の旅と湖の観察記録","Donaudampfschifffahrtsgesellschaft"]+[f"Trip {i}" for i in range(9)]]
         for f in files:
             f.write_text(sample)
-        (home/"state").write_text("".join(f"recent = 0 0 {f}\n" for f in files[:4]))
+        (home/"state").write_text("".join(f"recent = 0 0 {f}\nopened = {int(time.time())-age}\n" for f,age in zip(files,[120,7200,90000,270000])))
         def name(view):
             return out/f"{view}-{mode}.png"
         def shot(view):

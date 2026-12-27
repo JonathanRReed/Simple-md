@@ -137,8 +137,8 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
         let done = room.copied == key + 1
         let right = x + w - if headed { 5.0 } else { 9.0 }
         let top = if headed { y + 1.0 + (head - 21.0 * z) / 2.0 } else { y + 9.0 }
-        right = button(mut out, if done { "Copied" } else { "Copy" }, Style { ink: if done { solid(t.string_ink, OPAQUE) } else { sans.ink }, ..sans }, right, top, .Copy { at: key }, !headed, t) - 4.0
-        let _ = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, !headed, t)
+        right = button(mut out, if done { "Copied" } else { "Copy" }, Style { ink: if done { solid(t.string_ink, OPAQUE) } else { sans.ink }, ..sans }, right, top, .Copy { at: key }, !done, t) - 4.0
+        let _ = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, true, t)
     }
     bottom
 }
@@ -170,7 +170,7 @@ pub fn Tables.new() -> Tables { Tables { known: [] } }
 
 pub fn Tables.forget(mut t: Tables) { t.known.clear() }
 
-const PAD_X: f32 = 12.0
+const PAD_X: f32 = 14.0
 const PAD_Y: f32 = 8.0
 /// The most columns that are drawn, and the widest a cell wants to be.
 priv const MOST_COLUMNS: u32 = 200
@@ -277,6 +277,9 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
             }
             out.marks.push(area_mark(plain_mark(border-1.0,at,1.0,h,edge),area))
         }
+        if head && !t.github {
+            put_below(mut out,marks[0],area_mark(plain_mark(x,at,whole,tall+PAD_Y*2.0,solid(t.table_back,OPAQUE)),area))
+        }
         if head && sort {
             let start = x
             let high = tall + PAD_Y * 2.0
@@ -293,7 +296,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
         }
         if room.printing { out.table_rows.push(Band { top: at, bottom: at + tall + PAD_Y * 2.0 + 1.0, head }) }
         at += tall + PAD_Y * 2.0
-        out.marks.push(area_mark(plain_mark(x, at, whole, 1.0, solid(if head && !t.github { t.muted } else { t.rule }, OPAQUE)), area))
+        out.marks.push(area_mark(plain_mark(x, at, whole, 1.0, solid(t.rule, OPAQUE)), area))
         at += 1.0
         i += mine
     }

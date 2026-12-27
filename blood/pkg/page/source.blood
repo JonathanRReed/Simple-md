@@ -130,9 +130,10 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     s.height = height
     s.pitch = t.code_line + 2.0
     let font = Shaper.font("mono", t.code_size + 1.0, 400, CODE_FONT)
-    let left: f32 = if s.numbers { 78.0 } else { 28.0 }
-    let room = if s.wrap { std.num.max(width - left - 22.0, 40.0) } else { 1_000_000.0 }
-    let capacity = std.num.max(1u64, (std.num.max(0.0, height - 12.0) / s.pitch).to_u64())
+    let margin = std.f32.floor(std.num.max(t.side,(width-t.measure)*0.5))
+    let left = if s.numbers { std.num.max(78.0,margin) } else { margin }
+    let room = if s.wrap { std.num.max(width - left - margin, 40.0) } else { 1_000_000.0 }
+    let capacity = std.num.max(1u64, (std.num.max(0.0, height - t.top) / s.pitch).to_u64())
     if reveal && !s.folds.is_empty() {
         let cursor = c.point_at(head).line
         if s.before_fold(cursor) != cursor { s.folds.clear() }
@@ -204,7 +205,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     if s.wrap { s.horizontal = 0.0 }
     if !s.rows.is_empty() { s.top = s.rows[start].from }
     for i in 0..s.rows.len() {
-        s.rows[i].y = 8.0 + (i.to_f32() - start.to_f32()) * s.pitch
+        s.rows[i].y = (if start==0 && s.top==0 { t.top } else { 8.0 }) + (i.to_f32() - start.to_f32()) * s.pitch
         s.rows[i].x -= s.horizontal
     }
 }

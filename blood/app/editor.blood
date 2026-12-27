@@ -154,7 +154,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.preview = page.Live {}
         let sel = s.place.selection
         p.page.picked = .Some((p.page.display_place(sel.anchor),p.page.display_place(sel.head)))
-        if !p.editor.live { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
+        if !p.editor.live { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, if place==0 { p.theme.top } else { 8.0 }) }
     }
     p.dirty = true
 }
@@ -259,7 +259,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.others.clear()
             p.editor.source.folds.clear()
             if tag != EDIT {
-                if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, 8.0) }
+                if tag == LIVE && !p.editor.live && p.editor.client != 0 { let place = p.page.display_place(p.editor.source.top); p.page.go(s.tree(), s.text(), place, if place==0 { p.theme.top } else { 8.0 }) }
                 if tag == SOURCE && p.editor.live { p.editor.source.top = p.page.source_of(p.page.reading().0) }
                 p.editor.live = tag == LIVE
                 p.editor.split = tag == SIDE
@@ -274,7 +274,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 let anchor = p.editor.source.top
                 p.page.change(s.tree(),s.text(),p.theme.clone(),p.preview_width(),p.room())
                 let where_ = p.page.display_place(anchor)
-                p.page.go(s.tree(),s.text(),where_,8.0)
+                p.page.go(s.tree(),s.text(),where_,if where_==0 { p.theme.top } else { 8.0 })
             }
             p.dirty = true
         }

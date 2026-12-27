@@ -4,6 +4,7 @@ namespace app
 pub struct Recent {
     pub path: str
     /// The byte at the top of the view and how far its line was below the top.
+    opened: u64 = 0
     pub place: u64
     pub down: f32
 }
@@ -43,6 +44,10 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
             }
         }
         if key == "pin" && s.pins.len() < 100 && value.starts_with("/") && !value.contains("\u{0}") && !s.pins.contains(value) { s.pins.push(value.clone()) }
+        if key == "opened" && !s.recent.is_empty() {
+            let last = s.recent.len()-1
+            s.recent[last].opened = std.num.parse_u64(value) ?? 0
+        }
         if key == "recent" && s.recent.len() < MOST_RECENT {
             let (place, rest) = cut(value, ' ')
             let (down, path) = cut(rest, ' ')
@@ -75,7 +80,10 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
     let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
     for path in s.pins { state.push("pin = $path\n") }
-    for r in s.recent { state.push("recent = ${r.place} ${r.down} ${r.path}\n") }
+    for r in s.recent {
+        state.push("recent = ${r.place} ${r.down} ${r.path}\n")
+        if r.opened != 0 { state.push("opened = ${r.opened}\n") }
+    }
     if state != s.state_was && write_file(s.dir, "state", state) { s.state_was = state }
 }
 
@@ -88,7 +96,7 @@ priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs
 }
 
 /// Puts a file at the top of the recent ones, with its place if that is known.
-pub fn Settings.seen(mut s: Settings, path: str, place: Option<(u64, f32)>) {
+pub fn Settings.seen(mut s: Settings, path: str, place: Option<(u64, f32)>, opened: u64) {
     if path.contains("\n") { return }
     let now = Recent { path: path.clone(), place: 0, down: 0.0 }
     let rest: Vec<Recent> = []
@@ -98,6 +106,7 @@ pub fn Settings.seen(mut s: Settings, path: str, place: Option<(u64, f32)>) {
         now.place = p.0
         now.down = p.1
     }
+    now.opened = opened
     s.recent.push(now)
     for r in move rest { if s.recent.len() < MOST_RECENT { s.recent.push(r) } }
 }
@@ -147,6 +156,7 @@ priv fn config_path(entry: str) -> str needs { Mac } {
 }
 
 fn Preferences.reading(p: Preferences, move t: page.Theme) -> page.Theme needs { page.Shaper } {
+    t.top = ROW
     if !t.github {
         t.reading_face = if p.face >= 2 { p.face+1 } else { p.face }
         t.line = t.size * (p.height.to_f32()/100.0)

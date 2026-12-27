@@ -307,9 +307,8 @@ priv fn draw_frame(mut out: Laid, f: Frame, r: Reach, t: Theme) {
         return
     }
     let color = alert_color(f.value, t)
-    out.marks.push(plain_mark(r.x, r.from, 3.0, r.to - r.from, solid(color, OPAQUE)))
-    let back = plain_mark(r.x + 3.0, r.from, r.w - 3.0, r.to - r.from, solid(mix(color, t.back, 8), OPAQUE))
-    back.radii = [0.0, 8.0, 8.0, 0.0]
+    let back = plain_mark(r.x, r.from, r.w, r.to - r.from, solid(mix(color, t.back, 8), OPAQUE))
+    back.radii = [8.0, 8.0, 8.0, 8.0]
     back.cut = r.cut
     out.marks.push(back)
 }
