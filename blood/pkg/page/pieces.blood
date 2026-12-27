@@ -379,7 +379,7 @@ priv fn cell_width(shown: Shown, cell: Cell, width: f32, s: Style, t: Theme) -> 
     for i in shown.items {
         if i.at < cell.from || i.at >= cell.to { continue }
         let w: f32 = match i.thing {
-            .Picture { address: _, sources: _, alt: _, width: own, height: _, part: _ } => if own > 0.0 { std.num.min(own, width) } else { 120.0 }
+            .Picture { address: _, sources: _, alt: _, title: _, width: own, height: _, part: _ } => if own > 0.0 { std.num.min(own, width) } else { 120.0 }
             .Formula { source, display: _ } => std.num.min(source.len().to_f32() * s.size * 0.4, width)
             .Check { done: _ } => s.size
         }

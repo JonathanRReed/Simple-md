@@ -212,7 +212,7 @@ priv fn close_open(mut r: Reader, value: u32, to: u64, facts: Facts) {
             show(mut r, alt, o.from, to - o.from)
             return
         }
-        put_item(mut r, Thing.Picture { address: url, sources: [], alt, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
+        put_item(mut r, Thing.Picture { address: url, sources: [], alt, title, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
     } else {
         end_link(mut r, o.link, url, title)
         r.link = 0
@@ -248,7 +248,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     return
                 }
                 if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
-                    put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.from,d.len())
+                    put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.from,d.len())
                     return
                 }
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
@@ -421,7 +421,7 @@ priv fn picture_of(t: Tag, move sources: Vec<PictureSource>) -> Thing {
     let width = t.get("width")
     let part = if width.trim().ends_with("%") { number_in(width) / 100.0 } else { 0.0 }
     if t.has("srcset") { sources.push(PictureSource { media:"", candidates:t.get("srcset") }) }
-    Thing.Picture { address:t.get("src"), sources, alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
+    Thing.Picture { address:t.get("src"), sources, alt: t.get("alt"), title:t.get("title"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
 }
 
 /// Tags that are allowed inside text. Says whether it was one of them.
@@ -865,7 +865,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     if label.image!="" {
         if !ends_open(r) { break_line(mut r,t.to-1,0) }
-        put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.to-1,1)
+        put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.to-1,1)
         return true
     }
     if r.out.here()>at && !pill && !f.fold && !f.grid && (f.group==0 || f.panel>0) {

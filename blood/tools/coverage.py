@@ -21,10 +21,11 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_images.py','LIVE-17 LIVE-21',
+           'The viewer shows multiline titles from quoted and list definitions. `blood/pkg/page/live_tests.blood` checks the table addresses and titles.')
 works('app/proof/daily_modal.py','VIM-10')
 works('pkg/page/summary_tests.blood','READ-93')
 works('pkg/page/live_tests.blood','LIVE-22')
-partly('pkg/page/live_tests.blood','LIVE-17 LIVE-21','Table links retain destinations and multiline titles in quotes and lists. Images retain addresses but drop titles.')
 works('app/proof/daily_labels.py','CLIP-44')
 works('app/proof/daily_clicks.py','LIVE-06 LIVE-07 SRC-19 SRC-25')
 works('app/proof/daily_images.py','LIVE-08')
