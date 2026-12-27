@@ -71,3 +71,23 @@ test "anchors as GitHub makes them" {
 test "addresses GitHub links" {
     assert html_of("<www.a.b>") == "<p>&lt;<a href=\"http://www.a.b\">www.a.b</a>&gt;</p>\n"
 }
+
+test "metadata accepts Unicode fence whitespace and a word disqualifies a closing fence" {
+    for suffix in [""," \t","\u{00a0}","\u{2007}","\u{2028}","\u{feff}","\u{0b}","\u{0c}"] {
+        let raw="---$suffix\ntitle: Notes\n---$suffix\nBody"
+        let tree=parse(raw,Options.github())
+        defer tree.close()
+        assert tree.fault(raw) is .None
+        let end=0u64
+        tree.tokens(0,raw.len()) { t => if t.kind==FRONT_END { end=t.from } }
+        assert end==raw.find("\nBody")?
+        let d=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer d.close()
+        let delta=d.replace(end,end,"x")?
+        let (changed,_)=tree.edited(d.text(),delta)
+        defer changed.close()
+        let found=false
+        changed.tokens(0,changed.len) { t => if t.kind==FRONT_END { found=true } }
+        assert !found
+    }
+}

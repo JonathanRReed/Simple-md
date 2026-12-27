@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_boundaries.py','READ-86',
+           'Checks 42 combinations of fold limits, protected paste, outline and Live definitions through 60,000 characters.')
+partly('pkg/markdown/edits_tests.blood','READ-88',
+       'The incremental boundary matches a new parse after 1,500 edits. No line-read counter covers ordinary typing.')
 map_checks('works','app/proof/daily_changes.py','SRC-42',
            'Both editor-text fixtures run 600 seeded choices each, in batches of 50. Edits use complete Unicode scalars and line endings.')
 works('app/proof/daily_image_edit.py','LIVE-05 SRC-21')

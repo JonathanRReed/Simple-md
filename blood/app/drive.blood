@@ -397,6 +397,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "collapsed" => return d.panes[k].page.collapsed.len()==n.to_u64()
         "off-page" => return d.panes[k].place_of(papers,rest) is .None
+        "fold-lines" => {
+            let folds: view Vec<text.Span>=d.panes[k].editor.source.folds
+            return folds.len()==1 && folds[0].from==n.to_u64() && folds[0].to==m.to_u64()
+        }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
         "split" => {
             let p: view Pane = d.panes[k]

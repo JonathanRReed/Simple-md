@@ -17,7 +17,8 @@ pub fn Tree.fault(t: Tree, text: [u8]) -> Option<str> {
             let kind = kind_of(token)
             if kind < NODE {
                 let end = at + bytes_of(token)
-                if end > text.len() || end > from + s.len { fault = .Some("token $kind at $at ends at $end, after the text or segment") } else if !fits(text, at, end, token) {
+                if end > text.len() || end > from + s.len { fault = .Some("token $kind at $at ends at $end, after the text or segment") } else if !fits(text, at, end, token) &&
+                    !(kind==SPACE && !stack.is_empty() && stack[stack.len()-1]==FRONT && fence_space(text[at..end])) {
                     fault = .Some("token $kind doesn't fit the bytes $at to $end")
                 }
                 if kind == PLAIN_CELL && (stack.len() == 0 || stack[stack.len() - 1] != ROW) { fault = .Some("a cell at $at outside of a row") }
