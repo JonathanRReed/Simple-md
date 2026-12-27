@@ -23,6 +23,8 @@ def attempt(i):
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         root = Path(tmp)/"session-proof"
         root.mkdir(mode=0o700)
+        (Path(tmp)/"settings").mkdir(mode=0o700)
+        (Path(tmp)/"settings/config").write_text("autosave = "+("true" if i%2==0 else "false")+"\n")
         env = dict(os.environ, SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_HOME=tmp+"/settings")
         steps = []
         expected = {}

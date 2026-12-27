@@ -16,6 +16,8 @@ def run(seed):
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         root = Path(tmp)/"session-proof"
         root.mkdir(mode=0o700)
+        (Path(tmp)/"settings").mkdir(mode=0o700)
+        (Path(tmp)/"settings/config").write_text("autosave = "+("true" if seed%2==0 else "false")+"\n")
         steps = []
         for j in range(3):
             path = root/f"{j}.md"
