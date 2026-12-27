@@ -60,7 +60,7 @@ pause
 pause
 pause
 choices A.md|C.md
-to 98 137
+to 728 160
 click
 front-file C.md
 cmd q

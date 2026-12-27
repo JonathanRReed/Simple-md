@@ -51,6 +51,8 @@ pub struct Pane {
     pub words: (str, str)
     pub stage: Stage
     pub photos: Photos
+    resizing_side: bool = false
+    sidebar: f32 = DEFAULT_SIDE
     now: u64 = 0
     single: bool = true
     info: bool = false

@@ -20,6 +20,7 @@ pub struct Settings {
     retry: u64 = 0
     pub zoom: f32
     pub frame: [f32; 4]
+    sidebar: f32 = DEFAULT_SIDE
     pub recent: Vec<Recent>
     pins: Vec<str> = []
     priv state_was: str
@@ -36,6 +37,7 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
     for l in s.state_was.clone().lines() {
         let (key, value) = pair(l)
         if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.5,3.0).to_f32() }
+        if key == "sidebar" { s.sidebar = std.num.clamp((std.num.parse_f64(value) ?? 244.0).to_f32(),172.0,420.0) }
         if key == "window" {
             let i: u64 = 0
             for w in value.split_whitespace() {
@@ -79,6 +81,7 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 /// Writes what changed.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
     let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    if s.sidebar != DEFAULT_SIDE { state.push("sidebar = ${s.sidebar}\n") }
     for path in s.pins { state.push("pin = $path\n") }
     for r in s.recent {
         state.push("recent = ${r.place} ${r.down} ${r.path}\n")

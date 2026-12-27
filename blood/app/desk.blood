@@ -178,6 +178,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
     p.turn += 1
     p.pinned = settings.pins.contains(path)
     p.tab_changed = true
+    if p.picker.docked && folder_of(p.path)!=folder_of(path) { p.picker = Picker {} }
     p.path = path.clone()
     p.identity = .None
     p.part = false
@@ -269,7 +270,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             } else if move tree is .Some(t) { t.close() }
             if move read is .Some(r) {
                 if paper_of(papers, p.id) is .Some(i) {
-                    if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || p.picker.kind == SIBLINGS { p.dismiss_picker() }
+                    if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || (p.picker.kind == SIBLINGS && !p.picker.docked) { p.dismiss_picker() }
                     p.show(papers[i], move r, kept, same)
                     p.summary = summary
                     p.page.changed = p.changes.span
@@ -484,7 +485,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             7 => if d.pane_of(o.host,0) is .Some(k) {
-                if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
+                if (d.panes[k].picker.kind==QUICK || d.panes[k].picker.kind==PALETTE) && d.panes[k].choice==o.tag {
                     if path!="" {
                         for file in path.lines() { d.panes[k].picker.file(file,0) }
                     } else {
@@ -535,6 +536,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {
+        if p.selected && !p.resizing_side {
+            p.sidebar = d.office.settings.sidebar
+            if p.picker.docked { p.picker.width = p.sidebar }
+        }
+        if p.selected && p.ready && p.editor.client==0 && p.page.width!=p.column() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
         if !p.editor.active && !p.checking && !p.part && p.check_at != 0 && now >= p.check_at {
             p.check_at = 0

@@ -16,7 +16,7 @@ struct Outline {
 fn Pane.column(p: Pane) -> f32 {
     if p.split.id != 0 && p.editor.client == 0 { return std.f32.floor(p.w/2.0) }
     if p.editor.split && p.editor.client != 0 { return std.f32.floor(p.w/2.0) }
-    if p.outline.open { p.w - std.num.min(228.0, p.w * 0.36) } else { p.w }
+    if p.outline.open || p.picker.docked { p.w - side_width(p.w,p.sidebar) } else { p.w }
 }
 
 fn Outline.load(mut o: Outline, paper: Paper) {
@@ -81,11 +81,11 @@ fn Pane.toggle_outline(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     p.fit(papers)
 }
 
-fn Pane.outline_count(p: Pane) -> u64 { (std.num.max(p.room() - 44.0, 0.0) / 26.0).to_u64() }
+fn Pane.outline_count(p: Pane) -> u64 { (std.num.max(p.room() - SIDE_HEAD, 0.0) / ROW).to_u64() }
 
 fn Pane.outline_row(p: Pane,y: f32) -> Option<u64> {
-    if !p.outline.open || y<42.0 { return .None }
-    let i = ((y-42.0)/26.0).to_u64()
+    if !p.outline.open || y<SIDE_HEAD { return .None }
+    let i = ((y-SIDE_HEAD)/ROW).to_u64()
     let row = p.outline.first+i
     if i>=p.outline_count() || row>=p.outline.rows.len() { return .None }
     .Some(p.outline.headings[p.outline.rows[row]].from)
@@ -93,9 +93,9 @@ fn Pane.outline_row(p: Pane,y: f32) -> Option<u64> {
 
 fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shaper } {
     p.find.focus = false
-    p.outline.focus = y < 42.0
+    p.outline.focus = y < SIDE_HEAD
     p.dirty = true
-    if y < 42.0 { return }
+    if y < SIDE_HEAD { return }
     let at = p.outline_row(y) ?? { return }
     let i = paper_of(papers, p.id) ?? { return }
     p.glide = .None
@@ -126,22 +126,19 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
     let ink = page.solid(p.theme.ink, 255)
     let link = page.solid(p.theme.link, 255)
     let muted = page.solid(p.theme.muted, 255)
-    p.stage.quad(plain(all, all, page.solid(p.theme.code_back, 255), 0, 0.0), false)
-    let field = box(x + 9.0, y + 7.0, width - 18.0, 27.0)
-    p.stage.quad(plain(field, all, page.solid(p.theme.back, 255), if p.outline.focus { link } else { muted }, 5.0), false)
     let q = p.outline.query.clone()
-    let _ = p.stage.say(if q == "" { "Filter headings" } else { q.clone() }, x + 16.0, y + 25.0, 12.0, 400, if q == "" { muted } else { ink }, field, false)
+    p.stage.side_head(p.theme,all,false,p.outline.focus,q)
     if p.outline.rows.is_empty() {
-        let _ = p.stage.say(if q == "" { "No headings" } else { "No matches" }, x + 14.0, y + 61.0, 13.0, 400, muted, all, false)
+        let _ = p.stage.say(if q == "" { "No headings" } else { "No matches" }, x + 14.0, y + SIDE_HEAD+21.0, LABEL, 400, muted, all, true)
     }
-    let top = y + 42.0
+    let top = y + SIDE_HEAD
     for i in p.outline.first..std.num.min(p.outline.first + count, p.outline.rows.len()) {
         let k = p.outline.rows[i]
         let h: view markdown.Heading = p.outline.headings[k]
-        let row = box(x + 6.0, top, width - 12.0, 26.0)
+        let row = box(x + INSET, top, width - 16.0, ROW)
         let on = k == p.outline.active
-        if (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, 5.0), false) }
-        let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 17.0, 13.0, if on { 600 } else { 400 }, if on { link } else { ink }, row, false)
-        top += 26.0
+        if (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0, p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), 0, CORNER), true) }
+        let _ = p.stage.say(h.title, x + 13.0 + h.level.saturating_sub(1).to_f32() * 10.0, top + 21.0, LABEL, if on { 600 } else { 400 }, if on { link } else { ink }, row, true)
+        top += ROW
     }
 }

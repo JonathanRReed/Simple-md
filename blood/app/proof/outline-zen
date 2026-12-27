@@ -10,7 +10,7 @@ open $tmp/one.md
 size 800 600
 menu 34
 type Two
-to 690 91
+to 690 127
 right 100
 table-board # Two;;## Child;;Second.
 menu 34
