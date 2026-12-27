@@ -25,6 +25,8 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     p.damaged = paper.content().file().damaged_at is .Some(_)
     p.revision += 1
     p.note=NotePopup {}
+    p.previous_ranges.clear()
+    p.later_ranges.clear()
     p.page = x
     p.summary = page.Summary.new()
     p.count_due=0
@@ -867,6 +869,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if tag == SIBLINGS && d.panes[k].picker.kind == SIBLINGS { return d.panes[k].dismiss_picker() }
         d.panes[k].divider_focus=false
         d.panes[k].split.adjust=false
+        if (tag==EDIT || tag==SOURCE || tag==LIVE || tag==SIDE) && !d.panes[k].locked && !d.panes[k].page.collapsed.is_empty() {
+            d.panes[k].page.collapsed.clear()
+            d.panes[k].page.forget_all()
+        }
         let mode = tag==SOURCE || tag==LIVE || tag==SIDE || tag==EDIT
         if mode && (d.panes[k].picker.docked || d.panes[k].outline.open) {
             d.panes[k].picker.focus = false
@@ -983,6 +989,13 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if p.editor.client==0 && (tag==FOLD || tag==FOLD_ALL || tag==UNFOLD || tag==UNFOLD_ALL) {
+        if !p.ready || p.part { return }
+        let i=paper_of(papers,p.reader_id()) ?? { return }
+        p.page.fold_sections(papers[i].syntax(),papers[i].content(),tag==FOLD_ALL || tag==UNFOLD_ALL,tag==FOLD || tag==FOLD_ALL)
+        p.dirty=true
+        return
+    }
     if tag==TASK && p.editor.client==0 {
         if !p.can_edit_reading(o) { return }
         let pair=p.page.picked ?? { return }

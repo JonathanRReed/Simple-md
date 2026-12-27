@@ -108,3 +108,38 @@ fn Source.after_fold(s: Source, line: u64) -> u64 {
     for f in s.folds { if line >= f.from && line < f.to { return f.to } }
     line
 }
+
+/// Keep reader folds out of the text and the search index. The heading
+/// stays visible, so a locked note needs no editing session to unfold it.
+pub fn Page.fold_sections(mut p: Page,tree: markdown.Tree,c: text.Content,all: bool,shut: bool) needs { Shaper } {
+    let here=p.source_of(p.reading().0)
+    let line=c.point_at(here).line
+    let target=here
+    if all { p.collapsed.clear() }
+    let covered=0u64
+    for r in sections(tree,c) {
+        if r.to<=r.from+1 || r.from<covered { continue }
+        if !all && (line<r.from || line>=r.to) { continue }
+        let start=c.line_start(r.from)
+        let body=c.line_start(r.from+1)
+        let end=if r.to>=c.line_count() { c.len() } else { c.line_start(r.to) }
+        if line>=r.from && line<r.to && shut { target=start }
+        if !all { p.expand_section(body) }
+        if shut { p.collapsed.push(text.Span { from:body,to:end }) }
+        covered=r.to
+        if !all { break }
+    }
+    p.forget_all()
+    p.go(tree,c,p.display_place(target),0.0)
+}
+
+fn Page.expand_section(mut p: Page,at: u64) needs { Shaper } {
+    for span in p.collapsed {
+        if at>=span.from && at<span.to {
+            let old=std.mem.take(mut p.collapsed)
+            for r in old { if at<r.from || at>=r.to { p.collapsed.push(r) } }
+            p.forget_all()
+            return
+        }
+    }
+}

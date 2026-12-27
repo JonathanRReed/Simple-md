@@ -152,7 +152,7 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
 fn Pane.right_command(p: Pane,tag: i32) -> bool {
     p.split.focused && (tag==COPY || tag==COPY_SOURCE || tag==COPY_RICH || tag==COPY_HTML || tag==COPY_LINK || tag==ALL ||
         tag==FIND || tag==FIND_SELECTED || tag==REGEX || tag==NEXT || tag==PREVIOUS ||
-        tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
+        tag==FOLD || tag==FOLD_ALL || tag==UNFOLD || tag==UNFOLD_ALL || tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
 }
 
 fn Pane.right_event(mut p: Pane,ev: ui.engine.HostEvent,x: f32,y: f32) -> bool {

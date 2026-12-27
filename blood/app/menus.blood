@@ -11,6 +11,8 @@ pub const SETTINGS: i32 = 97
 pub const QUIT: i32 = 7
 pub const OPEN: i32 = 1
 pub const NEW_WINDOW: i32 = 2
+const UNDO_SELECTION: i32 = 195
+const REDO_SELECTION: i32 = 196
 const TAB_LIST: i32 = 194
 const STACK_READ: i32 = 193
 const CLOSE_PIN: i32 = 192
@@ -229,6 +231,8 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(CUT, "Cut", "x", CMD)
         book.item(COMMENT, "Toggle Comment", "/", CMD)
         book.item(PLAIN_PASTE, "Paste as Plain Text", "V", CMD | SHIFT)
+        book.item(UNDO_SELECTION, "Undo Selection", "u", CMD)
+        book.item(REDO_SELECTION, "Redo Selection", "U", CMD | SHIFT)
         book.item(ADD_NEXT, "Select Next Occurrence", "d", CMD)
         book.item(ADD_ALL, "Select All Occurrences", "L", CMD | SHIFT)
         book.item(COLUMN_BELOW, "Add Selection Below", "", 0)
@@ -420,6 +424,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if now.editing { 1 } else { 0 },0) }
     for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if now.source { 1 } else { 0 },0) }
+    for tag in [UNDO_SELECTION,REDO_SELECTION] { Mac.state(tag,if now.source { 1 } else { 0 },0) }
     Mac.state(COMPLETE_LINK,if now.editing { 1 } else { 0 },0)
     Mac.state(VIM_KEYS,if now.editing { 1 } else { 0 },0)
     Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
@@ -434,7 +439,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(STACK_READ,if now.reader { 1 } else { 0 },if now.stacked { 1 } else { 0 })
     Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
-    for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.source { 1 } else { 0 },0) }
+    for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.source || now.reader { 1 } else { 0 },0) }
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.saved { 1 } else { 0 },0) }

@@ -99,6 +99,7 @@ pub fn Page.navigate(mut p: Page, tree: markdown.Tree, now: text.Content, place:
 
 priv fn Page.open_enclosing(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64) needs { Shaper } {
     let source = p.source_of(place)
+    p.expand_section(source)
     if p.facts.regions.hides(source) {
         let open: Vec<u64> = []
         for f in p.facts.regions.folds {

@@ -23,6 +23,8 @@ pub struct Pane {
     split: Split = Split {}
     divider_focus: bool = false
     zen: bool = false
+    previous_ranges: Vec<Vec<text.Selection>> = []
+    later_ranges: Vec<Vec<text.Selection>> = []
     reveal_at: u64 = 0
     revealed: bool = false
     damaged: bool = false

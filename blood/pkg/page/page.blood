@@ -52,6 +52,7 @@ pub struct Page {
     pub marks: Vec<Match> = []
     pub mark_index: Option<u64> = .None
     pub changed: Option<(u64,u64)> = .None
+    pub collapsed: Vec<text.Span> = []
     pub matches: Vec<Match>
     pub match_now: u64
     pub show_scroll: bool = false
@@ -102,6 +103,7 @@ pub fn Page.source_of(p: Page, place: u64) -> u64 {
 
 /// Whether an entry is never shown where it stands.
 fn Page.gone(p: Page, f: Found) -> bool {
+    for span in p.collapsed { if f.from>=span.from && f.from<span.to { return true } }
     if !p.facts.components.frames.is_empty() && p.facts.components.hidden_by(p.source_of(f.from),p.facts.flipped) is .Some(_) { return true }
     p.omitted(f) || (f.entry.kind.to_u32() != markdown.HTML && !p.facts.regions.shut.is_empty() && p.facts.regions.hides(p.source_of(f.from)))
 }
