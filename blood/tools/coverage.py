@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','pkg/page/mdx_tests.blood','MDX-33',
+           'Checks source offsets after the math expression. app/proof/mdx_writing.py verifies rendered math and inert expressions.')
+map_checks('works','pkg/page/fence_languages_tests.blood','READ-74',
+           'The native label shapes literal text. app/proof/read_fences.py verifies that the tag never appears as HTML.')
 map_checks('works','app/proof/find_read.py','FIND-06 FIND-36',
            'Injects deadline expiry after collection, matching and highlight creation, and the native failure code. app/search_tests.blood checks time and text limits.')
 works('app/proof/daily_display.py','VIM-12 VIM-14')
@@ -313,7 +317,6 @@ map_checks('works','pkg/page/select_tests.blood','GH-30','Native pages keep docu
 
 works('app/mdx_ranges_tests.blood','MDX-22 MDX-25 MDX-31 MDX-35 MDX-36 MDX-37 MDX-38 MDX-39 MDX-41 MDX-43 MDX-44 MDX-45 MDX-46 MDX-48')
 works('app/proof/mdx_writing.py','MDX-18 MDX-19 MDX-28 MDX-30 MDX-32 MDX-52 MDX-53')
-map_checks('partly','app/proof/mdx_writing.py','MDX-33','The formula and expression survive. The following component position needs a rendering check.')
 works('pkg/page/live_tests.blood','MDX-20')
 works('app/spelling_tests.blood','MDX-50')
 
