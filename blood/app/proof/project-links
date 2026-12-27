@@ -22,6 +22,7 @@ NOTE
 cat >"$root/steps" <<STEPS
 open $root/else/start.md
 open $root/site/notes/current.md
+state
 menu 98
 choices ../missing.md|/blog/story#absent|/about/#no|/missing.png
 key 27 0
@@ -35,12 +36,20 @@ choices
 key 27 0
 cmd ,
 setting 16 1
+setting 13 1
+open $root/site/other.md
+state
 menu 35
 type faraway
 choices faraway.md
-key 27 0
+key 13 0
+front-file faraway.md
+state
 cmd q
 quit?
 STEPS
 echo start >"$root/else/start.md"
-"$1" --window-drive "$root/steps"
+"$1" --window-drive "$root/steps" >"$root/log" 2>&1 || { cat "$root/log"; exit 1; }
+grep ' tabs ' "$root/log"
+# AppKit can return nil or a singleton for a window without siblings.
+sed -n 's/.* tabs \([0-9]*\) visible .*/\1/p' "$root/log" | paste -sd, - | grep -Eq '^2,[01],2$'
