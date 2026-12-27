@@ -27,7 +27,7 @@ def partly(source, ids):
 
 works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-40 CFG-41 CFG-64 CFG-72')
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
-partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
+partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
 partly('app/proof/typography','CFG-115')
 partly('app/proof/themes.py','CFG-108')
 works('app/proof/links','LINK-02 LINK-03 LINK-04')
@@ -123,6 +123,20 @@ for key in 'CLI-145'.split():
 works('app/proof/welcome.py','APP-29 APP-75')
 works('pkg/page/table_tests.blood','A11Y-09 A11Y-14')
 works('app/proof/table_keys.py','A11Y-10')
+works('app/proof/settings_keys.py','CFG-23 CFG-120 CFG-121 CFG-151')
+partly('app/proof/settings_keys.py','CFG-132')
+for key in 'CFG-132'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Arrow keys, Home and End cycle the sections. A long error can scroll away.'
+partly('app/proof/settings_keys.py','CFG-133')
+for key in 'CFG-133'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks size, width and line height steps. Width and size round to integers. Depth has no stepper.'
+partly('app/proof/settings_keys.py','CFG-137')
+for key in 'CFG-137'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Invokes both config actions on a private board. No external launch or registration.'
+partly('app/proof/settings_keys.py','CFG-119')
+for key in 'CFG-119'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Escape returns from the native Settings window. No outside click test.'
+works('app/proof/profile_read.py','APP-14')
 counts = Counter()
 missing = Counter()
 unmapped = []
