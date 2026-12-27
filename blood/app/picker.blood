@@ -442,31 +442,52 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
     }
 }
 
-// Keep Unicode titles in one shaping run. Emphasize the same ordered
-// letters as rank(), preferring a contiguous match when possible.
+// Shape the full title in one pass so spaces and text direction survive
+// a change in weight. Match contiguous text before trying loose letters.
 fn Stage.result_title(mut s: Stage, title: str, query: str, weight: u32, ink: u32, row: page.Rect) needs { page.Shaper } {
     let q = query.trim().lower()
-    let lower = title.lower()
-    let x = row.x
-    let start = 0u64
-    if q!="" && lower.len()==title.len() && q.len()<=64 {
-        if (try lower.find(q)) is .Ok(at) {
-            if title.is_char_boundary(at) && title.is_char_boundary(at+q.len()) {
-                x+=s.say(title[0..at].clone(),x,row.y+21.0,LABEL,weight,ink,row,true)
-                x+=s.say(title[at..at+q.len()].clone(),x,row.y+21.0,LABEL,600,ink,row,true)
-                start=at+q.len()
-            }
-        } else if rank(title,q)==3 {
-            let k=0u64
-            for i in 0..title.len() {
-                if lower.byte(i)!=q.byte(k) || lower.byte(i)>=128 { continue }
-                x+=s.say(title[start..i].clone(),x,row.y+21.0,LABEL,weight,ink,row,true)
-                x+=s.say(title[i..i+1].clone(),x,row.y+21.0,LABEL,600,ink,row,true)
-                start=i+1
-                k+=1
-                if k==q.len() { break }
-            }
+    if q=="" || q.len()>64 {
+        let _ = s.say(title,row.x,row.y+21.0,LABEL,weight,ink,row,true)
+        return
+    }
+    let id = 0u32
+    for word in mut s.said {
+        if word.query==q && word.text==title && word.weight==weight && word.rgba==ink {
+            word.used=true
+            id=word.id
+            break
         }
     }
-    let _ = s.say(title[start..title.len()].clone(),x,row.y+21.0,LABEL,weight,ink,row,true)
+    if id==0 {
+        let normal=page.Shaper.font("sans",LABEL,weight,0).id
+        let strong=page.Shaper.font("sans",LABEL,600,0).id
+        let runs: Vec<page.Run> = []
+        let lower=title.lower()
+        let start=0u64
+        if lower.len()==title.len() {
+            if (try lower.find(q)) is .Ok(at) {
+                if title.is_char_boundary(at) && title.is_char_boundary(at+q.len()) {
+                    if at>0 { runs.push(page.Run { to:at.to_u32(),font:normal,rgba:ink }) }
+                    start=at+q.len()
+                    runs.push(page.Run { to:start.to_u32(),font:strong,rgba:ink })
+                }
+            } else if rank(title,q)==3 {
+                let k=0u64
+                for i in 0..title.len() {
+                    if lower.byte(i)!=q.byte(k) || lower.byte(i)>=128 { continue }
+                    if i>start { runs.push(page.Run { to:i.to_u32(),font:normal,rgba:ink }) }
+                    start=i+1
+                    runs.push(page.Run { to:start.to_u32(),font:strong,rgba:ink })
+                    k+=1
+                    if k==q.len() { break }
+                }
+            }
+        }
+        if start<title.len() { runs.push(page.Run { to:title.len().to_u32(),font:normal,rgba:ink }) }
+        let lines: Vec<page.Line> = []
+        id=page.Shaper.shape(std.bytes.of_str(title),runs,100_000.0,0.0,page.KEEP_LINES,mut lines)
+        if id==0 { return }
+        s.said.push(Said { query:q,text:title.clone(),size:LABEL,weight,rgba:ink,id,width:0.0,used:true })
+    }
+    s.words(page.Words { text:id,line:0,x:row.x,base:row.y+21.0,clip:row },true)
 }

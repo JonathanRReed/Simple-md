@@ -15,7 +15,7 @@ pub struct Stage {
     said: Vec<Said>
 }
 
-priv struct Said { text: str, size: f32, weight: u32, rgba: u32, id: u32, width: f32, used: bool }
+priv struct Said { query: str = "", text: str, size: f32, weight: u32, rgba: u32, id: u32, width: f32, used: bool }
 
 pub fn Stage.new() -> Stage { Stage { quads: [], icons: [], runs: [], images: [], clips: [], strokes: [], names: std.bytes.Bytes.new(), seen: page.Picture.new(), said: [] } }
 
@@ -117,7 +117,7 @@ pub fn Stage.show(s: Stage, host: u64, flags: u64) -> u64 needs { ui.WindowHost 
 pub fn Stage.say(mut s: Stage, text: str, x: f32, base: f32, size: f32, weight: u32, rgba: u32, clip: page.Rect, over: bool) -> f32 needs { page.Shaper } {
     if text.len() == 0 { return 0.0 }
     let k = s.said.len()
-    for i in 0..s.said.len() { if s.said[i].text == text && s.said[i].size == size && s.said[i].weight == weight && s.said[i].rgba == rgba { k = i } }
+    for i in 0..s.said.len() { if s.said[i].query=="" && s.said[i].text == text && s.said[i].size == size && s.said[i].weight == weight && s.said[i].rgba == rgba { k = i } }
     if k == s.said.len() {
         let font = page.Shaper.font("sans", size, weight, 0)
         let lines: Vec<page.Line> = []
