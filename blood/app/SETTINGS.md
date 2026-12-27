@@ -1,53 +1,43 @@
 # Settings and local links
 
-Command+comma opens one AppKit window. The app writes preferences to
-`~/.config/simplemd-blood/config`. Set SIMPLEMD_BLOOD_HOME to an absolute
-disposable directory for tests. The app never imports the Electron profile.
-Zoom, the last window, pins and reading positions live in state.
+Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private absolute directory. Otherwise Blood uses `~/.config/simplemd-blood/config`. The separate state file stores zoom, window position, pins and recent files.
 
-| Key | Choices |
-|---|---|
+| Key | Values |
+| --- | --- |
 | appearance | system, light, dark |
-| theme-light and theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
+| theme-light, theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
 | reading-style | editorial, github |
-| reading-font-size | whole pixels from 10 to 40 |
+| reading-font-family | Charter, system-ui, Georgia, Times New Roman, Helvetica |
+| reading-font-size | 10 to 40 whole pixels |
+| reading-line-height | 1 to 2.5, rounded to hundredths |
+| content-width | 40 to 160 characters |
 | source-wrap, source-line-numbers, spellcheck | true or false, yes or no, on or off |
 | mode | live, split, source |
 | paper-size | auto, a4, letter |
+| open-in | tab or window |
+| folder-files, autosave | true or false, yes or no, on or off |
+| open-quickly-scope | repo or everywhere |
 
-The default editor remains Source. Reading size stays stored when GitHub
-uses its fixed 16 px. Existing Blood files also accept theme, palette,
-github_style, reading_size, wrap and line_numbers. Fresh files retain the
-three legacy fields palette, reading_size and line_numbers for older
-builds. Use the hyphenated names to edit. The last valid duplicate wins.
-The app rereads the file before a patch and saves with atomic replacement.
-A concurrent replacement during that last write can still race it.
-Blood refuses linked configs and files at or above 1,000,000 bytes.
-It does not implement migration, fractional text sizes, key suggestions,
-color swatches, section memory or file reveal.
+Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. An unknown family produces a warning. The last valid value wins.
 
-The following 0.5.0 controls are absent. Reading font, line height and
-width, outline rail and depth, image folder, writing and code typography,
-Open Quickly scope, tab or window preference, sidebar controls, folder
-list, UI motion, autosave toggle, Vim, remote images, auto-update and
-login launch. Autosave still follows the existing journal and close policy.
-The old editor enables @replit/codemirror-vim only by setting. Its 26
-checks cover modal input in three modes, motions, operators, registers,
-macros, search and Ex commands. No Vim interpreter was added.
+Source is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
 
-Check Local Links uses the current buffer and a worker. The picker filters
-by target. Return goes to the source line in an editor or the location
-in Read. File checks stay below a directly opened document's directory
-and reject symlinks, parent traversal and mount crossings. The checker
-does not fetch addresses. Limits are 256 KiB of input, 200 targets,
-8192 bytes per address and 16 Markdown fragment files. The worker checks
-a 1.5 second budget between targets. The picker stops waiting after
-2.5 seconds. The limits use bytes, so some Unicode inputs stop earlier.
-There is no Astro route resolver. The checker can report incomplete
-results for unsupported media and uses ordinary Markdown for link
-inventory. Author IDs and generated anchors can collide.
+Ordinary opens use tabs by default. Open Quickly always opens a tab or focuses an existing one. Files in This Folder can be turned off. Open Quickly builds an in-memory list on the first query. The repo setting searches the nearest marked project or the document folder. Everywhere adds other open documents' projects, up to 32 roots. The walk shares a budget of 20,000 directory entries, goes six levels deep and skips hidden entries, symlinks, app bundles and node_modules. It does not query Spotlight or honor Git ignore files.
 
-The checks are app/config_tests.blood, app/links_tests.blood,
-app/proof/settings.py and app/proof/links. Run the window checks separately
-through tools/when-free with the release executable. Native settings.inc
-has 84 lines and links.inc has 45. app.m has 746 and picker.inc has 103.
+## Editing config
+
+The app accepts the old Blood keys theme, palette, github_style, reading_size, wrap and line_numbers. New files include palette, reading_size and line_numbers for older builds. Use the hyphenated names for edits. The app rereads before patching. It keeps unknown keys, unsupported values and comments. A final concurrent replacement can still race the atomic write.
+
+A config symlink must resolve to an existing regular file with one link and fewer than 1,000,000 bytes. Blood replaces the target, watches it and checks the link again every two seconds. A broken link, invalid UTF-8, FIFO or oversized file produces a warning. Blood does not import the Electron profile.
+
+## Check Local Links
+
+The worker uses the current buffer. Filter results by target and press Return to jump. Only a directly opened file supplies a base. A .git entry, package.json or a supported site config can extend the base to the project. The walk stops at home and volume boundaries. Without a marker, links stay inside the document folder. No document or site code runs.
+
+Astro paths try Markdown and MDX collections, pages and index files. Public images use the public directory. Dynamic routes remain incomplete. Symlinks and mount crossings are refused. The limits are 256 KiB of source, 200 targets, 8192 bytes per address and 16 fragment files. The worker checks a 1.5 second budget between targets. The picker stops waiting after 2.5 seconds. Unicode can reach the byte limits earlier. HTML and Markdown anchors can still collide.
+
+## Checks and limits
+
+Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. Native settings.inc has 187 lines and picker.inc has 113.
+
+The reader offers five families. Installed font enumeration, fractional font sizes, editor typography, outline depth, image destinations, sidebar controls, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.

@@ -78,6 +78,8 @@ pub extern service Mac {
     fn reveal(path: [u8]) = "sm_reveal"
     fn look_up(host: u64, word: [u8], x: f32, y: f32) = "sm_look_up"
     fn preferences(open: u32, values: [u32], issue: [u8]) = "sm_preferences"
+    fn config_target(path: [u8], mut out: [u8]) -> u64 = "sm_config_target"
+    fn close_choice(name: [u8]) -> u32 = "sm_close_choice"
     fn config_watch(path: [u8]) -> i32 = "sm_config_watch"
     fn watch(id: i32, path: [u8]) = "sm_watch"
     fn unwatch(id: i32) = "sm_unwatch"
@@ -89,6 +91,7 @@ pub extern service Mac {
 
 /// Any thread may call it: it only posts an empty event.
 pub shareable extern service Bell {
+    fn project(folder: [u8], mut out: [u8]) -> u64 = "sm_project"
     fn local_target(folder: [u8], path: [u8], mut out: [u8]) -> i64 = "sm_local_target"
     fn wake() = "sm_wake"
 }

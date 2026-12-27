@@ -200,6 +200,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return d.panes.len() == 2
         }
+        "reading-layout" => {
+            let (line,width) = cut(b,' ')
+            let height = std.num.parse_u64(line) ?? 0
+            let columns = std.num.parse_u64(width) ?? 0
+            for p in d.panes {
+                let t: view page.Theme = p.page.theme
+                let zero = page.Shaper.font(page.reading_name(t.reading_face),t.size,400,0).zero
+                if t.reading_face.to_f64() != n || std.f32.abs(t.line-t.size*height.to_f32()/100.0) > 0.001 ||
+                    std.f32.abs(t.measure-zero*columns.to_f32()) > 0.001 { return false }
+            }
+            return true
+        }
         "typography" => {
             let t: view page.Theme = d.panes[k].page.theme
             return t.reading_size.to_f64() == n && std.f32.abs(t.zoom - m.to_f32()) < 0.001

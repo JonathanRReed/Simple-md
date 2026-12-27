@@ -255,6 +255,7 @@ fn menu_book(editable: bool) -> MenuBook {
 /// What the menus show as possible and chosen. Only changes go to AppKit.
 @derive(Copy, Eq)
 pub struct MenuState {
+    folders: bool = false
     links: bool = false
     editing: bool = false
     watch: bool = false
@@ -288,7 +289,8 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM, SIBLINGS] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.folders != now.folders { Mac.state(SIBLINGS,if now.folders { 1 } else { 0 },0) }
+    if first || was.page != now.page { for t in [RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
