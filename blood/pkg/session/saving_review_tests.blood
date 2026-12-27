@@ -187,3 +187,180 @@ fn Session.receive_now(mut s: Session, w: Workers) -> bool needs { store.Disk } 
     let _ = w.done.send(write(move job))
     s.receive(w,true)
 }
+
+// Recheck of the five saving fixes. "recheck fault" tests fail until the product is fixed.
+
+/// "mine East" was saved, its file moved away, and West took the name and the editor.
+fn west_arrives(root: str, w: Workers) -> Session needs { store.Disk, std.sys.Fs } fails { store.Problem, std.sys.IoError } {
+    let path = "$root/note.md"
+    std.sys.write_text(path,"East\n")?
+    let s = open("$root/log",.Some(store.open(path)?),false,w)?
+    errdefer s.close()
+    let _ = s.insert("mine ",.Typing,1) catch { _ => .None }
+    assert s.save(w,2,"") && s.receive_now(w)
+    store.Disk.publish(path,"$root/note.bak.md",.Exclusive)?
+    std.sys.write_text(path,"West\n")?
+    assert s.check_disk(w)
+    answer(mut s,w,3)?
+    assert s.saved() && s.text().bytes(0,99) == b"West\n"
+    move s
+}
+
+/// Undo everything, then let autosave do what it wants.
+fn undo_and_autosave(mut s: Session, w: Workers) needs { store.Disk } fails { text.Refused } {
+    while s.apply(.Undo,10_000)? is .Some(_) {}
+    if s.due(90_000) && s.save(w,90_000,"") { let _ = s.receive_now(w) }
+}
+
+test "review recheck fault: undo after Move does not write the earlier note over the other one" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("recheck-move")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = west_arrives(root,w)?
+        defer s.close()
+        assert s.request(w,5,Request { path:"$root/moved.md",action:.Move }) && s.receive_now(w)
+        assert s.path == "$root/moved.md"
+        undo_and_autosave(mut s,w)?
+        assert std.sys.Fs.read_text("$root/moved.md")? == "West\n"
+    }
+}
+
+test "review recheck fault: undo after Revert does not write the earlier note over the other one" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("recheck-revert")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = west_arrives(root,w)?
+        defer s.close()
+        let _ = s.insert("typo ",.Typing,5)?
+        let _ = s.revert(6)?
+        assert s.saved() && s.text().bytes(0,99) == b"West\n"
+        undo_and_autosave(mut s,w)?
+        assert std.sys.Fs.read_text("$root/note.md")? == "West\n"
+    }
+}
+
+test "review recheck fault: undo after Use Disk does not write the earlier note over the other one" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("recheck-disk")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let w = Workers.new()
+        defer w.close()?
+        let s = west_arrives(root,w)?
+        defer s.close()
+        let _ = s.apply(.Undo,5)?
+        assert s.state(6) == .Conflict
+        let _ = s.choose(true,6)?
+        assert s.saved() && s.text().bytes(0,99) == b"West\n"
+        undo_and_autosave(mut s,w)?
+        assert std.sys.Fs.read_text("$root/note.md")? == "West\n"
+    }
+}
+
+test "review recheck fault: choosing the same Save As name twice while a check hangs still saves" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("recheck-twice")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine ",.Typing,1)?
+        assert s.check_disk(w)
+        let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+        defer stuck.close()
+        // The first request comes before the check counts as slow, so it waits.
+        assert s.save(w,100,"$root/copy.md") && !s.receive_now(w)
+        assert s.save(w,60_000,"$root/copy.md") && s.receive_now(w)
+        while s.receive_now(w) {}
+        assert std.sys.Fs.read_text("$root/copy.md")? == "mine base"
+        let _ = s.insert("later ",.Typing,60_001)?
+        std.sys.Stdio.eprintln("failure ${s.failure is .Some(_)} due ${s.due(90_000)}")
+        assert s.failure is .None && s.due(90_000)
+    }
+}
+
+test "review recheck: a Save As that fails while the check waits leaves the check and the text whole" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("recheck-failed")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        std.sys.write_text("$root/taken.md","other")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine ",.Typing,1)?
+        assert s.check_disk(w)
+        let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+        let _ = s.save(w,100,"")
+        assert s.save(w,60_000,"$root/taken.md") && s.receive_now(w)
+        assert s.checking && s.failed_destination() && !s.saved()
+        let _ = w.samples.send(inspect(move stuck))
+        let _ = s.outside(w,60_001,false)?
+        assert !s.checking && s.base is .Some(_) && s.path == path
+        assert s.save(w,60_002,"$root/copy.md") && s.receive_now(w) && s.saved()
+        assert std.sys.Fs.read_text("$root/copy.md")? == "mine base"
+        assert std.sys.Fs.read_text("$root/taken.md")? == "other" && std.sys.Fs.read_text(path)? == "base"
+    }
+}
+
+test "review recheck: undo past the arrival while a save or a check runs still asks" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for checking in [false,true] {
+            let td = std.r#test.TempDir.with_prefix("recheck-flight")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let w = Workers.new()
+            defer w.close()?
+            let s = west_arrives(root,w)?
+            defer s.close()
+            if checking { assert s.check_disk(w) }
+            else {
+                s.place.selection = text.Selection {}
+                let _ = s.insert("new ",.Typing,5)?
+                assert s.save(w,6,"")
+            }
+            while s.apply(.Undo,7)? is .Some(_) {}
+            assert !s.due(90_000)
+            if checking { answer(mut s,w,8)?; answer(mut s,w,9)? } else { assert s.receive_now(w) }
+            assert s.state(10) == .Conflict && !s.due(90_000) && !s.save(w,90_000,"")
+            assert std.sys.Fs.read_text("$root/note.md")? == if checking { "West\n" } else { "new West\n" }
+        }
+    }
+}
+
+test "review recheck fault: undo after Use Disk on another document's arrival over unsaved words asks again" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("recheck-direct")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"East\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("unsaved ",.Typing,1)?
+        store.Disk.publish(path,"$root/note.bak.md",.Exclusive)?
+        std.sys.write_text(path,"West\n")?
+        assert s.check_disk(w)
+        answer(mut s,w,3)?
+        assert s.state(4) == .Conflict
+        let _ = s.choose(true,4)?
+        assert s.saved() && s.text().bytes(0,99) == b"West\n"
+        undo_and_autosave(mut s,w)?
+        assert std.sys.Fs.read_text(path)? == "West\n"
+    }
+}
