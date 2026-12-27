@@ -65,3 +65,10 @@ test "HTML footnotes link both ways for repeated references" {
     assert html.contains("id=\"note:1\"><p>First</p>") && html.contains("href=\"#ref:1\"") && html.contains("href=\"#ref:7\"")
     assert html.contains("</li><li id=\"note:2\"><p>Second</p>")
 }
+
+test "HTML distinguishes unavailable image labels and literal math from prose and code" {
+    let html = article_for("![](x) ![Picture unavailable](y) $$x$$ `x`")?
+    assert html.contains("aria-label=\"Picture unavailable\" data-empty-alt")
+    assert html.contains("aria-label=\"Picture unavailable\" style")
+    assert html.contains("<code class=\"math-inline\">x</code> <code>x</code>")
+}

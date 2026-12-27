@@ -19,7 +19,8 @@ priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { HtmlImages } 
         return "<img alt=\"$label\" src=\"data:image/png;base64,$data\"/>"
     }
     let caption=if label=="" { "Picture unavailable" } else { label }
-    "<span role=\"img\" aria-label=\"$caption\" style=\"display:inline-block;font:12px sans-serif;padding:3px 6px;border:1px solid #dedee2;border-radius:4px\">$caption</span>"
+    let empty = if label=="" { " data-empty-alt=\"\"" } else { "" }
+    "<span role=\"img\" aria-label=\"$caption\"$empty style=\"display:inline-block;font:12px sans-serif;padding:3px 6px;border:1px solid #dedee2;border-radius:4px\">$caption</span>"
 }
 
 priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool) needs { HtmlImages } {
@@ -52,7 +53,10 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool) n
         if i < s.items.len() && s.items[i].at == at {
             match s.items[i].thing.clone() {
                 .Picture { alt, .. } => out.push(image_html(l,at,alt))
-                .Formula { source, .. } => out.push("<code>${escaped(source)}</code>")
+                .Formula { source, display } => {
+                    let kind = if display { "math-display" } else { "math-inline" }
+                    out.push("<code class=\"$kind\">${escaped(source)}</code>")
+                }
                 .Check { done } => out.push(if done { "☑ " } else { "☐ " })
             }
             at += 3
