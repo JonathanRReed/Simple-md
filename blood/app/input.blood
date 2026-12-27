@@ -1146,7 +1146,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
 }
 
 fn Pane.toggle_read_task(mut p: Pane, o: Office, papers: Vec<Paper>, start: u64, end: u64) {
-    if !p.can_edit_reading(o) { return }
+    if !p.can_edit_reading(o) || p.page.mdx_failed() { return }
     let i=paper_of(papers,p.id) ?? { return }
     let at=page.selected_task(papers[i].syntax(),papers[i].content(),start,end) ?? { return }
     p.editor.at=.Some(at)

@@ -570,7 +570,7 @@ A working group has evidence for every check. A partial group names what the pro
 | MDX-51 | Static output supports MDX, file URLs, escaped paths and granted project roots. | `app/src/shared/render-browser.ts` `app/src/shared/static-images.ts` `app/src/shared/mdx-preview.ts`<br>`app/test/static-html.test.ts` | Data-driven test<br>Blood: `blood/app/proof/mdx_output.py` | partly |
 | MDX-52 | MDX tasks skip inert ESM and expressions and include component children. | `app/src/renderer/tasks.ts` `app/src/shared/mdx-ranges.ts` `app/src/main/markdown.ts` `app/src/shared/mdx-preview.ts`<br>`app/test/tasks.test.ts` | Data-driven test<br>Blood: `blood/app/proof/mdx_writing.py` | works |
 | MDX-53 | Task toggling leaves an incomplete MDX expression alone. | `app/src/renderer/block-commands.ts` `app/src/shared/mdx-ranges.ts` `app/src/renderer/byte-text.ts` `app/src/renderer/editor-text.ts`<br>`app/test/writing-commands.test.ts` | Data-driven test<br>Blood: `blood/app/proof/mdx_writing.py` | works |
-| MDX-54 | Disable task toggles while the MDX parser reports an error. Keep the source available for repairs. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: `blood/app/proof/daily_footnotes.py` Live ignores the click until the user completes the tag. Source can still toggle a task before the error. | partly |
+| MDX-54 | Disable task toggles while the MDX parser reports an error. Keep the source available for repairs. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: `blood/app/proof/daily_mdx_repair.py` Read and Live reject task changes until repair. Source still edits the intact Markdown, as in mdx_writing.py. | works |
 
 ## Find
 
@@ -1066,7 +1066,7 @@ A working group has evidence for every check. A partial group names what the pro
 | SIDE-13 | Clamp the preview divider to 20 through 80 percent. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: `blood/app/proof/side_keys.py` checks both directions, four-point keyboard steps, Home, limits and focus release. | works |
 | SIDE-14 | Restore the saved preview ratio. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: `blood/app/proof/side-editor` checks restart and double-click. | works |
 | SIDE-15 | Reset preview width to 50 percent on double-click. | `app/src/renderer/pane.ts`<br>`app/test/daily-driver-dom.test.ts` | By hand<br>Blood: `blood/app/proof/side-editor` checks restart and double-click. | works |
-| SIDE-16 | Report preview rendering failures without discarding the source. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: No injected preview failure. | missing |
+| SIDE-16 | Report preview rendering failures without discarding the source. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: `blood/app/proof/daily_mdx_repair.py` Split preserves the source and clears a visible MDX diagnostic after repair. An internal renderer failure has not been injected. | partly |
 
 ## Live Preview
 
@@ -1108,7 +1108,7 @@ A working group has evidence for every check. A partial group names what the pro
 | LIVE-34 | A click in rendered fenced code maps to the same character of the source. | `app/src/shared/render-core.ts` `app/src/renderer/mdx-syntax.ts` `app/src/renderer/inline-commands.ts` `app/src/renderer/live.ts`<br>`app/test/live-widget-state.test.ts` | Editor interaction test<br>Blood: `blood/app/proof/daily_frames.py` | works |
 | LIVE-35 | The first Live decorations cover the region the view is about to show. | `app/src/shared/render-core.ts` `app/src/renderer/mdx-syntax.ts` `app/src/renderer/inline-commands.ts` `app/src/renderer/live.ts`<br>`app/test/live-widget-state.test.ts` | Editor interaction test<br>Blood: `blood/app/proof/daily_frames.py` | works |
 | LIVE-36 | Live hides multi-space and tab whitespace after ATX #, blockquote >, and task - markers safely. | `app/src/shared/render-core.ts` `app/src/renderer/mdx-syntax.ts` `app/src/renderer/inline-commands.ts` `app/src/renderer/live.ts`<br>`app/test/live-widget-state.test.ts` | Editor interaction test<br>Blood: `blood/pkg/page/live_tests.blood` | works |
-| LIVE-37 | Explain when a large file disables Live Preview or an edit cannot be checked for MDX syntax. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: Large files keep Live rendering. MDX notices remain unverified. | missing |
+| LIVE-37 | Explain when a large file disables Live Preview or an edit cannot be checked for MDX syntax. | `app/src/renderer/pane.ts` | Interaction test<br>Blood: `blood/app/proof/daily_mdx_repair.py` Live explains an incomplete JSX tag at the affected line. There is no large-file fallback notice or test for a failed syntax check. | partly |
 | LIVE-38 | Refresh the Live outline after a 180 ms delay. | `app/src/renderer/pane.ts` | Timed fixture test<br>Blood: `blood/app/proof/daily_frames.py` | works |
 
 ## Format menu and tables

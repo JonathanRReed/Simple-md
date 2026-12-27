@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_mdx_repair.py','MDX-54',
+           'Read and Live reject task changes until repair. Source still edits the intact Markdown, as in mdx_writing.py.')
+partly('app/proof/daily_mdx_repair.py','SIDE-16','Split preserves the source and clears a visible MDX diagnostic after repair. An internal renderer failure has not been injected.')
+partly('app/proof/daily_mdx_repair.py','LIVE-37','Live explains an incomplete JSX tag at the affected line. There is no large-file fallback notice or test for a failed syntax check.')
 works('pkg/page/theme_tests.blood','CFG-140 CFG-141 CFG-142 CFG-143 CFG-144')
 works('app/proof/daily_operators.py','VIM-17 VIM-18 VIM-20')
 works('app/proof/daily_motions.py','VIM-13')
@@ -109,7 +113,6 @@ works('app/proof/daily_patterns.py','FIND-25')
 works('app/proof/daily_zoom.py','CFG-19 CFG-114')
 works('app/proof/daily_counts.py','READ-105 NAV-55')
 works('app/proof/daily_footnotes.py','FMT-83 FMT-87')
-partly('app/proof/daily_footnotes.py','MDX-54','Live ignores the click until the user completes the tag. Source can still toggle a task before the error.')
 map_checks('works','app/proof/daily_images.py','LIVE-17 LIVE-21',
            'The viewer shows multiline titles from quoted and list definitions. `blood/pkg/page/live_tests.blood` checks the table addresses and titles.')
 works('app/proof/daily_modal.py','VIM-10')

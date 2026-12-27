@@ -314,6 +314,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return what=="task-count" && count==n.to_u64()
         }
+        "drawn-block" | "no-block" => {
+            let p: view Pane=d.panes[k]
+            for block in p.page.blocks {
+                let shown: view page.Shown=block.laid.shown
+                if !shown.plain(0,shown.here()).contains(rest) { continue }
+                for row in block.laid.rows {
+                    for run in p.stage.seen.words {
+                        if run.text==row.text && run.line==row.line && run.base>0.0 && run.base<p.h {
+                            return what=="drawn-block"
+                        }
+                    }
+                }
+            }
+            return what=="no-block"
+        }
         "steady-image" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.stage.seen.shots.len()!=1 || p.stage.images.len()!=1 { return false }

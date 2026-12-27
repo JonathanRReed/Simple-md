@@ -553,3 +553,6 @@ pub fn Page.control(mut p: Page,tree: markdown.Tree,now: text.Content,key: i32,b
     }
     true
 }
+
+/// Rendered controls must not act on ranges from a partial parse.
+pub fn Page.mdx_failed(p: Page) -> bool { p.facts.components.problem!="" }
