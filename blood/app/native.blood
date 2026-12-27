@@ -105,6 +105,7 @@ pub extern service Mac {
     fn tab(host: u64, id: u64, path: [u8], flags: u32, label: [u8]) = "sm_tab"
     fn prefer(host: u64) -> u32 = "sm_prefer"
     fn picker(host: u64, open: u32) = "sm_picker"
+    fn stdin_chunk(mut bytes:[u8]) -> i32 = "sm_stdin_chunk"
     fn cancel_nearby(pane:u64) = "sm_cancel_nearby"
     fn nearby(host: u64, turn: i32, folder: [u8]) = "sm_nearby"
     fn siblings(host: u64, turn: i32, direction: i32, file: [u8]) = "sm_siblings"

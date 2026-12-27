@@ -613,6 +613,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return what=="info-lacks"
         }
         "review" => return d.panes[k].locked==(n!=0.0)
+        "feed-limits" => {
+            let f: view Feed=d.office.feed
+            return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000
+        }
+        "feed" => {
+            let f: view Feed=d.office.feed
+            return f.shown==n.to_u64() && f.done==(m!=0.0)
+        }
+        "wait-source" => {
+            let p: view Pane=d.panes[k]
+            return d.office.wait_batch && !d.office.quitting && p.wait_tab && p.editor.client!=0 && !p.editor.live && !p.editor.split
+        }
         "tail-on" => return d.panes[k].following
         "in-read" => return d.panes[k].editor.client==0 && d.panes[k].ready
         "note-exact" => return d.panes[k].note.body==rest

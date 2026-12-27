@@ -26,6 +26,9 @@ pub struct Office {
     tab_file: str = ""
     recorded: bool = false
     switches: u64 = 0
+    feed: Feed = Feed {}
+    wait_batch: bool = false
+    exit_on_close: bool = false
     pin_probes: u64 = 0
 }
 
@@ -301,6 +304,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     }
                     p.missing = false
                     p.identity = .Some(id)
+                    if !part && p.wait_tab && p.launch_line==0 && p.goal is .Some(target) {
+                        p.editor.at=.Some(target.0)
+                        p.editor.commands.push(SOURCE)
+                    }
                     if !part { p.goal = .None }
                     if !part && p.launch_line != 0 {
                         let c = papers[i].content()
@@ -435,6 +442,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         }
     }
     for sh in mut windows { sh.close() }
+    if d.panes.is_empty() && d.office.exit_on_close { d.office.quitting=true }
     if d.office.testing && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
     d.office.settings.save()
 }
@@ -599,10 +607,12 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 /// Timers, searching, drawing. It returns how many milliseconds there is nothing to do.
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk } {
     d.sweep(mut papers)
+    d.poll_feed(mut papers)
     d.update_tabs(papers)
     d.sync_splits(papers)
     d.restore_sidebar(papers)
     let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
+    if d.office.feed.pane!=0 { wait=std.num.min(wait,25) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     for p in mut d.panes {

@@ -1,6 +1,6 @@
 namespace app
 
-const USAGE: str = "Usage: simplemd-blood [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+const USAGE: str = "Usage: simplemd-blood [--wait] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE|-\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
 
 struct Opening {
     path: str
@@ -15,6 +15,8 @@ struct Launch {
     stdin_name: str = ""
     content: str = ""
     failed: bool = false
+    wait: bool = false
+    stream: bool = false
 }
 
 fn diagnostic(message: str, code: u8) -> u8 needs { std.sys.Stdio } {
@@ -126,6 +128,11 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
         let arg = args[i].clone()
         i += 1
         if !literal && arg == "--" { literal = true; continue }
+        if !literal && arg=="--wait" {
+            if launch.wait { return diagnostic("Repeated --wait option",2) }
+            launch.wait=true
+            continue
+        }
         if !literal && arg=="--follow" {
             if follow { return diagnostic("Repeated --follow",2) }
             follow=true
@@ -165,8 +172,9 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
         if !path_fits(target.path) { return diagnostic("Path exceeds 32768 UTF-16 units",2) }
         launch.files.push(target)
     }
-    if follow {
-        if stdin || launch.files.len()!=1 || launch.files[0].line!=0 || launch.files[0].slug!="" {
+    if launch.wait && (follow || stdin) { return diagnostic("The --wait option requires files without --follow",2) }
+    if follow && !stdin {
+        if launch.files.len()!=1 || launch.files[0].line!=0 || launch.files[0].slug!="" {
             return diagnostic("--follow requires one file without a location",2)
         }
         launch.files[0].follow=true
@@ -174,6 +182,7 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
     if stdin {
         if !launch.files.is_empty() { return diagnostic("Stdin requires a single input",2) }
         if !named { launch.stdin_name = "stdin.md" }
+        if follow { launch.stream=true; return 0 }
         let bytes = std.sys.Stdio.read_all_bytes(10485761) catch { _ => return diagnostic("Cannot read stdin within 10 MiB",1) }
         if bytes.len() > 10485760 { return diagnostic("Stdin exceeds 10 MiB",1) }
         launch.content = bytes.to_str() catch { _ => return diagnostic("Stdin must be UTF-8",1) }
@@ -198,7 +207,9 @@ fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) nee
     for p in mut d.panes {
         if p.path != file.path { continue }
         p.following=file.follow
+        p.wait_tab=d.office.wait_batch
         p.launch_line = if file.follow { 0 } else if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
+        if p.wait_tab && p.launch_line==0 && file.slug=="" { p.launch_line=1 }
         if file.slug != "" { p.goal = .Some((file.at,12.0)) }
         return
     }
@@ -215,6 +226,7 @@ fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) needs { 
     papers.push_linear(Paper { id, doc: move doc, tree: move tree })
     d.panes[k].stdin_name = launch.stdin_name.clone()
     d.panes[k].locked = true
+    if launch.stream { d.office.feed.pane=id; d.panes[k].following=true }
     d.panes[k].show(papers[i],move read,.None,false)
     Mac.title(d.panes[k].host,launch.stdin_name,"")
 }

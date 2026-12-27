@@ -1,0 +1,74 @@
+/// A followed stdin is a read-only sequence of complete reader snapshots.
+/// Own it by pane ID so a tab switch cannot redirect the next chunk.
+namespace app
+
+struct Feed {
+    pane: u64 = 0
+    bytes: Vec<u8> = []
+    shown: u64 = 0
+    next: u64 = 0
+    error: str = ""
+    largest: u64 = 0
+    previous: u64 = 0
+    shortest: u64 = std.u64.MAX
+    done: bool = false
+}
+
+fn Feed.read(mut f: Feed) needs { Mac } {
+    let chunk:[u8;32768]=[0;32768]
+    // Yield to the event loop between bursts even for a regular file.
+    for _ in 0..4 {
+        let n=Mac.stdin_chunk(mut chunk)
+        if n==0 { break }
+        if n<0 {
+            if n!= -1 { f.error="Could not read stdin." }
+            f.done=true
+            break
+        }
+        f.largest=std.num.max(f.largest,n.to_u64())
+        if f.bytes.len()+n.to_u64()>1048576 {
+            f.error="Follow input exceeds 1 MiB."
+            f.done=true
+            break
+        }
+        for b in chunk[0..n.to_u64()] { f.bytes.push(b) }
+    }
+}
+
+fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost,page.Shaper } {
+    let id=d.office.feed.pane
+    if id==0 { return }
+    let k=d.pane_of(id,0) ?? { d.office.feed=Feed {}; return }
+    let i=paper_of(papers,id) ?? { return }
+    if d.panes[k].stdin_name=="" || !papers[i].writing.is_empty() { d.office.feed=Feed {}; return }
+    let f=std.mem.replace(mut d.office.feed,Feed {})
+    f.read()
+    let now=ui.WindowHost.now_ns()
+    if f.shown!=f.bytes.len() && (f.done || now>=f.next) {
+        f.next=now+125_000_000
+        // A UTF-8 scalar may span reads. Never publish a replacement character
+        // just because the pipe has not delivered its last byte yet.
+        if std.bytes.is_valid_utf8(f.bytes) {
+            if move (try text.Document.open(f.bytes.clone(),text.Options {})) is .Ok(doc) {
+                let tree=markdown.parse(f.bytes,markdown.Options.for_path(d.panes[k].stdin_name))
+                let read=page.read_document(tree,doc.text(),d.panes[k].theme.measures(d.panes[k].column()))
+                let place=d.panes[k].page.reading()
+                std.mem.replace(mut papers[i].doc,move doc).close()
+                std.mem.replace(mut papers[i].tree,move tree).close()
+                d.panes[k].show(papers[i],move read,.Some(place),false)
+                if d.panes[k].following { d.panes[k].jump(true) }
+                if !f.done {
+                    if f.previous!=0 { f.shortest=std.num.min(f.shortest,now-f.previous) }
+                    f.previous=now
+                }
+                f.shown=f.bytes.len()
+            } else { f.error="Could not display stdin."; f.done=true }
+        } else if f.done { f.error="Stdin must be UTF-8." }
+    }
+    if f.done {
+        f.pane=0
+        f.bytes.clear()
+        if f.error!="" { d.panes[k].tell(f.error) }
+    }
+    d.office.feed=move f
+}

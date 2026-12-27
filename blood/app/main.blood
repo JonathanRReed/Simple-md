@@ -125,8 +125,10 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
                 if launch.files.is_empty() && launch.stdin_name == "" { d.restore_tabs(jobs) }
             }
         }
+        d.office.wait_batch=launch.wait
+        d.office.exit_on_close=launch.wait || launch.stream
         for f in launch.files { d.launch_file(f,jobs) }
-        if !launch.files.is_empty() { d.probe_pins() }
+        if !launch.wait && !launch.files.is_empty() { d.probe_pins() }
         let papers = Vec.new_linear<Paper>()
         if launch.stdin_name != "" { d.stdin_page(launch,mut papers) }
         if !d.panes.is_empty() {
@@ -149,6 +151,10 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             }
         }
         let end = std.hot.box_into_inner<Desk>(id)
+        if end.office.feed.error!="" {
+            std.sys.Stdio.eprintln(end.office.feed.error)
+            code=1
+        }
         for p in mut end.panes { p.closing = true }
         end.sweep(mut papers)
         Vec.drain_with(move papers) { move p => if (try p.close()) is .Err(_) { code = 1 } }
