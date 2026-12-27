@@ -29,6 +29,9 @@ tree
 press-checkbox Check pier
 in-read
 tree
+menu 194
+tree
+menu 194
 menu 51
 key 63232 1
 menu 36
@@ -53,3 +56,4 @@ quit?
     for label in ["AXRow 0 Time","AXCell 0 Time, ascending","AXCell 0 Time, descending",
                   "AXCheckBox 0 0 Check pier","AXCheckBox 0 1 Board"]:
         assert label in run.stderr.splitlines(), (label,run.stderr[-400:])
+    assert any("Filter tabs" in line for line in run.stderr.splitlines()), run.stderr[-900:]

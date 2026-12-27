@@ -101,9 +101,12 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
         let x = 0.0
         let w = (p.left()-INSET*2.0)*0.5
         let y = p.down()
-        out.push(Control { label:"Files",role:.Button,at:box(x+INSET,y+STEP,w,ROW) })
-        out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
-        let filter = if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
+        let tabs = p.picker.docked && p.picker.kind==TAB_LIST
+        if !tabs {
+            out.push(Control { label:"Files",role:.Button,at:box(x+INSET,y+STEP,w,ROW) })
+            out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
+        }
+        let filter = if tabs { "Filter tabs ${p.picker.query}" } else if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
         out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
         if p.picker.docked {
             let g: view Picker = p.picker
