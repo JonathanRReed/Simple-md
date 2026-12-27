@@ -110,3 +110,27 @@ test "a closing delimiter split across edits still ends the block" {
         std.mem.replace(mut tree, move next).close()
     }
 }
+
+test "opening across pages then closing in the middle reveals the suffix" {
+    let body = "- item with *emphasis* and [a link](/url)\n".repeat(10000)
+    for mark in ["```", "<!--"] {
+        let source = "\n$body"
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = parse(std.bytes.of_str(source), Options.github())
+        defer tree.close()
+        let changes = [
+            text.Change { from: 0, to: 0, text: mark.clone() },
+            text.Change { from: 220000, to: 220000, text: if mark == "<!--" { "\n-->\n" } else { "\n```\n" } },
+            text.Change { from: 0, to: mark.len(), text: "" },
+        ]
+        for c in changes {
+            let change = text.Change { from: c.from, to: c.to, text: c.text.clone() }
+            let delta = doc.edit([change], [], text.Context { kind: .Other, at_ms: 0 })?
+            let (next, _) = tree.edited(doc.text(), delta)
+            if c.text == mark { assert next.under.len_linear() > 1 }
+            assert check_same(next, doc.text().bytes(0, doc.text().len())).wrong == ""
+            std.mem.replace(mut tree, move next).close()
+        }
+    }
+}
