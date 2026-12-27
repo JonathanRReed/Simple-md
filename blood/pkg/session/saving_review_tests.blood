@@ -1,0 +1,77 @@
+namespace session
+
+priv fn pick(mut seed: u64, limit: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 33) % limit
+}
+
+// Replace All and several cursors send more than one change in one edit.
+@timeout(ms: 200000)
+test "review: undo of an edit in several places survives in the draft with mixed line endings" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("review-many")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let rng = 5521u64
+        let bits: [str; 8] = ["\r","\n","\r\n","x","猫"," ","x\r","\nx"]
+        let bad = 0u64
+        for round in 0u64..300 {
+            let path = "$root/doc.md"
+            let start = "x"
+            for _ in 0..pick(mut rng,14) { start.push(bits[pick(mut rng,8)]) }
+            std.sys.write_text(path,start)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log$round",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            for step in 0u64..12 {
+                let which = pick(mut rng,4)
+                if which == 0 { let _ = s.apply(.Undo,step)?; continue }
+                if which == 1 { let _ = s.apply(.Redo,step)?; continue }
+                // Replace every x, like Replace All.
+                let raw = s.text().bytes(0,s.text().len())
+                let value = ["","y","xx"][pick(mut rng,3)]
+                let changes: Vec<text.Change> = []
+                for i in 0..raw.len() { if raw[i] == 'x' { changes.push(text.Change { from:i,to:i+1,text:value.clone() }) } }
+                if changes.is_empty() { let _ = s.insert("x",.Other,step)?; continue }
+                let _ = s.apply(.Edit { changes:move changes,kind:.Other,after:.None },step) catch { _ => .None }
+            }
+            w.finish()
+            w.drain()?
+            let draft = store.recover(s.log)?
+            defer draft.close()?
+            if draft.torn || draft.rev != s.rev() || draft.doc.text().bytes(0,draft.doc.text().len()) != s.text().bytes(0,s.text().len()) {
+                bad += 1
+                if bad < 4 { std.sys.Stdio.eprintln("round $round torn ${draft.torn} draft ${draft.rev} editor ${s.rev()} start ${start.replace("\r","<CR>").replace("\n","<LF>")}") }
+            }
+        }
+        assert bad == 0
+    }
+}
+
+// A network disk can stop answering while the file is only being compared.
+test "review: a disk check that never answers is shown as slow and Save As still works" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("review-stalled")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"base")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine",.Typing,1)?
+        assert s.check_disk(w)
+        // The worker has the check and is stuck in it.
+        let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+        defer stuck.close()
+        let _ = s.save(w,100,"")
+        let slow = s.state(60_000) == .Slow
+        let _ = s.save(w,60_000,"$root/copy.md")
+        let sent = false
+        if w.jobs.try_recv() is .Ok(job) { sent = true; job.close() }
+        std.sys.Stdio.eprintln("shown as slow $slow, Save As reached a worker $sent, stop waiting ${s.stop_waiting(w)}")
+        assert slow && sent
+    }
+}
