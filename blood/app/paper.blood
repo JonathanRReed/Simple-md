@@ -55,6 +55,22 @@ fn uses_letter(size: u32, country: str) -> bool {
     }
 }
 
+priv struct PaperChart { image: Decoded, width: f32, height: f32, top: f32 }
+
+/// Keep one picture with the next block so the heading above it can
+/// follow it to a new sheet. Unsupported diagrams keep their source.
+priv fn paper_chart(block: Option<page.Laid>,theme: page.Theme,width: f32,height: f32) -> Option<PaperChart> needs { Mac } {
+    let l=block ?? { return .None }
+    if l.shown.pieces.len()!=1 || !(l.shown.pieces[0].part is .Diagram { .. }) { return .None }
+    let raw=l.shown.plain(0,l.shown.here())
+    let image=provide { PaperBrush } { draw_chart("L:$raw",theme,false) }
+    let size=image.chart ?? { return .None }
+    if size.error!="" || image.pixels.is_empty() { return .None }
+    let top=std.num.min(l.top,height*0.1)
+    let scale=std.num.min(theme.zoom,std.num.min(width/size.w,(height-top)/size.h))
+    .Some(PaperChart { width:size.w*scale,height:size.h*scale,top,image:move image })
+}
+
 fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name: str, imports: Vec<page.Include>) -> Vec<u8> needs { Mac, page.Shaper } {
     let country: [u8;2] = [0;2]
     let n_region = Mac.country(mut country)
@@ -81,26 +97,45 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
     let head_height: f32 = 0.0
     let head_scale: f32 = 1.0
     let next = p.next_print_block(tree,now,has_h1)
+    let preview=paper_chart(next,p.theme,width,height)
     while std.mem.take(mut next) is .Some(l) {
         if Mac.progress(0) != 0 {
             l.drop()
             break
         }
+        let current=std.mem.take(mut preview)
         next = p.next_print_block(tree,now,has_h1)
+        preview=paper_chart(next,p.theme,width,height)
+        if current is .Some(pic) {
+            let total=pic.top+pic.height
+            if used>0.0 && used+total>height { Mac.sheet(); used=0.0 }
+            Mac.band(used,0.0,1.0)
+            Mac.actual(l.shown.plain(0,l.shown.here()))
+            Mac.pdf_chart(pic.image.pixels,pic.image.w,pic.image.h,(width-pic.width)*0.5,pic.top,pic.width,pic.height)
+            Mac.end_actual()
+            used+=total
+            if std.mem.take(mut header) is .Some(old) { old.drop() }
+            head_height=0.0
+            l.drop()
+            continue
+        }
         let bands = l.bands()
         let room = if !bands[0].head && !l.table_rows.is_empty() { height - head_height*head_scale } else { height }
         let scale = l.print_scale(width,std.num.max(room,1.0),bands)
         let heading = l.heading()
         let keep: f32 = 0.0
-        if heading != "" && next is .Some(after) {
+        if heading!="" && preview is .Some(pic) { keep=pic.top+pic.height }
+        else if heading != "" && next is .Some(after) {
             let following = after.bands()
-            keep = following[if following[0].head && following.len() > 1 { 1u64 } else { 0u64 }].bottom * after.print_scale(width,height,following)
+            let lines=if after.keep_lines() { page.leading_lines(following.len()) }
+                else if following[0].head && following.len()>1 { 2u64 } else { 1u64 }
+            keep = following[lines-1].bottom * after.print_scale(width,height,following)
         }
         if bands[0].head || l.table_rows.is_empty() {
             if std.mem.take(mut header) is .Some(old) { old.drop() }
             head_height = 0.0
         }
-        let slices = page.paginate(bands,scale,used,height,keep,head_height*head_scale)
+        let slices = page.paginate(bands,scale,used,height,keep,head_height*head_scale,l.keep_lines())
         for s in slices {
             if s.next { Mac.sheet() }
             if s.repeat_head {

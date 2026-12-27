@@ -362,3 +362,29 @@ test "MDX cards keep leaves, diagram source, list positions and table cells in t
         assert seen
     }
 }
+
+test "component math leaves the following expression and final component at their source positions" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="<Card value={1}>\n\n$$\\frac{1}{2}$$ and {2 + 2}\n\n</Card>\n\n<X />"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("a.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        assert !p.mdx_failed()
+        let last=doc.text().line_start(6)
+        let final=p.index.holding(last)
+        assert final.from==last && final.from+final.entry.len==raw.len()
+        let shown: view Shown=p.blocks[p.slot(final.i)].laid.shown
+        assert shown.plain(0,shown.here()).contains("X")
+        let pos=raw.find("{2 + 2}")?
+        let first=p.index.holding(pos)
+        let card: view Shown=p.blocks[p.slot(first.i)].laid.shown
+        assert card.plain(0,card.here()).contains("{2 + 2}")
+        assert card.source_of(card.place_of(pos),false)==pos
+    }
+}

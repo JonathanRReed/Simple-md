@@ -45,3 +45,20 @@ test "reader shortcuts separate Read, Actual Size and Zoom Out" {
     }
     assert read && actual && smaller
 }
+
+test "footnote preview takes at most 500 UTF-16 units before collapsing whitespace" {
+    assert preview_words("one\n\n two\tthree")=="one two three"
+    assert preview_words("one${" ".repeat(497)}two")=="one"
+    assert preview_words("😀${" ".repeat(498)}two")=="😀"
+}
+
+test "failed zoom keeps the old image without repeating work and later sizes can retry" {
+    let cache=Photos.new()
+    cache.list.push(Photo { path:"/view.png",w:160,h:80,id:5,used:0,failed:.Some((2048,1024)) })
+    assert cache.find("/view.png",2048.0,1024.0)==.Some(5)
+    assert cache.wanted.is_empty()
+    assert cache.find("/view.png",100000.0,90000.0)==.Some(5)
+    assert cache.wanted.len()==1
+    let next=cache.wanted[0]
+    assert next.w<=16384 && next.h<=16384 && next.w.to_u64()*next.h.to_u64()<=16_777_216
+}

@@ -53,6 +53,11 @@ priv fn Page.same_rows(p: Page, tree: markdown.Tree, now: text.Content, e: text.
 priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 
 priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
+    if p.room.editing is .Some(image) {
+        let keep=delta.len()==1 && delta.splice(0).at>image.start &&
+            delta.splice(0).at+delta.splice(0).gone<image.stop
+        p.room.editing=if keep { .Some(HeldImage { stop:delta.map(image.stop,.After),..image }) } else { .None }
+    }
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
     // A closing tag can change the grouping of earlier paragraphs.
@@ -67,6 +72,10 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
         p.tables.forget()
         p.numbers = Numbers.new()
         if visible && p.index.count>0 { p.go(tree,now,delta.map(place,.After),down) }
+        return
+    }
+    if visible && p.grow_prose(tree,now,delta,changes) {
+        p.go(tree,now,delta.map(place,.After),down)
         return
     }
     let noted = place >= p.len && !p.moved.is_empty()
@@ -86,10 +95,23 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     for x in mut p.facts.flipped { x = delta.map(x, .After) }
     p.tables.forget()
     p.numbers = Numbers.new()
-    let all = far
     if !changes.labels.is_empty() {
-        read_links(mut p.facts, tree, now)
-        all = true
+        let previous=std.mem.take(mut p.facts.links)
+        read_links(mut p.facts,tree,now)
+        if !far {
+            // A definition can be far from its uses. Keep shaped rows
+            // whose resolved destinations and titles are still current.
+            let blocks=std.mem.take(mut p.blocks)
+            for block in move blocks {
+                let changed=false
+                for key in block.laid.shown.definitions {
+                    let old=previous.get_view(key) ?? { changed=true; break }
+                    let current=p.facts.links.get_view(key) ?? { changed=true; break }
+                    if old.0!=current.0 || old.1!=current.1 { changed=true; break }
+                }
+                if changed { block.laid.drop() } else { p.blocks.push(block) }
+            }
+        }
     }
     if far {
         // Rare in what people write, and still quick: one walk over the tree.
@@ -102,7 +124,7 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
         order_notes(mut p.facts)
         add_notes(mut p.index, mut p.moved, p.facts, p.len, tree, now, m)
     }
-    if all { p.forget_all() } else { p.check_neighbors(tree, now) }
+    if far { p.forget_all() } else { p.check_neighbors(tree, now) }
     if !visible || p.index.count == 0 { return }
     p.go(tree, now, if noted { p.len } else { delta.map(place, .After) }, down)
 }
@@ -164,4 +186,50 @@ priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,cha
         }
     }
     found
+}
+
+// An ASCII letter at the end of an ordinary word cannot change the
+// footnote after it. Preserve the other paragraphs and their line breaks.
+// Leave structural changes and long, sliced paragraphs to replace_part.
+priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
+    if delta.len()!=1 || changes.parts.len()!=1 || !changes.labels.is_empty() || !changes.lists.is_empty() ||
+        tree.options.mdx || !p.facts.marks.is_empty() || !p.collapsed.is_empty() || p.index.count==0 ||
+        p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
+    let e=delta.splice(0)
+    if e.gone!=0 || e.added!=1 || e.at<2 || e.at>=p.len { return false }
+    let part=changes.parts[0]
+    if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
+    let here=p.index.holding(e.at)
+    if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | NOTED | GONE)!=COUNTS ||
+        here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
+        part.old.to>here.from+here.entry.len || part.now.to!=part.old.to+1 { return false }
+    let text=now.bytes(std.num.max(e.at.saturating_sub(128),here.from),e.at+2)
+    if text.len()<4 || !letter(text[text.len()-2]) || !letter(text[text.len()-3]) { return false }
+    let i=text.len()-2
+    while i>0 && letter(text[i-1]) { i-=1 }
+    if i==0 || text[i-1]!=32 { return false }
+    let after=text[text.len()-1]
+    if after!=32 && after!=91 && after!=10 && after!=13 { return false }
+    let ok=false
+    tree.tokens(e.at,e.at+1) { t => if t.kind==markdown.TEXT && t.from<e.at { ok=true } }
+    if !ok { return false }
+
+    p.index.resize(here.i,here.entry.len+1)
+    p.len=now.len()
+    for r in mut p.facts.refs { if r.at>=e.at { r.at+=1 } }
+    for n in mut p.facts.notes { if n.from>=e.at { n.from+=1; n.to+=1 } }
+    for m in mut p.moved { m.place+=1; if m.from>=e.at { m.from+=1 } }
+    for a in mut p.sideways { a.key=delta.map(a.key,.After) }
+    for x in mut p.room.wrapped { x=delta.map(x,.After) }
+    p.tables.forget()
+    p.numbers=Numbers.new()
+    let blocks=std.mem.take(mut p.blocks)
+    for b in move blocks {
+        if b.i==here.i { b.laid.drop(); continue }
+        if b.place>=e.at { b.place+=1 }
+        if b.from>=e.at { b.from+=1 }
+        b.laid.moved(|at: u64| if at>=e.at { at+1 } else { at })
+        p.blocks.push(b)
+    }
+    true
 }

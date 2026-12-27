@@ -105,3 +105,30 @@ test "MDX repeated incomplete expressions exhaust recovery safely" {
     defer tree.close()
     assert tree.mdx_ranges(s).problem=="Incomplete expression"
 }
+
+test "MDX returns completed ranges before a failing suffix" {
+    let prefix="import X from \"x\"\n\n<X />\n\n"
+    for suffix in ["<Unclosed>","<A","<A value={","<A>\n\n</B>","{broken","{1 + }","export const = \"bad\"","<!-- incomplete"] {
+        let raw="$prefix$suffix"
+        let tree=parse(raw,Options.for_path("x.mdx"))
+        defer tree.close()
+        let r=tree.mdx_ranges(raw)
+        assert r.problem!="" && r.offset>=prefix.len() && r.offset<raw.len()
+        assert r.ranges.len()>=2 && r.ranges[0].kind=="esm" && r.ranges[1].kind=="jsx-flow"
+        assert r.ranges[0].start==0 && r.ranges[0].end==17
+        assert r.ranges[1].start==19 && r.ranges[1].end==24
+    }
+    let inline="ok <B /> then {bad"
+    let tree=parse(inline,Options.for_path("x.mdx"))
+    defer tree.close()
+    let ranges=tree.mdx_ranges(inline)
+    assert ranges.offset==14 && ranges.ranges[0].kind=="jsx-text"
+}
+
+test "MDX leaves completed operands, strings and comments intact" {
+    for raw in ["{total++}","{count--}","{1 // +\n}","{\"+\"}","{3 * 2}","export const ok = 1"] {
+        let tree=parse(raw,Options.for_path("x.mdx"))
+        defer tree.close()
+        assert tree.mdx_ranges(raw).problem==""
+    }
+}

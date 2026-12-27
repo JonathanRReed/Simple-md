@@ -15,7 +15,7 @@ struct Outline {
 }
 
 fn Pane.left(p: Pane) -> f32 {
-    if p.outline.open || p.picker.docked { side_width(p.w,p.sidebar) } else { 0.0 }
+    if p.outline.open || p.picker.docked { side_width(p.w,p.sidebar,p.picker.kind==TAB_LIST) } else { 0.0 }
 }
 
 fn Pane.column(p: Pane) -> f32 {

@@ -49,11 +49,12 @@ priv fn read_html(tree: markdown.Tree, src: [u8], facts: Facts, from: u64, to: u
 }
 
 pub fn clipboard_html(html: str) -> Shown {
-    raw_pieces(std.bytes.of_str(html),[(0,0)],markdown.Options.github(),Facts.new(),0)
+    raw_pieces(std.bytes.of_str(html),[(0,0)],markdown.Options.github(),Facts.new(),0,true)
 }
 
-priv fn raw_pieces(raw: [u8],places: Vec<(u64,u64)>,options: markdown.Options,facts: Facts,from: u64) -> Shown {
+priv fn raw_pieces(raw: [u8],places: Vec<(u64,u64)>,options: markdown.Options,facts: Facts,from: u64,clipboard: bool = false) -> Shown {
     let w = Raw { r: new_reader(options), pieces: [], from: 0, part: RAW_TEXT, align: [], indent: 0, lists: [], mark: "", base_align: facts.regions.align_at(from), cells: [], columns: 0, row: 0, in_table: 0, in_cell: false, cell_head: false, cell_align: 0, cell_span: 1, fold: 0, fold_open: false }
+    w.r.clipboard=clipboard
     let i: u64 = 0
     let p: u64 = 0
     while i < raw.len() {

@@ -51,13 +51,8 @@ pub const MATH_FACE: str = "STIX Two Math"
 
 /// One step of zoom, and its limits.
 pub fn zoom_step(zoom: f32, up: bool) -> f32 {
-    let steps: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
-    if up {
-        for s in steps { if s > zoom + 0.01 { return s } }
-        return 3.0
-    }
-    for i in 0..steps.len() { if steps[12 - i] < zoom - 0.01 { return steps[12 - i] } }
-    0.5
+    let change=if up { 0.2f32 } else { -0.2f32 }
+    std.num.clamp(zoom+change,0.7,1.8)
 }
 
 pub fn Theme.make(dark: bool, zoom: f32) -> Theme needs { Shaper } {

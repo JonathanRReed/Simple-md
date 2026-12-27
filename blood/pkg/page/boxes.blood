@@ -73,11 +73,11 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
     for i in items {
         if i.at < from || i.at >= to { continue }
         match i.thing {
-            .Picture { address, sources, alt, width: own_w, height: own_h, part } => {
+            .Picture { address, sources, alt, title, width: own_w, height: own_h, part } => {
                 let alone = to - from == 3
                 let slot = if part>0.0 { part*width } else if own_w>0.0 { own_w } else { width }
                 let selected = picture_choice(sources,address,t.dark,width,slot)
-                boxes.push(picture_box(mut out, i.at, selected, alt, own_w, own_h, part, width, alone, s, room, t))
+                boxes.push(picture_box(mut out, i.at, selected, if alt=="" { title } else { alt }, own_w, own_h, part, width, alone, s, room, t))
             }
             .Formula { source, display } => {
                 let size = s.size * if display { 1.22 } else { 1.06 }
@@ -125,6 +125,11 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
             }
             return Boxed { at, w: std.num.max(w, 1.0), up: std.num.max(h, 1.0), down: 0.0, pic: .Some(Pic { path, alt: alt.clone(), x: 0.0, y: 0.0, w, h, area: 0, at }), chip: 0, chip_w: 0.0, formula: .None }
         }
+    }
+    if t.writing && !room.printing && !blocked && room.editing is .Some(old) &&
+        out.shown.source_of(at,false)==old.start {
+        let pic=Pic { path:old.path.clone(),alt:alt.clone(),x:0.0,y:0.0,w:old.w,h:old.h,area:0,at }
+        return Boxed { at,w:old.w,up:old.h,down:0.0,pic:.Some(move pic),chip:0,chip_w:0.0,formula:.None }
     }
     // A quiet chip with the words that stand for the picture, or where it is.
     let small = Style { size: 12.0 * z, line: 16.0 * z, weight: 400, ink: solid(t.muted, OPAQUE), bits: 0, face: 1, tabular: false, track: 0.0 }

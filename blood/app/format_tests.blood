@@ -14,3 +14,61 @@ test "writing shortcuts dispatch the formatting menu tags" {
         assert matches==1
     }
 }
+
+test "menu command IDs and Mac key equivalents are unique" {
+    for editable in [false,true] {
+        let book=menu_book(editable)
+        for i in 0..book.entries.len() {
+            let a: view MenuEntry=book.entries[i]
+            if a.tag<=0 { continue }
+            for j in 0..i {
+                let b: view MenuEntry=book.entries[j]
+                if b.tag<=0 { continue }
+                // Command + and Command = are aliases for the same Zoom In command.
+                if a.tag==b.tag {
+                    assert a.tag==LARGER && a.keys & HIDDEN!=0 && a.label==b.label
+                    assert a.key=="=" && b.key=="+"
+                }
+                if a.key!="" && a.keys & 15==b.keys & 15 { assert a.key.lower()!=b.key.lower() }
+            }
+        }
+    }
+}
+
+test "View owns both Source layout commands and the default wraps without numbers" {
+    let prefs=Preferences {}
+    assert prefs.wrap && !prefs.numbers
+    let menu=""
+    let count=0u64
+    for item in menu_book(true).entries {
+        if item.tag==-10 || item.tag==-11 { menu=item.label.clone() }
+        if item.tag==WRAP || item.tag==LINE_NUMBERS {
+            assert menu=="View"
+            count+=1
+        }
+    }
+    assert count==2
+}
+
+test "task lists visit a linear number of syntax tokens and change each box once" {
+    let previous=0u64
+    for count in [500u64,1000,2000] {
+        let raw=""
+        for _ in 0..(count/2) { raw.push("- [ ] open\n- [x] done\n") }
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let reads=0u64
+        let plan=scan_tasks(tree,doc.text(),0,count-1,false,mut reads)
+        assert plan.changes.len()==count
+        for i in 0..count {
+            let change=plan.changes[i]
+            assert change.from==i*11+3 && change.to==i*11+4
+            assert change.text==if i%2==0 { "x" } else { " " }
+        }
+        assert reads>=count && reads<count*40
+        if previous>0 { assert reads*10<previous*22 }
+        previous=reads
+    }
+}

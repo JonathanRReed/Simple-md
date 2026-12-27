@@ -110,6 +110,15 @@ pub fn Tree.html_nodes(t: Tree, text: [u8]) -> Vec<HtmlNode> {
     w.nodes
 }
 
+/// Parse one bounded raw block, retaining original source offsets.
+pub fn html_fragment(d: [u8],from: u64) -> Vec<HtmlNode> {
+    let w=HtmlWalk { nodes:[],open:[],marks:[],in_text:false }
+    let g=Gathered { text:std.bytes.Bytes.new(),starts:[] }
+    g.add(d,from)
+    read_gathered(mut w,mut g,false,true)
+    w.nodes
+}
+
 priv fn read_gathered(mut w: HtmlWalk, mut g: Gathered, in_text: bool, modern: bool) {
     let whole = std.mem.replace(mut g, Gathered { text: std.bytes.Bytes.new(), starts: [] })
     w.in_text = in_text

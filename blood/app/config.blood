@@ -28,12 +28,15 @@ struct Preferences {
     levels: u32 = 3
     motion: bool = true
     folders: bool = true
+    tab_side: bool = false
+    tab_width: u32 = 180
+    tab_collapsed: bool = false
     autosave: bool = true
     everywhere: bool = false
     wrap: bool = true
     numbers: bool = false
     spelling: bool = true
-    mode: u32 = 2
+    mode: u32 = 0
     divider: u32 = 50
     vim: bool = false
     paper: u32 = 0
@@ -56,10 +59,10 @@ priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
 priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
-priv const KEYS: [str;31] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+priv const KEYS: [str;34] = ["appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
     "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
     "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
-    "code-font-family","code-font-size","code-line-height","code-content-width"]
+    "code-font-family","code-font-size","code-line-height","code-content-width","tab-style","sidebar-width","sidebar-collapsed"]
 
 priv fn choice(value: str, names: [str]) -> Option<u32> {
     for i in 0..names.len() { if names[i] == value { return .Some(i.to_u32()) } }
@@ -192,6 +195,15 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.motion=v=="subtle"
         }
         "show-document-info" => p.keep_info = flag(v) ?? { return "Expected true or false for $key." }
+        "tab-style" => {
+            if v!="top" && v!="sidebar" { return "Expected top or sidebar." }
+            p.tab_side=v=="sidebar"
+        }
+        "sidebar-width" => {
+            let width=decimal(raw) ?? { return "Expected a sidebar width." }
+            p.tab_width=(std.num.clamp(width,140.0,420.0)+0.5).to_u32()
+        }
+        "sidebar-collapsed" => p.tab_collapsed=flag(v) ?? { return "Expected true or false for $key." }
         "folder-files" => p.folders = flag(v) ?? { return "Expected true or false for $key." }
         "autosave" => p.autosave = flag(v) ?? { return "Expected true or false for $key." }
         "palette" => {
@@ -243,6 +255,9 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "outline-rail-levels" => "${p.levels}"
         "ui-motion" => if p.motion { "subtle" } else { "off" }
         "show-document-info" => "${p.keep_info}"
+        "tab-style" => if p.tab_side { "sidebar" } else { "top" }
+        "sidebar-width" => "${p.tab_width}"
+        "sidebar-collapsed" => "${p.tab_collapsed}"
         "folder-files" => "${p.folders}"
         "autosave" => "${p.autosave}"
         "open-quickly-scope" => if p.everywhere { "everywhere" } else { "repo" }

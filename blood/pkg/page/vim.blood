@@ -3,7 +3,7 @@
 namespace page
 
 @derive(Copy,Eq)
-pub enum Mode { Normal, Insert, Visual, Lines }
+pub enum Mode { Normal, Insert, Replace, Visual, Lines }
 
 priv struct Register { value: str, line: bool }
 
@@ -13,16 +13,20 @@ pub struct Vim {
     pub keys: str = ""
     pub seeking: str = ""
     priv query: str = ""
+    priv whole: bool = false
     priv find_char: str = ""
     priv backwards: bool = false
     priv anchor: u64 = 0
     priv cursor: u64 = 0
     priv register: str = ""
     priv registers: Map<str,Register> = Map.new()
+    priv jumps: Vec<u64> = []
+    priv jump_index: u64 = 0
     priv marks: [u64;26] = [std.u64.MAX;26]
     priv last: str = ""
     priv inserted: str = ""
     priv insertion: u64 = 0
+    priv last_edit: u64 = 0
     priv insert_key: str = ""
 }
 
@@ -38,25 +42,43 @@ pub fn Vim.status(v: Vim) -> str {
     match v.mode {
         .Normal => if v.keys=="" { "NORMAL" } else { "NORMAL  ${v.keys}" }
         .Insert => "INSERT"
+        .Replace => "REPLACE"
         .Visual => "VISUAL"
         .Lines => "VISUAL LINE"
     }
 }
 
 pub fn Vim.changed(mut v: Vim,d: text.Delta) {
+    if d.len()!=0 {
+        let last=d.splice(d.len()-1)
+        v.last_edit=last.now+last.added
+    }
     if !v.enabled { return }
+    for pos in mut v.jumps { pos=d.map(pos,.Before) }
     for i in 0..26u64 {
         if v.marks[i]!=std.u64.MAX { v.marks[i]=d.map(v.marks[i],.Before) }
     }
 }
 
+// Keep both ends of a jump. A new jump after Control-O discards the
+// forward branch. The list is bounded independently of document size.
+priv fn Vim.jump(mut v: Vim,from: u64,to: u64) -> VimStep {
+    if from==to { return go_to(to) }
+    v.jumps.truncate(std.num.min(v.jumps.len(),v.jump_index+1))
+    if v.jumps.is_empty() || v.jumps[v.jump_index]!=from { v.jumps.push(from) }
+    v.jumps.push(to)
+    while v.jumps.len()>100 { v.jumps.remove(0) catch { NotFound => assert false } }
+    v.jump_index=v.jumps.len()-1
+    go_to(to)
+}
+
 priv fn go_to(at: u64) -> VimStep { VimStep { selection:.Some(text.Selection.caret(at)) } }
 
-priv fn vim_edit(a: u64,b: u64,value: str,at: u64) -> VimStep {
+fn vim_edit(a: u64,b: u64,value: str,at: u64) -> VimStep {
     VimStep { edit:.Some(text.Change { from:a,to:b,text:value.clone() }),selection:.Some(text.Selection.caret(at)) }
 }
 
-priv fn vim_text(c: text.Content,a: u64,b: u64) -> str { std.text.from_utf8_lossy(c.bytes(a,b)) }
+fn vim_text(c: text.Content,a: u64,b: u64) -> str { std.text.from_utf8_lossy(c.bytes(a,b)) }
 
 priv fn word_kind(c: text.Content,i: u64,big: bool) -> u8 {
     if i>=c.len() { return 0 }
@@ -66,8 +88,17 @@ priv fn word_kind(c: text.Content,i: u64,big: bool) -> u8 {
 }
 
 priv fn word_motion(c: text.Content,start: u64,key: str,step: |u64,bool| -> u64) -> u64 {
-    let big=key=="W" || key=="B" || key=="E"
+    let big=key=="W" || key=="B" || key=="E" || key=="gE"
     let i=start
+    if key=="ge" || key=="gE" {
+        let current=word_kind(c,i,big)
+        while i>0 && word_kind(c,step(i,false),big)==current { i=step(i,false) }
+        while i>0 {
+            i=step(i,false)
+            if word_kind(c,i,big)!=0 { break }
+        }
+        return i
+    }
     if key=="b" || key=="B" {
         if i==0 { return 0 }
         i=step(i,false)
@@ -107,22 +138,23 @@ priv fn word_object(c: text.Content,at: u64,outer: bool,step: |u64,bool| -> u64)
     text.Span { from:x,to:y }
 }
 
-priv fn search_motion(c: text.Content,at: u64,query: str,backwards: bool) -> u64 {
-    if query=="" { return at }
+priv fn Vim.match_at(v: Vim,c: text.Content,at: u64,backwards: bool,include: bool) -> Option<u64> {
+    if v.query=="" { return .None }
     let raw=vim_text(c,0,c.len())
-    if !backwards {
-        let start=std.num.min(at+1,raw.len())
-        return raw.find_from(query,start) ?? (raw.find(query) ?? at)
-    }
-    let previous=at
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
     let start=0u64
     while start<raw.len() {
-        let match_at=raw.find_from(query,start) ?? { break }
-        if match_at>=at && previous<at { break }
-        previous=match_at
-        start=match_at+query.len()
+        let pos=raw.find_from(v.query,start) ?? { break }
+        start=pos+v.query.len()
+        if v.whole && ((pos>0 && word_kind(c,pos-1,false)==1) || word_kind(c,start,false)==1) { continue }
+        if include && pos<=at && at<start { return .Some(pos) }
+        if !backwards && pos>at { return .Some(pos) }
+        if backwards && pos>=at && last is .Some(prev) && prev<at { return last }
+        if first is .None { first=.Some(pos) }
+        last=.Some(pos)
     }
-    previous
+    if backwards { last } else { first }
 }
 
 priv fn first_nonblank(c: text.Content,line: text.Span) -> u64 {
@@ -165,6 +197,153 @@ priv fn character_motion(c: text.Content,at: u64,cmd: str,reverse: bool,again: b
     .None
 }
 
+priv fn paragraph(c: text.Content,start: u64,forward: bool) -> u64 {
+    let row=c.point_at(start).line
+    let end=last_line(c)
+    let prev=c.line_span(row)
+    while (forward && row<end) || (!forward && row>0) {
+        row=if forward { row+1 } else { row-1 }
+        let next=c.line_span(row)
+        if prev.from!=prev.to && next.from==next.to { return next.from }
+        prev=next
+    }
+    if forward { prev.to } else { 0 }
+}
+
+// Scan a line at a time. Stepping through each grapheme would copy the
+// entire source line for every character between sentence breaks.
+priv fn sentence(c: text.Content,start: u64,forward: bool) -> u64 {
+    let row=c.point_at(start).line
+    let end=last_line(c)
+    let first=true
+    let stop=false
+    let found: Option<u64> = .None
+    let skip_empty=false
+    loop {
+        let line=c.line_span(row)
+        if first { skip_empty=line.from==line.to; stop=skip_empty }
+        else if line.from==line.to && !skip_empty { return if forward { line.from } else { found ?? line.from } }
+        let raw=c.bytes(line.from,line.to)
+        let at=if first { start-line.from } else if forward { 0u64 } else { raw.len() }
+        if forward && first && at<raw.len() { at+=1 }
+        while (forward && at<raw.len()) || (!forward && at>0) {
+            if !forward { at-=1 }
+            let b=raw[at]
+            if b>32 && (b&192)!=128 {
+                skip_empty=false
+                let point=line.from+at
+                if forward && stop { return point }
+                if (b==46 || b==33 || b==63) && (at+1==raw.len() || raw[at+1]<=32) {
+                    if !forward && found is .Some(value) { return value }
+                    stop=forward
+                } else if !forward { stop=false }
+                found=.Some(point)
+            }
+            if forward { at+=1 }
+        }
+        if (forward && row>=end) || (!forward && row==0) { return found ?? line.from }
+        row=if forward { row+1 } else { row-1 }
+        first=false
+    }
+}
+
+/// Find the first paired delimiter on the current line, then track
+/// nesting of that pair across lines without copying the document.
+priv fn matching_symbol(c: text.Content,at: u64) -> Option<u64> {
+    let row=c.point_at(at).line
+    let line=c.line_span(row)
+    let raw=c.bytes(line.from,line.to)
+    let i=at-line.from
+    let pairs=std.bytes.of_str("()[]{}")
+    let pair=6u64
+    while i<raw.len() {
+        pair=std.bytes.find_byte(pairs,0,6,raw[i])
+        if pair<6 { break }
+        i+=1
+    }
+    if pair>=6 { return .None }
+    let forward=pair%2==0
+    let depth=1u64
+    if forward { i+=1 }
+    loop {
+        while (forward && i<raw.len()) || (!forward && i>0) {
+            if !forward { i-=1 }
+            if raw[i]==pairs[pair] { depth+=1 }
+            else if raw[i]==pairs[pair^1] {
+                depth-=1
+                if depth==0 { return .Some(line.from+i) }
+            }
+            if forward { i+=1 }
+        }
+        if (forward && row+1>=c.line_count()) || (!forward && row==0) { return .None }
+        row=if forward { row+1 } else { row-1 }
+        line=c.line_span(row)
+        raw=c.bytes(line.from,line.to)
+        i=if forward { 0 } else { raw.len() }
+    }
+}
+
+/// Live wraps the rendered text, not the monospace source. Use the
+/// mounted rows and their source map, including relocated footnotes.
+priv fn Page.display_motion(p: Page,at: u64,key: str,n: u64) -> Option<u64> needs { Shaper } {
+    let entry=p.index.holding(p.display_place(at))
+    let k=p.slot(entry.i)
+    if k>=p.blocks.len() || p.blocks[k].i!=entry.i || p.blocks[k].laid.rows.is_empty() { return .None }
+    let b: view Block=p.blocks[k]
+    let pos=b.laid.shown.place_of(at)
+    let index=0u64
+    for i in 0..b.laid.rows.len() { if b.laid.rows[i].from<=pos { index=i } }
+    let row=b.laid.rows[index]
+    let x=row.x+Shaper.caret(row.text,row.line,std.num.clamp(pos,row.from,row.to)-row.origin)
+    let steps=if key=="gj" || key=="gk" { n } else if key=="g$$" { n-1 } else { 0u64 }
+    while steps>0 {
+        if key=="gk" {
+            while index==0 {
+                if k==0 { return .None }
+                k-=1
+                index=p.blocks[k].laid.rows.len()
+            }
+            index-=1
+        } else {
+            index+=1
+            while index>=p.blocks[k].laid.rows.len() {
+                k+=1
+                if k>=p.blocks.len() { return .None }
+                index=0
+            }
+        }
+        steps-=1
+    }
+    let target: view Block=p.blocks[k]
+    let next=target.laid.rows[index]
+    let point=if key=="g0" || key=="g^" { next.from } else if key=="g$$" { next.to }
+        else { std.num.clamp(next.origin+Shaper.at(next.text,next.line,x-next.x),next.from,next.to) }
+    if key=="g^" {
+        let text=target.laid.shown.text.view_of()
+        while point<next.to && (text[point.to_u64()]==32 || text[point.to_u64()]==9) { point+=1 }
+    }
+    if point==next.to && point>next.from {
+        let text=target.laid.shown.text.view_of()
+        point-=1
+        while point>next.from && (text[point.to_u64()]&192)==128 { point-=1 }
+    }
+    .Some(p.source_of(target.place_at(point,false)))
+}
+
+priv fn display_motion(s: Source,c: text.Content,at: u64,key: str,n: u64,step: |u64,bool| -> u64)
+    -> Option<u64> needs { Shaper } {
+    let i=s.row(at) ?? { return .None }
+    let row=s.rows[i]
+    let target=if key=="gk" { i.saturating_sub(n) } else if key=="gj" { i+n }
+        else if key=="g$$" { i+n-1 } else { i }
+    let next=s.rows[std.num.min(target,s.rows.len()-1)]
+    if key=="g0" { return .Some(next.from) }
+    if key=="g^" { return .Some(first_nonblank(c,text.Span { from:next.from,to:next.to })) }
+    let hit=if key=="g$$" { next.to } else { next.hit(row.caret(at)) }
+    if hit==next.to && hit>next.from { hit=step(hit,false) }
+    .Some(hit)
+}
+
 priv fn motion(c: text.Content,start: u64,key: str,count: u64,step: |u64,bool| -> u64) -> Option<u64> {
     let pt=c.point_at(start)
     let line=c.line_span(pt.line)
@@ -191,7 +370,9 @@ priv fn motion(c: text.Content,start: u64,key: str,count: u64,step: |u64,bool| -
         let old=i
         if key=="l" { i=std.num.min(line.to,step(i,true)) }
         else if key=="h" { i=std.num.max(line.from,step(i,false)) }
-        else if key=="w" || key=="e" || key=="b" || key=="W" || key=="E" || key=="B" {
+        else if key=="{" || key=="}" { i=paragraph(c,i,key=="}") }
+        else if key=="(" || key==")" { i=sentence(c,i,key==")") }
+        else if key=="ge" || key=="gE" || key=="w" || key=="e" || key=="b" || key=="W" || key=="E" || key=="B" {
             i=word_motion(c,i,key,step)
         } else { return .None }
         if i==old { break }
@@ -276,12 +457,13 @@ priv fn Vim.put(mut v: Vim,c: text.Content,at: u64,after: bool,n: u64,step: |u64
 }
 
 /// Named keys use Escape, Enter and Backspace. Printable keys retain case.
-pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u64,bool| -> u64) -> VimStep {
+pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,source: Source,preview: Page,step: |u64,bool| -> u64) -> VimStep needs { Shaper } {
     let visual=v.mode==.Visual || v.mode==.Lines
     let at=if visual { std.num.min(v.cursor,c.len()) } else { sel.head }
     let line=c.line_span(c.point_at(at).line)
     if key=="Escape" {
         let pos=at
+        if v.mode==.Replace && at>line.from { pos=step(at,false) }
         if v.mode==.Insert {
             if at>v.insertion && v.insert_key!="" {
                 v.inserted=vim_text(c,v.insertion,at)
@@ -295,18 +477,31 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         v.seeking=""
         return go_to(pos)
     }
+    if v.mode==.Replace {
+        if key=="Backspace" { return go_to(if at>line.from { step(at,false) } else { at }) }
+        if key=="Enter" { return vim_edit(at,at,c.file().ending().text(),at+c.file().ending().text().len()) }
+        let value=if key=="Tab" { "\t" } else { key.clone() }
+        if value=="" || value.floor_char_boundary(value.len()-1)!=0 { return VimStep {} }
+        let end=if at<line.to { step(at,true) } else { at }
+        if vim_text(c,at,end)==value { return go_to(end) }
+        return vim_edit(at,end,value,at+value.len())
+    }
     if v.mode==.Insert { return VimStep {} }
     if v.seeking!="" {
         if key=="Enter" {
             v.backwards=v.seeking.starts_with("?")
-            if v.seeking.len()>1 { v.query=v.seeking[1..v.seeking.len()].clone() }
+            if v.seeking.len()>1 { v.whole=false; v.query=v.seeking[1..v.seeking.len()].clone() }
             v.seeking=""
-            return go_to(search_motion(c,at,v.query,v.backwards))
+            let to=v.match_at(c,at,v.backwards,false) ?? at; return v.jump(at,to)
         }
         if key=="Backspace" {
             v.seeking=v.seeking[0..v.seeking.floor_char_boundary(v.seeking.len()-1)].clone()
         } else if v.seeking.len()<512 { v.seeking.push(key) }
         return VimStep {}
+    }
+    if key=="Enter" && !visual && v.keys=="" {
+        let row=c.point_at(at).line
+        if row<last_line(c) { return go_to(first_nonblank(c,c.line_span(row+1))) }
     }
     if key=="Enter" || key=="Backspace" || key=="Tab" { v.keys=""; return VimStep {} }
     let repeat=key=="." && v.keys==""
@@ -315,7 +510,23 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     if cmd=="" { return VimStep {} }
     if cmd=="/" || cmd=="?" { v.seeking=cmd.clone(); return VimStep {} }
     if cmd=="u" || cmd=="Redo" { v.mode=.Normal; return VimStep { history:if cmd=="u" { -1 } else { 1 } } }
-    if cmd=="n" || cmd=="N" { return go_to(search_motion(c,at,v.query,v.backwards!=(cmd=="N"))) }
+    if cmd=="*" || cmd=="#" {
+        let start=at
+        while start<line.to && word_kind(c,start,false)==0 { start=step(start,true) }
+        if start>=line.to { return VimStep {} }
+        let word=word_object(c,start,false,step)
+        v.query=vim_text(c,word.from,word.to)
+        v.whole=word_kind(c,start,false)==1
+        v.backwards=cmd=="#"
+        let to=v.match_at(c,word.from,v.backwards,false) ?? at; return v.jump(at,to)
+    }
+    if cmd=="n" || cmd=="N" { let to=v.match_at(c,at,v.backwards!=(cmd=="N"),false) ?? at; return v.jump(at,to) }
+    if cmd=="gn" || cmd=="gN" {
+        let pos=v.match_at(c,at,v.backwards!=(cmd=="gN"),!visual) ?? { return VimStep {} }
+        if !visual { v.anchor=pos }
+        v.mode=.Visual
+        return v.visual(c,step(pos+v.query.len(),false),step)
+    }
     if cmd=="v" || cmd=="V" {
         let mode=if cmd=="v" { Mode.Visual } else { Mode.Lines }
         if v.mode==mode { v.mode=.Normal; return go_to(at) }
@@ -336,7 +547,7 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         if cmd.byte(0)==39 || cmd.byte(0)==96 {
             let place=v.marks[index]
             if place==std.u64.MAX { return VimStep {} }
-            return go_to(if cmd.byte(0)==39 { first_nonblank(c,c.line_span(c.point_at(place).line)) } else { place })
+            return v.jump(at,if cmd.byte(0)==39 { first_nonblank(c,c.line_span(c.point_at(place).line)) } else { place })
         }
     }
     let i=0u64
@@ -345,6 +556,38 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
     let count=std.num.min(10000u64,std.num.parse_u64(cmd[0..i]) ?? 0)
     let n=std.num.max(1u64,count)
     let k=cmd[i..cmd.len()]
+    if k=="Older" || k=="Newer" {
+        if visual || v.jumps.is_empty() { return VimStep {} }
+        let index=if k=="Older" { v.jump_index.saturating_sub(n) } else { std.num.min(v.jumps.len()-1,v.jump_index+n) }
+        if index==v.jump_index { return VimStep {} }
+        v.jump_index=index
+        return go_to(v.jumps[index])
+    }
+    if k=="Increment" || k=="Decrement" {
+        let change=number_edit(c,at,k=="Increment",n)
+        if change.edit is .Some(_) { v.last=cmd.clone() }
+        return change
+    }
+    if k=="R" && !visual { v.mode=.Replace; return VimStep {} }
+    if k=="J" || k=="gJ" {
+        let row=c.point_at(if visual { std.num.min(v.anchor,at) } else { at }).line
+        let end=if visual { c.point_at(std.num.max(v.anchor,at)).line }
+            else { std.num.min(last_line(c),row+std.num.max(2u64,n)-1) }
+        v.mode=.Normal
+        if end<=row { return go_to(at) }
+        let from=c.line_span(row).to
+        let joined=""
+        let pos=from
+        for r in row+1..=end {
+            let next=c.line_span(r)
+            let first=if k=="J" { first_nonblank(c,next) } else { next.from }
+            pos=from+joined.len()
+            if k=="J" && first<next.to { joined.push(" ") }
+            joined.push(vim_text(c,first,next.to))
+        }
+        v.last=cmd.clone()
+        return vim_edit(from,c.line_span(end).to,joined,pos)
+    }
     if k=="r" { v.keys=cmd.clone(); return VimStep {} }
     if k.starts_with("r") {
         let end=at
@@ -363,8 +606,8 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         v.last=cmd.clone()
         return v.put(c,at,k=="p",n,step)
     }
-    if !visual && (k=="i" || k=="I" || k=="a" || k=="A" || k=="o" || k=="O" || k=="gI") {
-        let pos=if k=="I" { first_nonblank(c,line) } else if k=="a" && at<line.to { step(at,true) }
+    if !visual && (k=="i" || k=="I" || k=="a" || k=="A" || k=="o" || k=="O" || k=="gI" || k=="gi") {
+        let pos=if k=="gi" { std.num.min(v.last_edit,c.len()) } else if k=="I" { first_nonblank(c,line) } else if k=="a" && at<line.to { step(at,true) }
             else if k=="A" || k=="o" { line.to } else if k=="O" || k=="gI" { line.from } else { at }
         let nl=if k=="o" || k=="O" { c.file().ending().text() } else { "" }
         let start=if k=="o" { pos+nl.len() } else { pos }
@@ -416,8 +659,12 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
         b=span.to
     } else {
         if finding { v.find_char=target.clone() }
-        let dest_motion=if finding || again {
+        let dest_motion: Option<u64> = if finding || again {
             character_motion(c,at,v.find_char,target==",",again,n,step)
+        } else if target=="%" { matching_symbol(c,at) }
+        else if target=="g0" || target=="g^" || target=="g$$" || target=="gj" || target=="gk" {
+            if preview.theme.writing && preview.display_motion(at,target,n) is .Some(hit) { .Some(hit) }
+            else { display_motion(source,c,at,target,n,step) }
         } else { motion(c,at,target,count,step) }
         let pos=dest_motion ?? {
             if visual { v.mode=.Normal; return go_to(at) }
@@ -439,11 +686,12 @@ pub fn Vim.key(mut v: Vim,c: text.Content,sel: text.Selection,key: str,step: |u6
             let dest=c.line_span(c.point_at(pos).line)
             if pos==dest.to && pos>dest.from && !(visual && target=="l") { pos=step(pos,false) }
             if visual { return v.visual(c,pos,step) }
+            if target=="%" || target=="gg" || target=="G" || target=="{" || target=="}" { return v.jump(at,pos) }
             return go_to(pos)
         }
         a=std.num.min(at,pos)
         b=std.num.max(at,pos)
-        if target=="e" || target=="E" || ((finding || again) && pos>=at &&
+        if target=="%" || target=="g$$" || target=="e" || target=="E" || target=="ge" || target=="gE" || ((finding || again) && pos>=at &&
             ((v.find_char.starts_with("f") || v.find_char.starts_with("t"))!=(target==","))) { b=step(b,true) }
         if (target=="b" || target=="B") && b==line.from && a<b { b=c.line_span(c.point_at(b).line-1).to }
     }

@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()/"build") as tmp:
 open {root}/two.md
 reading-layout 0 168 58
 cmd -
-typography 19 0.9
+typography 19 0.8
 cmd 0
 typography 19 1
 cmd P

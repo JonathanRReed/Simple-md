@@ -23,6 +23,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.count_due=1
     p.count_range=(0,0)
     p.page.matches.clear()
+    p.preview_pick=false
     p.page.picked = .None
     p.editor.preview_leads=false
     p.editor.reveal = true
@@ -80,6 +81,7 @@ fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs
     if p.editor.toggle!=0 { p.editor.toggle=0; p.editor.reverse=session.Plan {} }
     p.editor.correction=.None
     p.editor.others.clear()
+    if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
     s.end_step()
     s.place.selection = text.Selection { head: at, anchor: if extend { s.place.selection.anchor } else { at } }
     let c = ui.MacClient.take(p.editor.client)
@@ -97,6 +99,9 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     let sel = s.place.selection
     let a = std.num.min(sel.anchor, sel.head)
     let b = std.num.max(sel.anchor, sel.head)
+    if p.preview_pick && p.editor.split && a<b && (tag==COPY_SOURCE || tag==COPY_HTML || tag==COPY_RICH) {
+        return p.copy_reader(mut o,s.tree(),s.text(),tag)
+    }
     if tag==FIND_SELECTED {
         if a<b && (b-a>196608 || Mac.find_write(source_string(s.text(),a,b))==0) { p.tell("Could not copy the selection to Find.") }
         return
@@ -106,6 +111,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         Mac.state(VIM_KEYS,1,if o.settings.prefs.vim { 1 } else { 0 })
         return
     }
+    if tag>=LEARN_WORD && tag<=LAST_GUESS { return p.apply_guess(mut s,tag,now) }
     if tag==168 {
         if !p.editor.spelling || p.editor.search || !p.editor.others.is_empty() { return }
         let range=std.mem.take(mut p.editor.correction) ?? { return }
@@ -235,7 +241,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         return
     }
     if tag == FORMAT_TABLE || (tag>=ROW_ABOVE && tag<=ALIGN_NONE) {
-        if page.grid_at(s.tree(),s.text(),a) is .Some(g) {
+        if page.grid_at(s.tree(),s.text(),a,tag==FORMAT_TABLE) is .Some(g) {
             let _ = p.execute_plan(mut s,grid_plan(s.text(),move g,tag),now)
         } else { p.tell("Place the caret in a table.") }
         return
@@ -261,8 +267,8 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         ALL => { s.place.selection.anchor = 0; p.select(mut s, s.text().len(), true) }
         COPY_RICH | COPY_HTML => {
             let source=if a==b { source_string(s.text(),0,s.text().len()) } else { source_string(s.text(),a,b) }
-            let article=fragment(source,s.tree().options,folder_of(s.path))
-            p.publish_copy(mut o,tag,source,article)
+            let (article,plain)=fragment(source,s.tree().options,folder_of(s.path),tag==COPY_RICH)
+            p.publish_copy(mut o,tag,plain,article)
         }
         CUT | COPY | COPY_SOURCE => {
             if a == b && tag != COPY_SOURCE { return }
@@ -357,6 +363,66 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
     let line = s.text().point_at(head).line
     let span = s.text().line_span(line)
     let at = head
+    if mods & 13==8 {
+        // Send the Mac text bindings through the same selection and grapheme
+        // operations as their arrow and delete equivalents.
+        let movement=match key {
+            98 => 0xF702i32
+            102 => 0xF703
+            112 => 0xF700
+            110 => 0xF701
+            104 => 127
+            100 => 0xF728
+            118 | 0xF701 => 0xF72D
+            0xF700 => 0xF72C
+            _ => 0
+        }
+        if movement!=0 { return p.press_key(mut s,movement,mods & 2,now) }
+        if key==97 || key==101 {
+            if !p.editor.others.is_empty() { return p.move_many(mut s,if key==97 { 0xF702 } else { 0xF703 },1 | (mods & 2),now) }
+            return p.select(mut s,if key==97 { span.from } else { span.to },shift)
+        }
+        if !p.editor.others.is_empty() { return }
+        if key==107 {
+            if sel.anchor!=head { return p.commit(mut s,"",.Deleting,now) }
+            let end=if head==span.to { adjacent(s.text(),head,true,false) } else { span.to }
+            if end>head { let _=p.execute_plan(mut s,single_edit(head,end,"",head,head),now) }
+            return
+        }
+        if key==111 {
+            let left=std.num.min(sel.anchor,head)
+            let _=p.execute_plan(mut s,single_edit(left,std.num.max(sel.anchor,head),s.text().file().ending().text(),left,left),now)
+            return
+        }
+        if key==116 && sel.anchor==head && head>span.from {
+            let middle=if head==span.to { adjacent(s.text(),head,false,false) } else { head }
+            if middle<=span.from { return }
+            let left=adjacent(s.text(),middle,false,false)
+            let right=adjacent(s.text(),middle,true,false)
+            let swapped="${source_string(s.text(),middle,right)}${source_string(s.text(),left,middle)}"
+            let _=p.execute_plan(mut s,single_edit(left,right,move swapped,right,right),now)
+            return
+        }
+    }
+    // Keep the ordinary row-boundary movement when the line cannot
+    // move, and let the multi-cursor handler move each range separately.
+    if alt && (key==0xF700 || key==0xF701) && p.editor.others.is_empty() {
+        if cmd { return }
+        let a=std.num.min(sel.anchor,head)
+        let b=std.num.max(sel.anchor,head)
+        let first=s.text().point_at(a).line
+        let end=s.text().point_at(b)
+        let last=if b>a && end.column==0 { end.line-1 } else { end.line }
+        let origin=s.text().line_start(first)
+        let plan=line_edit(s.text(),first,last,if shift { DUPLICATE_LINE } else if key==0xF700 { LINE_UP } else { LINE_DOWN })
+        if plan.after is .Some(range) {
+            let moved=if shift && key==0xF700 { origin } else { range.anchor }
+            let size=s.text().line_span(last).to-origin
+            plan.after=.Some(text.Selection { anchor:moved+std.num.min(sel.anchor-origin,size),head:moved+std.num.min(head-origin,size) })
+            let _=p.execute_plan(mut s,move plan,now)
+            return
+        }
+    }
     let del = key == 127 || key == 0xF728
     let row = p.editor.source.row(head)
     if key != 0xF700 && key != 0xF701 { p.editor.column = .None }
@@ -577,6 +643,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     }
     if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
         p.editor.others.clear()
+        if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
         s.place.selection = text.Selection { anchor: s.text().from_utf16(c.selection.at), head: s.text().from_utf16(c.selection.at+c.selection.len) }
         s.end_step()
         activity = true
@@ -601,6 +668,23 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 p.dirty = true
             } else if ev.kind == 4 || (ev.kind == 3 && p.editor.drag) {
                 if p.editor.live && ev.kind == 4 {
+                    if ev.mods & 9!=0 && (ev.mods>>16)&3==0 {
+                        let target: Option<u64>=match p.page.under(x,y-p.down()) {
+                            .Link { note,.. } => if p.page.note_at(note) is .Some(at) { .Some(p.page.source_of(at)) } else { .None }
+                            .Press { what: .Back { at } } => .Some(at)
+                            _ => .None
+                        }
+                        if target is .Some(start) {
+                            let span=s.text().line_span(s.text().point_at(start).line)
+                            let end=start
+                            s.tree().tokens(start,span.to) { t =>
+                                if end==start && t.kind==markdown.FOOT_MARK { end=t.to-1 }
+                                if end==start && t.kind==markdown.FOOT_REF { end=t.to }
+                            }
+                            p.select(mut s,end,false)
+                            continue
+                        }
+                    }
                     if p.page.disclosure_at(x,y-p.down()) is .Some(fold) {
                         p.page.fold(s.tree(),s.text(),fold)
                         p.editor.reveal=false
@@ -629,6 +713,10 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                     else { s.text().len() }
                 } else { p.editor.source.hit(x, y - p.down()) }
                 p.select(mut s, at, ev.kind == 3 || ev.mods & 2 != 0)
+                if p.editor.split && x>=p.source_width() && s.place.selection.anchor!=at {
+                    p.preview_pick=true
+                    p.page.picked=.Some((p.page.display_place(s.place.selection.anchor),p.page.display_place(at)))
+                }
                 p.editor.drag = true
                 p.editor.column = .None
                 activity = true
@@ -669,7 +757,7 @@ priv fn Pane.planned(mut p: Pane, mut s: session.Session, command: session.Comma
     p.execute_plan(mut s,move plan,now)
 }
 
-priv fn Pane.execute_plan(mut p: Pane, mut s: session.Session, move plan: session.Plan, now: u64) -> bool
+fn Pane.execute_plan(mut p: Pane, mut s: session.Session, move plan: session.Plan, now: u64) -> bool
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let session.Plan { changes, after, consumed, .. } = move plan
     if changes.is_empty() {
@@ -789,14 +877,7 @@ priv fn grid_plan(c: text.Content, move g: page.Grid, tag: i32) -> session.Plan 
         if spec==mark { return session.Plan {} }
         return session.Plan { changes:[text.Change { from:start,to:start+mark.len(),text:spec }] }
     }
-    if action==FORMAT_TABLE {
-        for row in g.rows {
-            // The reader splits an unescaped pipe even between backticks.
-            // Never pad inside a pair of runs spanning that boundary.
-            if row.crosses_code() { return session.Plan {} }
-        }
-    }
-    if i==1 { i=0 }
+    if i==1 && action!=FORMAT_TABLE { i=0 }
     // Preserve overflow cells. Widen the header and divider when necessary.
     if g.rows.len()>1_000_000/g.width { return session.Plan {} }
     for k in 0..g.rows.len() {
@@ -854,7 +935,10 @@ priv fn grid_plan(c: text.Content, move g: page.Grid, tag: i32) -> session.Plan 
         row.start=from+out.len()
         if row.cells.len()==1 || row.cells[0].trim()=="" { row.left=true }
         if row.cells.len()==1 || row.cells[row.cells.len()-1].trim()=="" { row.right=true }
-        if k==i { caret=row.stop(j) }
+        if k==i {
+            caret=row.stop(j)
+            if action==FORMAT_TABLE { caret+=std.num.min(g.offset,row.cells[j].trim().len()) }
+        }
         if row.left { out.push("|") }
         for m in 0..row.cells.len() {
             if m>0 { out.push("|") }
@@ -944,6 +1028,9 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
     }
     let plan = session.Plan {}
     if tag==TASK { return task_changes(tree,c,first,last) }
+    if tag==HEADING || (tag>BODY && tag<=QUOTE) {
+        if list_edit(tree,c,first,last,tag) is .Some(items) { return move items }
+    }
     let count = 0u64
     for i in first..=last {
         let span = c.line_span(i)
@@ -972,6 +1059,15 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
         }
         let row = source_string(c,span.from,span.to)
         if row.trim()=="" && (first!=last || a!=b) { continue }
+        if i>0 && first==last && span.to==c.len() && (tag==BODY || tag==HEADING || (tag>BODY && tag<BULLETS)) {
+            let hashes=row.trim()
+            let level=if tag==HEADING { 1u64 } else { (tag-BODY).to_u64() }
+            if hashes.len()>=1 && hashes.len()<=6 && hashes==padding(hashes.len(),"#") &&
+                (tag==BODY || hashes.len()==level) && row.starts_with("#") {
+                let start=c.line_span(i-1).to
+                return single_edit(start,c.len(),"",start,start)
+            }
+        }
         if tag==HEADING || (tag>BODY && tag<BULLETS) {
             let cmd: session.Command = if tag==HEADING { .Heading(1) } else { .Heading((tag-BODY).to_u64()) }
             let part = session.plan(c,text.Selection.caret(span.from),cmd)
@@ -1442,14 +1538,16 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
         return false
     }
     if ev.kind!=7 && ev.kind!=8 { return false }
-    if ev.mods&1!=0 || p.editor.search { return false }
+    if ev.mods&5!=0 || p.editor.search { return false }
     if p.editor.vim.mode==.Insert && !(ev.kind==7 && ev.a==27) { return false }
     let key = if ev.kind==8 {
         let value=""
         value.push_char(std.text.Char(ev.b.to_u32()))
         value
     } else if ev.mods&8!=0 {
-        if ev.a==114 { "Redo" } else { return true }
+        if ev.a==114 { "Redo" } else if ev.a==97 { "Increment" }
+        else if ev.a==120 { "Decrement" } else if ev.a==111 { "Older" }
+        else if ev.a==105 || ev.a==9 { "Newer" } else { return true }
     } else {
         match ev.a {
             27 => "Escape"
@@ -1463,7 +1561,7 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
             _ => return true
         }
     }
-    let result=p.editor.vim.key(s.text(),s.place.selection,key) { at,right => adjacent(s.text(),at,right,false) }
+    let result=p.editor.vim.key(s.text(),s.place.selection,key,p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
     if result.history!=0 { p.editor.commands.push(if result.history<0 { UNDO } else { REDO }); return true }
     if result.edit is .Some(edit) {
         let plan=session.Plan { changes:[edit.clone()],after:result.selection }

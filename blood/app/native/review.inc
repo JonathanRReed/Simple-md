@@ -220,3 +220,20 @@ uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) {
     memcpy(out,data.bytes,data.length);
     return data.length;
 }
+
+uint64_t sm_guesses(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSString *word = text_of(raw,n);
+        NSSpellChecker *checker = NSSpellChecker.sharedSpellChecker;
+        NSArray *words = [checker guessesForWordRange:NSMakeRange(0,word.length) inString:word
+            language:checker.language inSpellDocumentWithTag:0];
+        NSData *data = [[words componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+        if (data.length>cap) return 0;
+        [data getBytes:out length:data.length];
+        return data.length;
+    }
+}
+
+void sm_learn(const uint8_t *raw, size_t n) {
+    @autoreleasepool { if (!privateFind) [NSSpellChecker.sharedSpellChecker learnWord:text_of(raw,n)]; }
+}

@@ -2,6 +2,7 @@
 // tabs, light and dark, and changes of files. Everything the user does arrives as an order in one list,
 // which the main loop empties. No document is read here.
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <stdatomic.h>
@@ -392,6 +393,7 @@ void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, si
         i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
             (keys & 4 ? NSEventModifierFlagOption : 0) | (keys & 8 ? NSEventModifierFlagControl : 0);
         if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
+        if (keys & 32) i.enabled = NO;
         i.tag = tag;
         i.target = tag == -5 ? NSApp : tag >= 0 ? target : nil;
         // The shell sends Quit only to open windows. Keep it available after the last close.
@@ -417,7 +419,8 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         if (tag == 194) i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
         if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
-        i.enabled = enabled != 0;
+        if (tag == 37 || tag == 181 || tag == 182) i.hidden = enabled == 2;
+        i.enabled = enabled == 1;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }
 }
@@ -455,7 +458,7 @@ void sm_popup_show(uint64_t host, float x, float y) {
         NSView *v = blood_ui_editor_view(host);
         if (testBoard) {
             NSInteger index = [menu indexOfItemWithTag:popupTag];
-            if (index >= 0) [menu performActionForItemAtIndex:index];
+            if (popupTag && index >= 0 && [menu itemAtIndex:index].enabled) [menu performActionForItemAtIndex:index];
             popupTag = 0;
             return;
         }
@@ -490,6 +493,15 @@ uint32_t sm_open_link(const uint8_t *url, size_t n) {
 
 void sm_reveal(const uint8_t *path, size_t n) {
     @autoreleasepool { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:text_of(path, n)]]]; }
+}
+
+uint64_t sm_file_url(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        NSData *data = [[NSURL fileURLWithPath:text_of(path,n)].absoluteString dataUsingEncoding:NSUTF8StringEncoding];
+        if (data.length > cap) return 0;
+        [data getBytes:out length:data.length];
+        return data.length;
+    }
 }
 
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) {
@@ -701,6 +713,34 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [testBoard setString:@"pasted" forType:NSPasteboardTypeString];
             return [v draggingEntered:(id)[SmDrop new]] == NSDragOperationNone;
         }
+        if ([step isEqual:@"rich-board"] && testBoard) {
+            NSString *html = [testBoard stringForType:NSPasteboardTypeHTML];
+            return [html isEqual:[@"<meta charset=\"utf-8\">" stringByAppendingString:value]] &&
+                [testBoard dataForType:NSPasteboardTypeRTF].length > 0;
+        }
+        if ([step isEqual:@"html-board"] && testBoard) {
+            [testBoard clearContents];
+            return [testBoard setString:value forType:NSPasteboardTypeHTML];
+        }
+        if ([step isEqual:@"popup-pick"]) {
+            NSInteger i = [menu indexOfItemWithTitle:value];
+            if (i < 0 || ![menu itemAtIndex:i].enabled) return 0;
+            [menu performActionForItemAtIndex:i];
+            return 1;
+        }
+        if ([step isEqual:@"popup-absent"]) return !find_item(menu,value.intValue);
+        if ([step isEqual:@"popup-check"]) {
+            NSMenuItem *item = find_item(menu,value.intValue);
+            NSString *got = [NSString stringWithFormat:@"%ld %d %@",(long)item.tag,item.enabled,item.title];
+            if (![got isEqual:value]) fprintf(stderr,"popup got %s\n",got.UTF8String);
+            return item && [got isEqual:value];
+        }
+        if ([step isEqual:@"menu-check"]) {
+            NSMenuItem *item = find_item(NSApp.mainMenu,value.intValue);
+            NSString *got = [NSString stringWithFormat:@"%ld %d %d %d %@",(long)item.tag,item.enabled,item.hidden,item.state==NSControlStateValueOn,item.title];
+            if (![got isEqual:value]) fprintf(stderr,"got %s\n",got.UTF8String);
+            return [got isEqual:value];
+        }
         if ([step isEqual:@"tabs"]) return tabStep(w,value);
         if ([step isEqual:@"shown"]) {
             SmTabs *bar = tabsFor(w);
@@ -714,6 +754,15 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
                 if (nearbyRoot(name,home)) return 0;
             return nearbyRoot(@"/Users/Proof/Docs",home) && nearbyRoot(@"/tmp/project",home);
+        }
+        if ([step isEqual:@"hold-fonts"]) { holdFonts=YES; return !preferences; }
+        if ([step isEqual:@"font-pending"]) {
+            NSPopUpButton *font=(NSPopUpButton *)preferences.fields[10];
+            return !preferences.fontsDone && [font itemWithTitle:@"New York"] && ![font itemWithTitle:@"Arial"];
+        }
+        if ([step isEqual:@"release-fonts"]) {
+            if (value.length) [preferences finishFonts:nil]; else [preferences loadFonts];
+            return YES;
         }
         if ([step isEqual:@"font-list"]) {
             NSPopUpButton *font=(NSPopUpButton *)preferences.fields[10];
@@ -757,6 +806,11 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             bar.query.stringValue = value;
             bar.pattern.state = [step isEqual:@"pattern"];
             add(1,Preview,host,nil);
+        } else if ([step isEqual:@"field-value"] || [step isEqual:@"field-insert"]) {
+            NSTextView *field = (NSTextView *)barFor(host).query.currentEditor;
+            if (!field || field!=w.firstResponder) return 0;
+            if ([step isEqual:@"field-value"]) return [field.string isEqual:value];
+            [field insertText:value replacementRange:NSMakeRange(NSNotFound,0)];
         } else if ([step isEqual:@"matches"]) {
             return [barFor(host).count.stringValue isEqual:value];
         } else if ([step isEqual:@"replace-all"] || [step isEqual:@"replace-one"]) {

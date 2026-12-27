@@ -10,6 +10,12 @@ def paste():
             url = base+path
             dest = "<"+url+">" if escaped is None else base+escaped
             yield BOM+"«a]b»\r\nnext\rlast\n", ["private-paste "+url,"menu 12"], BOM+"[a\\]b](«"+dest+"»)\r\nnext\rlast\n","md",mode
+        url = base+"/a_(b)?q=1&x=2#frag"
+        for label, escaped in [("plain", "plain"), ("[balanced] pair", "[balanced] pair"),
+                               (r"kept \] escape", r"kept \] escape"), ("a]b[c", r"a\]b\[c"),
+                               ("tail\\", "tail\\\\")]:
+            yield "«"+label+"»", ["private-paste "+url, "menu 12"], "["+escaped+"](«"+url+"»)","md",mode
+        yield "«code `]`»",64,"[code `]`](«url»)","md",mode
         yield "a«bb»c", ["private-paste two words","menu 12"],"atwo words«»c","md",mode
         yield "a«bb»c", ["private-paste "+base,"menu 162"],"a"+base+"«»c","md",mode
         yield "aa«»bb\r\nend", ["private-paste A␉B␊猫␉","menu 72"],"aa\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 猫 |  |\r\n\r\n«»bb\r\nend","md",mode

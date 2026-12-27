@@ -3,6 +3,7 @@ namespace page
 /// The reader keeps the break points and the block heights. Only the row
 /// containing the caret gets a different shaped line.
 pub struct Live {
+    pub destination: str = ""
     pub id: u32 = 0
     pub line: u32 = 0
     pub extra: Vec<Words> = []
@@ -51,7 +52,7 @@ priv fn construct(tree: markdown.Tree, line: text.Span, at: u64) -> Option<Revea
         if end > 0 { open.push(Reveal { from: t.from, to: t.to, kind: t.kind, end }); return }
         if !open.is_empty() && open[open.len()-1].end == t.kind {
             let r = open.pop() ?? { return }
-            if r.from <= at && at <= t.to && picked is .None {
+            if r.from <= at && at <= t.to && (picked is .None || r.kind == markdown.LINK) {
                 picked = .Some(Reveal { to: t.to, ..r })
             }
         }
@@ -298,6 +299,10 @@ pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Liv
             for i in 0..b.laid.rows.len() { if b.laid.rows[i].from <= pos { candidate = i } }
             if !b.laid.rows.is_empty() {
                 let result = p.live_row(b, b.laid.rows[candidate], y, tree, c, at)
+                if !b.laid.shown.links.is_empty() && link_at(b,pos) is .Some(link) && link.note==0 &&
+                    at>=b.laid.shown.source_of(link.at,false) && at<=b.laid.shown.source_of(link.to,true) {
+                    result.destination=link.url.clone()
+                }
                 if result.id != 0 && !result.prefix && b.laid.shown.items.is_empty() && b.laid.rows.len() > 1 {
                     if construct(tree, c.line_span(c.point_at(at).line), at) is .Some(f) {
                         let a = b.laid.shown.place_of(f.from)
@@ -367,9 +372,9 @@ pub fn Page.task_at(p: Page, tree: markdown.Tree, c: text.Content, x: f32, y: f3
         let b: view Block = p.blocks[k]
         if y >= top && y < top + b.laid.height {
             for m in b.laid.marks {
-                if m.w != m.h || m.line != 1.0 || m.radii[0] != 3.0 { continue }
+                if !m.task { continue }
                 if x < p.left + m.x || x > p.left + m.x + m.w || y < top + m.y || y > top + m.y + m.h { continue }
-                let line = c.line_span(c.point_at(b.place).line)
+                let line = c.line_span(c.point_at(b.from).line)
                 let at: Option<u64> = .None
                 tree.tokens(line.from, line.to) { token => if token.kind == markdown.TASK_BOX { at = .Some(token.from + 1) } }
                 return at
@@ -417,8 +422,8 @@ priv fn Page.cell_caret(p: Page,b: Block,c: text.Content,at: u64,y: f32) -> Opti
     let cell = chosen ?? { return .None }
     let left = p.left-p.shift_of(b,cell.area)
     if cell.first==cell.end {
-        return .Some(Live { at,found:true,caret:left+cell.rect.x+PAD_X,
-            y:y+cell.rect.y+PAD_Y,height:p.theme.line })
+        return .Some(Live { at,found:true,caret:left+cell.rect.x+p.theme.cell_x(),
+            y:y+cell.rect.y+p.theme.cell_y(),height:p.theme.line })
     }
     let pos = b.laid.shown.place_of(at)
     let index = cell.first
@@ -468,4 +473,13 @@ pub fn Page.disclosure_at(p: Page,x: f32,y: f32) -> Option<u64> {
         top+=b.laid.height
     }
     .None
+}
+
+pub fn Page.leave_image(mut p: Page,tree: markdown.Tree,now: text.Content,head: u64) needs { Shaper } {
+    if p.room.editing is .Some(old) {
+        if old.start<=head && head<=old.stop { return }
+        p.room.editing=.None
+        let (at,down)=p.reading()
+        p.again(tree,now,at,down)
+    }
 }

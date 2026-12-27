@@ -5,14 +5,30 @@ const COPY_HTML: i32 = 122
 
 fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Content,tag: i32) needs { Mac,ui.WindowHost,page.Shaper } {
     if p.find.focus { p.put_away(mut o,p.find.query); return }
-    let range=p.page.chosen() ?? { return }
+    if tag==COPY && p.note.anchor!=p.note.head {
+        let a=std.num.min(p.note.anchor,p.note.head).to_u64()
+        let b=std.num.max(p.note.anchor,p.note.head).to_u64()
+        return p.put_away(mut o,p.note.body[a..b].clone())
+    }
+    let selected=p.page.chosen()
+    if selected is .None && tag==COPY { return }
+    let range=selected ?? (0u64,p.page.index.bytes)
     let whole=range.0==0 && range.1>=tree.len
+    if tag==COPY_SOURCE {
+        let raw=if whole { source_string(now,0,tree.len) } else { p.page.touched(tree,now,range.0,range.1) }
+        return p.put_away(mut o,raw)
+    }
+    if tag==COPY_RICH || tag==COPY_HTML {
+        let text=if tag==COPY_RICH { p.page.plain(tree,now,range.0,range.1,true) } else { "" }
+        let article=if whole { article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true) }
+            else { selected_article(mut p.page,tree,now,range.0,range.1) }
+        return p.publish_copy(mut o,tag,text,article)
+    }
     let source=if whole { source_string(now,0,tree.len) } else { p.page.source(tree,now,range.0,range.1) }
-    if tag==COPY_SOURCE { p.put_away(mut o,source); return }
     let plain=source.clone()
     // Never introduce hidden HTML into ordinary Copy. The explicit source
     // command above still preserves every byte for authors.
-    if tag==COPY && !tree.options.mdx && source.contains("<") {
+    if !tree.options.mdx && source.contains("<") {
         let raw=false
         tree.tokens(range.0,std.num.min(range.1,tree.len)) { t =>
             if t.kind==markdown.HTML || t.kind==markdown.RAW { raw=true }
@@ -21,27 +37,56 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
     }
     // A word picked inside a styled run copies the word itself. The explicit
     // Markdown command also includes any surrounding matched delimiters.
-    if tag==COPY && !tree.options.mdx && range.1<=now.len() && range.1-range.0<1024 {
+    if !tree.options.mdx && range.1<=now.len() && range.1-range.0<1024 {
         let literal=source_string(now,range.0,range.1)
         if !literal.contains("\n") && p.page.plain(tree,now,range.0,range.1)==literal { plain=literal }
     }
     let article=if whole {
         article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true)
-    } else { fragment(source,tree.options,p.page.room.folder) }
+    } else { fragment(source,tree.options,p.page.room.folder,false).0 }
     p.publish_copy(mut o,tag,plain,article)
 }
 
-fn fragment(source: str,options: markdown.Options,folder: str) -> str needs { Mac,page.Shaper } {
-    if source.len()>8388608 { return "" }
-    let doc=match try text.Document.open(std.bytes.of_str(source),text.Options {}) { .Ok(d) => move d, .Err(_) => return "" }
+// Keep styles inherited from outside the selection, including reference
+// links defined elsewhere. Only escaped visible runs reach the clipboard.
+priv fn selected_article(mut p: page.Page,tree: markdown.Tree,now: text.Content,a: u64,b: u64) -> str needs { Mac } {
+    let out="<article>"
+    provide { MacImages } {
+        p.selected_runs(tree,now,a,b) { shown,start,stop =>
+            if out.len()>150_000_000 { return }
+            out.push("<p>")
+            inline_range(mut out,shown,[],start,stop,false)
+            out.push("</p>")
+        }
+    }
+    out.push("</article>")
+    out
+}
+
+fn fragment(source: str,options: markdown.Options,folder: str,rich: bool) -> (str,str) needs { Mac,page.Shaper } {
+    if source.len()>8388608 { return ("","") }
+    let doc=match try text.Document.open(std.bytes.of_str(source),text.Options {}) { .Ok(d) => move d, .Err(_) => return ("","") }
     defer doc.close()
     let tree=markdown.parse(source,options)
     defer tree.close()
-    article_html(tree,doc.text(),folder,[],true)
+    let plain=""
+    if rich {
+        let p=page.paper(tree,doc.text(),"",735.0,900.0)
+        defer p.forget_all()
+        plain=p.plain(tree,doc.text(),0,p.index.bytes,true)
+    }
+    (article_html(tree,doc.text(),folder,[],true),plain)
+}
+
+// ASCII fits without a scan. Other UTF-8 payloads can take three bytes
+// per UTF-16 unit, or four for a pair.
+fn fits_clipboard(value: str) -> bool {
+    if value.len()<=50_000_000 { return true }
+    value.len()<=150_000_000 && ui.edit_utf16(value,0,value.len(),value.len())<=50_000_000
 }
 
 fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str) needs { Mac,ui.WindowHost } {
-    if article=="" || article.len()>33554432 {
+    if article=="" || !fits_clipboard(plain) || !fits_clipboard(article) {
         if tag==COPY { p.put_away(mut o,plain) }
         p.tell("Selection too large for formatted copy.")
         return
@@ -54,20 +99,61 @@ fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str)
     o.copied=plain.clone()
 }
 
-priv fn pasted_inline(s: page.Shown,from: u32,to: u32) -> str {
+// Escape block syntax only after the inline runs have been joined.
+priv fn paste_prose_lines(value: str) -> str {
+    let out=""
+    for part in value.split("\n") {
+        let line=part.trim()
+        if out!="" { out.push("  \n") }
+        let n=0u64
+        while n<line.len() && n<9 && line.byte(n)>=48 && line.byte(n)<=57 { n+=1 }
+        if n>0 && n<line.len() && (line.byte(n)==46 || line.byte(n)==41) && (n+1==line.len() || line.byte(n+1)==32) {
+            out.push(line[0..n])
+            out.push("\\")
+            out.push(line[n..line.len()])
+        } else {
+            if line.starts_with("#") || line.starts_with(">") || line.starts_with("- ") || line.starts_with("+ ") ||
+                line=="+" || (line!="" && (line.replace("-","")=="" || line.replace("=","")=="")) { out.push("\\") }
+            out.push(line)
+        }
+    }
+    out
+}
+
+priv fn pasted_inline(s: page.Shown,from: u32,to: u32,cell: bool = false) -> str {
     let out=""
     let a=from
     while a<to {
         let look=s.look_at(a)
         let b=std.num.min(to,look.to)
         if b<=a { break }
-        let words=std.text.from_utf8_lossy(s.text.view_of()[a.to_u64()..b.to_u64()])
-        if look.bits & (page.KBD|page.CODE)!=0 && !words.contains("`") { words="`$words`" }
-        else {
-            words=words.replace("\\","\\\\").replace("*","\\*").replace("[","\\[").replace("<","&lt;")
-            if look.bits & page.BOLD!=0 { words="**$words**" }
-            if look.bits & page.ITALIC!=0 { words="*$words*" }
-            if look.bits & page.STRIKE!=0 { words="~~$words~~" }
+        let raw=std.text.from_utf8_lossy(s.text.view_of()[a.to_u64()..b.to_u64()])
+        let core=raw.trim()
+        if core=="" { out.push(raw); a=b; continue }
+        let start=raw.find(core) ?? 0
+        out.push(raw[0..start])
+        let words=core.clone()
+        if look.bits & (page.KBD|page.CODE)!=0 {
+            if cell && words.contains("\\|") {
+                let literal="<code>"
+                for ch in words.chars() { literal.push("&#${ch.to_u64()};") }
+                words="$literal</code>"
+            } else {
+                let fence="`"
+                while words.contains(fence) && fence.len()<32 { fence.push("`") }
+                let pad=if words.starts_with("`") || words.ends_with("`") { " " } else { "" }
+                words="$fence$pad$words$pad$fence"
+            }
+        } else {
+            words=words.replace("&","&amp;").replace("\\","\\\\").replace("*","\\*").replace("[","\\[").replace("<","&lt;")
+            words=words.replace("~","\\~").replace("`","\\`").replace("_","\\_").replace("$$","\\$$")
+            let styled=page.BOLD|page.ITALIC|page.STRIKE
+            let before=a>from && start==0 && s.look_at(a-1).bits & styled!=0
+            let after=b<to && core.len()+start==raw.len() && s.look_at(b).bits & styled!=0
+            let tags=before || after || (b<to && core.ends_with("\"")) || (a>from && core.starts_with("\""))
+            if look.bits & page.BOLD!=0 { words=if tags { "<strong>$words</strong>" } else { "**$words**" } }
+            if look.bits & page.ITALIC!=0 { words=if tags { "<em>$words</em>" } else { "*$words*" } }
+            if look.bits & page.STRIKE!=0 { words=if tags { "<s>$words</s>" } else { "~~$words~~" } }
         }
         if look.link>0 && look.link.to_u64()<=s.links.len() {
             let link=s.links[look.link.to_u64()-1].url.clone()
@@ -77,6 +163,7 @@ priv fn pasted_inline(s: page.Shown,from: u32,to: u32) -> str {
             }
         }
         out.push(words)
+        out.push(raw[start+core.len()..raw.len()])
         a=b
     }
     out
@@ -115,7 +202,7 @@ fn paste_as_markdown(html: str,plain: str) -> str {
                 if columns==0 { return "" }
                 for i in 0..cells.len() {
                     if i%n==0 { if i>0 { out.push("\n") }; out.push("|") }
-                    let cell=shown.plain(cells[i].from,cells[i].to).trim().replace("\\","\\\\").replace("|","\\|").replace("\n","<br>")
+                    let cell=pasted_inline(shown,cells[i].from,cells[i].to,true).trim().replace("|","\\|").replace("\n","<br>")
                     out.push(" $cell |")
                     if i+1==n { out.push("\n|"); for _ in 0..n { out.push(" --- |") } }
                 }
@@ -123,7 +210,9 @@ fn paste_as_markdown(html: str,plain: str) -> str {
             }
             _ => ()
         }
-        out.push(pasted_inline(shown,piece.from,piece.to))
+        let body=pasted_inline(shown,piece.from,piece.to)
+        if piece.part is .Heading { .. } { out.push(body.replace("\n"," ")) }
+        else { out.push(paste_prose_lines(body)) }
     }
     if out.contains(page.OBJECT) { return "" }
     out
@@ -139,7 +228,24 @@ fn paste_address(value: str) -> Option<str> {
         if ch==40 { balance+=1 }
         if ch==41 { balance-=1; if balance<0 { uneven=true } }
     }
-    let url = value.replace("\\","%5C")
+    // A pasted address is already literal. Markdown must not decode it a second time.
+    let url = ""
+    let start=0u64
+    for i in 0..value.len() {
+        let ch=value.byte(i)
+        if ch!=92 && ch!=38 { continue }
+        if ch==38 {
+            let end=i+1
+            while end<value.len() && end-i<=32 && value.byte(end)!=59 { end+=1 }
+            if end==value.len() || value.byte(end)!=59 { continue }
+            let entity=value[i..end+1]
+            if markdown.decode(entity,markdown.Options.github())==entity { continue }
+        }
+        url.push(value[start..i])
+        url.push(if ch==38 { "&amp;" } else { "\\\\" })
+        start=i+1
+    }
+    url.push(value[start..value.len()])
     if !uneven && balance==0 { return .Some(url) }
     if url.contains("<") || url.contains(">") { return .Some(url.replace("(","\\(").replace(")","\\)")) }
     .Some("<$url>")

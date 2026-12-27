@@ -107,8 +107,29 @@ fn project_heading(path: str,fragment: str) -> str needs { Mac } {
     let size=Mac.relative(path,mut buf)
     if size==0 || size>buf.len() { return "" }
     let name=std.text.from_utf8_lossy(buf.view_of()[0..size])
-    let escaped=name.replace("%","%25").replace("#","%23").replace("?","%3F").replace(" ","%20").replace("\t","%09").replace("\n","%0A").replace("\r","%0D")
-    "$escaped$fragment"
+    "${heading_path_bytes(name)}$fragment"
+}
+
+fn heading_path_bytes(name: str) -> str {
+    let hex="0123456789ABCDEF"
+    let escaped=""
+    for c in name.chars() {
+        let n=c.to_u64()
+        if n==92 { escaped.push("/"); continue }
+        if n==37 || n==35 || n==63 || n==32 || (n>=9 && n<=13) || n==160 || n==0x1680 ||
+            (n>=0x2000 && n<=0x200a) || n==0x2028 || n==0x2029 || n==0x202f || n==0x205f || n==0x3000 || n==0xfeff {
+            let scalar=""
+            scalar.push_char(c)
+            for b in std.bytes.of_str(scalar) {
+                let high=b.to_u64()/16
+                let low=b.to_u64()%16
+                escaped.push("%")
+                escaped.push(hex[high..high+1])
+                escaped.push(hex[low..low+1])
+            }
+        } else { escaped.push_char(c) }
+    }
+    escaped
 }
 
 fn local_note(link: str) -> Option<(str,str)> {
@@ -118,4 +139,28 @@ fn local_note(link: str) -> Option<(str,str)> {
     let lower=path.lower()
     if !markdown_path(lower) && !lower.ends_with(".txt") { return .None }
     .Some((path,unescaped(fragment)))
+}
+
+/// Display a local target relative to this document, without changing
+/// its encoded query or fragment. Never resolve it on disk for hover.
+fn destination(folder: str,url: str) -> str {
+    if url=="" || external_link(url) { return url.clone() }
+    let raw=if url.starts_with("file:///") { url[7..url.len()].clone() } else { url.clone() }
+    if raw.starts_with("//") { return "" }
+    let end=0u64
+    while end<raw.len() && raw.byte(end)!=35 && raw.byte(end)!=63 { end+=1 }
+    if raw[0..end].contains(":") { return "" }
+    let path=joined(folder,unescaped(raw[0..end].clone()))
+    let from=folder.split("/")
+    let to=path.split("/")
+    let common=0u64
+    while common<from.len() && common<to.len() && from[common]==to[common] { common+=1 }
+    let label=""
+    for i in common..from.len() { if from[i]!="" { label.push("../") } }
+    for i in common..to.len() {
+        if i>common { label.push("/") }
+        label.push(to[i])
+    }
+    label.push(raw[end..raw.len()])
+    label
 }

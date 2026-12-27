@@ -78,6 +78,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     if d.pane_of(0,beside) is .Some(i) {
         let p = new_pane(id,d.panes[i].sh,d.panes[i].w,d.panes[i].h,move theme)
         p.selected = false
+        p.find.pattern = d.office.settings.find_pattern
         p.keep_info = d.office.settings.prefs.keep_info
         p.words = ("Read something", "Open a Markdown file or drop one here.")
         d.panes.push(p)
@@ -95,6 +96,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     }
     p.words = ("Read something", "Open a Markdown file or drop one here.")
     p.top = Mac.top(p.host)
+    p.find.pattern = d.office.settings.find_pattern
     p.keep_info = d.office.settings.prefs.keep_info
     d.panes.push(p)
     if beside != 0 || d.office.testing { Mac.front(d.panes[d.panes.len() - 1].host) }
@@ -564,6 +566,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     d.sweep(mut papers)
     d.update_tabs(papers)
     d.sync_splits(papers)
+    d.restore_sidebar(papers)
     let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
@@ -571,7 +574,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let depth=if d.office.settings.prefs.rail { d.office.settings.prefs.levels } else { 0u32 }
         if depth!=p.rail_depth { p.rail_depth=depth; p.dirty=true }
         if p.selected && !p.resizing_side {
-            p.sidebar = d.office.settings.sidebar
+            p.sidebar = if p.picker.kind==TAB_LIST { d.office.settings.prefs.tab_width.to_f32() } else { d.office.settings.sidebar }
             if p.picker.docked { p.picker.width = p.sidebar }
         }
         if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
@@ -693,13 +696,17 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     out.zen = d.panes[k].zen
-    out.tab_list = d.panes[k].picker.kind==TAB_LIST
+    out.wrap = d.office.settings.prefs.wrap
+    out.numbers = d.office.settings.prefs.numbers
+    out.tab_list = d.office.settings.prefs.tab_side && !d.office.settings.prefs.tab_collapsed
+    out.folder_menu = d.office.settings.prefs.folders
     out.stacked = d.panes[k].stacked()
     out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
     if d.panes[k].ready {
         out.page = true
+        out.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
         out.folders = d.office.settings.prefs.folders && d.panes[k].editor.authorized && d.panes[k].path != ""
         out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting
@@ -723,7 +730,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
             out.table = true
             out.sortable = !table.labels.is_empty()
         }
-        out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus
+        out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus || d.panes[k].note.anchor!=d.panes[k].note.head
         if d.panes[k].split.focused { out.picked = d.panes[k].split.right[0].chosen() is .Some(_) || d.panes[k].find.focus }
         out.found = d.panes[k].find.query != ""
     }

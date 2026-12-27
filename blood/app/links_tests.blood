@@ -65,3 +65,13 @@ test "links stop work at 1500 ms and reject late replies at 2500 ms" {
     picker.loading = false
     assert !picker.link_expired(2500000041)
 }
+
+test "reader destinations use document-relative labels and preserve query and fragment spelling" {
+    let folder="/work/docs"
+    assert destination(folder,"file:///work/notes/South%20Pier.md?a=b:c#north%20end")=="../notes/South Pier.md?a=b:c#north%20end"
+    assert destination(folder,"./notes/../West%2520Pier.md")=="West%20Pier.md"
+    assert destination(folder,"../West.md")=="../West.md"
+    assert destination(folder,"#west")=="#west"
+    assert destination(folder,"file://somewhere/path")==""
+    assert destination(folder,"https://example.test/doc?q=2")=="https://example.test/doc?q=2"
+}

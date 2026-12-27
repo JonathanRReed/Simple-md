@@ -100,6 +100,29 @@ pub fn Tree.mdx_ranges(tree: Tree,d: [u8]) -> MdxRanges {
     tree.component_ranges(d,false)
 }
 
+// Check only unambiguous incomplete tokens. Strings, comments and
+// templates are opaque and no JavaScript is run to validate a value.
+priv fn missing_operand(d: [u8]) -> bool {
+    let i=d.len()-1
+    while i>1 && (d[i-1]<=32) { i-=1 }
+    if i<=1 { return false }
+    // Punctuation in a trailing line comment is not an operator.
+    if i<d.len()-1 && std.bytes.find_byte(d,0,i,'/')<i { return false }
+    let b=d[i-1]
+    if b=='+' || b=='-' { return d[i-2]!=b }
+    b=='*' || b=='%' || b=='=' || b=='&' || b=='|' || b=='?' || b==':'
+}
+
+priv fn missing_binding(d: [u8]) -> bool {
+    if !d.starts_with("export") { return false }
+    let a=skip_blanks(d,6)
+    let end=name_end(d,a)
+    let word=d[a..end]
+    if !word.eq("const") && !word.eq("let") && !word.eq("var") { return false }
+    let next=skip_blanks(d,end)
+    next<d.len() && d[next]=='='
+}
+
 /// The page also needs fenced blocks in document order for CodeGroup.
 pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
     let out = MdxRanges {}
@@ -133,6 +156,8 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
         }
         if k==MDX_ERROR { k = actual }
         until = end
+        if k==MDX_EXPRESSION && missing_operand(d[a..end]) { out.error(a,"Incomplete expression"); return }
+        if k==MDX_ESM && missing_binding(d[a..end]) { out.error(a,"Missing declaration name"); return }
         let flow = own_line(d,a,end)
         if k==MDX_TAG || k==MDX_EXPRESSION {
             // A flow line can consist entirely of JSX tags and expressions.

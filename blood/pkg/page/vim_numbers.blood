@@ -1,0 +1,61 @@
+/// Vim Control-A and Control-X operate on the first number at or after
+/// the caret on this line. Keep the radix, prefix and leading zeroes.
+namespace page
+
+priv fn vim_digit(b: u8) -> u64 {
+    if b>=48 && b<=57 { return b.to_u64()-48 }
+    if b>=97 && b<=102 { return b.to_u64()-87 }
+    if b>=65 && b<=70 { return b.to_u64()-55 }
+    16
+}
+
+fn number_edit(c: text.Content,at: u64,increase: bool,n: u64) -> VimStep {
+    let line=c.line_span(c.point_at(at).line)
+    let raw=c.bytes(line.from,line.to)
+    let i=0u64
+    while i<raw.len() {
+        if vim_digit(raw[i])>=10 { i+=1; continue }
+        let negative=i>0 && raw[i-1]==45
+        let start=if negative { i-1 } else { i }
+        let base=10u64
+        let prefix=i
+        if raw[i]==48 && i+1<raw.len() {
+            let mark=raw[i+1]|32
+            if i+2<raw.len() && mark==120 && vim_digit(raw[i+2])<16 { base=16; i+=2 }
+            else if i+2<raw.len() && mark==98 && vim_digit(raw[i+2])<2 { base=2; i+=2 }
+            else if vim_digit(raw[i+1])<8 { base=8; i+=1 }
+        }
+        let digits=i
+        let value=0u64
+        let overflow=false
+        while i<raw.len() && vim_digit(raw[i])<base {
+            let digit=vim_digit(raw[i])
+            if value>(std.u64.MAX-digit)/base { overflow=true }
+            else { value=value*base+digit }
+            i+=1
+        }
+        if line.from+i<=at { continue }
+        if overflow { return VimStep {} }
+        if increase!=negative {
+            if value>std.u64.MAX-n { return VimStep {} }
+            value+=n
+        } else if value<n { negative=!negative; value=n-value }
+        else { value-=n }
+        let out=if negative && value>0 { "-" } else { "" }
+        out.push(vim_text(c,line.from+prefix,line.from+digits))
+        let repr=""
+        loop {
+            let j=value%base
+            let ch="0123456789abcdef"[j..j+1]
+            repr="$ch$repr"
+            value/=base
+            if value==0 { break }
+        }
+        if base!=10 {
+            for _ in repr.len()..(i-digits) { out.push("0") }
+        }
+        out.push(repr)
+        return vim_edit(line.from+start,line.from+i,out,line.from+start+out.len()-1)
+    }
+    VimStep {}
+}

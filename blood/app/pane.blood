@@ -15,6 +15,9 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    reader_focus: bool = false
+    reader_accent: u32 = 0
+    spell_menu: Option<SpellingMenu> = .None
     launch_line: u64 = 0
     stdin_name: str = ""
     missing: bool = false
@@ -22,6 +25,7 @@ pub struct Pane {
     output_tag: i32 = 0
     split: Split = Split {}
     divider_focus: bool = false
+    preview_image: Option<(u64,str)> = .None
     zen: bool = false
     previous_ranges: Vec<Vec<text.Selection>> = []
     later_ranges: Vec<Vec<text.Selection>> = []
@@ -76,6 +80,7 @@ pub struct Pane {
     choice: i32 = 0
     picker: Picker = Picker {}
     outline: Outline = Outline {}
+    preview_pick: bool = false
     pub find: Finder
     pub drag: Drag
     pub mouse: (f32, f32)
@@ -110,6 +115,7 @@ pub struct Pane {
 
 pub struct Finder {
     pattern: bool = false
+    pattern_work: PatternWork = PatternWork {}
     problem: str = ""
     closed_at: u64 = 0
     closed_reader: u64 = 0
@@ -190,6 +196,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
+        p.hold_image()
         if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
     } else if p.editor.client != 0 {
@@ -199,6 +206,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             p.page.paint(mut p.stage.seen)
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)
+            if p.preview_image is .Some((i,path)) && i<p.stage.seen.shots.len() && p.stage.seen.shots[i].path==path {
+                let r=p.stage.seen.shots[i].at
+                let ring=plain(box(r.x-3.0,r.y-3.0,r.w+6.0,r.h+6.0),all,0,page.solid(p.theme.link,255),8.0)
+                ring.line=2.0
+                p.stage.quad(ring,true)
+            }
             p.stage.quad(plain(box(split,down,if p.divider_focus { 2.0 } else { 1.0/p.scale },p.room()),all,page.solid(if p.divider_focus { p.theme.link } else { p.theme.rule },255),0,0.0),true)
         }
     } else if p.ready {
@@ -207,6 +220,13 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
         for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down+p.second_y(),p.second_x(),all,p.split.focused || p.split.adjust,p.stacked()) }
+        if p.reader_focus && !p.find.open && !p.outline.focus && p.picker.kind==0 && !p.split.focused {
+            let high=p.theme.family==3
+            let rect=box(p.left(),down,p.column(),p.room())
+            let ring=plain(rect,all,0,page.solid(if high { p.reader_accent } else { p.theme.link },if high { 255 } else { 140 }),0.0)
+            ring.line=if high { 2.0 } else { 1.5 }
+            p.stage.quad(ring,true)
+        }
         if p.page.offset() > 8.0 { p.stage.quad(plain(box(0.0, down - 0.5, p.w, 0.5), all, page.solid(p.theme.rule, 255), 0, 0.0), true) }
     } else { p.draw_words(recent, all) }
     if p.top > 0.0 {
@@ -229,7 +249,9 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
     if p.ready && p.outline.open { p.draw_outline() }
     if p.find.open { p.draw_find(all, ink, muted) }
-    let chip = if p.toast != "" { p.toast.clone() } else { p.hover.clone() }
+    let chip = if p.toast!="" { p.toast.clone() } else if p.hover!="" { p.hover.clone() }
+        else if p.editor.client==0 { destination(p.page.room.folder,p.note.url) }
+        else if p.editor.live { destination(p.page.room.folder,p.editor.preview.destination) } else { "" }
     if chip != "" {
         let y = p.h - if p.editor.status == "" { 34.0 } else { 56.0 }
         let base = p.stage.quads.len()
@@ -277,11 +299,11 @@ fn markdown_path(path: str) -> bool {
     false
 }
 
-fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper } {
+fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper, ui.WindowHost } {
     let y = p.top + 6.0
     let w = p.w - 272.0
     let field = box(PANEL, y, w, 28.0)
-    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.focus { p.theme.link } else { p.theme.muted }, 255), CORNER), true)
+    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.problem!="" { p.theme.keyword } else if p.find.focus { p.theme.link } else { p.theme.muted }, 255), CORNER), true)
     let query = p.find.query.clone()
     let inner = box(24.0, y, w - 16.0, 28.0)
     let n = if query == "" {
@@ -290,7 +312,8 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
     if p.split.focused { p.swap_reader() }
-    let count = if p.find.problem != "" { p.find.problem.clone() } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
+    let pending=p.find.pattern && !p.find.search.done && p.find.pattern_work.show_pending(ui.WindowHost.now_ns())
+    let count = if p.find.problem != "" { p.find.problem.clone() } else if pending { "Searching…" } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
     if p.split.focused { p.swap_reader() }
     let _ = p.stage.say(count, 16.0 + w + 12.0, y + 19.0, 12.0, 400, muted, all, true)
     let x = p.w - 142.0

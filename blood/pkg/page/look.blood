@@ -12,6 +12,7 @@ pub const MARKED: u32 = 128
 pub const UNDER: u32 = 256
 pub const MUTED: u32 = 512
 pub const CAPTION: u32 = 1024
+pub const NOTE_LABEL: u32 = 2048
 
 /// The shown bytes up to `to` look alike.
 @derive(Copy, Eq)
@@ -44,7 +45,7 @@ pub struct Link {
 }
 
 pub enum Thing {
-    Picture { address: str, sources: Vec<PictureSource>, alt: str, width: f32, height: f32, part: f32 }
+    Picture { address: str, sources: Vec<PictureSource>, alt: str, title: str, width: f32, height: f32, part: f32 }
     Formula { source: str, display: bool }
     Check { done: bool }
 }
@@ -98,6 +99,9 @@ pub struct Piece {
 struct Detail { at: u32, source: str }
 struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
+    new_run: bool = false
+    note_marker: str = ""
+    definitions: Vec<u64> = []
     expressions: Vec<Expression> = []
     details: Vec<Detail> = []
     group: u64 = 0
@@ -136,7 +140,7 @@ pub fn Shown.add(mut s: Shown, d: [u8], from: u64, len: u64, look: Look) {
 pub fn Shown.dress(mut s: Shown, look: Look) {
     let to = s.here()
     let n = s.looks.len()
-    if n > 0 && s.looks[n - 1].bits == look.bits && s.looks[n - 1].ink == look.ink && s.looks[n - 1].link == look.link { s.looks[n - 1].to = to } else { s.looks.push(Look { to, ..look }) }
+    if !std.mem.take(mut s.new_run) && n > 0 && s.looks[n - 1].bits == look.bits && s.looks[n - 1].ink == look.ink && s.looks[n - 1].link == look.link { s.looks[n - 1].to = to } else { s.looks.push(Look { to, ..look }) }
 }
 
 /// The source of a shown byte. With `end` it is the end of what is before the place.
@@ -190,7 +194,7 @@ pub fn Shown.look_at(s: Shown, at: u32) -> Look {
 }
 
 /// Shown text as plain text: a formula as its source, a picture as nothing.
-pub fn Shown.plain(s: Shown, from: u32, to: u32) -> str {
+pub fn Shown.plain(s: Shown, from: u32, to: u32, include_alt: bool = false) -> str {
     let out = std.bytes.Bytes.new()
     let at = from
     for i in s.items {
@@ -201,6 +205,7 @@ pub fn Shown.plain(s: Shown, from: u32, to: u32) -> str {
             out.push_str(source)
             out.push_str(if display { "$$" } else { "$" })
         }
+        if include_alt && i.thing is .Picture { alt,.. } { out.push_str(alt) }
         at = i.at + 3
     }
     if at < to { out.push_bytes(s.text.view_of()[at.to_u64()..to.to_u64()]) }

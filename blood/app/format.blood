@@ -37,8 +37,13 @@ fn fence_edit(tree: markdown.Tree,c: text.Content,sel: text.Selection) -> sessio
         if protected_line(tree,span) {
             for node in tree.nodes_around(span.to) {
                 if node.kind==markdown.CODE && node.value!=0 && node.from<=a && node.to>=b {
+                    if first!=c.point_at(node.from).line || last!=c.point_at(node.to.saturating_sub(1)).line { return session.Plan {} }
                     let plan=session.plan(c,sel,.Code)
                     if !plan.changes.is_empty() && plan.changes[0].text.len()<plan.changes[0].to-plan.changes[0].from {
+                        if first>0 && plan.changes[0].text=="" && plan.changes[0].to==c.len() {
+                            let start=c.line_span(first-1).to
+                            return single_edit(start,c.len(),"",start,start)
+                        }
                         return move plan
                     }
                 }
@@ -110,6 +115,15 @@ fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> O
         if t.kind==kind { starts.push(t) }
         if t.kind!=kind+1 || starts.is_empty() { return }
         let open=starts.pop() ?? { return }
+        if a==c.line_start(c.point_at(a).line) && open.from>a && t.to==b &&
+            c.point_at(a).line<c.point_at(t.from).line {
+            let prefix=source_string(c,a,open.from)
+            if prefix.trim()==">" || prefix.trim()=="-" || prefix.trim()=="+" || prefix.trim()=="*" {
+                let body=source_string(c,open.to,t.from)
+                result=.Some(single_edit(open.from,t.to,body.clone(),a,open.from+body.len()))
+                return
+            }
+        }
         if !(open.from==a && t.to==b || open.to==a && t.from==b) {
             if (tag!=ITALIC && tag!=BOLD) || t.to<=a || open.from>=b { return }
             let symbol=c.bytes(open.from,open.to)[0]
@@ -133,10 +147,16 @@ fn unwrap_style(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: i32) -> O
 // A list marker can interrupt the parser's paragraph before the closing
 // display delimiter. Exclude those marks from the command in one pass.
 fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: bool = false) -> session.Plan {
+    let reads=0u64
+    scan_tasks(tree,c,first,last,click,mut reads)
+}
+
+fn scan_tasks(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: bool,mut reads: u64) -> session.Plan {
     let plan=session.Plan {}
     let skip=mdx_exclusions(tree,c,click)
     let next=0u64
     tree.tokens(c.line_start(first),c.line_span(last).to) { token =>
+        reads+=1
         if token.kind!=markdown.TASK_BOX { return }
         while next<skip.len() && skip[next].to<=token.from { next+=1 }
         if next<skip.len() && skip[next].from<=token.from { return }
@@ -152,6 +172,7 @@ fn task_changes(tree: markdown.Tree,c: text.Content,first: u64,last: u64,click: 
     let index=0u64
     let keep: Vec<text.Change>=[]
     for i in start..c.line_count() {
+        reads+=1
         let line=line_value(c,i)
         if line.trim()=="" { open=false }
         if line.trim()=="$$$$" && !protected_line(tree,c.line_span(i)) {
@@ -200,4 +221,77 @@ priv fn mdx_exclusions(tree: markdown.Tree,c: text.Content,click: bool) -> Vec<t
         spans.sort_by_key { s => s.from }
     }
     move spans
+}
+
+// Changing the width of a list marker also moves its continuation lines.
+// Use the parsed item boundaries so a partial selection keeps its children.
+priv struct ListShift { stop: u64, wider: u64, narrower: u64 }
+
+fn list_edit(tree: markdown.Tree,c: text.Content,first: u64,last: u64,tag: i32) -> Option<session.Plan> {
+    let shifts: Vec<ListShift>=[]
+    let numbers: Map<u64,u64>=Map.new()
+    let plan=session.Plan {}
+    let finish=last
+    let line=first
+    while line<=finish {
+        let span=c.line_span(line)
+        while !shifts.is_empty() && shifts[shifts.len()-1].stop<=span.from {
+            let _=shifts.pop() ?? { return .None }
+        }
+        let row=line_value(c,line)
+        line+=1
+        if row.trim()=="" { continue }
+        let prefix=fence_prefix(row)
+        let x=span.from+prefix.len()
+        let end=x
+        let task=false
+        tree.tokens(span.from,span.to) { t =>
+            if t.kind==markdown.ITEM_MARK && t.from==x { end=t.to }
+            if t.kind==markdown.TASK_BOX && end>x { task=true; end=t.to }
+        }
+        if end==x && shifts.is_empty() { return .None }
+        if !shifts.is_empty() {
+            let spaces=0u64
+            let width=0u64
+            while spaces<prefix.len() && prefix.byte(spaces)!=62 {
+                width+=if prefix.byte(spaces)==9 { 4-width%4 } else { 1 }
+                spaces+=1
+            }
+            let shifted=width
+            for shift in shifts { shifted=(shifted+shift.wider).saturating_sub(shift.narrower) }
+            if spaces>0 && shifted!=width {
+                plan.changes.push(text.Change { from:span.from,to:span.from+spaces,text:padding(shifted," ") })
+            }
+        }
+        if end==x || line>last+1 { continue }
+        while end<span.to && (row.byte(end-span.from)==32 || row.byte(end-span.from)==9) { end+=1 }
+        let stop=span.to
+        let list=0u64
+        for node in tree.nodes_around(x+1) {
+            if node.kind==markdown.ITEM && node.from>=span.from { stop=node.to }
+            if node.kind==markdown.LIST { list=std.num.max(list,node.from) }
+        }
+        let number=(numbers.get(list) ?? 0)+1
+        numbers.insert(list,number)
+        let ordered=row.byte(prefix.len())>=48 && row.byte(prefix.len())<=57
+        let mark=match tag {
+            BULLETS => if ordered || task { "- " } else { "" }
+            NUMBERS => if ordered && !task { "" } else { "$number. " }
+            TASK_LIST => if task { "" } else { "- [ ] " }
+            QUOTE => "> "
+            HEADING => "# "
+            _ => padding((tag-BODY).to_u64(),"#")
+        }
+        if tag>BODY && tag<BULLETS { mark.push(" ") }
+        let before=if task { (end-x).saturating_sub(4) } else { end-x }
+        let after=if tag==TASK_LIST { 2u64 } else { mark.len() }
+        if tag>=BULLETS && tag<=TASK_LIST && mark!="" && after!=before {
+            finish=std.num.max(finish,c.point_at(stop.saturating_sub(1)).line)
+            shifts.push(ListShift { stop,wider:after.saturating_sub(before),narrower:before.saturating_sub(after) })
+        } else { shifts.push(ListShift { stop,wider:0,narrower:0 }) }
+        if tag==QUOTE { plan.changes.push(text.Change { from:span.from,to:span.from,text:mark }) }
+        else { plan.changes.push(text.Change { from:x,to:end,text:mark }) }
+    }
+    if plan.changes.is_empty() { return .None }
+    .Some(move plan)
 }

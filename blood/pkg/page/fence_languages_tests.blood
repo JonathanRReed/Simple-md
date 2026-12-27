@@ -48,3 +48,57 @@ test "Source colors each fence alias in both appearances" {
         assert !failed
     }
 }
+
+test "F sharp aliases distinguish bindings, strings and line comments" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let rules: Option<code.Rules> = .None
+        for name in ["F#","fsharp","fs"] {
+            let raw="```$name\nlet answer = \"// not a comment\" // actual\n```\n"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            for dark in [false,true] {
+                let theme=Theme.make(dark,1.0)
+                let span=doc.text().line_span(1)
+                let runs=source_runs(tree,doc.text(),theme,span,0,mut rules)
+                assert runs[0].to==3 && runs[0].rgba==solid(theme.keyword,255)
+                let string=false
+                let comment=false
+                let start=0u32
+                for run in runs {
+                    if start<=14 && run.to>14 { string=run.rgba==solid(theme.string_ink,255) }
+                    if start<=32 && run.to.to_u64()==span.to-span.from { comment=run.rgba==solid(theme.comment,255) }
+                    start=run.to
+                }
+                assert string && comment
+            }
+        }
+    }
+}
+
+test "fence labels shape the literal info word and keep the code independent" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let literal="\"><script>x"
+        let raw="```$literal\ncode\n```\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let l: view Laid=p.blocks[0].laid
+        assert l.shown.pieces[0].part is .Code { language,.. } && language==literal
+        assert l.shown.links.is_empty() && l.pics.is_empty()
+        let found=false
+        for label in l.labels {
+            if label.size==11.0 && label.width==literal.len().to_f32()*5.5 { found=true }
+        }
+        assert found
+    }
+}

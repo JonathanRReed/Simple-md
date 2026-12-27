@@ -70,12 +70,12 @@ priv fn side_space(f: Frame,em: f32) -> f32 {
 }
 
 /// How far a block's content is from the edges of the column.
-priv fn inset(frames: [Frame], size: f32) -> (f32, f32) {
+priv fn inset(frames: [Frame], size: f32, list_width: f32) -> (f32, f32) {
     let em = size * size_in(frames)
     let left: f32 = 0.0
     let right: f32 = 0.0
     for f in frames {
-        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
+        if f.kind == markdown.LIST { left+=list_width } else if f.kind == markdown.FOOTNOTE { left += em * 1.5 } else if is_alert(f) {
             left += em + 3.0
             right += em
         } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG {
@@ -129,7 +129,22 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         waiting = 0.0
         adds = false
     }
-    let (left, right) = inset(me.frames, t.size)
+    let list_width=em*if t.github { 2.0 } else { 1.5 }
+    let (left, right) = inset(me.frames, t.size, list_width)
+    let note_width=em*1.5
+    let note_index=std.u64.MAX
+    let separate=false
+    if out.shown.note_marker!="" && !same && shared==0 {
+        let marker=out.shown.note_marker.clone()
+        let style=Style { size:t.size*0.82,ink:solid(t.link,OPAQUE),..text_style(t,em,me) }
+        let width=put_label(mut out,marker,style,0.0,0.0,0,false)
+        if width>0.0 { note_index=out.labels.len()-1 }
+        separate=width+left+right+em*6.0>room.width
+        if !separate {
+            note_width=std.num.max(note_width,width+em*0.3)
+            left+=note_width-em*1.5
+        }
+    }
     if !facts.components.frames.is_empty() { right = std.num.min(right,std.num.max(room.width-em*6.0,0.0)*0.4) }
     let most_left = std.num.max(room.width - right - em * 6.0, 0.0)
     let x = std.num.min(left, most_left)
@@ -143,7 +158,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         let f = me.frames[i]
         let at = std.num.min(edge, most_left)
         let r = Reach { from: 0.0, to: 0.0, x: at, w: room.width - at - far, cut: if i < shared { 1 } else { 0 } }
-        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { edge += em * 1.5 } else if is_alert(f) {
+        if f.kind == markdown.FOOTNOTE { edge+=note_width } else if f.kind == markdown.LIST { edge += list_width } else if is_alert(f) {
             edge += em + 3.0
             far += em
         } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG {
@@ -177,6 +192,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     } else { y += if adds { waiting + above } else { std.num.max(waiting, above) } }
     for i in 0..reaches.len() { if i >= shared && !is_alert(me.frames[i]) && (me.frames[i].kind!=markdown.MDX_TAG || me.frames[i].value==STEP_LINE) { reaches[i].from = y } }
 
+    if separate { y+=em*1.4 }
     out.top = y
     let style = text_style(t, em, me)
     let step = false
@@ -255,10 +271,20 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     let place: f32 = 0.0
     for i in 0..me.frames.len() {
         let f = me.frames[i]
-        if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += side_space(f,em) }
+        if f.kind == markdown.FOOTNOTE { place+=note_width } else if f.kind == markdown.LIST { place += list_width } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += side_space(f,em) }
         if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
             let list = if i > 0 { me.frames[i - 1] } else { f }
-            draw_marker(mut out, f, list, std.num.min(place, most_left), base, style, t)
+            if f.kind==markdown.FOOTNOTE && out.shown.note_marker!="" && note_index<out.labels.len() {
+                let marker_base=if separate { base-em*1.4 } else { base }
+                out.labels[note_index].base=marker_base
+                out.labels[note_index].x=place-note_width
+                for ref in facts.refs {
+                    if f.number>0 && f.number<=facts.order.len() && ref.key==facts.order[f.number-1] {
+                        out.hits.push(Hit { x:place-note_width,y:marker_base-em,w:out.labels[note_index].width,h:em*1.3,what:.Back { at:ref.at },area:0 })
+                        break
+                    }
+                }
+            } else { draw_marker(mut out, f, list, std.num.min(place, most_left), base, style, t) }
         }
         if f.kind == markdown.FOOTNOTE && i >= kept && !continues { way_back(mut out, facts, f.number, x, width, style, t) }
     }
@@ -310,6 +336,7 @@ priv fn draw_marker(mut out: Laid, f: Frame, list: Frame, x: f32, base: f32, sty
     if f.kind == markdown.ITEM && f.value > 0 {
         let size = std.f32.round(em * 0.76)
         let box = plain_mark(x - em * 1.4, std.f32.round(base - em * 0.33 - size / 2.0), size, size, if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.back, OPAQUE) })
+        box.task = true
         box.radii = [4.0, 4.0, 4.0, 4.0]
         box.edge = if f.value == 2 { solid(t.link, OPAQUE) } else { solid(t.muted, OPAQUE) }
         box.line = 1.0

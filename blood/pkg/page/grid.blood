@@ -15,17 +15,20 @@ pub struct Grid {
     pub rows: Vec<GridRow> = []
     pub row: u64 = 0
     pub col: u64 = 0
+    pub offset: u64 = 0
     pub width: u64
 }
 
-priv fn grid_row(c: text.Content, start: u64) -> GridRow {
+priv fn grid_row(c: text.Content, start: u64, format: bool) -> GridRow {
     let line = c.line_span(c.point_at(start).line)
     let prefix = std.text.from_utf8_lossy(c.bytes(line.from,start))
     let raw = std.text.from_utf8_lossy(c.bytes(start,line.to))
     let row = GridRow { start, prefix, left: raw.starts_with("|"), right: false }
     let a = if row.left { 1u64 } else { 0u64 }
+    let ticks: Map<u64,u64>=if format && raw.contains("`") { code_ends(raw) } else { Map.new() }
     while a<raw.len() {
-        let i=markdown.cell_stop(std.bytes.of_str(raw),a,raw.len())
+        let i=if ticks.is_empty() { markdown.cell_stop(std.bytes.of_str(raw),a,raw.len()) }
+            else { format_stop(raw,a,ticks) }
         if i==raw.len() { break }
         row.cells.push(raw[a..i].clone())
         a = i+1
@@ -49,7 +52,7 @@ pub fn GridRow.stop(r: GridRow, col: u64) -> u64 {
     a + if i==value.len() { i/2 } else { i }
 }
 
-pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64) -> Option<Grid> {
+pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64, format: bool = false) -> Option<Grid> {
     let line = c.line_span(c.point_at(at).line)
     let in_row = false
     tree.tokens(line.from,line.to) { token =>
@@ -67,8 +70,9 @@ pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64) -> Option<Grid> {
         }
     }
     if starts.len()<2 || g.width==0 { return .None }
+    if format { g.width=0 }
     for start in starts {
-        let row = grid_row(c,start)
+        let row = grid_row(c,start,format)
         g.width=std.num.max(g.width,row.cells.len())
         if start>=line.from && start<=line.to {
             g.row = g.rows.len()
@@ -78,26 +82,40 @@ pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64) -> Option<Grid> {
                 if pos<=at { g.col=j }
                 pos+=row.cells[j].len()+1
             }
+            if format && g.col<row.cells.len() {
+                g.offset=std.num.min(at.saturating_sub(row.stop(g.col)),row.cells[g.col].trim().len())
+            }
         }
         g.rows.push(move row)
     }
     .Some(move g)
 }
 
-pub fn GridRow.crosses_code(r: GridRow) -> bool {
-    let open: Map<u64,u64> = Map.new()
-    for j in 0..r.cells.len() {
-        let value=r.cells[j]
-        let i=0u64
-        while i<value.len() {
-            if value.byte(i)!=96 { i+=1; continue }
-            let start=i
-            while i<value.len() && value.byte(i)==96 { i+=1 }
-            let width=i-start
-            let earlier=if open.get_view(width) is .Some(k) { k.to_owned() } else { 0u64 }
-            if earlier!=0 && earlier!=j+1 { return true }
-            open.insert(width,if earlier==0 { j+1 } else { 0 })
-        }
+// Formatting preserves pipes inside matched backticks. Index runs from
+// the right once so unmatched delimiters never rescan the rest of the row.
+priv fn code_ends(raw: str) -> Map<u64,u64> {
+    let next: Map<u64,u64>=Map.new()
+    let ends: Map<u64,u64>=Map.new()
+    let i=raw.len()
+    while i>0 {
+        let end=i
+        i-=1
+        if raw.byte(i)!=96 { continue }
+        while i>0 && raw.byte(i-1)==96 { i-=1 }
+        if next.get_view(end-i) is .Some(close) { ends.insert(i,close.to_owned()) }
+        next.insert(end-i,end)
     }
-    false
+    ends
+}
+
+priv fn format_stop(raw: str,from: u64,ticks: Map<u64,u64>) -> u64 {
+    let i=from
+    while i<raw.len() {
+        let b=raw.byte(i)
+        if b==124 { break }
+        if b==92 { i=std.num.min(raw.len(),i+2) }
+        else if b==96 { i=ticks.get(i) ?? i+1 }
+        else { i+=1 }
+    }
+    i
 }

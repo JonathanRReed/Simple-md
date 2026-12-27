@@ -17,9 +17,9 @@ with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
     shutil.copy(app/"proof/commands.in",stage/"app/commands.blood")
     def patch(file, old, new):
         path = stage/"app"/file
-        s = path.read_text()
+        with path.open(newline="") as f: s = f.read()
         assert old in s
-        path.write_text(s.replace(old,new,1))
+        with path.open("w",newline="") as f: f.write(s.replace(old,new,1))
     patch("native.blood","fn start(", 'fn walk(routes: [u8]) = "sm_walk"\n    fn start(')
     with (stage/"app/native/app.m").open("a") as native:
         native.write('\n#include "walk.inc"\n')
@@ -64,7 +64,7 @@ with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
         assert (action,key,mods) in bindings, action
     for action in ("unhideAllApplications:", "orderFrontStandardAboutPanel:", "performZoom:", "arrangeInFront:"):
         assert any(a==action for a,_,_ in bindings), action
-    assert labels[56]=="Line Numbers" and labels[58]=="Wrap Lines"
+    assert labels[56]=="Source Line Numbers" and labels[58]=="Wrap Source Lines"
     assert labels[193]=="Top and Bottom Panes" and labels[194]=="Show Tab Sidebar"
     print("menu",routes)
     assert routes["shortcut"] and routes["palette"] and not routes["missing"]

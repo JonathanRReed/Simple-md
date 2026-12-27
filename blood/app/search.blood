@@ -176,7 +176,53 @@ fn Pane.scan_part(mut p: Pane, mut s: session.Session) needs { Mac, ui.MacTextHo
     p.dirty=true
 }
 
-fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac } {
+// One budget across frames, including time spent waiting for the next frame.
+struct PatternWork {
+    deadline: u64 = 0
+    left: u64 = 2_000_000
+}
+
+fn PatternWork.remaining(mut work: PatternWork, now: u64) -> u64 {
+    if work.deadline==0 { work.deadline=now+750_000_000 }
+    work.deadline.saturating_sub(now)
+}
+
+fn PatternWork.show_pending(work: PatternWork,now: u64) -> bool {
+    work.deadline!=0 && now>=work.deadline-600_000_000
+}
+
+fn PatternWork.charge(mut work: PatternWork, bytes: [u8], nodes: u64) -> bool {
+    let cost=ui.edit_utf16(bytes,0,bytes.len(),bytes.len()).to_u64()+16*nodes
+    if cost>work.left { return false }
+    work.left-=cost
+    true
+}
+
+fn pattern_problem(count: u64) -> str {
+    if count==std.u32.MAX.to_u64()-1 { return "Search timed out" }
+    if count==std.u32.MAX.to_u64()-2 { return "Search failed" }
+    "Narrow search"
+}
+
+priv fn Pane.stop_pattern(mut p: Pane, problem: str) {
+    p.find.problem=problem.clone()
+    p.find.search.done=true
+    p.page.search()
+}
+
+fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac, ui.WindowHost } {
+    p.pattern_slice(paper) { now => now }
+}
+
+fn Pane.pattern_result(mut p: Pane,count: u64,capacity: u64) -> bool {
+    if count<=capacity && p.page.matches.len()+count/2<=100000 { return true }
+    p.stop_pattern(pattern_problem(count))
+    false
+}
+
+fn Pane.pattern_slice(mut p: Pane,paper: Paper,clock: |u64| -> u64) needs { Mac,ui.WindowHost } {
+    let remaining=p.find.pattern_work.remaining(clock(ui.WindowHost.now_ns()))
+    if remaining==0 { return p.stop_pattern("Search timed out") }
     if p.find.query.len()>512 {
         let units=0u64
         for c in p.find.query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
@@ -186,7 +232,7 @@ fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac } {
             return
         }
     }
-    if Mac.pattern(p.find.query,if p.find.search.exact { 1 } else { 0 }) == 0 {
+    if Mac.pattern(p.find.query,if p.find.search.exact { 1 } else { 0 },remaining) == 0 {
         p.find.problem = "Invalid pattern"
         p.find.search.done = true
         return
@@ -195,17 +241,22 @@ fn Pane.pattern_search(mut p: Pane, paper: Paper) needs { Mac } {
     let bytes: u64 = 0
     let budget = p.find.search.budget(100000)
     while bytes < budget {
-        let block = p.page.next_search(paper.syntax(),paper.content(),mut p.find.search) ?? { return }
+        let candidate=p.page.next_search(paper.syntax(),paper.content(),mut p.find.search)
+        if clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
+        let block=candidate ?? { return }
+        // Charge the rendered block, its text runs and embedded objects.
+        let nodes=1+block.shown.looks.len()+block.shown.items.len()
+        if !p.find.pattern_work.charge(block.shown.text.view_of(),nodes) { return p.stop_pattern("File too large") }
         bytes += block.shown.text.len()+128
         let count = Mac.pattern_ranges(block.shown.text.view_of(),mut spans).to_u64()
-        if count > spans.len() || p.page.matches.len()+count/2 > 100000 {
-            p.find.problem = "Narrow search"
-            p.find.search.done = true
-            p.page.search()
-            return
-        }
+        if !p.pattern_result(count,spans.len()) { return }
+        if clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
         for i in 0..count/2 {
+            if i>0 && i%256==0 && clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline {
+                return p.stop_pattern("Search timed out")
+            }
             if block.matched(spans[i*2],spans[i*2+1]) is .Some(hit) { p.page.matches.push(hit) }
         }
+        if clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
     }
 }

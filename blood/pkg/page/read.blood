@@ -52,6 +52,8 @@ priv struct Reader {
     gap_len: u64
     keep: bool
     picture: bool = false
+    writing: bool = false
+    clipboard: bool = false
     sources: Vec<PictureSource>
 }
 
@@ -201,6 +203,7 @@ priv fn close_open(mut r: Reader, value: u32, to: u64, facts: Facts) {
             let skip: u64 = if o.picture { 2 } else { 1 }
             if cut > skip { key = markdown.label_key(o.raw.view_of()[skip..cut], r.o.modern) }
         }
+        r.out.definitions.push(key)
         if facts.links.get_view(key) is .Some(found) {
             url = found.0.clone()
             title = found.1.clone()
@@ -212,7 +215,7 @@ priv fn close_open(mut r: Reader, value: u32, to: u64, facts: Facts) {
             show(mut r, alt, o.from, to - o.from)
             return
         }
-        put_item(mut r, Thing.Picture { address: url, sources: [], alt, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
+        put_item(mut r, Thing.Picture { address: url, sources: [], alt, title, width: 0.0, height: 0.0, part: 0.0 }, o.from, to - o.from)
     } else {
         end_link(mut r, o.link, url, title)
         r.link = 0
@@ -248,7 +251,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     return
                 }
                 if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
-                    put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.from,d.len())
+                    put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.from,d.len())
                     return
                 }
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
@@ -390,6 +393,16 @@ priv fn foot_ref(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     for n in facts.notes { if n.key == key { known = true } }
     let number: u64 = 0
     if known { for i in 0..facts.order.len() { if facts.order[i] == key { number = i + 1 } } }
+    if r.writing && !alt_open(r) {
+        fill_gap(mut r,d)
+        let link=if number==0 { 0u32 } else { begin_link(mut r) }
+        r.out.add(d,t.from,d.len(),Look { to:0,bits:CAPTION | SUP | NOTE_LABEL,link })
+        if link!=0 {
+            end_link(mut r,link,"","")
+            r.out.links[link.to_u64()-1].note=number
+        }
+        return
+    }
     if number == 0 || alt_open(r) {
         show(mut r, d, t.from, d.len())
         return
@@ -421,7 +434,7 @@ priv fn picture_of(t: Tag, move sources: Vec<PictureSource>) -> Thing {
     let width = t.get("width")
     let part = if width.trim().ends_with("%") { number_in(width) / 100.0 } else { 0.0 }
     if t.has("srcset") { sources.push(PictureSource { media:"", candidates:t.get("srcset") }) }
-    Thing.Picture { address:t.get("src"), sources, alt: t.get("alt"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
+    Thing.Picture { address:t.get("src"), sources, alt: t.get("alt"), title:t.get("title"), width: if part > 0.0 { 0.0 } else { number_in(width) }, height: number_in(t.get("height")), part }
 }
 
 /// Tags that are allowed inside text. Says whether it was one of them.
@@ -452,12 +465,26 @@ priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
         return true
     }
     let bits = look_of(t.name)
+    if r.clipboard && !t.close && t.has("style") {
+        for rule in t.get("style").lower().split(";") {
+            let colon=rule.find(":") ?? { continue }
+            let key=rule[0..colon].trim()
+            let value=rule[colon+1..rule.len()].trim()
+            if key=="font-weight" {
+                if value=="bold" || (std.num.parse_u64(value) ?? 0)>=600 { bits|=BOLD }
+                else if t.name=="b" && (value=="normal" || value=="400") { bits=0 }
+            }
+            if key=="font-style" && value=="italic" { bits|=ITALIC }
+            if (key=="text-decoration" || key=="text-decoration-line") && value.contains("line-through") { bits|=STRIKE }
+        }
+    }
     if bits == 0 && t.name != "a" && t.name != "span" { return false }
     if t.close {
         let i = r.worn.len()
         while i > 0 {
             i -= 1
             if r.worn[i].name == t.name {
+                if r.clipboard && r.worn[i].bits!=0 { r.out.new_run=true }
                 let link = r.worn[i].link
                 if link > 0 { r.out.links[link.to_u64() - 1].to = r.out.here() }
                 r.worn.remove(i) catch { NotFound => assert false }
@@ -485,7 +512,7 @@ priv fn finish(mut r: Reader) {
 }
 
 /// The parts of the entry `from..to`. `leaf` is the block it is a slice of, with its kind, value and start.
-pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme) -> Shown {
+pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false) -> Shown {
     let src = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
@@ -493,7 +520,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
-        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first)
+        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, writing)
         markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors)
         markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
         markdown.HTML => read_html(tree, src, facts, from, to)
@@ -507,8 +534,9 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     }
 }
 
-priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool) -> Shown {
+priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, writing: bool) -> Shown {
     let r = new_reader(tree.options)
+    r.writing=writing
     if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
         r.out.step = number.to_owned()
         if !facts.components.compact { r.out.add("$number. ",from,0,Look { to:0,bits:BOLD }) }
@@ -540,7 +568,16 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         if tree.options.mdx && t.kind==markdown.HARD_BREAK && (ends_open(r) || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)
+        let start=if writing && t.kind==markdown.LINK_END && !r.open.is_empty() { r.open[r.open.len()-1].from } else { b }
         inline_token(mut r, markdown.Token { from: a, to: b, ..t }, src[a - from..b - from], facts)
+        // An empty label has no rendered caret stop. Keep its literal source in Live.
+        if writing && t.kind==markdown.LINK_END && !r.out.links.is_empty() {
+            let link: view Link=r.out.links[r.out.links.len()-1]
+            if link.at==link.to && start>=from && start<b && src[start-from..b-from].starts_with("[](") {
+                let _=r.out.links.pop() ?? { return }
+                r.out.add(src[start-from..b-from],start,b-start,Look { to:0,bits:0 })
+            }
+        }
     }
     finish(mut r)
     let level = leaf.value & 7
@@ -831,6 +868,10 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         r.out.links[link.to_u64()-1].url = label.href.clone()
         r.worn.push(Worn { name:"card",bits:0,link })
     }
+    if f.card && f.body==f.end && label.title is .None && label.description is .None && label.image=="" {
+        let name=if d.starts_with("<LinkCard") { "LinkCard" } else { "Card" }
+        r.out.add(name,t.from+1,name.len(),Look { to:0,bits:BOLD })
+    }
     if f.fold && label.title is .None { r.out.add("Details",t.from,1,Look { to:0,bits:BOLD }) }
     if r.out.alert>0 && label.title is .None && !c.compact {
         r.out.add(alert_name(f.accent),t.from,1,Look { to:0,bits:BOLD })
@@ -856,7 +897,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     if label.image!="" {
         if !ends_open(r) { break_line(mut r,t.to-1,0) }
-        put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),width:0.0,height:0.0,part:0.0 },t.to-1,1)
+        put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.to-1,1)
         return true
     }
     if r.out.here()>at && !pill && !f.fold && !f.grid && (f.group==0 || f.panel>0) {

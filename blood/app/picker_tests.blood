@@ -86,3 +86,36 @@ test "picker keeps search at the same height when filtering in short windows" {
         p.rows.clear()
     }
 }
+
+test "palette entries match visible menu labels and key equivalents for Read, Source and Review" {
+    let book=menu_book(true)
+    for state in [MenuState { page:true,reader:true,watch:true,folders:true,saved:true,writable:true,links:true },
+        MenuState { page:true,editing:true,source:true,saved:true,table:true },
+        MenuState { page:true,reader:true,watch:true,saved:true,locked:true,pinned:true,tab_list:true }] {
+        let picker=Picker { kind:PALETTE }
+        picker.commands(true,state)
+        let visible: Map<i32,bool>=Map.new()
+        for item in picker.items {
+            if item.tag==0 { continue }
+            assert item.tag>0 && item.tag!=CUT && item.tag!=COPY && item.tag!=PASTE && item.tag!=ALL
+            assert !visible.contains(item.tag)
+            visible.insert(item.tag,true)
+            let found=false
+            for entry in book.entries {
+                if entry.tag!=item.tag || entry.keys & HIDDEN!=0 { continue }
+                let label=if entry.tag==PIN && state.pinned { "Unpin Tab" }
+                    else if entry.tag==LOCK && state.locked { "Unlock Tab" }
+                    else if entry.tag==TAB_LIST && state.tab_list { "Hide Tab Sidebar" }
+                    else { entry.label.clone() }
+                assert item.title==label
+                assert item.hint==entry.hint()
+                found=true
+            }
+            assert found
+        }
+        assert visible.contains(BOLD)==state.editing
+        assert visible.contains(FORMAT_TABLE)==(state.table && state.editing)
+        assert visible.contains(TASK)==(state.editing || state.writable)
+        assert visible.contains(SIBLINGS)==state.folders
+    }
+}

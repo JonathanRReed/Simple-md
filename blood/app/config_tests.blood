@@ -94,6 +94,7 @@ test "config retains selected font names even on a machine without them" {
 
 test "profile defaults and explicit editor, paper and palette choices round trip" {
     let d=Preferences {}
+    assert d.edit_mode()==LIVE
     assert d.face==0 && d.height==168 && d.width==58 && d.reading_size==19
     assert d.writing_face==0 && d.writing_size==19 && d.writing_height==168 && d.writing_width==58
     assert d.code_face==0 && d.code_size==14 && d.code_height==155 && d.code_width==100
@@ -154,4 +155,18 @@ test "window dimensions must be finite and fit the supported range" {
     for value in ["0 0 419 320","0 0 420 319","0 0 20001 700","0 0 900 20001","1 2 3","nan 0 900 800","0 0 900 700 x"] {
         assert saved_frame(value)[2]==0.0
     }
+}
+
+test "tab style, width and collapse survive config patches independently" {
+    let initial=Preferences {}
+    assert !initial.tab_side && initial.tab_width==180 && !initial.tab_collapsed
+    for (value,width) in [("1",140u32),("900",420),("250.7",251)] {
+        let result=parse_config("tab-style=sidebar\nsidebar-width=$value\nsidebar-collapsed=true")
+        assert result.problems==0 && result.prefs.tab_side && result.prefs.tab_collapsed
+        assert result.prefs.tab_width==width
+        let output=patch_config("# Tabs\r\n",initial,result.prefs,false)
+        assert output.starts_with("# Tabs\r\n") && parse_config(output).prefs==result.prefs
+    }
+    let bad=parse_config("tab-style=tree\nsidebar-width=Infinity\nsidebar-collapsed=maybe")
+    assert bad.problems==3 && bad.prefs==initial
 }

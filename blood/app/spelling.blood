@@ -16,7 +16,7 @@ fn Pane.check_spelling(mut p: Pane, s: session.Session, now: u64) -> u64 needs {
     p.editor.spell_at = 0
     if top >= end || end-top > 32768 { return 86_400_000 }
     let positions = Vec.filled<u64>(512,0)
-    for r in session.prose(s.tree(),top,end) {
+    for r in spelling_ranges(s.tree(),s.text(),top,end) {
         let buf = positions.items.slice_mut(0,positions.len())
         let n = Mac.spelling(s.text().bytes(r.from,r.to),mut buf)
         let base = s.text().utf16_at(r.from)
@@ -38,4 +38,97 @@ fn correction_plan(c: text.Content,sel: text.Selection,range: text.Span,move val
         value.contains("\r") || value.contains("\n") { return session.Plan {} }
     let end=range.from+value.len()
     single_edit(range.from,range.to,move value,end,end)
+}
+
+const LEARN_WORD: i32 = 203
+const FIRST_GUESS: i32 = 204
+const LAST_GUESS: i32 = 235
+
+struct SpellingMenu {
+    rev: u64
+    span: text.Span
+    word: str
+    choices: Vec<str>
+}
+
+fn Pane.spelling_items(mut p: Pane,s: session.Session,x: f32,y: f32) needs { Mac,page.Shaper } {
+    p.spell_menu=.None
+    if !p.editor.spelling || p.locked || p.editor.spell_rev!=s.rev() || !p.editor.others.is_empty() { return }
+    let local=x-p.left()
+    if p.editor.split && local>=p.source_width() { return }
+    let at=if p.editor.live {
+        p.editor.preview.hit(local,y-p.down()) ?? {
+            let r=p.page.piece_at(local,y-p.down(),.Letter) ?? { return }
+            p.page.source_of(r.0)
+        }
+    } else { p.editor.source.hit(local,y-p.down()) }
+    for span in p.editor.errors {
+        if at<span.from || at>=span.to || span.to-span.from>512 { continue }
+        let word=source_string(s.text(),span.from,span.to)
+        let bytes: [u8;4096]=[0;4096]
+        let n=Mac.guesses(word,mut bytes)
+        let choices: Vec<str>=[]
+        let raw=std.text.from_utf8_lossy(bytes[0..n])
+        for value in raw.lines() {
+            if value=="" || choices.len()>=32 { continue }
+            Mac.item(FIRST_GUESS+choices.len().to_i32(),value,"",0)
+            choices.push(value.clone())
+        }
+        if choices.is_empty() { Mac.item(0,"No Spelling Suggestions","",32) }
+        Mac.item(LEARN_WORD,"Add to Dictionary","",0)
+        Mac.item(0,"","",0)
+        p.spell_menu=.Some(SpellingMenu { rev:s.rev(),span,word,choices })
+        return
+    }
+}
+
+fn Pane.apply_guess(mut p: Pane,mut s: session.Session,tag: i32,now: u64) needs { Mac,ui.WindowHost,ui.MacTextHost,page.Shaper } {
+    let choice=std.mem.take(mut p.spell_menu) ?? { return }
+    if choice.rev!=s.rev() || p.locked || !p.editor.spelling || p.editor.search || !p.editor.others.is_empty() { return }
+    let a=choice.span.from
+    let b=choice.span.to
+    if b>s.text().len() || source_string(s.text(),a,b)!=choice.word { return }
+    if tag==LEARN_WORD {
+        Mac.learn(choice.word)
+        p.editor.spell_at=now
+        return
+    }
+    let index=(tag-FIRST_GUESS).to_u64()
+    if index>=choice.choices.len() { return }
+    let value=choice.choices[index].clone()
+    let end=a+value.len()
+    let _=p.execute_plan(mut s,single_edit(a,b,move value,end,end),now)
+}
+
+/// The viewport can start in a multi-line HTML element. Read only the
+/// nearby opening tag and visible bytes, never the rest of the document.
+fn spelling_ranges(tree: markdown.Tree,c: text.Content,from: u64,to: u64) -> Vec<text.Span> {
+    let spans=session.prose(tree,from,to)
+    let start: Option<u64> = .None
+    for token in tree.open_at(from) { if token.kind==markdown.HTML { start=.Some(token.from) } }
+    let blocks: Vec<text.Span>=[]
+    tree.tokens(from,to) { token =>
+        if token.kind==markdown.HTML { start=.Some(token.from) }
+        if token.kind==markdown.HTML_END && start is .Some(a) {
+            blocks.push(text.Span { from:a,to:token.from })
+            start=.None
+        }
+    }
+    if start is .Some(a) { blocks.push(text.Span { from:a,to }) }
+    for block in blocks {
+        if block.to<=block.from || block.to-block.from>32768 { continue }
+        let nodes=markdown.html_fragment(c.bytes(block.from,block.to),block.from)
+        let hidden: Vec<bool>=[]
+        for node in nodes {
+            let skip=(node.parent<hidden.len() && hidden[node.parent]) || node.name=="code" ||
+                node.name=="pre" || node.name=="script" || node.name=="style"
+            hidden.push(skip)
+            if skip || node.kind!=markdown.HTML_TEXT { continue }
+            let a=std.num.max(from,node.at.from)
+            let b=std.num.min(to,node.at.to)
+            if a<b { spans.push(text.Span { from:a,to:b }) }
+        }
+    }
+    if !blocks.is_empty() { spans.sort_by_key { r => r.from } }
+    move spans
 }

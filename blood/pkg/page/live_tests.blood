@@ -80,3 +80,151 @@ test "Live strikes matched tildes, keeps code literal and hides only container p
         }
     }
 }
+
+test "Live keeps styles in a link label and reveals its Markdown at the caret" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (label,word,style) in [("`code`","code",CODE),("**bold**","bold",BOLD)] {
+            let line="[$label](https://x.test) tail"
+            let raw="$line\n\nEnd"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            assert shown.plain(0,shown.here())=="$word tail"
+            assert shown.links.len()==1 && shown.links[0].url=="https://x.test"
+            assert shown.look_at(1).bits & style!=0
+            let reveal=p.focus(tree,doc.text(),4)
+            defer reveal.close()
+            assert reveal.found && reveal.shown.plain(0,reveal.shown.here())==line
+        }
+    }
+}
+
+test "Read and Live give inline and display math the same source" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for raw in ["Before $$x^2$$ after","Before $$`x^2`$$ after","Before $$$$x^2$$$$ after","$$$$\nx^2\n$$$$\n"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            for writing in [false,true] {
+                if writing { p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0) }
+                while !p.settle(tree,doc.text()) {}
+                let formulas: Vec<str>=[]
+                for block in p.blocks {
+                    for item in block.laid.shown.items {
+                        if item.thing is .Formula { source,display } {
+                            assert display==raw.contains("$$$$")
+                            formulas.push(source.trim().clone())
+                        }
+                    }
+                }
+                assert formulas==["x^2"]
+            }
+        }
+    }
+}
+
+test "Live references use the chosen label and ignore code, unused alt labels and explicit targets" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="![alt][ONE] ![alt](./inline.png) `[one]` [two][] [one]\n\n[alt]: ./unused.png\n[one]: ./one.png\n[two]: ./two.png\n\nEnd"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        let shown: view Shown=p.blocks[0].laid.shown
+        let images: Vec<str>=[]
+        for item in shown.items {
+            if item.thing is .Picture { address,.. } { images.push(address.clone()) }
+        }
+        assert images==["./one.png","./inline.png"]
+        assert shown.links.len()==2
+        assert shown.links[0].url=="./two.png" && shown.links[1].url=="./one.png"
+        assert shown.plain(0,shown.here()).contains("[one] two one")
+    }
+}
+
+test "Live table links use the document destination and the multiline title inside a container" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for def in ["> [site]: ./logo.png\n>   \"Nested title\"","- [site]: ./logo.png\n    \"Nested title\""] {
+            let raw="| Link |\n| --- |\n| [Site][site] |\n\n$def\n\nEnd"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            assert shown.links.len()==1 && shown.links[0].url=="./logo.png"
+            assert shown.links[0].title=="Nested title"
+        }
+    }
+}
+
+test "Live keeps the footnote label in both positions and Read retains its numbers" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for name in ["n","long-name"] {
+            let raw="See [^$name].\n\n[^$name]: word\n\nEnd"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let original=p.theme.clone()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            assert shown.plain(0,shown.here())=="See [^$name]."
+            assert shown.look_at(4).bits & NOTE_LABEL!=0 && shown.links[0].note==1
+            let found=false
+            for block in p.blocks {
+                let laid: view Laid=block.laid
+                if laid.shown.note_marker=="[^$name]:" {
+                    assert laid.labels[0].width>0.0 && laid.labels[0].base==laid.rows[0].base
+                    assert laid.labels[0].size==p.theme.size*0.82
+                    found=true
+                }
+            }
+            assert found
+            p.change(tree,doc.text(),move original,560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let read: view Shown=p.blocks[0].laid.shown
+            assert read.plain(0,read.here())=="See 1."
+        }
+    }
+}
+
+test "Live marks unresolved references without inventing a destination" {
+    let raw="Text[^long-name] here.\n\nEnd"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let leaf=markdown.Token { from:0,to:0,kind:markdown.PARA,value:0 }
+    let shown=read_block(tree,doc.text(),Facts.new(),leaf,0,raw.len(),true,code.rules(),code.light(),true)
+    assert shown.plain(0,shown.here())=="Text[^long-name] here."
+    assert shown.links.is_empty() && shown.look_at(4).bits & NOTE_LABEL!=0
+}

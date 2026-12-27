@@ -10,13 +10,15 @@ def source(text):
     return "source-bytes " + text.replace("\r", "␍").replace("\n", "␊").replace(" ", "␠")
 
 
-def prove(cases):
+def prove(cases, *, state=None):
     assert os.environ["MAC_SLOT_HELD"]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve() / "session-proof"
         root.mkdir()
         (root/"profile").mkdir()
         (root/"profile/config").write_text("autosave = false\n")
+        if state is not None:
+            (root/"profile/state").write_text(state)
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"profile"),
                    SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
         steps = root/"steps"

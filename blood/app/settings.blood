@@ -19,6 +19,7 @@ pub struct Settings {
     priv exists: bool = false
     reload: bool = false
     retry: u64 = 0
+    find_pattern: bool = false
     pub zoom: f32
     pub frame: [f32; 4]
     sidebar: f32 = DEFAULT_SIDE
@@ -47,7 +48,8 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
     s.state_was = file_text("${s.dir}/state")
     for l in s.state_was.clone().lines() {
         let (key, value) = pair(l)
-        if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.5,3.0).to_f32() }
+        if key=="find-pattern" { s.find_pattern=value=="true" }
+        if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.7,1.8).to_f32() }
         if key=="across" || key=="stacked" {
             let ratio=std.num.clamp(std.num.parse_u64(value) ?? 50,20,80).to_u32()
             if key=="across" { s.across=ratio } else { s.stacked=ratio }
@@ -105,6 +107,7 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 /// Writes what changed.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
     let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    if s.find_pattern { state.push("find-pattern = true\n") }
     if s.across!=50 { state.push("across = ${s.across}\n") }
     if s.stacked!=50 { state.push("stacked = ${s.stacked}\n") }
     if s.section!=0 { state.push("section = ${s.section}\n") }
@@ -263,6 +266,8 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
         for p in mut d.panes {
             if (!prefs.folders && p.picker.kind == SIBLINGS) ||
                 (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
+            if before.tab_side!=prefs.tab_side { p.tab_changed=true }
+            if p.picker.kind==TAB_LIST && (!prefs.tab_side || prefs.tab_collapsed) { p.dismiss_picker() }
             p.keep_info = prefs.keep_info
             p.editor.source.wrap = prefs.wrap
             p.editor.source.numbers = prefs.numbers

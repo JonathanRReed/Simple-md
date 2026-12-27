@@ -24,3 +24,137 @@ test "GitHub style fixes body metrics and changing colors replaces old blocks" {
         assert p.theme.size == 38.0
     }
 }
+
+test "reading styles keep heading margins, type scales, rules and prose spacing" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="A\n\nB\n\n# One\n\nC\n\n## Two\n\nD\n\n### Three\n\nE\n\n#### Four\n\nF\n\n##### Five\n\nG\n\n###### Six\n\nH"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        for github in [false,true] {
+            let t=Theme.styled(false,1.0,Appearance { github })
+            let read=read_document(tree,doc.text(),t.measures(1200.0))
+            let p=Page.open(move read,t.clone(), "/",1200.0,3000.0,1.0)
+            defer p.forget_all()
+            while !p.settle(tree,doc.text()) {}
+            let expected: [f32;6]=if github { [2.0,1.5,1.25,1.0,0.875,0.85] } else { [2.05,1.55,1.25,1.08,0.83,0.67] }
+            assert p.blocks.len()==14
+            assert std.f32.abs(p.blocks[1].laid.top-if github { 16.0 } else { t.size*0.9 })<0.01
+            for i in 1u64..=6 {
+                let h=t.heading(i.to_u32())
+                assert h.size==expected[i-1]
+                let block: view Laid=p.blocks[i*2].laid
+                let after=p.blocks[i*2+1].laid.top
+                if github {
+                    assert h.line==1.25 && block.top==24.0 && after==16.0
+                    assert (block.marks.len()==1)==(i<=2)
+                    if i<=2 { assert block.marks[0].h==1.0 && block.marks[0].w==p.room.width }
+                } else {
+                    assert std.f32.abs(block.top-t.size*h.size*1.8)<0.01
+                    assert std.f32.abs(after-t.size*h.size*0.55)<0.01
+                }
+            }
+        }
+    }
+}
+
+test "reading styles size table cells and indent lists from the edge of the column" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="- Walk\n\n|A|B|\n|---|---|\n|a|b|\n|c|d|"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        for github in [false,true] {
+            let t=Theme.styled(false,1.0,Appearance { github })
+            let read=read_document(tree,doc.text(),t.measures(1200.0))
+            let p=Page.open(move read,t.clone(),"/",1200.0,1200.0,1.0)
+            defer p.forget_all()
+            while !p.settle(tree,doc.text()) {}
+            assert p.blocks[0].laid.rows[0].x==t.size*if github { 2.0 } else { 1.5 }
+            let grid: view Laid=p.blocks[1].laid
+            assert grid.cell_boxes.len()==6
+            for cell in grid.cell_boxes {
+                let row=grid.rows[cell.first]
+                assert std.f32.abs(row.x-cell.rect.x-if github { 13.0 } else { 12.0 })<0.01
+                assert std.f32.abs(row.top-cell.rect.y-if github { 6.0 } else { 8.0 })<0.01
+            }
+            if github {
+                let borders=0u64
+                let stripes=0u64
+                for mark in grid.marks {
+                    if mark.w==1.0 && mark.fill==solid(t.rule,OPAQUE) { borders+=1 }
+                    if mark.fill==solid(t.table_back,OPAQUE) { stripes+=1 }
+                }
+                assert borders==9 && stripes==1
+            }
+        }
+    }
+}
+
+test "reading styles preserve quote, heading and table type" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for github in [false,true] {
+            let t=Theme.styled(false,1.0,Appearance { github })
+            let me=Side { leaf:markdown.Token { kind:markdown.PARA,from:0,to:1,value:0 },frames:[] }
+            let normal=text_style(t,t.size,me)
+            let cells=table_style(normal,t)
+            assert cells.size==t.size*if github { 1.0 } else { 0.9 }
+            assert cells.tabular!=github && cells.line==cells.size*1.5
+            assert heading_style(normal,t,5).ink==normal.ink
+            let ink=if github { solid(t.muted,OPAQUE) } else { normal.ink }
+            assert heading_style(normal,t,6).ink==ink
+            me.frames.push(Frame { kind:markdown.QUOTE,from:0,value:0 })
+            let quote=text_style(t,t.size,me)
+            assert (quote.bits&ITALIC!=0)!=github && quote.ink==ink
+        }
+    }
+}
+
+// themes.py checks these exact foreground/background pairs against WCAG
+// and verifies the generated palettes. Check both layout paths use them.
+test "alert titles and MDX ink use the tested palette in both reading styles" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="> [!NOTE]\n> North\n\n> [!TIP]\n> South\n\n> [!IMPORTANT]\n> East\n\n> [!WARNING]\n> West\n\n> [!CAUTION]\n> Center"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        for family in 0u32..4 {
+            for dark in [false,true] {
+                for github in [false,true] {
+                    let t=Theme.styled(dark,1.0,Appearance { family,github })
+                    let colors=palette(family,dark)
+                    let syntax=t.syntax()
+                    assert t.ink==colors.ink && t.back==colors.back && t.code_back==colors.code_back
+                    assert syntax.keyword==colors.keyword && syntax.string==colors.string_ink
+                    assert syntax.comment==colors.comment && syntax.name==colors.name && syntax.parameter==colors.type_ink
+                    let accents=[colors.number,colors.string_ink,colors.name,colors.type_ink,colors.keyword]
+                    let read=read_document(tree,doc.text(),t.measures(900.0))
+                    let p=Page.open(move read,t,"/",900.0,1300.0,1.0)
+                    defer p.forget_all()
+                    while !p.settle(tree,doc.text()) {}
+                    assert p.blocks.len()==5
+                    for i in 0u64..5 {
+                        let l: view Laid=p.blocks[i].laid
+                        let ink=solid(mix(colors.ink,accents[i],35),OPAQUE)
+                        let fill=solid(mix(accents[i],colors.back,8),OPAQUE)
+                        assert l.icons.len()==1 && l.icons[0].rgba==ink
+                        let found=false
+                        for m in l.marks { if m.fill==fill { found=true } }
+                        assert found
+                    }
+                }
+            }
+        }
+    }
+}

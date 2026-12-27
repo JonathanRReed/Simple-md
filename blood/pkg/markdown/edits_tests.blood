@@ -134,3 +134,31 @@ test "opening across pages then closing in the middle reveals the suffix" {
         }
     }
 }
+
+test "metadata boundaries after random edits agree with a new parse" {
+    let seed=9u64
+    let yaml="title: Long\nnotes: |\n${"  *filler* [logo]: ./meta.png # not a heading\n".repeat(7)}"
+    let body="\n# Body *here*\n\n[logo]: ./real.png\n\nSelect this text.\n"
+    let insert=["x","\n","---\n","\n---\n","...","-","\n\n"," "]
+    for raw in ["---\n${yaml}---\n$body","---\ntitle: open\n\n${body.repeat(3)}","# Plain\n\n${body.repeat(3)}"] {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=parse(raw,Options.github())
+        defer tree.close()
+        for _ in 0..500u64 {
+            seed=(seed*1664525+1013904223)&0xffffffff
+            let a=seed%(tree.len+1)
+            seed=(seed*1664525+1013904223)&0xffffffff
+            let b=a
+            if seed%4==0 {
+                seed=(seed*1664525+1013904223)&0xffffffff
+                b=std.num.min(tree.len,a+seed%12)
+            }
+            seed=(seed*1664525+1013904223)&0xffffffff
+            let delta=doc.replace(a,b,insert[seed%8])?
+            let (next,_)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            assert check_same(tree,doc.text().bytes(0,doc.text().len())).wrong==""
+        }
+    }
+}

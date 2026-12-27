@@ -157,3 +157,42 @@ test "reader counts exclude YAML selections and reference destinations" {
     assert summarize("---\ntitle: \"\"\n---\n# Heading").title_of("x.md")=="Heading"
     assert summarize("---\ntitle: unfinished\n# Heading").title_of("x.md")=="Heading"
 }
+
+test "a reader selection counts the visible stars in literal prose once" {
+    for raw in ["Before `*literal*` after","Before \\*literal\\* after"] {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let start=if raw.contains("`") { 8u64 } else { 7u64 }
+        let stop=raw.len()-if raw.contains("`") { 7u64 } else { 6u64 }
+        let chosen=Summary.selection(tree,start,stop)
+        chosen.step(tree,doc.text())
+        assert chosen.words==1 && chosen.characters==9
+        let empty=Summary.selection(tree,start,start)
+        empty.step(tree,doc.text())
+        assert empty.words==0 && empty.characters==0
+    }
+}
+
+test "footnote labels count with prose and a selected reference has no brackets" {
+    let raw="Hello[^1].\n\n[^1]: First **note**.\n\n    Second paragraph."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let whole=summarize(raw)
+    let selected=Summary.selection(tree,5,9)
+    selected.step(tree,doc.text())
+    assert (whole.words,whole.characters,selected.words,selected.characters)==(5u64,24u64,1u64,2u64)
+}
+
+test "prose count distinguishes a link definition from a sentence in a note" {
+    for (tail,words,characters) in [("word",2u64,6u64),("First note.",5,22),
+        ("one line\n    next line",7,29),("word\n    second line",2,6),
+        ("first note.\n\n    Second paragraph.",5,22),("Moon and stars",6,25)] {
+        let total=summarize("See[^n].\n\n[^n]: $tail")
+        assert total.words==words
+        assert total.characters==characters
+    }
+}

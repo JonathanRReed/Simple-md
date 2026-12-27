@@ -48,6 +48,7 @@ pub struct Mark {
     pub area: u32
     /// Bit 0: it goes on above the block, bit 1: below. There it has no corners.
     pub cut: u8
+    pub task: bool = false
     pub quiet: bool
 }
 
@@ -133,8 +134,12 @@ pub struct Laid {
     pub texts: Vec<u32>
 }
 
+/// Only a decoded, visible local picture can be kept while its URL is edited.
+pub struct HeldImage { pub path: str, pub start: u64, pub stop: u64, pub w: f32, pub h: f32 }
+
 /// What a layout depends on besides the document and the theme.
 pub struct Room {
+    pub editing: Option<HeldImage> = .None
     /// The column of text.
     pub width: f32
     /// Where relative addresses of pictures start.
@@ -190,10 +195,14 @@ pub fn plain_mark(x: f32, y: f32, w: f32, h: f32, fill: u32) -> Mark {
     Mark { x, y, w, h, fill, edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0], area: 0, cut: 0, quiet: false }
 }
 
-priv fn text_style(t: Theme, em: f32, me: Side) -> Style {
+fn text_style(t: Theme, em: f32, me: Side) -> Style {
     let bits: u32 = 0
-    for f in me.frames { if !t.github && f.kind == markdown.QUOTE && f.value == 0 { bits |= ITALIC } }
     let noted = em < t.size
+    for f in me.frames {
+        if f.kind==markdown.QUOTE && f.value==0 {
+            if t.github { noted=true } else { bits|=ITALIC }
+        }
+    }
     Style { size: em, line: em * if t.github { 1.5 } else if t.line == t.size * 1.68 { 1.68 } else { t.line / t.size }, weight: 400, ink: solid(if noted { t.muted } else { t.ink }, OPAQUE), bits, face: if t.github { 1 } else { t.reading_face }, tabular: false, track: 0.0 }
 }
 
@@ -271,7 +280,7 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
         let look = if i < shown.looks.len() { shown.looks[i] } else { Look { to, bits: 0 } }
         let end = std.num.min(look.to, to)
         while b < boxes.len() && boxes[b].at < at { b += 1 }
-        let ink = if look.link > 0 { solid(t.link, OPAQUE) } else if look.ink != 0 { solid(look.ink, OPAQUE) } else if look.bits & MUTED != 0 { solid(t.muted, OPAQUE) } else { s.ink }
+        let ink = if look.link > 0 || look.bits & NOTE_LABEL!=0 { solid(t.link, OPAQUE) } else if look.ink != 0 { solid(look.ink, OPAQUE) } else if look.bits & MUTED != 0 { solid(t.muted, OPAQUE) } else { s.ink }
         if b < boxes.len() && boxes[b].at < end {
             if boxes[b].at > at { end = boxes[b].at } else {
                 let x: view Boxed = boxes[b]
@@ -384,7 +393,7 @@ priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
                 box.radii = [5.0, 5.0, 5.0, 5.0]
                 out.marks.push(area_mark(box, r.area))
             }
-            let ink = if look.link > 0 { solid(t.link, OPAQUE) } else { s.ink }
+            let ink = if look.link > 0 || look.bits & NOTE_LABEL!=0 { solid(t.link, OPAQUE) } else { s.ink }
             if bits & STRIKE != 0 { out.marks.push(area_mark(plain_mark(a, r.base - s.size * 0.27, b - a, std.num.max(s.size * 0.06, 1.0), ink), r.area)) }
             if (look.link > 0 && bits & SUP == 0 || bits & UNDER != 0) && !only_box(out.shown, from, end) { underline(mut out, r, from, end, a, b, s, ink) }
         }

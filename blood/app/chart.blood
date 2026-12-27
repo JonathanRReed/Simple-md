@@ -1,4 +1,4 @@
-/// Draw a diagram on the same workers as local pictures. The scene never leaves the worker.
+/// Share diagram layout and drawing between picture workers and PDF output.
 namespace app
 
 @repr(C) @derive(Copy)
@@ -22,6 +22,27 @@ priv shareable extern service ChartInk {
     fn paint(ops: [Ink], labels: [u8], w: u32, h: u32, scale: f32, mut pixels: [u8]) -> u32 = "sm_chart"
 }
 
+// Worker and print paths use the same drawing operations. The non-shareable
+// Mac service stays off the worker threads.
+priv service Brush {
+    fn advances(source: [u8], mut widths: [f32])
+    fn paint(ops: [Ink], labels: [u8], w: u32, h: u32, scale: f32, mut pixels: [u8]) -> u32
+}
+
+priv layer ScreenBrush: Brush needs { ChartInk } {
+    fn advances(source: [u8], mut widths: [f32]) { ChartInk.advances(source,mut widths) }
+    fn paint(ops: [Ink], labels: [u8], w: u32, h: u32, scale: f32, mut pixels: [u8]) -> u32 {
+        ChartInk.paint(ops,labels,w,h,scale,mut pixels)
+    }
+}
+
+layer PaperBrush: Brush needs { Mac } {
+    fn advances(source: [u8], mut widths: [f32]) { Mac.advances(source,mut widths) }
+    fn paint(ops: [Ink], labels: [u8], w: u32, h: u32, scale: f32, mut pixels: [u8]) -> u32 {
+        Mac.paint(ops,labels,w,h,scale,mut pixels)
+    }
+}
+
 /// TextMeasure is pure, so get the Charter advances before layout.
 priv struct Charter { widths: Map<u64, f32> }
 
@@ -36,9 +57,9 @@ impl mermaid.TextMeasure for Charter {
     }
 }
 
-priv fn measure_chart(src: str) -> Charter needs { ChartInk } {
+priv fn measure_chart(src: str) -> Charter needs { Brush } {
     let widths = Vec.filled<f32>(src.len(), 0.0)
-    ChartInk.advances(src, mut widths)
+    Brush.advances(src, mut widths)
     let m = Charter { widths: Map.new() }
     let i: u64 = 0
     for c in src.chars() {
@@ -55,6 +76,10 @@ fn chart(path: str, t: page.Theme) -> Decoded needs { ChartInk } {
 }
 
 fn chart_output(path: str, t: page.Theme, vector: bool) -> Decoded needs { ChartInk } {
+    provide { ScreenBrush } { return draw_chart(path,t,vector) }
+}
+
+fn draw_chart(path: str, t: page.Theme, vector: bool) -> Decoded needs { Brush } {
     if path.len()>262146 {
         return Decoded { path:path.clone(),w:0,h:0,pixels:[],chart:.Some(page.Chart { w:0.0,h:0.0,error:"Line 1: expected at most 262144 bytes" }) }
     }
@@ -94,7 +119,7 @@ fn chart_output(path: str, t: page.Theme, vector: bool) -> Decoded needs { Chart
     out
 }
 
-priv fn paint_chart(d: diagram.Drawing, scale: f32, mut out: Decoded) -> bool needs { ChartInk } {
+priv fn paint_chart(d: diagram.Drawing, scale: f32, mut out: Decoded) -> bool needs { Brush } {
     let s: view mermaid.Scene = d.scene
     let ops: Vec<Ink> = []
     let names = std.bytes.Bytes.new()
@@ -124,5 +149,5 @@ priv fn paint_chart(d: diagram.Drawing, scale: f32, mut out: Decoded) -> bool ne
         ops.push(Ink { kind: if d.vertical_label == .Some(i) { 6 } else { 5 }, rgba: color.to_rgba_u32(l.color), x: l.x, y: l.y, w: l.w, h: l.h, a: l.font.size_pt, b: align, line:l.font.weight.to_f32(), dash:if l.font.italic { 1.0 } else { 0.0 }, start: names.len().to_u32(), count: l.text.len().to_u32() })
         names.push_str(l.text)
     }
-    ChartInk.paint(ops, names.view_of(), out.w, out.h, scale, mut out.pixels) != 0
+    Brush.paint(ops, names.view_of(), out.w, out.h, scale, mut out.pixels) != 0
 }

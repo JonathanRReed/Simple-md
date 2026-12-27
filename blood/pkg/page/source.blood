@@ -35,6 +35,7 @@ pub struct Source {
     pub pitch: f32 = 23.0
     pub gutter: f32 = 0.0
     pub height: f32 = 0.0
+    pub plain_message: bool = false
     pub numbers: bool = false
     pub wrap: bool = true
     pub horizontal: f32 = 0.0
@@ -125,7 +126,7 @@ priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.S
 /// Keep one preceding logical line for vertical motion. Scroll positions are
 /// source offsets, including when the top row starts inside a wrapped line.
 pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: Theme, width: f32, height: f32,
-    head: u64, reveal: bool) needs { Shaper } {
+    head: u64, reveal: bool, reveal_margin: f32 = 0.0) needs { Shaper } {
     let old = std.mem.take(mut s.cache)
     s.rows.clear()
     s.height = height
@@ -142,7 +143,8 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         if s.before_fold(cursor) != cursor { s.folds.clear() }
     }
     let at = s.before_fold(c.point_at(s.top).line)
-    let line = s.before_fold(at.saturating_sub(1))
+    let extra=std.num.min((capacity-1)/2,std.f32.ceil(reveal_margin/s.pitch).to_u64())
+    let line = s.before_fold(at.saturating_sub(1+extra))
     let start = 0u64
     while line < c.line_count() {
         let span = c.line_span(line)
@@ -158,7 +160,9 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         }
         let raw = c.bytes(span.from, span.to)
         let lines: Vec<Line> = []
-        let runs = source_runs(tree, c, t, span, font.id, mut s.rules)
+        let runs: Vec<Run> = if s.plain_message {
+            [Run { to: raw.len().to_u32(), font: font.id, rgba: solid(t.ink,255) }]
+        } else { source_runs(tree, c, t, span, font.id, mut s.rules) }
         let id = 0u32
         let generation = 0u64
         let plain = t.custom_code=="" && for b in raw { if b < 32 || b > 126 { break false } } else { true }
@@ -192,17 +196,17 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         line = s.after_fold(line+1)
     }
     for entry in old { if entry.id != 0 { Shaper.drop(entry.id) } }
-    if reveal {
+    if reveal || extra>0 {
         if s.row(head) is .Some(i) {
-            if i < start { start = i }
-            if i >= start + capacity { start = i + 1 - capacity }
+            if i < start+extra { start = i.saturating_sub(extra) }
+            if i+extra >= start+capacity { start = i+extra+1-capacity }
             if !s.wrap {
                 let x = s.rows[i].caret(head)
                 s.horizontal = std.num.max(0.0, std.num.clamp(s.horizontal, x - width + 18.0, x - left))
             }
-        } else {
+        } else if reveal {
             s.top = head
-            return s.layout(tree, c, t, width, height, head, false)
+            return s.layout(tree, c, t, width, height, head, false, reveal_margin)
         }
     }
     if s.wrap { s.horizontal = 0.0 }

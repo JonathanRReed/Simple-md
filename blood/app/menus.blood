@@ -306,12 +306,12 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(LIVE, "Live Preview", "1", CMD | ALT)
         book.item(SIDE, "Side by Side", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)
-        book.item(LINE_NUMBERS, "Line Numbers", "", 0)
+        book.item(LINE_NUMBERS, "Source Line Numbers", "", 0)
         book.item(FOLD, "Fold", "", 0)
         book.item(UNFOLD, "Unfold", "", 0)
         book.item(FOLD_ALL, "Fold All Sections", "", 0)
         book.item(UNFOLD_ALL, "Unfold All", "", 0)
-        book.item(WRAP, "Wrap Lines", "", 0)
+        book.item(WRAP, "Wrap Source Lines", "", 0)
         book.item(0, "", "", 0)
     }
     book.item(LOCK, "Lock for Review", "", 0)
@@ -383,7 +383,10 @@ fn menu_book(editable: bool) -> MenuBook {
 /// What the menus show as possible and chosen. Only changes go to AppKit.
 @derive(Copy, Eq)
 pub struct MenuState {
+    wrap: bool = true
+    numbers: bool = false
     folders: bool = false
+    folder_menu: bool = true
     links: bool = false
     editing: bool = false
     watch: bool = false
@@ -422,17 +425,29 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.folders != now.folders { for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,if now.folders { 1 } else { 0 },0) } }
+    if first || was.folders!=now.folders || was.folder_menu!=now.folder_menu {
+        // 2 hides a command entirely. Without a document, keep it visible but disabled.
+        let enabled=if !now.folder_menu { 2u32 } else if now.folders { 1u32 } else { 0u32 }
+        for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
+    }
     if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
-    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
+    if first || was.page!=now.page { for t in [COPY_SOURCE,COPY_RICH,COPY_HTML] { Mac.state(t,if now.page { 1 } else { 0 },0) } }
+    if first || was.picked != now.picked { for t in [COPY, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
-    for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if now.editing { 1 } else { 0 },0) }
+    let writing=now.editing && !now.locked
+    for tag in [BOLD,ITALIC,LINK,HEADING,CODE,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN] {
+        Mac.state(tag,if writing { 1 } else { 0 },0)
+    }
+    Mac.state(TASK,if writing || (now.reader && now.writable) { 1 } else { 0 },0)
+    for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
     for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if now.source { 1 } else { 0 },0) }
     for tag in [UNDO_SELECTION,REDO_SELECTION] { Mac.state(tag,if now.source { 1 } else { 0 },0) }
     Mac.state(COMPLETE_LINK,if now.editing { 1 } else { 0 },0)
     Mac.state(VIM_KEYS,if now.editing { 1 } else { 0 },0)
     Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
     Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)
+    Mac.state(WRAP,1,if now.wrap { 1 } else { 0 })
+    Mac.state(LINE_NUMBERS,1,if now.numbers { 1 } else { 0 })
     Mac.state(WRAP_CODE,if now.fence { 1 } else { 0 },if now.wrapped { 1 } else { 0 })
     Mac.state(COPY_CODE,if now.fence { 1 } else { 0 },0)
     Mac.state(REGEX,if now.reader { 1 } else { 0 },if now.pattern { 1 } else { 0 })
@@ -450,7 +465,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
     Mac.state(REVERT,if now.saved && !now.locked && !now.missing { 1 } else { 0 },0)
     if first || was.locked != now.locked {
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,UNDO,REDO,CUT,BOLD,ITALIC,LINK,HEADING,CODE,TASK,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN,REPLACE,PASTE] {
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,UNDO,REDO,CUT,REPLACE,PASTE] {
             Mac.state(tag,if now.locked { 0 } else { 1 },0)
         }
     }
