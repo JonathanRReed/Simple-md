@@ -76,6 +76,16 @@ partly('app/proof/export_details.py','OUT-35')
 for key in 'OUT-35'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' Counts aliases once. Repeated occurrences still encode separately.'
 works('app/proof/cli_export.py','OUT-25')
+works('app/proof/finished_file.py','READ-64 OUT-52 OUT-19 OUT-21')
+partly('app/proof/finished_file.py','OUT-15 OUT-16 OUT-17 OUT-20 OUT-22 OUT-53')
+for key in 'OUT-15 OUT-16 OUT-17 OUT-20 OUT-22 OUT-53'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Each modal export prepares a fresh file. The private pasteboard test stops before a Finder drop.'
+partly('app/proof/finished_file.py','OUT-48')
+for key in 'OUT-48'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks both error buttons. The test cancels without a live retry.'
+partly('app/proof/finished_file.py','OUT-57')
+for key in 'OUT-57'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks the suggested name and source folder. Finder and the live save panel remain untested.'
 counts = Counter()
 missing = Counter()
 unmapped = []

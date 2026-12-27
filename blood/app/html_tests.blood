@@ -1,6 +1,7 @@
 namespace app
 
 priv layer NoImages: HtmlImages {
+    fn expired() -> bool { false }
     fn language(_raw: str) -> str { "en" }
     fn png(_path: str, _width: f32, _height: f32) -> str { "" }
 }

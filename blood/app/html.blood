@@ -3,6 +3,7 @@
 namespace app
 
 service HtmlImages {
+    fn expired() -> bool
     fn language(raw: str) -> str
     fn png(path: str, width: f32, height: f32) -> str
 }
@@ -226,6 +227,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
     let frames: Vec<page.Frame> = []
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
+        if HtmlImages.expired() { return "" }
         containers(mut out,frames,l.print_frames,p.facts)
         frames = std.mem.take(mut l.print_frames)
         if l.callout!="" { out.push("<strong>${escaped(l.callout)}</strong><br/>") }

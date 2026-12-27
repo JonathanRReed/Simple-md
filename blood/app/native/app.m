@@ -614,6 +614,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "sheet.inc"
 #include "settings.inc"
 
+static BOOL checkLease(void);
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
@@ -623,6 +624,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"expire-copy"]) return checkLease();
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
         if ([step isEqual:@"settings-toggle"]) {
             [preferences.disclosure performClick:nil];
@@ -851,9 +853,7 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_
     @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap); }
 }
 
-uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
-    @autoreleasepool { return savePanel(root,n,text_of(name,m),out,cap) % cap; }
-}
+#include "export.inc"
 
 // Values return to Blood, which owns the edit and the undo step.
 uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
