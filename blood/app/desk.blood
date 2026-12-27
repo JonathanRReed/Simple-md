@@ -425,6 +425,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.stage.tidy()
         p.stage.tidy()
         p.split.clear()
+        Mac.cancel_nearby(p.id)
         p.drop_pictures()
         p.photos.close(p.host)
         if p.selected { windows.push(p.sh) }
@@ -538,10 +539,18 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     }
                 }
             }
+            17 => if d.pane_of(o.host,0) is .Some(k) {
+                if d.panes[k].picker.kind==QUICK && d.panes[k].choice==o.tag {
+                    d.panes[k].picker.roots.push("$path/")
+                }
+            }
             7 => if d.pane_of(o.host,0) is .Some(k) {
                 if (d.panes[k].picker.kind==QUICK || d.panes[k].picker.kind==PALETTE) && d.panes[k].choice==o.tag {
                     if path!="" {
-                        for file in path.lines() { d.panes[k].picker.file(file,0) }
+                        for file in path.lines() {
+                            if d.panes[k].picker.items.len()>=20000 { break }
+                            d.panes[k].picker.file(file,0)
+                        }
                     } else {
                         d.panes[k].picker.loading = false
                         d.panes[k].picker.filter()

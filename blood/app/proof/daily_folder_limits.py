@@ -65,7 +65,7 @@ int main(void) {
         assert(!readFolder(@"notes",NO,&error).count && [error containsString:@"20,000"]);
         NSMutableArray *paths=[NSMutableArray array];
         unsigned left=20000;
-        collectNotes(open("notes",O_RDONLY|O_DIRECTORY),@"notes",0,&left,paths);
+        collectNotes(open("notes",O_RDONLY|O_DIRECTORY),@"notes",0,&left,paths,nil);
         assert(left==0 && paths.count<=20000 && paths.count>=19998);
     }
 }

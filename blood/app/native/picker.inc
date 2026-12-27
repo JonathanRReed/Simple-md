@@ -134,12 +134,12 @@ void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *
 // A bounded fallback for folders without an index. Read directory entries
 // only. Never follow a link or enter a package, hidden folder or dependency.
 static void collectNotes(int fd, NSString *folder, unsigned depth, unsigned *left,
-                         NSMutableArray<NSString *> *paths) {
+                         NSMutableArray<NSString *> *paths, NSProgress *scan) {
     if (fd < 0) return;
     DIR *dir = fdopendir(fd);
     if (!dir) { close(fd); return; }
     struct dirent *entry;
-    while (*left && (entry = readdir(dir))) {
+    while (*left && !scan.cancelled && (entry = readdir(dir))) {
         --*left;
         if (entry->d_name[0] == '.') continue;
         NSString *name = [NSString stringWithUTF8String:entry->d_name];
@@ -150,7 +150,7 @@ static void collectNotes(int fd, NSString *folder, unsigned depth, unsigned *lef
             [paths addObject:path];
         } else if (entry->d_type == DT_DIR && depth < 6 && ![name isEqual:@"node_modules"] && ![ext isEqual:@"app"]) {
             int child = openat(fd,entry->d_name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            collectNotes(child,path,depth+1,left,paths);
+            collectNotes(child,path,depth+1,left,paths,scan);
         }
     }
     closedir(dir);
@@ -165,10 +165,25 @@ static BOOL nearbyRoot(NSString *path, NSString *home) {
     return ![base hasPrefix:folder] && ![folder hasPrefix:[base stringByAppendingString:@"library/"]];
 }
 
+#include "index.inc"
 uint64_t sm_project(const uint8_t *, size_t, uint8_t *, size_t);
+
+static NSMutableDictionary<NSNumber *,NSProgress *> *searches;
+void sm_cancel_nearby(uint64_t host) {
+    @synchronized (NSProgress.class) {
+        [searches[@(host)] cancel];
+        [searches removeObjectForKey:@(host)];
+    }
+}
 
 void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
     @autoreleasepool {
+        sm_cancel_nearby(host);
+        NSProgress *scan=[NSProgress discreteProgressWithTotalUnitCount:1];
+        @synchronized (NSProgress.class) {
+            if (!searches) searches=[NSMutableDictionary new];
+            searches[@(host)]=scan;
+        }
         NSArray *folders = [text_of(path,n) componentsSeparatedByString:@"\n"];
         dispatch_async(folderQueue(), ^{
             @autoreleasepool {
@@ -177,7 +192,7 @@ void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
                 NSString *home = NSHomeDirectory();
                 NSMutableSet *indexed = [NSMutableSet set];
                 for (NSString *base in folders) {
-                    if (!left || indexed.count >= 32) break;
+                    if (scan.cancelled || !left || indexed.count >= 32) break;
                     if (!nearbyRoot(base.stringByStandardizingPath,home)) continue;
                     uint8_t project[PATH_MAX+1];
                     size_t size = sm_project((const uint8_t *)base.UTF8String,strlen(base.UTF8String),project,sizeof project);
@@ -187,10 +202,16 @@ void sm_nearby(uint64_t host, int32_t turn, const uint8_t *path, size_t n) {
                     int fd = open(folder.fileSystemRepresentation,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
                     char physical[PATH_MAX];
                     if (fd >= 0) {
-                        if (!fcntl(fd,F_GETPATH,physical) && nearbyRoot([NSString stringWithUTF8String:physical],home))
-                            collectNotes(fd,folder,0,&left,paths);
-                        else close(fd);
+                        if (!fcntl(fd,F_GETPATH,physical) && nearbyRoot([NSString stringWithUTF8String:physical],home)) {
+                            if (size) add(17,turn,host,folder);
+                            if (gitNotes(fd,folder,&left,paths,scan)) close(fd);
+                            else collectNotes(fd,folder,0,&left,paths,scan);
+                        } else close(fd);
                     }
+                }
+                @synchronized (NSProgress.class) {
+                    if (searches[@(host)]!=scan) return;
+                    [searches removeObjectForKey:@(host)];
                 }
                 [paths sortUsingSelector:@selector(localizedStandardCompare:)];
                 NSMutableString *batch = [NSMutableString string];

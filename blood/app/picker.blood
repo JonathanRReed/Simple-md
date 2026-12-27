@@ -32,6 +32,7 @@ struct Picker {
     loading: bool = false
     scanned: bool = false
     known: Map<str,bool> = Map.new()
+    roots: Vec<str> = []
     initial: u64 = 0
     items: Vec<Choice> = []
     rows: Vec<u64> = []
@@ -182,7 +183,13 @@ fn Picker.filter(mut p: Picker) {
         if (p.kind==QUICK || p.kind==PALETTE) && q=="" && p.scanned && scores.len()>=p.initial { break }
         let score = rank(x.title, q)
         // Loose letters would match almost any long folder path.
-        if score == 9 && !x.path.is_empty() && x.path.lower().contains(q) { score = 4 }
+        if score==9 && !x.path.is_empty() {
+            let from=0u64
+            if p.kind==QUICK {
+                for root in p.roots { if x.path.starts_with(root) { from=root.len(); break } }
+            }
+            if x.path[from..x.path.len()].lower().contains(q) { score=4 }
+        }
         scores.push(score)
     }
     for score in 0..5u64 {
@@ -307,6 +314,7 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
 }
 
 fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
+    Mac.cancel_nearby(p.id)
     p.picker = Picker {}
     p.dirty = true
     Mac.picker(p.host, 0)
