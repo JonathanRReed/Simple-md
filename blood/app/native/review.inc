@@ -116,15 +116,17 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
             [pair addSubview:button];
         }
         [pair jump:nil];
-        if (testBoard) {
-            fprintf(stderr,"compare %s stacked %d\n",pair.position.stringValue.UTF8String,narrow);
-            return 0;
-        }
         alert.accessoryView = pair;
         [alert addButtonWithTitle:@"Save As…"];
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:@"Use Disk Version"];
         [alert addButtonWithTitle:@"Save My Version"];
+        if (testBoard) {
+            fprintf(stderr,"compare %s stacked %d\n",pair.position.stringValue.UTF8String,narrow);
+            const char *path = getenv("SMD_COMPARE_PICTURE");
+            if (path) { [alert layout]; framePicture(alert.window,@(path),NO); }
+            return 0;
+        }
         NSInteger choice = [alert runModal] - NSAlertFirstButtonReturn;
         return choice == 0 ? 53 : choice == 2 ? 61 : choice == 3 ? 60 : 0;
     }

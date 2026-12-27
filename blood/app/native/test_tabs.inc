@@ -88,3 +88,23 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
     [bar mouseUp:mouse(NSEventTypeLeftMouseUp,end)];
     return YES;
 }
+
+// The document layer isn't an AppKit drawing. Put its own offscreen
+// picture above it, below the native controls, for this one test frame.
+static BOOL framePicture(NSWindow *window, NSString *path, BOOL page) {
+    NSView *content = window.contentView, *frame = content.superview;
+    NSImageView *paper = nil;
+    if (page) {
+        NSImage *image = [[NSImage alloc] initWithContentsOfFile:[path stringByAppendingString:@".page.png"]];
+        if (!image) return NO;
+        paper = [NSImageView imageViewWithImage:image];
+        paper.imageScaling = NSImageScaleAxesIndependently;
+        paper.frame = content.bounds;
+        [content addSubview:paper positioned:NSWindowAbove relativeTo:content.subviews.firstObject];
+    }
+    [frame layoutSubtreeIfNeeded];
+    NSBitmapImageRep *bitmap = [frame bitmapImageRepForCachingDisplayInRect:frame.bounds];
+    [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
+    [paper removeFromSuperview];
+    return [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}

@@ -593,6 +593,8 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
+        if ([step isEqual:@"settings-picture"]) return framePicture(preferences.window,value,NO);
         if ([step isEqual:@"tabs"]) return tabStep(w,value);
         if ([step isEqual:@"shown"]) {
             SmTabs *bar = tabsFor(w);
