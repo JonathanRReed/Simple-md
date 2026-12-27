@@ -34,7 +34,20 @@ fn mindmap<M: mermaid.TextMeasure>(mut d: Drawing,mut a: Source,m: M,size: f32) 
             if root.is_empty() { continue }
             r.text = move root
         }
-        if r.text.starts_with("::") { continue }
+        if r.text.starts_with("::") {
+            if r.text==":::" { continue }
+            if r.text.lower().starts_with("::icon(") && r.text.ends_with(")") && !g.nodes.is_empty() {
+                let name = before(after(r.text,"("),")")
+                let glyph = after(name,":")
+                let key = g.nodes[g.nodes.len()-1].key
+                if glyph=="fire" || glyph=="cloud" || glyph=="database" || glyph=="server" || glyph=="disk" || glyph=="internet" {
+                    g.outlines.insert(key.clone(),glyph)
+                    continue
+                }
+            }
+            problem(mut d,r.at.line,"unsupported mind map icon or class")
+            break
+        }
         while !levels.is_empty() && levels[levels.len()-1]>=r.indent {
             let _ = levels.pop() ?? 0
             let _ = parents.pop() ?? 0

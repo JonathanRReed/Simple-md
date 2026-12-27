@@ -306,7 +306,9 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 rule(mut d,frame.left,y,frame.right,y,st.node_border,true)
             } else {
                 if !frames.is_empty() { frame.background = frames[frames.len()-1].background }
-                if e.kind=="rect" && e.tint is .Some(c) {
+                if e.kind=="rect" || e.kind=="par_over" {
+                    let default_fill = if luminance(st.surface)<0.3 { st.cluster_fill } else { color.from_rgba_u32(0xf9ffecff) }
+                    let c = e.tint ?? default_fill
                     frame.background = .Some(over_page(c,frame.background ?? st.surface))
                     let index = d.scene.fills.len()
                     frame.fill = .Some(index)

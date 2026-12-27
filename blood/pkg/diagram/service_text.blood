@@ -1,0 +1,121 @@
+namespace diagram
+
+struct ServiceTitle {
+    plain: str = ""
+    spans: Vec<(u64,u64,str)> = []
+}
+
+// Parse only local inline formatting. Preserve bare backticks and code
+// spans. A quoted Markdown string opts in even with markdownAlwaysOn off.
+fn service_title(s: str,markdown: bool) -> ServiceTitle {
+    let rich = s.starts_with("\"`") && s.ends_with("`\"") && s.len()>=4
+    let body = if rich { s[2..s.len()-2].clone() }
+        else if s.starts_with("`") { s.clone() } else { service_text(s) }
+    body = body.replace("\\n","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n")
+    let t = ServiceTitle {}
+    let i: u64 = 0
+    let start: u64 = 0
+    while i<body.len() {
+        let c = body.byte(i)
+        if c!=60 && c!=42 && c!=95 { i+=1
+            continue }
+        let token = ""
+        let end = ""
+        let kind = ""
+        if c==60 {
+            for tag in ["b","i","em","strong","sub","sup"] {
+                if starts(body,i,"<$tag>") {
+                    token = "<$tag>"
+                    end = "</$tag>"
+                    kind = tag.clone()
+                    break
+                }
+            }
+        } else if rich || markdown {
+            if starts(body,i,"**") { token = "**"
+                kind = "b" }
+            else if (i==0 || whitespace(body.byte(i-1))) && c==95 { token = "_"
+                kind = "i" }
+            end = token.clone()
+        }
+        if token.is_empty() { i+=1
+            continue }
+        let begin = i+token.len()
+        let stop = body.find_from(end,begin) ?? { i = begin
+            continue }
+        t.plain.push(body[start..i])
+        let at = t.plain.len()
+        t.plain.push(body[begin..stop])
+        t.spans.push((at,t.plain.len(),kind))
+        i = stop+end.len()
+        start = i
+    }
+    t.plain.push(body[start..body.len()])
+    t
+}
+
+fn service_runs<M: mermaid.TextMeasure>(mut d: Drawing,src: str,m: M) {
+    let markdown = true
+    for item in d.items {
+        if item.text.replace(" ","")=="markdownAlwaysOn:false" { markdown = false }
+    }
+    let lines = std.mem.take(mut d.scene.labels)
+    let ranges = std.mem.take(mut d.labels)
+    let last: u64 = 0
+    let cursor: u64 = 0
+    let t = ServiceTitle {}
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let at = ranges[i]
+        if last!=at.line {
+            let row = src[at.start..at.end]
+            t = service_title(before(after(row,"["),"]"),markdown)
+            last = at.line
+            cursor = 0
+        }
+        let pos = t.plain.find_from(l.text,cursor) ?? std.u64.MAX
+        if t.spans.is_empty() || pos==std.u64.MAX {
+            let run = l.clone()
+            run.key = d.labels.len()
+            d.scene.labels.push(move run)
+            d.labels.push(at)
+            continue
+        }
+        let left = pos
+        let right = left+l.text.len()
+        cursor = right
+        let x = l.x+(l.w-m.measure_line(l.text,l.font).w)/2.0
+        let begin = left
+        let spans = t.spans.clone()
+        spans.push((right,right,""))
+        for (a,b,kind) in spans {
+            if b<=left { continue }
+            for styled in [false,true] {
+                let end = std.num.min(right,if styled { b } else { a })
+                if begin>=end { continue }
+                let run = l.clone()
+                run.text = t.plain[begin..end].clone()
+                run.key = d.labels.len()
+                run.x = x
+                run.w = m.measure_line(run.text,l.font).w
+                run.font.weight = 400
+                run.font.italic = false
+                if styled {
+                    if kind=="b" || kind=="strong" { run.font.weight = 700 }
+                    if kind=="i" || kind=="em" { run.font.italic = true }
+                    if kind=="sub" || kind=="sup" {
+                        // Leave a little side bearing around a lowered glyph.
+                        run.w+=l.font.size_pt*0.06
+                        run.font.size_pt*=0.8
+                        run.y+=l.h*if kind=="sub" { 0.13 } else { -0.13 }
+                    }
+                }
+                x+=run.w
+                begin = end
+                d.scene.labels.push(move run)
+                d.labels.push(at)
+            }
+            if begin==right { break }
+        }
+    }
+}

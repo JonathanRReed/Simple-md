@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    layered_services: bool = false
     headings: Map<str,u64> = Map.new()
     outlines: Map<str,str> = Map.new()
     shape_columns: u64 = 0
@@ -29,6 +30,7 @@ struct Graph {
 }
 
 fn clean(text: str) -> str {
+    if !text.contains("<") && !text.contains("&") { return unquote(text) }
     unquote(text).replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
 }
 
@@ -58,7 +60,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         if node.style.fill is .Some(fill) && fill.a<1.0 {
             node.style.fill = .Some(over_page(fill,if node.subgraph is .Some(_) { st.cluster_fill } else { st.surface }))
         }
-        if node.label.len()>4096 || node.label.split("\n").len()>64 { problem(mut d,a.header,"expected a shorter label")
+        if node.label.len()>4096 || (node.label.contains("\n") && node.label.split("\n").len()>64) { problem(mut d,a.header,"expected a shorter label")
             return }
     }
     g.flexible = g.state || d.kind.starts_with("C4") || d.kind=="requirementDiagram" || d.kind=="classDiagram" || d.kind=="erDiagram" ||
@@ -70,6 +72,7 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
     if !build_scene(mut g,mut d,st,m) { problem(mut d,a.header,"graph exceeds routing or canvas limit")
         return }
     annotate(mut d,a,st,src,g)
+    if d.kind=="architecture-beta" { service_runs(mut d,src,m) }
 }
 
 fn entity(mut g: Graph,s: str) -> u64 {
@@ -270,6 +273,21 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
     }
     if !quoted.is_empty() { problem(mut d,opening.line,"expected closing class title delimiter") }
     a.rows = move rows
+    if !er {
+        for key in styles.assigned.keys_view() {
+            for name in (styles.assigned.get(key) ?? "").split(" ") {
+                if !name.is_empty() && !styles.classes.contains(name) {
+                    let line = location(a,key).line
+                    for row in a.rows {
+                        if row.text.starts_with("cssClass ") && row.text.contains(name) { line = row.at.line
+                            break }
+                    }
+                    problem(mut d,line,"class style $name needs a local classDef")
+                    return g
+                }
+            }
+        }
+    }
     if er || !styles.classes.is_empty() || !styles.styles.is_empty() {
         styles.graph = move g
         if er { for sub in styles.graph.groups { styles.groups.insert(sub.key.clone(),sub.id.index()) } }

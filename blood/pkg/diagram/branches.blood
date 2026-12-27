@@ -265,6 +265,8 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         let w = seq_width(node.label,m,size)+18.0
         let h = node.label.split("\n").len().to_f32()*size*1.35+10.0
         let form = g.icons.get(node.key) ?? ""
+        if g.outlines.contains(node.key) { h+=26.0
+            w = std.num.max(w,42.0) }
         if form=="((" { w = std.f32.hypot(w,h)
             h = w }
         if form=="{{" { w+=28.0 }
@@ -288,12 +290,16 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
             if parent[i]==0 { roots.push(((span[i]*10.0).to_u64(),n-i)) }
         }
     }
+    let tidy = false
+    for item in d.items {
+        if item.role=="config" && unquote(after(item.text,":"))=="tidy-tree" && before(item.text,":")=="layout" { tidy = true }
+    }
     roots.sort()
     let total = [0.0f32,0.0]
     for j in 0..roots.len() {
         let (_,index) = roots[roots.len()-1-j]
         let i = n-index
-        let k: u64 = if total[0]<=total[1] { 0 } else { 1 }
+        let k: u64 = if tidy || total[0]<=total[1] { 0 } else { 1 }
         side[i] = if k==0 { 1.0 } else { -1.0 }
         total[k]+=span[i]
     }
@@ -348,6 +354,10 @@ fn branches<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: mermai
         }
         branch_node(mut d,n0,at,r,n0.shape)
         let y = r.center().y-n0.label.split("\n").len().to_f32()*size*0.675
+        if g.outlines.lookup(n0.key) is .Some(glyph) {
+            symbol(mut d,glyph,r.center().x,y-1.0,ink(st.text,fill))
+            y+=13.0
+        }
         let _ = multiline(mut d,m,at,n0.label,r.center().x,y,ink(st.text,fill),size,i.to_u32())
     }
     let counts = Vec.filled(2*n,0u64)

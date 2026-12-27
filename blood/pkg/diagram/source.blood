@@ -118,7 +118,13 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
             if !raw.starts_with(" ") && !raw.starts_with("\t") { prose = t.starts_with("description:") }
             if prose { continue }
         }
-        if t.starts_with("%%{") && has_end && src[at.start..src.len()].contains("}%%") { directive = true }
+        if t.starts_with("%%{") {
+            if !has_end || !src[at.start..src.len()].contains("}%%") {
+                problem(mut d,at.line,"expected }%% to close the diagram directive")
+                break
+            }
+            directive = true
+        }
         if directive || front {
             if !settings(mut a,t) { d.items.push(Item { at, role: "config", text: t.clone() }) }
             if t.contains("}%%") { directive = false }

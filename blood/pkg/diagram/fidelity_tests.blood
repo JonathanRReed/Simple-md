@@ -44,3 +44,36 @@ test "diagram.extended outlines use their own ports and reject unknown shapes" {
     assert(d.scene.edges[1].waypoints[0].y==doc.bottom()-6.0)
     assert(example("flowchart LR\na@{shape: mystery} --> b").line==2)
 }
+
+test "diagram.service emphasis subscripts and literal ticks" {
+    let d = example("architecture-beta\nservice a(server)[H<sub>2</sub>O]\nservice b(database)[`data`]\na:R -[**save** _now_]-> L:b")
+    assert(d.line==0 && d.scene.labels.len()==d.labels.len())
+    let bold = false
+    let italic = false
+    let lowered = false
+    for l in d.scene.labels {
+        if l.text.trim()=="save" { bold = l.font.weight==700 }
+        if l.text.trim()=="now" { italic = l.font.italic }
+        if l.text=="2" { lowered = l.font.size_pt<d.font_pt }
+    }
+    assert(bold && italic && lowered && d.scene.nodes[1].lines[0]=="`data`")
+}
+
+test "diagram.layered services separate placement from port side" {
+    let d = example("---\nconfig:\n  layout: layered\n---\narchitecture-beta\nservice a(server)[API]\nservice b(database)[Data]\na:R --> L:b")
+    assert(d.line==0 && d.scene.nodes[0].rect.bottom()<d.scene.nodes[1].rect.y)
+}
+
+test "diagram.unsupported content identifies the line" {
+    assert(example("flowchart TB\nA --> B\n%%{init: dark").line==3)
+    assert(example("mindmap\n  Tree\n  ::icon(pack:missing)").line==3)
+    assert(example("classDiagram\nclass A:::external").line==2)
+    assert(example("C4Container\nContainer(a, \"API\", $$sprite=\"missing\")").line==2)
+}
+
+test "diagram.local symbols work without an icon pack" {
+    let d = example("mindmap\n  Tree\n  ::ICON(mdi:fire)")
+    assert(d.line==0 && d.scene.strokes.len()>=5)
+    let c = example("C4Container\nContainer(a, \"API\", $$sprite=\"component\")")
+    assert(c.line==0 && c.scene.nodes[0].shape==.Subroutine)
+}
