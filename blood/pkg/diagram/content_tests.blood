@@ -1,0 +1,10 @@
+namespace diagram
+
+test "diagram.block spans gaps nested columns and labeled connections" {
+    let d = example("block-beta\ncolumns 4\na[Wide]:2 space b[(Disk)]\nblock:g:4\ncolumns auto\nX Y\nend\na -- \"sends\" --> b")
+    assert(d.line==0 && d.scene.nodes.len()==4 && d.scene.edges.len()==1)
+    assert(d.scene.nodes[0].rect.w>2.0*d.scene.nodes[1].rect.w)
+    assert(d.scene.nodes[2].rect.y==d.scene.nodes[3].rect.y)
+    assert(d.items[4].text=="sends" && d.scene.edges[0].head_to==.Normal)
+    assert(example("block\ncolumns 1\nA:2").line>0)
+}

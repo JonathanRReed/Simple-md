@@ -1,124 +1,269 @@
 namespace diagram
 
+// Cells are stored in preorder. Resolve sizes from the leaves up, then
+// add parent offsets in source order. Spaces take slots but own no ink.
 struct Cell {
     key: str
-    children: Vec<Item> = []
+    at: Range
+    parent: u64 = 0
+    children: Vec<u64> = []
+    grid: bool = false
+    columns: u64 = 0
+    span: u64 = 1
+    node: u64 = 0
+    arrows: str = ""
+    rect: mermaid.Rect = mermaid.Rect.new(0.0,0.0,96.0,48.0)
 }
 
 fn block_id(id: str) -> bool {
-    if id.is_empty() || id=="space" || id=="end" || id=="block" { return false }
+    if id.is_empty() || id=="end" || id=="block" { return false }
     for i in 0..id.len() {
         let c = id.byte(i)
-        if (c>=65 && c<=90) || (c>=97 && c<=122) || c==95 || (i>0 && c>=48 && c<=57) { continue }
+        if (c>=65 && c<=90) || (c>=97 && c<=122) || c==95 || c>=128 || (i>0 && (c==45 || c>=48 && c<=57)) { continue }
         return false
     }
     true
 }
 
-// Accept explicit grids of square blocks, including one-column stacks.
-// Parse the whole grid before placing any text.
+priv fn grid_size(mut cells: Vec<Cell>,index: u64,gap: f32) -> bool {
+    let ids = cells[index].children.clone()
+    if ids.is_empty() { return false }
+    let columns = cells[index].columns
+    if columns==0 { for id in ids { columns+=cells[id].span } }
+    let width: f32 = 86.0
+    for id in ids {
+        let c = cells[id]
+        if c.span>columns { return false }
+        width = std.num.max(width,(c.rect.w+gap)/c.span.to_f32()-gap)
+    }
+    let x: u64 = 0
+    let y: f32 = 12.0
+    let h: f32 = 0.0
+    let start: u64 = 0
+    for k in 0..ids.len() {
+        let i = ids[k]
+        let span = cells[i].span
+        let r = cells[i].rect
+        let w = (width+gap)*span.to_f32()-gap
+        if r.w!=r.h || cells[i].grid { r.w = w }
+        r.x = 12.0+(width+gap)*x.to_f32()+(w-r.w)/2.0
+        cells[i].rect = r
+        h = std.num.max(h,r.h)
+        x+=span
+        if k+1==ids.len() || x+cells[ids[k+1]].span>columns {
+            for j in start..k+1 {
+                let id = ids[j]
+                let offset = (h-cells[id].rect.h)/2.0
+                cells[id].rect.y = y+offset
+            }
+            x = 0
+            start = k+1
+            y+=h+gap
+            h = 0.0
+        }
+    }
+    cells[index].rect = mermaid.Rect.new(0.0,0.0,24.0+(width+gap)*columns.to_f32()-gap,y-gap+12.0)
+    cells[index].rect.w<1000000.0 && cells[index].rect.h<1000000.0
+}
+
+priv fn block_arrow(mut d: Drawing,c: Cell,fill: color.Rgba,line: color.Rgba) {
+    let r = c.rect
+    let x = r.x+if c.arrows.contains("left") { 16.0 } else { 0.0 }
+    let y = r.y+if c.arrows.contains("up") { 16.0 } else { 0.0 }
+    let u = r.right()-if c.arrows.contains("right") { 16.0 } else { 0.0 }
+    let v = r.bottom()-if c.arrows.contains("down") { 16.0 } else { 0.0 }
+    let p = r.center()
+    let pts: Vec<(f32,f32)> = [(x,y)]
+    if y>r.y { pts.push((p.x,r.y)) }
+    pts.push((u,y))
+    if u<r.right() { pts.push((r.right(),p.y)) }
+    pts.push((u,v))
+    if v<r.bottom() { pts.push((p.x,r.bottom())) }
+    pts.push((x,v))
+    if x>r.x { pts.push((r.x,p.y)) }
+    contour(mut d,r,pts,fill,line)
+}
+
+priv fn block_link<M: mermaid.TextMeasure>(mut d: Drawing,e: mermaid.FlowEdge,at: Range,st: mermaid.Style,m: M) {
+    let a = d.scene.nodes[e.from.index()]
+    let b = d.scene.nodes[e.to.index()]
+    let h = a.rect.right()<b.rect.x || b.rect.right()<a.rect.x
+    let sign: f32 = if along(a.rect.center(),h)<along(b.rect.center(),h) { 1.0 } else { -1.0 }
+    let p = anchor(a.rect,a.shape,h,sign,0.0)
+    let q = anchor(b.rect,b.shape,h,-sign,0.0)
+    let start = cap(mut d,e.head_from,p,h,sign,st.line,0.0)
+    let end = cap(mut d,e.head_to,q,h,-sign,st.line,0.0)
+    let group = (d.scene.nodes.len()+d.scene.edges.len()).to_u32()
+    let pen = mermaid.Stroke { kind:.Line,p0:start,p1:end,group,color:st.line,dash_period:if e.line==.Dotted { 6.0 } else { 0.0 } }
+    let mid = middle(start,end)
+    let title = e.label ?? ""
+    if !title.is_empty() {
+        let w = seq_width(title,m,st.font_pt)
+        let height = title.split("\n").len().to_f32()*st.font_pt*1.35
+        let delta = (if h { w } else { height })/2.0+5.0
+        let _ = multiline(mut d,m,at,title,mid.x,mid.y-height/2.0,st.text,st.font_pt,group)
+        bend(mut d.scene,h,along(start,h),along(start,!h),along(mid,h)-sign*delta,along(mid,!h),group,pen)
+        bend(mut d.scene,h,along(mid,h)+sign*delta,along(mid,!h),along(end,h),along(end,!h),group,pen)
+    } else { bend(mut d.scene,h,along(start,h),along(start,!h),along(end,h),along(end,!h),group,pen) }
+    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:e.line,head_from:e.head_from,head_to:e.head_to,reversed:false,self_loop:false,waypoints:[p,q] })
+    d.items.push(Item { role:"edge",at,id:a.key.clone(),target:b.key.clone(),text:title.clone() })
+}
+
 fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let styles = Flow {}
-    let cells: Vec<Cell> = []
-    let seen: Set<str> = Set.new()
-    let columns: u64 = 0
-    let stack = ""
-    let needs_columns = false
-    let w: f32 = 104.0
-    let h = st.font_pt*1.35+24.0
+    let g = Graph {}
+    let cells: Vec<Cell> = [Cell { key:"",at:a.rows[0].at,grid:true }]
+    let parent: u64 = 0
+    let depth: u64 = 0
+    let edges: Vec<(Item,str)> = []
+    let gap: f32 = 18.0
     for r in a.rows {
         let t = r.text
-        if r.at.line==a.header && t==d.kind { continue }
+        let at = r.at
+        if at.line==a.header { continue }
         let cmd = part(t)
         if cmd=="style" || cmd=="classDef" || cmd=="class" {
             let spec = after(t," ")
-            let props = before(after(spec," "),";")
-            for id in part(spec).split(",") { style_rule(mut styles,cmd,id,props) }
+            for id in part(spec).split(",") { style_rule(mut styles,cmd,id,before(after(spec," "),";")) }
             continue
         }
-        if columns==0 || needs_columns {
-            let count = std.num.parse_u64(after(t," ")) ?? 0
-            if part(t)!="columns" || count==0 || count>64 || (needs_columns && count!=1) {
-                problem(mut d,r.at.line,"expected a column count")
-                return
+        let tokens = scan(t,0,at.line,mut d)
+        if d.line>0 { return }
+        let k: u64 = 0
+        while k<tokens.len() {
+            let word = tokens[k].text
+            if tokens[k].kind!=.Word { problem(mut d,at.line,"expected a block identifier")
+                return }
+            k+=1
+            if word=="end" {
+                if parent==0 { problem(mut d,at.line,"unexpected end")
+                    return }
+                parent = cells[parent].parent
+                depth-=1
+                continue
             }
-            if columns==0 { columns = count }
-            needs_columns = false
-            continue
-        }
-        if t=="end" && !stack.is_empty() && !cells[cells.len()-1].children.is_empty() {
-            stack = ""
-            continue
-        }
-        if t.starts_with("block:") && stack.is_empty() {
-            let fields = t.split(":")
-            if fields.len()>3 || (fields.len()==3 && fields[2]!="1") || !block_id(fields[1]) || !seen.insert(fields[1].clone()) {
-                problem(mut d,r.at.line,"expected a unique single-column block")
-                return
+            if word=="columns" {
+                if k>=tokens.len() || !cells[parent].children.is_empty() { problem(mut d,at.line,"expected columns before cells")
+                    return }
+                let arg = tokens[k].text
+                let n = std.num.parse_u64(arg) ?? 0
+                if arg!="auto" && (n==0 || n>64) { problem(mut d,at.line,"expected columns auto or 1 to 64")
+                    return }
+                cells[parent].columns = n
+                k+=1
+                continue
             }
-            stack = fields[1].clone()
-            cells.push(Cell { key:stack.clone() })
-            needs_columns = true
-            continue
-        }
-        let id = before(t,"[")
-        let label = after(t,"[")
-        if !block_id(id) || !seen.insert(id.clone()) || seen.len()>600 || !label.ends_with("]") {
-            problem(mut d,r.at.line,"expected a unique square block")
-            return
-        }
-        let body = label[0..label.len()-1].trim()
-        let text = unquote(body)
-        if text.is_empty() || text.contains("[") || text.contains("]") || text.contains("\"") || text.contains("`") || text.contains("<") || text.contains("#") {
-            problem(mut d,r.at.line,"expected a plain block label")
-            return
-        }
-        text = text.replace("\\n","\n")
-        w = std.num.max(w,seq_width(text,m,st.font_pt)+28.0)
-        h = std.num.max(h,text.split("\n").len().to_f32()*st.font_pt*1.35+24.0)
-        if stack.is_empty() { cells.push(Cell { key:"" }) }
-        cells[cells.len()-1].children.push(Item { role:"block",at:r.at,id:move id,target:stack.clone(),text:move text })
-    }
-    if cells.is_empty() || !stack.is_empty() { problem(mut d,a.header,"expected a complete block grid")
-        return }
-    let stride = w+36.0
-    let top: f32 = 12.0
-    let start: u64 = 0
-    while start<cells.len() {
-        let end = std.num.min(cells.len(),start+columns)
-        let rows: u64 = 1
-        for i in start..end { rows = std.num.max(rows,cells[i].children.len()) }
-        let height = (h+10.0)*rows.to_f32()+14.0
-        for i in start..end {
-            let cell = cells[i]
-            let x = 12.0+(i-start).to_f32()*stride
-            if !cell.key.is_empty() {
-                box(mut d,x,top,w+24.0,height,st.cluster_fill,6.0)
-                outline(mut d,x,top,w+24.0,height,st.cluster_border)
+            if k<tokens.len() && tokens[k].kind==.Arrow {
+                let op = tokens[k]
+                let label = t[op.inner.start..op.inner.end].clone()
+                k+=1
+                if k<tokens.len() && tokens[k].kind==.Caption { label = tokens[k].text.clone()
+                    k+=1 }
+                if k>=tokens.len() || tokens[k].kind!=.Word || edges.len()>=1500 { problem(mut d,at.line,"expected a connection between blocks")
+                    return }
+                let title = clean(label)
+                gap = std.num.max(gap,std.num.max(seq_width(title,m,st.font_pt),title.split("\n").len().to_f32()*st.font_pt*1.35)+40.0)
+                edges.push((Item { role:"edge",id:word.clone(),target:tokens[k].text.clone(),text:title,at },op.text.clone()))
+                k+=1
+                continue
             }
-            let pitch = (height-14.0)/cell.children.len().to_f32()
-            for j in 0..cell.children.len() {
-                let item = cell.children[j]
-                let y = top+12.0+pitch*j.to_f32()
-                let r = mermaid.Rect.new(x+12.0,y,w,pitch-10.0)
-                let id = d.scene.nodes.len()
-                let lines = item.text.split("\n")
-                let style = resolved(mut styles,item.id)
-                let fill = style.fill ?? st.node_fill
-                let color = style.text_color ?? ink(st.text,fill)
-                draw_shape(mut d,mermaid.FlowNode { id:mermaid.NodeId.of(id),key:item.id.clone(),label:item.text.clone(),declared:true,style:style.clone() },r,st)
-                let start = d.scene.labels.len()
-                let _ = multiline(mut d,m,item.at,item.text,r.center().x,r.center().y-lines.len().to_f32()*st.font_pt*0.675,color,st.font_pt,id.to_u32())
-                if styles.graph.bold.contains(item.id) {
-                    for k in start..d.scene.labels.len() { d.scene.labels[k].font.weight = 700 }
+            let grid = word=="block" || word.starts_with("block:")
+            let spec = if grid { after(word,":") } else { word.clone() }
+            let key = before(spec,":")
+            let count = after(spec,":")
+            let index = cells.len()
+            let c = Cell { key:key.clone(),parent,grid,at }
+            if index>600 || (!grid && !block_id(key)) || (grid && depth>=8) { problem(mut d,at.line,"expected a block within grid limits")
+                return }
+            if !grid && key!="space" {
+                if g.ids.contains(key) { problem(mut d,at.line,"duplicate block")
+                    return }
+                let id = vertex(mut g,key,key)
+                c.node = id
+                if k<tokens.len() && tokens[k].kind==.Shape {
+                    let shape = tokens[k]
+                    k+=1
+                    if starts(t,shape.at.start,"<[") {
+                        if k>=tokens.len() || tokens[k].kind!=.Shape { problem(mut d,at.line,"expected block arrow directions")
+                            return }
+                        c.arrows = tokens[k].text.lower()
+                        for dir in c.arrows.split(",") {
+                            if !",left,right,up,down,x,y,".contains(",${dir.trim()},") { problem(mut d,at.line,"unknown block arrow direction")
+                                return }
+                        }
+                        c.arrows = c.arrows.replace("x","left,right").replace("y","up,down")
+                        g.nodes[id].label = clean(shape.text)
+                        k+=1
+                    } else { let _ = node_spec(mut g.nodes[id],shape,t) }
                 }
-                d.scene.nodes.push(mermaid.LayoutNode { id:mermaid.NodeId.of(id),key:item.id.clone(),shape:.Rect,rect:r,lines,style,rank:0,order:id.to_u32() })
-                d.items.push(item.clone())
+                let label = g.nodes[id].label.replace("\\n","\n")
+                g.nodes[id].label = label.clone()
+                c.rect = dimensions(g.nodes[id],measure(label,m,st.font_pt,100000.0),st)
+                if !c.arrows.is_empty() { c.rect.w+=32.0
+                    c.rect.h+=32.0 }
+                if k<tokens.len() && tokens[k].kind==.Class {
+                    style_rule(mut styles,"class",key,tokens[k].text)
+                    k+=1
+                }
             }
+            if k<tokens.len() && tokens[k].text.starts_with(":") && tokens[k].kind==.Word {
+                count = after(tokens[k].text,":")
+                k+=1
+            }
+            if !count.is_empty() { c.span = std.num.parse_u64(count) ?? 0 }
+            if c.span==0 || c.span>64 { problem(mut d,at.line,"expected a span from 1 to 64")
+                return }
+            cells[parent].children.push(index)
+            cells.push(move c)
+            if grid { parent = index
+                depth+=1 }
         }
-        top+=height+12.0
-        start = end
     }
-    d.scene.width = columns.to_f32()*stride+12.0
-    d.scene.height = top
+    if parent!=0 || g.nodes.is_empty() { problem(mut d,cells[parent].at.line,"expected a complete block grid")
+        return }
+    for (edge,op) in edges {
+        let i = g.ids.get(edge.id) ?? 600
+        let j = g.ids.get(edge.target) ?? 600
+        if i==600 || j==600 || i==j { problem(mut d,edge.at.line,"expected two declared blocks")
+            return }
+        connect(mut g,i,j,op,edge.text)
+    }
+    for k in 0..cells.len() {
+        let i = cells.len()-1-k
+        if cells[i].grid && !grid_size(mut cells,i,gap) { problem(mut d,cells[i].at.line,"empty or oversized block grid")
+            return }
+    }
+    d.scene.width = cells[0].rect.w
+    d.scene.height = cells[0].rect.h
+    for i in 1..cells.len() {
+        let offset = cells[cells[i].parent].rect
+        cells[i].rect.x+=offset.x
+        cells[i].rect.y+=offset.y
+        let c = cells[i]
+        let base = cells[c.parent]
+        let r = c.rect
+        if c.grid {
+            box(mut d,r.x,r.y,r.w,r.h,st.cluster_fill,6.0)
+            outline(mut d,r.x,r.y,r.w,r.h,st.cluster_border)
+            continue
+        }
+        if c.key=="space" { continue }
+        let n = g.nodes[c.node]
+        n.style = resolved(mut styles,c.key)
+        let fill = n.style.fill ?? st.node_fill
+        if c.arrows.is_empty() { draw_shape(mut d,n,r,st) }
+        else { block_arrow(mut d,c,fill,n.style.stroke ?? st.node_border) }
+        let lines = n.label.split("\n")
+        let start = d.scene.labels.len()
+        let _ = multiline(mut d,m,c.at,n.label,r.center().x,r.center().y-lines.len().to_f32()*st.font_pt*0.675,n.style.text_color ?? ink(st.text,fill),st.font_pt,c.node.to_u32())
+        if styles.graph.bold.contains(c.key) {
+            for j in start..d.scene.labels.len() { d.scene.labels[j].font.weight = 700 }
+        }
+        d.scene.nodes.push(mermaid.LayoutNode { id:n.id,key:c.key.clone(),shape:n.shape,rect:r,lines,style:n.style.clone(),rank:0,order:c.node.to_u32() })
+        d.items.push(Item { role:"block",at:c.at,id:c.key.clone(),target:base.key.clone(),text:n.label.clone() })
+    }
+    for i in 0..edges.len() {
+        let (edge,_) = edges[i]
+        block_link(mut d,g.edges[i],edge.at,st,m)
+    }
 }
