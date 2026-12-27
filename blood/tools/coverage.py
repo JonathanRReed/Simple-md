@@ -104,6 +104,8 @@ works('app/proof/native_controls.py','FMT-18 FMT-33')
 map_checks('partly','app/proof/native_controls.py','SPELL-01','Source checks prose by default and skips inline code. Live underlines remain open.')
 works('app/proof/routes.py','APP-15 APP-16')
 map_checks('partly','app/proof/themes.py','NAV-26 NAV-47 MDX-13','Eight palettes pass contrast checks. Rendered labels and forced colors need verification.')
+works('app/proof/native_controls.py','FIND-33')
+map_checks('works','app/live_tests.blood','PERF-35','compares the incremental token stream against a fresh parse after seeded edits and undo.')
 for book in ['READER','EDITOR']:
     doc = f'pkg/page/{book}.md'
     for key,state in re.findall(r'^\| ([A-Z0-9]+-\d+) \| (works|partly|missing) \|', (root/doc).read_text(),re.M):
