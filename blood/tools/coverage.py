@@ -121,6 +121,8 @@ partly('app/proof/launch_limits.py','CLI-145')
 for key in 'CLI-145'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' Tries all inputs and returns the first error. No waiters yet.'
 works('app/proof/welcome.py','APP-29 APP-75')
+works('pkg/page/table_tests.blood','A11Y-09 A11Y-14')
+works('app/proof/table_keys.py','A11Y-10')
 counts = Counter()
 missing = Counter()
 unmapped = []

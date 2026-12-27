@@ -493,6 +493,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             return
         }
     }
+    p.page.leave_table()
     p.outline.focus = false
     if p.outline.open && x < 0.0 && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
@@ -762,7 +763,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
         return
     }
     if p.ready && !p.find.focus && !p.find.open && (mods==0 || mods==2) && paper_of(papers,p.reader_id()) is .Some(i) {
-        if p.page.control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
+        if p.page.reader_control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
     }
     if key == 27 { return p.close_find() }
     if p.find.focus {

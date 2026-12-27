@@ -1,0 +1,97 @@
+namespace page
+
+// Remember a table by source position, never by a layout slot. Headers
+// survive the re-layout after a sort. Only a wide table adds a scroll stop.
+@derive(Copy, Eq)
+struct TableFocus {
+    at: u64
+    column: u64 = std.u64.MAX
+}
+
+struct ReaderStop {
+    fold: Option<u64> = .None
+    table: Option<TableFocus> = .None
+    area: Option<Area> = .None
+    x: f32 = 0.0
+}
+
+pub fn Page.reader_control(mut p: Page, tree: markdown.Tree, now: text.Content, key: i32, back: bool) -> bool needs { Shaper } {
+    let tab=key==9 || key==25
+    if !tab && p.table_focus is .None { return p.control(tree,now,key,back) }
+    if key==27 { p.table_focus=.None; return true }
+    let stops=p.reader_stops()
+    let n=stops.len()
+    let current=n
+    for i in 0..n {
+        if stops[i].table==p.table_focus && stops[i].fold==p.control_at { current=i; break }
+    }
+    if !tab {
+        if current==n { p.table_focus=.None; return false }
+        let target=p.table_focus ?? { return false }
+        if target.column!=std.u64.MAX && (key==13 || key==32) {
+            p.cycle(Column { at:target.at,index:target.column })
+            return true
+        }
+        let a=stops[current].area ?? { return false }
+        let by:f32=match key {
+            0xF702 => -48.0
+            0xF703 => 48.0
+            0xF72C => -a.w*0.9
+            0xF72D => a.w*0.9
+            _ => return false
+        }
+        let _=p.slide(a,by)
+        return true
+    }
+    if n==0 { p.table_focus=.None; return false }
+    let reverse=back || key==25
+    let index=if current>=n { if reverse { n-1 } else { 0u64 } } else { (current+if reverse { n-1 } else { 1 })%n }
+    let next=stops[index].clone()
+    p.table_focus=next.table
+    if next.table is .None {
+        // Keep disclosure and panel activation in the existing controller.
+        // When Tab crosses from a table to a disclosure, start with
+        // the adjacent disclosure, even if another precedes the table.
+        if current<n && stops[current].table is .Some(_) {
+            let j=current
+            for _ in 0..n {
+                j=(j+if reverse { 1 } else { n-1 })%n
+                if stops[j].fold is .Some(at) { p.control_at=.Some(at); break }
+            }
+        }
+        return p.control(tree,now,key,back)
+    }
+    p.control_at=.None
+    p.facts.components.focus=0
+    if next.area is .Some(a) && next.x>0.0 { p.uncover(a,next.x) }
+    true
+}
+
+pub fn Page.leave_table(mut p: Page) { p.table_focus=.None }
+
+priv fn Page.reader_stops(p: Page) -> Vec<ReaderStop> {
+    let stops: Vec<ReaderStop>=[]
+    let y= -p.into
+    let wide: Option<u64> = .None
+    for i in p.slot(p.first)..p.blocks.len() {
+        if y>=p.height { break }
+        let l: view Laid=p.blocks[i].laid
+        if !l.table_rows.is_empty() {
+            for a in l.areas {
+                if a.inner<=a.w+1.0 || wide==.Some(a.key) || y+a.y+a.h<=0.0 || y+a.y>=p.height { continue }
+                stops.push(ReaderStop { table:.Some(TableFocus { at:a.key }),area:.Some(a) })
+                wide=.Some(a.key)
+            }
+        }
+        for hit in l.hits {
+            if y+hit.y>=p.height || y+hit.y+hit.h<=0.0 { continue }
+            if hit.what is .Fold { at } { stops.push(ReaderStop { fold:.Some(at) }) }
+            if hit.what is .Sort { col } {
+                let area: Option<Area> =if hit.area==0 { .None } else { .Some(l.areas[hit.area.to_u64()-1]) }
+                stops.push(ReaderStop { table:.Some(TableFocus { at:col.at,column:col.index }),area,x:hit.x+hit.w*0.5 })
+            }
+        }
+        y+=l.height
+    }
+    stops
+}

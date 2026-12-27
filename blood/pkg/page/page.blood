@@ -56,6 +56,7 @@ pub struct Page {
     pub match_now: u64
     pub show_scroll: bool = false
     pub held_knob: Option<Rect> = .None
+    table_focus: Option<TableFocus> = .None
     control_at: Option<u64> = .None
     pub mouse: Option<(f32, f32)>
 }

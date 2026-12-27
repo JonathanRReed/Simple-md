@@ -183,3 +183,52 @@ test "table TSV flattens breaks and fills spans within each row group" {
         }
     }
 }
+
+test "tab enters sortable headers without a scroll stop on a fitting table" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="| Name | Count |\n|---|---|\n| Z | 1 |\n| A | 2 |\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        assert p.settle(tree,doc.text())
+        assert p.reader_control(tree,doc.text(),9,false)
+        assert p.table_focus==.Some(TableFocus { at:0,column:0 })
+        assert p.reader_control(tree,doc.text(),13,false)
+        assert p.settle(tree,doc.text())
+        assert p.table_tsv(tree,doc.text())=="Name\tCount\nA\t2\nZ\t1"
+        assert p.reader_control(tree,doc.text(),32,false)
+        assert p.settle(tree,doc.text())
+        assert p.table_tsv(tree,doc.text())=="Name\tCount\nZ\t1\nA\t2"
+        assert p.reader_control(tree,doc.text(),9,true)
+        assert p.table_focus==.Some(TableFocus { at:0,column:1 })
+        assert p.reader_control(tree,doc.text(),27,false) && p.table_focus is .None
+    }
+}
+
+test "only an overflowing table takes horizontal page and arrow keys" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="${"| Heading ".repeat(16)}|\n${"|---".repeat(16)}|\n${"| Item ".repeat(16)}|\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        assert p.settle(tree,doc.text())
+        let a=p.blocks[0].laid.areas[0]
+        assert !p.reader_control(tree,doc.text(),0xF703,false)
+        assert p.reader_control(tree,doc.text(),9,false)
+        assert p.table_focus==.Some(TableFocus { at:a.key })
+        assert p.reader_control(tree,doc.text(),0xF703,false) && p.aside(a)==48.0
+        assert p.reader_control(tree,doc.text(),0xF702,false) && p.aside(a)==0.0
+        assert p.reader_control(tree,doc.text(),0xF72D,false) && p.aside(a)>48.0
+        assert p.reader_control(tree,doc.text(),0xF72C,false) && p.aside(a)==0.0
+    }
+}
