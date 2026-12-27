@@ -117,6 +117,18 @@ fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper }
     } else { d.panes[k].closing = true }
 }
 
+// Pinning and unpinning append to the new section. Leave every other
+// tab in relative order, including panes belonging to another window.
+fn Desk.end_of_section(mut d: Desk,k: u64) {
+    let at=k
+    for i in k+1..d.panes.len() {
+        if d.panes[i].host==d.panes[at].host && d.panes[i].pinned==d.panes[at].pinned {
+            d.panes.swap(at,i)
+            at=i
+        }
+    }
+}
+
 fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, page.Shaper } {
     let host = d.panes[k].host
     let group=d.tab_indices(host)
@@ -139,6 +151,7 @@ fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, pag
         PREV_TAB => d.select_tab(group[(at+n-1)%n])
         MOVE_LEFT | MOVE_RIGHT => {
             let j = if tag==MOVE_LEFT { at.saturating_sub(1) } else { std.num.min(at+1,n-1) }
+            if d.panes[k].pinned!=d.panes[group[j]].pinned { return }
             d.panes[k].tab_changed = true
             d.panes.swap(k,group[j])
         }

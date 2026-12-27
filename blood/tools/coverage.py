@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_alias.py','TAB-17')
+works('app/proof/daily_tabs.py','TAB-98')
 map_checks('works','app/format_tests.blood','FMT-110','Mac menu IDs and shortcuts are unique apart from the two key equivalents of Zoom In.')
 map_checks('works','app/proof/daily_layout.py','FMT-122',
            'Checks both defaults, menu state and toggles. `blood/app/format_tests.blood` checks View placement.')

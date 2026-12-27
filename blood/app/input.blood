@@ -1113,6 +1113,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         _ => ()
     }
     if d.pane_of(0, host) is .Some(k) {
+        let was_pinned=d.panes[k].pinned
         let right = d.panes[k].right_command(tag)
         if right { d.panes[k].swap_reader() }
         d.panes[k].command(mut d.office, papers, tag, jobs)
@@ -1121,6 +1122,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             let h = d.panes[k].room()
             d.panes[k].page.height = h
         }
+        if d.panes[k].pinned!=was_pinned { d.end_of_section(k) }
     }
 }
 
