@@ -33,7 +33,7 @@ struct Preferences {
     wrap: bool = true
     numbers: bool = false
     spelling: bool = true
-    mode: u32 = 2
+    mode: u32 = 0
     divider: u32 = 50
     vim: bool = false
     paper: u32 = 0

@@ -33,7 +33,7 @@ Live Preview uses the writing settings. Source and Side by Side use the code fam
 
 Control+F6 focuses the tab bar. Use Left, Right, Home or End to move and Return or Space to activate a tab. Escape cancels. Command+Shift+F6 switches back to the last active tab in the window.
 
-Source is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
+Live Preview is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
 
 Command+Shift+I toggles Document Info. Select text or move the pointer to the lower right to see the counts. Command+Option+= and Command+Option+- change the reading size.
 

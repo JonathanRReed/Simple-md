@@ -94,6 +94,7 @@ test "config retains selected font names even on a machine without them" {
 
 test "profile defaults and explicit editor, paper and palette choices round trip" {
     let d=Preferences {}
+    assert d.edit_mode()==LIVE
     assert d.face==0 && d.height==168 && d.width==58 && d.reading_size==19
     assert d.writing_face==0 && d.writing_size==19 && d.writing_height==168 && d.writing_width==58
     assert d.code_face==0 && d.code_size==14 && d.code_height==155 && d.code_width==100
