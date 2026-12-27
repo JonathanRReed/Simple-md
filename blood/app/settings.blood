@@ -264,6 +264,11 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     let prefs = d.office.settings.prefs
     if before != prefs {
         for p in mut d.panes {
+            if before.remote && !prefs.remote {
+                p.drop_pictures()
+                p.page.forget_all()
+                p.dirty=true
+            }
             if (!prefs.folders && p.picker.kind == SIBLINGS) ||
                 (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
             if before.tab_side!=prefs.tab_side { p.tab_changed=true }

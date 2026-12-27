@@ -53,6 +53,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             if !shown { std.sys.Stdio.eprintln("First frame failed $line"); return 1 }
             continue
         }
+        if what=="web-idle" {
+            let until=ui.WindowHost.now_ns()+17_000_000_000
+            loop {
+                let _=round(id,mut papers,jobs,news,io,0)
+                let d=std.hot.box_take<Desk>(id)
+                let pending=d.panes[d.driver_pane()].web.pending
+                std.hot.box_put<Desk>(id,move d)
+                if !pending { break }
+                if ui.WindowHost.now_ns()>until { return 1 }
+                Mac.pump(0.01)
+            }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what=="reader-idle" {
             let until=ui.WindowHost.now_ns()+380_000_000
             while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
@@ -365,6 +379,44 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let live: view page.Live=d.panes[k].editor.preview
             let raw=live.shown.plain(0,live.shown.here())
             return raw==rest
+        }
+        "web-off" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.office.settings.prefs.select(21,0)
+            return true
+        }
+        "web-output" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let p: view Pane=d.panes[k]
+            let html=make_html(papers[i].syntax(),papers[i].content(),folder_of(p.path),p.page.facts.includes(),p.page.room.web)
+            let pdf=make_pdf(papers[i].syntax(),papers[i].content(),folder_of(p.path),0,"Test",p.page.facts.includes(),p.page.room.web)
+            let expected=rest=="loaded"
+            if html.is_empty() || pdf.is_empty() { return false }
+            let source=std.text.from_utf8_lossy(html)
+            let paper=std.text.from_utf8_lossy(pdf)
+            return source.contains("data:image/png;base64,")==expected && paper.contains("/Subtype /Image")==expected
+        }
+        "web-states" => {
+            let states=""
+            for entry in d.panes[k].page.room.web { states.push("${entry.state}") }
+            if states!=rest { std.sys.Stdio.eprintln("Picture states $states"); return false }
+            return true
+        }
+        "web-button" => {
+            for button in d.panes[k].buttons {
+                if button.act is .LoadPictures && d.panes[k].web.action==rest {
+                    at.x=button.at.x+12.0
+                    at.y=button.at.y+10.0
+                    return true
+                }
+            }
+            return false
+        }
+        "web-image" => {
+            for shot in d.panes[k].stage.seen.shots {
+                if shot.path.starts_with("web:") && d.panes[k].photos.loaded(shot.path) { return true }
+            }
+            return false
         }
         "no-image" => return d.panes[k].stage.seen.shots.is_empty() && d.panes[k].stage.images.is_empty()
         "inside-image" => {

@@ -19,6 +19,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     }
     let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.column(), p.room(), p.scale)
     x.picked = picked
+    x.room.web = std.mem.take(mut p.page.room.web)
     x.room.charts = std.mem.take(mut p.page.room.charts)
     if place is .Some(at) && at.0 != 0 { x.go(paper.syntax(), paper.content(), at.0, at.1) }
     if p.outline.open { p.outline.load(paper) }
@@ -167,6 +168,13 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==4 && d.panes[k].web.action!="" {
+        for button in d.panes[k].buttons {
+            if button.act is .LoadPictures && button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
+                return d.panes[k].allow_pictures()
+            }
+        }
+    }
     if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
     if ev.kind==7 && ev.a==27 && d.panes[k].drag is .RailDrag { .. } {
         d.panes[k].drag=.Nothing
@@ -600,6 +608,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.read(o.settings, path, jobs)
             }
             .New => p.editor.commands.push(SOURCE)
+            .LoadPictures => p.allow_pictures()
             .Panel => Mac.open_panel()
             .Next => p.step(papers, true)
             .Previous => p.step(papers, false)
@@ -1115,6 +1124,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         if tag == SORT_TABLE && d.panes[k].editor.client == 0 { return d.pick(k,tag,papers) }
         if tag == PICTURE { return d.panes[k].view_picture() }
+        if tag == LOAD_PICTURES { return d.panes[k].allow_pictures() }
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {

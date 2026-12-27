@@ -208,26 +208,41 @@ void sm_line(uint32_t text, uint32_t line, float x, float base, uint32_t decorat
 static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
     if (!(w > 0 && h > 0) || memchr(path,0,n)) return NULL;
     NSString *file = text_of(path,n);
-    int fd = open(file.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW_ANY|O_NOCTTY);
-    if (fd < 0) return NULL;
-    struct stat info;
-    if (fstat(fd,&info) || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 25*1024*1024) {
-        close(fd);
-        return NULL;
+    NSData *data;
+    id identity;
+    BOOL svg=NO;
+    if ([file hasPrefix:@"web:"]) {
+        data=sm_picture_data(file,&svg);
+        if (!data) return NULL;
+        identity=file;
+    } else {
+        int fd = open(file.fileSystemRepresentation,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW_ANY|O_NOCTTY);
+        if (fd < 0) return NULL;
+        struct stat info;
+        if (fstat(fd,&info) || !S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 25*1024*1024) {
+            close(fd);
+            return NULL;
+        }
+        NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+        data = [handle readDataUpToLength:(NSUInteger)info.st_size error:nil];
+        [handle closeAndReturnError:nil];
+        if (data.length != (NSUInteger)info.st_size) return NULL;
+        identity=@[@(info.st_dev),@(info.st_ino)];
     }
     if (seenImages) {
-        NSArray *key = @[@(info.st_dev),@(info.st_ino)];
+        id key = identity;
         if (![seenImages containsObject:key]) {
             [seenImages addObject:key];
-            uniqueBytes += info.st_size;
+            uniqueBytes += data.length;
         }
         if (uniqueBytes > 64ull*1024*1024) exceeded = YES;
-        if (exceeded) { close(fd); return NULL; }
+        if (exceeded) return NULL;
     }
-    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
-    NSData *data = [handle readDataUpToLength:(NSUInteger)info.st_size error:nil];
-    [handle closeAndReturnError:nil];
-    if (data.length != (NSUInteger)info.st_size) return NULL;
+    if (svg) {
+        NSImage *image=[[NSImage alloc] initWithData:data];
+        NSRect rect=NSMakeRect(0,0,w,h);
+        return CGImageRetain([image CGImageForProposedRect:&rect context:nil hints:nil]);
+    }
     CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL);
     if (!src) return NULL;
     NSDictionary *opts = @{(id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,

@@ -138,7 +138,14 @@ pub struct Laid {
 pub struct HeldImage { pub path: str, pub start: u64, pub stop: u64, pub w: f32, pub h: f32 }
 
 /// What a layout depends on besides the document and the theme.
+pub struct WebPicture {
+    pub url: str
+    pub token: u64 = 0
+    pub state: u32 = 0
+}
+
 pub struct Room {
+    pub web: Vec<WebPicture> = []
     pub editing: Option<HeldImage> = .None
     /// The column of text.
     pub width: f32

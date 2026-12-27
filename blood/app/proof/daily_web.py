@@ -1,0 +1,123 @@
+"""Use only a throwaway HTTPS server. No browser, external host or system trust change."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import os, ssl, subprocess, sys, tempfile, threading, time
+
+assert os.environ["MAC_SLOT_HELD"]
+binary=sys.argv[1]
+build=Path(__file__).resolve().parents[2]/"build"
+png=(build.parent/"spikes/page/moon.png").read_bytes()
+requests=[]
+disconnects={}
+active=peak=0
+lock=threading.Lock()
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_GET(self):
+        global active,peak
+        with lock:
+            requests.append((self.path,dict(self.headers)))
+            active+=1
+            peak=max(active,peak)
+        try:
+            if self.path.startswith("/wait"):
+                self.connection.settimeout(18)
+                try:
+                    self.connection.recv(1)
+                except (ConnectionResetError,ssl.SSLError):
+                    pass
+                disconnects[self.path]=time.monotonic()
+                return
+            if self.path=="/retry" and sum(p=="/retry" for p,_ in requests)==1:
+                self.send_error(503)
+                return
+            if self.path.startswith("/slow"): time.sleep(.12)
+            if self.path.startswith("/hop"):
+                n=int(self.path[4:])
+                if n:
+                    self.send_response(302)
+                    self.send_header("Location",f"/hop{n-1}")
+                    self.end_headers()
+                    return
+            if self.path in ("/private","/http"):
+                self.send_response(302)
+                self.send_header("Location","https://10.0.0.1/x" if self.path=="/private" else base.replace("https","http")+"/unsafe")
+                self.end_headers()
+                return
+            data=b"junk" if self.path=="/bad" else png
+            if self.path=="/svg":
+                data=b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>'
+            if self.path=="/stream":
+                self.send_response(200)
+                self.end_headers()
+                for _ in range(21): self.wfile.write(bytes(1<<20))
+                return
+            self.send_response(200)
+            self.send_header("Content-Length",str(21<<20 if self.path=="/big" else len(data)))
+            self.send_header("Content-Type","image/svg+xml" if self.path=="/svg" else "image/png")
+            self.send_header("Set-Cookie","marker=secret")
+            self.end_headers()
+            self.wfile.write(data)
+        except (BrokenPipeError,ConnectionResetError,ssl.SSLError): pass
+        finally:
+            with lock: active-=1
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp).resolve()
+    subprocess.run(["openssl","req","-new","-x509","-nodes","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-keyout","key","-out","cert","-days","1","-subj","/CN=127.0.0.1"],cwd=root,check=True,capture_output=True)
+    server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(root/"cert",root/"key")
+    server.socket=context.wrap_socket(server.socket,server_side=True)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    base=f"https://127.0.0.1:{server.server_port}"
+
+    def run(name,paths,actions,auto=False,allow=True):
+        home=root/name
+        home.mkdir()
+        (home/"config").write_text("remote-images = true\n" if auto else "")
+        note=root/(name+".md")
+        note.write_text("---\nremote-images: true\n---\n\n# Coast\n\n"+"\n\n".join(f"![Ferry]({base+p if p.startswith('/') else p})" for p in paths))
+        actions=actions.replace("SELECT_URL",f"writing-select {len(note.read_bytes())-len(paths[0])-1} {len(note.read_bytes())-1}")
+        steps=root/"steps"
+        steps.write_text(f"open {note}\n"+actions)
+        env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+        if allow:
+            env["SIMPLEMD_BLOOD_TEST_PICTURE_PORT"]=str(server.server_port)
+            env["SIMPLEMD_BLOOD_TEST_PICTURE_CERT"]="".join((root/"cert").read_text().splitlines()[1:-1])
+        result=subprocess.run([binary,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=20)
+        assert not result.returncode,(name,result.stderr[-800:],requests[-2:])
+        print(name,flush=True)
+
+    if "--timeout" in sys.argv:
+        start=time.monotonic()
+        run("timeout",["/wait-timeout"],"menu 295\nweb-idle\nweb-states 6")
+        assert 14<time.monotonic()-start<19
+        sys.exit()
+    run("default",["/a"],"reader-idle\nweb-button Load pictures\nno-image\nweb-states 0\nweb-output missing")
+    run("blocked",["/a"],"menu 295\nreader-idle\nweb-states 2",allow=False)
+    assert not requests
+    run("click",["/a"],f"web-button Load pictures\nshot {build}/web-off.png\nclick\nreader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {build}/web-on.png\nweb-image\nweb-output loaded")
+    run("always",["/b"],f"reader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {root}/auto.png\nweb-image\nweb-off\nweb-states 0\nweb-output missing",True)
+    assert [p for p,_ in requests]==["/a","/b"]
+    run("redirect",["/hop5","/hop6","/http","/private","/bad","/big"],"menu 295\nreader-idle\nweb-states 132274\nweb-button Try Again")
+    run("refuse",["http://127.0.0.1/x","https://[::1]/x","https://169.254.1.1/x","https://192.168.1.1/x","https://172.16.0.1/x",base.replace("//","//user:password@")+"/x"],"menu 295\nreader-idle\nweb-states 222222")
+    run("formats",["/svg","/stream"],"menu 295\nweb-idle\nweb-states 14")
+    run("palette",["/retry"],"menu 36\ntype Load pictures\nchoices Load pictures\nkey 13 0\nweb-idle\nweb-states 5\nweb-button Try Again\nclick\nweb-idle\nweb-states 1")
+    peak=0
+    run("parallel",[f"/slow{i}" for i in range(12)],"menu 295\nweb-idle\nweb-states "+"1"*12)
+    assert 1<peak<=6,peak
+    run("count",[f"/count{i}" for i in range(201)],"menu 295\nweb-idle\nweb-states "+"1"*200)
+    assert sum(p.startswith("/count") for p,_ in requests)==200
+    other=root/"other.md"
+    other.write_text("Other")
+    for name,end in [("setting","web-off"),("address","menu 51\nSELECT_URL\ntype /new\nweb-idle\nweb-states 1"),("close",f"open {other}\nmenu 103\nmenu 101\nat Other")]:
+        path="/wait-"+name
+        run(name,[path],"reader-idle\nweb-states 0\n"+end+"\nreader-idle\nreader-idle",True)
+        assert path in disconnects and time.monotonic()-disconnects[path]>.3,(name,disconnects)
+    assert all(path!="/unsafe" for path,_ in requests)
+    for _,headers in requests:
+        assert headers["User-Agent"]=="ImageReader/1" and headers["Accept-Language"]=="*",headers
+        assert not {"cookie","referer","authorization","proxy-authorization","origin"} & set(map(str.lower,headers)),headers
+    server.shutdown()

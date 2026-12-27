@@ -171,7 +171,8 @@ pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Chan
     ask(p, jobs)
 }
 
-fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) {
+fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
+    if p.path!=path { p.drop_pictures() }
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
     p.missing = false
@@ -423,6 +424,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         p.stage.tidy()
         p.stage.tidy()
         p.split.clear()
+        p.drop_pictures()
         p.photos.close(p.host)
         if p.selected { windows.push(p.sh) }
         if paper_of(papers, p.id) is .Some(i) {
@@ -641,6 +643,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         let at = paper_of(papers, p.id)
         let busy = false
+        if p.ready && !p.part && !p.checking && at is .Some(i) {
+            if p.web_step(papers[i],d.office.settings.prefs.remote) { wait=std.num.min(wait,40) }
+        }
         if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
         let returning = visible && p.suspended
@@ -695,6 +700,7 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
+    out.web = d.panes[k].web.action!="" && !d.panes[k].split.focused
     out.zen = d.panes[k].zen
     out.wrap = d.office.settings.prefs.wrap
     out.numbers = d.office.settings.prefs.numbers

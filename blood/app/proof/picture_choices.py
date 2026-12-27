@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as tmp:
     def chip(path, alt="Pier"):
         return render(f"![{alt}]({path})")
     missing = chip("absent.png")
-    blocked = chip("https://example.invalid/blocked.png")
+    blocked = chip("file:///blocked.png")
+    assert chip("https://example.invalid/blocked.png") != blocked
     assert blocked!=missing!=chip("absent.png","Other")
     assert missing==chip("missing/child.png")
     for path in ["alias.png","../outside.png","x"*8193,"file:///missing.png"]:

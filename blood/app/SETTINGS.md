@@ -4,6 +4,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 
 | Key | Values |
 | --- | --- |
+| remote-images | Defaults to false. Set to true to load HTTPS pictures automatically. Websites can then see when you open a note. |
 | appearance | system, light, dark |
 | theme-light, theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
 | reading-style | editorial, github |
