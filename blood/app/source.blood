@@ -9,6 +9,10 @@ fn Pane.preview_width(p: Pane) -> f32 {
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    if p.page.theme.writing!=p.editor.live {
+        let theme=if p.editor.live { p.theme.for_writing() } else { p.theme.clone() }
+        p.page.change(s.tree(),s.text(),move theme,p.preview_width(),p.room())
+    }
     let id = p.editor.client
     let c = ui.MacClient.take(id)
     if c.mark.at == ui.MAC_NONE {
@@ -137,7 +141,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
         }
         if p.editor.source.numbers && r.line == 0 {
-            let _ = p.stage.say("${r.number + 1}", left+15.0, base, 12.0, 400, page.solid(p.theme.muted, 255), clip, false)
+            let _ = p.stage.say("${r.number + 1}", left+p.editor.source.gutter, base, p.theme.source_size()*0.9, 400, page.solid(p.theme.muted, 255), clip, false)
         }
         if r.id != 0 {
             while match_index < matches.len() && matches[match_index].to <= r.from { match_index += 1 }

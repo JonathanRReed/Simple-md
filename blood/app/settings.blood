@@ -160,6 +160,14 @@ priv fn config_path(entry: str) -> str needs { Mac } {
 
 fn Preferences.reading(p: Preferences, move t: page.Theme) -> page.Theme needs { page.Shaper } {
     t.top = ROW
+    t.writing_face=if p.writing_face>=2 { p.writing_face+1 } else { p.writing_face }
+    t.writing_size=p.writing_size
+    t.writing_height=p.writing_height
+    t.writing_width=p.writing_width
+    t.code_face=p.code_face
+    t.code_size=p.code_size.to_f32()*t.zoom
+    t.code_line=t.code_size*(p.code_height.to_f32()/100.0)
+    t.code_measure=page.Shaper.font(t.code_name(),t.code_size,400,page.CODE_FONT).zero*p.code_width.to_f32()
     if !t.github {
         t.reading_face = if p.face >= 2 { p.face+1 } else { p.face }
         t.line = t.size * (p.height.to_f32()/100.0)

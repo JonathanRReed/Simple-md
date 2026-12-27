@@ -102,7 +102,7 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     let headed = language.len() > 0
     let edge = solid(mix(t.ink, t.code_back, 12), OPAQUE)
     let wraps = room.printing || p.imported || room.wrapped.contains(key)
-    let style = Style { size: t.code_size, line: t.code_line, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
+    let style = Style { size: t.code_size, line: t.code_line, code_face:t.code_face, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
     let small = Style { size: 11.0 * z, line: 16.0 * z, weight: 500, ink: solid(t.muted, OPAQUE), ..style }
     let place = out.marks.len()
     // Reserve the hover tools' line so the code never jumps or sits under them.

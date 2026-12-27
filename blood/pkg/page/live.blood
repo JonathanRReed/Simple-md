@@ -93,7 +93,7 @@ priv fn live_style(t: Theme, level: u32, mono: bool) -> Style {
     let heading = level != 0
     let size = if mono { t.code_size } else if heading { t.size * t.heading(level).size } else { t.size }
     Style { size, line: t.line, weight: if heading { 600 } else { 400 }, ink: solid(t.ink, 255), bits: 0,
-        face: if mono { 2 } else if t.github { 1 } else { 0 }, tabular: false, track: if !t.github && heading && level <= 4 { -0.015 * size } else { 0.0 } }
+        face: if mono { 2 } else if t.github { 1 } else { t.reading_face }, code_face:t.code_face, tabular: false, track: if !t.github && heading && level <= 4 { -0.015 * size } else { 0.0 } }
 }
 
 priv fn shaped(mut l: Live, t: Theme, style: Style, width: f32) needs { Shaper } {

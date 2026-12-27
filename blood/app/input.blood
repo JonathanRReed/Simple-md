@@ -36,7 +36,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
 
 /// Another size or theme of the window.
 pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
-    let (w, h, theme) = (p.preview_width(), p.room(), p.theme.clone())
+    let (w, h, theme) = (p.preview_width(), p.room(), if p.editor.client!=0 && p.editor.live { p.theme.for_writing() } else { p.theme.clone() })
     if paper_of(papers, p.id) is .Some(i) { if p.ready { p.page.change(papers[i].syntax(), papers[i].content(), move theme, w, h) } }
     p.dirty = true
 }
@@ -116,6 +116,7 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
     if p.editor.client != 0 { return true }
+    if p.ready && p.page.theme.writing { p.fit(papers) }
     p.right_frame(papers)
     let text = papers[i].content()
     let down = p.down()

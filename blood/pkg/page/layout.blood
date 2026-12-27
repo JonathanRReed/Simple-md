@@ -158,6 +158,7 @@ pub struct Style {
     pub bits: u32
     /// 0 the reading face, 1 the system's, 2 the one of code.
     pub face: u32
+    pub code_face: u32 = 0
     pub tabular: bool
     pub track: f32
 }
@@ -211,7 +212,7 @@ priv fn face_of(s: Style, bits: u32) -> Font needs { Shaper } {
     let all = bits | s.bits
     let weight = if all & BOLD != 0 { 700 } else { s.weight }
     let flags = (if all & ITALIC != 0 { ITALIC_FONT } else { 0 }) | (if s.tabular { TABULAR_FONT } else { 0 })
-    if s.face == 2 { return Shaper.font("mono", s.size, weight, flags | CODE_FONT) }
+    if s.face == 2 { return Shaper.font(mono_name(s.code_face), s.size, weight, flags | CODE_FONT) }
     Shaper.font(reading_name(s.face), s.size, weight, flags)
 }
 
@@ -281,7 +282,7 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
             let small = look.bits & KBD != 0
             let size = if small { code * 6.0 / 7.0 } else { code }
             let edge = if small { 7.0 } else { size * 0.4 + 1.0 }
-            run.font = face_of(Style { size, face: 2, weight: if s.weight > 500 { 600 } else { 400 }, bits: s.bits & BOLD, ..s }, look.bits & (BOLD | ITALIC)).id
+            run.font = face_of(Style { size, face: 2, code_face:t.code_face, weight: if s.weight > 500 { 600 } else { 400 }, bits: s.bits & BOLD, ..s }, look.bits & (BOLD | ITALIC)).id
             run.track = 0.0
             // A stretch of code can have several looks: only its ends have room.
             let begins = at == from || i == 0 || at > shown.looks[i - 1].to || shown.looks[i - 1].bits & (CODE | KBD) == 0

@@ -315,6 +315,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return d.panes.len() == 2
         }
+        "source-layout" => {
+            let p: view Pane=d.panes[k]
+            let source: view page.Source=p.editor.source
+            return p.editor.client!=0 && !p.editor.live && source.wrap && source.numbers &&
+                std.f32.abs(source.pitch-n.to_f32())<0.001 && source.rows.len()>1 && p.theme.code_name()==b
+        }
         "reading-layout" => {
             let (line,width) = cut(b,' ')
             let height = std.num.parse_u64(line) ?? 0

@@ -55,3 +55,21 @@ test "config keeps document info off by default and remembers a visible bar" {
     let p = parse_config("show-document-info=true").prefs
     assert p.keep_info && parse_config(patch_config("",defaults,p,false)).prefs == p
 }
+
+test "config separates writing and code metrics from reading metrics" {
+    let c=parse_config("writing-font-size=20\nwriting-line-height=1.5\nwriting-content-width=44\nwriting-font-family=Georgia\ncode-font-family=Menlo\ncode-font-size=16\ncode-line-height=2\ncode-content-width=77")
+    assert c.problems==0
+    let p=c.prefs
+    assert parse_config(patch_config("",Preferences {},p,false)).prefs==p
+    assert parse_config("writing-font-size=9\nwriting-line-height=3\nwriting-content-width=161\ncode-content-width=201").problems==4
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let t=p.reading(page.Theme.make(false,1.0))
+        assert t.reading_size==19 && t.reading_face==0
+        assert t.code_name()=="Menlo" && t.code_size==16.0 && t.code_line==32.0 && t.code_measure==616.0
+        let w=t.for_writing()
+        assert page.reading_name(w.reading_face)=="Georgia" && w.size==20.0 && w.line==30.0 && w.measure==440.0
+        assert w.source_size()==17.0 && w.code_name()==t.code_name()
+    }
+}

@@ -5,6 +5,12 @@ pub struct Theme {
     pub family: u32 = 0
     pub github: bool = false
     pub reading_face: u32 = 0
+    pub writing: bool = false
+    pub writing_face: u32 = 0
+    pub writing_size: u32 = 19
+    pub writing_height: u32 = 168
+    pub writing_width: u32 = 58
+    pub code_face: u32 = 0
     pub reading_size: u32 = 19
     pub dark: bool
     pub zoom: f32
@@ -145,4 +151,28 @@ fn Theme.heading(t: Theme, level: u32) -> HeadingSize {
         _ => 0.85
     }
     HeadingSize { size, line: 1.25 }
+}
+
+fn mono_name(id: u32) -> str {
+    match id {
+        1 => "Menlo"
+        2 => "Monaco"
+        3 => "Courier New"
+        4 => "Courier"
+        _ => "mono"
+    }
+}
+
+pub fn Theme.code_name(t: Theme) -> str { mono_name(t.code_face) }
+pub fn Theme.source_size(t: Theme) -> f32 { t.writing_size.to_f32()*t.zoom*0.85 }
+
+pub fn Theme.for_writing(t: Theme) -> Theme needs { Shaper } {
+    let live=t.clone()
+    live.writing=true
+    live.github=false
+    live.reading_face=t.writing_face
+    live.size=t.writing_size.to_f32()*t.zoom
+    live.line=live.size*(t.writing_height.to_f32()/100.0)
+    live.measure=Shaper.font(reading_name(t.writing_face),live.size,400,0).zero*t.writing_width.to_f32()
+    live
 }

@@ -33,6 +33,7 @@ pub struct Source {
     priv generation: u64 = 0
     pub top: u64 = 0
     pub pitch: f32 = 23.0
+    pub gutter: f32 = 0.0
     pub height: f32 = 0.0
     pub numbers: bool = false
     pub wrap: bool = true
@@ -128,11 +129,13 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     let old = std.mem.take(mut s.cache)
     s.rows.clear()
     s.height = height
-    s.pitch = t.code_line + 2.0
-    let font = Shaper.font("mono", t.code_size + 1.0, 400, CODE_FONT)
-    let margin = std.f32.floor(std.num.max(t.side,(width-t.measure)*0.5))
-    let left = if s.numbers { std.num.max(78.0,margin) } else { margin }
-    let room = if s.wrap { std.num.max(width - left - margin, 40.0) } else { 1_000_000.0 }
+    s.pitch=t.source_size()*(t.writing_height.to_f32()/100.0)
+    let font=Shaper.font(t.code_name(),t.source_size(),400,CODE_FONT)
+    let measure=font.zero*t.writing_width.to_f32()*1.4
+    let margin=if s.wrap { std.f32.floor(std.num.max(24.0,(width-measure)*0.5)) } else { 24.0 }
+    let left=if s.numbers { std.num.max(78.0,margin) } else { margin }
+    s.gutter=left-64.0
+    let room=if s.wrap { std.num.max(width-left-margin,40.0) } else { 1_000_000.0 }
     let capacity = std.num.max(1u64, (std.num.max(0.0, height - t.top) / s.pitch).to_u64())
     if reveal && !s.folds.is_empty() {
         let cursor = c.point_at(head).line

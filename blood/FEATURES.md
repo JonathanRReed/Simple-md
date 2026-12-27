@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 77 | 197 |
-| partly | 101 | 855 |
-| missing | 69 | 431 |
+| works | 78 | 207 |
+| partly | 103 | 858 |
+| missing | 69 | 418 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -153,7 +153,10 @@ A working group has evidence for every check. A partial group names what the pro
 | Reload and protect the config | CFG 13-14, 68-69, 71, 92, 95 | 7 | partly | `blood/app/proof/settings.py` checks atomic replacement. |
 | Edit a linked config | CFG 70, 74 | 2 | works | `blood/app/proof/preferences.py` verifies the link and target bytes. |
 | Reject oversized files and FIFOs | CFG 80-81 | 2 | works | `blood/app/proof/config-files.py` checks startup and unchanged file identity. |
-| Set editor and code typography | CFG 18, 36-39, 42-45, 126-129, 145 | 14 | missing |  |
+| Writing and code preferences | CFG 18, 36-39, 42-45, 127 | 10 | works | "config separates writing and code metrics" in `blood/app/config_tests.blood` checks Georgia, Menlo and independent metrics. `blood/app/proof/type_roles.py` switches modes. "Source uses writing metrics" in `blood/pkg/page/source_tests.blood` checks the 1.4 width ratio and gutter. |
+| Code font fallback | CFG 126 | 1 | missing |  |
+| Rendered and inline code | CFG 128-129 | 2 | partly | `blood/app/config_tests.blood` checks rendered code metrics. Ligature and Live Preview glyph checks remain open. |
+| Wrapped Source and horizontal scrolling | CFG 145 | 1 | partly | `blood/pkg/page/source_tests.blood` checks wrapping, the centered column, gutter and horizontal caret reveal. The number size needs a drawing check. |
 | Theme spacing, color and zoom | CFG 19-20, 109-110, 114, 123, 140-144 | 11 | partly | `blood/pkg/page/theme_tests.blood` checks GitHub metrics. |
 | Navigate Settings and diagnose errors | CFG 23, 65, 105-106, 132-133, 137, 139, 149-151 | 11 | partly | `blood/app/proof/settings.py` checks the line number. |
 | Choose an image folder | CFG 24, 35 | 2 | missing |  |
@@ -844,8 +847,8 @@ A working group has evidence for every check. A partial group names what the pro
 | CFG-37 | Set Live text size and scale Source text from it with `writing-font-size`. Default `19`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-38 | Set editor line height with `writing-line-height`. Default `1.68`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-39 | Set the writing column width in characters with `writing-content-width`. Default `58`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
-| CFG-40 | Wrap Source and Side by side lines with `source-wrap`. Default `true`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` | works |
-| CFG-41 | Number Source and Side by side lines with `source-line-numbers`. Default `false`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` | works |
+| CFG-40 | Wrap Source and Side by side lines with `source-wrap`. Default `true`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` and `blood/app/proof/type_roles.py` in Source and Side by Side | works |
+| CFG-41 | Number Source and Side by side lines with `source-line-numbers`. Default `false`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: `blood/app/config_tests.blood` and `blood/app/proof/type_roles.py` in Source and Side by Side | works |
 | CFG-42 | Choose the face for code and Source with `code-font-family`. Default `ui-monospace`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-43 | Set code size in pixels with `code-font-size`. Default `14`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
 | CFG-44 | Set code line height with `code-line-height`. Default `1.55`. | `app/src/shared/config-schema.ts` `app/src/shared/config.ts`<br>`app/test/config.test.ts` `app/test/settings.test.ts` | Disposable profile test<br>Blood: No mapped proof | missing |
