@@ -42,6 +42,16 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
         for (SmTab *tab in bar.tabs) if ([shortName(bar,tab) isEqual:[value substringFromIndex:5]]) return YES;
         return NO;
     }
+    if ([op isEqual:@"geometry"]) {
+        NSRect r = [bar tabRect:bar.selected];
+        return bar.superview && !bar.hidden && NSHeight(r)==28 && NSWidth(r)<=225 &&
+            NSEqualRects(r,[bar visibleTab:bar.selected]) && NSMaxX(r)<=NSWidth(bar.bounds)-27;
+    }
+    if ([op isEqual:@"pin"]) {
+        NSRect pin=[bar tabRect:0];
+        return bar.pins==1 && NSMinX(pin)==0 && NSWidth(pin)==62 && bar.leading-NSMaxX(pin)>=12 &&
+            [bar.tabs[0].accessibilityHelp containsString:@"Pinned"] && [bar index:NSMakePoint(30,14)]==0;
+    }
     if ([op isEqual:@"press"]) return i<bar.count && [bar.tabs[i] accessibilityPerformPress];
     if ([op isEqual:@"close"]) {
         if (i>=bar.count) return NO;
@@ -51,15 +61,15 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
     if ([op isEqual:@"edited"]) return w.documentEdited==!!i;
     if ([op isEqual:@"scroll"]) {
         CGEventRef event = CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,1,-1);
-        NSUInteger first = bar.first;
+        CGFloat first = bar.offset;
         [bar scrollWheel:[NSEvent eventWithCGEvent:event]];
         CFRelease(event);
-        return bar.first>first;
+        return bar.offset>first;
     }
     if (bar.hidden) return NO;
-    NSPoint start = NSMakePoint((bar.selected-bar.first+0.5)*bar.width,14);
+    NSPoint start = NSMakePoint(NSMidX([bar tabRect:bar.selected]),14);
     if ([op isEqual:@"plus"]) start.x = NSWidth(bar.bounds)-14;
-    if ([op isEqual:@"hover"]) start.x = (bar.selected-bar.first)*bar.width+12;
+    if ([op isEqual:@"hover"]) start.x = NSMinX([bar tabRect:bar.selected])+12;
     NSEvent *(^mouse)(NSEventType,NSPoint) = ^NSEvent *(NSEventType type,NSPoint pt) {
         return [NSEvent mouseEventWithType:type location:[bar convertPoint:pt toView:nil] modifierFlags:0
             timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
@@ -72,9 +82,10 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
         return YES;
     }
     [bar mouseMoved:mouse(NSEventTypeMouseMoved,start)];
+    if ([op isEqual:@"tooltip"]) return [bar.toolTip isEqual:bar.tabs[bar.selected].path] && bar.toolTip.isAbsolutePath;
     [bar mouseDown:mouse(NSEventTypeLeftMouseDown,start)];
     NSPoint end = start;
-    if ([op isEqual:@"drag"]) end.x = (i+0.5)*bar.width;
+    if ([op isEqual:@"drag"]) end.x = NSMidX([bar tabRect:i]);
     if ([op isEqual:@"out"]) end.y = 95;
     if ([op isEqual:@"into"]) {
         for (NSWindow *other in NSApp.orderedWindows) {

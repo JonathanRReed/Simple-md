@@ -70,6 +70,7 @@ pub extern service Mac {
     fn attach(host: u64) = "sm_attach"
     fn park(host: u64) -> u64 = "sm_park"
     fn resume(host: u64, key: u64, client: u64) = "sm_resume"
+    fn tab_focus(host: u64,id: u64) = "sm_tab_focus"
     fn select_tab(host: u64, id: u64) = "sm_select_tab"
     fn tabs(host: u64, count: u64, selected: u64, background: u32, ink: u32) = "sm_tabs"
     fn tab(host: u64, id: u64, path: [u8], flags: u32) = "sm_tab"

@@ -12,6 +12,7 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
         c.host = key
         ui.MacClient.put(box, move c)
     }
+    p.tab_focus=0
     p.selected = false
     p.suspended = true
     p.drag = .Nothing
@@ -49,6 +50,8 @@ fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper 
                 d.panes[k].needs_fit = true
                 d.panes[k].tab_changed = true
             }
+            d.panes[k].previous_tab=d.panes[i].id
+            d.panes[k].previous_turn=d.panes[i].turn
             d.panes[i].park()
             let stage = std.mem.replace(mut d.panes[i].stage,Stage.new())
             d.panes[k].stage = move stage
@@ -81,13 +84,13 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
     for k in 0..d.panes.len() {
         if !d.panes[k].selected { continue }
         let host = d.panes[k].host
-        let count = 0u64
-        for other in d.panes { if other.host == host { count += 1 } }
+        let group=d.tab_indices(host)
+        let count=group.len()
         let single = count == 1
         if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
         Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink)
-        for other in d.panes {
-            if other.host != host { continue }
+        for j in group {
+            let other: view Pane=d.panes[j]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
             Mac.tab(host,other.id,other.path,flags | if other.pinned { 2 } else { 0 })
         }
@@ -109,15 +112,21 @@ fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper }
 
 fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, page.Shaper } {
     let host = d.panes[k].host
-    let group: Vec<u64> = []
-    let at = 0u64
-    for j in 0..d.panes.len() {
-        if d.panes[j].host != host { continue }
-        if j == k { at = group.len() }
-        group.push(j)
-    }
+    let group=d.tab_indices(host)
+    let at=0u64
+    for j in 0..group.len() { if group[j]==k { at=j } }
     let n = group.len()
     match tag {
+        FOCUS_TABS => if n>1 && (!d.panes[k].zen || d.panes[k].revealed) {
+            d.panes[k].tab_focus=d.panes[k].id
+            Mac.tab_focus(host,d.panes[k].id)
+        }
+        LAST_TAB => {
+            let id=d.panes[k].previous_tab
+            for j in group {
+                if d.panes[j].id==id && d.panes[j].turn==d.panes[k].previous_turn { return d.select_tab(j) }
+            }
+        }
         CLOSE_TAB => d.close_tab(k)
         NEXT_TAB => d.select_tab(group[(at+1)%n])
         PREV_TAB => d.select_tab(group[(at+n-1)%n])
@@ -227,4 +236,54 @@ fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.F
         if tag=="selected" { selected = id }
     }
     if d.pane_of(selected,0) is .Some(k) { d.select_tab(k) }
+}
+
+/// Match the strip without changing the order stored for the window.
+fn Desk.tab_indices(d: Desk,host: u64) -> Vec<u64> {
+    let group: Vec<u64>=[]
+    for pinned in [true,false] {
+        for i in 0..d.panes.len() {
+            if d.panes[i].host==host && d.panes[i].pinned==pinned { group.push(i) }
+        }
+    }
+    group
+}
+
+fn tab_destination(key: i32,i: u64,n: u64) -> Option<u64> {
+    if n==0 { return .None }
+    match key {
+        63234 => .Some((i+n-1)%n)
+        63235 => .Some((i+1)%n)
+        63273 => .Some(0)
+        63275 => .Some(n-1)
+        _ => .None
+    }
+}
+
+fn Desk.tab_key(mut d: Desk,k: u64,ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
+    if ev.kind!=4 && ev.kind!=7 && ev.kind!=8 { return false }
+    let host=d.panes[k].host
+    let focus=d.panes[k].tab_focus
+    if ev.kind==7 && ev.mods==0 {
+        let group=d.tab_indices(host)
+        for i in 0..group.len() {
+            let j=group[i]
+            if d.panes[j].id!=focus { continue }
+            if tab_destination(ev.a,i,group.len()) is .Some(next) {
+                let id=d.panes[group[next]].id
+                d.panes[k].tab_focus=id
+                Mac.tab_focus(host,id)
+                return true
+            }
+            if ev.a==13 || ev.a==32 || ev.a==127 || ev.a==63272 {
+                d.panes[k].tab_focus=0
+                Mac.tab_focus(host,0)
+                if ev.a==13 || ev.a==32 { d.select_tab(j) } else { d.close_tab(j) }
+                return true
+            }
+        }
+    }
+    d.panes[k].tab_focus=0
+    Mac.tab_focus(host,0)
+    ev.kind==7 && ev.a==27
 }

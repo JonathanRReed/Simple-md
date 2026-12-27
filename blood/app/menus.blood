@@ -66,6 +66,8 @@ const INFO: i32 = 186
 pub const TOP: i32 = 32
 pub const BOTTOM: i32 = 33
 
+const LAST_TAB: i32 = 188
+const FOCUS_TABS: i32 = 189
 const READ_MODE: i32 = 187
 pub const EDIT: i32 = 50
 pub const SOURCE: i32 = 51
@@ -350,6 +352,8 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(CLOSE_RIGHT, "Close Tabs to the Right", "", 0)
     book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
     book.item(NEXT_TAB, "Show Next Tab", "}", CMD | SHIFT)
+    book.item(LAST_TAB,"Switch to Last Active Tab","\u{F709}",CMD | SHIFT)
+    book.item(FOCUS_TABS,"Focus Tab Bar","\u{F709}",8)
     book.item(MOVE_LEFT,"Move Tab Left","",0)
     book.item(MOVE_RIGHT,"Move Tab Right","",0)
     book.item(DETACH,"Move Tab to New Window","",0)

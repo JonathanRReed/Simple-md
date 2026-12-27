@@ -150,6 +150,7 @@ fn Pane.scroll_by(mut p: Pane, by: f32) {
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if d.panes[k].tab_focus!=0 && d.tab_key(k,ev) { return }
     if ev.kind==ui.engine.EV_A11Y_ACTION && ev.mods==ui.engine.A11Y_ACT_PRESS {
         let id = (ev.b.to_u32().to_u64()<<32) | ev.a.to_u32().to_u64()
         if !d.panes[k].voices.contains(id) { return }
@@ -182,7 +183,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             }
         }
     }
-    if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 {
+    if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 && d.panes[k].editor.marked.at==ui.MAC_NONE {
         return d.tab_order(k,if ev.mods & 2!=0 { PREV_TAB } else { NEXT_TAB })
     }
     if ((d.panes[k].outline.open && d.panes[k].picker.kind==0) || d.panes[k].picker.docked) && ev.kind>=3 && ev.kind<=8 {
@@ -793,6 +794,15 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
+        if d.panes[k].tab_focus!=0 {
+            d.panes[k].tab_focus=0
+            Mac.tab_focus(host,0)
+        }
+        if tag==FOCUS_TABS || tag==LAST_TAB || tag==NEXT_TAB || tag==PREV_TAB {
+            if d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
+            if d.panes[k].picker.kind!=0 && !d.panes[k].picker.docked { d.panes[k].dismiss_picker() }
+            return d.tab_order(k,tag)
+        }
         if tag==READ_MODE {
             if d.panes[k].editor.client!=0 { d.command(papers,EDIT,host,jobs) }
             return

@@ -1,0 +1,21 @@
+namespace app
+
+test "tab arrow keys wrap and Home and End reach the edges" {
+    assert tab_destination(63234,0,5)==.Some(4)
+    assert tab_destination(63235,4,5)==.Some(0)
+    assert tab_destination(63273,2,5)==.Some(0)
+    assert tab_destination(63275,2,5)==.Some(4)
+    assert tab_destination(63234,0,0) is .None
+    assert tab_destination(63235,0,1)==.Some(0)
+    assert tab_destination(63232,1,5) is .None
+}
+
+test "tab recent names include the first differing ancestor" {
+    let a=Recent { path:"/A/Plans/Day/Walk.md",place:0,down:0.0 }
+    let b=Recent { path:"/B/Plans/Day/Walk.md",place:0,down:0.0 }
+    let c=Recent { path:"/A/Plans/Day/Map.md",place:0,down:0.0 }
+    let recent: Vec<Recent>=[a,b,c]
+    assert recent_folder(recent[0].path,recent)=="A/Plans/Day"
+    assert recent_folder(recent[1].path,recent)=="B/Plans/Day"
+    assert recent_folder(recent[2].path,recent)=="Day"
+}
