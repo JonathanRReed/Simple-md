@@ -61,8 +61,8 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 94 | 271 |
-| partly | 110 | 871 |
+| works | 95 | 276 |
+| partly | 110 | 866 |
 | missing | 59 | 341 |
 | not wanted | 7 | 27 |
 
@@ -265,9 +265,10 @@ A working group has evidence for every check. A partial group names what the pro
 | Watch replacements and hidden documents | WATCH 24, 60-61, 63-72, 75-79, 98-99 | 20 | partly | `blood/app/proof/watch_save.py` changes an inactive note while autosave is enabled. `blood/app/proof/writer.py` checks repeated replacements. |
 | Match rewritten paragraphs | WATCH 25-32, 34-35, 38-47 | 20 | partly | `blood/pkg/page/change_tests.blood` checks insertion and deletion. |
 | Update after a rename or conflict | WATCH 37, 84-89 | 7 | partly | `blood/app/proof/returned.py` checks that restoring the original clears a hidden conflict and keeps local edits. `blood/app/proof/rename_watch.py` checks external renames, moves and backup names. |
+| Read and unlock a protected note | LOCK 8, 10, 13, 15, 17 | 5 | works | `blood/app/proof/review_keys.py`, `blood/app/proof/locked.py` and `blood/app/proof/follow_save.py` check palette actions, relayed opens, menu state, close and footer unlock. |
 | Unlock from the menu | LOCK 9 | 1 | works | `blood/app/proof/config-files.py` toggles the lock twice before editing. |
-| Lock and unlock review | LOCK 5-8, 10-11, 14, 17 | 8 | partly | `blood/app/proof/paths.py` checks blocked commands. `blood/app/proof/follow_save.py` unlocks from the footer. The tests do not cover CLI jumps, folding or every macOS service. |
-| Recover or relay a locked document | LOCK 12-13, 15-16 | 4 | partly | `blood/app/proof/paths.py` checks that opening a locked note again preserves its lock. `blood/app/proof/saving.py` saves a copy and recreates a missing locked note. `blood/app/proof/locked.py` checks input refusal. Pending image warnings still need tests. |
+| Lock and unlock review | LOCK 5-7, 11, 14 | 5 | partly | `blood/app/proof/paths.py` checks blocked commands. `blood/app/proof/follow_save.py` unlocks from the footer. The tests do not cover CLI jumps, folding or every macOS service. |
+| Recover or relay a locked document | LOCK 12, 16 | 2 | partly | `blood/app/proof/paths.py` checks that opening a locked note again preserves its lock. `blood/app/proof/saving.py` saves a copy and recreates a missing locked note. `blood/app/proof/locked.py` checks input refusal. Pending image warnings still need tests. |
 | Enable neighboring files by default | OPEN 41 | 1 | works | `blood/app/proof/config-files.py` checks the default and preferences.py checks disabling. |
 | List visible Markdown files and track changes | OPEN 33-34, 40 | 3 | works | `blood/app/proof/picker` checks Finder order and exclusions. `blood/app/proof/folders.py` checks a named link, removal, addition and a hidden file. |
 | Center the file list on the current document | OPEN 3 | 1 | works | `blood/app/proof/folders.py` compares all 300 names at the end of a folder with 10,000 files. |
@@ -1337,7 +1338,7 @@ SAVE has 39 proven and 1 open.
 | `SAVE-39` | Proven | `blood/pkg/store/journal_tests.blood` refuses a 65th draft and preserves the oldest. |
 | `SAVE-40` | Proven | `blood/pkg/store/journal_tests.blood` refuses growth beyond the aggregate limit and resumes once space is available. |
 
-LOCK has 12 proven and 5 open.
+LOCK has 13 proven and 4 open.
 
 | ID | Result | Evidence or gap |
 | --- | --- | --- |
@@ -1355,7 +1356,7 @@ LOCK has 12 proven and 5 open.
 | `LOCK-12` | Proven | `blood/app/proof/saving.py` copies then recreates a missing locked note. |
 | `LOCK-13` | Proven | `blood/app/proof/paths.py` reopens the locked path and checks its mode. |
 | `LOCK-14` | Proven | `blood/app/proof/review` replaces the file atomically while locked, then attempts to edit. |
-| `LOCK-15` | Open | The locked palette still needs a complete review-command inventory. |
+| `LOCK-15` | Proven | `blood/app/proof/review_keys.py` invokes Follow Tail and Tasks and checks the lock and bytes. |
 | `LOCK-16` | Open | The dirty and blocked edit messages are tested. Image and loading messages need separate assertions. |
 | `LOCK-17` | Proven | `blood/app/proof/locked.py` checks disabled native menu entries and the unlock title. |
 
@@ -1822,20 +1823,20 @@ WATCH has 15 proven and 85 open.
 | LOCK-01 | Require a saved clean tab for Lock for Review. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/pkg/page/READER.md` | works |
 | LOCK-02 | Block text edits while locked. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/review` | works |
 | LOCK-03 | Block forced saves over a locked file. Allow explicit recreation after loss and Save As to another path during a conflict. | `app/src/main/document-session.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/review` | partly |
-| LOCK-04 | Block task changes. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/review` | partly |
-| LOCK-05 | Keep folding available. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-06 | Keep disk updates visible. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-07 | Retain the current mode on CLI jumps. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-08 | Unlock from the banner. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-09 | Unlock from the File menu. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-10 | Clear the lock on close. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-11 | Review lock refuses unsaved edits, blocks edits and forced saves, and still accepts disk changes. | `app/src/main/document-session.ts` `app/src/main/document-registry.ts` `app/src/main/files.ts` `app/src/renderer/app.ts`<br>`app/test/document-session.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-12 | Offer Save As or Recreate when closing a missing review-locked file. | `app/src/main/document-registry.ts` `app/src/main/lifecycle.ts` `app/src/renderer/app.ts`<br>`app/test/missing-files.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-13 | Relayed opens keep the mode of a locked tab. | `app/src/shared/open-policy.ts` `app/src/renderer/app.ts`<br>`app/test/open-policy.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-14 | A locked tab accepts an external atomic replacement without enabling source edits. | `app/src/main/document-session.ts` `app/src/main/files.ts` `app/src/main/document-registry.ts` `app/src/renderer/app.ts`<br>`app/test/watch-session.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-15 | Live review commands stay in the palette without mutating review-locked documents. | `app/src/shared/commands.ts` `app/src/renderer/editor-bindings.ts` `app/src/shared/config.ts` `app/src/renderer/app.ts`<br>`app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No mapped proof | missing |
-| LOCK-16 | Explain pending image insertion, unsaved changes, stale state and lock failures separately. Direct blocked edits to Unlock. | `app/src/renderer/pane.ts` `app/src/main/document-session.ts` | Interaction test<br>Blood: No mapped proof | missing |
-| LOCK-17 | Change Lock for Review to Unlock Tab while locked. Disable mutating commands including undo, redo, replace, save and rename. | `app/src/main/menu.ts` `app/src/main/main.ts` | Interaction test<br>Blood: No mapped proof | missing |
+| LOCK-04 | Block task changes. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/review_keys.py` and `blood/app/proof/paths.py` check relayed opens, task refusal, Follow Tail and Tasks. | works |
+| LOCK-05 | Keep folding available. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/review_keys.py` opens a disclosure. Source folds require an editor. | missing |
+| LOCK-06 | Keep disk updates visible. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: External replacement is covered in the lock evidence table. No new disk change here. | missing |
+| LOCK-07 | Retain the current mode on CLI jumps. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: No live CLI relay for line jumps. | missing |
+| LOCK-08 | Unlock from the banner. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/follow_save.py` clicks Unlock Tab in the footer. | works |
+| LOCK-09 | Unlock from the File menu. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/locked.py` invokes the native menu, checks disabled commands and reopens after close. | works |
+| LOCK-10 | Clear the lock on close. | `app/src/main/document-session.ts` `app/src/shared/commands.ts`<br>`app/test/document-session.test.ts` `app/test/open-policy.test.ts` `app/test/watch-session.test.ts` `app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/locked.py` invokes the native menu, checks disabled commands and reopens after close. | works |
+| LOCK-11 | Review lock refuses unsaved edits, blocks edits and forced saves, and still accepts disk changes. | `app/src/main/document-session.ts` `app/src/main/document-registry.ts` `app/src/main/files.ts` `app/src/renderer/app.ts`<br>`app/test/document-session.test.ts` | Model/property test<br>Blood: External replacement is covered in the lock evidence table. No new disk change here. | missing |
+| LOCK-12 | Offer Save As or Recreate when closing a missing review-locked file. | `app/src/main/document-registry.ts` `app/src/main/lifecycle.ts` `app/src/renderer/app.ts`<br>`app/test/missing-files.test.ts` | Model/property test<br>Blood: Recreation needs saving. See the lock evidence table. | missing |
+| LOCK-13 | Relayed opens keep the mode of a locked tab. | `app/src/shared/open-policy.ts` `app/src/renderer/app.ts`<br>`app/test/open-policy.test.ts` | Model/property test<br>Blood: `blood/app/proof/review_keys.py` and `blood/app/proof/paths.py` check relayed opens, task refusal, Follow Tail and Tasks. | works |
+| LOCK-14 | A locked tab accepts an external atomic replacement without enabling source edits. | `app/src/main/document-session.ts` `app/src/main/files.ts` `app/src/main/document-registry.ts` `app/src/renderer/app.ts`<br>`app/test/watch-session.test.ts` | Model/property test<br>Blood: External replacement is covered in the lock evidence table. No new disk change here. | missing |
+| LOCK-15 | Live review commands stay in the palette without mutating review-locked documents. | `app/src/shared/commands.ts` `app/src/renderer/editor-bindings.ts` `app/src/shared/config.ts` `app/src/renderer/app.ts`<br>`app/test/writing-discovery.test.ts` | Model/property test<br>Blood: `blood/app/proof/review_keys.py` and `blood/app/proof/paths.py` check relayed opens, task refusal, Follow Tail and Tasks. | works |
+| LOCK-16 | Explain pending image insertion, unsaved changes, stale state and lock failures separately. Direct blocked edits to Unlock. | `app/src/renderer/pane.ts` `app/src/main/document-session.ts` | Interaction test<br>Blood: Pending image and loading states need separate assertions. | missing |
+| LOCK-17 | Change Lock for Review to Unlock Tab while locked. Disable mutating commands including undo, redo, replace, save and rename. | `app/src/main/menu.ts` `app/src/main/main.ts` | Interaction test<br>Blood: `blood/app/proof/locked.py` invokes the native menu, checks disabled commands and reopens after close. | works |
 
 ## Folder files and Open Quickly
 

@@ -20,7 +20,7 @@ commit draft
 cmd z
 editor-value safe
 menu 50
-menu 44
+invoke 44
 state
 locked-routes
 cmd P
@@ -39,11 +39,11 @@ cmd s
 drop {path}
 finder {path}
 """+"".join(f"menu {tag}\n" for tag in tags)+f"""state
-menu 44
+invoke 44
 menu 51
 editor-value safe
 menu 50
-menu 44
+invoke 44
 close
 cmd n
 open {path}

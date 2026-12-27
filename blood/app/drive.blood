@@ -305,6 +305,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return true } }
             return false
         }
+        "review" => return d.panes[k].locked==(n!=0.0)
+        "tail-on" => return d.panes[k].following
         "in-read" => return d.panes[k].editor.client==0 && d.panes[k].ready
         "note-is" => {
             let note: view NotePopup=d.panes[k].note
