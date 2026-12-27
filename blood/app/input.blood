@@ -160,6 +160,23 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
         return
     }
+    if !d.panes[k].ready && d.panes[k].picker.kind==0 && ev.kind==7 && ev.mods==0 {
+        let rows: Vec<page.Rect> = []
+        for b in d.panes[k].buttons { if b.act is .Open { .. } { rows.push(b.at) } }
+        if !rows.is_empty() {
+            let row=d.panes[k].start_row
+            if ev.a==63232 || ev.a==63233 {
+                d.panes[k].start_row=if ev.a==63232 { if row>=rows.len() || row==0 { rows.len()-1 } else { row-1 } }
+                    else if row>=rows.len()-1 { 0 } else { row+1 }
+                d.panes[k].mouse=(-1.0,-1.0)
+                d.panes[k].dirty=true
+                return
+            }
+            if ev.a==13 && row<rows.len() {
+                return d.event(mut papers,host,event(4,0,rows[row].x+12.0,rows[row].y+12.0),jobs)
+            }
+        }
+    }
     if ev.kind==7 && ev.a==9 && ev.mods & 8!=0 {
         return d.tab_order(k,if ev.mods & 2!=0 { PREV_TAB } else { NEXT_TAB })
     }
@@ -223,6 +240,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     }
     if d.panes[k].info && (ev.kind==4 || (ev.kind==7 && ev.a==27)) {
         d.panes[k].info = false
+        d.panes[k].info_until = 0
+        d.panes[k].info_opacity = 255
         d.panes[k].dirty = true
         if ev.kind==7 { return }
     }
@@ -364,6 +383,7 @@ pub fn Pane.look_for(mut p: Pane) {
 
 fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } {
     let visible = p.info_visible()
+    if !p.ready && p.start_row!=std.u64.MAX { p.start_row=std.u64.MAX; p.dirty=true }
     p.mouse = (x, y)
     if visible != p.info_visible() { p.dirty = true }
     if p.outline.open { p.dirty = true }
@@ -1003,7 +1023,12 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
                 p.look_for()
             }
         }
-        INFO => { p.info = !p.info; p.dirty = true }
+        INFO => {
+            p.info = !p.info
+            p.info_opacity = 255
+            p.info_until = if p.info { ui.WindowHost.now_ns()+2_500_000_000 } else { 0 }
+            p.dirty = true
+        }
         OUTLINE => p.toggle_outline(papers)
         FIND | FIND_SELECTED => {
             p.outline.focus = false

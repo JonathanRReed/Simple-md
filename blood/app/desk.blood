@@ -581,6 +581,17 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 p.tell("Link check timed out.")
             }
         }
+        if p.scroll_until!=0 && now>=p.scroll_until { p.scroll_until=0; p.dirty=true }
+        if p.info_until!=0 {
+            let left = p.info_until.saturating_sub(now)
+            if left==0 { p.info=false; p.info_until=0; p.info_opacity=255; p.dirty=true }
+            else if left<=140_000_000 && Mac.reduce_motion()!=0 { wait=std.num.min(wait,left/1_000_000+1) }
+            else if left<=140_000_000 {
+                p.info_opacity=(left*255/140_000_000).to_u32()
+                p.dirty=true
+                wait=std.num.min(wait,16)
+            } else { wait=std.num.min(wait,left.saturating_sub(140_000_000)/1_000_000+1) }
+        }
         if p.toast_until != 0 && now >= p.toast_until {
             p.toast_until = 0
             p.toast = ""
@@ -594,6 +605,14 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         p.suspended = !visible
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
+            if p.ready {
+                let offset = p.page.offset()
+                if offset!=p.scroll_at {
+                    p.scroll_until = now+650_000_000
+                    p.scroll_at = offset
+                }
+                p.page.show_scroll = p.scroll_until>now || (!d.office.headless && Mac.always_scroll()!=0)
+            }
             let moving = p.pulls()
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
             if !p.ready { p.now = Mac.seconds() }
@@ -609,7 +628,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if busy { wait = 0 }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
-        for t in [check, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
+        for t in [check, p.scroll_until, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
     wait
 }

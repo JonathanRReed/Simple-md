@@ -54,6 +54,7 @@ pub struct Page {
     pub changed: Option<(u64,u64)> = .None
     pub matches: Vec<Match>
     pub match_now: u64
+    pub show_scroll: bool = false
     pub held_knob: Option<Rect> = .None
     control_at: Option<u64> = .None
     pub mouse: Option<(f32, f32)>

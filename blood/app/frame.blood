@@ -27,14 +27,14 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let label = if p.summary.words == 1 { "1 word" } else { "${p.summary.words} words" }
     let time = "${reading_minutes(p.summary.words)} min"
     let tasks = if p.summary.tasks.is_empty() { "" } else { "${p.summary.checked}/${p.summary.tasks.len()} tasks" }
-    let ink = page.solid(p.theme.muted,255)
-    let link = page.solid(p.theme.link,255)
+    let ink = page.solid(p.theme.muted,p.info_opacity)
+    let link = page.solid(p.theme.link,p.info_opacity)
     let width = p.stage.measure_hint(label,ink)+p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
     let edge = p.w
     let w = std.num.min(edge-INSET*2.0,width+if tasks=="" { 40.0 } else { 56.0 })
     let r = box(edge-w-INSET,p.h-FOOTER,w,ROW-STEP)
     let bar = if p.keep_info { box(0.0,p.h-FOOTER,p.w,FOOTER) } else { r }
-    p.stage.quad(plain(bar,bar,page.solid(p.theme.back,255),if p.info { ink } else { 0 },if p.keep_info { 0.0 } else { CORNER }),true)
+    p.stage.quad(plain(bar,bar,page.solid(frame_color(p.theme),p.info_opacity),0,if p.keep_info { 0.0 } else { CORNER }),true)
     let x = r.x+PANEL
     for text in [label,time,tasks.clone()] {
         x += p.stage.say(text,x,r.y+18.0,CAPTION,400,if text==tasks { link } else { ink },r,true)+16.0
@@ -82,20 +82,29 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let half = (w-PANEL)*0.5
     if home { p.start_action(box(x,action,half,40.0),"New","⌘N","square.and.pencil",.New) }
     p.start_action(box(if home { x+half+PANEL } else { x },action,half,40.0),"Open…","⌘O","folder",.Panel)
-    if rows==0 { return }
+    if rows==0 {
+        if home { let _ = p.stage.say("Drop a Markdown file here to read it.",x,action+72.0,LABEL,400,muted,all,false) }
+        return
+    }
     let top = action+84.0
     let _ = p.stage.say("Recent",x,top-12.0,CAPTION,600,muted,all,false)
     let shown = 0u64
     for item in recent {
         if !markdown_path(item.path) { continue }
         let row = box(x-INSET,top,w+16.0,44.0)
-        if row.holds(p.mouse.0,p.mouse.1) { p.stage.quad(plain(row,all,page.solid(p.theme.select,255),0,CORNER),false) }
+        if p.start_row==shown || row.holds(p.mouse.0,p.mouse.1) { p.stage.quad(plain(row,all,page.solid(p.theme.select,255),0,CORNER),false) }
         let age = opened_ago(item.opened,p.now)
         let width = p.stage.measure_hint(age,muted)
         let clip = box(x,top,w-width-PANEL,row.h)
         let title = p.stage.fitted(name_of(item.path),clip.w,LABEL,500,ink)
         let _ = p.stage.say(title,x,top+17.0,LABEL,500,ink,clip,false)
-        let _ = p.stage.say(name_of(folder_of(item.path)),x,top+34.0,CAPTION,400,muted,clip,false)
+        let dir = folder_of(item.path)
+        let duplicate = false
+        for other in recent {
+            if other.path!=item.path && name_of(other.path)==name_of(item.path) { duplicate=true; break }
+        }
+        let folder = if duplicate { p.stage.fitted(dir,clip.w,CAPTION,400,muted) } else { name_of(dir) }
+        let _ = p.stage.say(folder,x,top+34.0,CAPTION,400,muted,clip,false)
         let _ = p.stage.say(age,x+w-width,top+26.0,CAPTION,400,muted,row,false)
         p.buttons.push(Press { at:row, act:.Open { path:item.path.clone() } })
         shown+=1

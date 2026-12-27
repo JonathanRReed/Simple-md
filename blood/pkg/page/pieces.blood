@@ -104,18 +104,8 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     let wraps = room.printing || p.imported || room.wrapped.contains(key)
     let style = Style { size: t.code_size, line: t.code_line, weight: 400, ink: solid(t.ink, OPAQUE), bits: 0, face: 2, tabular: false, track: 0.0 }
     let small = Style { size: 11.0 * z, line: 16.0 * z, weight: 500, ink: solid(t.muted, OPAQUE), ..style }
-    let head: f32 = if headed { std.f32.round(29.0 * z) } else { 0.0 }
     let place = out.marks.len()
-    if first {
-        if headed {
-            let bar = plain_mark(x + 1.0, y + 1.0, w - 2.0, head, solid(mix(t.ink, t.code_back, 3), OPAQUE))
-            bar.radii = [7.0, 7.0, 0.0, 0.0]
-            out.marks.push(bar)
-            out.marks.push(plain_mark(x + 1.0, y + head, w - 2.0, 1.0, solid(mix(t.ink, t.code_back, 10), OPAQUE)))
-            let _ = put_label(mut out, language, Style { track: 0.22, ..small }, x + 13.0, y + 1.0 + head / 2.0 + small.size * 0.35, 0, false)
-        }
-        at += 1.0 + head + 16.0
-    }
+    if first { at += 17.0 }
     let area = out.areas.len().to_u32() + 1
     let from_y = at
     let inside = w - 34.0
@@ -135,10 +125,18 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     if first && !room.printing && !p.imported {
         let sans = Style { face: 1, ..small }
         let done = room.copied == key + 1
-        let right = x + w - if headed { 5.0 } else { 9.0 }
-        let top = if headed { y + 1.0 + (head - 21.0 * z) / 2.0 } else { y + 9.0 }
+        let right = x + w - 9.0
+        let top = y + 6.0
         right = button(mut out, if done { "Copied" } else { "Copy" }, Style { ink: if done { solid(t.string_ink, OPAQUE) } else { sans.ink }, ..sans }, right, top, .Copy { at: key }, !done, t) - 4.0
-        let _ = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, true, t)
+        right = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, true, t)
+        if headed {
+            let n = out.labels.len()
+            let width = put_label(mut out,language,small,0.0,top+14.0*z,0,true)
+            if out.labels.len()>n {
+                if right-width-12.0>x+widest+20.0 { out.labels[n].x=right-width-12.0 }
+                else { Shaper.drop(out.labels[n].text); out.labels.truncate(n) }
+            }
+        }
     }
     bottom
 }

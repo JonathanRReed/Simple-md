@@ -55,6 +55,11 @@ pub struct Pane {
     sidebar: f32 = DEFAULT_SIDE
     now: u64 = 0
     single: bool = true
+    start_row: u64 = std.u64.MAX
+    scroll_at: f64 = 0.0
+    scroll_until: u64 = 0
+    info_until: u64 = 0
+    info_opacity: u32 = 255
     info: bool = false
     keep_info: bool = false
     choice: i32 = 0

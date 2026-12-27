@@ -166,7 +166,11 @@ fn Page.paint_bar(p: Page, mut out: Picture) {
     if p.knob() is .Some(knob) {
         let r = knob
         let over = if p.mouse is .Some(m) { m.0 > p.width - 16.0 } else { false }
-        if !over && p.held_knob is .None { r.x+=4.0; r.w-=4.0 }
+        if !over && p.held_knob is .None {
+            if !p.show_scroll { return }
+            r.x+=4.0
+            r.w-=4.0
+        }
         let radius = r.w*0.5
         out.over.push(Quad { at: r, clip: Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }, fill: solid(p.theme.muted, if over { 255 } else { 194 }), edge: 0, line: 0.0, radii: [radius, radius, radius, radius] })
     }

@@ -189,6 +189,9 @@ uint32_t sm_increase_contrast(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
 }
 
+uint32_t sm_always_scroll(void) { return NSScroller.preferredScrollerStyle==NSScrollerStyleLegacy; }
+uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
 uint32_t sm_dark(void) {
