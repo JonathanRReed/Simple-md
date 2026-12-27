@@ -649,6 +649,18 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                 if (nearbyRoot(name,home)) return 0;
             return nearbyRoot(@"/Users/Proof/Docs",home) && nearbyRoot(@"/tmp/project",home);
         }
+        if ([step isEqual:@"font-list"]) {
+            NSPopUpButton *font=(NSPopUpButton *)preferences.fields[10];
+            if (![font.titleOfSelectedItem isEqual:value]) return NO;
+            for (NSString *name in @[@"Apple Color Emoji",@"Apple Symbols",@"Symbol",@"Zapf Dingbats",@"Wingdings 2",
+                                     @"Webdings",@"Apple Braille",@"LastResort",@"Segoe MDL2 Assets",@"Noto Sans Math"])
+                if (textFamily(name) || [font itemWithTitle:name]) return NO;
+            for (NSString *name in @[@"New York",@"Charter",@"Noto Sans",@"Arial",@"Lexicon",@"STIX Two Text",@"ui-serif",@"SF Pro Text"])
+                if (!textFamily(name)) return NO;
+            for (NSString *name in @[@"system-ui",@"ui-serif",@"serif",@"sans-serif",@"ui-monospace",@"New York",@"Arial"])
+                if (![font itemWithTitle:name]) return NO;
+            return YES;
+        }
         if ([step isEqual:@"setting"] || [step isEqual:@"setting-is"]) {
             NSArray *parts = [value componentsSeparatedByString:@" "];
             if (!preferences || parts.count != 2) return 0;

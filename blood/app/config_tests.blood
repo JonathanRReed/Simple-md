@@ -73,3 +73,21 @@ test "config separates writing and code metrics from reading metrics" {
         assert w.source_size()==17.0 && w.code_name()==t.code_name()
     }
 }
+
+test "config retains selected font names even on a machine without them" {
+    let p=Preferences {}
+    assert p.choose_font(10,"Future Face",true)
+    assert p.choose_font(18,"New York",true)
+    assert p.choose_font(19,"Cascadia Mono",true)
+    assert !p.choose_font(10,"line\nbreak",true)
+    let saved=patch_config("",Preferences {},p,false)
+    let c=parse_config(saved)
+    assert c.problems==0 && c.prefs==p
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let t=c.prefs.reading(page.Theme.make(false,1.0))
+        assert t.prose_name()=="Future Face" && t.for_writing().prose_name()=="New York"
+        assert t.code_name()=="Cascadia Mono"
+    }
+}

@@ -161,7 +161,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         let runs = source_runs(tree, c, t, span, font.id, mut s.rules)
         let id = 0u32
         let generation = 0u64
-        let plain = for b in raw { if b < 32 || b > 126 { break false } } else { true }
+        let plain = t.custom_code=="" && for b in raw { if b < 32 || b > 126 { break false } } else { true }
         if !raw.is_empty() {
             for item in mut old {
                 if item.id != 0 && item.room == room && item.wrap == s.wrap && item.raw == raw && item.runs == runs {

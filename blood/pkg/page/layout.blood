@@ -209,9 +209,15 @@ pub fn reading_name(face: u32) -> str {
 }
 
 priv fn face_of(s: Style, bits: u32) -> Font needs { Shaper } {
+    named_face(s,bits,"","")
+}
+
+priv fn named_face(s: Style,bits: u32,prose: str,code: str) -> Font needs { Shaper } {
     let all = bits | s.bits
     let weight = if all & BOLD != 0 { 700 } else { s.weight }
     let flags = (if all & ITALIC != 0 { ITALIC_FONT } else { 0 }) | (if s.tabular { TABULAR_FONT } else { 0 })
+    if s.face==2 && code!="" { return Shaper.font(code,s.size,weight,flags | CODE_FONT) }
+    if s.face==0 && prose!="" { return Shaper.font(prose,s.size,weight,flags) }
     if s.face == 2 { return Shaper.font(mono_name(s.code_face), s.size, weight, flags | CODE_FONT) }
     Shaper.font(reading_name(s.face), s.size, weight, flags)
 }
@@ -270,7 +276,7 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
         if b < boxes.len() && boxes[b].at < end {
             if boxes[b].at > at { end = boxes[b].at } else {
                 let x: view Boxed = boxes[b]
-                runs.push(Run { to: at + 3 - from, font: face_of(s, 0).id, rgba: ink, box_w: std.num.max(x.w, 0.01), box_up: x.up, box_down: x.down })
+                runs.push(Run { to: at + 3 - from, font: named_face(s, 0,t.custom,t.custom_code).id, rgba: ink, box_w: std.num.max(x.w, 0.01), box_up: x.up, box_down: x.down })
                 at += 3
                 b += 1
                 if at >= look.to { i += 1 }
@@ -282,7 +288,7 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
             let small = look.bits & KBD != 0
             let size = if small { code * 6.0 / 7.0 } else { code }
             let edge = if small { 7.0 } else { size * 0.4 + 1.0 }
-            run.font = face_of(Style { size, face: 2, code_face:t.code_face, weight: if s.weight > 500 { 600 } else { 400 }, bits: s.bits & BOLD, ..s }, look.bits & (BOLD | ITALIC)).id
+            run.font = named_face(Style { size, face: 2, code_face:t.code_face, weight: if s.weight > 500 { 600 } else { 400 }, bits: s.bits & BOLD, ..s }, look.bits & (BOLD | ITALIC),t.custom,t.custom_code).id
             run.track = 0.0
             // A stretch of code can have several looks: only its ends have room.
             let begins = at == from || i == 0 || at > shown.looks[i - 1].to || shown.looks[i - 1].bits & (CODE | KBD) == 0
@@ -290,11 +296,11 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
             if begins { run.lead = edge }
             if ends { run.trail = edge }
         } else if look.bits & CAPTION != 0 {
-            run.font = face_of(Style { size: s.size * 0.82, ..s }, look.bits).id
+            run.font = named_face(Style { size: s.size * 0.82, ..s }, look.bits,t.custom,t.custom_code).id
         } else if look.bits & (SUP | SUB) != 0 {
-            run.font = face_of(Style { size: s.size * 0.75, ..s }, look.bits).id
+            run.font = named_face(Style { size: s.size * 0.75, ..s }, look.bits,t.custom,t.custom_code).id
             run.shift = if look.bits & SUP != 0 { s.size * 0.36 } else { s.size * -0.18 }
-        } else { run.font = face_of(s, look.bits).id }
+        } else { run.font = named_face(s, look.bits,t.custom,t.custom_code).id }
         runs.push(run)
         at = end
         if at >= look.to { i += 1 }
@@ -308,11 +314,11 @@ priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, 
     let boxes = boxes_in(mut out, from, to, width, s, room, t, mut maths)
     let runs = runs_of(out.shown, from, to, s, t, boxes)
     let lines: Vec<Line> = []
-    let tab = if s.face == 2 { face_of(s, 0).zero * 4.0 } else { 0.0 }
+    let tab = if s.face == 2 { named_face(s, 0,t.custom,t.custom_code).zero * 4.0 } else { 0.0 }
     let id = Shaper.shape(out.shown.text.view_of()[from.to_u64()..to.to_u64()], runs, width, tab, how, mut lines)
     if id == 0 { return y }
     out.texts.push(id)
-    let (up, down) = strut(s, face_of(s, 0))
+    let (up, down) = strut(s, named_face(s, 0,t.custom,t.custom_code))
     let at = y
     let b: u64 = 0
     let to_right = align == 0 && s.face != 2 && lines[0].flags & RIGHT_TO_LEFT != 0

@@ -7,7 +7,15 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | appearance | system, light, dark |
 | theme-light, theme-dark | editorial, github, solarized or contrast with the matching -light or -dark suffix |
 | reading-style | editorial, github |
-| reading-font-family | Charter, system-ui, Georgia, Times New Roman, Helvetica |
+| reading-font-family, writing-font-family | Charter, system-ui, Georgia, Times New Roman, Helvetica or a quoted family name |
+| code-font-family | ui-monospace, Menlo, Monaco, Courier New, Courier or a quoted family name |
+| writing-font-size, code-font-size | 10 to 40 whole pixels. Defaults are 19 and 14. |
+| writing-line-height, code-line-height | 1 to 2.5. Defaults are 1.68 and 1.55. |
+| writing-content-width | 40 to 160 characters. The default is 58. |
+| code-content-width | 40 to 200 characters. The default is 100. |
+| outline-rail | true or false. The default is true. |
+| outline-rail-levels | 1 to 6. The default is 3. |
+| ui-motion | subtle or off. Reduce Motion also disables the Document Info fade. |
 | reading-font-size | 10 to 40 whole pixels |
 | reading-line-height | 1 to 2.5, rounded to hundredths |
 | show-document-info | true or false. The default is false. |
@@ -19,7 +27,11 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | folder-files, autosave | true or false, yes or no, on or off |
 | open-quickly-scope | repo or everywhere |
 
-Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. An unknown family produces a warning. The last valid value wins.
+Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. Use More to choose separate writing and code fonts. Settings lists installed text families and keeps a quoted name if the family is missing. Quote other names in the config, for example `writing-font-family = "New York"`. Unknown unquoted names produce a warning.
+
+Live Preview uses the writing settings. Source and Side by Side use the code family at 85 percent of the writing size and the writing line height.
+
+Control+F6 focuses the tab bar. Use Left, Right, Home or End to move and Return or Space to activate a tab. Escape cancels. Command+Shift+F6 switches back to the last active tab in the window.
 
 Source is the default editor. The mode preference applies when editing begins. Autosave starts on. Turning it off stops new idle saves. It leaves the recovery journal running. Explicit saves and writes already underway can still finish. Closing a changed file asks whether to save, discard or cancel. A conflict or write failure keeps the file open.
 
@@ -47,4 +59,4 @@ Astro paths try Markdown and MDX collections, pages and index files. Public imag
 
 Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. The frame proof checks the palette, sidebar, accessibility labels and Document Info.
 
-The reader offers five families. Installed font enumeration, fractional font sizes, editor typography, outline depth, image destinations, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.
+Fractional font sizes, image destinations, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.

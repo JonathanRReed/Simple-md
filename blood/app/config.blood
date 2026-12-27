@@ -8,6 +8,9 @@ struct Preferences {
     dark: u32 = 0
     github: bool = false
     reading_size: u32 = 19
+    reading_font: FontName = FontName {}
+    writing_font: FontName = FontName {}
+    code_font: FontName = FontName {}
     writing_face: u32 = 0
     writing_size: u32 = 19
     writing_height: u32 = 168
@@ -96,11 +99,10 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             else if key=="code-font-size" { p.code_size=n.to_u32() }
             else { p.reading_size=n.to_u32() }
         }
-        "reading-font-family" => {
-            p.face = choice(v,FONTS) ?? { return "Unknown reading font. Choose a font in Settings." }
+        "reading-font-family" | "writing-font-family" | "code-font-family" => {
+            let field=if key=="reading-font-family" { 10 } else if key=="writing-font-family" { 18 } else { 19 }
+            if !p.choose_font(field,value,raw.starts_with("\"")) { return "Unknown font. Choose a font in Settings." }
         }
-        "writing-font-family" => p.writing_face=choice(v,FONTS) ?? { return "Unknown writing font." }
-        "code-font-family" => p.code_face=choice(v,MONO) ?? { return "Unknown code font." }
         "reading-line-height" | "writing-line-height" | "code-line-height" => {
             let n = std.num.parse_f64(value) ?? 0.0
             if !(n >= 1.0 && n <= 2.5) { return "Expected a line height between 1 and 2.5." }
@@ -171,15 +173,15 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "reading-font-size" | "reading_size" => "${p.reading_size}"
         "source-wrap" | "wrap" => "${p.wrap}"
         "source-line-numbers" | "line_numbers" => "${p.numbers}"
-        "writing-font-family" => FONTS[p.writing_face.to_u64()].clone()
+        "writing-font-family" => p.writing_font.config(FONTS[p.writing_face.to_u64()])
         "writing-font-size" => "${p.writing_size}"
         "writing-line-height" => "${p.writing_height/100}.${p.writing_height/10%10}${p.writing_height%10}"
         "writing-content-width" => "${p.writing_width}"
-        "code-font-family" => MONO[p.code_face.to_u64()].clone()
+        "code-font-family" => p.code_font.config(MONO[p.code_face.to_u64()])
         "code-font-size" => "${p.code_size}"
         "code-line-height" => "${p.code_height/100}.${p.code_height/10%10}${p.code_height%10}"
         "code-content-width" => "${p.code_width}"
-        "reading-font-family" => FONTS[p.face.to_u64()].clone()
+        "reading-font-family" => p.reading_font.config(FONTS[p.face.to_u64()])
         "reading-line-height" => "${p.height/100}.${p.height/10%10}${p.height%10}"
         "content-width" => "${p.width}"
         "open-in" => if p.window { "window" } else { "tab" }
@@ -283,4 +285,34 @@ fn patch_config(source: str, before: Preferences, after: Preferences, fresh: boo
         out.push("$key = $value$eol")
     }
     out
+}
+
+/// Preserve a chosen family across machines. Unknown unquoted settings
+/// remain untouched when patching older profiles.
+@derive(Copy, Eq)
+struct FontName { bytes: [u8;160] = [0;160], count: u64 = 0 }
+
+fn FontName.name(f: FontName) -> str { std.text.from_utf8_lossy(f.bytes[0..f.count]) }
+
+fn FontName.config(f: FontName,fallback: str) -> str {
+    if f.count==0 { fallback.clone() } else { "\"${f.name()}\"" }
+}
+
+fn Preferences.choose_font(mut p: Preferences,field: i32,name: str,custom: bool) -> bool {
+    let v=name.trim().lower()
+    let index=if field==19 { choice(v,MONO) } else { choice(v,FONTS) }
+    let font=FontName {}
+    if index is .None {
+        if !custom || v=="" || name.len()>160 { return false }
+        for b in std.bytes.of_str(name) {
+            if b<32 || b==127 || b==34 || b==92 { return false }
+            font.bytes[font.count]=b
+            font.count+=1
+        }
+    }
+    if field==10 { p.face=index ?? 0; p.reading_font=font }
+    else if field==18 { p.writing_face=index ?? 0; p.writing_font=font }
+    else if field==19 { p.code_face=index ?? 0; p.code_font=font }
+    else { return false }
+    true
 }

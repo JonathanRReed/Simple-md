@@ -61,9 +61,9 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 78 | 207 |
-| partly | 103 | 858 |
-| missing | 69 | 418 |
+| works | 79 | 209 |
+| partly | 104 | 859 |
+| missing | 69 | 415 |
 | not wanted | 7 | 27 |
 
 | Feature | Old checks | Count | Result | Evidence or reason |
@@ -162,7 +162,9 @@ A working group has evidence for every check. A partial group names what the pro
 | Choose an image folder | CFG 24, 35 | 2 | missing |  |
 | Change reading typography | CFG 29, 31-32 | 3 | works | `blood/app/proof/preferences.py` checks defaults, both readers and restart. |
 | Set reading presets in the palette | CFG 116-117 | 2 | works | `blood/app/proof/preferences.py` checks both faces and all three widths. |
-| Browse installed fonts and fallback choices | CFG 87, 119, 124-125, 130-131 | 6 | missing |  |
+| Installed text and system fonts | CFG 87, 130 | 2 | works | `blood/app/proof/installed_fonts.py` opens the native font lists and checks exclusions, generic choices, an installed font and a missing configured family. "config retains selected font names" in `blood/app/config_tests.blood` checks all three roles. |
+| Font list order and failures | CFG 131 | 1 | partly | `blood/app/proof/installed_fonts.py` checks the local catalog and system entries. Sorting and error notices still need coverage. |
+| Reading options and missing font fallbacks | CFG 119, 124-125 | 3 | missing |  |
 | Choose outline depth | CFG 33-34 | 2 | works | `blood/app/proof/outline_levels.py` clicks a level four marker with three configurations. `blood/app/outline_tests.blood` checks the defaults. |
 | Set search scope and folder collapse | CFG 48, 54 | 2 | partly | `blood/app/proof/project-links` checks both scopes. |
 | Show or hide the folder list | CFG 53 | 1 | works | `blood/app/proof/preferences.py` hides the command and restores the setting. |

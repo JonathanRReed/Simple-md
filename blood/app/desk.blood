@@ -508,7 +508,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     } else { d.panes[k].tell("Cannot open ${name[dot..name.len()]} files.") }
                 }
             }
-            9 => d.office.settings.prefs.select(o.tag,o.host)
+            9 => {
+                if path!="" && (o.tag==10 || o.tag==18 || o.tag==19) {
+                    let _=d.office.settings.prefs.choose_font(o.tag,path,true)
+                } else { d.office.settings.prefs.select(o.tag,o.host) }
+            }
             10 | 11 | 12 => if d.pane_of(o.tag.to_u64(),0) is .Some(k) {
                 if o.kind==10 { d.select_tab(k) }
                 else if o.kind==11 { d.close_tab(k) }
