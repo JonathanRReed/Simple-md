@@ -33,8 +33,8 @@ with candidate(mirror) as stage:
     patch("app/native.blood","fn start(", 'fn until(deadline: u64) = "sm_until"\n    fn start(')
     patch("app/native.blood","fn wake(", 'fn mark(stage: u32) = "sm_mark"\n    fn wake(')
     patch("app/main.blood","mactext.Native.connect()", "Bell.mark(0)\n    mactext.Native.connect()")
-    patch("app/main.blood","for f in files",'''if steps is .Some(s) { if s.starts_with("cold ") { d.open_file(s[5..s.len()].clone(), 0, jobs) } }
-        for f in files''')
+    patch("app/main.blood","for f in launch.files",'''if steps is .Some(s) { if s.starts_with("cold ") { d.open_file(s[5..s.len()].clone(), 0, jobs) } }
+        for f in launch.files''')
     patch("app/main.blood","let papers =", "Bell.mark(1)\n        let papers =")
     patch("app/main.blood","code = drive(", "code = measure(")
     for before,step in [("let store.File",3),("let shot = doc.snapshot",4),("tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree",5),("let tree = markdown.parse_all",13),("let read: Option<page.Reading>",14)]:
