@@ -105,3 +105,32 @@ test "Live keeps styles in a link label and reveals its Markdown at the caret" {
         }
     }
 }
+
+test "Read and Live give inline and display math the same source" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for raw in ["Before $$x^2$$ after","Before $$`x^2`$$ after","Before $$$$x^2$$$$ after","$$$$\nx^2\n$$$$\n"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            for writing in [false,true] {
+                if writing { p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0) }
+                while !p.settle(tree,doc.text()) {}
+                let formulas: Vec<str>=[]
+                for block in p.blocks {
+                    for item in block.laid.shown.items {
+                        if item.thing is .Formula { source,display } {
+                            assert display==raw.contains("$$$$")
+                            formulas.push(source.trim().clone())
+                        }
+                    }
+                }
+                assert formulas==["x^2"]
+            }
+        }
+    }
+}

@@ -21,6 +21,12 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/mdx_ranges_tests.blood','MDX-34 MDX-40')
+works('app/proof/daily_mdx.py','MDX-23 MDX-26')
+partly('app/proof/daily_mdx.py','MDX-24','Nested labels, emphasis and escaped text render. The outer Card omits the title expression.')
+works('app/proof/clipboard_parity.py','CLIP-45')
+map_checks('works','pkg/page/live_tests.blood','CFG-84',
+           'Read and Live extract the same formula for three inline delimiters and a display block. Double dollars use display styling even within a sentence.')
 works('app/proof/daily_lines.py','FMT-98')
 works('app/proof/daily_lines.py','SRC-34 FMT-58 FMT-103 FMT-107 FMT-108 FMT-113 FMT-116 FMT-118')
 map_checks('works','app/proof/daily_lines.py','FMT-01',
@@ -45,7 +51,7 @@ map_checks('works','pkg/page/summary_tests.blood','READ-45','checks "reader stat
 works('app/proof/github.py','GH-05 GH-06 GH-07 GH-26 GH-32')
 works('app/proof/github_articles.py','GH-08 GH-10 GH-11')
 partly('app/proof/github.py','GH-09 GH-12')
-map_checks('partly','app/proof/mdx_output.py','MDX-24 MDX-29',', `blood/pkg/page/mdx_tests.blood`')
+map_checks('partly','app/proof/mdx_output.py','MDX-29',', `blood/pkg/page/mdx_tests.blood`')
 works('app/proof/find_highlights.py','FIND-26 FIND-32')
 works('app/proof/find_read.py','FIND-04 FIND-07 FIND-09 FIND-11 FIND-20 FIND-21 FIND-22 FIND-23 FIND-24 FIND-29 FIND-30')
 works('app/proof/patterns','FIND-12 FIND-14 FIND-27 FIND-40')
@@ -152,9 +158,8 @@ partly('app/proof/mdx_output.py','MDX-51')
 works('app/proof/daily_commands.py','NAV-30 READ-89 MDX-08 MDX-21 SRC-23 FMT-51 FMT-60 FMT-61 VIM-05 VIM-16')
 partly('app/proof/daily_commands.py','SRC-20 LIVE-34',
        'Clicking a JavaScript token in Live lands on its source byte. Scroll stability and container prefixes remain open.')
-partly('pkg/markdown/mdx_tests.blood','MDX-23 MDX-26 MDX-42')
+partly('pkg/markdown/mdx_tests.blood','MDX-42')
 works('pkg/markdown/mdx_compare','MDX-11')
-partly('pkg/markdown/mdx_compare','MDX-34 MDX-40')
 works('pkg/page/change_tests.blood','WATCH-02')
 works('app/proof/review','LOCK-02')
 
@@ -164,7 +169,7 @@ partly('app/proof/hostile.py','READ-71 READ-72')
 works('pkg/page/summary_tests.blood','READ-49')
 
 partly('pkg/diagram/diagram_tests.blood','READ-107')
-partly('pkg/markdown/extras_tests.blood','GH-18 GH-21 CFG-84 CFG-85')
+partly('pkg/markdown/extras_tests.blood','GH-18 GH-21 CFG-85')
 works('pkg/markdown/extras_tests.blood','GH-02')
 works('pkg/session/commands_tests.blood','SPELL-02 SPELL-04 SPELL-05')
 
@@ -186,7 +191,7 @@ partly('app/proof/writing_parity.py','FMT-77')
 works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 CLIP-21 CLIP-24 CLIP-42 CLIP-46')
 works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
 map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inline code needs a rendering check.')
-map_checks('partly','app/proof/clipboard_parity.py','CLIP-44 CLIP-45','Parentheses and unmatched brackets pass. Entity spellings remain open.')
+map_checks('partly','app/proof/clipboard_parity.py','CLIP-44','Parentheses and unmatched brackets pass. Entity spellings remain open.')
 
 works('app/spelling_tests.blood','SPELL-03 SPELL-06 SPELL-08 SPELL-09 SPELL-15 SPELL-18')
 map_checks('partly','app/spelling_tests.blood','SPELL-07','A moved caret rejects the reply. A delayed AppKit reply still needs a window check.')

@@ -141,3 +141,35 @@ test "MDX edits map syntax through insertion, replacement, deletion and undo" {
         w.drain()?
     }
 }
+
+test "MDX comments stop at their delimiters and ignore strings, attributes and code" {
+    let source="<!-- hi\n<Fake /> {broken --> after <B />\n\n{/* block */ /* next */}\n\ninline {/* text */} end\n\n<X title=\"<!-- literal -->\" value={\"<!-- string -->\"} />\n\n`<!-- code -->`"
+    let tree=markdown.parse(source,markdown.Options.for_path("comments.mdx"))
+    defer tree.close()
+    let result=tree.mdx_ranges(source)
+    assert result.problem=="" && tree.fault(source) is .None
+    let comments: Vec<str>=[]
+    for r in result.ranges {
+        if r.kind=="mdx-comment" { comments.push(source[r.start..r.end].clone()) }
+    }
+    assert comments==["<!-- hi\n<Fake /> {broken -->","{/* block */ /* next */}","{/* text */}"]
+}
+
+test "the synthetic Astro post retains every byte and its component children" {
+    let source="---\ntitle: \"A synthetic post\"\ndescription: \"Frontmatter can mention <Widget> and {data}.\"\ntags:\n  - tools\n---\n\nimport { Chart } from \"./chart.js\";\nexport const count = 3;\n\n# A post about tools\n\nText with **Markdown**, an [image](/images/tools.png), and <Badge className=\"new\" value={count}>new</Badge> inline.\n\n<Article className=\"post\">\n\n## Markdown inside a component\n\nAn ordinary paragraph with *emphasis* and {count + 1}.\n\n<Chart.Frame>\n\n<Chart data={[1, 2, 3]} />\n\n</Chart.Frame>\n\n</Article>\n\n<style>{`\n  .post { color: red; }\n`}</style>\n\n<script>{`globalThis.__simplemdMdxExecuted = true`}</script>\n\n{count * 2}\n\n{/* A comment in the post. */}\n\n<!-- An HTML comment with <Fake /> and {notJavaScript}. -->\n\n```mdx\nimport Example from \"example\";\n<Example className=\"code\" />\n{notAnExpression}\n<!-- Not a parsed comment -->\n```\n\nEnd of the post.\n"
+    let tree=markdown.parse(source,markdown.Options.for_path("post.mdx"))
+    defer tree.close()
+    let result=tree.mdx_ranges(source)
+    assert result.problem=="" && tree.fault(source) is .None
+    let kinds: Map<str,bool>=Map.new()
+    let article=false
+    for r in result.ranges {
+        assert r.start<r.end && r.end<=source.len()
+        kinds.insert(r.kind.clone(),true)
+        if r.name=="Article" { article=source[r.start..r.end].contains("## Markdown inside a component") }
+    }
+    assert article && kinds.len()==6
+    for kind in ["esm","jsx-flow","jsx-text","expression-flow","expression-text","mdx-comment"] {
+        assert kinds.get(kind)?
+    }
+}
