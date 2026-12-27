@@ -114,7 +114,10 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             }
             continue
         }
-        if (t == FOLD || t == UNFOLD || t == FOLD_ALL || t == UNFOLD_ALL) && !state.source { continue }
+        if t==FOLD || t==UNFOLD || t==FOLD_ALL || t==UNFOLD_ALL {
+            if state.source || state.reader { p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t }) }
+            continue
+        }
         if t == CHECK_LINKS {
             if state.links { p.items.push(Choice { title: e.label.clone(), hint: "", tag: t }) }
             continue

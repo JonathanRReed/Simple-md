@@ -117,6 +117,7 @@ pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool need
     let i = at ?? { return false }
     if p.editor.client != 0 { return true }
     if p.ready && p.page.theme.writing { p.fit(papers) }
+    if p.stacked() { p.page.height=p.room() }
     p.right_frame(papers)
     let text = papers[i].content()
     let down = p.down()
@@ -864,6 +865,12 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
             if d.panes[k].picker.kind!=0 && !d.panes[k].picker.docked { d.panes[k].dismiss_picker() }
             return d.tab_order(k,tag)
+        }
+        if (tag==REPLACE || tag==GOTO) && d.panes[k].editor.client==0 {
+            if !d.panes[k].can_edit_reading(d.office) { return }
+            d.panes[k].editor.commands.push(SOURCE)
+            d.panes[k].editor.commands.push(tag)
+            return
         }
         if tag==READ_MODE {
             if d.panes[k].editor.client!=0 { d.command(papers,EDIT,host,jobs) }

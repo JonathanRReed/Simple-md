@@ -6,8 +6,8 @@ headings = "# Harbor\n\n"+gap+"## Eastgate\n\nLast"
 front = "---\ntitle: North\n---\n\nHello"
 para = "walking around the lake "*45
 cases = [
-    ("range-mdx", ["# Title\n\n<Card />", "Peer"], ["menu 51", "type X", "menu 54", "mdx-range 9 17",
-         "menu 95", "folded 1", "open {1}", "menu 188", "folded 1", "mdx-range 9 17"]),
+    ("range-mdx", ["# Title\n\n<Card />", "Peer"], ["menu 51", "key 63235 1", "type X", "mdx-range 10 18",
+         "menu 95", "folded 1", "open {1}", "menu 188", "folded 1", "mdx-range 10 18", "menu 54", "mdx-range 9 17"]),
     ("jump", [headings], ["menu 36", "type Eastgate", "choices Eastgate", "key 13 0", "at Last",
                           "menu 51", "menu 36", "type Harbor", "key 13 0", "carets 0,0"]),
     ("location", ["# Start\n\n[Missing](nowhere.md)"], ["menu 51", "menu 98", "choices nowhere.md",

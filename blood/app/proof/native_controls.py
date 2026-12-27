@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory() as temp:
                   "cmd d", "carets 0,3 4,7", "cmd-shift L", "carets 0,3 4,7 8,11", "cmd u",
                   "carets 0,3 4,7", "cmd-shift U", "carets 0,3 4,7 8,11",
                   "commit [", "editor-value [one] [one] [one]", "cmd z", "editor-value one one one"])
+    play("goto", [f"open {tasks}", "panel 2", "invoke 70", "carets 12,12"])
+    play("replace", [f"open {peer}", "cmd-option f", "literal one", "matches 3 matches", "menu 79",
+                     "editor-value one one one", "menu 50", "menu 44", "menu 71", "in-read", "review 1"])
     play("count", [f"open {many}", "menu 51", "cmd f", "literal foo", "matches 1000+ matches",
                    "menu 80", "matches 2 of 1000+", "pattern [", "matches Invalid pattern",
                    "pattern "+"x"*2049, "matches Pattern too long", "menu 79"])
