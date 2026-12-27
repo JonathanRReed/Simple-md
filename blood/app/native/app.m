@@ -379,13 +379,14 @@ void sm_menu_again(const uint8_t *title, size_t n) {
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     @autoreleasepool {
         if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }
-        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -4 ? @selector(toggleFullScreen:) : @selector(pick:);
+        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -4 ? @selector(toggleFullScreen:) :
+            tag == -5 ? @selector(arrangeInFront:) : @selector(pick:);
         NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:text_of(title, n) action:own keyEquivalent:text_of(key, m)];
         i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
             (keys & 4 ? NSEventModifierFlagOption : 0) | (keys & 8 ? NSEventModifierFlagControl : 0);
         if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
         i.tag = tag;
-        i.target = tag >= 0 ? target : nil;
+        i.target = tag == -5 ? NSApp : tag >= 0 ? target : nil;
         // The shell sends Quit only to open windows. Keep it available after the last close.
         if (own == @selector(pick:) && [i.keyEquivalent isEqual:@"q"]) {
             for (NSMenuItem *old in menu.itemArray) if ([old.keyEquivalent isEqual:@"q"]) [menu removeItem:old];
@@ -713,10 +714,10 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [(id<NSTextInputClient>)v setMarkedText:value selectedRange:NSMakeRange(value.length,0) replacementRange:NSMakeRange(NSNotFound,0)];
         } else if ([step isEqual:@"editor-value"]) {
             return [[v accessibilityValue] isEqual:value];
-        } else if ([step isEqual:@"cmd"] || [step isEqual:@"cmd-shift"] || [step isEqual:@"cmd-option"]) {
+        } else if ([step isEqual:@"cmd"] || [step isEqual:@"cmd-control"] || [step isEqual:@"cmd-shift"] || [step isEqual:@"cmd-option"]) {
             BOOL quick = [value isEqual:@"quick"];
             if (quick) value = @"O";
-            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([step isEqual:@"cmd-option"] ? NSEventModifierFlagOption : quick || [step isEqual:@"cmd-shift"] ? NSEventModifierFlagShift : [value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"B"] || [value isEqual:@"C"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
+            NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | ([step isEqual:@"cmd-control"] ? NSEventModifierFlagControl : [step isEqual:@"cmd-option"] ? NSEventModifierFlagOption : quick || [step isEqual:@"cmd-shift"] ? NSEventModifierFlagShift : [value isEqual:@"O"] ? NSEventModifierFlagShift | NSEventModifierFlagOption : ([value isEqual:@"P"] || [value isEqual:@"B"] || [value isEqual:@"C"] || [value isEqual:@"J"] || [value isEqual:@"T"] || [value isEqual:@"{"] || [value isEqual:@"}"]) ? NSEventModifierFlagShift : 0)
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:value charactersIgnoringModifiers:value isARepeat:NO keyCode:0];
             if (!w) return [NSApp.mainMenu performKeyEquivalent:e];

@@ -362,6 +362,7 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(TOP, "Top", "\u{F700}", CMD)
     book.item(BOTTOM, "Bottom", "\u{F701}", CMD)
     book.menu_again("Window")
+    book.item(-5,"Bring All to Front","",0)
     book.item(0, "", "", 0)
     book.item(PIN, "Pin Tab", "", 0)
     book.item(CLOSE_PIN, "Close Pinned Tab", "", 0)

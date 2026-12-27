@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory() as temp:
             if "active 1" in result.stderr: sys.exit(1)
             failed.append(name)
 
+    play("welcome", ["info-has Drop a Markdown file", "info-has ⌘O", "info-has ⌘N",
+                     f"panel {note}", "start-click open", "at First"])
+    play("new", ["start-click new", "editor-value", "carets 0,0"])
     play("links", [f"open {note}", "at Local", "right 18", "table-board peer.txt", "menu 34",
                    "key 63275 0", "cmd C", "table-board #harbor", "invoke 197",
                    "table-board A%20%25%3F%23.md#harbor", "menu 34", "at Local", "right 198",
@@ -42,6 +45,9 @@ with tempfile.TemporaryDirectory() as temp:
     play("count", [f"open {many}", "menu 51", "cmd f", "literal foo", "matches 1000+ matches",
                    "menu 80", "matches 2 of 1000+", "pattern [", "matches Invalid pattern",
                    "pattern "+"x"*2049, "matches Pattern too long", "menu 79"])
+    play("tabs", [f"open {note}", f"open {peer}", "cmd-control s", "sidebar 244",
+                  "cmd-control s", "sidebar 0", "cmd J", "to 300 3", "reader-idle",
+                  "chrome 0", "tabs geometry", "tabs name peer.txt", "key 27 0"])
     play("ratios", [f"open {note}", f"open {peer}", "cmd \\", "move-split 38", "ratio 38",
                     "cmd-shift |", "move-stack 62", "stack 62"])
     play("restore", [f"open {note}", f"open {peer}", "menu 92", "ratio 38", "menu 193", "stack 62"])
