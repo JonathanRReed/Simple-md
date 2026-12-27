@@ -22,7 +22,7 @@ def cases():
     yield "cursors", "if tag==ADD_NEXT || tag==ADD_ALL || tag==COLUMN_BELOW", "x x", ["key 63235 2","menu 164","type Z"], "Z Z"
     yield "restore", "p.editor.others=std.mem.take(mut s.cursors)", "x x", ["key 63235 2","menu 164","type Z","menu 54","type Q"], "Q Q"
     yield "renumber", "if head==sel.anchor && head==span.to", "1. first\n2. next", ["key 63275 0","key 13 0"], "1. first\n2. \n3. next"
-    yield "address", "if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && can_wrap(s.tree(),a,b)", "hi", ["menu 13","private-paste https://a.b/)","menu 12"], "[hi](<https://a.b/)>)"
+    yield "address", "if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && paste_prose(s.tree(),a,b)", "hi", ["menu 13","private-paste https://a.b/)","menu 12"], "[hi](<https://a.b/)>)"
     yield "plain", "tag!=PLAIN_PASTE && a<b", "hi", ["menu 13","private-paste https://a.b","menu 162"], "https://a.b"
     yield "table-paste", "value=separate_table(s.text(),a,b,converted)", "aabb", ["key 63235 0","key 63235 0","private-paste A␉B␊x␉y","menu 72"], "aa\n\n| A | B |\n| --- | --- |\n| x | y |\n\nbb"
     yield "complete", "if tag==COMPLETE_LINK", "# Head\n\n[go](#he", ["key 63233 1","menu 166"], "# Head\n\n[go](#head)"

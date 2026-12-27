@@ -295,7 +295,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 p.edit_many(mut s,PLAIN_PASTE,value,now)
                 return
             }
-            if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && can_wrap(s.tree(),a,b) {
+            if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && paste_prose(s.tree(),a,b) {
                 let _ = p.planned(mut s, .Link(url), now)
             } else if value != "" { p.commit(mut s, value, .Other, now) }
         }
@@ -990,6 +990,22 @@ priv fn format_selection(tree: markdown.Tree,c: text.Content,a: u64,b: u64,tag: 
         plan.after=.Some(text.Selection { anchor:c.line_start(first),head:end })
     }
     move plan
+}
+
+// Unlike the Link command, a URL paste inside an existing link should
+// replace just the selection. Never construct a nested link or image.
+priv fn paste_prose(tree: markdown.Tree,a: u64,b: u64) -> bool {
+    if !can_wrap(tree,a,b) { return false }
+    for n in tree.nodes_around(a) {
+        if n.to>a && (n.kind==markdown.LINK || n.kind==markdown.IMAGE || n.kind==markdown.AUTO) { return false }
+    }
+    let plain=true
+    tree.tokens(a,b) { t =>
+        if t.from<b && (t.kind==markdown.LINK || t.kind==markdown.IMAGE || t.kind==markdown.AUTO ||
+            t.kind==markdown.TARGET || t.kind==markdown.TAG_OPEN || t.kind==markdown.TAG_CLOSE ||
+            t.kind==markdown.TAG_COMMENT || t.kind==markdown.RULE) { plain=false }
+    }
+    plain
 }
 
 priv fn can_wrap(tree: markdown.Tree,a: u64,b: u64,allow_code: bool = false) -> bool {

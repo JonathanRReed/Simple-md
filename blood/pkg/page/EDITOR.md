@@ -27,8 +27,8 @@ Normal launches open documents in Read. Users can edit files they opened directl
 | FMT-47 | works | The session inserts the old two-column example between paragraphs. |
 | FMT-07 | works | `blood/app/proof/writing_parity.py` Tab changes only the caret and skips the delimiter row. |
 | FMT-46 | works | `blood/app/proof/writing_parity.py` The quoted table keeps the escaped pipe and the caret. |
-| CLIP-01 | partly | app/proof/writing.py pastes a URL with an unmatched parenthesis over a selection and checks undo. The proof uses a private clipboard. |
-| CLIP-03 | partly | A rectangular HTML table wins over TSV. Empty cells and pipes survived. Mixed content needs work. |
+| CLIP-01 | works | `blood/app/proof/clipboard_parity.py` Source and Live preserve the selected label and undo the link with its original line endings. |
+| CLIP-03 | works | `blood/app/copying_tests.blood` A two-column HTML table wins over TSV and keeps its empty cell. |
 | CLIP-15 | works | A supplied panel result imported an outside PNG beside the note. Its bytes matched. The next key went inside the description. |
 | CLIP-23 | works | navigation checks the private clipboard for Copy as Markdown with an empty selection and again after Select All. The reader drive checks a partial selection. |
 | FIND-15 | works | The window opened the native editor bar, rejected an invalid pattern and previewed two matches. |

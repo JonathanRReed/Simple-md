@@ -8,11 +8,11 @@ root = Path(__file__).resolve().parents[1]
 path = root/'FEATURES.md'
 proofs = {}
 
-def map_checks(state, source, ids):
+def map_checks(state, source, ids, note=''):
     assert (root/source).is_file(), source
     for key in ids.split():
         assert key not in proofs, key
-        proofs[key] = state, f'`blood/{source}`'
+        proofs[key] = state, f'`blood/{source}`' + (' '+note if note else '')
 
 for book in ['READER','EDITOR']:
     doc = f'pkg/page/{book}.md'
@@ -72,6 +72,11 @@ partly('pkg/page/NUMBERS.md','PERF-01 PERF-02 PERF-03 PERF-08')
 
 works('app/proof/writing_parity.py','FMT-02 FMT-03 FMT-04 FMT-05 FMT-06 FMT-08 FMT-09 FMT-11 FMT-12 FMT-13 FMT-16 FMT-17 FMT-20 FMT-21 FMT-22 FMT-23 FMT-24 FMT-25 FMT-26 FMT-27 FMT-28 FMT-29 FMT-31 FMT-32 FMT-34 FMT-35 FMT-36 FMT-37 FMT-38 FMT-39 FMT-40 FMT-41 FMT-42 FMT-43 FMT-44 FMT-45 FMT-48 FMT-49 FMT-50 FMT-52 FMT-53 FMT-54 FMT-56 FMT-59 FMT-62 FMT-63 FMT-64 FMT-65 FMT-66 FMT-67 FMT-68 FMT-69 FMT-70 FMT-71 FMT-72 FMT-73 FMT-74 FMT-75 FMT-76 FMT-78 FMT-86 FMT-90 FMT-91 FMT-92 FMT-93 FMT-94 FMT-95 FMT-96 FMT-97 FMT-100 FMT-101 FMT-102 FMT-104 FMT-105 FMT-106 FMT-114 FMT-115 FMT-117 FMT-119 FMT-120')
 partly('app/proof/writing_parity.py','FMT-55 FMT-58 FMT-77 FMT-82 FMT-84 FMT-85 FMT-88 FMT-89 FMT-113 FMT-116')
+
+works('app/proof/clipboard_parity.py','CLIP-02 CLIP-06 CLIP-07 CLIP-08 CLIP-11 CLIP-21 CLIP-24 CLIP-42 CLIP-46')
+works('app/copying_tests.blood','CLIP-04 CLIP-05 CLIP-26 CLIP-28 CLIP-31 CLIP-32 CLIP-33 CLIP-34 CLIP-35 CLIP-36')
+map_checks('partly','app/copying_tests.blood','CLIP-27','Plain cells pass. Inline code needs a rendering check.')
+map_checks('partly','app/proof/clipboard_parity.py','CLIP-44 CLIP-45','Parentheses and unmatched brackets pass. Entity spellings remain open.')
 
 counts = Counter()
 missing = Counter()
