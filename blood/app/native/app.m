@@ -2,6 +2,7 @@
 // tabs, light and dark, and changes of files. Everything the user does arrives as an order in one list,
 // which the main loop empties. No document is read here.
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <stdatomic.h>
@@ -747,6 +748,15 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             for (NSString *name in @[@"/",@"/Users",home,@"/Users/Proof/Library",@"/users/proof/library/Notes"])
                 if (nearbyRoot(name,home)) return 0;
             return nearbyRoot(@"/Users/Proof/Docs",home) && nearbyRoot(@"/tmp/project",home);
+        }
+        if ([step isEqual:@"hold-fonts"]) { holdFonts=YES; return !preferences; }
+        if ([step isEqual:@"font-pending"]) {
+            NSPopUpButton *font=(NSPopUpButton *)preferences.fields[10];
+            return !preferences.fontsDone && [font itemWithTitle:@"New York"] && ![font itemWithTitle:@"Arial"];
+        }
+        if ([step isEqual:@"release-fonts"]) {
+            if (value.length) [preferences finishFonts:nil]; else [preferences loadFonts];
+            return YES;
         }
         if ([step isEqual:@"font-list"]) {
             NSPopUpButton *font=(NSPopUpButton *)preferences.fields[10];

@@ -21,6 +21,8 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/installed_fonts.py','CFG-105 CFG-106')
+partly('app/proof/installed_fonts.py','CFG-131','System choices survive a failed listing. The 15-second cutoff, 16 MiB limit and locale ordering are not individually forced.')
 map_checks('works','app/proof/type_roles.py','CFG-128 CFG-129',
            'Checks actual character advances across fi pairs, code row height, column width and the chosen face in Read and Live.')
 works('app/proof/daily_images.py','READ-25')

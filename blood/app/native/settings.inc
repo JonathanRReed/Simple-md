@@ -60,7 +60,10 @@ static BOOL textFamily(NSString *name) {
 }
 @end
 
+static BOOL holdFonts;
 @interface SmPreferences : NSObject
+@property BOOL fontsDone;
+@property NSString *fontError;
 @property NSWindow *window;
 @property SmSections *sections;
 @property NSArray<NSStackView *> *groups;
@@ -132,6 +135,45 @@ static SmPreferences *preferences;
     [_window setFrame:[_window constrainFrameRect:frame toScreen:screen] display:YES];
     [_window.contentView layoutSubtreeIfNeeded];
 }
+// Core Text can enumerate without touching AppKit controls. Complete
+// exactly once on the main thread, including when the deadline wins.
+- (void)finishFonts:(NSArray<NSString *> *)names {
+    if (_fontsDone) return;
+    _fontsDone = YES;
+    if (!names.count) {
+        _fontError = @"Installed fonts could not be listed. System fonts are still available.";
+        if (_notice.hidden) {
+            _notice.stringValue = _fontError;
+            _notice.hidden = NO;
+            [self fitControls];
+        }
+        return;
+    }
+    for (NSNumber *i in @[@10,@18,@19]) {
+        NSPopUpButton *menu = (NSPopUpButton *)_fields[i.integerValue];
+        NSSet *known = [NSSet setWithArray:menu.itemTitles];
+        for (NSString *name in names) if (![known containsObject:name]) [menu addItemWithTitle:name];
+    }
+}
+- (void)loadFonts {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        [self finishFonts:nil];
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            NSArray *all = CFBridgingRelease(CTFontManagerCopyAvailableFontFamilyNames());
+            NSMutableArray *names = [NSMutableArray array];
+            NSUInteger bytes = 0;
+            for (NSString *name in all) {
+                bytes += [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1;
+                if (bytes>16*1024*1024) { [names removeAllObjects]; break; }
+                if (textFamily(name)) [names addObject:name];
+            }
+            [names sortUsingSelector:@selector(localizedStandardCompare:)];
+            dispatch_async(dispatch_get_main_queue(),^{ [self finishFonts:names]; });
+        }
+    });
+}
 - (void)expand:(NSButton *)sender {
     _more.hidden = sender.state==NSControlStateValueOff;
     sender.accessibilityExpanded = !_more.hidden;
@@ -158,10 +200,9 @@ static SmPreferences *preferences;
         @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
         @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font"];
     NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
-    NSArray *families=[NSFontManager.sharedFontManager.availableFontFamilies sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
     NSMutableArray *prose=[@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"] mutableCopy];
     NSMutableArray *code=[@[@"ui-monospace",@"Menlo",@"Monaco",@"Courier New",@"Courier"] mutableCopy];
-    for (NSString *name in [@[@"system-ui",@"ui-serif",@"serif",@"sans-serif",@"ui-monospace",@"New York"] arrayByAddingObjectsFromArray:families ?: @[]]) {
+    for (NSString *name in @[@"system-ui",@"ui-serif",@"serif",@"sans-serif",@"ui-monospace",@"New York"]) {
         if (!textFamily(name)) continue;
         if (![prose containsObject:name]) [prose addObject:name];
         if (![code containsObject:name]) [code addObject:name];
@@ -271,6 +312,7 @@ static SmPreferences *preferences;
     extra.hidden = YES;
     [_groups[0] addArrangedSubview:extra];
     _window.initialFirstResponder=_sections;
+    if (!holdFonts) [self loadFonts];
     return self;
 }
 @end
@@ -310,8 +352,8 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         for (NSNumber *i in @[@4,@10,@11,@12]) p.fields[i.unsignedIntegerValue].enabled = !v[3];
         for (NSInteger i=0;i<8;i++)
             [(NSSegmentedControl *)p.fields[1+i/4] setImage:swatch(colors+3*i) forSegment:i%4];
-        p.notice.stringValue=text_of(issue,n);
-        p.notice.hidden=!n;
+        p.notice.stringValue=n ? text_of(issue,n) : (p.fontError ?: @"");
+        p.notice.hidden=!p.notice.stringValue.length;
         BOOL dark=v[0]==0 ? sm_dark() : v[0]==2;
         const uint32_t *theme=colors+3*(dark ? 4+v[2] : v[1]);
         p.window.appearance=[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
