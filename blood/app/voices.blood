@@ -95,7 +95,11 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
             }
             out.push(Control { label, role:.Button, at:b.at })
         }
-        if p.find.open { out.push(Control { label:"Find ${p.find.query}", role:.TextField, at:box(PANEL,p.top+6.0,p.w-272.0,28.0) }) }
+        if p.find.open {
+            let label="Find ${p.find.query}"
+            if p.find.problem!="" { label.push(", ${p.find.problem}") }
+            out.push(Control { label, role:.TextField, at:box(PANEL,p.top+6.0,p.w-272.0,28.0) })
+        }
     }
     if p.picker.docked || (p.outline.open && p.picker.kind==0) {
         let x = 0.0

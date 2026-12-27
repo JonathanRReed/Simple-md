@@ -319,13 +319,13 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
 // One compiled pattern per chunk of reader work. The reader works in UTF-8.
 static NSRegularExpression *readerPattern;
 static NSTimeInterval readerDeadline;
-uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact) {
+uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaining_ns) {
     @autoreleasepool {
+        readerDeadline = NSProcessInfo.processInfo.systemUptime + (double)remaining_ns / 1e9;
         readerPattern = nil;
         if (!n || n > 2048) return 0;
         readerPattern = [NSRegularExpression regularExpressionWithPattern:text_of(q,n)
             options:exact ? 0 : NSRegularExpressionCaseInsensitive error:nil];
-        readerDeadline = NSProcessInfo.processInfo.systemUptime + 0.15;
         return readerPattern != nil;
     }
 }
@@ -334,21 +334,22 @@ uint32_t sm_pattern_ranges(const uint8_t *s, size_t n, uint32_t *out, size_t cap
     @autoreleasepool {
         NSString *source = text_of(s,n);
         __block NSUInteger count = 0, unit = 0, byte = 0;
-        __block BOOL stopped = NO;
+        __block uint32_t failure = 0;
         [readerPattern enumerateMatchesInString:source options:NSMatchingReportProgress range:NSMakeRange(0,source.length)
             usingBlock:^(NSTextCheckingResult *hit, NSMatchingFlags flags, BOOL *stop) {
-                if (flags & NSMatchingInternalError || NSProcessInfo.processInfo.systemUptime > readerDeadline || count+2 > cap) {
-                    stopped = YES; *stop = YES; return;
-                }
+                if (flags & NSMatchingInternalError) failure = UINT32_MAX - 2;
+                else if (NSProcessInfo.processInfo.systemUptime >= readerDeadline) failure = UINT32_MAX - 1;
+                else if (count+2 > cap) failure = UINT32_MAX;
+                if (failure) { *stop = YES; return; }
                 if (!hit || !hit.range.length) return;
                 NSUInteger start = hit.range.location;
-                if (start < unit || NSMaxRange(hit.range) > source.length) { stopped = YES; *stop = YES; return; }
+                if (start < unit || NSMaxRange(hit.range) > source.length) { failure = UINT32_MAX - 2; *stop = YES; return; }
                 byte += [[source substringWithRange:NSMakeRange(unit,start-unit)] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
                 out[count++] = (uint32_t)byte;
                 byte += [[source substringWithRange:hit.range] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
                 out[count++] = (uint32_t)byte;
                 unit = NSMaxRange(hit.range);
             }];
-        return stopped ? UINT32_MAX : (uint32_t)count;
+        return failure ?: (uint32_t)count;
     }
 }

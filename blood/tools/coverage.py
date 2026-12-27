@@ -21,6 +21,11 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/proof/daily_search_limits.py','FIND-05',
+           '`blood/app/search_tests.blood` checks the budget in UTF-16 units plus 16 per rendered block, text run and object.')
+partly('app/search_tests.blood','FIND-06','The 750 ms deadline spans slices and native matching. No timed fixture forces expiry while building highlights.')
+partly('app/search_tests.blood','FIND-35','Searching starts at 150 ms of pending Read regex work. Editor recount timing remains open.')
+partly('app/search_tests.blood','FIND-36','Timeout and internal failure codes have separate messages. `blood/app/proof/find_read.py` checks syntax and size. Native internal failure has not been forced.')
 works('app/proof/daily_patterns.py','FIND-25')
 works('app/proof/daily_zoom.py','CFG-19 CFG-114')
 works('app/proof/daily_counts.py','READ-105 NAV-55')
@@ -120,7 +125,6 @@ works('app/proof/native_controls.py','TAB-119 FIND-13 FIND-34 NAV-14 NAV-23 NAV-
 works('app/proof/native_controls.py','TAB-139 TAB-104 APP-29 APP-30 APP-75 APP-14')
 map_checks('works','app/proof/native_controls.py','NAV-13','The outline menu and shortcut copy the chosen heading without adding buttons to the page.')
 map_checks('partly','app/proof/native_controls.py','NAV-57','Repository paths escape spaces, %, # and ?. The fragment length limit needs a separate check.')
-map_checks('partly','app/proof/native_controls.py','FIND-36','Invalid and oversized patterns have distinct messages. Timeout and internal failure need checks.')
 works('app/proof/find_board.py','FIND-37 FIND-38 FIND-39')
 map_checks('works','app/proof/selection_keys.py','SRC-35 SRC-55','and `blood/app/proof/native_controls.py` check mixed cursors, shortcut dispatch and both histories.')
 map_checks('works','app/proof/selection_keys.py','LOCK-05','Review mode folds and unfolds sections without opening a writable editor.')

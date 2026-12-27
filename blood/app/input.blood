@@ -32,6 +32,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     p.count_due=0
     p.count_range=(0,0)
     p.ready = true
+    p.find.pattern_work=PatternWork {}
     p.find.search = page.Search.new(p.find.query, p.find.search.exact)
     p.dirty = true
 }
@@ -43,7 +44,7 @@ pub fn Pane.fit(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     p.dirty = true
 }
 
-fn Pane.search_step(mut p: Pane,paper: Paper) needs { page.Shaper, Mac } {
+fn Pane.search_step(mut p: Pane,paper: Paper) needs { page.Shaper, Mac, ui.WindowHost } {
     if p.find.pattern { p.pattern_search(paper) }
     else {
         let budget = p.find.search.budget(200_000)
@@ -63,7 +64,7 @@ fn Pane.search_step(mut p: Pane,paper: Paper) needs { page.Shaper, Mac } {
 }
 
 /// Things to do between two frames. True while there is more.
-pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> bool needs { page.Shaper, Mac } {
+pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> bool needs { page.Shaper, Mac, ui.WindowHost } {
     let more = false
     if p.copied_until != 0 && now >= p.copied_until {
         p.copied_until = 0
@@ -442,6 +443,7 @@ fn Pane.typed(mut p: Pane, c: u32) {
 
 /// Starts the search again for a query that changed.
 pub fn Pane.look_for(mut p: Pane) {
+    p.find.pattern_work=PatternWork {}
     p.find.search = page.Search.new(p.find.query, p.find.search.exact)
     p.find.problem = ""
     p.find.resume = 0

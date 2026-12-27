@@ -1,0 +1,27 @@
+namespace app
+
+test "regex preparation charges UTF-16 text plus sixteen per visited node across chunks" {
+    let work=PatternWork {}
+    assert work.charge("a😀",2)
+    assert work.left==1_999_965
+    assert work.charge("",1) && work.left==1_999_949
+    work.left=18
+    assert work.charge("😀",1) && work.left==0
+    assert !work.charge("",1) && work.left==0
+}
+
+test "the pending notice and deadline use the start of the first regex slice" {
+    let work=PatternWork {}
+    let start=5_000_000_000u64
+    assert !work.show_pending(start)
+    assert work.remaining(start)==750_000_000
+    assert !work.show_pending(start+149_999_999)
+    assert work.show_pending(start+150_000_000)
+    assert work.remaining(start+400_000_000)==350_000_000
+    assert work.remaining(start+749_999_999)==1
+    assert work.remaining(start+750_000_000)==0
+    assert work.remaining(start+900_000_000)==0
+    assert pattern_problem(std.u32.MAX.to_u64()-1)=="Search timed out"
+    assert pattern_problem(std.u32.MAX.to_u64()-2)=="Search failed"
+    assert pattern_problem(std.u32.MAX.to_u64())=="Narrow search"
+}

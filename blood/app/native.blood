@@ -55,7 +55,7 @@ pub extern service Mac {
     fn find_seed(host: u64,value: [u8]) = "sm_find_seed"
     fn find_count(host: u64,at: u64,len: u64) = "sm_find_count"
     fn search(host: u64, open: u32) = "sm_search"
-    fn pattern(query: [u8], exact: u32) -> u32 = "sm_pattern"
+    fn pattern(query: [u8], exact: u32, remaining_ns: u64) -> u32 = "sm_pattern"
     fn pattern_ranges(text: [u8], mut out: [u32]) -> u32 = "sm_pattern_ranges"
     fn visible_matches(host: u64, mut ranges: [u64]) -> u64 = "sm_visible_matches"
     fn begin_search(host: u64, at: u64, len: u64) -> u32 = "sm_begin_search"

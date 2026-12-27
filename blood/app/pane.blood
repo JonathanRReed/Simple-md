@@ -110,6 +110,7 @@ pub struct Pane {
 
 pub struct Finder {
     pattern: bool = false
+    pattern_work: PatternWork = PatternWork {}
     problem: str = ""
     closed_at: u64 = 0
     closed_reader: u64 = 0
@@ -277,11 +278,11 @@ fn markdown_path(path: str) -> bool {
     false
 }
 
-fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper } {
+fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { page.Shaper, ui.WindowHost } {
     let y = p.top + 6.0
     let w = p.w - 272.0
     let field = box(PANEL, y, w, 28.0)
-    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.focus { p.theme.link } else { p.theme.muted }, 255), CORNER), true)
+    p.stage.quad(plain(field, all, page.solid(p.theme.back,255), page.solid(if p.find.problem!="" { p.theme.keyword } else if p.find.focus { p.theme.link } else { p.theme.muted }, 255), CORNER), true)
     let query = p.find.query.clone()
     let inner = box(24.0, y, w - 16.0, 28.0)
     let n = if query == "" {
@@ -290,7 +291,8 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
     if p.split.focused { p.swap_reader() }
-    let count = if p.find.problem != "" { p.find.problem.clone() } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
+    let pending=p.find.pattern && !p.find.search.done && p.find.pattern_work.show_pending(ui.WindowHost.now_ns())
+    let count = if p.find.problem != "" { p.find.problem.clone() } else if pending { "Searching…" } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }
     if p.split.focused { p.swap_reader() }
     let _ = p.stage.say(count, 16.0 + w + 12.0, y + 19.0, 12.0, 400, muted, all, true)
     let x = p.w - 142.0
