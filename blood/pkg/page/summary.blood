@@ -15,6 +15,8 @@ pub struct Summary {
     priv at: u64 = 0
     priv html: Option<u64> = .None
     priv code: bool = false
+    priv in_note: bool = false
+    priv skip_note: bool = false
     priv word: bool = false
     priv quoted: bool = false
     priv heading: bool = false
@@ -48,8 +50,31 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
     }
     tree.tokens(start, end) { t =>
         if t.from == end && end < tree.len { return }
+        // The word counter treats labels as ordinary Markdown link text.
+        // A single destination is a reference definition. An indented
+        // second paragraph is code under the same counting rules.
+        if t.kind==markdown.FOOT_MARK && !s.limited {
+            s.in_note=true
+            let line=now.line_span(now.point_at(t.from).line)
+            let tail=std.text.from_utf8_lossy(now.bytes(t.to,std.num.min(t.to+4096,line.to))).trim()
+            s.skip_note=tail!="" && !tail.contains(" ") && !tail.contains("\t")
+        }
+        if t.kind==markdown.FOOTNOTE_END { s.in_note=false; s.skip_note=false }
+        if t.kind==markdown.BLANK && s.in_note { s.skip_note=true }
+        if (t.kind==markdown.FOOT_REF || t.kind==markdown.FOOT_MARK) && !s.skip_note {
+            let mark=t.kind==markdown.FOOT_MARK
+            let a=std.num.max(t.from+1,start)
+            let b=std.num.min(t.to-if mark { 2u64 } else { 1u64 },end)
+            if a<b { now.read(a,b) { bytes => s.count(bytes) } }
+            if mark && t.to<=end {
+                s.count(":")
+                s.pending_space=true
+                s.word=false
+            }
+            return
+        }
         if t.from < start {
-            if !s.code && (t.kind == markdown.TEXT || t.kind == markdown.CODE_TEXT || t.kind == markdown.MATH_TEXT || t.kind == markdown.PLAIN_CELL) {
+            if !s.code && !s.skip_note && (t.kind == markdown.TEXT || t.kind == markdown.CODE_TEXT || t.kind == markdown.MATH_TEXT || t.kind == markdown.PLAIN_CELL) {
                 now.read(start,std.num.min(end,t.to)) { part => s.count(part) }
             }
             return
@@ -86,6 +111,7 @@ pub fn Summary.step(mut s: Summary, tree: markdown.Tree, now: text.Content) {
             s.tasks.push(t.from)
             if t.to >= t.from+3 && now.bytes(t.from,t.to)[1] != ' ' { s.checked += 1 }
         }
+        if s.skip_note { return }
         if k == markdown.TEXT || k == markdown.CODE_TEXT || k == markdown.MATH_TEXT || k == markdown.PLAIN_CELL {
             if s.heading && s.title.len() < 1024 {
                 s.title.push(std.text.from_utf8_lossy(now.bytes(t.from, std.num.min(t.to,t.from+1024))))
