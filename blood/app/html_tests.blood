@@ -19,3 +19,37 @@ test "portable HTML uses the supplied shaper and image service" {
         assert html.contains("href=\"https://example.com/?a=1\"")
     }
 }
+
+priv fn article_for(source: str) -> str fails { text.Refused } {
+    let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree = markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    let state = std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state), NoImages } {
+        html_article(tree,doc.text(),"/example",[],false)
+    }
+}
+
+test "HTML keeps list nesting and multi-block items" {
+    let html = article_for("3. first\n   - inner\n\n   still first\n4. next")?
+    assert html == "<article><ol start=\"3\"><li><p>first</p><ul><li><p>inner</p></li></ul><p>still first</p></li><li><p>next</p></li></ol></article>"
+}
+
+test "HTML tasks remain items with their state" {
+    let html = article_for("- [x] done\n- [ ] todo")?
+    assert html.contains("<ul><li class=\"task\">☑ <p>done</p></li><li class=\"task\">☐ <p>todo</p></li></ul>")
+}
+
+test "HTML keeps one link across styles and pictures" {
+    let html = article_for("[a **b** ![c](x)](https://example.org) [bad](javascript:alert)")?
+    assert html.contains("href=\"https://example.org\">a <strong>b</strong> <span role=\"img\"")
+    assert html.contains("</span></a> bad") && !html.contains("javascript")
+}
+
+test "HTML syntax colors share one code element and preserve newlines" {
+    let html = article_for("```js\nlet x = 1\nx++\n```")?
+    assert html.contains("<pre><code") && html.contains("</code></pre>")
+    assert !html.contains("<code>") && !html.contains("<br")
+}

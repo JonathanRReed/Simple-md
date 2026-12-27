@@ -243,13 +243,9 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     for frame in me.frames { if frame.kind==markdown.MDX_TAG { content = std.mem.take(mut out.marks); break } }
     for i in 0..reaches.len() {
         if reaches[i].cut & 2 != 0 { reaches[i].to = out.height }
-        if room.printing && me.frames[i].kind==markdown.QUOTE {
-            out.quote=true
+        if room.printing {
+            out.print_frames.push(me.frames[i])
             if i>=shared && is_alert(me.frames[i]) { out.callout=alert_name(me.frames[i].value) }
-        }
-        if room.printing && me.frames[i].kind==markdown.MDX_TAG {
-            if i>=shared { out.open_frames+=1 }
-            if i>=kept { out.close_frames+=1 }
         }
         draw_frame(mut out, me.frames[i], reaches[i], t)
     }
@@ -262,11 +258,6 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         if f.kind == markdown.LIST || f.kind == markdown.FOOTNOTE { place += em * 1.5 } else if is_alert(f) { place += em + 3.0 } else if f.kind == markdown.QUOTE || f.kind == markdown.MDX_TAG { place += side_space(f,em) }
         if i >= numbered && (f.kind == markdown.ITEM || f.kind == markdown.FOOTNOTE) {
             let list = if i > 0 { me.frames[i - 1] } else { f }
-            if room.printing {
-                out.list_mark = if f.kind == markdown.ITEM && f.value > 0 { if f.value == 2 { "☑ " } else { "☐ " } }
-                    else if f.kind == markdown.FOOTNOTE || list.value & 2 == 2 { "${f.number}. " }
-                    else { "• " }
-            }
             draw_marker(mut out, f, list, std.num.min(place, most_left), base, style, t)
         }
         if f.kind == markdown.FOOTNOTE && i >= kept && !continues { way_back(mut out, facts, f.number, x, width, style, t) }
