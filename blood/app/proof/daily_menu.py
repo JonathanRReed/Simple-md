@@ -26,8 +26,13 @@ with tempfile.TemporaryDirectory() as tmp:
     home = root/"profile"
     home.mkdir()
     (home/"config").write_text("autosave = false\n")
+    appearance=[]
+    for tag in (24,25,23):
+        appearance.append(f"invoke {tag}")
+        for other,label in [(23,"Match System"),(24,"Light"),(25,"Dark")]:
+            appearance.append(f"menu-check {other} 1 0 {int(other==tag)} {label}")
     steps = root/"steps"
-    steps.write_text("\n".join([f"open {note}", *check(0,1,1), "menu-check 98 1 0 0 Check Local Links",
+    steps.write_text("\n".join([f"open {note}", *appearance, "cmd ,", "section General", "settings-key 53", *check(0,1,1), "menu-check 98 1 0 0 Check Local Links",
         "invoke 39", "menu-check 39 1 0 1 Unpin Tab", "invoke 39", "menu-check 39 1 0 0 Pin Tab",
         "menu 59", *check(1,1,0), "menu 84", *check(1,1,1), "menu 51", *check(1,1,1),
         "menu 50", "menu 44", "menu-check 44 1 0 1 Unlock Tab", *check(0,0,1),
