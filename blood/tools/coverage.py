@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_config.py','CFG-92 CFG-148')
 map_checks('works','pkg/page/mdx_tests.blood','MDX-33',
            'Checks source offsets after the math expression. app/proof/mdx_writing.py verifies rendered math and inert expressions.')
 map_checks('works','pkg/page/fence_languages_tests.blood','READ-74',
@@ -264,7 +265,7 @@ for book in ['READER','EDITOR']:
 
 works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11 CFG-12 CFG-25 CFG-26 CFG-27 CFG-64 CFG-72')
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
-partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-135 CFG-138 CFG-148')
+partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-135 CFG-138')
 partly('app/proof/typography','CFG-115')
 partly('app/proof/themes.py','CFG-108')
 works('app/proof/links','LINK-02 LINK-03 LINK-04')

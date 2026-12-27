@@ -784,6 +784,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "clipboard-lines" => return d.office.copied==rest.replace("␊","\n")
         "deny-copy" => { d.office.deny_copy=true; return d.office.headless }
         "code-confirmed" => return (d.panes[k].page.room.copied!=0 && d.panes[k].copied_until!=0)==(n!=0.0)
+        "repeat-config" => {
+            if !d.office.headless || d.office.settings.issue=="" || d.panes[k].toast!=d.office.settings.issue { return false }
+            d.panes[k].toast=""
+            d.panes[k].toast_until=0
+            d.panes[k].dirty=true
+            d.office.settings.reload=true
+        }
         "notice-is" => return d.panes[k].toast==rest
         "stale-tasks" => {
             if !d.office.headless || d.panes[k].picker.kind!=TASKS { return false }
