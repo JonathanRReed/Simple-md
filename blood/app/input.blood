@@ -865,10 +865,8 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
         if !shot.at.holds(screen_x,y) || !shot.clip.holds(screen_x,y) || page.is_chart(shot.path) || !p.photos.loaded(shot.path) { continue }
         path=shot.path.clone()
         Mac.item(VIEW_IMAGE,"View Image","",0)
-        if path.starts_with("/") {
-            Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0)
-            Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0)
-        }
+        if path.starts_with("/") || path.starts_with("web:") { Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0) }
+        if path.starts_with("/") { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
         break
     }
     o.asked = (p.reader_id(),link,path,screen_x,y)

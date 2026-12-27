@@ -15,6 +15,8 @@ layer WebRequests: PictureRequests needs { Mac } {
 
 struct WebNote {
     revision: Option<u64> = .None
+    width: f32 = 0.0
+    dark: bool = false
     allowed: bool = false
     automatic: bool = false
     action: str = ""
@@ -23,6 +25,9 @@ struct WebNote {
 }
 
 fn Pane.drop_pictures(mut p: Pane) needs { Mac } {
+    if p.picker.kind==PICTURE {
+        for item in p.picker.items { if item.path.starts_with("web:") { p.dismiss_picker(); break } }
+    }
     for pic in p.page.room.web {
         if pic.token!=0 { let _=Mac.picture_state(pic.token,1) }
     }
@@ -42,31 +47,38 @@ priv fn add_picture(mut urls: Vec<str>, url: str) {
     if urls.len()<200 && page.address_limit(url) && page.web_address(url) && !urls.contains(url) { urls.push(url.clone()) }
 }
 
-priv fn picture_urls(paper: Paper) -> Vec<str> {
+priv fn picture_urls(paper: Paper, dark: bool, width: f32) -> Vec<str> {
     let urls: Vec<str>=[]
     let now=paper.content()
     let pictures=false
     paper.syntax().tokens(0,now.len()) { t =>
-        if t.kind==markdown.IMAGE || t.kind==markdown.HTML || t.kind==markdown.RAW { pictures=true }
+        if t.kind==markdown.IMAGE || t.kind==markdown.HTML || t.kind==markdown.TAG_OPEN { pictures=true }
     }
     if !pictures { return urls }
     let bytes=now.bytes(0,now.len())
     if !bytes.contains(58) { return urls }
-    for link in paper.syntax().links(bytes) { if link.image { add_picture(mut urls,link.url) } }
-    for node in paper.syntax().html_nodes(bytes) {
-        if node.name=="img" {
-            for attr in node.attributes { if attr.name=="src" { add_picture(mut urls,attr.value) } }
-        }
+    for link in paper.syntax().links(bytes) {
+        if link.image && !page.hidden_picture(link.url,dark) { add_picture(mut urls,link.url) }
+    }
+    for url in page.html_picture_urls(paper.syntax().html_nodes(bytes),dark,width) {
+        if !page.hidden_picture(url,dark) { add_picture(mut urls,url) }
     }
     urls
 }
 
 fn Pane.web_step(mut p: Pane, paper: Paper, automatic: bool) -> bool needs { Mac,page.Shaper } {
-    let scan=p.web.revision!=.Some(p.revision)
+    let scan=p.web.revision!=.Some(p.revision) || p.web.dark!=p.theme.dark || p.web.width!=p.page.room.width
+    // Let a burst of edits settle before scanning a whole note. Active transfers
+    // still check the new addresses immediately so removals cancel promptly.
+    if scan && p.selected && p.editor.client!=0 && p.count_due!=0 && !p.web.pending && !p.web.retry && p.web.revision is .Some(_) {
+        return true
+    }
     if !scan && p.web.automatic==automatic && !p.web.retry && !p.web.pending { return false }
     p.web.automatic=automatic
     if scan {
-        let urls=picture_urls(paper)
+        p.web.width=p.page.room.width
+        p.web.dark=p.theme.dark
+        let urls=picture_urls(paper,p.web.dark,p.web.width)
         let next: Vec<page.WebPicture>=[]
         for old in p.page.room.web {
             if old.token!=0 && !urls.contains(old.url) { let _=Mac.picture_state(old.token,1) }

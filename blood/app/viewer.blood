@@ -15,7 +15,13 @@ fn gallery(shots: [page.Shot], photos: Photos, article: page.Page, x: f32, y: f3
             continue
         }
         if selected { g.selected = g.items.len() }
-        g.items.push(Choice { title: name_of(shot.path), hint: article.caption(shot), path: shot.path.clone(), at: g.items.len() })
+        let title=name_of(shot.path)
+        if shot.path.starts_with("web:") {
+            for pic in article.room.web {
+                if "web:${pic.token}"==shot.path { title=name_of(cut(pic.url,63).0); break }
+            }
+        }
+        g.items.push(Choice { title, hint: article.caption(shot), path: shot.path.clone(), at: g.items.len() })
     }
     g
 }

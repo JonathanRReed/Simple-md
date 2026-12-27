@@ -46,6 +46,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             data=b"junk" if self.path=="/bad" else png
+            if self.path.startswith("/pool"):
+                data=png+bytes((17<<20)-len(png))
             if self.path=="/svg":
                 data=b'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16"/></svg>'
             if self.path=="/stream":
@@ -73,12 +75,12 @@ with tempfile.TemporaryDirectory() as tmp:
     threading.Thread(target=server.serve_forever,daemon=True).start()
     base=f"https://127.0.0.1:{server.server_port}"
 
-    def run(name,paths,actions,auto=False,allow=True):
+    def run(name,paths,actions,auto=False,allow=True,body=None,guard=True):
         home=root/name
         home.mkdir()
         (home/"config").write_text("remote-images = true\n" if auto else "")
         note=root/(name+".md")
-        note.write_text("---\nremote-images: true\n---\n\n# Coast\n\n"+"\n\n".join(f"![Ferry]({base+p if p.startswith('/') else p})" for p in paths))
+        note.write_text(body or "---\nremote-images: true\n---\n\n# Coast\n\n"+"\n\n".join(f"![Ferry]({base+p if p.startswith('/') else p})" for p in paths))
         actions=actions.replace("SELECT_URL",f"writing-select {len(note.read_bytes())-len(paths[0])-1} {len(note.read_bytes())-1}")
         steps=root/"steps"
         steps.write_text(f"open {note}\n"+actions)
@@ -86,10 +88,25 @@ with tempfile.TemporaryDirectory() as tmp:
         if allow:
             env["SIMPLEMD_BLOOD_TEST_PICTURE_PORT"]=str(server.server_port)
             env["SIMPLEMD_BLOOD_TEST_PICTURE_CERT"]="".join((root/"cert").read_text().splitlines()[1:-1])
+        if not guard: env.pop("SIMPLEMD_BLOOD_EDIT_ONLY")
         result=subprocess.run([binary,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=20)
         assert not result.returncode,(name,result.stderr[-800:],requests[-2:])
         print(name,flush=True)
 
+    if "--media" in sys.argv:
+        run("unguarded",["/denied"],"menu 295\nweb-idle\nweb-states 2",guard=False)
+        run("preview",["/preview"],"scroll 32\nmenu 84\nreader-idle\nno-image\nmenu 59\nreader-idle\nno-image\nmenu 187\nweb-output missing")
+        assert not requests,requests
+        responsive=f'<picture><source srcset="{base}/small 1x, {base}/large 2x"><img src="{base}/fallback" alt="Harbor"></picture>'
+        run("responsive",["/large"],"menu 295\nweb-idle\nreader-idle\nweb-states 1\nweb-image\nmenu 49\npicture large\nkey 27 0\nweb-output loaded",body=responsive)
+        assert [p for p,_ in requests]==["/large"],requests
+        other=root/"other.md"
+        other.write_text(f"![Other]({base}/other)")
+        run("scope",["/tab"],f"menu 295\nweb-idle\nweb-states 1\nopen {other}\nweb-states 0\nmenu 103\nweb-states 1\nmenu 101\nmenu 38\nweb-states 0")
+        assert [p for p,_ in requests]==["/large","/tab"],requests
+        run("pool",[f"/pool{i}" for i in range(4)],"menu 295\nweb-idle\nweb-button Try Again")
+        assert len(requests)==6
+        sys.exit()
     if "--timeout" in sys.argv:
         start=time.monotonic()
         run("timeout",["/wait-timeout"],"menu 295\nweb-idle\nweb-states 6")

@@ -50,6 +50,12 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
     }
     if path=="" || !p.photos.loaded(path) { return }
     if tag==VIEW_IMAGE { p.mouse=(x-p.left(),y); return p.view_picture() }
+    if tag==IMAGE_ADDRESS && path.starts_with("web:") {
+        for pic in p.page.room.web {
+            if pic.state==1 && "web:${pic.token}"==path { return p.put_away(mut o,pic.url) }
+        }
+        return
+    }
     if !path.starts_with("/") { return }
     if tag==REVEAL_IMAGE {
         if o.testing || o.headless { o.copied="reveal $path" }
