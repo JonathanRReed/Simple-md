@@ -540,6 +540,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return p.editor.client!=0 && !p.editor.live && source.wrap && source.numbers &&
                 std.f32.abs(source.pitch-n.to_f32())<0.001 && source.rows.len()>1 && p.theme.code_name()==b
         }
+        "preview-style" => {
+            let p: view Pane=d.panes[k]
+            if !p.editor.split || p.page.theme.github!=(rest=="github") { return false }
+            return if rest=="github" { p.page.theme.size==16.0 && p.page.theme.line==24.0 }
+                else { rest=="editorial" && p.page.theme.reading_face==5 }
+        }
         "reading-layout" => {
             let (line,width) = cut(b,' ')
             let height = std.num.parse_u64(line) ?? 0

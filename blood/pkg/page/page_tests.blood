@@ -239,3 +239,37 @@ test "a chart arriving twice keeps the reading position and wide labels can scro
         }
     }
 }
+
+test "deep split anchors inspect bounded mounted geometry and restore a fractional row" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw=""
+        for _ in 0u64..10000 { raw.push("Road.\n\n") }
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.height=600.0
+        let target=doc.text().line_start(18000)
+        p.go(tree,doc.text(),target,-7.0)
+        while !p.settle(tree,doc.text()) {}
+        assert p.first==9000 && p.index.count==10000
+        let first=p.reading()
+        assert first.0==target && std.f32.abs(first.1+7.0)<=0.25
+        // The slot search reads only block IDs. The answer must be in
+        // the first row of the first visible block, as in scroll-geometry.
+        let k=p.slot(p.first)
+        assert p.blocks[k].laid.rows.len()==1
+        assert p.blocks[k].laid.rows[0].top+p.blocks[k].laid.rows[0].height>p.into
+        assert p.blocks.len()<=16
+        p.scroll_by(7.0)
+        while !p.settle(tree,doc.text()) {}
+        assert p.reading()!=first
+        p.go(tree,doc.text(),first.0,first.1)
+        while !p.settle(tree,doc.text()) {}
+        assert p.reading()==first
+    }
+}

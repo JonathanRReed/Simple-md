@@ -21,6 +21,9 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_panes.py','SIDE-08')
+map_checks('works','pkg/page/page_tests.blood','SIDE-10',
+           'Line 18000 returns to the same offset with at most 16 mounted blocks. app/proof/side_keys.py checks both scroll directions.')
 works('app/proof/daily_mdx.py','MDX-24 MDX-29')
 map_checks('works','pkg/markdown/mdx_tests.blood','MDX-42',
            'Checks completed ranges and failure offsets. app/proof/daily_mdx.py verifies escaped failing source for the same eight inputs.')
@@ -193,7 +196,6 @@ works('app/proof/vim-window','VIM-01 VIM-03 VIM-06 VIM-07 VIM-26')
 map_checks('works','app/proof/vim.py','VIM-02','and `blood/app/proof/vim.tsv`')
 map_checks('partly','app/proof/vim.py','VIM-11 VIM-12 VIM-14 VIM-21 VIM-22 VIM-23','and `blood/app/proof/vim.tsv`')
 
-map_checks('partly','app/proof/side_keys.py','SIDE-10','checks deep scrolling. Geometry reads remain uncounted.')
 map_checks('missing','app/proof/mode_place.py','SIDE-12','checks mode changes. Back after late layout remains open.')
 works('app/proof/tab_panes.py','TAB-26')
 works('app/proof/tab_layout.py','TAB-10 TAB-117')
