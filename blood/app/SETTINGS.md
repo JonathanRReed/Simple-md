@@ -22,6 +22,9 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | content-width | 40 to 160 characters |
 | source-wrap, source-line-numbers, spellcheck | true or false, yes or no, on or off |
 | mode | live, split, source |
+| tab-style | top or sidebar |
+| sidebar-width | 140 to 420 pixels, default 180 |
+| sidebar-collapsed | true or false, default false |
 | paper-size | auto, a4, letter |
 | open-in | tab or window |
 | folder-files, autosave | true or false, yes or no, on or off |

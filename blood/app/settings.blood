@@ -266,6 +266,8 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
         for p in mut d.panes {
             if (!prefs.folders && p.picker.kind == SIBLINGS) ||
                 (prefs.everywhere != before.everywhere && p.picker.kind == QUICK) { p.dismiss_picker() }
+            if before.tab_side!=prefs.tab_side { p.tab_changed=true }
+            if p.picker.kind==TAB_LIST && (!prefs.tab_side || prefs.tab_collapsed) { p.dismiss_picker() }
             p.keep_info = prefs.keep_info
             p.editor.source.wrap = prefs.wrap
             p.editor.source.numbers = prefs.numbers

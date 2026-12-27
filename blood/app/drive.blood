@@ -374,12 +374,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if p.split.right.is_empty() || p.page.width != p.column() { return false }
             return (p.page.offset() > 0.1) == (n != 0.0) && (p.split.right[0].offset() > 0.1) == (m != 0.0)
         }
-        "resize-tabs" => {
+        "resize-tabs" | "drag-tabs" => {
             let x=d.panes[k].left()
             if d.panes[k].picker.kind!=TAB_LIST { return false }
             d.event(mut papers,host,event(4,1<<18,x,240.0),jobs)
             d.event(mut papers,host,event(3,0,n.to_f32(),240.0),jobs)
-            d.event(mut papers,host,event(5,0,n.to_f32(),240.0),jobs)
+            if what=="resize-tabs" { d.event(mut papers,host,event(5,0,n.to_f32(),240.0),jobs) }
         }
         "sidebar" => return d.panes[k].left()==n.to_f32() && (d.panes[k].picker.kind==TAB_LIST)==(n>0.0)
         "reveal" => return d.panes[k].revealed==(n!=0.0)

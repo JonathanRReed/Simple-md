@@ -386,6 +386,7 @@ pub struct MenuState {
     wrap: bool = true
     numbers: bool = false
     folders: bool = false
+    folder_menu: bool = true
     links: bool = false
     editing: bool = false
     watch: bool = false
@@ -424,7 +425,11 @@ pub struct MenuState {
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
-    if first || was.folders != now.folders { for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,if now.folders { 1 } else { 0 },0) } }
+    if first || was.folders!=now.folders || was.folder_menu!=now.folder_menu {
+        // 2 hides a command entirely. Without a document, keep it visible but disabled.
+        let enabled=if !now.folder_menu { 2u32 } else if now.folders { 1u32 } else { 0u32 }
+        for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
+    }
     if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }

@@ -417,7 +417,8 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         if (tag == 194) i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
         if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
-        i.enabled = enabled != 0;
+        if (tag == 37 || tag == 181 || tag == 182) i.hidden = enabled == 2;
+        i.enabled = enabled == 1;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }
 }
@@ -694,6 +695,12 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [testBoard clearContents];
             [testBoard setString:@"pasted" forType:NSPasteboardTypeString];
             return [v draggingEntered:(id)[SmDrop new]] == NSDragOperationNone;
+        }
+        if ([step isEqual:@"menu-check"]) {
+            NSMenuItem *item = find_item(NSApp.mainMenu,value.intValue);
+            NSString *got = [NSString stringWithFormat:@"%ld %d %d %d %@",(long)item.tag,item.enabled,item.hidden,item.state==NSControlStateValueOn,item.title];
+            if (![got isEqual:value]) fprintf(stderr,"got %s\n",got.UTF8String);
+            return [got isEqual:value];
         }
         if ([step isEqual:@"tabs"]) return tabStep(w,value);
         if ([step isEqual:@"shown"]) {

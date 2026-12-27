@@ -226,7 +226,8 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         d.panes[k].outline=Outline {}
         d.panes[k].close_find()
         picker.docked=true
-        picker.width=d.panes[k].sidebar
+        picker.width=d.office.settings.prefs.tab_width.to_f32()
+        d.panes[k].sidebar=picker.width
         for j in d.tab_indices(d.panes[k].host) {
             let tab: view Pane=d.panes[j]
             let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
@@ -298,7 +299,7 @@ fn Pane.dismiss_picker(mut p: Pane) needs { Mac } {
 
 fn Picker.frame(p: Picker, w: f32, h: f32, top: f32) -> page.Rect {
     if p.docked {
-        let width = side_width(w,p.width)
+        let width = side_width(w,p.width,p.kind==TAB_LIST)
         return box(0.0,top,width,h-top)
     }
     let width = std.num.min(568.0, w - 32.0)
@@ -330,7 +331,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             picker.filter()
         }
     } else if ev.kind == 7 {
-        if ev.a == 27 { return d.panes[k].dismiss_picker() }
+        if ev.a == 27 {
+            if picker.kind==TAB_LIST { d.office.settings.prefs.tab_collapsed=true }
+            return d.panes[k].dismiss_picker()
+        }
         if ev.a == 127 {
             let i = picker.query.len().saturating_sub(1)
             while i > 0 && !picker.query.is_char_boundary(i) { i -= 1 }
@@ -496,8 +500,9 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let title = if item.path=="" { item.title.clone() } else { s.fitted(item.title,right-x-hint,LABEL,weight,ink) }
         s.result_title(title,p.query,weight,ink,box(x,y,right-x-hint,ROW))
         if hint == 0.0 { y += 32.0; continue }
-        let width = s.measure_hint(item.hint,muted)
-        let _ = s.say(item.hint,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)
+        let detail=if p.kind==TAB_LIST { s.fitted(item.hint,hint,CAPTION,400,muted) } else { item.hint.clone() }
+        let width = s.measure_hint(detail,muted)
+        let _ = s.say(detail,right-std.num.min(hint,width),y+21.0,12.0,400,muted,box(right-hint,y,hint,32.0),true)
         y += 32.0
     }
 }

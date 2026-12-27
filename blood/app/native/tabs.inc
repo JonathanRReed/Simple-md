@@ -267,7 +267,7 @@ uint32_t sm_prefer(uint64_t host) {
         default: return 1;
     }
 }
-void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, uint32_t ink) {
+void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, uint32_t ink, uint32_t sidebar) {
     @autoreleasepool {
         NSWindow *w = window_of(host);
         if (!w) return;
@@ -284,7 +284,7 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
         bar.paper = tabColor(back);
         bar.ink = tabColor(ink);
         bar.hidden = count<2 || titleStrip(w).hidden;
-        if (count<2) [bar removeFromSuperview];
+        if (count<2 || sidebar) [bar removeFromSuperview];
         else if (!bar.superview) {
             NSView *parent = titleStrip(w) ?: w.contentView;
             CGFloat inset = NSMaxX([parent convertRect:[w standardWindowButton:NSWindowZoomButton].bounds

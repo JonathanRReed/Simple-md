@@ -21,6 +21,11 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_sidebar.py','TAB-15 CFG-51 CFG-52')
+map_checks('works','app/proof/daily_sidebar.py','TAB-116 TAB-134 CFG-50',
+           '`blood/app/proof/native_controls.py` checks the native strip, labels and folder command visibility.')
+map_checks('works','app/config_tests.blood','CFG-62',
+           '`blood/app/proof/daily_sidebar.py` checks the saved width, collapse and limits after restart.')
 works('app/proof/daily_find_focus.py','FIND-18 FIND-19')
 works('app/proof/daily_alias.py','TAB-17')
 works('app/proof/daily_tabs.py','TAB-98')
@@ -128,7 +133,6 @@ works('app/proof/tab_panes.py','TAB-26')
 works('app/proof/tab_layout.py','TAB-10 TAB-117')
 map_checks('works','app/proof/tab_layout.py','TAB-11 TAB-12','The sidebar shares the Files and Outline width limits and resets to their default on double click.')
 map_checks('works','app/proof/tab_layout.py','TAB-115 TAB-136','and `blood/app/proof/tab_keys.py` check both orientations.')
-map_checks('partly','app/proof/tab_layout.py','TAB-116','View toggles a searchable list beside the strip. Collapse does not persist.')
 map_checks('partly','app/proof/tab_layout.py','TAB-13 TAB-131','and `blood/app/proof/outline-zen` check pointer and keyboard reveal and Escape. Exact timing needs a clock check.')
 map_checks('partly','app/proof/tab_daily.py','TAB-129','The native menu targets an inactive tab and disables Copy Path on untitled tabs. Move and Duplicate need file tests.')
 works('app/proof/native_controls.py','TAB-119 FIND-13 FIND-34 NAV-14 NAV-23 NAV-24')

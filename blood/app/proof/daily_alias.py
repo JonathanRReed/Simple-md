@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for path in [target, alias]:
         steps.write_text(f"open {path}\nat Destination\nmenu 194\nchoices alias.md")
         run = subprocess.run([sys.argv[1],"--headless-drive",steps],timeout=15,capture_output=True,text=True,
-            env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)))
+            env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/("profile-"+path.name)), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)))
         if path == target:
             assert run.returncode==1 and "FAILED choices alias.md" in run.stderr, run.stderr
         else:

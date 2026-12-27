@@ -225,20 +225,29 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
         if ev.kind==4 && y>=top && std.f32.abs(x-edge)<=STEP {
             if ev.mods>>18>=2 {
-                d.panes[k].sidebar=DEFAULT_SIDE
-                d.panes[k].picker.width=DEFAULT_SIDE
-                d.office.settings.sidebar=DEFAULT_SIDE
+                let tabs=d.panes[k].picker.kind==TAB_LIST
+                if tabs { d.office.settings.prefs.tab_width=180 } else { d.office.settings.sidebar=DEFAULT_SIDE }
+                d.panes[k].sidebar=if tabs { 180.0 } else { DEFAULT_SIDE }
+                d.panes[k].picker.width=d.panes[k].sidebar
                 return d.panes[k].fit(papers)
             }
             d.panes[k].resizing_side = true
             return
         }
+        if d.panes[k].resizing_side && ev.kind==7 && ev.a==27 {
+            d.panes[k].resizing_side=false
+            let width=if d.panes[k].picker.kind==TAB_LIST { d.office.settings.prefs.tab_width.to_f32() } else { d.office.settings.sidebar }
+            d.panes[k].sidebar=width
+            d.panes[k].picker.width=width
+            return d.panes[k].fit(papers)
+        }
         if d.panes[k].resizing_side && ev.kind<=5 {
             if ev.kind==5 {
                 d.panes[k].resizing_side = false
-                d.office.settings.sidebar = d.panes[k].sidebar
+                if d.panes[k].picker.kind==TAB_LIST { d.office.settings.prefs.tab_width=d.panes[k].sidebar.to_u32() }
+                else { d.office.settings.sidebar = d.panes[k].sidebar }
             } else {
-                d.panes[k].sidebar = side_width(d.panes[k].w,x)
+                d.panes[k].sidebar = side_width(d.panes[k].w,x,d.panes[k].picker.kind==TAB_LIST)
                 d.panes[k].picker.width = d.panes[k].sidebar
                 d.panes[k].fit(papers)
             }
@@ -921,7 +930,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             Mac.tab_focus(host,0)
         }
         if tag==TAB_LIST {
-            if d.panes[k].picker.kind==TAB_LIST { d.panes[k].dismiss_picker() }
+            if d.panes[k].split.id!=0 || !d.panes[k].ready { return }
+            let hide=d.office.settings.prefs.tab_side && !d.office.settings.prefs.tab_collapsed
+            d.office.settings.prefs.tab_side=true
+            d.office.settings.prefs.tab_collapsed=hide
+            if hide { d.panes[k].dismiss_picker() }
             else { d.pick(k,tag,papers) }
             return d.panes[k].fit(papers)
         }

@@ -156,3 +156,17 @@ test "window dimensions must be finite and fit the supported range" {
         assert saved_frame(value)[2]==0.0
     }
 }
+
+test "tab style, width and collapse survive config patches independently" {
+    let initial=Preferences {}
+    assert !initial.tab_side && initial.tab_width==180 && !initial.tab_collapsed
+    for (value,width) in [("1",140u32),("900",420),("250.7",251)] {
+        let result=parse_config("tab-style=sidebar\nsidebar-width=$value\nsidebar-collapsed=true")
+        assert result.problems==0 && result.prefs.tab_side && result.prefs.tab_collapsed
+        assert result.prefs.tab_width==width
+        let output=patch_config("# Tabs\r\n",initial,result.prefs,false)
+        assert output.starts_with("# Tabs\r\n") && parse_config(output).prefs==result.prefs
+    }
+    let bad=parse_config("tab-style=tree\nsidebar-width=Infinity\nsidebar-collapsed=maybe")
+    assert bad.problems==3 && bad.prefs==initial
+}

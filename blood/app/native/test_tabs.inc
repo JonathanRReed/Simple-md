@@ -42,6 +42,7 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
         for (SmTab *tab in bar.tabs) if ([shortName(bar,tab) isEqual:[value substringFromIndex:5]]) return YES;
         return NO;
     }
+    if ([op isEqual:@"no-strip"]) return bar.count==i && !bar.superview;
     if ([op isEqual:@"geometry"]) {
         NSRect r = [bar tabRect:bar.selected];
         return bar.superview && !bar.hidden && NSHeight(r)==28 && NSWidth(r)<=225 &&

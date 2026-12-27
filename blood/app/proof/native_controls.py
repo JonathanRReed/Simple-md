@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as temp:
             if "active 1" in result.stderr: sys.exit(1)
             failed.append(name+" "+result.stderr[-250:].strip())
 
-    play("welcome", ["info-has Drop a Markdown file", "info-has ⌘O", "info-has ⌘N",
+    play("welcome", ["menu-check 37 0 0 0 Files in This Folder…", "info-has Drop a Markdown file", "info-has ⌘O", "info-has ⌘N",
                      f"panel {note}", "start-click open", "at First"])
     play("new", ["start-click new", "editor-value", "carets 0,0"])
     tasks = root/"tasks.md"
@@ -58,11 +58,18 @@ with tempfile.TemporaryDirectory() as temp:
     play("count", [f"open {many}", "menu 51", "cmd f", "literal foo", "matches 1000+ matches",
                    "menu 80", "matches 2 of 1000+", "pattern [", "matches Invalid pattern",
                    "pattern "+"x"*2049, "matches Pattern too long", "menu 79"])
-    play("tabs", [f"open {note}", f"open {peer}", "cmd-control s", "sidebar 244",
-                  "cmd-control s", "sidebar 0", "cmd J", "to 300 3", "reader-idle",
-                  "chrome 0", "tabs geometry", "tabs name peer.txt", "key 27 0"])
+    play("tabs", [f"open {note}", f"open {peer}", "tabs geometry",
+                  "menu-check 37 1 0 0 Files in This Folder…", "menu-check 194 1 0 0 Show Tab Sidebar",
+                  "cmd-control s", "sidebar 180", "menu-check 194 1 0 1 Hide Tab Sidebar",
+                  "tabs no-strip 2", "cmd-control s", "sidebar 0", "tabs no-strip 2",
+                  "cmd J", "to 300 3", "reader-idle", "chrome 0", "tabs name peer.txt", "key 27 0"])
     play("ratios", [f"open {note}", f"open {peer}", "cmd \\", "move-split 38", "ratio 38",
                     "cmd-shift |", "move-stack 62", "stack 62"])
     play("restore", [f"open {note}", f"open {peer}", "menu 92", "ratio 38", "menu 193", "stack 62"])
+    (home/"config").write_text("folder-files = false\nautosave = false\n")
+    play("folders", [f"open {peer}", "menu-check 37 0 1 0 Files in This Folder…",
+                     "menu-check 181 0 1 0 Next File in Folder", "menu-check 182 0 1 0 Previous File in Folder",
+                     "menu 51", "menu-check 58 1 0 1 Wrap Source Lines", "menu-check 56 1 0 0 Source Line Numbers",
+                     "invoke 58", "invoke 56", "menu-check 58 1 0 0 Wrap Source Lines", "menu-check 56 1 0 1 Source Line Numbers"])
     if failed: sys.exit("\n".join(failed))
     assert peer.read_text()=="one one one" and many.read_text()=="foo "*1002
