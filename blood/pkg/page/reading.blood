@@ -45,15 +45,18 @@ priv fn read_links(mut f: Facts, tree: markdown.Tree, now: text.Content) {
 priv fn order_notes(mut f: Facts) {
     f.order.clear()
     if f.refs.is_empty() || f.notes.is_empty() { return }
-    let known: Map<u64, bool> = Map.new()
-    for n in f.notes { known.insert(n.key, false) }
-    for r in f.refs {
-        if known.get_view(r.key) is .Some(seen) {
-            if !seen {
-                known.insert(r.key, true)
-                f.order.push(r.key)
-            }
-        }
+    // Both renderers offer at most 64 return links per note. Keep the
+    // first mention and those links, without retaining a copy of every
+    // reference in a book that repeatedly cites the same note.
+    let known: Map<u64,u64> = Map.new()
+    for n in f.notes { known.insert(n.key,0) }
+    let refs=std.mem.take(mut f.refs)
+    for r in refs {
+        let count=known.get(r.key) ?? { continue }
+        if count>=64 { continue }
+        if count==0 { f.order.push(r.key) }
+        known.insert(r.key,count+1)
+        f.refs.push(r)
     }
 }
 

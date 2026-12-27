@@ -21,6 +21,10 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+partly('pkg/page/live_work_tests.blood','LIVE-14',
+       'End-of-word insertions before a note rebuild only the edited paragraph and match a fresh parse. HTML regions and MDX still use broader refreshes.')
+partly('pkg/page/live_work_tests.blood','LIVE-16',
+       'One paragraph layout per key in 25k, 100k and 240k fixtures. Parser tree visits and the cost of reaching a deep segment remain unmeasured.')
 works('app/proof/daily_pins.py','TAB-107')
 map_checks('works','app/proof/tab_strip.py','TAB-05 TAB-06',
            '`blood/app/native/test_tabs.inc` checks the shared 18-point action slot and 27-point window drag area.')
@@ -246,7 +250,6 @@ works('pkg/page/source_tests.blood','LIVE-01')
 works('pkg/page/grid_tests.blood','LIVE-10 LIVE-19')
 works('pkg/page/live_tests.blood','LIVE-24 LIVE-29 LIVE-30 LIVE-31 LIVE-33 LIVE-36')
 works('app/live_tests.blood','LIVE-13 LIVE-15 LIVE-23')
-map_checks('partly','app/live_tests.blood','LIVE-14','Fresh layout matches after letter edits. Rescan cost is unmeasured.')
 map_checks('works','app/live_tests.blood','LIVE-02 LIVE-11','Live keeps rendering visible blocks above the old cutoff. The first and last rows reveal source through 500,000 UTF-16 units.')
 works('app/config_tests.blood','OUT-14 CFG-86')
 works('app/proof/export_details.py','OUT-02 OUT-05 OUT-24 OUT-27 OUT-28')

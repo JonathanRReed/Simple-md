@@ -1,0 +1,79 @@
+namespace page
+
+test "typing at a repeated footnote reference lays out only its paragraph" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let piece="## Heading\n\nSome *emphasis*, `code`, a [link](https://example.test) and **bold** words[^1].\n\n- item one\n- item two\n\n"
+        for size in [25000u64,100000,240000] {
+            let count=size/piece.len()+1
+            let raw="${piece.repeat(count)}\n[^1]: Note.\n"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let start=piece.len()*(count/2)+piece.find("words")?+5
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            p.go(tree,doc.text(),start,300.0)
+            while !p.settle(tree,doc.text()) {}
+            let before=p.made
+            for n in 0..20u64 {
+                let at=start+n
+                let delta=doc.replace(at,at,"x")?
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                assert p.made-before==n+1
+            }
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+            assert p.facts.refs.len()==64 && fresh.facts.refs.len()==64
+            for i in 0..64u64 {
+                assert p.facts.refs[i].at==piece.len()*i+piece.find("[^1]")?
+            }
+            assert entries(p.index)==entries(fresh.index)
+            for block in p.blocks {
+                let expected=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                defer expected.laid.drop()
+                assert portrait(block)==portrait(expected)
+            }
+            assert p.note_at(1)==fresh.note_at(1) && p.mention_of(1)==fresh.mention_of(1)
+        }
+    }
+}
+
+test "Live preserves footnotes before and after the edited paragraph and rebases return links" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="First[^a].\n\n[^a]: Left.\n\nSome words[^b] after.\n\nLast[^a].\n\n[^b]: Right."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find("words")?+5
+        let delta=doc.replace(at,at,"x")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        while !p.settle(next,doc.text()) {}
+        let targets: Vec<u64>=[]
+        for b in p.blocks {
+            for hit in b.laid.hits { if hit.what is .Back { at } { targets.push(at) } }
+        }
+        assert targets==[5u64,raw.find("Last")?+5,at+1]
+        assert p.mention_of(2)==.Some(at+1)
+        assert p.source_of(p.note_at(1) ?? { assert false; return })==raw.find("[^a]:")?
+        assert p.source_of(p.note_at(2) ?? { assert false; return })==raw.find("[^b]:")?+1
+    }
+}
