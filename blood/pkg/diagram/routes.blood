@@ -310,6 +310,10 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         if t.looped { loops[u]+=1 }
         let a = if t.looped { -port } else { offsets[2*i] }
         let z = if t.looped { port } else { offsets[2*i+1] }
+        if b.deployment && !h {
+            a = b.rects[u].w*0.36
+            z = b.rects[v].w*0.36
+        }
         let start = anchor(b.rects[u],if u<n { g.nodes[u].shape } else { .Rect },side,sign,a)
         let end = anchor(b.rects[v],if v<n { g.nodes[v].shape } else { .Rect },side,back,z)
         let path: Vec<mermaid.Pt> = [start]

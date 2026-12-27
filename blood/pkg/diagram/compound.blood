@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Placement {
+    deployment: bool = false
     rects: Vec<mermaid.Rect> = []
     parent: Vec<u64> = []
     children: Vec<Vec<u64>> = []

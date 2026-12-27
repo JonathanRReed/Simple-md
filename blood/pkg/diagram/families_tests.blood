@@ -341,3 +341,23 @@ test "diagram.numbered reverse self message leaves the badge clear" {
     let d = example("sequenceDiagram\nautonumber 37\nAlice/|-Alice: loop\nAlice<<->>Alice: reply")
     assert(d.error.is_empty() && d.scene.labels.len()>=4)
 }
+
+test "diagram.sequence catalog keeps numbered messages and note sections" {
+    let src = "sequenceDiagram\nautonumber\nparticipant A\nparticipant B\n"
+    for _ in 0u64..10 { src.push("Note over A,B: Section\nA->>B: One\nB->>A: Two\nA->>A: Three\n") }
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.height<500.0)
+    assert(d.items.len()==42 && d.scene.labels.len()==74)
+}
+
+test "diagram.same side services turn before an intervening box" {
+    let d = example("architecture-beta\nservice a(server)[A]\nservice b(server)[B]\nservice c(server)[C]\nservice d(server)[D]\nd:T -- R:b\nb:T -- B:a\nb:L -- L:d\nb:L -- L:c")
+    assert(d.error.is_empty() && d.scene.edges.len()==4)
+    let last = mermaid.Stroke { kind:.Line,p0:mermaid.Pt {},p1:mermaid.Pt {},color:mermaid.Style.light().line }
+    for s in d.scene.strokes {
+        if s.group==6 && last.group==6 && s.p0==last.p1 {
+            assert((s.p1.x-s.p0.x)*(last.p1.x-last.p0.x)+(s.p1.y-s.p0.y)*(last.p1.y-last.p0.y)>=0.0)
+        }
+        last = s
+    }
+}

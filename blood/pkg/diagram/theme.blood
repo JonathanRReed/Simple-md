@@ -87,6 +87,7 @@ fn configure(mut st: mermaid.Style,mut d: Drawing,a: Source) {
     }
     if !name.is_empty() || a.options.contains("background") {
         d.background = .Some(st.surface)
+        let _ = d.backdrops.insert(0)
         box(mut d,0.0,0.0,1.0,1.0,st.surface,0.0)
     }
 }

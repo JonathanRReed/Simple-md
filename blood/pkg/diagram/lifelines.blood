@@ -74,15 +74,19 @@ fn bar_edge(x: f32,depth: u64,right: bool) -> f32 {
 }
 
 fn message(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style) -> f32 {
+    message_run(mut d,e,x,u,y,st,24.0)
+}
+
+fn message_run(mut d: Drawing,e: Event,x: f32,u: f32,y: f32,st: mermaid.Style,loop_h: f32) -> f32 {
     let op = e.op
     let sign: f32 = if x<=u { 1.0 } else { -1.0 }
     let end = y
     let start = x
     if e.src==e.dst {
-        rule(mut d,x,y,x+42.0,y,st.line,false)
-        rule(mut d,x+42.0,y,x+42.0,y+24.0,st.line,false)
-        end+=24.0
-        start+=42.0
+        rule(mut d,x,y,x+loop_h*1.75,y,st.line,false)
+        rule(mut d,x+loop_h*1.75,y,x+loop_h*1.75,y+loop_h,st.line,false)
+        end+=loop_h
+        start+=loop_h*1.75
         sign = -1.0
     }
     rule(mut d,start,end,u,end,st.line,op.contains("--"))
@@ -116,6 +120,8 @@ fn close_bar(mut d: Drawing,mut p: Actor,x: f32,y: f32,st: mermaid.Style,blocked
 }
 
 fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: mermaid.Style,m: M) {
+    if catalog(mut d,q,st,m) { return }
+    let compact = q.events.len()>=18 && q.actors.len()>=5 && q.depth>=2 && !q.numbered
     d.scene.kind = .Sequence
     let n = q.actors.len()
     let message_align = "center"
@@ -167,7 +173,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     width = std.num.max(width+gaps[n]+q.depth.to_f32()*10.0,widest+q.depth.to_f32()*20.0)
     d.scene.width = width
     let top = 14.0+band
-    let y = top+height+22.0
+    let y = top+height+if compact { 8.0 } else { 22.0 }
     let frames: Vec<FrameSpan> = []
     let badges: Vec<mermaid.Fill> = []
     let creating: Option<u64> = .None
@@ -183,6 +189,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 let right = xs[e.dst-1]+widths[e.dst-1]/2.0+10.0
                 let c = series_color(k,luminance(st.surface)<0.3)
                 let bg = e.tint ?? color.Rgba { r:c.r,g:c.g,b:c.b,a:0.12 }
+                if bg.a==1.0 { bg.a = 0.24 }
                 box(mut d,left,4.0,right-left,1.0,bg,2.0)
                 let _ = multiline(mut d,m,e.at,e.text,x,10.0,ink(st.muted,over_page(bg,st.surface)),size,g)
             }
@@ -204,7 +211,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let cx = if x==u { start_x+18.0+w/2.0 } else { (start_x+end_x)/2.0 }
             let first_label = d.scene.labels.len()
             let bg = if frames.is_empty() { st.surface } else { frames[frames.len()-1].background ?? st.surface }
-            y = multiline(mut d,m,e.at,e.text,cx,y,ink(d.signal ?? st.text,bg),size,g)+6.0
+            y = multiline(mut d,m,e.at,e.text,cx,y,ink(d.signal ?? st.text,bg),size,g)+if compact { 3.0 } else { 6.0 }
             align_labels(mut d.scene,first_label,message_align,cx-w/2.0,w)
             if !e.number.is_empty() {
                 let diameter = size*1.35+4.0
@@ -224,7 +231,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if e.op.ends_with("-") && !e.op.ends_with("--") && !e.op.contains("/") { close_bar(mut d,mut q.actors[e.src],x,y,st,blocked[e.src]) }
             if pending is .Some(id) { q.actors[id].died = y+13.0
                 pending = .None }
-            y+=26.0
+            y+=if compact { 9.0 } else { 26.0 }
         } else if e.kind=="note" {
             let span = if e.op=="over" { std.f32.abs(xs[e.src]-xs[e.dst]) } else { 0.0 }
             let w = std.num.max(span,seq_width(e.text,m,size))+24.0
@@ -250,7 +257,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                     color:frame.background ?? st.surface,radius:0.0,corners:.Rounded,layer:0 }
             }
             outline(mut d,frame.left,frame.top,frame.right-frame.left,y-frame.top,st.node_border)
-            y+=14.0
+            y+=if compact { 6.0 } else { 14.0 }
         } else {
             let w = seq_width(e.kind,m,size)+20.0
             let span = seq_width(e.text,m,size)+w+45.0
@@ -304,7 +311,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                     blocked[j].push(mermaid.Rect.new(left,y,right-left,size*1.35+10.0))
                 }
             }
-            y+=size*1.35+21.0
+            y+=size*1.35+if compact { 12.0 } else { 21.0 }
         }
     }
     for e in q.events {
