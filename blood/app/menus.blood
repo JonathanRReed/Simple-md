@@ -306,12 +306,12 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(LIVE, "Live Preview", "1", CMD | ALT)
         book.item(SIDE, "Side by Side", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)
-        book.item(LINE_NUMBERS, "Line Numbers", "", 0)
+        book.item(LINE_NUMBERS, "Source Line Numbers", "", 0)
         book.item(FOLD, "Fold", "", 0)
         book.item(UNFOLD, "Unfold", "", 0)
         book.item(FOLD_ALL, "Fold All Sections", "", 0)
         book.item(UNFOLD_ALL, "Unfold All", "", 0)
-        book.item(WRAP, "Wrap Lines", "", 0)
+        book.item(WRAP, "Wrap Source Lines", "", 0)
         book.item(0, "", "", 0)
     }
     book.item(LOCK, "Lock for Review", "", 0)
@@ -383,6 +383,8 @@ fn menu_book(editable: bool) -> MenuBook {
 /// What the menus show as possible and chosen. Only changes go to AppKit.
 @derive(Copy, Eq)
 pub struct MenuState {
+    wrap: bool = true
+    numbers: bool = false
     folders: bool = false
     links: bool = false
     editing: bool = false
@@ -433,6 +435,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(VIM_KEYS,if now.editing { 1 } else { 0 },0)
     Mac.state(COMMENT,if now.editing { 1 } else { 0 },0)
     Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)
+    Mac.state(WRAP,1,if now.wrap { 1 } else { 0 })
+    Mac.state(LINE_NUMBERS,1,if now.numbers { 1 } else { 0 })
     Mac.state(WRAP_CODE,if now.fence { 1 } else { 0 },if now.wrapped { 1 } else { 0 })
     Mac.state(COPY_CODE,if now.fence { 1 } else { 0 },0)
     Mac.state(REGEX,if now.reader { 1 } else { 0 },if now.pattern { 1 } else { 0 })

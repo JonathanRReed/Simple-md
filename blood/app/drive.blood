@@ -452,6 +452,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let s: view page.Source=p.editor.source
             return p.editor.client!=0 && !p.editor.live && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
         }
+        "layout-options" => {
+            let state=d.menu_for(k)
+            let p: view Pane=d.panes[k]
+            return state.source && state.wrap==(n!=0.0) && state.numbers==(m!=0.0) &&
+                p.editor.source.wrap==state.wrap && p.editor.source.numbers==state.numbers
+        }
         "source-layout" => {
             let p: view Pane=d.panes[k]
             let source: view page.Source=p.editor.source

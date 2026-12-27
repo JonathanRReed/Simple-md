@@ -695,6 +695,8 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     out.zen = d.panes[k].zen
+    out.wrap = d.office.settings.prefs.wrap
+    out.numbers = d.office.settings.prefs.numbers
     out.tab_list = d.panes[k].picker.kind==TAB_LIST
     out.stacked = d.panes[k].stacked()
     out.split = d.panes[k].split.id != 0

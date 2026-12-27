@@ -21,6 +21,9 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+map_checks('works','app/format_tests.blood','FMT-110','Mac menu IDs and shortcuts are unique apart from the two key equivalents of Zoom In.')
+map_checks('works','app/proof/daily_layout.py','FMT-122',
+           'Checks both defaults, menu state and toggles. `blood/app/format_tests.blood` checks View placement.')
 works('app/proof/daily_modes.py','CFG-47')
 map_checks('works','app/proof/daily_git.py','SRC-52',
            'All five names stay wrapped without numbers. `blood/pkg/page/source_tests.blood` checks the ink on Markdown syntax.')
@@ -138,7 +141,6 @@ works('app/proof/nav_controls.py','NAV-48 NAV-54 NAV-56')
 works('pkg/page/fence_languages_tests.blood','SRC-56 SRC-57 SRC-58 SRC-60')
 map_checks('partly','pkg/page/fence_languages_tests.blood','SRC-59','All aliases color tokens. F# uses the OCaml lexer and needs a dedicated syntax check.')
 map_checks('works','app/proof/commands.py','TAB-54 TAB-55 TAB-56 TAB-57 TAB-58 TAB-60 TAB-61 TAB-62','checks the AppKit selector and shortcut without changing other windows.')
-map_checks('partly','app/proof/commands.py','FMT-122','Both items are in View. Their default values need a separate test.')
 works('app/proof/nav_controls.py','NAV-05')
 map_checks('works','app/proof/nav_controls.py','NAV-49 NAV-50','The rail uses native wheel deltas and supports proportional jumps, scrubbing and Escape to cancel.')
 map_checks('works','app/proof/side_keys.py','SIDE-03 SIDE-04 SIDE-05 SIDE-09','Both formats update in the first event loop turn without a separate preview timer.')

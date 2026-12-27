@@ -14,3 +14,38 @@ test "writing shortcuts dispatch the formatting menu tags" {
         assert matches==1
     }
 }
+
+test "menu command IDs and Mac key equivalents are unique" {
+    for editable in [false,true] {
+        let book=menu_book(editable)
+        for i in 0..book.entries.len() {
+            let a: view MenuEntry=book.entries[i]
+            if a.tag<=0 { continue }
+            for j in 0..i {
+                let b: view MenuEntry=book.entries[j]
+                if b.tag<=0 { continue }
+                // Command + and Command = are aliases for the same Zoom In command.
+                if a.tag==b.tag {
+                    assert a.tag==LARGER && a.keys & HIDDEN!=0 && a.label==b.label
+                    assert a.key=="=" && b.key=="+"
+                }
+                if a.key!="" && a.keys & 15==b.keys & 15 { assert a.key.lower()!=b.key.lower() }
+            }
+        }
+    }
+}
+
+test "View owns both Source layout commands and the default wraps without numbers" {
+    let prefs=Preferences {}
+    assert prefs.wrap && !prefs.numbers
+    let menu=""
+    let count=0u64
+    for item in menu_book(true).entries {
+        if item.tag==-10 || item.tag==-11 { menu=item.label.clone() }
+        if item.tag==WRAP || item.tag==LINE_NUMBERS {
+            assert menu=="View"
+            count+=1
+        }
+    }
+    assert count==2
+}
