@@ -532,6 +532,12 @@ fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
     p.path==""
 }
 
+priv fn Pane.toggle_pattern(mut p: Pane,mut o: Office) {
+    p.find.pattern = !p.find.pattern
+    o.settings.find_pattern = p.find.pattern
+    if p.find.open { p.look_for() } else { p.find.closed_reader = 0 }
+}
+
 fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, shift: bool, clicks: u32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if !p.split.routing && !p.outline.open && !p.find.open && p.rail.path!="" && p.rail.button.holds(x+p.left(),y) {
         p.toggle_outline(papers)
@@ -558,7 +564,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             .Next => p.step(papers, true)
             .Previous => p.step(papers, false)
             .Close => p.close_find()
-            .Pattern => { p.find.pattern = !p.find.pattern; p.look_for() }
+            .Pattern => p.toggle_pattern(mut o)
             .Exact => {
                 p.find.search.exact = !p.find.search.exact
                 p.look_for()
@@ -1167,8 +1173,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     }
     if tag == REGEX {
         if !p.ready || p.editor.client != 0 { return }
-        p.find.pattern = !p.find.pattern
-        if p.find.open { p.look_for() } else { p.find.closed_reader = 0 }
+        p.toggle_pattern(mut o)
         return
     }
     if tag == COPY_TSV {

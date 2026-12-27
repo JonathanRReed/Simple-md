@@ -15,8 +15,8 @@ prove([
     ("spaces", [spaces], ["menu 14", "type A blue boat", "match 1 0", source(spaces)]),
     ("literal", [spaces], ["menu 14", "type A   blue boat", "match 2 0", source(spaces)]),
     ("pattern", [limit], ["menu 14", "menu 87", "type "+limit, "match 1 0", "type x",
-                          "find-error Pattern too long", "key 127 0", "match 1 0"]),
+                          "find-error Pattern too long", "key 127 0", "match 1 0", "menu 87"]),
     ("dense", ["cat " * 5001], ["menu 14", "menu 87", "type ca.", "match 5001 0",
-                                "info-has 1 of 5001", "type [", "find-error Invalid pattern"]),
+                                "info-has 1 of 5001", "type [", "find-error Invalid pattern", "menu 87"]),
     ("disclosure", [details], ["menu 14", "type Harbor", "match 1 0", "at Harbor", source(details)]),
 ])
