@@ -437,7 +437,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
-    for tag in [SECTION, TASKS, PDF, HTML, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
+    Mac.state(TASKS,if now.reader || now.editing { 1 } else { 0 },0)
+    for tag in [SECTION, PDF, HTML, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
     Mac.state(BACK, if now.back { 1 } else { 0 }, 0)
     Mac.state(FORWARD, if now.forward { 1 } else { 0 }, 0)
     Mac.state(GITHUB_STYLE,1,if now.github { 1 } else { 0 })

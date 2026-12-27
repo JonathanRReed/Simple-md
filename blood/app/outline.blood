@@ -165,7 +165,7 @@ fn Pane.outline_click(mut p: Pane, papers: Vec<Paper>, y: f32) needs { page.Shap
     let at = p.outline_row(y) ?? { return }
     let i = paper_of(papers, p.id) ?? { return }
     if p.editor.client!=0 { p.editor.jump = .Some((at,p.revision)); return }
-    p.page.go(papers[i].syntax(), papers[i].content(), p.page.display_place(at), 8.0)
+    p.page.navigate(papers[i].syntax(), papers[i].content(), p.page.display_place(at), 8.0)
 }
 
 fn Outline.follow(mut o: Outline, at: u64, count: u64) {
@@ -235,18 +235,24 @@ fn Rail.update(mut r: Rail,headings: [(u64,u32)],revision: u64,depth: u32,room: 
     r.marks.clear()
     let n=0u64
     for h in headings { if h.1<=depth { n+=1 } }
-    if n==0 { return }
+    let level=depth
+    if n==0 {
+        if headings.is_empty() { return }
+        level=6
+        for h in headings { level=std.num.min(level,h.1) }
+        for h in headings { if h.1==level { n+=1 } }
+    }
     let count=std.num.min(n,capacity)
     let i=0u64
     for h in headings {
-        if h.1>depth { continue }
+        if h.1>level { continue }
         if i==r.marks.len()*(n-1)/std.num.max(1,count-1) { r.marks.push(h) }
         i+=1
     }
 }
 
 fn Pane.has_rail(p: Pane) -> bool {
-    p.rail_depth!=0 && !p.zen && p.page.left>=28.0 && p.summary.done && !p.summary.headings.is_empty() && p.page.most()>24.0
+    p.rail_depth!=0 && !p.zen && p.page.left>=28.0 && p.summary.done && p.page.index.count>0 && p.page.most()>24.0
 }
 
 fn Pane.rail_hit(p: Pane,y: f32) -> Option<u64> {
@@ -266,6 +272,15 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
     let down=p.down()
     let left=p.left()
     p.rail.update(p.summary.headings,p.revision,p.rail_depth,room)
+    if p.summary.headings.is_empty() && p.rail.marks.is_empty() {
+        let n=p.page.index.count
+        let count=std.num.min(24,n)
+        for i in 0..count {
+            let k=i*(n-1)/std.num.max(1,count-1)
+            let f=p.page.index.at(k)
+            if f.entry.kind!=page.START && f.entry.flags & page.COUNTS!=0 { p.rail.marks.push((f.from,0)) }
+        }
+    }
     let marks=p.rail.marks.view_of()
     if marks.is_empty() { return }
     let here=p.page.reading().0

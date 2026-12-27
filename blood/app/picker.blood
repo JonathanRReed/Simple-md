@@ -123,7 +123,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }
         if !ready && (t == PIN || t == SECTION || t == TASKS || t == RELOAD || t == REVEAL || t == SIBLINGS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
-        if editing && (t == SECTION || t == TASKS || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
+        if editing && (t == SECTION || t == TOP || t == BOTTOM || t == RELOAD || t == FIND_SELECTED) { continue }
         p.items.push(Choice { title: if t == PIN && state.pinned { "Unpin Tab" } else if t == LOCK && state.locked { "Unlock Tab" } else { e.label.clone() }, hint: e.hint(), tag: t })
     }
     if !state.github {
@@ -223,14 +223,28 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>) needs { Mac } {
         }
     } else if kind == TASKS {
         let p: view Pane = d.panes[k]
-        if p.editor.client != 0 || !p.ready || p.part { return }
+        if !p.ready || p.part { return }
         let i = paper_of(papers,p.id) ?? { return }
         let now = papers[i].content()
-        for at in p.summary.tasks {
+        picker.revision=p.revision
+        // The idle summary can lag behind typing. Use the current syntax tree.
+        papers[i].syntax().tokens(0,now.len()) { t =>
+            if t.kind!=markdown.TASK_BOX { return }
+            let at=t.from
             let line = now.point_at(at).line
-            let to = std.num.min(now.line_span(line).to,at+256)
-            let title = std.text.from_utf8_lossy(now.bytes(at,to))
-            picker.items.push(Choice { title, hint: "Line ${line+1}", at })
+            let to = std.num.min(now.line_span(line).to,at+512)
+            let label = std.text.from_utf8_lossy(now.bytes(at+3,to)).trim().clone()
+            let title = std.text.from_utf8_lossy(now.bytes(at,at+3))
+            title.push(" ")
+            let units=0u64
+            for c in label.chars() {
+                units+=if c.to_u64()>65535 { 2 } else { 1 }
+                if units>120 { break }
+                title.push_char(c)
+            }
+            if label=="" { title.push("Task") }
+            let hint=if p.editor.client!=0 { "Line ${line+1}" } else if title.byte(1)==' ' { "Open" } else { "Done" }
+            picker.items.push(Choice { title, hint, at })
         }
     } else if kind == QUICK {
         for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.id) } } }
@@ -320,7 +334,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             return d.neighbor(k,path,ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs)
         }
         d.panes[k].dismiss_picker()
-        if picker.kind == CHECK_LINKS || item.heading {
+        if picker.kind == CHECK_LINKS || picker.kind == TASKS || item.heading {
             if picker.revision != d.panes[k].revision { return }
             let i = paper_of(papers,d.panes[k].id) ?? { return }
             let content = papers[i].content()
@@ -329,14 +343,11 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                 d.panes[k].editor.jump = .Some((at,picker.revision))
             } else {
                 d.panes[k].following = false
-                d.panes[k].page.go(papers[i].syntax(),content,d.panes[k].page.display_place(item.at),12.0)
+                d.panes[k].page.navigate(papers[i].syntax(),content,d.panes[k].page.display_place(item.at),12.0)
             }
         } else if picker.kind == SORT_TABLE {
             d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
             if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
-        } else if picker.kind == TASKS {
-            let i = paper_of(papers,d.panes[k].id) ?? { return }
-            d.panes[k].page.go(papers[i].syntax(),papers[i].content(),item.at,12.0)
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
         else if picker.kind == QUICK && ev.mods & 1 != 0 && d.panes[k].ready && d.panes[k].editor.client == 0 {

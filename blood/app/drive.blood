@@ -384,12 +384,22 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if rest == "incomplete" { return p.incomplete }
             return rest == "complete" && !p.incomplete
         }
-        "choices" => {
+        "rail-blocks" => {
+            let p: view Pane=d.panes[k]
+            let marks=p.rail.marks.view_of()
+            if n==0.0 { return !p.has_rail() }
+            if !p.has_rail() || marks.len()!=n.to_u64() { return false }
+            for i in 0..marks.len() {
+                if marks[i].1!=0 || (i!=0 && marks[i].0<=marks[i-1].0) { return false }
+            }
+            return true
+        }
+        "choices" | "hints" => {
             let p: view Picker = d.panes[k].picker
             let names = ""
             for i in p.rows {
                 if names != "" { names.push("|") }
-                names.push(p.items[i].title)
+                names.push(if what=="hints" { p.items[i].hint.clone() } else { p.items[i].title.clone() })
             }
             return names == rest
         }

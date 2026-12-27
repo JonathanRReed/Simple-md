@@ -83,7 +83,7 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
         }
         if p.anchor != "" && !p.part {
             let name = std.mem.take(mut p.anchor)
-            if anchor_in(paper, name) is .Some(at) { p.page.go(paper.syntax(), paper.content(), at, 12.0) }
+            if anchor_in(paper, name) is .Some(at) { p.page.navigate(paper.syntax(), paper.content(), at, 12.0) }
             p.dirty = true
         }
         if !p.part && p.count_work(paper,now) { more=true }
@@ -515,7 +515,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     let at = y - down
     if x>=0.0 && x<22.0 && !p.split.routing {
         if p.rail_hit(at) is .Some(target) && paper_of(papers,p.id) is .Some(i) {
-            p.page.go(papers[i].syntax(),papers[i].content(),target,8.0)
+            p.page.navigate(papers[i].syntax(),papers[i].content(),target,8.0)
             return
         }
     }
@@ -615,7 +615,7 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
     if note > 0 || url.starts_with("#") {
         let at = place ?? { return p.tell("There is no $url in this document") }
         if here is .Some(s) { p.back.push(s); p.ahead.clear() }
-        if p.ready { p.page.go(papers[i].syntax(), papers[i].content(), at, 12.0) }
+        if p.ready { p.page.navigate(papers[i].syntax(), papers[i].content(), at, 12.0) }
         p.dirty = true
         return
     }
@@ -728,7 +728,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
     if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.pause_tail() }
     if p.outline.focus {
         if key == 27 { return p.toggle_outline(papers) }
-        if key == 13 {
+        if key == 13 || (key==32 && p.outline.query=="") {
             let y = SIDE_HEAD + p.outline.cursor.saturating_sub(p.outline.first).to_f32()*ROW
             return p.outline_click(papers,y)
         }
