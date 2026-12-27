@@ -144,8 +144,8 @@ pub fn Pane.pulls(p: Pane) -> bool {
     if p.drag is .Text { moved, .. } { moved && (p.mouse.1 < p.down() || p.mouse.1 > p.h) } else { false }
 }
 
-fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost } {
-    if p.split.routing { p.page.scroll_by(by); p.dirty = true; return }
+fn Pane.glide_by(mut p: Pane, by: f32) needs { ui.WindowHost, Mac } {
+    if p.split.routing || Mac.reduce_motion() != 0 { p.glide = .None; p.page.scroll_by(by); p.dirty = true; return }
     let rest: f32 = if p.glide is .Some(g) { g.whole - g.done } else { 0.0 }
     p.glide = .Some(Glide { from: ui.WindowHost.now_ns(), whole: rest + by, done: 0.0 })
     p.dirty = true

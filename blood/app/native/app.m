@@ -185,6 +185,10 @@ void sm_start(uint32_t testing) {
     }
 }
 
+uint32_t sm_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
 uint32_t sm_dark(void) {
     @autoreleasepool {
         if (!NSApp) return [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"];
