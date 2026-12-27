@@ -632,6 +632,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
+                if p.page.chosen() is .Some(_) && !d.office.headless {
+                    p.page.theme.select = page.mix(Mac.accent(),p.theme.back,12)
+                }
                 let offset = p.page.offset()
                 if offset!=p.scroll_at {
                     p.scroll_until = now+650_000_000

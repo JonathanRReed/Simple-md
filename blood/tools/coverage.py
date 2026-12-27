@@ -29,7 +29,7 @@ works('app/config_tests.blood','CFG-04 CFG-05 CFG-06 CFG-07 CFG-08 CFG-09 CFG-11
 works('app/proof/settings.py','CFG-10 CFG-15 CFG-21 CFG-22 CFG-28 CFG-30 CFG-58 CFG-63')
 partly('app/proof/settings.py','CFG-01 CFG-03 CFG-17 CFG-46 CFG-47 CFG-120 CFG-121 CFG-134 CFG-135 CFG-138 CFG-147 CFG-148')
 partly('app/proof/typography','CFG-115')
-partly('app/proof/themes.py','CFG-108 CFG-111')
+partly('app/proof/themes.py','CFG-108')
 works('app/proof/links','LINK-02 LINK-03 LINK-04')
 works('app/links_tests.blood','LINK-07')
 partly('app/links_tests.blood','LINK-05 LINK-08 LINK-16')
@@ -103,6 +103,12 @@ for key in 'CFG-107'.split():
 partly('app/proof/watch_profile.py','CFG-69')
 for key in 'CFG-69'.split():
     proofs[key] = proofs[key][0], proofs[key][1] + ' Tests a live atomic replacement. No forced edit during watch setup.'
+partly('app/proof/themes.py','CFG-20')
+for key in 'CFG-20'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' Checks both extremes of the system selection tint. The reader focus color still comes from the theme.'
+partly('app/proof/themes.py','CFG-111')
+for key in 'CFG-111'.split():
+    proofs[key] = proofs[key][0], proofs[key][1] + ' All eight palettes pass on page, code, table, button, selection, alert and search fills. Native control states remain unchecked.'
 counts = Counter()
 missing = Counter()
 unmapped = []

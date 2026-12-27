@@ -78,6 +78,7 @@ pub extern service Mac {
     fn test_copy(s: [u8]) = "sm_test_copy"
     fn test_step(host: u64, what: [u8], rest: [u8], x: f32, y: f32) -> u32 = "sm_test_step"
     fn take(mut out: Order, mut text: [u8]) -> u32 = "sm_take"
+    fn accent() -> u32 = "sm_accent"
     fn dark() -> u32 = "sm_dark"
     fn attach(host: u64) = "sm_attach"
     fn park(host: u64) -> u64 = "sm_park"

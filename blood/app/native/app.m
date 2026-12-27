@@ -194,6 +194,13 @@ uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibili
 
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
+uint32_t sm_accent(void) {
+    NSColor *c = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (!c) return 0x007aff;
+    return (uint32_t)round(c.redComponent*255)<<16 | (uint32_t)round(c.greenComponent*255)<<8 |
+           (uint32_t)round(c.blueComponent*255);
+}
+
 uint32_t sm_dark(void) {
     @autoreleasepool {
         if (!NSApp) return [[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"];
