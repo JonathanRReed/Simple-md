@@ -4,6 +4,7 @@ set -eu
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 export SIMPLEMD_BLOOD_HOME="$dir/home" SIMPLEMD_BLOOD_EDIT_ONLY="$dir"
+cp spikes/page/moon.png "$dir/"
 cat >"$dir/chart.md" <<'MD'
 ```mermaid
 ---
@@ -15,6 +16,10 @@ config:
 flowchart LR
  A[Client] -->|GET| B[API] --> C[(Cache)]
 ```
+
+[![Moon](moon.png)](#pier)
+
+## Pier
 MD
 cat >"$dir/steps" <<STEPS
 open $dir/chart.md
@@ -35,6 +40,13 @@ say
 to 560 619
 click
 say
+key 27 0
+picture closed
+to 450 80
+key 13 0
+picture-zoom 0
+key 63235 0
+picture moon.png
 key 27 0
 picture closed
 STEPS
