@@ -23,6 +23,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.count_due=1
     p.count_range=(0,0)
     p.page.matches.clear()
+    p.preview_pick=false
     p.page.picked = .None
     p.editor.preview_leads=false
     p.editor.reveal = true
@@ -80,6 +81,7 @@ fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs
     if p.editor.toggle!=0 { p.editor.toggle=0; p.editor.reverse=session.Plan {} }
     p.editor.correction=.None
     p.editor.others.clear()
+    if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
     s.end_step()
     s.place.selection = text.Selection { head: at, anchor: if extend { s.place.selection.anchor } else { at } }
     let c = ui.MacClient.take(p.editor.client)
@@ -97,6 +99,9 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     let sel = s.place.selection
     let a = std.num.min(sel.anchor, sel.head)
     let b = std.num.max(sel.anchor, sel.head)
+    if p.preview_pick && p.editor.split && a<b && (tag==COPY_SOURCE || tag==COPY_HTML || tag==COPY_RICH) {
+        return p.copy_reader(mut o,s.tree(),s.text(),tag)
+    }
     if tag==FIND_SELECTED {
         if a<b && (b-a>196608 || Mac.find_write(source_string(s.text(),a,b))==0) { p.tell("Could not copy the selection to Find.") }
         return
@@ -261,8 +266,8 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         ALL => { s.place.selection.anchor = 0; p.select(mut s, s.text().len(), true) }
         COPY_RICH | COPY_HTML => {
             let source=if a==b { source_string(s.text(),0,s.text().len()) } else { source_string(s.text(),a,b) }
-            let article=fragment(source,s.tree().options,folder_of(s.path))
-            p.publish_copy(mut o,tag,source,article)
+            let (article,plain)=fragment(source,s.tree().options,folder_of(s.path),tag==COPY_RICH)
+            p.publish_copy(mut o,tag,plain,article)
         }
         CUT | COPY | COPY_SOURCE => {
             if a == b && tag != COPY_SOURCE { return }
@@ -556,6 +561,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     }
     if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
         p.editor.others.clear()
+        if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
         s.place.selection = text.Selection { anchor: s.text().from_utf16(c.selection.at), head: s.text().from_utf16(c.selection.at+c.selection.len) }
         s.end_step()
         activity = true
@@ -625,6 +631,10 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                     else { s.text().len() }
                 } else { p.editor.source.hit(x, y - p.down()) }
                 p.select(mut s, at, ev.kind == 3 || ev.mods & 2 != 0)
+                if p.editor.split && x>=p.source_width() && s.place.selection.anchor!=at {
+                    p.preview_pick=true
+                    p.page.picked=.Some((p.page.display_place(s.place.selection.anchor),p.page.display_place(at)))
+                }
                 p.editor.drag = true
                 p.editor.column = .None
                 activity = true

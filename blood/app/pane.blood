@@ -76,6 +76,7 @@ pub struct Pane {
     choice: i32 = 0
     picker: Picker = Picker {}
     outline: Outline = Outline {}
+    preview_pick: bool = false
     pub find: Finder
     pub drag: Drag
     pub mouse: (f32, f32)

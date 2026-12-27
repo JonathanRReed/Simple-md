@@ -21,6 +21,7 @@ def partly(source, ids, note=''):
     map_checks('partly',source,ids,note)
 
 # These checks supersede or supplement the original core tables.
+works('app/proof/daily_copy.py','CLIP-09 CLIP-10 CLIP-25')
 works('app/copying_tests.blood','CLIP-27 CLIP-29 CLIP-30')
 works('app/proof/daily_paste.py','FMT-124')
 works('app/proof/daily_tables.py','FMT-77 FMT-79')

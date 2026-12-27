@@ -193,7 +193,7 @@ pub fn Shown.look_at(s: Shown, at: u32) -> Look {
 }
 
 /// Shown text as plain text: a formula as its source, a picture as nothing.
-pub fn Shown.plain(s: Shown, from: u32, to: u32) -> str {
+pub fn Shown.plain(s: Shown, from: u32, to: u32, include_alt: bool = false) -> str {
     let out = std.bytes.Bytes.new()
     let at = from
     for i in s.items {
@@ -204,6 +204,7 @@ pub fn Shown.plain(s: Shown, from: u32, to: u32) -> str {
             out.push_str(source)
             out.push_str(if display { "$$" } else { "$" })
         }
+        if include_alt && i.thing is .Picture { alt,.. } { out.push_str(alt) }
         at = i.at + 3
     }
     if at < to { out.push_bytes(s.text.view_of()[at.to_u64()..to.to_u64()]) }

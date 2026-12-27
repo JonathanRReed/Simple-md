@@ -9,6 +9,7 @@ fn Pane.preview_width(p: Pane) -> f32 {
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    if !p.editor.split { p.preview_pick=false }
     // Git opens these extensionless messages as plain, wrapped text.
     let path: view str=p.path
     p.editor.source.plain_message=path.ends_with("/COMMIT_EDITMSG") || path.ends_with("/MERGE_MSG") ||

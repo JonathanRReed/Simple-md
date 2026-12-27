@@ -431,7 +431,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
     }
     if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, ALL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
-    if first || was.picked != now.picked { for t in [COPY, COPY_SOURCE, COPY_RICH, COPY_HTML, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
+    if first || was.page!=now.page { for t in [COPY_SOURCE,COPY_RICH,COPY_HTML] { Mac.state(t,if now.page { 1 } else { 0 },0) } }
+    if first || was.picked != now.picked { for t in [COPY, FIND_SELECTED] { Mac.state(t, if now.picked { 1 } else { 0 }, 0) } }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if now.editing { 1 } else { 0 },0) }
     for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if now.source { 1 } else { 0 },0) }

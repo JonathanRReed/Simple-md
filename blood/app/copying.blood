@@ -5,14 +5,25 @@ const COPY_HTML: i32 = 122
 
 fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Content,tag: i32) needs { Mac,ui.WindowHost,page.Shaper } {
     if p.find.focus { p.put_away(mut o,p.find.query); return }
-    let range=p.page.chosen() ?? { return }
+    let selected=p.page.chosen()
+    if selected is .None && tag==COPY { return }
+    let range=selected ?? (0u64,p.page.index.bytes)
     let whole=range.0==0 && range.1>=tree.len
+    if tag==COPY_SOURCE {
+        let raw=if whole { source_string(now,0,tree.len) } else { p.page.touched(tree,now,range.0,range.1) }
+        return p.put_away(mut o,raw)
+    }
+    if tag==COPY_RICH || tag==COPY_HTML {
+        let text=if tag==COPY_RICH { p.page.plain(tree,now,range.0,range.1,true) } else { "" }
+        let article=if whole { article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true) }
+            else { selected_article(mut p.page,tree,now,range.0,range.1) }
+        return p.publish_copy(mut o,tag,text,article)
+    }
     let source=if whole { source_string(now,0,tree.len) } else { p.page.source(tree,now,range.0,range.1) }
-    if tag==COPY_SOURCE { p.put_away(mut o,source); return }
     let plain=source.clone()
     // Never introduce hidden HTML into ordinary Copy. The explicit source
     // command above still preserves every byte for authors.
-    if tag==COPY && !tree.options.mdx && source.contains("<") {
+    if !tree.options.mdx && source.contains("<") {
         let raw=false
         tree.tokens(range.0,std.num.min(range.1,tree.len)) { t =>
             if t.kind==markdown.HTML || t.kind==markdown.RAW { raw=true }
@@ -21,23 +32,45 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
     }
     // A word picked inside a styled run copies the word itself. The explicit
     // Markdown command also includes any surrounding matched delimiters.
-    if tag==COPY && !tree.options.mdx && range.1<=now.len() && range.1-range.0<1024 {
+    if !tree.options.mdx && range.1<=now.len() && range.1-range.0<1024 {
         let literal=source_string(now,range.0,range.1)
         if !literal.contains("\n") && p.page.plain(tree,now,range.0,range.1)==literal { plain=literal }
     }
     let article=if whole {
         article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true)
-    } else { fragment(source,tree.options,p.page.room.folder) }
+    } else { fragment(source,tree.options,p.page.room.folder,false).0 }
     p.publish_copy(mut o,tag,plain,article)
 }
 
-fn fragment(source: str,options: markdown.Options,folder: str) -> str needs { Mac,page.Shaper } {
-    if source.len()>8388608 { return "" }
-    let doc=match try text.Document.open(std.bytes.of_str(source),text.Options {}) { .Ok(d) => move d, .Err(_) => return "" }
+// Keep styles inherited from outside the selection, including reference
+// links defined elsewhere. Only escaped visible runs reach the clipboard.
+priv fn selected_article(mut p: page.Page,tree: markdown.Tree,now: text.Content,a: u64,b: u64) -> str needs { Mac } {
+    let out="<article>"
+    provide { MacImages } {
+        p.selected_runs(tree,now,a,b) { shown,start,stop =>
+            if out.len()>33554432 { return }
+            out.push("<p>")
+            inline_range(mut out,shown,[],start,stop,false)
+            out.push("</p>")
+        }
+    }
+    out.push("</article>")
+    out
+}
+
+fn fragment(source: str,options: markdown.Options,folder: str,rich: bool) -> (str,str) needs { Mac,page.Shaper } {
+    if source.len()>8388608 { return ("","") }
+    let doc=match try text.Document.open(std.bytes.of_str(source),text.Options {}) { .Ok(d) => move d, .Err(_) => return ("","") }
     defer doc.close()
     let tree=markdown.parse(source,options)
     defer tree.close()
-    article_html(tree,doc.text(),folder,[],true)
+    let plain=""
+    if rich {
+        let p=page.paper(tree,doc.text(),"",735.0,900.0)
+        defer p.forget_all()
+        plain=p.plain(tree,doc.text(),0,p.index.bytes,true)
+    }
+    (article_html(tree,doc.text(),folder,[],true),plain)
 }
 
 fn Pane.publish_copy(mut p: Pane,mut o: Office,tag: i32,plain: str,article: str) needs { Mac,ui.WindowHost } {

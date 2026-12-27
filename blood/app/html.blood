@@ -12,9 +12,9 @@ priv fn escaped(s: str) -> str {
     s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
 }
 
-priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { HtmlImages } {
+priv fn image_html(pics: [page.Pic], at: u32, alt: str) -> str needs { HtmlImages } {
     let label = escaped(alt)
-    for pic in l.pics {
+    for pic in pics {
         if pic.at != at { continue }
         let data = HtmlImages.png(pic.path,pic.w,pic.h)
         if data == "" { break }
@@ -26,7 +26,10 @@ priv fn image_html(l: page.Laid, at: u32, alt: str) -> str needs { HtmlImages } 
 }
 
 priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool) needs { HtmlImages } {
-    let s: view page.Shown = l.shown
+    inline_range(mut out,l.shown,l.pics,from,to,pre)
+}
+
+fn inline_range(mut out: str,s: page.Shown,pics: [page.Pic],from: u32,to: u32,pre: bool) needs { HtmlImages } {
     let at = from
     let i: u64 = 0
     let active: u32 = 0
@@ -54,7 +57,7 @@ priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool) n
         }
         if i < s.items.len() && s.items[i].at == at {
             match s.items[i].thing.clone() {
-                .Picture { alt, .. } => out.push(image_html(l,at,alt))
+                .Picture { alt, .. } => out.push(image_html(pics,at,alt))
                 .Formula { source, display } => {
                     let kind = if display { "math-display" } else { "math-inline" }
                     out.push("<code class=\"$kind\">${escaped(source)}</code>")

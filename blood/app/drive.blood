@@ -244,13 +244,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane = d.panes[k]
             return p.split.focused && p.page.matches.is_empty() && p.split.right[0].matches.len()==n.to_u64() && p.split.right[0].match_now==m.to_u64()
         }
-        "at" | "drag" => {
+        "at" | "drag" | "preview-at" | "preview-drag" => {
             let to = d.panes[k].place_of(papers, rest) ?? { return false }
-            if what == "drag" { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
-            at.x = to.0
+            let preview=what.starts_with("preview-")
+            if preview && !d.panes[k].editor.split { return false }
+            let drag=what=="drag" || what=="preview-drag"
+            if drag { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
+            at.x = to.0+if preview { d.panes[k].source_width() } else { 0.0 }
             at.y = to.1
             d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
-            if what == "drag" { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }
+            if drag { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }
         }
         "click" | "shift-click" | "command-click" | "option-click" => {
             let times = std.num.max(n.to_u32(), 1)
@@ -358,6 +361,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 top+=block.laid.height
             }
             return false
+        }
+        "read-select" => {
+            let i=paper_of(papers,d.panes[k].reader_id()) ?? { return false }
+            let from=std.num.parse_u64(a) ?? { return false }
+            let to=std.num.parse_u64(b) ?? { return false }
+            if from>=to || to>papers[i].content().len() || d.panes[k].editor.client!=0 { return false }
+            d.panes[k].page.picked=.Some((from,to))
+            d.panes[k].dirty=true
         }
         "writing-select" | "writing-state" => {
             if !d.office.headless || d.panes[k].editor.client==0 { return false }
@@ -472,7 +483,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if g.kind != PICTURE { return rest == "closed" }
             return g.items[g.selected].title == rest
         }
-        "table-board" => return d.office.testing && Mac.test_step(host,"board",rest.replace("|","\t").replace(";","\n"),0.0,0.0) != 0
+        "table-board" => return d.office.testing && Mac.test_step(host,"board",rest.replace("|","\t").replace(";","\n").replace("␠"," "),0.0,0.0) != 0
         "all-preferences" => {
             for p in d.panes {
                 let source: view page.Source = p.editor.source

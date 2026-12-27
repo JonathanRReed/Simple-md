@@ -696,6 +696,11 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             [testBoard setString:@"pasted" forType:NSPasteboardTypeString];
             return [v draggingEntered:(id)[SmDrop new]] == NSDragOperationNone;
         }
+        if ([step isEqual:@"rich-board"] && testBoard) {
+            NSString *html = [testBoard stringForType:NSPasteboardTypeHTML];
+            return [html isEqual:[@"<meta charset=\"utf-8\">" stringByAppendingString:value]] &&
+                [testBoard dataForType:NSPasteboardTypeRTF].length > 0;
+        }
         if ([step isEqual:@"html-board"] && testBoard) {
             [testBoard clearContents];
             return [testBoard setString:value forType:NSPasteboardTypeHTML];

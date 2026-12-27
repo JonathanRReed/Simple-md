@@ -213,13 +213,13 @@ priv struct Taken {
 }
 
 /// The text between two places as it is read: no marks, a tab between cells, a line between blocks.
-pub fn Page.plain(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64) -> str {
+pub fn Page.plain(mut p: Page, tree: markdown.Tree, now: text.Content, from: u64, to: u64, alt: bool = false) -> str {
     let out = std.bytes.Bytes.new()
     p.each_shown(tree, now, from, to) { t =>
         if t.a < t.z {
             if !out.is_empty() && t.entry.flags & COUNTS != 0 { out.push_str(if in_tight_item(t.side) { "\n" } else { "\n\n" }) }
             // Folded metadata is copied as it is written.
-            if t.side.leaf.kind == markdown.FRONT { now.read(t.start, t.start + t.entry.len) { d => out.push_bytes(d) } } else { out.push_str(t.shown.plain(t.a, t.z)) }
+            if t.side.leaf.kind == markdown.FRONT { now.read(t.start, t.start + t.entry.len) { d => out.push_bytes(d) } } else { out.push_str(t.shown.plain(t.a, t.z, alt)) }
         }
     }
     std.text.from_utf8_lossy(out.view_of())
@@ -327,4 +327,31 @@ pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } 
     }
     if spot.y > 0.0 || spot.x < 0.0 || spot.x > r.width + 1.0 { return .None }
     .Some(b.from)
+}
+
+/// Visit the selected text in context so partial emphasis and link labels
+/// keep their styling even when the delimiters are outside the selection.
+pub fn Page.selected_runs(mut p: Page,tree: markdown.Tree,now: text.Content,from: u64,to: u64,visit: |Shown,u32,u32| -> ()) {
+    p.each_shown(tree,now,from,to) { part =>
+        if part.a<part.z { visit(part.shown,part.a,part.z) }
+    }
+}
+
+/// Copy as Markdown takes complete touched blocks with their original
+/// line endings. A trailing blank separator belongs to neither block.
+pub fn Page.touched(mut p: Page,tree: markdown.Tree,now: text.Content,from: u64,to: u64) -> str {
+    let out=std.bytes.Bytes.new()
+    p.each_shown(tree,now,from,to) { part =>
+        if part.a>=part.z { return }
+        let start=if part.entry.flags & COUNTS!=0 { now.line_span(now.point_at(part.start).line).from } else { part.start }
+        let end=part.start+part.entry.len
+        while end>start {
+            let line=now.point_at(end-1).line
+            let span=now.line_span(line)
+            if span.from!=span.to || span.from<=start { break }
+            end=span.from
+        }
+        now.read(start,end) { bytes => out.push_bytes(bytes) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
 }
