@@ -439,9 +439,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
+        "copy-web-address" => {
+            if !d.office.headless || d.panes[k].stage.seen.shots.len()!=1 { return false }
+            let shot=d.panes[k].stage.seen.shots[0].clone()
+            d.office.asked=(d.panes[k].id,"",shot.path,shot.at.x,shot.at.y)
+            d.command(papers,IMAGE_ADDRESS,host,jobs)
+            return true
+        }
         "web-image" => {
             for shot in d.panes[k].stage.seen.shots {
-                if shot.path.starts_with("web:") && d.panes[k].photos.loaded(shot.path) { return true }
+                if shot.path.starts_with("web:") && d.panes[k].photos.loaded(shot.path) { return !d.panes[k].stage.images.is_empty() }
             }
             return false
         }

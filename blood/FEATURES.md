@@ -61,8 +61,8 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 108 | 302 |
-| partly | 118 | 935 |
+| works | 109 | 303 |
+| partly | 117 | 934 |
 | missing | 48 | 249 |
 | not wanted | 5 | 24 |
 
@@ -70,7 +70,7 @@ A working group has evidence for every check. A partial group names what the pro
 | --- | --- | ---: | --- | --- |
 | Copy diagram and formula source | READ 7-8, 47-48 | 4 | missing |  |
 | Missing and local images | READ 9-10, 54, 75-76, 78, 118, 121 | 8 | partly | `blood/app/proof/hostile.py` checks blocked inputs. |
-| Network images | READ 77 | 1 | partly | `blood/app/proof/daily_web.py` Opt-in loading, retry, tab scope and limits use a local HTTPS server. Public hosts remain unchecked. |
+| Network images | READ 77 | 1 | works | `blood/app/proof/daily_web.py` verifies the requested path and copied URL with a local HTTPS server. |
 | Sort values and put blank cells last | READ 16-21 | 6 | works | `blood/pkg/page/table_tests.blood` runs "table sorts text, percentages, durations and byte sizes with blanks last" in both directions, including thousands, mixed case and numbered labels. |
 | Sort and scroll tables | READ 12, 14-15 | 3 | works | `blood/pkg/page/table_tests.blood` checks "table header follows a jump across slices and gives links priority" and "table with one body row offers no sort hit or column command". |
 | Copy complex cells as TSV | READ 23-24 | 2 | works | `blood/pkg/page/table_tests.blood` checks "table TSV flattens breaks and fills spans within each row group". |
@@ -428,7 +428,7 @@ A working group has evidence for every check. A partial group names what the pro
 | READ-74 | Code fence info strings are escaped in the label. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Rendered fixture comparison<br>Blood: `blood/pkg/page/fence_languages_tests.blood` The native label shapes literal text. app/proof/read_fences.py verifies that the tag never appears as HTML. | works |
 | READ-75 | Relative images resolve against the document folder. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/inert_documents.py` checks inert markup, refused activation, the exact link list and an encoded local image beside denied inputs. | works |
 | READ-76 | Encoded reserved filename characters are not encoded twice. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/inert_documents.py` checks inert markup, refused activation, the exact link list and an encoded local image beside denied inputs. | works |
-| READ-77 | Preserve remote image URLs when remote images are enabled. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/daily_web.py` Checks Markdown and responsive HTML against local HTTPS. Run with `--media` for tab scope, the test switch and memory pressure. Public hosts remain unchecked. | partly |
+| READ-77 | Preserve remote image URLs when remote images are enabled. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/daily_web.py` The request keeps the escaped query. Copy Image Address also preserves the fragment. Run with `--editors` for Live, Side by Side and MDX, and `--media` for responsive pictures and split tabs. Local HTTPS only. | works |
 | READ-78 | Unsaved documents emit no relative image path. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/daily_unsaved.py` An untitled note and stdin cannot load a relative picture from the current working directory. The saved control includes it in HTML and PDF. | works |
 | READ-79 | Duplicate headings retain their resolved suffixes across cache hits. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/reader_edits.py` checks duplicate suffixes across repeated link checks, editing a preceding heading, undo and both changed reference destinations. | works |
 | READ-80 | Inserting a duplicate updates a heading whose source did not change. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/reader_edits.py` checks duplicate suffixes across repeated link checks, editing a preceding heading, undo and both changed reference destinations. | works |

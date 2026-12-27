@@ -47,12 +47,16 @@ priv fn add_picture(mut urls: Vec<str>, url: str) {
     if urls.len()<200 && page.address_limit(url) && page.web_address(url) && !urls.contains(url) { urls.push(url.clone()) }
 }
 
-priv fn picture_urls(paper: Paper, dark: bool, width: f32) -> Vec<str> {
+priv fn picture_urls(paper: Paper, article:page.Page, dark: bool, width: f32) -> Vec<str> {
     let urls: Vec<str>=[]
     let now=paper.content()
     let pictures=false
     paper.syntax().tokens(0,now.len()) { t =>
         if t.kind==markdown.IMAGE || t.kind==markdown.HTML || t.kind==markdown.TAG_OPEN { pictures=true }
+        if t.kind==markdown.MDX_TAG {
+            let url=article.mdx_picture(t.from)
+            if !page.hidden_picture(url,dark) { add_picture(mut urls,url) }
+        }
     }
     if !pictures { return urls }
     let bytes=now.bytes(0,now.len())
@@ -78,7 +82,7 @@ fn Pane.web_step(mut p: Pane, paper: Paper, automatic: bool) -> bool needs { Mac
     if scan {
         p.web.width=p.page.room.width
         p.web.dark=p.theme.dark
-        let urls=picture_urls(paper,p.web.dark,p.web.width)
+        let urls=picture_urls(paper,p.page,p.web.dark,p.web.width)
         let next: Vec<page.WebPicture>=[]
         for old in p.page.room.web {
             if old.token!=0 && !urls.contains(old.url) { let _=Mac.picture_state(old.token,1) }

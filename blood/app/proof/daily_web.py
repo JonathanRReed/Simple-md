@@ -46,6 +46,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             data=b"junk" if self.path=="/bad" else png
+            if self.path=="/truncated":
+                data=png[:33]
             if self.path=="/exact":
                 data=png+bytes(20_000_000-len(png))
             if self.path=="/inert":
@@ -83,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
         home=root/name
         home.mkdir()
         (home/"config").write_text("remote-images = true\n" if auto else "")
-        note=root/(name+".md")
+        note=root/(name+(".mdx" if name.startswith("mdx") else ".md"))
         note.write_text(body or "---\nremote-images: true\n---\n\n# Coast\n\n"+"\n\n".join(f"![Ferry]({base+p if p.startswith('/') else p})" for p in paths))
         actions=actions.replace("SELECT_URL",f"writing-select {len(note.read_bytes())-len(paths[0])-1} {len(note.read_bytes())-1}")
         steps=root/"steps"
@@ -97,6 +99,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not result.returncode,(name,result.stderr[-800:],requests[-2:])
         print(name,flush=True)
 
+    if "--editors" in sys.argv:
+        for mode in (59,84):
+            run(f"layout{mode}",[f"/layout{mode}"],f"menu {mode}\nwriting-select 0 0\nweb-button Load pictures\nclick\nweb-idle\nreader-idle\nweb-states 1\nweb-image\nmenu 187\nweb-image\nweb-output loaded")
+        run("view",["/view"],"web-idle\nreader-idle\nmenu 49\npicture view\nweb-off\npicture closed\nweb-states 0\nno-image",True)
+        run("mdx",["/mdx"],"menu 295\nweb-idle\nreader-idle\nweb-states 1\nweb-image",body=f"# Coast\n\n<img src=\"{base}/mdx\" alt=\"Hill\" />")
+        run("mdx_literal",["/literal"],"menu 295\nweb-idle\nreader-idle\nweb-states 1\nweb-image",body=f'# Coast\n\n<Image src="{base}/literal" alt="Hill" />\n\n{{"![Not a picture]({base}/unsafe)"}}')
+        assert sorted(p for p,_ in requests)==["/layout59","/layout84","/literal","/mdx","/view"],requests
+        sys.exit()
     if "--boundary" in sys.argv:
         # Fabricate a globally addressed interface. No socket or DNS call is needed.
         probe=root/"peers.m"
@@ -131,8 +141,9 @@ int main(void) {
         run("exact",["/exact","/big","/inert"],"menu 295\nweb-idle\nweb-states 141\nreader-idle\nweb-output loaded")
         run("svg_only",["/inert"],"menu 295\nweb-idle\nreader-idle\nweb-image\nweb-output loaded")
         run("ipv6",["https://[fc00::2]/x","https://[fe80::1]/x","https://[::ffff:127.0.0.1]/x","https://100.64.0.1/x","https://localhost/x","https://printer.local/x"],"menu 295\nweb-idle\nweb-states 222222")
+        run("truncated",["/truncated"],"menu 295\nweb-idle\nreader-idle\nweb-states 7\nweb-button Try Again")
         run("upper",[base.upper()+"/capital"],"menu 295\nweb-idle\nweb-states 1")
-        assert sorted(p for p,_ in requests)==["/big","/capital","/exact","/inert","/inert"],requests
+        assert sorted(p for p,_ in requests)==["/big","/capital","/exact","/inert","/inert","/truncated"],requests
         sys.exit()
     if "--media" in sys.argv:
         run("unguarded",["/denied"],"menu 295\nweb-idle\nweb-states 2",guard=False)
@@ -158,9 +169,9 @@ int main(void) {
     run("default",["/a"],"reader-idle\nweb-button Load pictures\nno-image\nweb-states 0\nweb-output missing")
     run("blocked",["/a"],"menu 295\nreader-idle\nweb-states 2",allow=False)
     assert not requests
-    run("click",["/a"],f"web-button Load pictures\nshot {build}/web-off.png\nclick\nreader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {build}/web-on.png\nweb-image\nweb-output loaded")
+    run("click",["/a?size=2%2F3#section"],f"web-button Load pictures\nshot {build}/web-off.png\nclick\nreader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {build}/web-on.png\nweb-image\ncopy-web-address\nclipboard-is {base}/a?size=2%2F3#section\nweb-output loaded")
     run("always",["/b"],f"reader-idle\nweb-states 1\nreader-idle\nweb-image\nshot {root}/auto.png\nweb-image\nweb-off\nweb-states 0\nweb-output missing",True)
-    assert [p for p,_ in requests]==["/a","/b"]
+    assert [p for p,_ in requests]==["/a?size=2%2F3","/b"]
     run("redirect",["/hop5","/hop6","/http","/private","/bad","/big"],"menu 295\nreader-idle\nweb-states 132274\nweb-button Try Again")
     run("refuse",["http://127.0.0.1/x","https://[::1]/x","https://169.254.1.1/x","https://192.168.1.1/x","https://172.16.0.1/x",base.replace("//","//user:password@")+"/x"],"menu 295\nreader-idle\nweb-states 222222")
     run("formats",["/svg","/stream"],"menu 295\nweb-idle\nweb-states 14")
@@ -179,5 +190,5 @@ int main(void) {
     assert all(path!="/unsafe" for path,_ in requests)
     for _,headers in requests:
         assert headers["User-Agent"]=="ImageReader/1" and headers["Accept-Language"]=="*",headers
-        assert not {"cookie","referer","authorization","proxy-authorization","origin"} & set(map(str.lower,headers)),headers
+        assert set(map(str.lower,headers)) <= {"host","user-agent","accept-language","connection","accept","accept-encoding"},headers
     server.shutdown()

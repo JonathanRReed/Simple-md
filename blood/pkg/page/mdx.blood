@@ -561,3 +561,9 @@ pub fn Page.control(mut p: Page,tree: markdown.Tree,now: text.Content,key: i32,b
 
 /// Rendered controls must not act on ranges from a partial parse.
 pub fn Page.mdx_failed(p: Page) -> bool { p.facts.components.problem!="" }
+
+/// Use only the already parsed caption. Expressions and code never become URLs.
+pub fn Page.mdx_picture(p: Page, at: u64) -> str {
+    if p.facts.components.captions.get_view(at) is .Some(label) { return label.image.clone() }
+    ""
+}

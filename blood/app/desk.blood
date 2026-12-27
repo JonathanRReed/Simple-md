@@ -239,6 +239,17 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         }
         if x.chart is .Some(c) { p.page.received(x.path, c) }
         p.photos.put(p.host, x.path, x.w, x.h, x.pixels)
+        if x.path.starts_with("web:") && !p.photos.loaded(x.path) {
+            // A valid header does not guarantee that the pixel stream decoded.
+            for item in mut p.page.room.web {
+                if item.state==1 && "web:${item.token}"==x.path {
+                    let _=Mac.picture_state(item.token,1)
+                    item.state=7
+                    p.web.action="Try Again"
+                }
+            }
+            p.page.forget_all()
+        }
         p.dirty = true
     } else if n.turn == p.turn {
         p.checking = n.part
@@ -468,10 +479,18 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     d.apply_settings(papers)
     d.receive(mut papers, news)
     d.update_tabs(papers)
+    // Both Live and Side by Side settle their layouts inside editors().
+    // Invalidate changed picture sizes before that pass, never after it.
+    let picture_wait=IDLE
+    for pane in mut d.panes {
+        if pane.ready && !pane.part && !pane.checking && !pane.closing && !pane.editor.closing && paper_of(papers,pane.id) is .Some(i) {
+            if pane.web_step(papers[i],d.office.settings.prefs.remote) { picture_wait=40 }
+        }
+    }
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
-    let next = std.num.min(editing, d.serve(mut papers, jobs))
+    let next = std.num.min(picture_wait,std.num.min(editing, d.serve(mut papers, jobs)))
     d.update_menus()
     std.hot.box_put<Desk>(box_id, move d)
     next
@@ -711,8 +730,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         let at = paper_of(papers, p.id)
         let busy = false
-        if p.ready && !p.part && !p.checking && at is .Some(i) {
-            if p.web_step(papers[i],d.office.settings.prefs.remote) { wait=std.num.min(wait,40) }
+        if p.ready && !p.part && !p.checking && !p.closing && p.web.revision!=.Some(p.revision) {
+            wait=std.num.min(wait,if p.web.pending { 1 } else { 40 })
         }
         if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
