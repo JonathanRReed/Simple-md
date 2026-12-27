@@ -46,8 +46,13 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
     let s = Settings { dir, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
     s.refresh(true)
     s.state_was = file_text("${s.dir}/state")
+    let pending: Option<Recent> = .None
     for l in s.state_was.clone().lines() {
         let (key, value) = pair(l)
+        if std.mem.take(mut pending) is .Some(last) {
+            if key=="opened" { last.opened=std.num.parse_u64(value) ?? 0 }
+            s.restore_recent(move last)
+        }
         if key=="find-pattern" { s.find_pattern=value=="true" }
         if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.7,1.8).to_f32() }
         if key=="across" || key=="stacked" {
@@ -58,19 +63,37 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
         if key=="section" { s.section=std.num.min(3u64,std.num.parse_u64(value) ?? 0).to_u32() }
         if key == "window" { s.frame=saved_frame(value) }
         if key == "pin" && s.pins.len() < 100 && value.starts_with("/") && !value.contains("\u{0}") && !s.pins.contains(value) { s.pins.push(value.clone()) }
-        if key == "opened" && !s.recent.is_empty() {
-            let last = s.recent.len()-1
-            s.recent[last].opened = std.num.parse_u64(value) ?? 0
-        }
-        if key == "recent" && s.recent.len() < MOST_RECENT {
-            let (place, rest) = cut(value, ' ')
-            let (down, path) = cut(rest, ' ')
-            if !path.starts_with("/") || path.contains("\u{0}") { continue }
-            let known = for r in s.recent { if r.path == path { break true } } else { false }
-            if !known { s.recent.push(Recent { path, place: std.num.parse_u64(place) ?? 0, down: (std.num.parse_f64(down) ?? 0.0).to_f32() }) }
+        if key=="recent" {
+            let (offset,rest)=cut(value,' ')
+            let (line,path)=cut(rest,' ')
+            if !path.starts_with("/") || path.contains("\u{0}") || path.contains("\r") || !path_fits(path) { continue }
+            let place=std.num.parse_u64(offset) ?? { continue }
+            let down=std.num.parse_f64(line) ?? { continue }
+            if !(down>= -1000000.0 && down<=1000000.0) { continue }
+            pending=.Some(Recent { path,place,down:down.to_f32() })
         }
     }
+    if move pending is .Some(last) { s.restore_recent(move last) }
     s
+}
+
+// Pair the optional time with its own path before sorting or deduplication.
+// Older state files have no times. Their order stays unchanged.
+fn Settings.restore_recent(mut s: Settings,move item: Recent) {
+    for i in 0..s.recent.len() {
+        if s.recent[i].path==item.path {
+            if s.recent[i].opened>=item.opened { return }
+            if (try s.recent.remove(i)) is .Err(_) { return }
+            break
+        }
+    }
+    let i=s.recent.len()
+    s.recent.push(move item)
+    while i>0 && s.recent[i].opened>s.recent[i-1].opened {
+        s.recent.swap(i,i-1)
+        i-=1
+    }
+    if s.recent.len()>MOST_RECENT { s.recent.truncate(MOST_RECENT) }
 }
 
 fn saved_frame(value: str) -> [f32;4] {

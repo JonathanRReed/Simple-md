@@ -137,3 +137,24 @@ test "picker history retains one hundred latest distinct paths and known times" 
     assert opened_ago(1,86401)=="1 day ago"
     assert opened_ago(1,172801)=="2 days ago"
 }
+
+test "picker merges unordered history and keeps legacy entries in original order" {
+    let s=Settings { dir:"", zoom:1.0, frame:[0.0;4], recent:[], state_was:"" }
+    for (path,time) in [("/legacy.md",0u64),("/first.md",10),("/second.md",20),("/first.md",30),("/last.md",0)] {
+        s.restore_recent(Recent { path:path.clone(),place:time,down:0.0,opened:time })
+    }
+    assert s.recent.len()==4 && s.recent[0].place==30 && s.recent[1].place==20
+    assert s.recent[2].path=="/legacy.md" && s.recent[2].opened==0
+    assert s.recent[3].path=="/last.md" && s.recent[3].opened==0
+    for i in 1..110u64 { s.restore_recent(Recent { path:"/$i.md",place:0,down:0.0,opened:i+40 }) }
+    assert s.recent.len()==100 && s.recent[0].opened==149 && s.recent[99].opened==50
+}
+
+test "picker Open Quickly has the shifted Command O shortcut" {
+    let book=menu_book(true)
+    let count=0u64
+    for e in book.entries {
+        if e.tag==QUICK { count+=1; assert e.key=="O" && e.keys==CMD | SHIFT }
+    }
+    assert count==1
+}
