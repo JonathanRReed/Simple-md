@@ -1,0 +1,50 @@
+first 4 icons Low contrast made the four services hard to tell apart.
+first 5 icons The disk and gateway outlines looked too similar.
+first 7 space The narrow layout crowded the database and queue.
+first 9 space The gateway and storage groups became too small.
+first 11 space The bank groups left too much unused width.
+first 16 space The boxes were wide for their signatures.
+first 20 paths The two exit markers were close together.
+first 21 paths The loop took space that its label needed.
+first 27 space Excess padding surrounded the sentence.
+first 28 paths The return bent where a vertical line would fit.
+first 30 text The heading showed markup.
+first 32 git Small commits obscured the merge.
+first 33 git A cherry pick looked like ordinary history.
+first 34 git The pick lacked a distinct tag and connector.
+first 35 git The tags looked too much like commit types.
+first 36 space Long branches crowded commits.
+first 37 topics The leaves had stray underlines.
+first 38 topics Different topic types had the same outline.
+first 39 topics Intermediate topics lacked boxes.
+first 40 space The narrow tree made Chinese labels hard to read.
+first 41 topics Named shapes did not match their labels.
+first 42 topics Child outlines did not follow the branch.
+first 43 cards The file path broke across lines.
+first 44 cards The name ran into its properties.
+first 45 cards Values started at different offsets.
+first 46 cards Field names did not line up.
+first 47 cards Japanese text lacked a separate value column.
+first 51 space The loop frame left space around its message.
+first 52 space The step labels shrank too far.
+first 55 space The frame left space around the description.
+first 56 space The note wrapped too early.
+first 58 text The labels showed formatting marks.
+first 59 paths The returns crowded each other.
+first 60 paths The outer paths were hard to trace.
+second 2 icons The symbols had little contrast.
+second 3 space Long connectors spread out the data layer.
+second 5 space The bank groups occupied too little of the frame.
+second 6 space Group members shrank in a tall stack.
+second 7 paths Counts sat far from their arrows.
+second 13 space A sentence wrapped too soon.
+second 14 icons The storage shape was hard to recognize.
+second 15 space The middle caption fit poorly.
+second 16 text The Release flow title was missing.
+second 18 paths The fork curves crowded each other.
+second 20 topics The branches lacked a shared junction.
+second 21 topics The cloud resembled the burst.
+second 24 cards The CJK value escaped its card.
+second 27 space Actor spacing crowded the labels.
+second 29 icons The nested frames had too little contrast.
+second 30 space The state boxes shrank too far.

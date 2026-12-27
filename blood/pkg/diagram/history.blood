@@ -29,9 +29,32 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
             if !id.is_empty() { let _ = named.insert(id) }
         }
     }
+    // Older gitGraph documents use master as their implicit first branch.
+    let master = false
+    let explicit = false
+    for r in a.rows {
+        if r.text=="checkout master" || r.text=="switch master" { master = true }
+        if r.text=="checkout main" || r.text=="switch main" || (part(r.text)=="branch" && field(r.text," ")=="master") { explicit = true }
+    }
+    if current=="main" && master && !explicit { current = "master" }
     tips.insert(current.clone(),empty)
     g.branches.push((0,0,current.clone()))
+    let options = false
     for r in a.rows {
+        if r.text=="options" && g.nodes.is_empty() && !options { options = true
+            continue }
+        if options {
+            let key = unquote(before(r.text,":"))
+            if r.text=="end" { options = false }
+            else if r.text!="{" && r.text!="}" {
+                if (key!="nodeSpacing" && key!="nodeRadius") || number(before(after(r.text,":"),",")) is .None {
+                    problem(mut d,r.at.line,"expected a numeric Git spacing option")
+                    break
+                }
+                d.items.push(Item { role:"config",at:r.at,text:r.text.clone() })
+            }
+            continue
+        }
         let s = if r.at.line==a.header { after(r.text,":") } else { r.text.clone() }
         if r.at.line==a.header {
             if r.text.contains(" BT") { g.dir = .Up }
@@ -105,6 +128,7 @@ fn history(mut d: Drawing,mut a: Source) -> Graph {
         tips.insert(current.clone(),id)
         if id>=600 { break }
     }
+    if options { problem(mut d,a.header,"expected end after Git options") }
     g.branches.sort()
     g
 }

@@ -147,6 +147,26 @@ fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool) -> bool {
     false
 }
 
+// Keep the reserved ports and label gaps. Within each continuous run,
+// try the chord before following the intermediate rank slots.
+fn shortcut(mut p: Paper,lines: Vec<mermaid.Stroke>,start: u64,from: u64,to: u64) -> u64 {
+    let direct = lines[start]
+    let end = start+1
+    while end<lines.len() && end-start<32 && lines[end].group==direct.group && lines[end].p0==direct.p1 {
+        direct.p1 = lines[end].p1
+        end+=1
+    }
+    if end==start+1 || direct.p0==direct.p1 { return start }
+    let h = if lines[start].kind==.Line { lines[start].p0.y==lines[start].p1.y } else { lines[start].p0.y==lines[start].ctrl.y }
+    let run = std.f32.abs(along(direct.p0,h)-along(direct.p1,h))
+    let rise = std.f32.abs(along(direct.p0,!h)-along(direct.p1,!h))
+    if rise>run*0.65 { return start }
+    direct.kind = .Line
+    if !lane_free(mut p,direct,from,to) { return start }
+    keep(mut p,direct)
+    end
+}
+
 fn solve(mut d: Drawing,branch: bool) -> bool {
     let s = std.mem.replace(mut d.scene,mermaid.Scene {})
     let w = s.width
@@ -213,6 +233,14 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         let e = s.edges[id-offset]
         let from = if e.from_subgraph is .None { e.from.index() } else { std.u64.MAX }
         let to = if e.to_subgraph is .None { e.to.index() } else { std.u64.MAX }
+        // A decision diamond needs curved exits on both branches so
+        // either caption can be traced back to the same junction.
+        let decision = from<n && s.nodes[from].shape==.Diamond && e.label_rect is .Some(_)
+        if !branch && !decision && !e.self_loop && (d.kind.starts_with("C4") || d.kind=="flowchart" || d.kind=="graph") {
+            let next = shortcut(mut p,s.strokes,cursor-1,from,to)
+            if next>=cursor { cursor = next
+                continue }
+        }
         // Decide on both halves of a bend together. Its midpoint can
         // itself be inside a box, so fixing one half cannot work.
         let clear = lane_free(mut p,stroke,from,to)

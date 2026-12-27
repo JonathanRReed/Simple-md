@@ -104,6 +104,8 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
         if front {
             if !raw.starts_with(" ") && !raw.starts_with("\t") { prose = t.starts_with("description:") }
             if prose { continue }
+            // The page chooses its own light or dark palette.
+            if t=="config:" || t.starts_with("theme:") { continue }
         }
         if t.starts_with("%%{") { directive = true }
         if directive || front {
@@ -130,6 +132,8 @@ fn tokenize(src: str, mut d: Drawing) -> Source {
         if a.rows.is_empty() {
             a.header = at.line
             d.kind = before(part(t),";")
+            if d.kind=="gitgraph" { d.kind = "gitGraph" }
+            if d.kind=="treemap" { d.kind = "treemap-beta" }
         }
         let row = Row { at, text: t.clone(), indent: raw.find(t) ?? 0 }
         if t.starts_with("linkStyle ") { a.styles.push(move row)
@@ -153,20 +157,27 @@ fn edge_at(a: Source, i: u64) -> Range {
 
 fn links(mut s: mermaid.Scene, a: Source) {
     if a.styles.is_empty() { return }
-    let colors: Map<u64,color.Rgba> = Map.new()
+    let styles: Map<u64,mermaid.NodeStyle> = Map.new()
     let base = s.subgraphs.len()+s.nodes.len()
+    let fallback = mermaid.NodeStyle {}
     for row in a.styles {
-        let ids = part(after(row.text," "))
-        let code = before(after(row.text,"stroke:"),",")
-        if color.parse_hex(code) is .Some(bits) {
-            for id in ids.split(",") {
-                let n = std.num.parse_u64(id) ?? { continue }
-                if n<s.edges.len() { colors.insert(base+n,color.from_rgba_u32(bits)) }
-            }
+        let spec = after(row.text," ")
+        let ids = part(spec)
+        let style = paint(before(after(spec," "),";"))
+        if ids=="default" { fallback = move style
+            continue }
+        for id in ids.split(",") {
+            let n = std.num.parse_u64(id) ?? { continue }
+            if n<s.edges.len() { styles.insert(base+n,style.clone()) }
         }
     }
     for p in mut s.strokes {
-        if colors.lookup(p.group.to_u64()) is .Some(c) { p.color = c }
+        let id = p.group.to_u64()
+        if id<base || id>=base+s.edges.len() { continue }
+        let style = styles.get(id) ?? fallback.clone()
+        if style.stroke is .Some(c) { p.color = c }
+        if style.stroke_width is .Some(w) { p.width = w }
+        if style.dashed is .Some(true) { p.dash_period = 5.0 }
     }
 }
 

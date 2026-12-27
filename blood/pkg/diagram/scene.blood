@@ -23,13 +23,15 @@ fn measure<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32) -> Text {
             t.w = std.num.max(t.w,b.w)
             continue
         }
+        // Avoid leaving one word on the last line of a two-line caption.
+        let wrap = if b.w<limit*1.65 { b.w*0.62 } else { limit }
         let line = ""
         let width: f32 = 0.0
         for word in row.split(" ") {
             if word.is_empty() { continue }
             let next = if line.is_empty() { word.clone() } else { "$line $word" }
             let size = m.measure_line(next,font).w
-            if size>limit && !line.is_empty() {
+            if size>wrap && !line.is_empty() {
                 t.lines.push(move line)
                 t.w = std.num.max(t.w,width)
                 line = word.clone()
@@ -56,8 +58,8 @@ fn text_runs(mut s: mermaid.Scene,t: Text,r: mermaid.Rect,group: u32,pt: f32,col
 }
 
 fn dimensions(node: mermaid.FlowNode,t: Text,st: mermaid.Style) -> mermaid.Rect {
-    let w = std.num.max(st.min_node_w,t.w+28.0)
-    let h = std.num.max(st.min_node_h,t.h+20.0)
+    let w = std.num.max(st.min_node_w,t.w+24.0)
+    let h = std.num.max(st.min_node_h,t.h+14.0)
     match node.shape {
         .Diamond => { w = t.w+h+20.0
             h = t.h+std.num.max(48.0,t.w*0.68+12.0) }
@@ -121,7 +123,10 @@ fn draw_shape(mut d: Drawing,n: mermaid.FlowNode,r: mermaid.Rect,st: mermaid.Sty
                 for x in [r.x+8.0,r.right()-8.0] { rule(mut d,x,r.y,x,r.bottom(),border,false) }
             }
             if n.shape==.Cylinder {
-                d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(r.x,r.y+8.0),ctrl:mermaid.Pt.new(r.center().x,r.y+20.0),p1:mermaid.Pt.new(r.right(),r.y+8.0),color:border })
+                let y = r.y+8.0
+                for dy in [-14.0f32,14.0] {
+                    d.scene.strokes.push(mermaid.Stroke { kind:.QuadBezier,p0:mermaid.Pt.new(r.x,y),ctrl:mermaid.Pt.new(r.center().x,y+dy),p1:mermaid.Pt.new(r.right(),y),color:border })
+                }
             }
         }
         _ => polygon(mut d,r,n.shape,c,border)
@@ -137,14 +142,16 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
     let n = g.nodes.len()
     let base = g.groups.len()
     for node in g.nodes {
-        let t = measure(node.label,m,st.font_pt,if g.table { 3000.0 } else if g.state { 300.0 } else { 200.0 })
+        let er = d.kind=="erDiagram"
+        let t = measure(node.label,m,st.font_pt,if er { 3000.0 } else if g.table || g.state { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 })
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
+        if d.kind=="requirementDiagram" { r.w = std.num.max(r.w,t.w+28.0)
+            r.h = std.num.max(r.h,t.h+20.0) }
         if g.icons.lookup(node.key) is .Some(icon) {
             if icon=="junction" { r = mermaid.Rect.new(0.0,0.0,10.0,10.0) }
             else { r.h+=26.0 }
         }
-        let er = d.kind=="erDiagram"
         if g.table || (g.state && t.lines.len()>1 && node.label.contains("\n") && !node.key.contains("----note-")) {
             r.h = t.h+16.0
             for k in 1..t.lines.len() { if break_before(t,k,er,g.state) { r.h+=12.0 } }
@@ -205,7 +212,7 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
             area.x+=12.0
             area.w = t.w
             if g.icons.lookup(sub.key) is .Some(icon) {
-                symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.line)
+                symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.text)
                 area.x+=28.0
             }
         }
@@ -248,7 +255,7 @@ fn build_scene<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,st: mermaid.
             let body = r
             if !icon.is_empty() && icon!="junction" {
                 let extra: f32 = if node.shape==.Cylinder { 10.0 } else { 0.0 }
-                symbol(mut d,icon,r.center().x,r.y+19.0+extra,st.line)
+                symbol(mut d,icon,r.center().x,r.y+19.0+extra,st.text)
                 body.y+=26.0+extra
                 body.h-=26.0+extra
             }

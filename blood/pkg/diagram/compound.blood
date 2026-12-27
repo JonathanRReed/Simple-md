@@ -129,10 +129,11 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         if e.from!=e.to { continue }
         let v = e.from
         let host = b.children[id][v]
-        let small = !h && !g.table && host<n && counts[v]<=2 && pitch[v]<=32.0 &&
+        let small = !h && !g.table && host<n && counts[v]<=2 && (pitch[v]<=32.0 || counts[v]==1) &&
             (g.nodes[host].shape==.Rounded || g.nodes[host].shape==.Rect) && plane.nodes[v].along>=34.0
         b.tracks[e.id].compact = small
         if small {
+            plane.nodes[v].along = std.num.max(plane.nodes[v].along,pitch[v]*counts[v].to_f32())
             plane.nodes[v].apron = widest[v]+20.0+10.0*counts[v].to_f32()
         } else {
             let text = b.tracks[e.id].label
@@ -140,7 +141,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         }
     }
     if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
-    let space: f32 = if g.table { 42.0 } else if g.state { 21.0 } else { 28.0 }
+    let space: f32 = if g.table { 36.0 } else { 19.0 }
     // Fan-in needs enough depth for adjacent curves to meet their ports
     // at distinct angles even when captions are much wider than the node.
     if g.state {
@@ -149,7 +150,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
             if degree>=3 { space = std.num.max(space,16.0*std.num.min(degree,6u64).to_f32()) }
         }
     }
-    let size = arrange(mut plane,std.num.max(28.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
+    let size = arrange(mut plane,std.num.max(20.0,st.node_spacing),std.num.max(space,st.rank_spacing/2.0))
     let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
     let pad: f32 = if anonymous { 3.0 } else if inner { group_padding(b,id) } else { st.padding }
     let title = b.rects[id]

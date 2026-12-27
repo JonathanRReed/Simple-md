@@ -7,7 +7,6 @@ fn radial(center: mermaid.Pt,r: f32,a: f64) -> mermaid.Pt {
 
 fn pie<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let slices: Vec<Item> = []
-    let seen: Set<str> = Set.new()
     let sum: f64 = 0.0
     let title = ""
     let title_at = a.rows[0].at
@@ -35,8 +34,10 @@ fn pie<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) 
             break }
         if v<0.0 || slices.len()>=600 { problem(mut d,r.at.line,"expected up to 600 nonnegative values")
             break }
-        let label = decoded(s[1..i].clone().replace("\\\"","\"")).replace("\\n","\n")
-        if !seen.insert(label.clone()) { continue }
+        let raw = s[1..i].clone().replace("\\\"","\"").replace("\\n","\n")
+        // Two distinct declarations can have identical display text.
+        // Dropping either would change every percentage in the chart.
+        let label = if raw.starts_with("`") && raw.ends_with("`") { decoded(raw) } else { clean(raw) }
         slices.push(Item { role:"slice",text:move label,values:[v],at:r.at })
         sum+=v
     }

@@ -8,7 +8,7 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
     let groups: Map<str,u64> = Map.new()
     let icons: Vec<str> = ["cloud","database","disk","internet","server"]
     for r in a.rows {
-        let s = r.text
+        let s = if r.text.contains(" --") || r.text.contains("<--") { before(r.text," %%") } else { r.text.clone() }
         let line = r.at.line
         if line==a.header && s=="architecture-beta" { continue }
         let role = part(s)
@@ -185,19 +185,19 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         widths[cols[i]] = w
         heights[rows[i]] = h
     }
-    let pad = std.num.max(22.0,st.padding)
+    let pad = std.num.max(20.0,st.padding)
     let title = b.rects[id]
     let x = pad
     let y = pad+title.h
     for w in mut widths {
         if w==0.0 { continue }
-        let next = x+w+54.0
+        let next = x+w+44.0
         w = x+w/2.0
         x = next
     }
     for h in mut heights {
         if h==0.0 { continue }
-        let next = y+h+54.0
+        let next = y+h+44.0
         h = y+h/2.0
         y = next
     }
@@ -206,7 +206,7 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         let r = at_center(b.rects[children[i]],p)
         b.rects[children[i]] = r
     }
-    b.rects[id] = mermaid.Rect.new(0.0,0.0,std.num.max(title.w+2.0*pad,x+pad-54.0),y+pad-54.0)
+    b.rects[id] = mermaid.Rect.new(0.0,0.0,std.num.max(title.w+2.0*pad,x+pad-44.0),y+pad-44.0)
     true
 }
 

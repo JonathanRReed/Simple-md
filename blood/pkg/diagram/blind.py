@@ -13,9 +13,9 @@ families = 'architecture c4 class er flowchart git mindmap requirement sequence 
 root = Path('.run')
 
 
-def candidates(exclude):
+def candidates(exclude, splits):
     groups = defaultdict(list)
-    for split in ['trial','work','real']:
+    for split in splits:
         for path,(_,_,kind) in json.loads((root/(split+'.json')).read_text()).items():
             if kind not in families or path in exclude:
                 continue
@@ -26,9 +26,15 @@ def candidates(exclude):
 
 
 def make(name,probe):
-    count = 6 if name=='first' else 3
-    prior = [] if name=='first' else [line.split()[1] for line in (root/'first.key').read_text().splitlines()]
-    groups = candidates(prior)
+    splits = ['trial','work','real']
+    if name=='third':
+        count = 9
+        prior = {'.run/'+line.split()[3] for line in Path('sides.tsv').read_text().splitlines()[1:]}
+        splits.append('round')
+    else:
+        count = 6 if name=='first' else 3
+        prior = [] if name=='first' else [line.split()[1] for line in (root/'first.key').read_text().splitlines()]
+    groups = candidates(prior,splits)
     keys = []
     files = []
     for kind in families:
@@ -59,6 +65,8 @@ def make(name,probe):
             sheet.paste(t,(left+(720-t.width)//2,top+(310-t.height)//2))
         if i%6==5:
             sheet.save(root/f'{name}-{i//6}.png')
+            if name=='third':
+                sheet.resize((864,1116),Image.Resampling.LANCZOS).save(root/f'review-{i//6}.png')
 
 
 def reveal(name):

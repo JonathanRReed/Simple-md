@@ -138,3 +138,44 @@ test "diagram.member brackets and escaped tags stay in their own labels" {
     assert(d.scene.nodes[0].lines[1]=="list[Entry] slots")
     drawn_words("timeline\n2003 : a &lt;b&gt; b : <b>bold</b>","a <b> b bold")
 }
+
+test "diagram.C4 forward reference and separate boundary names" {
+    let src = "C4Context\nPerson(a, \"Client\")\nRel_D(a, b, \"Reads\")\nBoundary(b, \"\") {\nSystem(b, \"Server\")\n}"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.edges.len()==1)
+    assert(d.scene.edges[0].to.index()==1 && d.scene.edges[0].head_to==.Normal)
+    assert(example(src.replace("Rel_D(a, b","Rel_D(a, z")).line==3)
+}
+
+test "diagram.old Git defaults and unknown branches" {
+    let src = "gitGraph:\noptions\n{\n\"nodeSpacing\": 120,\n\"nodeRadius\": 10\n}\nend\ncommit\nbranch fix\ncommit\ncheckout master\nmerge fix"
+    assert(example(src).error.is_empty())
+    assert(example(src.replace("checkout master","checkout missing")).line==11)
+    assert(example(src.replace("nodeRadius","callback")).line==5)
+    assert(example("gitgraph\ncommit").error.is_empty())
+}
+
+test "diagram.link styles and inert links preserve identifiers" {
+    let d = example("flowchart LR\nA[\"`read_file`\"] --> B\nclick A href \"https://example.org\"\nclick B call ignored()\nlinkStyle default stroke:#557799,stroke-width:3px,stroke-dasharray:5")
+    assert(d.error.is_empty() && d.scene.labels[0].text=="read_file")
+    assert(d.scene.labels[0].font.weight==600 && d.scene.labels[1].font.weight==400)
+    assert(d.items[0].role=="link" && d.items[1].role=="link")
+    for line in d.scene.strokes {
+        if line.group==2 { assert(line.width==3.0 && line.dash_period>0.0) }
+    }
+}
+
+test "diagram.class members wrap and styles survive resolution" {
+    let src = "classDiagram\nclass Reader {\n+String file_name\n+read(String file_name, String destination, String fallback) Bool\n}\nclassDef primary fill:#123456\ncssClass \"Reader\" primary\nstyle Reader stroke:#abcdef"
+    let d = example(src)
+    assert(d.error.is_empty() && d.scene.nodes[0].lines.len()>3)
+    assert(d.scene.nodes[0].style.fill is .Some(_) && d.scene.nodes[0].style.stroke is .Some(_))
+    drawn_words(src,"Reader file_name destination fallback Bool")
+}
+
+test "diagram.equal pie labels do not discard values" {
+    let d = example("pie\n\"A\" : 3\n\"`A`\" : 1")
+    assert(d.error.is_empty() && d.items.len()==2)
+    assert(d.scene.labels[0].text=="75%" && d.scene.labels[2].text=="25%")
+    drawn_words("graph LR\nA[\"`This _is_ read_file`\"]","This is read_file")
+}

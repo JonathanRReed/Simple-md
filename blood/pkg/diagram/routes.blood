@@ -110,7 +110,8 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
             let face = 4*id+(if h { 2 } else { 0 })+if forward==(j==0) { 1 } else { 0 }
             let x = along(p,!h)
             let delta = x-along(b.rects[id].center(),!h)
-            let radius = (if h { b.rects[id].h } else { b.rects[id].w })*0.22
+            let width = if h { b.rects[id].h } else { b.rects[id].w }
+            let radius = if id<n && (g.nodes[id].shape==.Rect || g.nodes[id].shape==.Rounded) { width/2.0-8.0 } else { width*0.22 }
             offsets[i*2+j] = if std.f32.abs(delta)<=radius { delta } else { 1e9 }
             faces[face].push(((std.num.max(0.0,x)*100.0).to_u64(),i*2+j))
         }
@@ -183,9 +184,16 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     }
     let left = !h && v<r.center().x
     let slot = 3*(parent-g.nodes.len())+if h { 0 } else if left { 1 } else { 2 }
-    let inset = 7.0+lanes[slot].to_f32()*7.0
+    let inset = 10.0+lanes[slot].to_f32()*7.0
     lanes[slot]+=1
-    let lane = if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
+    // Use the nearer free corridor. Its upper lane sits below the
+    // title, above every child, with the same inset as the lower lane.
+    let top = h && v<node.center().y && lanes[slot]==1
+    let lane = if top {
+        let edge = r.bottom()
+        for child in b.children[parent] { edge = std.num.min(edge,b.rects[child].y) }
+        edge-10.0
+    } else if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
     let reach: f32 = if lanes[slot]%2==1 { 30.0 } else { 12.0 }
     let turn = u+sign*std.num.min(reach,std.f32.abs(boundary-u)/2.0)
     bend(mut s,h,u,v,turn,lane,stroke.group,stroke)

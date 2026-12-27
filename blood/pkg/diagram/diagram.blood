@@ -33,12 +33,15 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     st.font_pt = std.num.max(11.0,st.font_pt)
     st.edge_font_pt = st.font_pt
     d.font_pt = st.font_pt
+    if st.padding==20.0 { st.padding = 14.0 }
+    if st.node_spacing==36.0 { st.node_spacing = 24.0 }
+    if st.rank_spacing==44.0 { st.rank_spacing = 36.0 }
     configure(mut st,d)
     st.limits.max_nodes = 600
     st.limits.max_edges = 1500
     let regions_chart = d.kind=="wardley-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
-        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+        if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {
             problem(mut d,a.header,"unsupported configuration or link")
         } else if d.kind=="wardley-beta" { wardley(mut d,a,st,m) }
         else if d.kind=="railroad-ebnf-beta" { railroad(mut d,a,st,m) }
@@ -94,7 +97,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     if d.kind=="treemap-beta" || d.kind=="radar-beta" {
-        if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind {
+        if !d.items.is_empty() || !a.styles.is_empty() || (a.rows[0].text!=d.kind && a.rows[0].text!="treemap") {
             problem(mut d,a.header,"unsupported chart configuration or link")
         } else if d.kind=="treemap-beta" { treemap(mut d,a,st,m) }
         else { radar(mut d,a,st,m) }
@@ -164,6 +167,15 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
     }
     let base = s.subgraphs.len()
     links(mut s,a)
+    let linked: Set<str> = Set.new()
+    for item in d.items {
+        if item.role!="link" { continue }
+        let rest = after(item.text," ")
+        let target = after(rest," ")
+        if target.starts_with("\"") || target.starts_with("href \"") {
+            let _ = linked.insert(unquote(part(rest)))
+        }
+    }
 
     for l in mut s.labels {
         let g = l.group.to_u64()
@@ -180,6 +192,13 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str) {
             at = a.node_labels.get(node.key) ?? location(a,node.key)
             if a.members.len()>0 { at = a.members.get("${node.key}\n${l.text}") ?? at }
             bg = node.style.fill ?? st.node_fill
+            // Link affordance only. No URL or callback reaches the painter.
+            if linked.contains(node.key) {
+                l.color = if luminance(bg)<0.25 { color.from_rgba_u32(0x9ad1ffff) } else { color.from_rgba_u32(0x0758adff) }
+                l.font.weight = 600
+                let y = l.y+l.h-1.0
+                s.strokes.push(mermaid.Stroke { kind:.Line,p0:mermaid.Pt.new(l.x,y),p1:mermaid.Pt.new(l.x+l.w,y),color:ink(l.color,bg),width:1.0,layer:3 })
+            }
         }
         if g<base { at = location(a,s.subgraphs[g].key)
             bg = st.cluster_fill }

@@ -130,3 +130,26 @@ test "diagram.cherry picks use a separate dotted route" {
         if stroke.group==2003 { assert(stroke.dash_period>0.0) }
     }
 }
+
+test "diagram.return paths leave the forward chain aligned" {
+    let d = example("stateDiagram-v2\n[*] --> Idle\nIdle --> Idle: poll\nIdle --> Loading: open\nLoading --> Ready: done\nLoading --> Error: fail\nError --> Idle: retry\nReady --> [*]")
+    assert(d.error.is_empty())
+    let x = d.scene.nodes[1].rect.center().x
+    assert(std.f32.abs(d.scene.nodes[2].rect.center().x-x)<0.1)
+    for stroke in d.scene.strokes {
+        if stroke.group==8 { assert(stroke.kind==.Line && std.f32.abs(stroke.p0.x-x)<0.1) }
+    }
+}
+
+test "diagram.tall branch balances three short ones and strokes thin with depth" {
+    let d = example("mindmap\n Root\n  A\n  B\n  C\n  D\n   One\n   Two\n   Three")
+    assert(d.error.is_empty())
+    let root = d.scene.nodes[0].rect
+    for i in 1..4u64 { assert(d.scene.nodes[i].rect.right()<root.x) }
+    assert(d.scene.nodes[4].rect.x>root.right())
+    let trunk: f32 = 0.0
+    for s in d.scene.strokes {
+        if s.group==2003 { trunk = s.width }
+        if s.group==2004 { assert(s.width<trunk) }
+    }
+}
