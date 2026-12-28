@@ -65,6 +65,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             if !shown { std.sys.Stdio.eprintln("First frame failed $line"); return 1 }
             continue
         }
+        if what=="input-equals" {
+            let d=std.hot.box_take<Desk>(id)
+            let guard=d.office.guard.clone()
+            let k=d.driver_pane()
+            let allowed=d.office.headless && guard.ends_with("/session-proof") && d.panes[k].stdin_name!=""
+            let pane=d.panes[k].id
+            std.hot.box_put<Desk>(id,move d)
+            if !allowed { return 1 }
+            let n=std.num.parse_u64(rest) ?? { return 1 }
+            let i=paper_of(papers,pane) ?? { return 1 }
+            let bytes=std.sys.Fs.read_regular_bounded("$guard/stdin",10485760) ?? { return 1 }
+            if bytes.len()<n || !same_file(papers[i].content(),bytes.view_of()[0..n]) { return 1 }
+            continue
+        }
         if what=="web-idle" {
             let until=ui.WindowHost.now_ns()+17_000_000_000
             loop {
@@ -780,6 +794,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return what=="info-lacks"
         }
         "review" => return d.panes[k].locked==(n!=0.0)
+        "commit-source" => {
+            let e:view Editor=d.panes[k].editor
+            return e.client!=0 && !e.live && !e.split && e.source.plain_message
+        }
+        "chunk-limit" => return d.office.feed.largest==32768
+        "stdin-location" => return d.panes[k].path=="" && d.panes[k].page.room.folder==""
         "feed-limits" => {
             let f: view Feed=d.office.feed
             return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000

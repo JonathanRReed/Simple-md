@@ -23,7 +23,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
         if same { picked = p.page.picked }
         p.page.forget_all()
     }
-    let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.column(), p.room(), p.scale)
+    let x = page.Page.open(move read, p.theme.clone(), if p.path=="" { "" } else { folder_of(p.path) }, p.column(), p.room(), p.scale)
     x.picked = picked
     x.room.web = std.mem.take(mut p.page.room.web)
     x.room.charts = std.mem.take(mut p.page.room.charts)
