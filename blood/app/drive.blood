@@ -450,6 +450,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
             return Mac.test_image(rest,if what=="image-panel" { 1 } else { 0 })!=0
         }
+        "drop-cursor" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            if rest=="cancel" { d.panes[k].drop_cursor(-1.0,-1.0); return d.panes[k].editor.drop_at.is_none() }
+            d.panes[k].drop_cursor(at.x,at.y)
+            return d.panes[k].editor.drop_at==.Some(n.to_u64())
+        }
         "image-drop" => {
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
             d.panes[k].drop_image(rest)

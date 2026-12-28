@@ -61,3 +61,20 @@ fn matching_brackets(c:text.Content,head:u64) -> Option<text.Span> {
     }
     .None
 }
+
+// Return and a closing delimiter should leave the closing delimiter at
+// the original indentation. Preserve the file's line ending on both rows.
+fn Editor.indent_pair(e:Editor,c:text.Content,head:u64) -> Option<session.Plan> {
+    if head==0 || e.live || e.vim.enabled || !e.others.is_empty() { return .None }
+    let paired=for pair in e.pairs { if pair.right==head && pair.left+1==head { break true } } else { false }
+    if !paired { return .None }
+    let start=c.line_start(c.point_at(head).line)
+    let end=start
+    for b in c.bytes(start,head) { if b!=9 && b!=32 { break }; end+=1 }
+    let prefix=source_string(c,start,end)
+    let indent=if prefix.contains("\t") { "\t" } else { "  " }
+    let nl=c.file().ending().text()
+    let left="$nl$prefix$indent"
+    let pos=head+left.len()
+    .Some(single_edit(head,head,"$left$nl$prefix",pos,pos))
+}

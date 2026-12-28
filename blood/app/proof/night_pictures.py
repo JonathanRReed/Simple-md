@@ -33,6 +33,7 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 "command":base+["type :%s/shore/pier/g"],
                 "vim-find":base+["type /or","key 13 0"],
                 "macro":base+["type qa"],
+                "drop":[f"open {notes[0]}","menu 51","writing-select 0 0","source-at 7"]+(["drop-cursor 7"] if side=="after" else []),
                 "brackets":[f"open {notes[0]}","menu 51","writing-select 11 11","type ("],
                 "palette":[f"open {notes[0]}","menu 36","type New"],
                 "sidebar":[f"open {notes[0]}","menu 194"],

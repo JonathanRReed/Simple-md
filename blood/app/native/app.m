@@ -156,9 +156,22 @@ static NSDragOperation drag_in(id me, SEL what, id<NSDraggingInfo> info) {
     return dropped(info).count ? NSDragOperationCopy : NSDragOperationNone;
 }
 
+static NSDragOperation drag_position(NSView *view, SEL action, id<NSDraggingInfo> info) {
+    (void)action;
+    if (![info respondsToSelector:@selector(draggingLocation)]) return NSDragOperationCopy;
+    NSPoint point=[view convertPoint:info.draggingLocation fromView:nil];
+    add(20,(int32_t)lround(point.x*16),host_of(view.window),@((int32_t)lround(point.y*16)).stringValue);
+    return NSDragOperationCopy;
+}
+static void drag_exit(NSView *view, SEL action, id<NSDraggingInfo> info) {
+    (void)action; (void)info;
+    add(20,-1,host_of(view.window),nil);
+}
+
 static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
     (void)what;
     NSArray<NSURL *> *urls = dropped(info);
+    drag_position(me,what,info);
     for (NSURL *u in urls) {
         if (u.hasDirectoryPath) {
             add(8,1,host_of(me.window),u.path);
@@ -171,6 +184,7 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
         }
         add(8,0,host_of(me.window),u.path);
     }
+    drag_exit(me,what,info);
     return urls.count > 0;
 }
 
@@ -237,6 +251,8 @@ void sm_attach(uint64_t host) {
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
                 name:NSWindowDidChangeOcclusionStateNotification object:nil];
             class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
+            class_addMethod(v.class, @selector(draggingUpdated:), (IMP)drag_position, "Q@:@");
+            class_addMethod(v.class, @selector(draggingExited:), (IMP)drag_exit, "v@:@");
             class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
             NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
             [workspace addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification

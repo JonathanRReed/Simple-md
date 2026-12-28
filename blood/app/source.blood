@@ -209,10 +209,25 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             let color = if extra.anchor==extra.head { p.theme.link } else { p.theme.select }
             p.stage.quad(plain(box(p.left()+std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
         }
-        if caret == .Some(i) && lo == hi && p.editor.visible {
+        if p.editor.drop_at is .Some(target) && p.editor.source.row(target)==.Some(i) {
+            let x=left+std.f32.round(r.caret(target)*p.scale)/p.scale
+            p.stage.quad(plain(box(x-1.0,y,2.0,pitch),clip,page.solid(p.theme.link,255),0,0.0),true)
+        }
+        if p.editor.drop_at.is_none() && caret == .Some(i) && lo == hi && p.editor.visible {
             let x = left+std.f32.round(r.caret(sel.head) * p.scale) / p.scale
             p.stage.quad(plain(box(x, y + 1.0, 2.0/p.scale, pitch - 2.0), clip, page.solid(p.theme.link, 255), 0, 0.0), true)
         }
     }
     let _ = all
+}
+
+fn Pane.drop_cursor(mut p:Pane,x:f32,y:f32) needs { page.Shaper } {
+    let local=x-p.left()
+    let offset=y-p.down()
+    let at:Option<u64>=.None
+    if p.editor.client!=0 && !p.editor.live && !p.editor.search && p.editor.marked.at==ui.MAC_NONE &&
+        !p.locked && local>=0.0 && local<p.source_width() && offset>=0.0 && offset<p.room()-24.0 {
+        at=.Some(p.editor.source.hit(local,offset))
+    }
+    if p.editor.drop_at!=at { p.editor.drop_at=at; p.dirty=true }
 }

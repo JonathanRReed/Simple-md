@@ -17,6 +17,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.previous_ranges.clear()
     p.later_ranges.clear()
     p.editor.others.clear()
+    p.editor.drop_at=.None
     p.editor.remap_pairs(u.delta,s.text())
     p.editor.vim.changed(u.delta)
     if p.editor.vim.enabled {
@@ -304,6 +305,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         }
         DROP_IMAGE => {
             let paths=std.mem.take(mut p.dropped_images)
+            if std.mem.take(mut p.editor.dropping) is .Some(target) {
+                if target.1!=p.revision || target.0>s.text().len() { return p.tell("The document changed. Drop the image again.") }
+                p.select(mut s,target.0,false)
+            }
             for path in paths { p.import_asset(mut s,o,path,0,now) }
         }
         INSERT_IMAGE => {
@@ -472,6 +477,10 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
             let value=if key==13 { s.text().file().ending().text() } else if key==9 { "\t" } else { " " }
             return p.edit_many(mut s,0,value,now)
         }
+    }
+    if key==13 && mods&15==0 && sel.anchor==head && p.editor.indent_pair(s.text(),head) is .Some(plan) {
+        let _=p.execute_plan(mut s,plan.clone(),now)
+        return
     }
     if key==127 && mods&15==0 && sel.anchor==head {
         let paired=for pair in p.editor.pairs { if pair.right==head && pair.left+1==head { break true } } else { false }

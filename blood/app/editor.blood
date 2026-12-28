@@ -13,6 +13,8 @@ struct Editor {
     entering_source: bool = false
     waiting: bool = false
     link_candidates: Vec<str> = []
+    drop_at:Option<u64>=.None
+    dropping:Option<(u64,u64)>=.None
     pairs:Vec<AutoPair>=[]
     matched:Option<text.Span>=.None
     layout_revision: u64 = 0
