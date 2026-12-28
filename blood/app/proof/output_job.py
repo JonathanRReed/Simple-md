@@ -78,6 +78,33 @@ with tempfile.TemporaryDirectory() as tmp:
     (home/"config").write_text("")
     print("A changed picture preference discarded the earlier request")
 
+    from PIL import Image
+    from io import BytesIO
+    note.write_text("# Ferry\n\n"+"a "*300)
+    sheets=[]
+    for theme in (24,25):
+        log=drive("real",f"menu {theme}","menu 46")
+        pdf=root/"result1.pdf"
+        raw=subprocess.check_output(["pdftoppm","-r","72","-gray","-singlefile",pdf])
+        sheet=Image.open(BytesIO(raw))
+        dark=sheet.point(lambda gray: 255 if gray<155 else 0)
+        x,_,right,_=dark.getbbox()
+        assert 41<=x<=46 and sheet.width-58<=right<=sheet.width-41, (x,right,sheet.width)
+        assert sheet.histogram()[255]>sheet.width*sheet.height*.85
+        sheets.append(raw)
+        pdf.unlink()
+    assert sheets[0]==sheets[1]
+    print("Light and dark readers produced the same full-width light page")
+    picture = root/"Map #1.png"
+    Image.new("RGB",(120,60),"navy").save(picture)
+    os.link(picture,root/"Alias.png")
+    note.write_text("![Map](Map%20%231.png)\n\n![Alias](Alias.png)")
+    log = drive("real","menu 47")
+    assert log.count("reused raster")==1,log
+    html=(root/"result1.html").read_text()
+    assert html.count("data:image/png;base64,")==2 and str(root) not in html
+    print("Two appearances of one local image used one encoding")
+
     # Let the reader start a permitted loopback image. Neither delivery nor
     # a new fetch should occur while print and PDF wait on this transfer.
     class Handler(BaseHTTPRequestHandler):
