@@ -40,6 +40,7 @@ pub struct Page {
     pub first: u64
     pub into: f32
     priv jump_to_end: bool = false
+    priv wheel_start: Option<(f32, bool)> = .None
     priv sideways: Vec<Sideways>
     priv table_slices: Vec<Entry> = []
     priv tables: Tables
@@ -86,6 +87,7 @@ pub fn Page.open(move read: Reading, move theme: Theme, folder: str, width: f32,
 }
 
 fn Page.fit(mut p: Page) {
+    p.wheel_start = .None
     let most = std.num.max(p.width - p.theme.side * 2.0, 80.0)
     p.room.width = std.f32.floor(std.num.min(most, p.theme.measure))
     p.left = std.f32.floor((p.width - p.room.width) / 2.0)
@@ -351,6 +353,7 @@ fn Page.forget_far(mut p: Page, last: u64, keep: u64) needs { Shaper } {
 }
 
 pub fn Page.forget_all(mut p: Page) needs { Shaper } {
+    p.wheel_start = .None
     for b in p.blocks { b.laid.drop() }
     p.blocks.clear()
 }
@@ -389,7 +392,10 @@ pub fn Page.scroll_by(mut p: Page, by: f32) {
         p.scroll_to(p.offset() + by.to_f64())
         return
     }
-    if by != 0.0 { p.jump_to_end = false }
+    if by != 0.0 {
+        p.jump_to_end = false
+        p.wheel_start = if p.knob() is .Some(r) { .Some((r.y, by > 0.0)) } else { .None }
+    }
     p.into = p.snap(p.into + by)
 }
 
@@ -403,6 +409,7 @@ pub fn Page.most(p: Page) -> f64 { std.num.max(p.index.height + (p.theme.top + p
 
 pub fn Page.scroll_to(mut p: Page, y: f64) {
     if p.index.count == 0 { return }
+    p.wheel_start = .None
     let most = p.most()
     p.jump_to_end = y > 0.0 && y >= most
     let top = std.num.clamp(y, 0.0, most) - p.theme.top.to_f64()
@@ -434,6 +441,7 @@ fn Page.reading_counted(p: Page, mut reads: u64) -> (u64, f32) {
 pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, down: f32) needs { Shaper } {
     if p.index.count == 0 { return }
     p.jump_to_end = false
+    p.wheel_start = .None
     let f = p.index.holding(place)
     if p.gone(f) { f = p.shown_from(f.i, false) ?? { return } }
     let _ = p.ensure(tree, now, f)

@@ -202,7 +202,15 @@ pub fn Page.knob(p: Page) -> Option<Rect> {
     let whole = most + p.height.to_f64()
     let h = std.num.clamp((p.height - 4.0) * (p.height.to_f64() / whole).to_f32(), 32.0, p.height - 4.0)
     let part = std.num.clamp(p.offset() / most, 0.0, 1.0).to_f32()
-    .Some(Rect { x: p.width - 11.0, y: 2.0 + (p.height - h - 4.0) * part, w: 8.0, h })
+    let track = p.height - h - 4.0
+    let y = 2.0 + track * part
+    // A newly measured picture can lengthen the page while scrolling down.
+    // Let the indicator pause until the estimate catches up, never reverse.
+    if p.wheel_start is .Some(start) && part>0.0 && part<1.0 {
+        y = if start.1 { std.num.max(y, start.0) } else { std.num.min(y, start.0) }
+        y = std.num.clamp(y, 2.0, 2.0 + track)
+    }
+    .Some(Rect { x: p.width - 11.0, y, w: 8.0, h })
 }
 
 fn Page.paint_bar(p: Page, mut out: Picture) {
