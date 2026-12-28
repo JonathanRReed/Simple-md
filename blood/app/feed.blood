@@ -16,6 +16,15 @@ struct Feed {
     done: bool = false
 }
 
+// Once the window or revision changes, even a late chunk for the
+// original tuple cannot restart this stream.
+fn Feed.owns(mut f: Feed, pane:u64, host:u64, revision:u64) -> bool {
+    if f.pane==0 || f.done { return false }
+    if f.pane==pane && f.host==host && f.revision==revision { return true }
+    f.done=true
+    false
+}
+
 fn Feed.read(mut f: Feed) needs { Mac } {
     let chunk:[u8;32768]=[0;32768]
     // Yield to the event loop between bursts even for a regular file.
@@ -49,7 +58,7 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
     let k=d.pane_of(id,0) ?? { Mac.stream_done(0); d.office.feed=Feed {}; return }
     let i=paper_of(papers,id) ?? { return }
     if d.panes[k].stdin_name=="" || !papers[i].writing.is_empty() ||
-        d.panes[k].revision!=d.office.feed.revision || d.panes[k].host!=d.office.feed.host {
+        !d.office.feed.owns(d.panes[k].id,d.panes[k].host,d.panes[k].revision) {
         Mac.stream_done(0)
         d.office.feed=Feed {}
         return

@@ -63,6 +63,20 @@ with tempfile.TemporaryDirectory() as tmp:
         print("Two files, window move, three peers, Ctrl+C and independent close notifications passed",flush=True)
 
         done.unlink()
+        partial=root/"partial.png"
+        batch=start("partial",["source-bytes South",f"shot {partial}","wait-for-writer"],
+                    "--wait",note,root/"absent.md",south,root/"second-miss.md")
+        assert batch.wait(timeout=5)==1
+        deadline=time.monotonic()+4
+        while not partial.exists():
+            assert time.monotonic()<deadline
+            time.sleep(.01)
+        done.touch()
+        error=batch.stderr.read()
+        assert b"absent.md" in error and b"second-miss.md" not in error and b"FAILED" not in error,error
+        print("A partial batch opened the last good file and released its terminal before closure",flush=True)
+
+        done.unlink()
         cancelled=root/"cancelled.png"
         owner=start("cancel",["wait-source","writing-select 0 0","type New","reader-idle","menu 101","reader-idle",
                     "wait-source","source-bytes NewNorth",f"shot {cancelled}","wait-for-writer","menu 54",
