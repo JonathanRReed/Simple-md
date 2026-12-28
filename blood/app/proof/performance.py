@@ -66,7 +66,7 @@ priv fn Pane.first_live(''')
                 if p.editor.client==0 && p.visible_wharf() { Mac.receipt(5,p.path,0,0) }
                 Mac.receipt(if p.part { 2 } else { 1 },p.path,p.page.len,p.page.made)
             }''')
-        patch("drive.blood",'        if what=="reader-idle" {','''        if what=="sample" {
+        patch("drive.blood",'        if what=="reader-idle" || what=="notice-idle" {','''        if what=="sample" {
             for _ in 0..6 {
                 let until=ui.WindowHost.now_ns()+80_000_000
                 Mac.receipt(3,"",0,0)
@@ -76,7 +76,7 @@ priv fn Pane.first_live(''')
             }
             continue
         }
-        if what=="reader-idle" {''')
+        if what=="reader-idle" || what=="notice-idle" {''')
         patch("drive.blood",'        "in-read" =>','''        "active-mode" => {
             let editor:view Editor=d.panes[k].editor
             return editor.client!=0 && editor.live==(rest=="59") && editor.split==(rest=="84")

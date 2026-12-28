@@ -15,9 +15,9 @@ with tempfile.TemporaryDirectory() as tmp:
     note=home/"Ferry.md"
     note.write_text("Ferry")
     steps=home/"steps"
-    steps.write_text("\n".join([f"open {note}","menu 51","writing-select 0 5","cmd-control 3",source("### Ferry"),
+    steps.write_text("\n".join([f"open {note}","menu 51","source-drag 0 5","cmd-control 3",source("### Ferry"),
         "cmd-control 5",source("##### Ferry"),"cmd-control 0",source("Ferry"),
-        "cmd-option f","literal Ferry","matches 1 matches","replace-all Coast","menu 79",source("Coast"),
+        "cmd-option f","literal Ferry","matches 1 of 1","replace-all Coast","menu 79",source("Coast"),
         "cmd z",source("Ferry"),"cmd quick","type Ferry","choices Ferry.md","key 27 0"]))
     p=subprocess.run([sys.argv[1],"--window-drive",steps],capture_output=True,text=True,timeout=12,
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(home)))

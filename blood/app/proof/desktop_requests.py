@@ -23,6 +23,10 @@ def build(stage):
     body=data[start:end]
     assert body.count(b"NSWorkspace.sharedWorkspace")==1
     assert body.count(b"blood_ui_editor_view(host)")==1
+    # This copy has its own receiver, so it goes past the guard that keeps Finder closed in tests.
+    guard=b"        if (privateFind) {"
+    assert body.count(guard)==1
+    body=body.replace(guard,b"        if (0) {")
     body=body.replace(b"NSWorkspace.sharedWorkspace",b"[RecordedWorkspace new]")
     body=body.replace(b"blood_ui_editor_view(host)",b"((void)host, [[RecordedView alloc] initWithFrame:NSMakeRect(0,0,500,600)])")
     fake=rb"""
