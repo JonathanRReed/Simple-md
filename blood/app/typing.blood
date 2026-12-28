@@ -5,6 +5,10 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
         p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
     } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }
     if p.editor.search {
+        p.editor.recount=Recount {}
+        p.editor.scanning=false
+        p.editor.matches.clear()
+        p.editor.near.clear()
         p.editor.scope.anchor = u.delta.map(p.editor.scope.anchor,.Before)
         p.editor.scope.head = u.delta.map(p.editor.scope.head,.After)
     }
@@ -14,6 +18,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.later_ranges.clear()
     p.editor.others.clear()
     p.editor.vim.changed(u.delta)
+    if p.editor.vim.enabled { p.editor.modal.changed(u.delta) }
     p.divider_focus=false
     p.editor.source.folds.clear()
     // Rebuild once typing pauses, never on the key-to-frame path.
@@ -314,7 +319,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 p.tell("Pasted without invisible NUL characters. A text file can't hold them.")
             }
             if tag == PASTE_MARKDOWN || (tag != PLAIN_PASTE && !o.headless) {
-                let html = ""
+                let html = if o.headless { o.private_html.clone() } else { "" }
                 if !o.headless {
                     let empty: Vec<u8> = []
                     let buf = empty.items.slice_mut(0,0)
@@ -327,7 +332,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 }
                 if html!="" || tag==PASTE_MARKDOWN || (value.contains("\t") && value.contains("\n")) {
                     let converted=paste_as_markdown(html,value)
-                    if converted!="" { value=separate_table(s.text(),a,b,converted) }
+                    if converted!="" {
+                        let inserted=separate_table(s.text(),a,b,converted)
+                        value=inserted.replace("\r\n","\n").replace("\r","\n").replace("\n",s.text().file().ending().text())
+                    }
                 }
             }
             if !p.editor.others.is_empty() && value!="" {
@@ -343,7 +351,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     p.dirty = true
 }
 
-priv fn adjacent(c: text.Content, at: u64, right: bool, word: bool) -> u64 {
+fn adjacent(c: text.Content, at: u64, right: bool, word: bool) -> u64 {
     let line = c.point_at(at).line
     if !right && line > 0 && at == c.line_start(line) { line -= 1 }
     let a = c.line_start(line)
@@ -552,6 +560,20 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     let single = p.editor.marked.at==ui.MAC_NONE && c.mark.at==ui.MAC_NONE && c.pending.len()==1
     let check = single && c.pending[0].range.len==0 && c.pending[0].value.len()==1 &&
         " .!?,\"'".contains(c.pending[0].value)
+    if single && !c.pending[0].refused && p.editor.modal.recording!="" {
+        // The native text client consumes printable input in Insert mode.
+        for ch in c.pending[0].value.chars() {
+            if p.editor.modal.recorded.len()>=1024 {
+                p.editor.modal.recording=""
+                p.editor.modal.recorded.clear()
+                p.tell("Recording stopped after 1,024 keys.")
+                break
+            }
+            let ev=event(8,0,0.0,0.0)
+            ev.b=ch.to_i32()
+            p.editor.modal.recorded.push(ev)
+        }
+    }
     let assist = s.tree().options.mdx && single
     if !p.editor.others.is_empty() && activity {
         if single && !c.pending[0].refused && p.editor.extra==(Extra {}) && c.pending[0].range==client_range(s.text(),s.place.selection) {
@@ -684,6 +706,9 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                             continue
                         }
                     }
+                    // One turn can contain an input-method commit and a click on
+                    // the previous frame. Its source offsets no longer identify the task.
+                    if p.editor.layout_revision!=s.rev() { continue }
                     if p.page.disclosure_at(x,y-p.down()) is .Some(fold) {
                         p.page.fold(s.tree(),s.text(),fold)
                         p.editor.reveal=false
@@ -1531,20 +1556,50 @@ priv fn Pane.check_word(mut p: Pane,s: session.Session) needs { Mac } {
 }
 
 priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEvent,now: u64) -> bool
-    needs { ui.WindowHost,ui.MacTextHost,page.Shaper } {
+    needs { ui.WindowHost,ui.MacTextHost,page.Shaper,Mac } {
     if ev.kind==4 {
+        p.editor.modal.block=false
+        p.editor.modal.insert_register=false
+        p.editor.modal.operator=""
         if p.editor.vim.mode!=.Insert { p.editor.vim.mode=.Normal; p.editor.vim.keys=""; p.editor.vim.seeking="" }
         return false
     }
     if ev.kind!=7 && ev.kind!=8 { return false }
     if ev.mods&5!=0 || p.editor.search { return false }
-    if p.editor.vim.mode==.Insert && !(ev.kind==7 && ev.a==27) { return false }
+    if p.editor.modal.recording!="" && !p.editor.modal.replay {
+        if ev.kind==8 && ev.b==113 && p.editor.vim.mode==.Normal && p.editor.vim.keys=="" && p.editor.vim.seeking=="" && p.editor.modal.operator=="" {
+            p.editor.modal.macros.insert(std.mem.replace(mut p.editor.modal.recording,""),std.mem.take(mut p.editor.modal.recorded))
+            return true
+        }
+        if p.editor.modal.recorded.len()>=1024 {
+            p.editor.modal.recording=""
+            p.editor.modal.recorded.clear()
+            p.tell("Recording stopped after 1,024 keys.")
+        } else { p.editor.modal.recorded.push(ev) }
+    }
+    if p.editor.vim.mode==.Insert {
+        if p.editor.modal.insert_register {
+            p.editor.modal.insert_register=false
+            if ev.kind==8 {
+                let name=""
+                name.push_char(std.text.Char(ev.b.to_u32()))
+                let value=p.editor.vim.contents(if ev.b==34 { "" } else { name })
+                if value!="" { p.commit(mut s,value.replace("\n",s.text().file().ending().text()),.Typing,now) }
+            }
+            return true
+        }
+        if ev.kind==7 && ev.a==114 && ev.mods&8!=0 { p.editor.modal.insert_register=true; return true }
+        if !(ev.kind==7 && ev.a==27) { return false }
+    }
     let key = if ev.kind==8 {
         let value=""
         value.push_char(std.text.Char(ev.b.to_u32()))
         value
     } else if ev.mods&8!=0 {
-        if ev.a==114 { "Redo" } else if ev.a==97 { "Increment" }
+        if ev.a==118 || ev.a==113 { "Block" }
+        else if ev.a==102 { "PageDown" } else if ev.a==98 { "PageUp" }
+        else if ev.a==100 { "HalfDown" } else if ev.a==117 { "HalfUp" }
+        else if ev.a==114 { "Redo" } else if ev.a==97 { "Increment" }
         else if ev.a==120 { "Decrement" } else if ev.a==111 { "Older" }
         else if ev.a==105 || ev.a==9 { "Newer" } else { return true }
     } else {
@@ -1560,8 +1615,78 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
             _ => return true
         }
     }
-    let result=p.editor.vim.key(s.text(),s.place.selection,key,p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
-    if result.history!=0 { p.editor.commands.push(if result.history<0 { UNDO } else { REDO }); return true }
+    if p.editor.vim.seeking.starts_with(":") && key=="Enter" {
+        let prompt=std.mem.replace(mut p.editor.vim.seeking,"")
+        p.ex_command(mut s,prompt[1..prompt.len()],now)
+        return true
+    }
+    if p.editor.modal.block { p.block_key(mut s,key,now); return true }
+    let normal=p.editor.vim.mode==.Normal
+    let visual=p.editor.vim.mode==.Visual || p.editor.vim.mode==.Lines
+    if (normal || visual) && p.editor.vim.seeking=="" {
+        let prefix=p.editor.vim.keys.clone()
+        if prefix=="" && !p.editor.modal.replay && p.editor.modal.operator=="" {
+            let mapkey=if normal { "n$key" } else { "v$key" }
+            if p.editor.modal.mappings.lookup(mapkey) is .Some(keys) {
+                p.play_keys(mut s,keys,now)
+                return true
+            }
+        }
+        if normal && key.len()==1 && key.byte(0)>=97 && key.byte(0)<=122 {
+            let index=key.byte(0).to_u64()-97
+            if prefix=="m" { p.editor.modal.marks[index]=s.place.selection.head }
+            if (prefix=="'" || prefix=="`") && p.editor.modal.marks[index]==std.u64.MAX {
+                p.editor.vim.keys=""
+                p.tell("Mark $key is unset.")
+                return true
+            }
+        }
+        if normal && prefix=="" && key==":" { p.editor.vim.seeking=":"; return true }
+        if normal && (prefix=="q" || prefix=="@") {
+            p.editor.vim.keys=""
+            if p.editor.modal.replay { return true }
+            if prefix=="q" {
+                if key.len()==1 && key.byte(0)>=97 && key.byte(0)<=122 { p.editor.modal.recording=key.clone() }
+            } else { p.play_macro(mut s,key,now) }
+            return true
+        }
+        if p.modal_operator(mut s,key,now) { return true }
+        if normal && prefix=="" && (key=="q" || key=="@" || key=="z") { p.editor.vim.keys=key.clone(); return true }
+        if normal && p.vim_screen(mut s,key) { return true }
+        if key=="Block" {
+            let ends=s.place.selection; p.show_block(mut s,ends)
+            return true
+        }
+        if normal && prefix=="g" && key=="v" {
+            p.editor.vim.keys=""
+            if p.editor.modal.last_block {
+                let saved=p.editor.modal.corners; p.show_block(mut s,saved)
+                return true
+            }
+            if p.editor.modal.last_mode==.Normal { return true }
+            p.editor.vim.mode=p.editor.modal.last_mode
+            // Vim retains the two visual endpoints on Escape.
+            let _=p.editor.vim.key(s.text(),s.place.selection,"o",p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
+            key="o"
+        }
+        if visual && key=="O" { key="o" }
+    }
+    let result=p.modal_step(s,key)
+    p.apply_modal(mut s,result,now)
+    true
+}
+
+fn Pane.modal_step(mut p:Pane,s:session.Session,key:str) -> page.VimStep needs { page.Shaper } {
+    p.editor.vim.key(s.text(),s.place.selection,key,p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
+}
+
+fn Pane.apply_modal(mut p:Pane,mut s:session.Session,result:page.VimStep,now:u64)
+    needs { ui.MacTextHost,ui.WindowHost,page.Shaper } {
+    if p.editor.vim.mode==.Visual || p.editor.vim.mode==.Lines {
+        p.editor.modal.last_mode=p.editor.vim.mode
+        p.editor.modal.last_block=false
+    }
+    if result.history!=0 { p.editor.commands.push(if result.history<0 { UNDO } else { REDO }); return }
     if result.edit is .Some(edit) {
         let plan=session.Plan { changes:[edit.clone()],after:result.selection }
         s.end_step()
@@ -1572,7 +1697,6 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
         p.select(mut s,sel.anchor,false)
         if sel.anchor!=sel.head { p.select(mut s,sel.head,true) }
     }
-    true
 }
 
 // Work in document order and merge overlapping ranges before a splice.
@@ -1657,4 +1781,39 @@ priv fn Pane.move_many(mut p: Pane,mut s: session.Session,key:i32,mods:u32,now:u
         if s.rev()!=rev { p.editor.others=std.mem.take(mut s.next_cursors) }
     }
     s.next_cursors.clear()
+}
+
+fn Pane.play_keys(mut p:Pane,mut s:session.Session,keys:str,now:u64)
+    needs { ui.MacTextHost,ui.WindowHost,page.Shaper,Mac } {
+    let events:Vec<ui.engine.HostEvent>=[]
+    for ch in keys.chars() {
+        let ev=event(8,0,0.0,0.0)
+        ev.b=ch.to_i32()
+        events.push(ev)
+    }
+    p.run_events(mut s,events,now)
+}
+
+priv fn Pane.play_macro(mut p:Pane,mut s:session.Session,key:str,now:u64)
+    needs { ui.MacTextHost,ui.WindowHost,page.Shaper,Mac } {
+    let name=if key=="@" { p.editor.modal.previous.clone() } else { key.clone() }
+    let events=p.editor.modal.macros.lookup(name) ?? { return }
+    p.editor.modal.previous=name.clone()
+    p.run_events(mut s,events,now)
+}
+
+priv fn Pane.run_events(mut p:Pane,mut s:session.Session,events:Vec<ui.engine.HostEvent>,now:u64)
+    needs { ui.MacTextHost,ui.WindowHost,page.Shaper,Mac } {
+    if p.editor.modal.replay { return }
+    p.editor.modal.replay=true
+    for ev in events {
+        if p.vim_event(mut s,ev,now) { continue }
+        if ev.kind==7 { p.press_key(mut s,ev.a,ev.mods,now) }
+        else if ev.kind==8 {
+            let value=""
+            value.push_char(std.text.Char(ev.b.to_u32()))
+            p.commit(mut s,value,.Typing,now)
+        }
+    }
+    p.editor.modal.replay=false
 }

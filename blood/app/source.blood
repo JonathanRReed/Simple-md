@@ -9,6 +9,7 @@ fn Pane.preview_width(p: Pane) -> f32 {
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    p.editor.layout_revision=s.rev()
     if !p.editor.split { p.preview_pick=false }
     // Git opens these extensionless messages as plain, wrapped text.
     let path: view str=p.path

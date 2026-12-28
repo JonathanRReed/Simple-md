@@ -17,6 +17,7 @@ pub struct Office {
     pub testing: bool = false
     pub deny_copy: bool = false
     /// The last thing that was copied or opened outside, for tests.
+    pub private_html: str = ""
     pub copied: str
     pub quitting: bool
     other_files: Vec<str> = []

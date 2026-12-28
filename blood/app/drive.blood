@@ -271,17 +271,42 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 d.event(mut papers, host, e, jobs)
             }
         }
+        "context-service" => {
+            if !d.office.headless || (n!=19.0 && n!=310.0) { return false }
+            d.office.asked=(d.panes[k].id,"","",at.x,at.y)
+            d.command(papers,n.to_i32(),host,jobs)
+        }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "private-html" => {
+            if !d.office.headless { return false }
+            d.office.private_html=rest.clone()
+            d.office.copied=""
+        }
         "private-paste" => {
+            d.office.private_html=""
             if !d.office.headless { return false }
             d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
-        "client-insert" => {
+        "learned" => return d.office.headless && Mac.learned(rest)!=0
+        "spelling-choice" => {
+            if !d.office.headless || d.panes[k].editor.client==0 { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let s: view session.Session=papers[i].writing[0]
+            if n<0.0 || m<=n || m.to_u64()>s.text().len() { return false }
+            let span=text.Span { from:n.to_u64(),to:m.to_u64() }
+            let word=source_string(s.text(),span.from,span.to)
+            d.panes[k].spell_menu=.Some(SpellingMenu { rev:s.rev(),span,word,choices:[] })
+        }
+        "client-insert" | "insert-and-click" => {
             // Text as the Mac's own text system hands it over.
             if !d.office.headless || d.panes[k].editor.client==0 { return false }
             let c=ui.MacClient.take(d.panes[k].editor.client)
-            let _=c.paste(rest.replace("␀","\0"))
+            let _=c.paste(rest.replace("␀","\0").replace("␊","\n"))
             ui.MacClient.put(d.panes[k].editor.client,move c)
+            if what=="insert-and-click" {
+                d.event(mut papers,host,event(4,0,at.x,at.y),jobs)
+                d.event(mut papers,host,event(5,0,at.x,at.y),jobs)
+            }
         }
         "visual-row" => {
             let i=paper_of(papers,d.panes[k].id) ?? { return false }
@@ -298,7 +323,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let row=s.rows[index]
             return row.line==n.to_u32() && head==if b=="end" { row.to-1 } else { row.from+m.to_u64() }
         }
-        "vim-mode" => return d.panes[k].editor.vim.status()==rest
+        "vim-mode" => return d.panes[k].editor.modal_status()==rest
         "source-drag" | "source-at" => {
             let source: view page.Source=d.panes[k].editor.source
             let row=source.row(n.to_u64()) ?? { return false }

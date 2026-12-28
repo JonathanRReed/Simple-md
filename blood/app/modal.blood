@@ -1,0 +1,166 @@
+namespace app
+
+// Host actions need the mounted viewport, text client or more than one selection.
+struct Modal {
+    block: bool = false
+    corners: text.Selection = text.Selection {}
+    last_block: bool = false
+    last_mode: page.Mode = .Normal
+    recording: str = ""
+    recorded: Vec<ui.engine.HostEvent> = []
+    macros: Map<str,Vec<ui.engine.HostEvent>> = Map.new()
+    replay: bool = false
+    previous: str = ""
+    insert_register: bool = false
+    operator: str = ""
+    marks: [u64;26] = [std.u64.MAX;26]
+    mappings: Map<str,str> = Map.new()
+    width: u64 = 80
+    shift: u64 = 2
+}
+
+fn Editor.modal_status(e: Editor) -> str {
+    let label=if e.modal.block { "VISUAL BLOCK" } else { e.vim.status() }
+    if e.modal.recording!="" { label.push("    recording @${e.modal.recording}") }
+    if e.modal.operator!="" { label.push("  ${e.modal.operator}") }
+    label
+}
+
+fn Modal.changed(mut m:Modal,delta:text.Delta) {
+    m.last_mode=.Normal
+    m.last_block=false
+    m.block=false
+    for i in 0..26u64 {
+        if m.marks[i]!=std.u64.MAX { m.marks[i]=delta.map(m.marks[i],.Before) }
+    }
+}
+
+priv fn column_number(c:text.Content,at:u64) -> u64 {
+    let start=c.line_start(c.point_at(at).line)
+    let bytes=c.bytes(start,at)
+    let i=0u64
+    let n=0u64
+    while i<bytes.len() {
+        i=ui.edit_step(bytes,0,bytes.len(),i,true,.Grapheme)
+        n+=1
+    }
+    n
+}
+
+priv fn column_byte(c:text.Content,line:u64,column:u64) -> u64 {
+    let span=c.line_span(line)
+    let bytes=c.bytes(span.from,span.to)
+    let i=0u64
+    for _ in 0..column {
+        if i>=bytes.len() { break }
+        i=ui.edit_step(bytes,0,bytes.len(),i,true,.Grapheme)
+    }
+    span.from+i
+}
+
+fn block_ranges(c:text.Content,corners:text.Selection) -> Vec<text.Selection> {
+    let first=c.point_at(std.num.min(corners.head,corners.anchor)).line
+    let last=c.point_at(std.num.max(corners.head,corners.anchor)).line
+    let x=column_number(c,corners.anchor)
+    let y=column_number(c,corners.head)
+    let ranges:Vec<text.Selection>=[]
+    for line in first..=last {
+        ranges.push(text.Selection { anchor:column_byte(c,line,std.num.min(x,y)),head:column_byte(c,line,std.num.max(x,y)+1) })
+    }
+    ranges
+}
+
+fn Pane.show_block(mut p:Pane,mut s:session.Session,ends:text.Selection) needs { ui.MacTextHost,ui.WindowHost } {
+    let a=s.text().point_at(ends.anchor).line
+    let b=s.text().point_at(ends.head).line
+    if std.num.max(a,b)-std.num.min(a,b)>=4096 { return p.tell("Select up to 4,096 lines.") }
+    let ranges=block_ranges(s.text(),ends)
+    p.select(mut s,ranges[0].anchor,false)
+    p.select(mut s,ranges[0].head,true)
+    p.editor.others=ranges.slice(1,ranges.len())
+    p.editor.modal.block=true
+    p.editor.modal.corners=ends
+    p.editor.modal.last_block=true
+    p.editor.vim.mode=.Visual
+}
+
+fn Pane.block_key(mut p:Pane,mut s:session.Session,key:str,now:u64) needs { ui.MacTextHost,ui.WindowHost,page.Shaper } {
+    let ends=p.editor.modal.corners
+    if key=="Escape" || key=="Block" || key=="x" || key=="d" || key=="c" {
+        p.editor.modal.block=false
+        p.editor.vim.mode=.Normal
+        p.editor.vim.keys=""
+        if key=="Escape" || key=="Block" { return p.select(mut s,ends.head,false) }
+        let plan=session.Plan { after:.Some(text.Selection.caret(s.place.selection.anchor)) }
+        for r in block_ranges(s.text(),ends) {
+            if r.head>r.anchor { plan.changes.push(text.Change { from:r.anchor,to:r.head,text:"" }) }
+        }
+        let _=p.execute_plan(mut s,move plan,now)
+        if key=="c" { p.editor.vim.mode=.Insert }
+        return
+    }
+    if key=="o" { ends=text.Selection { anchor:ends.head,head:ends.anchor } }
+    else if key=="O" {
+        ends=text.Selection {
+            anchor:column_byte(s.text(),s.text().point_at(ends.anchor).line,column_number(s.text(),ends.head)),
+            head:column_byte(s.text(),s.text().point_at(ends.head).line,column_number(s.text(),ends.anchor))
+        }
+    } else {
+        if !(for name in ["h","j","k","l","0","^","$$","w","e","b","W","B","E","G","g","1","2","3","4","5","6","7","8","9"] { if name==key { break true } } else { false }) { return }
+        p.editor.vim.mode=.Normal
+        let step=p.editor.vim.key(s.text(),text.Selection.caret(ends.head),key,p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
+        p.editor.vim.mode=.Visual
+        if step.selection is .Some(dest) { ends.head=dest.head }
+    }
+    p.show_block(mut s,ends)
+}
+
+fn Pane.vim_screen(mut p:Pane,mut s:session.Session,key:str) -> bool needs { ui.MacTextHost,page.Shaper } {
+    let v=p.editor.vim.keys.clone()
+    let position=v=="z" && (key=="t" || key=="z" || key=="b")
+    let page_key=key=="PageDown" || key=="PageUp" || key=="HalfDown" || key=="HalfUp"
+    if !position && !page_key && key!="H" && key!="M" && key!="L" { return false }
+    if !position && v!="" { return false }
+    p.editor.vim.keys=""
+    let head=s.place.selection.head
+    let height=p.room()-24.0
+    let pitch=p.editor.source.pitch
+    let visible=std.num.max(1u64,(std.num.max(0.0,height-p.theme.top)/pitch).to_u64())
+    if position {
+        let before=if key=="t" { 0u64 } else if key=="z" { visible/2 } else { visible-1 }
+        if p.editor.live {
+            p.page.go(s.tree(),s.text(),p.page.display_place(head),8.0+before.to_f32()*pitch)
+        } else {
+            let row=s.text().point_at(head).line
+            p.editor.source.top=s.text().line_start(row.saturating_sub(before))
+            p.editor.source.layout(s.tree(),s.text(),p.theme,p.source_width(),height,head,true,0.0)
+            if p.editor.source.row(head) is .Some(i) { p.editor.source.top=p.editor.source.rows[i.saturating_sub(before)].from }
+        }
+        p.dirty=true
+        return true
+    }
+    let target=head
+    if page_key {
+        let n=if key.starts_with("Half") { std.num.max(1u64,visible/2) } else { std.num.max(1u64,visible.saturating_sub(2)) }
+        let down=key.ends_with("Down")
+        let line=s.text().point_at(head).line
+        let next=if down { std.num.min(s.text().line_count()-1,line+n) } else { line.saturating_sub(n) }
+        target=column_byte(s.text(),next,column_number(s.text(),head))
+        if p.editor.live { p.page.scroll_by(if down { pitch*n.to_f32() } else { -pitch*n.to_f32() }) }
+        else {
+            let top=s.text().point_at(p.editor.source.top).line
+            p.editor.source.top=s.text().line_start(if down { std.num.min(next,top+n) } else { top.saturating_sub(n) })
+        }
+    } else if p.editor.live {
+        let y=if key=="H" { 1.0 } else if key=="M" { height/2.0 } else { height-1.0 }
+        target=p.page.source_of(p.page.place_at(0.0,y) ?? { return true })
+    } else {
+        let start=p.editor.source.row(p.editor.source.top) ?? { return true }
+        let last=std.num.min(p.editor.source.rows.len(),start+visible)-1
+        let row=p.editor.source.rows[if key=="H" { start } else if key=="M" { (start+last)/2 } else { last }]
+        target=row.from
+        for b in s.text().bytes(row.from,row.to) { if b!=32 && b!=9 { break }; target+=1 }
+    }
+    p.select(mut s,target,false)
+    true
+}

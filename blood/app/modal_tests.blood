@@ -1,0 +1,33 @@
+namespace app
+
+test "Vim addresses reject reversed ranges and missing rows" {
+    assert ex_range("4,2delete",0,4) is .None
+    assert ex_range("1,6delete",0,4) is .None
+    assert ex_range("0delete",0,4) is .None
+    assert ex_range("%sort",1,4) is .Some(r) && r.first==0 && r.last==4 && r.action=="sort"
+    assert ex_range(".,$$join",2,4) is .Some(s) && s.first==2 && s.last==4 && s.action=="join"
+}
+
+test "Vim blocks use graphemes and clamp at short lines" {
+    let doc=text.Document.open(std.bytes.of_str("a猫c\r\nx\r\nd🎈f"),text.Options {})?
+    defer doc.close()
+    let rows=block_ranges(doc.text(),text.Selection { anchor:1,head:10 })
+    assert rows.len()==3
+    assert rows[0].anchor==1 && rows[0].head==4
+    assert rows[1].anchor==7 && rows[1].head==7
+    assert rows[2].anchor==10 && rows[2].head==14
+}
+
+test "Vim formatting keeps paragraph breaks and case outside ASCII" {
+    assert modal_case("ÅÄö猫","g~")=="åäÖ猫"
+    assert reflow("a  bb\r\nccc\r\n\r\nlast",4,"\r\n")=="a bb\r\nccc\r\n\r\nlast"
+}
+
+test "editor recount waits 150 ms from the last edit" {
+    let r=Recount {}
+    assert !r.ready(1,20)
+    assert !r.ready(1,169)
+    assert !r.ready(2,169)
+    assert !r.ready(2,318)
+    assert r.ready(2,319)
+}
