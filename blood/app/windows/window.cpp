@@ -1,4 +1,5 @@
 #include "common.h"
+#include "frame.h"
 #define _Static_assert static_assert
 #define _Alignof alignof
 #include "../../pkg/ui/ui_host_abi.h"
@@ -9,7 +10,7 @@
 struct Surface {
     int w, h;
     float scale;
-    vector<u8> pixels;
+    FramePixels pixels;
     bool visible = false, zen = false, menu_dirty = false, sidebar = false;
     HWND hwnd = nullptr;
     float minw = 0, minh = 0;
@@ -131,7 +132,7 @@ u8 *frame(u64 id, int *w, int *h, float *scale) {
     *w = s->w;
     *h = s->h;
     *scale = s->scale;
-    s->pixels.resize(4ULL * s->w * s->h);
+    s->pixels.resize(s->w,s->h);
     return s->pixels.data();
 }
 u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
@@ -370,8 +371,7 @@ void sm_select_tab(u64 host, u64 id) {
     present(host);
 }
 void sm_menu(const u8 *title, size_t n, int, u32) {
-    if (offscreen)
-        return;
+    if (offscreen && (n!=11 || memcmp(title,"Open Recent",11))) return;
     auto label = wide(title, n);
     for (size_t i = 0; i < menus.size(); i++)
         if (menus[i].label == label) {
@@ -408,9 +408,9 @@ void sm_state(int tag, u32 enabled, u32 on) {
         }
 }
 void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear) {
-    if (offscreen) return;
     int last=building;
     sm_menu((const u8 *)"Open Recent",11,0,0);
+    recent_section=building;
     menus[building].items.clear();
     recent.clear();
     std::istringstream files(string((const char *)paths,n)),titles(string((const char *)labels,count));
@@ -420,8 +420,18 @@ void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear)
         sm_item(firstRecent+int(recent.size()),(const u8 *)title.data(),title.size(),nullptr,0,0);
         recent.push_back(path);
     }
+    if (recent.empty()) sm_item(0,(const u8 *)"No Recent Files",15,nullptr,0,32);
     sm_item(clear,(const u8 *)"Clear Recent",12,nullptr,0,recent.empty()?32:0);
     building=last;
+}
+u32 sm_menu_proof(u32 which,u32 index,const u8 *title,size_t n,int tag,u32 enabled) {
+    if (!offscreen) return 0;
+    if (which==4 && index<3 && tag==0)
+        return preferences[0]==index && wide(title,n)==themes[index];
+    if (which!=0 || recent_section<0 || index>=menus[recent_section].items.size()) return 0;
+    const auto &item=menus[recent_section].items[index];
+    return item.enabled==bool(enabled) && item.title==wide(title,n) &&
+           (!enabled || (tag==0 && item.tag==firstRecent+int(index) && index<recent.size()));
 }
 void sm_popup() {
     building = -2;

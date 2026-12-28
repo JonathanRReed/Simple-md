@@ -27,10 +27,13 @@ with tempfile.TemporaryDirectory() as tmp:
         (root/sub/"draft"/"Plan.md").write_text(sub)
     state="".join(f"recent = 0 0 {root}/{sub}/draft/Plan.md\n" for sub in ("one","two"))
     linux=sys.platform=="linux" and not os.getenv("SIMPLEMD_WINE_CLI")
-    if linux:
-        drive("menu",[],["native-menus","native-row 0 0 0 Plan.md · one/draft","native-row 0 1 0 Plan.md · two/draft",
+    if sys.platform=="linux":
+        # Keep the Cocoa rows below. Check the menu actually offered by each port.
+        tray=[] if not linux else [
             "native-row 2 0 97 Settings…","native-row 2 1 2 New Window","native-row 2 2 3 New File","native-row 2 3 1 Open…",
-            "native-row 3 2 8 Source","native-row 4 1 0 Light","native-row 2 6 7 Quit SimpleMD Blood",
+            "native-row 3 2 8 Source","native-row 2 6 7 Quit SimpleMD Blood"]
+        drive("menu",[],["native-menus","native-row 0 0 0 Plan.md · one/draft","native-row 0 1 0 Plan.md · two/draft",
+            *tray,"native-row 4 1 0 Light",
             "login-state 0 0","menu 311","login-state 1 1","login-refuse 1","menu 311","login-state 1 2",
             "notice-is Could not change Launch at Login.","menu 25","native-row 4 2 0 Dark","login-state 1 2","login-refuse 0","menu 311","login-state 0 3",
             "background-notice 1 First","notice-is First","background-notice 0 Second","notice-is First",

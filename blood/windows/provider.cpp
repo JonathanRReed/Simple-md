@@ -4,6 +4,9 @@
 #include "../app/windows/editor.cpp"
 #include <cassert>
 #include <shlobj.h>
+// This provider test has no painter.
+u8 *open_pixels(int,int) { return nullptr; }
+void close_pixels(u8 *) {}
 static u64 start = 1, length = 2;
 static u64 record(u64 box, u64 op, u64 at, u64 n, u64, u64, u64, const void *, size_t,
                   const void *, size_t, float *rect, size_t) {

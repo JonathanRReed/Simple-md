@@ -13,6 +13,7 @@ struct Menu {
 };
 static vector<Menu> menus;
 static Menu popup;
+static int recent_section=-1;
 static vector<string> recent;
 constexpr int firstRecent=31000;
 static int building = -1;
@@ -55,9 +56,9 @@ static void update_menu(Surface &s) {
     if (old)
         DestroyMenu(old);
 }
+static const wchar_t *themes[] = {L"System", L"Light", L"Dark"};
 static void settings(Surface &s) {
     HMENU menu = CreatePopupMenu();
-    static const wchar_t *themes[] = {L"System", L"Light", L"Dark"};
     for (int i = 0; i < 3; i++)
         AppendMenuW(menu, preferences[0] == u32(i) ? MF_CHECKED : 0, 1 + i, themes[i]);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

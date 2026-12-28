@@ -369,7 +369,7 @@ extern void pdf_glyphs(const DWRITE_GLYPH_RUN &,float,float,float,u32);
 struct Renderer final : IDWriteTextRenderer {
     IDWriteBitmapRenderTarget *bitmap = nullptr;
     Text *text = nullptr;
-    bool paper=false;
+    bool paper=false, direct=false;
     float base = 0, scale = 1;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         *out = nullptr;
@@ -443,11 +443,49 @@ struct Spare {
     ~Spare() { if (bitmap) bitmap->Release(); }
 };
 static Spare spare;
+// The map is local to the UI thread. Each window releases its target on
+// resize or close. A nested export still obtains a separate print surface.
+static auto &targets() {
+    static auto *table=new std::map<void *,IDWriteBitmapRenderTarget *>;
+    return *table;
+}
+u8 *open_pixels(int w,int h) {
+    IDWriteBitmapRenderTarget *target=nullptr;
+    if (!interop || !params || h<2 || FAILED(interop->CreateBitmapRenderTarget(nullptr,w,h,&target))) return nullptr;
+    HDC dc=target->GetMemoryDC();
+    DIBSECTION dib{};
+    if (GetObjectW(GetCurrentObject(dc,OBJ_BITMAP),sizeof dib,&dib)==sizeof dib &&
+        dib.dsBm.bmBits && dib.dsBm.bmBitsPixel==32 && dib.dsBm.bmWidthBytes==4*w &&
+        dib.dsBm.bmHeight==h && dib.dsBmih.biCompression==BI_RGB) {
+        // GetObject can report a positive biHeight for a top-down DIB.
+        // Check channel order and orientation before exposing the pointer.
+        auto pixels=static_cast<u8 *>(dib.dsBm.bmBits);
+        if (SetPixelV(dc,0,0,RGB(1,2,3)) && SetPixelV(dc,0,h-1,RGB(9,8,7)) && GdiFlush() &&
+            pixels[0]==3 && pixels[1]==2 && pixels[2]==1 && pixels[4ULL*w*(h-1)]==7) {
+            targets()[pixels]=target;
+            return pixels;
+        }
+    }
+    target->Release();
+    return nullptr;
+}
+void close_pixels(u8 *pixels) {
+    auto it=targets().find(pixels);
+    if (it==targets().end()) return;
+    it->second->Release();
+    targets().erase(it);
+}
 extern "C" void *begin_text(int w, int h, float scale, void *pixels) {
     if (!interop || !params)
         return nullptr;
     auto r = new Renderer();
     r->scale = scale;
+    if (auto it=targets().find(pixels);it!=targets().end()) {
+        r->direct=true;
+        r->bitmap=it->second;
+        r->bitmap->SetPixelsPerDip(1);
+        return r;
+    }
     if (spare.bitmap && spare.w == w && spare.h == h) {
         r->bitmap = spare.bitmap;
         spare.bitmap = nullptr;
@@ -484,6 +522,12 @@ extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
     auto r = static_cast<Renderer *>(context);
     if (!r)
         return;
+    if (r->direct) {
+        GdiFlush();
+        for (size_t i=3;i<4ULL*w*h;i+=4) pixels[i]=255;
+        delete r;
+        return;
+    }
     HDC dc = r->bitmap->GetMemoryDC();
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
