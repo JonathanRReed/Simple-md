@@ -8,6 +8,7 @@ struct Split {
     id: u64 = 0
     revision: u64 = 0
     right: Vec<page.Page> = []
+    switched: bool = false
     focused: bool = false
     stacked: bool = false
     vertical: u32 = 50
@@ -24,6 +25,7 @@ fn Split.clear(mut s: Split) needs { page.Shaper } {
     s.web_action=""
     s.id = 0
     s.pending = 0
+    s.switched=false
     s.focused = false
     s.adjust=false
     s.dragging=false
@@ -157,6 +159,8 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
     p.page.held_knob = .None
     if p.split.focused { p.swap_reader() }
     p.split.focused = right
+    p.split.switched=true
+    p.tab_changed=true
     p.drag = .Nothing
     p.dirty = true
 }

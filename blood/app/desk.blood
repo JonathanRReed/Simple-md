@@ -631,7 +631,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 } else { d.office.settings.prefs.select(o.tag,o.host) }
             }
             10 | 11 | 12 => if d.pane_of(o.tag.to_u64(),0) is .Some(k) {
-                if o.kind==10 { d.select_tab(k) }
+                if o.kind==10 { d.choose_tab(k) }
                 else if o.kind==11 { d.close_tab(k) }
                 else { d.move_tab(k,o.host,std.num.parse_u64(path) ?? 0) }
             }

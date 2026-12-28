@@ -4,7 +4,7 @@ namespace app
 const SHARE_FILE:i32=310
 
 fn Pane.can_share(p:Pane) -> bool {
-    p.ready && !p.part && !p.missing && p.path.starts_with("/") && (!p.editor.active ||
+    !p.split.routing && p.ready && !p.part && !p.missing && p.path.starts_with("/") && (!p.editor.active ||
         (!p.editor.edited && p.editor.marked.at==ui.MAC_NONE && p.editor.recovery.is_empty()))
 }
 

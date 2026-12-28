@@ -545,6 +545,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return folds.len()==1 && folds[0].from==n.to_u64() && folds[0].to==m.to_u64()
         }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
+        "focused-reader" => {
+            let p: view Pane=d.panes[k]
+            if p.split.right.is_empty() || p.split.id==p.id { return false }
+            let i=d.pane_of(if p.split.focused { p.split.id } else { p.id },0) ?? { return false }
+            return d.panes[i].path==rest
+        }
         "split" => {
             let p: view Pane = d.panes[k]
             if rest == "closed" { return p.split.right.is_empty() }

@@ -513,7 +513,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             }
         }
         else if item.host != 0 {
-            if d.pane_of(item.host,0) is .Some(i) { d.select_tab(i) }
+            if d.pane_of(item.host,0) is .Some(i) { d.choose_tab(i) }
         } else if picker.kind == QUICK || picker.kind == PALETTE { d.open_in(item.path,host,jobs,false) }
         else { d.neighbor(k,item.path,picker.direction == 2 || ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs) }
         return

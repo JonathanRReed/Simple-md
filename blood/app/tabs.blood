@@ -42,6 +42,22 @@ fn Pane.resume(mut p: Pane) needs { Mac } {
     Mac.title(p.host,title,p.path)
 }
 
+// User navigation can focus the borrowed reader without parking its owner.
+// Commands that operate on a specific document still select its owning tab.
+fn Desk.choose_tab(mut d:Desk,k:u64) needs { Mac,ui.WindowHost,page.Shaper } {
+    let host=d.panes[k].host
+    if d.pane_of(0,host) is .Some(i) && !d.panes[i].split.right.is_empty() {
+        let id=d.panes[k].id
+        let peer=d.panes[i].split.id
+        if k==i || id==peer {
+            d.panes[i].focus_reader(id==peer)
+            if !d.office.headless && Mac.key()!=host { Mac.front(host) }
+            return
+        }
+    }
+    d.select_tab(k)
+}
+
 fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper } {
     let host = d.panes[k].host
     if !d.panes[k].selected {
@@ -98,7 +114,11 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         let count=group.len()
         let single = count == 1
         if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
-        Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink,if d.office.settings.prefs.tab_side { 1 } else { 0 })
+        let selected=d.panes[k].id
+        if d.panes[k].split.focused {
+            for j in group { if d.panes[j].id==d.panes[k].split.id { selected=d.panes[j].id } }
+        }
+        Mac.tabs(host,count,selected,d.panes[k].theme.back,d.panes[k].theme.ink,if d.office.settings.prefs.tab_side { 1 } else { 0 })
         let pins: Vec<str>=[]
         for j in group {
             if !d.panes[j].pinned { break }
@@ -145,27 +165,35 @@ fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, pag
     let host = d.panes[k].host
     let group=d.tab_indices(host)
     let at=0u64
-    for j in 0..group.len() { if group[j]==k { at=j } }
+    let active=d.panes[k].id
+    if d.panes[k].split.focused {
+        for j in group { if d.panes[j].id==d.panes[k].split.id { active=d.panes[j].id } }
+    }
+    for j in 0..group.len() { if d.panes[group[j]].id==active { at=j } }
     let n = group.len()
     match tag {
         FOCUS_TABS => if n>1 && (!d.panes[k].zen || d.panes[k].revealed) {
-            d.panes[k].tab_focus=d.panes[k].id
-            Mac.tab_focus(host,d.panes[k].id)
+            d.panes[k].tab_focus=active
+            Mac.tab_focus(host,active)
         }
         LAST_TAB => {
+            if d.panes[k].split.switched && !d.panes[k].split.right.is_empty() {
+                let right= !d.panes[k].split.focused
+                return d.panes[k].focus_reader(right)
+            }
             let id=d.panes[k].previous_tab
             for j in group {
-                if d.panes[j].id==id && d.panes[j].turn==d.panes[k].previous_turn { return d.select_tab(j) }
+                if d.panes[j].id==id && d.panes[j].turn==d.panes[k].previous_turn { return d.choose_tab(j) }
             }
         }
-        CLOSE_TAB => d.close_tab(k)
-        NEXT_TAB => d.select_tab(group[(at+1)%n])
-        PREV_TAB => d.select_tab(group[(at+n-1)%n])
+        CLOSE_TAB => d.close_tab(group[at])
+        NEXT_TAB => d.choose_tab(group[(at+1)%n])
+        PREV_TAB => d.choose_tab(group[(at+n-1)%n])
         MOVE_LEFT | MOVE_RIGHT => {
             let j = if tag==MOVE_LEFT { at.saturating_sub(1) } else { std.num.min(at+1,n-1) }
-            if d.panes[k].pinned!=d.panes[group[j]].pinned { return }
+            if d.panes[group[at]].pinned!=d.panes[group[j]].pinned { return }
             d.panes[k].tab_changed = true
-            d.panes.swap(k,group[j])
+            d.panes.swap(group[at],group[j])
         }
         DETACH => if n>1 { d.move_tab(k,0,0) }
         MERGE => {
@@ -179,7 +207,7 @@ fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, pag
         }
         _ => {
             let index = if tag == NUMBER_TAB+8 { n-1 } else { (tag-NUMBER_TAB).to_u64() }
-            if index<n { d.select_tab(group[index]) }
+            if index<n { d.choose_tab(group[index]) }
         }
     }
 }
@@ -310,7 +338,7 @@ fn Desk.tab_key(mut d: Desk,k: u64,ev: ui.engine.HostEvent) -> bool needs { ui.W
             if ev.a==13 || ev.a==32 || ev.a==127 || ev.a==63272 {
                 d.panes[k].tab_focus=0
                 Mac.tab_focus(host,0)
-                if ev.a==13 || ev.a==32 { d.select_tab(j) } else { d.close_tab(j) }
+                if ev.a==13 || ev.a==32 { d.choose_tab(j) } else { d.close_tab(j) }
                 return true
             }
         }
