@@ -38,6 +38,30 @@ priv fn ribbon(mut d: Drawing,x: f32,y: f32,u: f32,v: f32,h: f32,c: color.Rgba) 
     d.scene.fills.push(.Tris { from,len:64,color:color.Rgba { a:0.46,..c },layer:0 })
 }
 
+// Read one CSV record. A doubled quote belongs to the name, and only
+// commas outside a quoted field separate columns.
+priv fn flow_fields(row: str) -> Vec<str> {
+    let fields: Vec<str>=[]
+    let start:u64=0
+    let i:u64=0
+    let quoted=false
+    while i<=row.len() {
+        if i==row.len() || (row.byte(i)==',' && !quoted) {
+            let field=row[start..i].trim()
+            if field.starts_with("\"") && field.ends_with("\"") && field.len()>=2 {
+                let name=field[1..field.len()-1].clone()
+                if name.replace("\"\"","").contains("\"") { return [] }
+                fields.push(name.replace("\"\"","\""))
+            } else if field.contains("\"") { return [] }
+            else { fields.push(move field) }
+            if fields.len()>3 { return [] }
+            start=i+1
+        } else if row.byte(i)=='"' { quoted=!quoted }
+        i+=1
+    }
+    if quoted { [] } else { move fields }
+}
+
 fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind || a.rows.len()<2 || a.rows.len()>301 {
         problem(mut d,a.header,"expected a Sankey header and 1 to 300 flows")
@@ -48,9 +72,9 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     let gap: f32 = 230.0
     for i in 1..a.rows.len() {
         let row = a.rows[i]
-        let parts = row.text.split(",")
-        if parts.len()!=3 || row.text.contains("\"") || row.text.contains("<") {
-            problem(mut d,row.at.line,"expected plain source,target,value")
+        let parts = flow_fields(row.text)
+        if parts.len()!=3 || row.text.contains("<") {
+            problem(mut d,row.at.line,"expected source, target and value")
             return
         }
         let from = parts[0].trim()

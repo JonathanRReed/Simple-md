@@ -45,7 +45,9 @@ fn timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     }
     if periods.is_empty() { problem(mut d,a.header,"expected a time period")
         return }
-    if orientation=="TD" || orientation=="TB" {
+    let span:f32=22.0
+    for p in periods { span+=p.width+12.0 }
+    if orientation=="TD" || orientation=="TB" || (orientation=="" && span>700.0) {
         vertical_timeline(mut d,a,periods,sections,section_at,st,m)
         return
     }
@@ -122,17 +124,20 @@ priv fn vertical_timeline<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,perio
         d.items.push(Item { role:"period",text:p.text.clone(),at:p.at })
         let bottom = y+h+12.0
         let x = axis+16.0
+        let top=y
         for event in p.events {
-            let height = event.text.split("\n").len().to_f32()*size*1.35+16.0
-            let w = seq_width(event.text,m,size)+28.0
-            box(mut d,x,y,w,height,st.node_fill,3.0)
-            rule(mut d,x-14.0,y+h/2.0,x,y+h/2.0,col,true)
-            let _ = multiline(mut d,m,event.at,event.text,x+w/2.0,y+8.0,st.text,size,i.to_u32())
+            let text=measure(event.text,m,size,std.num.max(120.0,640.0-axis))
+            let height=text.h+16.0
+            let w=text.w+28.0
+            box(mut d,x,top,w,height,st.node_fill,3.0)
+            rule(mut d,x-16.0,top+height/2.0,x,top+height/2.0,col,true)
+            let _=multiline(mut d,m,event.at,std.text.join(text.lines,"\n"),x+w/2.0,top+8.0,st.text,size,i.to_u32())
             d.items.push(event.clone())
-            x+=w+16.0
-            bottom = std.num.max(bottom,y+height+12.0)
+            top+=height+8.0
+            d.scene.width=std.num.max(d.scene.width,x+w+16.0)
+            bottom=std.num.max(bottom,top+4.0)
         }
-        d.scene.width = std.num.max(d.scene.width,x)
+        d.scene.width=std.num.max(d.scene.width,x)
         y = bottom
     }
     rule(mut d,axis,44.0,axis,y,st.line,false)

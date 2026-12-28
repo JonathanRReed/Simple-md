@@ -23,6 +23,7 @@ struct Graph {
     show_branches: bool = true
     show_commits: bool = true
     table: bool = false
+    multiplicities: bool = false
     nodes: Vec<mermaid.FlowNode> = []
     edges: Vec<mermaid.FlowEdge> = []
     groups: Vec<mermaid.Subgraph> = []
@@ -257,6 +258,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let last = g.edges.len()-1
             if er || (words[k].starts_with("<|") || words[k].starts_with("o")) { g.edges[last].head_from = .None }
             if er || (words[k].ends_with("|>") || words[k].ends_with("o")) { g.edges[last].head_to = .None }
+            if !er && (k==2 || j>k+1) { g.multiplicities=true }
             d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
         } else if s.starts_with("<<") && words.len()>1 {
             let i = entity(mut g,after(s,">>"))
@@ -324,6 +326,11 @@ fn decorate<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
     let er = d.kind=="erDiagram"
     let rels: Vec<Item> = []
     for e in d.items { if e.role=="relation" { rels.push(e.clone()) } }
+    let fan=Vec.filled(d.scene.nodes.len(),0u64)
+    for edge in d.scene.edges {
+        if edge.from_subgraph is .None { fan[edge.from.index()]+=1 }
+        if edge.to_subgraph is .None { fan[edge.to.index()]+=1 }
+    }
     for i in 0..std.num.min(rels.len(),d.scene.edges.len()) {
         let path = d.scene.edges[i].waypoints
         let n = path.len()
@@ -344,8 +351,14 @@ fn decorate<M: mermaid.TextMeasure>(mut d: Drawing,st: mermaid.Style,m: M) {
                 let len = std.num.max(1.0,std.f32.hypot(q.x-p.x,q.y-p.y))
                 let u = (q.x-p.x)/len
                 let v = (q.y-p.y)/len
-                let x = p.x+23.0*u-18.0*v
-                let y = std.num.max(1.0,p.y+23.0*v+16.0*u-9.0)
+                // Keep the number beside its diamond, before the curves
+                // diverge. Farther out, a free spot may belong to a neighbor.
+                let edge=d.scene.edges[i]
+                let index=if first { edge.from.index() } else { edge.to.index() }
+                let near=index<fan.len() && fan[index]>=3
+                let along=if near { 5.0+st.font_pt*0.675 } else { 23.0 }
+                let x=p.x+along*u-18.0*v
+                let y=std.num.max(1.0,p.y+along*v+16.0*u-st.font_pt*0.675)
                 let w = seq_width(value,m,st.font_pt)
                 let h = st.font_pt*1.35
                 if !clear_of_edges(d.scene,mermaid.Rect.new(x-w/2.0,y,w,h)) {

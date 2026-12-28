@@ -9,7 +9,7 @@ fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     }
     let fields: Vec<Item> = []
     let next: u64 = 0
-    let unit: f32 = 28.0
+    let unit: f32 = 19.0
     let top: f32 = 8.0
     let title = ""
     let lines: u64 = 1
@@ -57,7 +57,7 @@ fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     if fields.is_empty() || unit>30000.0 { problem(mut d,a.header,"expected fields that fit a packet row")
         return }
     let size = st.font_pt
-    let width = unit*32.0
+    let width = unit*std.num.min(next,32u64).to_f32()
     let height = size*(0.85+1.35*lines.to_f32())
     let pitch = size*2.3+height
     d.scene.width = width+24.0
