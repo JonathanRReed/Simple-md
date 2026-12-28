@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run from blood on a Linux test machine. Only disposable inputs and profiles."""
+"""Run headless proofs from blood on Linux or macOS. Only disposable inputs and profiles."""
 
 import concurrent.futures
 import os
@@ -8,13 +8,13 @@ import subprocess
 import sys
 import tempfile
 
-assert sys.platform == "linux"
+assert sys.platform in ("linux", "darwin")
 exe = Path(sys.argv[1]).resolve()
 proof = Path("app/proof")
-logs = Path("build/linux-proofs")
+logs = Path(f"build/{sys.platform}-proofs")
 logs.mkdir(exist_ok=True, parents=True)
-# The proof scripts require the Mac queue marker. Here the entire machine
-# belongs to this run, with at most two processes driving an app at once.
+# The proof scripts require the Mac queue marker. Here the runner owns its
+# disposable environment, with at most two processes driving an app at once.
 names = """
 atlases callers clear_history cli clipboard_parity
 daily_alias daily_assets daily_boundaries daily_changes daily_clicks daily_commands
@@ -28,45 +28,61 @@ daily_open_failure daily_operators daily_pagination daily_palette daily_panes
 daily_patterns daily_public_images daily_quick_paths daily_reader_focus daily_reopen
 daily_scope daily_search_limits daily_sidebar daily_streams daily_tables daily_tabs
 daily_task_focus daily_tasks daily_unsaved daily_urls daily_vim_search daily_widgets daily_zoom
-fault_cut panel split_bullets find_board find_highlights find_read fragment_output
+fault_cut format_edges panel panel_fields panel_matrix split_bullets find_board find_highlights find_read fragment_output
 github live read_fences type_roles hostile html_export inert_documents launch_limits link_limits live_numbers look_keys
 mode_place nav_controls nav_read night_edits night_pages note_routes outline_levels output_job
 output_words paths picture_choices pin_paths profile_files reader_edits reader_keys review_keys
 selection_keys side_keys source_keys tab_keys tab_layout tab_panes table_keys
-vim_reference welcome window_state writing_bytes writing_edges writing_parity
+vim_focus vim_reference welcome welcome_history window_state writing_bytes writing_edges writing_parity
 chart large printed run cli_export export_details github_writing github_articles image_budget
-daily_static daily_formulas daily_mdx mdx_writing install_command
+daily_static daily_formulas daily_mdx mdx_writing install_command import_settings scheme_open sidebar_frames
 daily_web night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch
 night_motion night_navigation night_offer night_quick night_screen night_side night_source
 night_spelling night_tabs night_tracks night_vim night_vim_keys
 """.split()
 
 
+def select_names(args):
+    if len(args) == 2 and args[0] == "--shard":
+        index, total = map(int, args[1].split("/"))
+        assert 1 <= index <= total
+        return [name for i, name in enumerate(names) if i % total == index - 1]
+    return args or names
+
+
 def run(name):
     script = proof / (name + ".py")
-    cmd = [sys.executable, "-B", script, exe] if script.exists() else ["sh", proof / name, exe]
-    with tempfile.TemporaryDirectory() as root, (logs / name).open("w") as log:
-        if name in ("night_pages", "run"):
-            cmd.append(root)
-        env = dict(
-            os.environ,
-            MAC_SLOT_HELD="linux",
-            HOME=root,
-            SIMPLEMD_BLOOD_HOME=root + "/home",
-            SIMPLEMD_BLOOD_DRAW="cpu",
-            TMPDIR=root,
-        )
-        try:
-            result = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
-            status = "FAIL" if result.returncode else "PASS"
-        except subprocess.TimeoutExpired:
-            status = "TIMEOUT"
-        print(status, name, flush=True)
+    cmd = [sys.executable, "-B", str(script), str(exe)] if script.exists() else ["sh", str(proof / name), str(exe)]
+    with tempfile.TemporaryDirectory() as root:
+        log_path = logs / name
+        with log_path.open("w") as log:
+            if name in ("night_pages", "run"):
+                cmd.append(root)
+            env = dict(
+                os.environ,
+                MAC_SLOT_HELD=sys.platform,
+                HOME=root,
+                SIMPLEMD_BLOOD_HOME=root + "/home",
+                SIMPLEMD_BLOOD_DRAW="cpu",
+                SIMPLEMD_LIVE_PICTURES=root + "/live",
+                TMPDIR=root,
+            )
+            try:
+                result = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
+                status = "FAIL" if result.returncode else "PASS"
+            except subprocess.TimeoutExpired:
+                status = "TIMEOUT"
+        if status != "PASS":
+            tail = log_path.read_text(errors="replace").splitlines()[-30:]
+            print(f"{status} {name}\n" + "\n".join(f"  | {line}" for line in tail), flush=True)
+        else:
+            print(status, name, flush=True)
         return status == "PASS"
 
 
-print("load", os.getloadavg(), flush=True)
+chosen = select_names(sys.argv[2:])
+print("load", os.getloadavg(), "count", len(chosen), flush=True)
 with concurrent.futures.ThreadPoolExecutor(2) as pool:
-    results = list(pool.map(run, sys.argv[2:] or names))
+    results = list(pool.map(run, chosen))
 print("passed", sum(results), "of", len(results), "load", os.getloadavg())
 sys.exit(not all(results))
