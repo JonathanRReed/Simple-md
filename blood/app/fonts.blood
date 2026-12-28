@@ -1,0 +1,25 @@
+namespace app
+
+fn fallback_families(field:i32,name:str,reading:str) -> Vec<str> {
+    if field==19 { return ["SF Mono","Cascadia Mono","Menlo","Consolas","ui-monospace"] }
+    if name.lower()=="new york" { return ["ui-serif","serif"] }
+    if field==18 && name.lower()!=reading.lower() { return ["system-ui","sans-serif"] }
+    ["Iowan Old Style","Sitka Text","Constantia","Noto Serif","Liberation Serif","Georgia","serif"]
+}
+
+// Resolve a copy only for layout. Do not replace the configured family when
+// a document arrives from a machine with different fonts.
+fn Preferences.display_fonts(p:Preferences) -> Preferences needs { Mac } {
+    let effective=p
+    for (field,family) in [(10i32,p.reading_font),(18,p.writing_font),(19,p.code_font)] {
+        if family.count==0 { continue }
+        let name=family.name()
+        if Mac.has_family(name)!=0 { continue }
+        for face in fallback_families(field,name,p.reading_font.name()) {
+            if Mac.has_family(face)==0 { continue }
+            let _=effective.choose_font(field,face,true)
+            break
+        }
+    }
+    effective
+}

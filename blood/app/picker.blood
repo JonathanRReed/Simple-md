@@ -16,6 +16,7 @@ struct Choice {
 }
 
 struct Picker {
+    tab_drag:TabDrag=TabDrag {}
     section: FolderSection = FolderSection {}
     pan_x:f32 = 0.0
     pan_y:f32 = 0.0
@@ -39,6 +40,7 @@ struct Picker {
     everywhere: bool = false
     scope_focus: bool = false
     known: Map<str,bool> = Map.new()
+    home:str=""
     roots: Vec<str> = []
     initial: u64 = 0
     items: Vec<Choice> = []
@@ -57,8 +59,14 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
         p.items.push(Choice { title:name_of(dir),hint:"",folder:true,path:dir })
         return
     }
-    let hint=if p.kind==QUICK { quick_parent(path,p.roots) } else { name_of(folder_of(path)) }
+    let hint=if p.kind==QUICK { quick_parent(path,p.roots,p.home) } else { name_of(folder_of(path)) }
     p.items.push(Choice { title:name_of(path),hint,host,path:path.clone() })
+}
+
+// Translate only displayed shortcut labels, never a path or note.
+fn shortcut_label(key: str) -> str {
+    if std.os.target_os()!=0u8 { return key.clone() }
+    key.replace("⌘","Ctrl+").replace("⌥","Alt+").replace("⇧","Shift+").replace("⌃","Ctrl+")
 }
 
 fn MenuEntry.hint(e: MenuEntry) -> str {
@@ -98,7 +106,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if t == SMALL_TEXT && (state.github || state.size <= 10) { continue }
         if t == BIG_TEXT && (state.github || state.size >= 40) { continue }
         if t == LOAD_PICTURES {
-            if state.web { p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t }) }
+            if state.web && !(for item in p.items { if item.tag==LOAD_PICTURES { break true } } else { false }) { p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t }) }
             continue
         }
         if t == PICTURE && !state.reader && !state.preview { continue }
@@ -263,7 +271,7 @@ fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
 
 fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = "") needs { Mac } {
     if kind == SIBLINGS && !d.menu_for(k).folders { return }
-    let picker = Picker { kind, everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
+    let picker = Picker { kind, home:d.office.home.clone(), everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
     if kind==TAB_LIST {
         if d.panes[k].split.id!=0 { return }
         d.panes[k].outline=Outline {}
@@ -280,6 +288,9 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
             else { picker.file(tab.path,tab.id) }
         }
         for pane in d.panes { if pane.host!=d.panes[k].host { picker.file(pane.path,pane.id) } }
+        if d.panes[k].web.action!="" {
+            picker.items.push(Choice { title:d.panes[k].web.action.clone(),hint:"This file",tag:LOAD_PICTURES })
+        }
         for r in d.office.settings.recent { picker.file(r.path,0) }
         let state=d.menu_for(k)
         if state.editing && paper_of(papers,d.panes[k].id) is .Some(i) {
@@ -404,6 +415,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     } else if ev.kind == 7 {
         if ev.a == 27 {
             if picker.kind==TAB_LIST { d.office.settings.prefs.tab_collapsed=true }
+            if !picker.docked { d.panes[k].motion.exit=.Some(move picker) }
             return d.panes[k].dismiss_picker()
         }
         if picker.kind==TAB_LIST && picker.query=="" && ev.mods==0 && (ev.a==127 || ev.a==63272) && picker.selected<picker.rows.len() {
@@ -444,7 +456,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                 return d.neighbor(k,row.path,ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs)
             }
         }
-        if ev.kind==4 && !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
+        if ev.kind==4 && !r.holds(ev.a.to_f32()/16.0, y) {
+            if !picker.docked { d.panes[k].motion.exit=.Some(move picker) }
+            return d.panes[k].dismiss_picker()
+        }
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
             if row < picker.rows.len() {
@@ -466,6 +481,9 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if d.pane_of(item.host,0) is .Some(j) {
                 d.select_tab(j)
                 d.pick(j,TAB_LIST,papers)
+                if ev.kind==4 && (ev.mods>>16)&3==0 && picker.query=="" {
+                    d.panes[j].picker.tab_drag=TabDrag { source:item.host,y:ev.b.to_f32()/16.0 }
+                }
             }
             return
         }
@@ -502,6 +520,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 {
+            if item.tag==LOAD_PICTURES && (picker.revision!=d.panes[k].revision || item.title!=d.panes[k].web.action) { return }
             if document_edit(item.tag) || field_command(item.tag) {
                 d.panes[k].outline.focus=false
                 d.panes[k].find.focus=false
@@ -523,7 +542,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             }
         }
         else if item.host != 0 {
-            if d.pane_of(item.host,0) is .Some(i) { d.select_tab(i) }
+            if d.pane_of(item.host,0) is .Some(i) { d.choose_tab(i) }
         } else if picker.kind == QUICK || picker.kind == PALETTE { d.open_in(item.path,host,jobs,false) }
         else { d.neighbor(k,item.path,picker.direction == 2 || ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs) }
         return
@@ -600,7 +619,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let (name_query,parent_query)=if p.kind==QUICK { quick_terms(item.title,p.query) } else { (p.query.clone(),"") }
         s.result_title(title,name_query,weight,ink,box(x,y,right-x-hint,ROW))
         if hint == 0.0 { y += 32.0; continue }
-        let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else { item.hint.clone() }
+        let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else if p.kind==PALETTE && item.tag!=0 { shortcut_label(item.hint) } else { item.hint.clone() }
         let width = s.measure_hint(detail,muted)
         s.result_title(detail,parent_query,400,muted,box(right-std.num.min(hint,width),y,hint,ROW),12.0)
         y += 32.0
@@ -679,8 +698,9 @@ fn Desk.scan_picker(mut d: Desk,k: u64,papers: Vec<Paper>,mut picker: Picker) ne
     }
 }
 
-// Until the index supplies a project root, show just the immediate folder.
-fn quick_parent(path: str, roots:[str]) -> str {
+// A project relative name takes precedence. Use a component boundary
+// before replacing the home prefix, including for non-ASCII home names.
+fn quick_parent(path:str,roots:[str],home:str="") -> str {
     let folder=folder_of(path)
     for root in roots {
         if !folder.starts_with(root) { continue }
@@ -703,6 +723,10 @@ fn quick_parent(path: str, roots:[str]) -> str {
             left-=size
         }
         return "${prefix}…${label[end..label.len()]}"
+    }
+    if home.starts_with("/") && home!="/" {
+        if folder==home { return "~" }
+        if folder.starts_with("$home/") { return "~${folder[home.len()..folder.len()]}" }
     }
     name_of(folder)
 }

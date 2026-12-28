@@ -42,6 +42,22 @@ fn Pane.resume(mut p: Pane) needs { Mac } {
     Mac.title(p.host,title,p.path)
 }
 
+// User navigation can focus the borrowed reader without parking its owner.
+// Commands that operate on a specific document still select its owning tab.
+fn Desk.choose_tab(mut d:Desk,k:u64) needs { Mac,ui.WindowHost,page.Shaper } {
+    let host=d.panes[k].host
+    if d.pane_of(0,host) is .Some(i) && !d.panes[i].split.right.is_empty() {
+        let id=d.panes[k].id
+        let peer=d.panes[i].split.id
+        if k==i || id==peer {
+            d.panes[i].focus_reader(id==peer)
+            if !d.office.headless && Mac.key()!=host { Mac.front(host) }
+            return
+        }
+    }
+    d.select_tab(k)
+}
+
 fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper } {
     let host = d.panes[k].host
     if !d.panes[k].selected {
@@ -56,6 +72,9 @@ fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper 
             }
             d.panes[k].previous_tab=d.panes[i].id
             d.panes[k].previous_turn=d.panes[i].turn
+            if d.panes[i].picker.kind==TAB_LIST {
+                d.panes[k].motion.tab=d.panes[i].motion.tab
+            }
             d.panes[i].park()
             let stage = std.mem.replace(mut d.panes[i].stage,Stage.new())
             d.panes[k].stage = move stage
@@ -98,7 +117,12 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         let count=group.len()
         let single = count == 1
         if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
-        Mac.tabs(host,count,d.panes[k].id,d.panes[k].theme.back,d.panes[k].theme.ink,if d.office.settings.prefs.tab_side { 1 } else { 0 })
+        let selected=d.panes[k].id
+        if d.panes[k].split.focused {
+            for j in group { if d.panes[j].id==d.panes[k].split.id { selected=d.panes[j].id } }
+        }
+        Mac.tabs(host,count,selected,d.panes[k].theme.back,d.panes[k].theme.ink,
+            (if d.office.settings.prefs.tab_side { 1u32 } else { 0 }) | if d.panes[k].theme.family==3 { 2u32 } else { 0 })
         let pins: Vec<str>=[]
         for j in group {
             if !d.panes[j].pinned { break }
@@ -108,6 +132,10 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         for i in 0..group.len() {
             let other: view Pane=d.panes[group[i]]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
+            if d.panes[k].split.id!=0 {
+                if other.id==d.panes[k].id { flags|=if d.panes[k].split.stacked { 16 } else { 4 } }
+                if other.id==d.panes[k].split.id { flags|=if d.panes[k].split.stacked { 32 } else { 8 } }
+            }
             Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 },if other.pinned { labels[i].clone() } else { "" })
         }
         let top = Mac.top(host)
@@ -126,7 +154,14 @@ fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper }
             if j!=k && !d.panes[j].closing { return d.select_tab(j) }
         }
         d.panes[k].tell("Unpin this tab to close it.")
-    } else { d.panes[k].closing = true }
+    } else {
+        // Only swap clean readers. A close that still needs a decision
+        // must retain its original focus and both documents.
+        if !d.panes[k].editor.edited && d.panes[k].editor.client==0 {
+            d.replace_reader(k)
+        }
+        d.panes[k].closing=true
+    }
 }
 
 // Pinning and unpinning append to the new section. Leave every other
@@ -145,27 +180,35 @@ fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, pag
     let host = d.panes[k].host
     let group=d.tab_indices(host)
     let at=0u64
-    for j in 0..group.len() { if group[j]==k { at=j } }
+    let active=d.panes[k].id
+    if d.panes[k].split.focused {
+        for j in group { if d.panes[j].id==d.panes[k].split.id { active=d.panes[j].id } }
+    }
+    for j in 0..group.len() { if d.panes[group[j]].id==active { at=j } }
     let n = group.len()
     match tag {
         FOCUS_TABS => if n>1 && (!d.panes[k].zen || d.panes[k].revealed) {
-            d.panes[k].tab_focus=d.panes[k].id
-            Mac.tab_focus(host,d.panes[k].id)
+            d.panes[k].tab_focus=active
+            Mac.tab_focus(host,active)
         }
         LAST_TAB => {
+            if d.panes[k].split.switched && !d.panes[k].split.right.is_empty() {
+                let right= !d.panes[k].split.focused
+                return d.panes[k].focus_reader(right)
+            }
             let id=d.panes[k].previous_tab
             for j in group {
-                if d.panes[j].id==id && d.panes[j].turn==d.panes[k].previous_turn { return d.select_tab(j) }
+                if d.panes[j].id==id && d.panes[j].turn==d.panes[k].previous_turn { return d.choose_tab(j) }
             }
         }
-        CLOSE_TAB => d.close_tab(k)
-        NEXT_TAB => d.select_tab(group[(at+1)%n])
-        PREV_TAB => d.select_tab(group[(at+n-1)%n])
+        CLOSE_TAB => d.close_tab(group[at])
+        NEXT_TAB => d.choose_tab(group[(at+1)%n])
+        PREV_TAB => d.choose_tab(group[(at+n-1)%n])
         MOVE_LEFT | MOVE_RIGHT => {
             let j = if tag==MOVE_LEFT { at.saturating_sub(1) } else { std.num.min(at+1,n-1) }
-            if d.panes[k].pinned!=d.panes[group[j]].pinned { return }
+            if d.panes[group[at]].pinned!=d.panes[group[j]].pinned { return }
             d.panes[k].tab_changed = true
-            d.panes.swap(k,group[j])
+            d.panes.swap(group[at],group[j])
         }
         DETACH => if n>1 { d.move_tab(k,0,0) }
         MERGE => {
@@ -179,7 +222,7 @@ fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, pag
         }
         _ => {
             let index = if tag == NUMBER_TAB+8 { n-1 } else { (tag-NUMBER_TAB).to_u64() }
-            if index<n { d.select_tab(group[index]) }
+            if index<n { d.choose_tab(group[index]) }
         }
     }
 }
@@ -310,7 +353,7 @@ fn Desk.tab_key(mut d: Desk,k: u64,ev: ui.engine.HostEvent) -> bool needs { ui.W
             if ev.a==13 || ev.a==32 || ev.a==127 || ev.a==63272 {
                 d.panes[k].tab_focus=0
                 Mac.tab_focus(host,0)
-                if ev.a==13 || ev.a==32 { d.select_tab(j) } else { d.close_tab(j) }
+                if ev.a==13 || ev.a==32 { d.choose_tab(j) } else { d.close_tab(j) }
                 return true
             }
         }
@@ -412,6 +455,7 @@ fn Desk.probe_pins(mut d: Desk) needs { Mac } {
         if path.len()>8192 || (d.office.guard!="" && Mac.allowed(d.office.guard,path)==0) { continue }
         if for p in d.panes { if p.path==path { break true } } else { false } { continue }
         d.office.pin_probes+=1
+        if d.office.headless && path==d.office.held_pin { d.office.blocked_pin=.Some((host,i.to_i32())); continue }
         Mac.probe_pin(host,i.to_i32(),path)
     }
 }
@@ -467,10 +511,24 @@ fn Desk.finish_pin_launch(mut d: Desk) needs { Mac,ui.WindowHost,page.Shaper } {
 
 fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
     let items:Vec<Choice>=[]
-    for j in d.tab_indices(host) {
+    let group=d.tab_indices(host)
+    let paths:Vec<Recent>=[]
+    let counts:Map<str,u64>=Map.new()
+    for j in group {
+        let path=d.panes[j].path.clone()
+        if path=="" { continue }
+        let name=name_of(path)
+        let count=counts.get(name) ?? 0
+        counts.insert(name,count+1)
+        paths.push(Recent { path,place:0,down:0.0 })
+    }
+    for j in group {
         let tab:view Pane=d.panes[j]
         let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
-        let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { name_of(folder_of(tab.path)) }
+        let duplicate=(counts.get(title) ?? 0)>1
+        let folder=if duplicate { recent_folder(tab.path,paths) } else { name_of(folder_of(tab.path)) }
+        let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { folder.clone() }
+        if duplicate && (tab.editor.edited || tab.pinned) { title="$folder · $title" }
         items.push(Choice { title,hint,host:tab.id,path:tab.path.clone(),pinned:tab.pinned,edited:tab.editor.edited })
     }
     items
@@ -481,4 +539,80 @@ fn Picker.update_tabs(mut p:Picker,move items:Vec<Choice>,active:u64) {
     p.items=move items
     p.filter()
     for i in 0..p.rows.len() { if p.items[p.rows[i]].host==keep { p.selected=i; break } }
+}
+
+// A native request is distinct from an explicit command-line editor job,
+// which may name arbitrary text, such as a version control message.
+fn native_text_path(path:str) -> bool {
+    if path=="" || path.contains("\n") || path.contains("\r") { return false }
+    let name=name_of(path)
+    if name=="" { return false }
+    if markdown_path(name) || name.lower().ends_with(".txt") { return true }
+    for i in 1..name.len() { if name.byte(i)==46 { return false } }
+    true
+}
+
+// Both strips identify the origin and target by document ID. The mouse may
+// cross other tabs, or another tab may close, before the release arrives.
+fn Desk.place_tab(mut d:Desk,host:u64,source:u64,target:u64,after:bool) {
+    if source==target || source==0 || target==0 { return }
+    let from=d.pane_of(source,0) ?? { return }
+    let near=d.pane_of(target,0) ?? { return }
+    if d.panes[from].host!=host || d.panes[near].host!=host || d.panes[from].closing || d.panes[near].closing { return }
+    let pinned=d.panes[near].pinned
+    let path=d.panes[from].path.clone()
+    if pinned && (!path.starts_with("/") || d.panes[from].missing || !d.panes[from].editor.authorized) { return }
+    if pinned!=d.panes[from].pinned {
+        d.office.settings.pin(path,pinned)
+        d.panes[from].pinned=pinned
+    }
+    let slot=if after { near+if from>near { 1u64 } else { 0u64 } }
+        else { near-if from<near { 1u64 } else { 0u64 } }
+    let index=from
+    while index<slot { d.panes.swap(index,index+1); index+=1 }
+    while index>slot { d.panes.swap(index,index-1); index-=1 }
+    d.panes[index].tab_changed=true
+    if pinned {
+        d.office.settings.pin(path,false)
+        let order=d.office.settings.pin_order(d.panes[d.pane_of(target,0) ?? { return }].path)
+        let p=std.num.min(order+if after { 1u64 } else { 0u64 },d.office.settings.pins.len())
+        d.office.settings.pins.push(path.clone())
+        let i=d.office.settings.pins.len()-1
+        while i>p { d.office.settings.pins.swap(i-1,i); i-=1 }
+    }
+}
+
+struct TabDrag { source:u64=0,target:u64=0,after:bool=false,y:f32=0.0,edge:f32=0.0 }
+
+fn Desk.drag_sidebar(mut d:Desk,k:u64,ev:ui.engine.HostEvent) -> bool {
+    let drag=d.panes[k].picker.tab_drag
+    if drag.source==0 { return false }
+    if ev.kind==7 && ev.a==27 {
+        d.panes[k].picker.tab_drag=TabDrag {}
+        d.panes[k].dirty=true
+        return true
+    }
+    if ev.kind!=3 && ev.kind!=5 { return false }
+    let g:view Picker=d.panes[k].picker
+    let r=g.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top)
+    let x=ev.a.to_f32()/16.0
+    let y=ev.b.to_f32()/16.0
+    drag.target=0
+    if r.holds(x,y) && y>=r.y+g.head() && std.f32.abs(y-drag.y)>=4.0 {
+        let row=((y-r.y-g.head())/ROW).to_u64()
+        let i=g.first(r)+row
+        if i<g.rows.len() {
+            let top=r.y+g.head()+row.to_f32()*ROW
+            drag.target=g.items[g.rows[i]].host
+            drag.after=y>=top+ROW*0.5
+            drag.edge=top+if drag.after { ROW } else { 0.0 }
+        }
+    }
+    d.panes[k].dirty=true
+    if ev.kind==5 {
+        d.panes[k].picker.tab_drag=TabDrag {}
+        let host=d.panes[k].host
+        d.place_tab(host,drag.source,drag.target,drag.after)
+    } else { d.panes[k].picker.tab_drag=drag }
+    true
 }

@@ -23,6 +23,9 @@ for mode in (51, 59, 84):
                    "menu 10", "clipboard-is 猫", "menu 55", "menu 13", "menu 10", "clipboard-is Bold",
                    "type New", "menu 13", "menu 10", "clipboard-is New"]
         cases.append((f"test{mode}x{tag}", [raw], [*start, *opened, *actions, source(raw), "carets 0,4"]))
+    vim = [f"menu {mode}", "menu 167", "writing-select 0 4", "key 27 0", "type :", "vim-mode :"]
+    cases.append((f"vim{mode}", ["Keep"], [*vim, "menu 62", "menu 57", source("Keep"), "vim-mode :",
+        "private-paste s/K/B/", "menu 12", source("Keep"), "vim-mode :s/K/B/", "key 13 0", source("Beep"), "menu 167"]))
     tags = [*range(62,70), 72, 73, 99, *range(130,167), 195, 196]
     cases.append((f"block{mode}", ["Keep"], [*start,"menu 36","type Bold",
         *[action for tag in tags for action in (f"menu {tag}", "picker-query Bold", source("Keep"), "carets 0,4")]]))

@@ -276,6 +276,11 @@ fn Pane.rail_hit(p: Pane,y: f32) -> Option<u64> {
     best
 }
 
+fn rail_ink(theme:page.Theme,active:bool) -> u32 {
+    if active { return theme.link }
+    if theme.family==3 { theme.muted } else { page.mix(theme.muted,theme.back,76) }
+}
+
 fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
     if !p.has_rail() { return }
     let room=p.room()
@@ -300,10 +305,12 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
     let here=p.page.reading().0
     let active=marks[0].0
     for (at,_) in marks { if at<=here { active=at } }
+    let target=down+rail_y(active,p.page.len,room)
+    p.motion.rail.aim(target,p.motion.now,160,p.motion.enabled)
     for (at,level) in marks {
-        let y=down+rail_y(at,p.page.len,room)
+        let y=if at==active { p.motion.rail.current } else { down+rail_y(at,p.page.len,room) }
         let on=at==active
-        let ink=if on { page.solid(p.theme.link,255) } else { page.solid(p.theme.muted,if p.theme.family==3 { 255 } else { 120 }) }
+        let ink=page.solid(rail_ink(p.theme,on),255)
         let w=16.0-level.to_f32()*1.8
         let mark=box(left+8.0,y,w,if on { 2.0 } else { 1.0 })
         p.stage.quad(plain(mark,all,ink,0,0.5),true)

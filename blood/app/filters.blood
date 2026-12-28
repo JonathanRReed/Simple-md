@@ -53,10 +53,21 @@ fn filter_command(mut field: ui.TextField, mut query: str, tag: i32, paste: str,
     query=field.value.clone()
 }
 
+priv fn Desk.pasted_line(d: Desk, host: u64) -> str needs { ui.WindowHost } {
+    if d.office.testing || d.office.headless { return first_line(d.office.copied) }
+    let buf=Vec.filled<u8>(2048,0)
+    let n=ui.WindowHost.clipboard_read(host,mut buf)
+    first_line(std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n,2048)]))
+}
+
 fn Desk.panel_command(mut d: Desk, k: u64, papers: Vec<Paper>, tag: i32) -> bool needs { Mac, ui.WindowHost } {
     if !field_command(tag) && !document_edit(tag) { return false }
     let kind=d.panes[k].panel_focus()
     let host=d.panes[k].host
+    if kind==0 && d.panes[k].editor.vim.seeking!="" {
+        if tag==PASTE { d.panes[k].editor.vim.seeking.push(d.pasted_line(host)); d.panes[k].dirty=true }
+        return true
+    }
     if kind==0 { return d.panes[k].editor.search && Mac.field_action(host,tag)!=0 }
     if kind==PICTURE { return tag!=COPY || !d.panes[k].picker.diagram_open() }
     if kind==FOCUS_TABS || d.panes[k].picker.scope_focus || !field_command(tag) { return true }
@@ -67,15 +78,7 @@ fn Desk.panel_command(mut d: Desk, k: u64, papers: Vec<Paper>, tag: i32) -> bool
             else { p.picker.field.selected() }
         if value=="" || !p.write_copy(mut d.office,value) || tag==COPY { return true }
     }
-    let paste=""
-    if tag==PASTE {
-        if d.office.testing || d.office.headless { paste=first_line(d.office.copied) }
-        else {
-            let buf=Vec.filled<u8>(2048,0)
-            let n=ui.WindowHost.clipboard_read(host,mut buf)
-            paste=first_line(std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n,2048)]))
-        }
-    }
+    let paste=if tag==PASTE { d.pasted_line(host) } else { "" }
     d.panes[k].dirty=true
     if kind==FIND {
         filter_command(mut d.panes[k].find.field,mut d.panes[k].find.query,tag,paste,kind)

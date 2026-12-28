@@ -3,6 +3,9 @@ namespace app
 
 /// The lists of one frame. They are kept and filled again.
 pub struct Stage {
+    arrow:f32=1.0
+    control_mix:f32=1.0
+    opacity:u32=255
     quads: Vec<ui.engine.QuadInst>
     icons: Vec<ui.engine.IconRun>
     runs: Vec<ui.engine.TextRun>
@@ -36,7 +39,7 @@ pub fn color(rgba: u32) -> ui.Color { ui.Color.from_rgb(rgba >> 8, (rgba & 255).
 pub fn Stage.quad(mut s: Stage, q: page.Quad, over: bool) {
     if q.at.w <= 0.0 || q.at.h <= 0.0 || q.clip.w <= 0.0 || q.clip.h <= 0.0 { return }
     let flags = if over { ui.engine.QUAD_OVERLAY } else { 0u32 }
-    s.quads.push(ui.engine.quad(rect(q.at), rect(q.clip), ui.engine.QUAD_RECT, flags, 0.0, q.line, color(q.fill), color(q.edge), 0.0, 0.0, 0.0, 1.0).with_radii(q.radii[0], q.radii[1], q.radii[2], q.radii[3]))
+    s.quads.push(ui.engine.quad(rect(q.at), rect(q.clip), ui.engine.QUAD_RECT, flags, 0.0, q.line, color(s.fade(q.fill)), color(s.fade(q.edge)), 0.0, 0.0, 0.0, 1.0).with_radii(q.radii[0], q.radii[1], q.radii[2], q.radii[3]))
 }
 
 /// A line that `mactext` keeps, with its baseline at `base`.
@@ -44,14 +47,14 @@ pub fn Stage.words(mut s: Stage, w: page.Words, over: bool) {
     // The renderer clips at the box of the run, which has to hold every letter that sticks out.
     let up: f32 = 200.0
     let box = ui.Rect.new(w.x - 16.0, w.base - up, 100_000.0, up + 200.0)
-    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, if over { 128 } else { 0 }, 0, 0, 0, 255))
+    s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, if over { 128 } else { 0 }, 0, 0, 0, s.opacity.to_u8()))
 }
 
 /// An SF Symbol.
 pub fn Stage.symbol(mut s: Stage, name: str, x: f32, y: f32, size: f32, rgba: u32, clip: page.Rect, weight: u8, over: bool) {
     let off = s.names.len().to_u32()
     s.names.push_str(name)
-    s.icons.push(ui.engine.icon_symbol(ui.Rect.new(x, y, size, size), rect(clip), off, name.len().to_u32(), size, weight, over, (rgba >> 24).to_u8(), ((rgba >> 16) & 255).to_u8(), ((rgba >> 8) & 255).to_u8(), (rgba & 255).to_u8()))
+    s.icons.push(ui.engine.icon_symbol(ui.Rect.new(x, y, size, size), rect(clip), off, name.len().to_u32(), size, weight, over, (rgba >> 24).to_u8(), ((rgba >> 16) & 255).to_u8(), ((rgba >> 8) & 255).to_u8(), (s.fade(rgba) & 255).to_u8()))
 }
 
 priv fn symbol_of(name: u32) -> str {
@@ -99,8 +102,8 @@ pub fn Stage.page(mut s: Stage, mut photos: Photos, z: f32, down: f32) {
             let clip = s.clips.len().to_u32()
             if clip < 200 {
                 s.clips.push(ui.engine.clip_rect_rounded(rect(q.at), CORNER, CORNER, CORNER, CORNER))
-                s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, 1.0).with_clip_ix(clip))
-            } else { s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, 1.0)) }
+                s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, s.opacity.to_f32()/255.0).with_clip_ix(clip))
+            } else { s.images.push(ui.engine.image_inst(rect(q.at), rect(q.clip), ui.ImageId { raw: id }, 0, s.opacity.to_f32()/255.0)) }
         }
     }
     for i in seen.icons { s.symbol(symbol_of(i.icon.name), i.icon.x, i.icon.y, i.icon.size, i.icon.rgba, i.clip, if i.icon.name == page.ICON_CHECK { 7 } else { 4 }, false) }

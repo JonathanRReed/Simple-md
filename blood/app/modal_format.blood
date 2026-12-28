@@ -1,0 +1,112 @@
+namespace app
+
+fn modal_case(raw:str,op:str) -> str {
+    let out=""
+    for ch in raw.chars() {
+        let lower=std.text.lower_char(ch)
+        let upper=std.text.upper_char(ch)
+        out.push_char(std.text.Char(if op=="gu" || (op=="g~" && upper==ch) { lower } else { upper }))
+    }
+    out
+}
+
+fn reflow(raw:str,width:u64,nl:str) -> str {
+    let out=""
+    let column=0u64
+    let lines=raw.replace("\r\n","\n").replace("\r","\n").split("\n")
+    for i in 0..lines.len() {
+        let line=lines[i].trim()
+        if line=="" {
+            if column>0 { out.push(nl) }
+            if i+1<lines.len() { out.push(nl) }
+            column=0
+            continue
+        }
+        for word in line.replace("\t"," ").split(" ") {
+            if word=="" { continue }
+            let size=0u64
+            for _ in word.chars() { size+=1 }
+            if column>0 && column+1+size>width { out.push(nl); column=0 }
+            if column>0 { out.push(" "); column+=1 }
+            out.push(word)
+            column+=size
+        }
+    }
+    out
+}
+
+fn Modal.format(m:Modal,c:text.Content,sel:text.Selection,op:str,mdx:bool) -> session.Plan {
+    let a=std.num.min(sel.anchor,sel.head)
+    let b=std.num.max(sel.anchor,sel.head)
+    let first=c.point_at(a).line
+    let last=c.point_at(if b>a { b-1 } else { a }).line
+    if op=="gu" || op=="gU" || op=="g~" {
+        return single_edit(a,b,modal_case(source_string(c,a,b),op),a,a)
+    }
+    a=c.line_start(first)
+    b=c.line_span(last).to
+    if op=="gc" {
+        let plan=comment_edit(c,text.Selection { anchor:a,head:b },mdx)
+        plan.after=.Some(text.Selection.caret(a))
+        return move plan
+    }
+    if op=="gq" || op=="gw" {
+        let out=reflow(source_string(c,a,b),m.width,c.file().ending().text())
+        let cursor=if op=="gw" { a+out.floor_char_boundary(std.num.min(out.len(),sel.anchor-a)) } else { a }
+        return single_edit(a,b,move out,cursor,cursor)
+    }
+    let plan=session.Plan { after:.Some(text.Selection.caret(a)) }
+    let indent=""
+    if op=="=" && first>0 {
+        let prev=line_value(c,first-1)
+        let n=0u64
+        while n<prev.len() && (prev.byte(n)==32 || prev.byte(n)==9) { n+=1 }
+        indent=prev[0..n].clone()
+    }
+    for i in first..=last {
+        let row=c.line_span(i)
+        if row.from==row.to { continue }
+        let remove=0u64
+        if op!=">" {
+            for ch in c.bytes(row.from,row.to) {
+                if ch!=32 && ch!=9 { break }
+                remove+=1
+                if op=="<" && (remove>=m.shift || ch==9) { break }
+            }
+        }
+        let prefix=if op==">" { padding(m.shift," ") } else if op=="=" { indent.clone() } else { "" }
+        if prefix!=source_string(c,row.from,row.from+remove) {
+            plan.changes.push(text.Change { from:row.from,to:row.from+remove,text:move prefix })
+        }
+    }
+    move plan
+}
+
+fn Pane.modal_operator(mut p:Pane,mut s:session.Session,key:str,now:u64) -> bool needs { ui.MacTextHost,ui.WindowHost,page.Shaper } {
+    let pending=std.mem.replace(mut p.editor.modal.operator,"")
+    let op=if pending!="" { pending.clone() } else { "${p.editor.vim.keys}$key" }
+    let sel=s.place.selection
+    if pending=="" {
+        if !(for name in [">","<","=","gc","gu","gU","g~","gq","gw"] { if name==op { break true } } else { false }) { return false }
+        p.editor.vim.keys=""
+        if p.editor.vim.mode==.Normal { p.editor.modal.operator=op.clone(); return true }
+        p.editor.vim.mode=.Normal
+    } else if key==op[op.len()-1..op.len()] || key=="j" || key=="k" {
+        let row=s.text().point_at(sel.head).line
+        sel.anchor=s.text().line_start(if key=="k" { row.saturating_sub(1) } else { row })
+        sel.head=s.text().line_span(if key=="j" { std.num.min(s.text().line_count()-1,row+1) } else { row }).to
+    } else {
+        if key=="i" || key=="a" { p.editor.modal.operator=op.clone(); p.editor.vim.keys=key.clone(); return true }
+        if !(for name in ["w","W","e","E","h","l","0","^","$$","b","B","G","}","{"] { if name==key { break true } } else { false }) { p.editor.vim.keys=""; return true }
+        // Ask the existing operator parser for the range. Never execute its deletion.
+        let scratch=page.Vim.new(true)
+        scratch.keys="d${p.editor.vim.keys}"
+        p.editor.vim.keys=""
+        let result=scratch.key(s.text(),sel,key,p.editor.source,p.page) { at,right => adjacent(s.text(),at,right,false) }
+        let .Some(change)=result.edit else { return true }
+        sel=text.Selection { anchor:change.from,head:change.to }
+    }
+    let plan=p.editor.modal.format(s.text(),sel,op,s.tree().options.mdx)
+    let _=p.execute_plan(mut s,move plan,now)
+    true
+}

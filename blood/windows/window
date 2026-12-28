@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Run only inside a private Xvfb. Verify app draws without screen capture."""
+
+from pathlib import Path
+import os
+import re
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+assert sys.platform == "linux" and os.getenv("SIMPLEMD_XVFB") == "1"
+exe = Path(sys.argv[1]).resolve()
+
+
+def run(*args):
+    return sp.check_output(args, timeout=12, text=True).strip()
+
+
+def key(*keys):
+    run("xdotool", "key", "--delay", "70", *keys)
+    time.sleep(0.25)
+
+
+def click(x, y, button=1):
+    run("xdotool", "mousemove", "--window", wid, str(x * z), str(y * z + menu))
+    run("xdotool", "click", str(button))
+    time.sleep(0.35)
+
+
+def copy():
+    key("ctrl+a")
+    key("ctrl+c")
+    return run("xclip", "-selection", "clipboard", "-out")
+
+
+def title():
+    return run("xdotool", "getwindowname", wid)
+
+
+def frame():
+    frames = re.findall(r"^paint (\d+) (\d+) ([\d.]+) (\d+)$", log.read_text(), re.M)
+    assert frames
+    w, h, scale, value = frames[-1]
+    assert float(scale) == z and int(w) == 900 * z and int(h) == 820 * z, frames[-1]
+    return value
+
+
+system_scale = "--system-2x" in sys.argv[2:]
+for z in [2] if system_scale else [1, 2]:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        profile = root / "profile"
+        profile.mkdir()
+        config = profile / "config"
+        config.write_text("appearance = light\ntab-style = top\n")
+        note = root / "Trip.md"
+        note.write_text(
+            "# Night ferry\n\n"
+            + "\n\n".join(f"## Day {i}\n\nBoard at the pier." for i in range(40))
+        )
+        original = note.read_bytes()
+        log = root / "log"
+        env = dict(
+            os.environ,
+            WINEDEBUG="-all",
+            SIMPLEMD_WINE_TRACE="1",
+            SIMPLEMD_BLOOD_SCALE=str(z),
+            SIMPLEMD_BLOOD_HOME=str(profile),
+        )
+        if system_scale:
+            env.pop("SIMPLEMD_BLOOD_SCALE", None)
+        with log.open("w") as output:
+            proc = sp.Popen(
+                ["wine", exe, note], env=env, stdout=output, stderr=sp.STDOUT
+            )
+        try:
+            wid = run(
+                "xdotool",
+                "search",
+                "--onlyvisible",
+                "--sync",
+                "--name",
+                "SimpleMD Blood",
+            ).splitlines()[0]
+            run("xdotool", "windowfocus", "--sync", wid)
+            time.sleep(1)
+            assert "Night ferry" in title() and "Can't save" in title(), title()
+            geometry = run("xdotool", "getwindowgeometry", "--shell", wid)
+            menu = int(re.search(r"HEIGHT=(\d+)", geometry)[1]) - 820 * z
+            assert 0 < menu < 80, geometry
+            run(
+                "xdotool",
+                "mousemove",
+                "--window",
+                wid,
+                str(440 * z),
+                str(400 * z + menu),
+            )
+            time.sleep(0.35)
+            top = frame()
+            click(440, 400, 5)
+            moved = frame()
+            assert moved != top
+            click(440, 400, 4)
+            assert frame() != moved
+            assert "Board at the pier" in copy()
+            key("ctrl+t")
+            assert "Untitled" in title(), title()
+            run("xdotool", "type", "--delay", "50", "Tea time")
+            time.sleep(0.4)
+            assert copy() == "Tea time"
+            sp.run(
+                ["xclip", "-selection", "clipboard", "-in"],
+                input="Pier 4 ☕",
+                text=True,
+                check=True,
+            )
+            key("ctrl+v")
+            assert copy() == "Pier 4 ☕"
+            click(50, 15)
+            assert "Night ferry" in title(), title()
+            assert "Board at the pier" in copy()
+            key("ctrl+s")
+            assert "order 1 52 " in log.read_text() and note.read_bytes() == original
+            # First menu, second entry. Choose Dark in the Settings popup.
+            run(
+                "xdotool",
+                "mousemove",
+                "--window",
+                wid,
+                "42",
+                str(menu // 2),
+                "click",
+                "1",
+            )
+            time.sleep(0.25)
+            key("Home", "Down", "Return")
+            time.sleep(0.25)
+            key("Home", "Down", "Down", "Return")
+            time.sleep(0.7)
+            assert "order 1 97 " in log.read_text()
+            assert "appearance = dark" in config.read_text(), config.read_text()[:220]
+            assert proc.poll() is None
+            print(
+                z,
+                "x window, wheel, selection, copy, typing, paste, tabs, save refusal, menu and settings passed",
+            )
+        except BaseException:
+            print(log.read_text()[-2500:], file=sys.stderr)
+            raise
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=8)

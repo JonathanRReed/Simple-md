@@ -48,7 +48,9 @@ fn Picker.draw_folder(p: Picker, mut s: Stage,t: page.Theme,r: page.Rect,current
             else if row.path=="?" { "magnifyingglass" } else { "doc.text" }
         let at=row.at
         if active { s.quad(plain(at,r,page.solid(t.select,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
-        s.symbol(icon,at.x+8.0,at.y+10.0,CAPTION,muted,r,ICON,true)
+        if header && s.arrow>0.0 && s.arrow<1.0 {
+            s.disclosure(at.x+14.0,at.y+16.0,s.arrow,muted)
+        } else { s.symbol(icon,at.x+8.0,at.y+10.0,CAPTION,muted,r,ICON,true) }
         let color=if header { muted } else if row.path=="?" { page.solid(t.link,255) } else { ink }
         let size=if header { CAPTION } else { LABEL }
         let weight=if header || active { 500u32 } else { 400u32 }

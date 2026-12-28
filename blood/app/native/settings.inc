@@ -18,6 +18,19 @@ static void setSetting(NSControl *c, NSInteger value) {
 - (BOOL)isFlipped { return YES; }
 @end
 
+uint32_t sm_has_family(const uint8_t *bytes,size_t count) {
+    @autoreleasepool {
+        NSString *family=text_of(bytes,count);
+        if ([@[@"system-ui",@"ui-serif",@"sans-serif",@"serif",@"ui-monospace"] containsObject:family]) return 1;
+        if (privateFind && getenv("SIMPLEMD_BLOOD_TEST_FAMILIES")) {
+            NSString *list=[NSString stringWithUTF8String:getenv("SIMPLEMD_BLOOD_TEST_FAMILIES")];
+            return [[list componentsSeparatedByString:@"|"] containsObject:family];
+        }
+        NSFontDescriptor *query=[NSFontDescriptor fontDescriptorWithFontAttributes:@{NSFontFamilyAttribute:family}];
+        return [query matchingFontDescriptorWithMandatoryKeys:[NSSet setWithObject:NSFontFamilyAttribute]]!=nil;
+    }
+}
+
 static BOOL textFamily(NSString *name) {
     static NSRegularExpression *exclude;
     if (!exclude) exclude=[NSRegularExpression regularExpressionWithPattern:
@@ -27,15 +40,49 @@ static BOOL textFamily(NSString *name) {
         ![exclude firstMatchInString:name options:0 range:NSMakeRange(0,name.length)];
 }
 
+static NSButton *defaultButton;
+@implementation SmTarget (Associations)
+- (void)requestDefault:(id)sender {
+    (void)sender;
+    if (privateFind) add(23,1,0,nil);
+}
+@end
+
+void sm_default_button(uint32_t status) {
+    if (!defaultButton && !status) return;
+    @autoreleasepool {
+        if (!defaultButton) defaultButton=[NSButton buttonWithTitle:@"" target:target action:@selector(requestDefault:)];
+        if (defaultButton.tag==status && defaultButton.title.length) return;
+        defaultButton.tag=status;
+        defaultButton.hidden=status==0;
+        defaultButton.enabled=status==2;
+        defaultButton.title=status==1 ? @"Default app for Markdown" :
+            status==3 ? @"Setting default…" : @"Open .md files with SimpleMD Blood";
+    }
+}
+uint32_t sm_default_action(uint32_t action) {
+    if (!privateFind) return 0;
+    if (action==4 && defaultButton.enabled) { [defaultButton performClick:nil]; return 1; }
+    return defaultButton && defaultButton.tag==action && defaultButton.enabled==(action==2);
+}
+
 @interface SmSettingsWindow : NSWindow
 @end
 @implementation SmSettingsWindow
+- (void)becomeKeyWindow {
+    [super becomeKeyWindow];
+    if (privateFind) add(23,0,0,nil);
+}
 - (void)cancelOperation:(id)sender { [self performClose:sender]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if ((event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask)==NSEventModifierFlagCommand &&
         [event.charactersIgnoringModifiers isEqual:@"w"]) {
         [self performClose:nil];
         return YES;
+    }
+    if (event.modifierFlags & NSEventModifierFlagCommand) {
+        NSString *letter=event.charactersIgnoringModifiers.lowercaseString;
+        if (![@[@"n",@"t",@",",@"q",@"h"] containsObject:letter]) return YES;
     }
     return [super performKeyEquivalent:event];
 }
@@ -119,20 +166,15 @@ static SmPreferences *preferences;
         name=((NSPopUpButton *)sender).titleOfSelectedItem;
         if ([name isEqual:@"System"]) name=@"system-ui";
     }
-    add(9,sender.tag==20 ? 21 : (int32_t)sender.tag,(uint64_t)settingValue(sender),name);
+    add(9,sender.tag>=20 ? (int32_t)sender.tag+1 : (int32_t)sender.tag,(uint64_t)settingValue(sender),name);
 }
 - (void)fitControls {
-    NSScrollView *scroll = _window.contentView.subviews.firstObject;
     [_window.contentView layoutSubtreeIfNeeded];
-    CGFloat height = ceil([scroll.documentView fittingSize].height);
-    NSScreen *screen = _window.screen ?: NSScreen.mainScreen;
-    NSRect frame = _window.frame;
-    CGFloat top = NSMaxY(frame);
-    CGFloat chrome = NSHeight(frame) - NSHeight(_window.contentView.bounds);
-    _window.contentMaxSize = NSMakeSize(CGFLOAT_MAX,height);
-    frame.size.height = MIN(height + chrome, NSHeight(screen.visibleFrame));
-    frame.origin.y = MAX(NSMinY(screen.visibleFrame), top - NSHeight(frame));
-    [_window setFrame:[_window constrainFrameRect:frame toScreen:screen] display:YES];
+    NSScrollView *scroll=_window.contentView.subviews.firstObject;
+    CGFloat warning=_notice.hidden ? 0 : ceil(NSHeight(_notice.frame))+16;
+    NSRect bounds=_window.contentView.bounds;
+    bounds.size.height=MAX(100,NSHeight(bounds)-warning);
+    scroll.frame=bounds;
     [_window.contentView layoutSubtreeIfNeeded];
 }
 // Core Text can enumerate without touching AppKit controls. Complete
@@ -189,7 +231,7 @@ static SmPreferences *preferences;
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    _window.contentMinSize = NSMakeSize(540,230);
+    _window.contentMinSize = NSMakeSize(440,480);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
@@ -198,7 +240,8 @@ static SmPreferences *preferences;
     NSArray *labels = @[@"Appearance",@"Light theme",@"Dark theme",@"Reading style",@"Size",
         @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
         @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
-        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font",@"Always load remote pictures"];
+        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font",@"Always load remote pictures",@"Show in menu bar",
+        @"Writing size",@"Writing line height",@"Writing width",@"Code size",@"Code line height",@"Code width",@"Outline depth"];
     NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
     NSMutableArray *prose=[@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"] mutableCopy];
     NSMutableArray *code=[@[@"ui-monospace",@"Menlo",@"Monaco",@"Courier New",@"Courier"] mutableCopy];
@@ -227,6 +270,7 @@ static SmPreferences *preferences;
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
+    [body.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentView.heightAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
     _sections = [[SmSections alloc] initWithFrame:NSZeroRect];
     _sections.segmentCount = 4;
@@ -236,7 +280,7 @@ static SmPreferences *preferences;
     NSMutableArray *groups = [NSMutableArray new];
     for (NSString *name in @[@"General",@"Appearance",@"Text",@"Editing"]) {
         [_sections setLabel:name forSegment:groups.count];
-        [_sections setWidth:110 forSegment:groups.count];
+        [_sections setWidth:96 forSegment:groups.count];
         NSStackView *group = [NSStackView stackViewWithViews:@[]];
         group.orientation = NSUserInterfaceLayoutOrientationVertical;
         group.spacing = 6;
@@ -247,27 +291,32 @@ static SmPreferences *preferences;
     [body addArrangedSubview:_sections];
     [body setCustomSpacing:16 afterView:_sections];
     _notice = [NSTextField wrappingLabelWithString:@""];
-    [_notice.widthAnchor constraintEqualToConstant:472].active = YES;
-    [body addArrangedSubview:_notice];
+    _notice.translatesAutoresizingMaskIntoConstraints=NO;
+    [_window.contentView addSubview:_notice];
+    [NSLayoutConstraint activateConstraints:@[
+        [_notice.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor constant:24],
+        [_notice.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-24],
+        [_notice.topAnchor constraintEqualToAnchor:_window.contentView.topAnchor constant:8]
+    ]];
     _groups = groups;
     for (NSStackView *group in _groups) [body addArrangedSubview:group];
-    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0};
-    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9,@20]) {
+    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0,0,2,2,2,2,2,2,0};
+    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@22,@23,@24,@19,@25,@26,@27,@6,@7,@17,@13,@14,@16,@28,@9,@21,@20]) {
         NSInteger i=key.integerValue;
         NSStackView *group = _groups[section[i]];
         NSControl *field;
         NSTextField *label = [NSTextField labelWithString:labels[i]];
         NSStackView *row = [NSStackView stackViewWithViews:@[label,[NSView new]]];
-        [row.widthAnchor constraintEqualToConstant:472].active = YES;
         [row.heightAnchor constraintEqualToConstant:i==1 || i==2 ? 38 : 29].active = YES;
         if (i<=3 || i==8 || i==13) {
             field = [NSSegmentedControl segmentedControlWithLabels:choices[key] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
             field.controlSize=NSControlSizeSmall;
-            [field.widthAnchor constraintEqualToConstant:346].active = YES;
-        } else if (i==4 || i==11 || i==12) {
+            [field.widthAnchor constraintLessThanOrEqualToConstant:346].active = YES;
+        } else if (i==4 || i==11 || i==12 || i>=22) {
             NSStepper *step = [NSStepper new];
-            step.maxValue = i==4 ? 30 : i==11 ? 150 : 120;
-            step.increment = i==11 ? 5 : 1;
+            BOOL height=i==11 || i==23 || i==26;
+            step.maxValue = height ? 150 : i==28 ? 5 : i==27 ? 160 : (i==12 || i==24) ? 120 : 30;
+            step.increment = height ? 5 : 1;
             step.valueWraps = NO;
             field = step;
             _values[key] = [NSTextField labelWithString:@""];
@@ -284,7 +333,13 @@ static SmPreferences *preferences;
         field.action=@selector(change:);
         [fields addObject:field];
         [row addArrangedSubview:field];
+        if (i<=3 || i==8 || i==13) {
+            NSLayoutConstraint *width=[field.widthAnchor constraintEqualToAnchor:row.widthAnchor multiplier:0.70];
+            width.priority=NSLayoutPriorityDefaultHigh;
+            width.active=YES;
+        }
         [group addArrangedSubview:row];
+        [row.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
         if (i==20) {
             NSTextField *warning = [NSTextField labelWithString:@"Websites can see when you open a note with their pictures."];
             warning.textColor = NSColor.secondaryLabelColor;
@@ -306,7 +361,6 @@ static SmPreferences *preferences;
     _config = [NSTextField wrappingLabelWithString:@""];
     _config.selectable = YES;
     _config.lineBreakMode = NSLineBreakByCharWrapping;
-    [_config.widthAnchor constraintEqualToConstant:472].active = YES;
     _openConfig = [NSButton buttonWithTitle:@"Open Config File" target:self action:@selector(configAction:)];
     _revealConfig = [NSButton buttonWithTitle:@"Reveal in Finder" target:self action:@selector(configAction:)];
     _openConfig.tag = 0;
@@ -317,6 +371,11 @@ static SmPreferences *preferences;
     _more = extra;
     extra.hidden = YES;
     [_groups[0] addArrangedSubview:extra];
+    if (defaultButton) [_groups[0] addArrangedSubview:defaultButton];
+    [_config.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
+    NSView *space=[NSView new];
+    [space setContentHuggingPriority:NSLayoutPriorityDefaultLow-1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [body addArrangedSubview:space];
     _window.initialFirstResponder=_sections;
     if (!holdFonts) [self loadFonts];
     return self;
@@ -368,6 +427,10 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         p.values[@4].stringValue=[NSString stringWithFormat:@"%u px",10+v[4]];
         p.values[@11].stringValue=[NSString stringWithFormat:@"%.2f",1+v[11]/100.];
         p.values[@12].stringValue=[NSString stringWithFormat:@"%u characters",40+v[12]];
+        for (NSNumber *key in @[@22,@25]) p.values[key].stringValue=[NSString stringWithFormat:@"%u px",10+v[key.integerValue]];
+        for (NSNumber *key in @[@23,@26]) p.values[key].stringValue=[NSString stringWithFormat:@"%.2f",1+v[key.integerValue]/100.];
+        for (NSNumber *key in @[@24,@27]) p.values[key].stringValue=[NSString stringWithFormat:@"%u characters",40+v[key.integerValue]];
+        p.values[@28].stringValue=[NSString stringWithFormat:@"%u",1+v[28]];
         CGFloat size=v[3] ? 16 : 10+v[4];
         CGFloat pitch=size*(v[3] ? 1.5 : 1+v[11]/100.);
         NSString *face=((NSPopUpButton *)p.fields[10]).titleOfSelectedItem;

@@ -13,6 +13,14 @@ struct Editor {
     entering_source: bool = false
     waiting: bool = false
     link_candidates: Vec<str> = []
+    drop_at:Option<u64>=.None
+    dropping:Option<(u64,u64)>=.None
+    pairs:Vec<AutoPair>=[]
+    selection_ink:u32=0
+    matched:Option<text.Span>=.None
+    bad_preview_probe:bool=false
+    layout_revision: u64 = 0
+    modal: Modal = Modal {}
     vim: page.Vim = page.Vim.new(false)
     jump: Option<(u64,u64)> = .None
     active: bool = false
@@ -33,6 +41,7 @@ struct Editor {
     scanning: bool = false
     supplied: u64 = 0
     search_rev: u64 = 0
+    recount: Recount = Recount {}
     matches: Vec<text.Span> = []
     authorized: bool = false
     draft: str = ""
@@ -441,7 +450,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
     }
     p.missing = s.missing
-    if p.editor.search && p.editor.search_rev != s.rev() && p.editor.marked.at == ui.MAC_NONE { p.find_source(mut s,76,now) }
+    if p.editor.search && p.editor.search_rev!=s.rev() && p.editor.marked.at==ui.MAC_NONE &&
+        p.editor.recount.ready(s.rev(),now) { p.find_source(mut s,76,now) }
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
@@ -529,14 +539,17 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let wait = if (s.pending(io) > 0 && (s.log_error is .None || now >= s.retry_at)) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 86_400_000u64 }
     if p.selected && p.editor.client != 0 {
         if p.editor.vim.enabled!=o.settings.prefs.vim && p.editor.marked.at==ui.MAC_NONE {
+            if !p.editor.search { p.editor.matches.clear(); p.page.search() }
+            p.editor.modal=Modal {}
             p.editor.vim=page.Vim.new(o.settings.prefs.vim)
             if !p.editor.vim.enabled { Mac.picker(p.host,0) }
             p.dirty=true
         }
         if p.editor.vim.enabled && !p.outline.focus && (p.picker.kind==0 || (p.picker.docked && !p.picker.focus)) {
-            Mac.picker(p.host,if p.editor.vim.mode!=.Insert && !p.editor.search { 1 } else { 0 })
+            Mac.picker(p.host,if (p.editor.vim.mode!=.Insert || p.editor.modal.insert_register) && !p.editor.search && p.editor.marked.at==ui.MAC_NONE { 1 } else { 0 })
             Mac.state(VIM_KEYS,1,1)
         }
+        if p.editor.search && p.editor.recount.due>now { wait=std.num.min(wait,p.editor.recount.due-now) }
         if p.editor.scanning && p.editor.marked.at==ui.MAC_NONE {
             let began = std.perf.now_ns()
             p.scan_part(mut s)

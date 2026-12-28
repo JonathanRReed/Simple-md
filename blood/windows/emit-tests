@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Blood 0.0.23 only exposes --target on build. Compile copies of the test bodies."""
+
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+work = root / "build/windows-tests"
+work.mkdir(parents=True, exist_ok=True)
+os.chdir(work)
+shutil.copyfile(root / "package.lock", "package.lock")
+packages = [
+    "text",
+    "markdown",
+    "page",
+    "diagram",
+    "paint",
+    "code",
+    "markdown/bench",
+    "code/bench",
+]
+Path("workspace.blood").write_text('Workspace { members: ["pkg/**"] }\n')
+headers = re.compile(r'^test "(?:[^"\\]|\\.)*" *(\(seed: u64\))? *\{', re.M)
+for package in packages:
+    path = Path("pkg") / package
+    path.mkdir(parents=True, exist_ok=True)
+    for old in path.glob("*.blood"):
+        old.unlink()
+    for src in (root / path).glob("*.blood"):
+        shutil.copyfile(src, path / src.name)
+    if package == "code/bench":
+        f = path / "main.blood"
+        assert f.read_text().count('"MAC_SLOT_HELD"') == 1
+        f.write_text(f.read_text().replace('"MAC_SLOT_HELD"', '"WINE_PROOF"'))
+        continue
+    if package == "code":
+        continue
+    name = "mdbench" if package == "markdown/bench" else package
+    errors = "std.sys.IoError"
+    if name in ("text", "markdown", "page"):
+        errors += ", text.Refused"
+    if name == "mdbench":
+        f = path / "main.blood"
+        f.write_text(re.sub(r"(?ms)^pub fn main\(\).*?^}", "", f.read_text()))
+    f = path / "package.blood"
+    src = re.sub(r"^    (?:test_)?caps: .*\n", "", f.read_text(), flags=re.M)
+    src = re.sub(
+        r'Dep { name: "(text|markdown)",',
+        r'Dep { name: "\1", caps: [.Env, .Fs, .Stdio, .Scheduler, .Clock],',
+        src,
+    )
+    if name != "mdbench":
+        src = src.replace("Package {", f'Package {{\n    entry: "{name}.main"')
+    f.write_text(
+        src.replace(
+            "Package {", "Package {\n    caps: [.Env, .Fs, .Stdio, .Scheduler, .Clock]"
+        )
+    )
+    calls = []
+
+    def function(match):
+        fn = "wine_case_" + str(len(calls))
+        seed = match[1]
+        calls.append(f"for seed in 0..8 {{ {fn}(seed)? }}" if seed else f"{fn}()?")
+        return f"fn {fn}{seed or '()'} needs {{ std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks }} fails {{ {errors} }} {{"
+
+    for f in sorted(path.glob("*_tests.blood")):
+        src = f.read_text()
+        body, n = headers.subn(function, src)
+        assert n == len(re.findall(r"^test ", src, re.M)), f
+        body = body.replace("provide { std.sys.Host }", "if true").replace(
+            "provide { std.sys.Host,", "provide {"
+        )
+        # A missing optional value fails a test. A regular function needs
+        # to make that failure explicit instead of propagating None.
+        body = re.sub(
+            r"(\w+\.find\([^)]*\))\?(?!\?)", r"(\1 ?? { assert false; return })", body
+        )
+        f.with_name("wine_" + f.name.replace("_tests", "")).write_text(body)
+        f.unlink()
+    print(name, len(calls), flush=True)
+    main = f"namespace {name}\npub fn main() fails {{ {errors} }} {{\n    provide {{ std.sys.Host, std.tasks.PoolTasks }} {{\n"
+    for call in calls:
+        main += f"    {call}\n"
+    main += (
+        '    std.sys.Stdio.write_out("'
+        + name
+        + " "
+        + str(len(calls))
+        + ' passed\\n")? }\n}\n'
+    )
+    (path / "wine.blood").write_text(main)
+
+
+def blood(*args):
+    subprocess.run(
+        [root / "bloodw", *args], check=True, env=dict(os.environ, BLOOD_CPU="x86-64")
+    )
+
+
+blood("check")
+if "--check" not in sys.argv:
+    assert os.environ.get("MAC_SLOT_HELD")
+    for name in sys.argv[1:] or [
+        "text",
+        "markdown",
+        "page",
+        "diagram",
+        "paint",
+        "mdbench",
+        "codebench",
+    ]:
+        blood(
+            "build",
+            name + ".main",
+            "--target",
+            "x86_64-pc-windows-msvc",
+            "--emit",
+            "ir",
+            "-o",
+            name,
+        )

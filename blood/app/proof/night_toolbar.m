@@ -1,0 +1,122 @@
+// Check the production controls on a detached view. No NSWindow, event loop,
+// system menu installation or activation. The menu catalogue and command
+// destination stand in for the rest of the application.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <assert.h>
+
+@interface SmTabs : NSView
+- (void)reveal;
+@end
+static NSWindow *window_of(uint64_t host) { (void)host; return nil; }
+static uint64_t host_of(NSWindow *window) { assert(!window); return 1; }
+static NSView *titleStrip(NSWindow *window) { (void)window; return nil; }
+static SmTabs *tabsFor(NSWindow *window) { (void)window; return nil; }
+static NSInteger selected;
+static void add(uint32_t kind,int32_t tag,uint64_t host,NSString *text) {
+    assert(kind==1 && host==1 && !text);
+    selected=tag;
+}
+
+static NSMenuItem *find_item(NSMenu *menu,int32_t tag) {
+    (void)menu;
+    NSDictionary *names=@{@187:@"Read",@59:@"Live Preview",@84:@"Side by Side",@51:@"Source",
+        @8:@"Decrease Reading Size",@9:@"Increase Reading Size",@48:@"GitHub Style",@97:@"Settings…",
+        @194:@"Show Tab Sidebar",@92:@"Left and Right Panes",@193:@"Top and Bottom Panes"};
+    if (!names[@(tag)]) return nil;
+    NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:names[@(tag)] action:nil keyEquivalent:@""];
+    item.tag=tag;
+    return item;
+}
+#include "../native/toolbar.inc"
+
+static void key(SmModes *modes,unsigned short code,NSInteger tag) {
+    selected=-1;
+    NSEvent *event=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+        windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code];
+    [modes keyDown:event];
+    assert(selected==tag);
+}
+
+static void choose(NSPopUpButton *button,NSInteger tag) {
+    NSMenuItem *item=[button.menu itemWithTag:tag];
+    assert(item.enabled && item.action==@selector(choose:) && item.target==button.superview);
+    selected=-1;
+    [button.menu performActionForItemAtIndex:[button.menu indexOfItem:item]];
+    assert(selected==tag);
+}
+
+static void render(SmToolbar *bar,NSString *folder,NSInteger width,BOOL dark) {
+    BOOL high=[(SmModeCell *)bar.modes.cell highContrast];
+    NSAppearanceName variant=high ? (dark ? NSAppearanceNameAccessibilityHighContrastDarkAqua : NSAppearanceNameAccessibilityHighContrastAqua)
+        : (dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua);
+    bar.appearance=[NSAppearance appearanceNamed:variant];
+    NSSize size=NSMakeSize(ceil(NSWidth(bar.bounds))+16,34);
+    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2*size.width
+        pixelsHigh:2*size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    bitmap.size=size;
+    NSGraphicsContext *context=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+    [bar.appearance performAsCurrentDrawingAppearance:^{
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=context;
+        [NSColor.windowBackgroundColor setFill];
+        NSRectFill(NSMakeRect(0,0,size.width,size.height));
+        CGContextTranslateCTM(context.CGContext,8,3);
+        [bar layoutSubtreeIfNeeded];
+        [bar displayRectIgnoringOpacity:bar.bounds inContext:context];
+        [NSGraphicsContext restoreGraphicsState];
+    }];
+    NSString *name=[NSString stringWithFormat:@"detached-%ld-%@%@.png",(long)width,high ? @"contrast-" : @"",dark ? @"dark" : @"light"];
+    NSData *png=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    assert([png writeToFile:[folder stringByAppendingPathComponent:name] atomically:YES]);
+}
+
+int main(int argc,const char *argv[]) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        NSView *parent=[[NSView alloc] initWithFrame:NSMakeRect(0,0,900,34)];
+        SmToolbar *bar=[[SmToolbar alloc] initWithFrame:NSZeroRect];
+        [parent addSubview:bar];
+        assert(!parent.window && !bar.window && bar.modes.segmentCount==4);
+        bar.modes.selectedSegment=0;
+        bar.compact.itemArray.firstObject.title=@"Read";
+        for (NSNumber *n in @[@420,@514,@515,@679,@680,@900]) {
+            CGFloat width=n.doubleValue;
+            [parent setFrameSize:NSMakeSize(width,34)];
+            [bar place:width];
+            if (argc==2 && (width==514 || width==679 || width==900)) {
+                for (NSNumber *dark in @[@NO,@YES]) render(bar,[NSString stringWithUTF8String:argv[1]],width,dark.boolValue);
+            }
+            assert(bar.compact.hidden==(width>679) && bar.modes.hidden==(width<=679));
+            assert(bar.reading.hidden==(width<=514) && !bar.layout.hidden);
+            assert(NSHeight(bar.frame)==28 && NSMaxX(bar.frame)==width-8 && NSMinX(bar.frame)>80);
+            NSRect active=bar.compact.hidden ? bar.modes.frame : bar.compact.frame;
+            assert(!NSIntersectsRect(active,bar.layout.frame));
+            if (!bar.reading.hidden) {
+                assert(!NSIntersectsRect(bar.reading.frame,active));
+                assert(!NSIntersectsRect(bar.reading.frame,bar.layout.frame));
+            }
+        }
+        assert([bar.modes.cell isKindOfClass:SmModeCell.class]);
+        ((SmModeCell *)bar.modes.cell).highContrast=YES;
+        if (argc==2) for (NSNumber *dark in @[@NO,@YES]) render(bar,[NSString stringWithUTF8String:argv[1]],900,dark.boolValue);
+        assert(bar.modes.acceptsFirstResponder);
+        bar.modes.selectedSegment=0;
+        key(bar.modes,123,51);
+        key(bar.modes,124,187);
+        key(bar.modes,125,59);
+        key(bar.modes,125,84);
+        key(bar.modes,126,59);
+        key(bar.modes,119,51);
+        key(bar.modes,115,187);
+        choose(bar.reading,97);
+        choose(bar.layout,194);
+        choose(bar.layout,92);
+        choose(bar.layout,193);
+        assert(!bar.window);
+        puts("Detached toolbar geometry, mode arrows, Home and End, Settings and Layout dispatch passed");
+    }
+    return 0;
+}
