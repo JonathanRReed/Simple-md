@@ -31,7 +31,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     if p.outline.open { p.outline.load(paper) }
     p.damaged = paper.content().file().damaged_at is .Some(_)
     p.revision += 1
-    if !same { p.reader_focus=false }
+    if !same { p.reader_focus=false; p.rail.focus=.None }
     p.note=NotePopup {}
     p.previous_ranges.clear()
     p.later_ranges.clear()
@@ -195,6 +195,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             if button.act is .LoadRight && d.pane_of(d.panes[k].split.id,0) is .Some(j) { return d.panes[j].allow_pictures() }
         }
     }
+    if ev.kind==4 && d.panes[k].rail.focus.is_some() { d.panes[k].rail.focus=.None; d.panes[k].dirty=true }
     if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
     if ev.kind==7 && ev.a==27 && d.panes[k].drag is .RailDrag { .. } {
         d.panes[k].drag=.Nothing
@@ -473,6 +474,7 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         if ev.kind==7 && ev.a==27 { return }
     }
     if ev.kind==7 && p.ready && !p.part && !p.split.routing && !p.find.open && !p.outline.focus {
+        if (p.rail.focus.is_some() || ev.a==63241) && ev.mods&13==0 && p.rail_key(papers,ev.a,ev.mods) { return }
         if (ev.a==9 || ev.a==25) && ev.mods & 13==0 && p.focus_note(ev.mods & 2!=0 || ev.a==25) { return }
         if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
             if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0,jobs) }
@@ -792,8 +794,7 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     if was is .RailDrag { start,moved } {
         if moved { p.scrub(y-p.down()) }
         else if p.rail_hit(start-p.down()) is .Some(target) && paper_of(papers,p.id) is .Some(i) {
-            p.pause_tail()
-            p.page.navigate(papers[i].syntax(),papers[i].content(),target,8.0)
+            p.jump_to_mark(papers[i],target)
         } else { p.scrub(start-p.down()) }
         return
     }
@@ -978,6 +979,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
     }
     if p.ready && !p.find.focus && !p.find.open && (mods==0 || mods==2) && paper_of(papers,p.reader_id()) is .Some(i) {
         if p.page.reader_control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
+        if (key==9 || key==25) && p.rail_key(papers,key,mods) { return }
     }
     if key == 27 { return p.close_find() }
     if p.find.focus {

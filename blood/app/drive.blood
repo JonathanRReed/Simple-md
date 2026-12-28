@@ -1337,6 +1337,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             for line in d.panes[k].stage.said { if line.text=="Searching…" { return true } }
             return false
         }
+        "rail-threshold" => {
+            let y=d.panes[k].down()+d.panes[k].room()*0.25
+            d.event(mut papers,host,event(4,1<<18,10.0,y),jobs)
+            d.event(mut papers,host,event(3,0,10.0,y+3.0),jobs)
+            if !(d.panes[k].drag is .RailDrag { moved:false,.. }) || d.panes[k].page.offset()!=0.0 { return false }
+            d.event(mut papers,host,event(3,0,10.0,y+3.25),jobs)
+            if !(d.panes[k].drag is .RailDrag { moved:true,.. }) || d.panes[k].page.offset()<=0.0 { return false }
+            d.event(mut papers,host,event(5,0,10.0,y+3.25),jobs)
+        }
         "rail-drag" => {
             let top=d.panes[k].down()
             let room=d.panes[k].room()
