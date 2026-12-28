@@ -278,6 +278,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         }
         p.dirty = true
     } else if n.turn == p.turn {
+        if n.problem is .None && (n.doc is .None || n.tree is .None || n.read is .None) {
+            n.problem=.Some(.Broken)
+            n.part=false
+        }
         p.checking = n.part
         if n.problem is .Some(why) {
             if p.part && why != .Same {
@@ -735,15 +739,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         } else if recent.is_empty() && !old.paths.is_empty() { "Import SimpleMD recents" } else { "" }
     } else { "" }
     for p in mut d.panes {
-        if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
-            let now=ui.WindowHost.now_ns()
-            if p.opening_since==0 { p.opening_since=now }
-            let left=opening_wait(p.opening_since,now)
-            if left==0 {
-                p.open_problem=.Some(.Busy)
-                p.words=("${name_of(p.path)} is taking a while","The file is still opening.")
-                p.dirty=true
-            } else { wait=std.num.min(wait,left) }
+        if p.checking && !p.ready && p.path!="" {
+            wait=std.num.min(wait,p.opening_tick(ui.WindowHost.now_ns()))
         }
         p.refresh_section(d.office.settings.prefs)
         if p.selected && p.sleeping_pin {
@@ -1001,4 +998,28 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
 // Milliseconds until the reader should offer to dismiss a slow open.
 fn opening_wait(start: u64, now: u64) -> u64 {
     (15000000000u64.saturating_sub(now.saturating_sub(start))+999999)/1000000
+}
+
+
+// The first warning leaves the read in flight. After the deadline the old
+// turn cannot publish over a retry or a different tab.
+fn Pane.opening_tick(mut p:Pane,now:u64) -> u64 {
+    if p.opening_since==0 { p.opening_since=now }
+    let remaining=opening_wait(p.opening_since,now)
+    if remaining!=0 { return remaining }
+    let elapsed=now.saturating_sub(p.opening_since)
+    if elapsed>=30_000_000_000 {
+        p.turn+=1
+        p.checking=false
+        p.open_problem=.Some(.Broken)
+        p.words=("Could not open ${name_of(p.path)}","The file took longer than 30 seconds to open.")
+        p.dirty=true
+        return IDLE
+    }
+    if p.open_problem is .None {
+        p.open_problem=.Some(.Busy)
+        p.words=("${name_of(p.path)} is taking a while","The file is still opening.")
+        p.dirty=true
+    }
+    (30_000_000_000-elapsed+999999)/1_000_000
 }

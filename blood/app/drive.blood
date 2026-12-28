@@ -803,6 +803,24 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.office.settings.update=u
             return (expected=="start" && started) || (expected=="skip" && !started)
         }
+        "stalled-read" | "invalid-read" => {
+            if !d.office.headless || d.panes[k].ready || d.panes[k].path!="" || d.office.guard=="" { return false }
+            d.panes[k].begin_read(d.office.settings,"${d.office.guard}/Late.md")
+            let turn=d.panes[k].turn
+            let reply=news(d.panes[k].id,turn,d.panes[k].path)
+            if what=="stalled-read" {
+                let start=100u64
+                assert d.panes[k].opening_tick(start)==15000
+                assert d.panes[k].opening_tick(start+14_999_999_999)==1 && d.panes[k].open_problem is .None
+                assert d.panes[k].opening_tick(start+15_000_000_000)==15000 && d.panes[k].open_problem==.Some(.Busy)
+                assert d.panes[k].opening_tick(start+29_999_999_999)==1 && d.panes[k].checking
+                let _=d.panes[k].opening_tick(start+30_000_000_000)
+                assert !d.panes[k].checking && d.panes[k].turn!=turn
+                reply.problem=.Some(.Missing)
+            } else { reply.part=true }
+            let _=d.panes[k].take(mut d.office,mut papers,move reply)
+            return !d.panes[k].checking && !d.panes[k].ready && d.panes[k].open_problem==.Some(.Broken)
+        }
         "commit-source" => {
             let e:view Editor=d.panes[k].editor
             return e.client!=0 && !e.live && !e.split && e.source.plain_message
