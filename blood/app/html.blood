@@ -141,6 +141,47 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
     if last { out.push("</table>") }
 }
 
+/// Only split flat flow sequences. A quoted comma or nested collection
+/// keeps its literal spelling. No alias or tag is ever expanded.
+priv fn metadata_list(raw: str) -> str {
+    if raw.len()<3 || raw.len()>8192 || !raw.starts_with("[") || !raw.ends_with("]") { return "" }
+    let body=raw[1..raw.len()-1].clone()
+    if body.contains("[") || body.contains("]") || body.contains("{") || body.contains("}") || body.contains("\n") { return "" }
+    let parts=body.split(",")
+    if parts.len()>64 { return "" }
+    let table="<table><tr>"
+    for part in parts {
+        let text=part.trim()
+        if text=="" || text.contains("\\") || text.starts_with("!") || text.contains(": ") || text.contains("#") { return "" }
+        if text.len()>=2 && ((text.starts_with("'") && text.ends_with("'")) || (text.starts_with("\"") && text.ends_with("\""))) {
+            text=text[1..text.len()-1].clone()
+        }
+        if text.contains("'") || text.contains("\"") { return "" }
+        table.push("<td><div>${escaped(text)}</div></td>")
+    }
+    table.push("</tr></table>")
+    table
+}
+
+priv fn front_html(mut out: str,l: page.Laid,cells: [page.Cell],first: bool,last: bool) needs { HtmlImages } {
+    if first { out.push("<table>") }
+    for i in 0..cells.len() {
+        let c=cells[i]
+        let text=l.shown.plain(c.from,c.to)
+        if i%2==0 { out.push("<tr><th>${escaped(text)}</th>"); continue }
+        out.push("<td>")
+        if text.starts_with("&") || text.starts_with("*") || text.contains("[*") || text.contains(", *") {
+            out.push("<pre>${escaped(text)}</pre>")
+        } else {
+            let list=metadata_list(text)
+            if list!="" { out.push(list) }
+            else { inline_html(mut out,l,c.from,c.to,false) }
+        }
+        out.push("</td></tr>")
+    }
+    if last { out.push("</table>") }
+}
+
 priv fn document_language(tree: markdown.Tree, now: text.Content) -> str needs { HtmlImages } {
     let end: u64 = 0
     tree.tokens(0,std.num.min(65536,now.len())) { token =>
@@ -315,7 +356,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
-                .Front { cells, open, first, last } => if open { table_html(mut out,l,cells,2,first,last,mut aligns) } else { inline_html(mut out,l,piece.from,piece.to,false) }
+                .Front { cells, open, first, last } => if open { front_html(mut out,l,cells,first,last) } else { inline_html(mut out,l,piece.from,piece.to,false) }
                 .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last,mut aligns)
                 .Rule => out.push("<hr/>")
                 .Summary { .. } => {
