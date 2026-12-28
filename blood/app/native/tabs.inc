@@ -112,11 +112,12 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
 - (CGFloat)lane { return MAX(1,self.available-self.leading); }
 - (CGFloat)width {
     CGFloat share = self.lane/MAX(1,self.count-self.pins);
-    if (share>=112) return MIN(225,share);
+    if (share>=112) return MIN(225,floor(share*2)/2);
     // Fill the lane with whole tabs at rest. Allow three compact tabs on
     // smaller windows, keeping the close target clear of the folder name.
     CGFloat slots=MAX(self.lane>=270 ? 3 : 1,floor(self.lane/112));
-    return self.lane/slots;
+    // Snap to a 2x pixel, including when the lane does not divide evenly.
+    return floor(self.lane*2/slots)/2;
 }
 - (CGFloat)limit { return MAX(0,(self.count-self.pins)*self.width-self.lane); }
 - (NSRect)tabRect:(NSUInteger)i {

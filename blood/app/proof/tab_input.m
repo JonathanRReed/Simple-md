@@ -53,8 +53,9 @@ static void captions(Detached *bar) {
             tab.path=[NSString stringWithFormat:@"/tmp/%@%lu/Plans/Day/Crossing schedule.md",prefix,j];
             tab.accessibilityLabel=tab.path;
         }
-        for (NSNumber *width in @[@392,@374,@380,@386,@512,@899,@200,@194]) {
+        for (NSNumber *width in @[@392,@374,@375,@380,@386,@512,@899,@200,@194]) {
             [bar setFrameSize:NSMakeSize(width.doubleValue,28)];
+            assert(NSEqualRects([bar tabRect:9],[bar visibleTab:9]));
             [bar drawRect:bar.bounds];
             NSUInteger seen=0;
             for (NSUInteger j=1;j<bar.count;j++) {
