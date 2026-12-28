@@ -30,8 +30,19 @@ with tempfile.TemporaryDirectory() as tmp:
             SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
         assert not run.returncode,(mode,run.stderr[-400:])
         assert note.read_bytes()==raw.encode()
+    # The reveal check starts in a reader, independently of either editor.
+    root=Path(tmp).resolve()/"reveal"
+    root.mkdir()
+    profile=root/"profile"
+    profile.mkdir()
+    (profile/"config").write_text("autosave=false\n")
+    picture=root/image.name
+    picture.write_bytes(image.read_bytes())
+    image=picture
+    note=root/"Picture.md"
     note.write_text("![Sky](Sky.png)")
-    steps.write_text("\n".join([f"open {note}","reader-idle","inside-image",f"image-menu {image}","menu 201",f"clipboard-is reveal {image}"]))
+    steps=root/"steps"
+    steps.write_text("\n".join([f"open {note}","in-read",source("![Sky](Sky.png)"),"reader-idle","inside-image",f"image-menu {image}","menu 201",f"clipboard-is reveal {image}"]))
     run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),
         SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
     assert not run.returncode,run.stderr[-400:]

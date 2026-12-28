@@ -30,4 +30,7 @@ cases.append(("physical",["First","Second"],["open {1}","hardware-key 33 3","sou
     "ime-mark に","preedit-is に","hardware-key 33 3","menu 108","preedit-is に","source-bytes Second","ime-cancel","preedit-is",
     "menu 36","type Bold","ime-mark 中","key 27 0","key 13 0","key 9 0","type x","choices Bold","ime-cancel",
     "key 27 0","carets 0,3","source-bytes Second"]))
-prove(cases)
+# A preceding case may leave pins, another open document or an untitled draft.
+# These are distinct app launches, each with its own numbered strip.
+for case in cases:
+    prove([case])
