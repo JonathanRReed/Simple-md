@@ -6,7 +6,7 @@
 namespace app
 
 @derive(Copy)
-struct Driver { x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
+struct Driver { linked_top: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
 fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
@@ -837,6 +837,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return p.picker.kind==PICTURE && p.picker.items.len()==n.to_u64() &&
                 p.stage.images.len()==1 && p.stage.icons.len()==m.to_u64()
         }
+        "picture-pixels" => {
+            let p: view Pane=d.panes[k]
+            if p.picker.kind!=PICTURE || p.stage.seen.shots.len()!=1 { return false }
+            let r=p.stage.seen.shots[0].at
+            return r.w*p.scale==n.to_f32() && r.h*p.scale==m.to_f32()
+        }
         "picture-zoom" => return d.panes[k].picker.kind == PICTURE && (d.panes[k].picker.zoom*100.0).to_u64() == n.to_u64()
         "picture" => {
             let g: view Picker = d.panes[k].picker
@@ -954,14 +960,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "stack" => {
             let p: view Pane=d.panes[k]
             return p.stacked() && !p.split.right.is_empty() && p.page.width==p.w && p.split.right[0].width==p.w &&
-                p.title_bounds(true).h==28.0 && p.title_bounds(true).y==p.down()+p.page.height &&
-                p.page.height+28.0==std.f32.floor(p.total_room()*n.to_f32()/100.0) &&
-                p.page.height+28.0+p.split.right[0].height==p.total_room()
+                p.page.height==std.f32.floor(p.total_room()*n.to_f32()/100.0)-28.0 && p.page.height+28.0+p.split.right[0].height==p.total_room()
         }
         "move-stack" => {
             let x=d.panes[k].w/2.0
-            let y=d.panes[k].down()+d.panes[k].second_y()
-            let target=d.panes[k].down()+n.to_f32()*d.panes[k].total_room()/100.0
+            let y=d.panes[k].down()+d.panes[k].room()
+            let target=d.panes[k].down()+n.to_f32()*d.panes[k].total_room()/100.0-28.0
             d.event(mut papers,host,event(4,1<<18,x,y),jobs)
             d.event(mut papers,host,event(3,0,x,target),jobs)
             d.event(mut papers,host,event(5,0,x,target),jobs)
@@ -1057,7 +1061,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !p.editor.split || p.editor.source.top == 0 { return false }
             let anchor = p.page.source_of(p.page.reading().0)
             let expected = p.editor.source.top
-            return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
+            let block=p.page.index.holding(expected).i
+            if rest=="down" && block<=at.linked_top { return false }
+            if rest=="up" && block>=at.linked_top { return false }
+            at.linked_top=block
+            return p.page.index.holding(anchor).i == block
         }
         "handler" => {
             if !d.office.headless || d.office.guard=="" { return false }

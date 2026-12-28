@@ -45,6 +45,7 @@ struct Picker {
     initial: u64 = 0
     items: Vec<Choice> = []
     rows: Vec<u64> = []
+    field: ui.TextField = ui.TextField {}
     query: str = ""
     selected: u64 = 0
 }
@@ -377,6 +378,7 @@ fn Picker.first(p: Picker, rect: page.Rect) -> u64 {
 }
 
 fn Picker.accepts(p: Picker, code: u32) -> bool {
+    if !p.field.selection.empty() { return true }
     if p.kind!=QUICK && p.kind!=PALETTE { return p.query.len()<256 }
     let units:u64=if code>65535 { 2 } else { 1 }
     for c in p.query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
@@ -407,7 +409,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     } else if ev.kind == 8 {
         if ev.b >= 32 && ev.b != 127 && ev.mods & 9 == 0 && picker.accepts(ev.b.to_u32()) {
             picker.scope_focus=false
-            picker.query.push_char(std.text.Char(ev.b.to_u32()))
+            filter_key(mut picker.field,mut picker.query,ev)
             picker.filter()
         }
     } else if ev.kind == 7 {
@@ -424,9 +426,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         }
         if ev.a == 127 {
             picker.scope_focus=false
-            let i = picker.query.len().saturating_sub(1)
-            while i > 0 && !picker.query.is_char_boundary(i) { i -= 1 }
-            picker.query = picker.query[0..i].clone()
+            filter_key(mut picker.field,mut picker.query,ui.engine.HostEvent { mods:0,..ev })
             picker.filter()
         }
         let before=picker.selected
@@ -521,6 +521,11 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 {
             if item.tag==LOAD_PICTURES && (picker.revision!=d.panes[k].revision || item.title!=d.panes[k].web.action) { return }
+            if document_edit(item.tag) || field_command(item.tag) {
+                d.panes[k].outline.focus=false
+                d.panes[k].find.focus=false
+                if d.panes[k].editor.search { d.panes[k].end_search() }
+            }
             d.command(papers, item.tag, host, jobs)
         }
         else if picker.kind == QUICK && ev.mods & 1 != 0 && d.panes[k].ready && d.panes[k].editor.client == 0 {
@@ -557,7 +562,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
     let all = box(0.0,top,w,h-top)
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
-    if p.docked { s.side_head(t,r,p.kind,p.focus,p.query) } else {
+    if p.docked { s.side_head(t,r,p.kind,p.focus,p.query,!p.field.selection.empty()) } else {
         s.quad(plain(all,all,if t.dark { 0x00000032 } else { 0x1c191514 },0,0.0),true)
         s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),PANEL),true)
         let label = if p.kind == CHECK_LINKS {
@@ -577,7 +582,9 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         }
         let width = s.say(q,r.x+48.0,r.y+34.0,FIELD,400,if p.query == "" { muted } else { ink },field,true)
         let dx = if p.query=="" { 0.0 } else { width }
-        if !p.scope_focus { s.quad(plain(box(r.x+46.0+dx,r.y+18.0,1.5,20.0),field,page.solid(t.link,255),0,0.0),true) }
+        if !p.field.selection.empty() && !p.scope_focus {
+            s.quad(plain(box(r.x+48.0,r.y+18.0,dx,20.0),field,page.solid(t.link,60),0,0.0),true)
+        } else if !p.scope_focus { s.quad(plain(box(r.x+46.0+dx,r.y+18.0,1.5,20.0),field,page.solid(t.link,255),0,0.0),true) }
     }
     let y = r.y+p.head()
     if p.rows.is_empty() { let _ = s.say(if p.kind == CHECK_LINKS && p.loading { "Checking local links…" }

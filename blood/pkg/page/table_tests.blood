@@ -88,7 +88,7 @@ test "table sorts text, percentages, durations and byte sizes with blanks last" 
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { Even(state) } {
-        for (a,b) in [("File 2","file 10"),("999","1,001"),("7%","11%"),("950 ns","1 µs"),("900 us","1 ms"),("999 ms","1 s"),("59 s","1 min"),("58 min","1 h"),("23 h","1 d"),("1 MB","980 KiB"),("1 GB","999 MiB"),("950 μs","1 ms"),("−1 day","−23 hrs"),("59 secs","1 min"),("59 mins","1 hr"),("900 bytes","1 kb"),("1 PB","1 PiB")] {
+        for (a,b) in [("File 2","file 10"),("file 2","File 10"),("999","1,001"),("7%","11%"),("950 ns","1 µs"),("900 us","1 ms"),("999 ms","1 s"),("59 s","1 min"),("58 min","1 h"),("23 h","1 d"),("1 MB","980 KiB"),("1 GB","999 MiB"),("950 μs","1 ms"),("−1 day","−23 hrs"),("59 secs","1 min"),("59 mins","1 hr"),("900 bytes","1 kb"),("1 PB","1 PiB")] {
             let raw = "| Key |\n| --- |\n| $b |\n| |\n| $a |\n"
             let doc = text.Document.open(std.bytes.of_str(raw),text.Options {})?
             defer doc.close()

@@ -9,9 +9,10 @@ assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     steps=root/"steps"
+    modifier = "Ctrl+" if sys.platform == "linux" else "⌘"
     steps.write_text(f"""info-has Drop a Markdown file
-info-has ⌘N
-info-has ⌘O
+info-has {modifier}N
+info-has {modifier}O
 shot {Path.cwd()}/build/welcome.png
 welcome-action new
 click

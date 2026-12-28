@@ -29,12 +29,14 @@ static void dimensions(GdkPixbufLoader *loader, int w, int h, gpointer data) {
         out[0] = out[1] = 0;
     gdk_pixbuf_loader_set_size(loader, 1, 1);
 }
+extern int sm_picture_fd(uint64_t) __attribute__((weak));
 static int picture(const uint8_t *path, size_t n, float *size) {
     size[0] = size[1] = 0;
-    if (!n || *path != '/' || n >= PATH_MAX || memchr(path, 0, n)) return -1;
+    int web = n>4 && !memcmp(path, "web:", 4) && sm_picture_fd;
+    if (!n || (!web && *path != '/') || n >= PATH_MAX || memchr(path, 0, n)) return -1;
     g_autofree char *name = g_strndup((char *)path, n);
     struct open_how how = {.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, .resolve = RESOLVE_NO_SYMLINKS};
-    int fd = syscall(SYS_openat2, AT_FDCWD, name, &how, sizeof how);
+    int fd = web ? sm_picture_fd(g_ascii_strtoull(name+4,NULL,10)) : syscall(SYS_openat2, AT_FDCWD, name, &how, sizeof how);
     if (fd < 0) {
         if (errno != ENOENT && errno != ENOTDIR) size[0] = -1;
         return -1;

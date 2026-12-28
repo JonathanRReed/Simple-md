@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include "index.inc"
 #include <errno.h>
 
 typedef struct {
@@ -182,7 +183,9 @@ static void nearby(Walk *walk) {
         }
         if (*dir != '/' || !dir[1] || below(g_get_home_dir(), dir)) continue;
         int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd >= 0) gather(names, fd, dir, 6, -1, &left, walk);
+        if (fd < 0) continue;
+        if (git_files(fd,dir,names,&left,&walk->cancelled)) close(fd);
+        else gather(names,fd,dir,6,-1,&left,walk);
     }
     if (g_atomic_int_get(&walk->cancelled)) return;
     g_ptr_array_sort(names, sort_names);
@@ -197,12 +200,38 @@ static void nearby(Walk *walk) {
     }
     if (batch->len) post(7, turn, host, batch->str);
     g_string_free(batch, TRUE);
+    if (walk->direction == INT32_MIN+1 && left) {
+        post(18,turn,host,NULL);
+        const char *guard=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        const char *sample=getenv("SIMPLEMD_BLOOD_TEST_SPOTLIGHT");
+        g_ptr_array_set_size(names,0);
+        if (guard && sample) {
+            g_auto(GStrv) lines=g_strsplit(sample,"\n",20001);
+            for (int i=0;lines[i] && left;i++) {
+                char *file=lines[i];
+                if (!below(file,guard) || strstr(file,"/.") || strstr(file,"/Library/") ||
+                    strstr(file,"/Cache/") || strstr(file,"/node_modules/") || strstr(file,".app/")) continue;
+                struct stat st;
+                if (!lstat(file,&st) && S_ISREG(st.st_mode)) {
+                    g_ptr_array_add(names,g_strdup(file));
+                    left--;
+                }
+            }
+        } else if (!guard && !getenv("SIMPLEMD_BLOOD_HOME")) {
+            const char *home=g_get_home_dir();
+            int fd=open(home,O_DIRECTORY|O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+            if (fd>=0) gather(names,fd,home,6,-1,&left,walk);
+        }
+        if (g_atomic_int_get(&walk->cancelled)) return;
+        g_ptr_array_sort(names,sort_names);
+        for (unsigned i=0;i<names->len;i++) post(7,turn,host,names->pdata[i]);
+    }
     post(7, turn, host, NULL);
 }
 static void walk_thread(gpointer data, gpointer ignored) {
     Walk *w = data;
     if (!g_atomic_int_get(&w->cancelled)) {
-        if (w->direction == INT32_MIN)
+        if (w->direction <= INT32_MIN+1)
             nearby(w);
         else
             siblings(w);
@@ -232,8 +261,7 @@ void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *
     g_thread_pool_push(walks, w, NULL);
 }
 void sm_nearby(uint64_t host, int32_t turn, uint32_t everywhere, const uint8_t *path, size_t n) {
-    if (everywhere) unavailable("System-wide search");
-    sm_siblings(host, turn, INT32_MIN, path, n);
+    sm_siblings(host, turn, INT32_MIN + !!everywhere, path, n);
 }
 uint64_t sm_file_url(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
     g_autofree char *p = g_strndup((char *)path, n);

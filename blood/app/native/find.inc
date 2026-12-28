@@ -132,8 +132,22 @@ uint32_t sm_field_action(uint64_t host, int32_t action) {
     SmSearch *bar = barFor(host);
     NSTextView *field = (NSTextView *)(bar.query.currentEditor ?: bar.replacement.currentEditor);
     if (!field || field != window_of(host).firstResponder) return 0;
-    if (action < 0 && field.undoManager.canUndo) [field.undoManager undo];
-    if (action > 0 && field.undoManager.canRedo) [field.undoManager redo];
+    // Menu tags match menus.blood. Zero only asks who owns focus.
+    switch (action) {
+        case 54: if (field.undoManager.canUndo) [field.undoManager undo]; break;
+        case 55: if (field.undoManager.canRedo) [field.undoManager redo]; break;
+        case 13: [field selectAll:nil]; break;
+        case 10:
+        case 57: {
+            if (!field.selectedRange.length) break;
+            NSPasteboard *board = testBoard ?: NSPasteboard.generalPasteboard;
+            [board clearContents];
+            if ([field writeSelectionToPasteboard:board type:NSPasteboardTypeString] && action == 57)
+                [field delete:nil];
+            break;
+        }
+        case 12: [field readSelectionFromPasteboard:testBoard ?: NSPasteboard.generalPasteboard]; break;
+    }
     return 1;
 }
 

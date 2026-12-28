@@ -228,3 +228,37 @@ test "Live marks unresolved references without inventing a destination" {
     assert shown.plain(0,shown.here())=="Text[^long-name] here."
     assert shown.links.is_empty() && shown.look_at(4).bits & NOTE_LABEL!=0
 }
+
+test "Live writing layout keeps Markdown outside the active line and hides container markers" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (line,expected) in [("##   Title","Title"),("#\tTitle","Title"),(">   Text","Text"),
+            (">\tText","Text"),("-   [ ] Task","Task"),("-\t[x] Done","Done"),("~gone~","gone"),
+            ("[**word**][ref] [missing]","word [missing]"),("Before <code>$$x$$</code> after","Before $$x$$ after"),
+            ("Before <code>\n$$x$$\n</code> after","Before $$x$$ after")] {
+            let raw="$line\n\nEnd\n\n[ref]: ./target.md"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let shown: view Shown=p.blocks[0].laid.shown
+            if line.contains("<code>") {
+                for item in shown.items { assert !(item.thing is .Formula { .. }) }
+                assert shown.plain(0,shown.here()).contains("$$x$$")
+            } else { assert shown.plain(0,shown.here())==expected }
+            if line=="~gone~" { assert shown.look_at(1).bits & STRIKE!=0 }
+            if line.starts_with("[") {
+                assert shown.links.len()==1 && shown.links[0].url=="./target.md"
+                assert shown.look_at(1).bits & BOLD!=0
+                let live=p.focus(tree,doc.text(),4)
+                defer live.close()
+                assert live.found && live.shown.plain(0,live.shown.here())==line
+            }
+        }
+    }
+}

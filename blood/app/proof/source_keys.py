@@ -1,5 +1,7 @@
 """Check Source editing against the old editor-bindings cases."""
+import sys
 from drive_cases import prove, source
+from night_edits import play
 
 end = "key 63233 1"
 down = "key 63233 0"
@@ -45,3 +47,11 @@ cases.extend([
                                    source("Startx"), "menu 54", source("Start")]),
 ])
 prove(cases)
+
+
+# Give the longer replay its own session. The original checks above keep
+# their normal timeout and switch to another on-disk document.
+play(sys.argv[1], "Start", ["menu 51", end, "private-paste x", *["menu 162"]*250,
+    source("Start"+"x"*250), "menu 3", "menu 188", *["menu 54"]*250, source("Start"),
+    "menu 55", source("Startx"), *["menu 55"]*249, source("Start"+"x"*250),
+    *["menu 54"]*249, source("Startx"), "menu 54", source("Start")])

@@ -280,9 +280,9 @@ fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8
     0
 }
 
-// Windows exports have their own exclusive writer. The note store has no disk writer there.
+// Linux and Windows exports have their own exclusive writer. The note store has no disk writer there.
 priv fn create_output(path: str, bytes: [u8]) needs { Mac, store.Disk } fails { store.Problem } {
-    if std.os.target_os()!=2u8 { return store.create_bytes(path,bytes)? }
+    if persistent_files() { return store.create_bytes(path,bytes)? }
     match Mac.create_output(path,bytes) {
         0 => {}
         2 => fail .Occupied

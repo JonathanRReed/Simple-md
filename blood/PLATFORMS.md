@@ -211,9 +211,25 @@ nothing about sustained use on a PC.
 
 ## Linux x86-64
 
-The [full app](linux/APP.md) now builds and runs on X11. You can read,
-search and edit notes in memory. Linux cannot save or recover edits yet.
-The results below describe the earlier reader experiment.
+The [full app](linux/APP.md) runs on X11 and Wayland. You can read
+and edit Markdown and MDX, search Git projects, copy rich text, paste
+pictures and export HTML, PDF or PNG. **Copy your edits before closing.**
+The Linux app can't save notes or recover them. It can write new image
+attachments, preferences and requested exports.
+
+Both desktops use the same Blood code for editing and layout. GTK 3
+delivers input and draws the CPU buffer. Pango shapes the lines for the
+window and PDF. Cairo writes the PDF and Poppler sends it to the GTK
+print dialog. The Linux package targets Ubuntu 24.04 on x86-64.
+Run `./linux/package` from this folder to build it.
+
+I used Xvfb for X11 and Weston for Wayland. A separate AT-SPI client
+read the article, changed a selection across an emoji and activated a
+picker row. The IBus tests committed Japanese and Chinese and undid
+each change. I printed a generated note to PDF through the GTK dialog
+and read the words back. I haven't used a physical printer or display.
+The earlier reader and Windows observations below describe their
+respective builds.
 
 ## Earlier Linux reader experiment
 
@@ -335,7 +351,7 @@ workspace. The local `pkg/ui/package.blood` links only the Mac.
   and added accessibility roles. Replace AppKit's shared event wait,
   Metal caches and SF Symbols. Upstream `ui.desktop` is a separate package.
 
-### Remaining work by platform
+### Estimates made before the full Linux port
 
 Each range estimates lines of code to add or change. It excludes copied
 upstream code, generated files and tests. I assumed we would reuse each

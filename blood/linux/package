@@ -1,0 +1,31 @@
+#!/bin/sh
+# Run from blood on Ubuntu 24.04. Never installs an application or changes a default.
+set -eu
+test "$(uname -sm)" = "Linux x86_64"
+mkdir -p build
+stage=$(mktemp -d "$PWD/build/pack.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+name=simplemd-blood
+app=$stage/$name
+exe=$app/bin/$name
+if [ "$#" = 0 ]; then
+    ./app/alone build app.main --release -o "$PWD/build/$name"
+    set -- "build/$name"
+fi
+install -Dm755 "$1" "$exe"
+strip --strip-unneeded "$exe"
+install -m755 linux/start "$app/SimpleMD"
+install -Dm644 linux/simplemd-blood.svg "$app/share/icons/hicolor/scalable/apps/simplemd-blood.svg"
+desktop=com.jonathanrreed.simplemd-blood.desktop
+install -Dm644 "linux/$desktop" "$app/share/applications/$desktop"
+desktop-file-validate "$app/share/applications/$desktop"
+install -m644 linux/APP.md "$app/README.md"
+readelf -d "$exe" | awk '/NEEDED/{gsub(/[][]/,"",$NF);print $NF}' > "$app/libraries.txt"
+ldd "$exe" > "$stage/dependencies"
+if grep 'not found' "$stage/dependencies"; then exit 1; fi
+"$app/SimpleMD" --version
+file="$PWD/build/$name-linux-x86_64.tar.gz"
+tar -czf "$file" --owner=0 --group=0 -C "$stage" "$name"
+du -sb "$app"
+wc -c "$exe" "$file"
+sha256sum "$exe" "$file"

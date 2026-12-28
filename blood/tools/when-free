@@ -1,10 +1,16 @@
 #!/bin/sh
-# when-free CMD...: runs CMD once T3 Code is not the front app.
+# when-free CMD...: runs CMD once T3 Code is not the front app, or once nobody
+# has touched the Mac for 15 minutes with the screen on and unlocked.
 # AppKit brings a test app forward at launch when the app it was started from
 # is in front. It would take the keyboard from someone writing there.
+# A command started because of the idle time ends at the first touch.
 # Gives up after WAIT seconds (default 3600) with exit code 75.
+here=$(cd "$(dirname "$0")" && pwd)
+idle=$here/../build/idle-run
+[ "$idle" -nt "$here/idle-run.m" ] || { mkdir -p "$here/../build" && clang -fobjc-arc -framework Cocoa -framework IOKit "$here/idle-run.m" -o "$idle.$$" && mv "$idle.$$" "$idle"; }
 end=$(( $(date +%s) + ${WAIT:-3600} ))
 while lsappinfo info -only name "$(lsappinfo front)" | grep -q 'T3.Code'; do
+    "$idle" && exec "$idle" "$@"
     [ "$(date +%s)" -ge "$end" ] && { echo "when-free: T3 Code stayed in front, not run" >&2; exit 75; }
     sleep 5
 done

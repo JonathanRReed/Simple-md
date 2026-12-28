@@ -25,6 +25,7 @@ cases = [
     ("newline", ["\n"], ["menu 51", "menu 13", "menu 62", source("\n"), "carets 0,1"]),
     ("locked", ["Hello"], ["menu 44", "menu 13", *[step for tag in [62, 63, 144, 145, 64]
         for step in (f"menu {tag}", "review 1", "in-read", source("Hello"))]]),
+    ("missing-mdx", [mdx+" [missing](#missing)"], ["menu 98", "link-state complete", "choices #missing"]),
     ("fragments-mdx", [mdx], ["menu 98", "link-state complete", "choices", source(mdx)]),
     ("zen", ["Lake"], ["menu 51", "menu 94", "zen 1", "menu 167", "type i", "vim-mode INSERT",
         "key 27 0", "vim-mode NORMAL", "zen 1", "key 27 0", "zen 1", "menu 167", source("Lake")]),

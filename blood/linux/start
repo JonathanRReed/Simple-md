@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+dir=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+if [ "$#" = 0 ]; then set -- --new-window; fi
+exec "$dir/bin/simplemd-blood" "$@"

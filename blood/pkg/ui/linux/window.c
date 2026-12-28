@@ -7,7 +7,7 @@ typedef uint64_t (*UiEditorRequest)(uint64_t, uint64_t, uint64_t, uint64_t, uint
 #include <math.h>
 #include <unistd.h>
 #include "editor.inc"
-#include "x11.inc"
+#include "gtk.inc"
 
 typedef struct {
     int w, h, z;
@@ -19,13 +19,11 @@ static Surface *surfaces[UI_MAX_WINDOWS + 1];
 static Surface *surface(uint64_t host) { return host <= UI_MAX_WINDOWS ? surfaces[host] : NULL; }
 static uint64_t active;
 static void release_surface(Surface *s) {
-    if (s->x.win)
-        release_image(&s->x);
-    else
-        g_free(s->pixels);
+    g_free(s->pixels);
     s->pixels = NULL;
 }
 static void present(Surface *s);
+static void create_window(Surface *s);
 extern void sml_closed(uint64_t) __attribute__((weak));
 
 uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t n, uint64_t kind) {
@@ -43,11 +41,9 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t n,
             s->z = z;
             s->light = kind & UI_WINDOW_LIGHT;
             s->visible = !(kind & UI_WINDOW_START_HIDDEN);
-            if (!headless) {
-                create_window(&s->x, s->w, s->h, i);
-                if (s->visible) XMapWindow(display, s->x.win);
-            }
             surfaces[i] = s;
+            s->x.host=i;
+            if (!headless) create_window(s);
             active = i;
             return i;
         }
@@ -59,10 +55,10 @@ uint64_t blood_ui_close(uint64_t host) {
     blood_ui_editor_attach(host, 0, NULL, 0, NULL);
     release_surface(s);
     if (s->x.win) {
-        if (s->x.input) XDestroyIC(s->x.input);
-        XDestroyWindow(display, s->x.win);
+        gtk_im_context_set_client_window(s->x.im,NULL);
+        gtk_widget_destroy(s->x.win);
+        g_object_unref(s->x.im);
         g_queue_clear_full(&s->x.events, g_free);
-        XFlush(display);
     }
     if (sml_closed) sml_closed(host);
     g_free(s);
@@ -100,11 +96,6 @@ uint64_t blood_ui_read_pixels(uint64_t host, uint8_t *dst, uint64_t cap) {
 #include "paint.inc"
 uint64_t blood_ui_capabilities(void) { return 0; }
 uint64_t blood_ui_panel_origin(uint64_t host, float *xy_out_ptr, uint64_t xy_out_len) { return 0; }
-uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes_ptr, uint64_t nodes_len,
-                              const uint64_t *removed_ptr, uint64_t removed_len, const uint8_t *text_bytes_ptr,
-                              uint64_t text_bytes_len, uint64_t focus_id, uint64_t focus_changed) {
-    return 0;
-}
 float blood_ui_measure_text(uint64_t host, const uint8_t *text_ptr, uint64_t text_len, float size_pt,
                             uint64_t weight, const uint8_t *family_ptr, uint64_t family_len) {
     return 0;

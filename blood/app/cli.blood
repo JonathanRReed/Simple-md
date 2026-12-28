@@ -279,7 +279,7 @@ fn install_command(args:[str],here:str) -> u8 needs { Mac,std.sys.Stdio } {
     let folder=if args.len()==2 { absolute_path(here,args[1]) } else { "" }
     match Mac.install_cli(folder) {
         0 => 0
-        2 => diagnostic("Move SimpleMD Blood to Applications first.",1)
+        2 => diagnostic(if std.os.target_os()==0u8 { "Please unpack SimpleMD Blood first." } else { "Move SimpleMD Blood to Applications first." },1)
         3 => diagnostic("Another simplemd-blood is already there. Choose a different folder.",1)
         _ => diagnostic("Cannot install simplemd-blood in this folder.",1)
     }

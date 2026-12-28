@@ -1,0 +1,27 @@
+namespace app
+
+test "an empty profile starts in Editorial with both palettes following the system" {
+    let p=parse_config("").prefs
+    assert p.theme==0 && p.light==0 && p.dark==0 && !p.github
+    assert p.wrap && !p.numbers && p.spelling && !p.vim
+    assert !p.tab_side && !p.tab_collapsed && !p.folder_closed && p.folders
+    assert !p.window && !p.everywhere && p.assets.path()=="assets"
+    for (name,choice) in [("system",0u32),("Light",1u32),("DARK",2u32)] {
+        let config=parse_config("appearance=$name")
+        assert config.problems==0 && config.prefs.theme==choice
+    }
+    assert parse_config("reading-style=GitHub").prefs.github
+    assert !parse_config("reading-style=github\nreading-style=editorial").prefs.github
+}
+
+test "quoted hashes and JSON escapes are part of the selected folder" {
+    let c=parse_config("image-folder = \"notes/#1/\\u96ea\" # folder\nsource-wrap=no\nsource-wrap=bad")
+    assert c.prefs.assets.path()=="notes/#1/雪"
+    assert !c.prefs.wrap && c.problems==1 && c.first.starts_with("Line 3:")
+    for flag in ["yes","on","YES","On"] {
+        assert parse_config("vim=$flag").prefs.vim
+    }
+    for flag in ["no","off","NO","Off"] {
+        assert !parse_config("source-wrap=$flag").prefs.wrap
+    }
+}
