@@ -37,7 +37,7 @@ static const Setting options[][13]={
      {19,"Code font",{"ui-monospace","Menlo","Monaco","Courier New","Courier"},0,0,NULL},
      {26,"Code size",SIZE},{27,"Line height",HEIGHT},{28,"Column width",{NULL},160,40,""}},
     {{8,"Edit in",{"Live Preview","Side by Side","Source"},0,0,NULL},
-     {15,"Autosave",{"Can't save"},0,0,NULL},
+     {15,"Autosave",TOGGLE,0,0,NULL},
      {5,"Wrap source lines",TOGGLE,0,0,NULL},{6,"Line numbers",TOGGLE,0,0,NULL},{7,"Check spelling",TOGGLE,0,0,NULL}}
 };
 #undef TOGGLE
@@ -82,7 +82,7 @@ static int setting_value(int field,const uint32_t *values,unsigned handler) {
     return values[field-(field>20)];
 }
 static int setting_disabled(int field,const uint32_t *values,unsigned handler) {
-    return field==15 || (field==DEFAULT_ROW && handler!=2) ||
+    return (field==DEFAULT_ROW && handler!=2) ||
            (values[3] && (field==4 || (field>=10 && field<=12)));
 }
 static int next_setting(const Setting *o,int value,int dir) {
