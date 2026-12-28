@@ -1,6 +1,7 @@
 #!/bin/bash
 # Use the same Blood objects as the app. Only replace the entry point and window host.
 set -euo pipefail
+curl=${MINGW_CURL:-"$PWD/build/curl"}
 : "${WINEPREFIX:?run under Wine with a disposable prefix}"
 mkdir -p build/controls
 obj=build/simplemd.exe.obj
@@ -19,11 +20,11 @@ done < build/windows-app/MANIFEST.txt
 for file in "$obj"/*.cpp.o "$obj"/*.c.o "$obj"/{manifest,environ}.o; do
     [[ $file == */window.cpp.o ]] || objects+=("$file")
 done
-"$prefix-g++" -std=c++17 -O2 -static -Iapp/windows windows/controls.cpp "${objects[@]}" \
+"$prefix-g++" -std=c++17 -I"$curl/include" -O2 -static -Iapp/windows windows/controls.cpp "${objects[@]}" \
     -o build/controls.exe -Wl,--stack,8388608,--defsym,__chkstk=___chkstk_ms \
     -Wl,--defsym,blood_restore_abnormal_exit=__blood_default_blood_restore_abnormal_exit \
     -Wl,--defsym,blood_restore_abnormal_exit_async=__blood_default_blood_restore_abnormal_exit_async \
-    -lgdiplus -lcrypt32 -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -ldwrite -lole32 \
+    "$curl/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -ldwrite -lole32 \
     -lwindowscodecs -lshlwapi -lgdi32 -luuid -lsynchronization -lbcrypt -lws2_32
 (cd build/controls && wine ../controls.exe)
 python3 - <<'PY'

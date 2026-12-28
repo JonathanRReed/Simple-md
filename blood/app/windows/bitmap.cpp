@@ -40,8 +40,13 @@ struct Apartment {
     ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); }
 };
 static constexpr size_t input_limit = 25 << 20;
+vector<u8> picture_bytes(const wstring &,u64 &);
 static vector<u8> load_image(const wstring &path, bool &blocked) {
     blocked = true;
+    if (path.compare(0,4,L"web:")==0) {
+        u64 id;
+        return picture_bytes(path,id);
+    }
     if (!local(path)) return {};
     auto parent = directory(path.substr(0, path.rfind('/')));
     if (parent.empty()) {
@@ -136,6 +141,11 @@ struct Picture {
         return true;
     }
 };
+bool valid_picture(const vector<u8> &data) {
+    Picture image;
+    u8 pixel[4];
+    return image.open(data) && image.pixels(1,1,pixel,sizeof pixel);
+}
 extern "C" u32 smt_picture_size(const u8 *path, u64 n, float *size) {
     Picture image;
     bool blocked = false;
@@ -243,7 +253,17 @@ extern "C" u32 sm_image_budget(u32 reset) {
 }
 bool export_image(const u8 *path, size_t n, vector<u8> &data) {
     auto file = wide(path,n);
-    if (!local(file) || exceeded) return false;
+    if (exceeded) return false;
+    if (file.compare(0,4,L"web:")==0) {
+        u64 token;
+        data=picture_bytes(file,token);
+        if (data.empty()) return false;
+        IdentityKey id={0,~token};
+        aliases[file]=id;
+        if (seen.insert(id).second) charge_image(data.size(),false);
+        return !exceeded;
+    }
+    if (!local(file)) return false;
     HANDLE h = CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;

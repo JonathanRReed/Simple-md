@@ -1,0 +1,14 @@
+#!/bin/bash
+# Build the Win32 HTTP client from a local, patched curl source distribution.
+set -euo pipefail
+src=$(realpath "${1:?pass the unpacked curl source folder}")
+prefix=${MINGW_CURL:-"$PWD/build/curl"}
+cmake -S "$src" -B build/curl-build -DCMAKE_SYSTEM_NAME=Windows \
+  -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+  -DCMAKE_FIND_ROOT_PATH=/usr/x86_64-w64-mingw32 -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY \
+  -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_BUILD_TYPE=Release -DBUILD_CURL_EXE=OFF \
+  -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DCURL_USE_SCHANNEL=ON -DCURL_USE_OPENSSL=OFF \
+  -DHTTP_ONLY=ON -DCURL_ZLIB=OFF -DCURL_USE_LIBPSL=OFF -DUSE_LIBIDN2=OFF -DCMAKE_INSTALL_PREFIX="$prefix"
+cmake --build build/curl-build -j4
+cmake --install build/curl-build
+install -Dm644 "$src/COPYING" "$prefix/share/COPYING"

@@ -68,6 +68,7 @@ void sm_start(u32 testing) {
     if (user_desktop()) SetCurrentProcessExplicitAppUserModelID(app_id);
     if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
 }
+bool sm_private_pictures() { return offscreen || getenv("SIMPLEMD_BLOOD_HOME") || getenv("SIMPLEMD_BLOOD_EDIT_ONLY"); }
 void sm_wake() { SetEvent(bell); }
 void sm_pump(double seconds) {
     if (seconds > 0)

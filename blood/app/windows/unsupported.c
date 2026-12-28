@@ -23,11 +23,6 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
 }
 uint32_t sm_prefer(uint64_t host) { return 1; }
 void sm_picker(uint64_t host, uint32_t open) {}
-uint64_t sm_picture_start(const uint8_t *raw, size_t n) {
-    unavailable("Online pictures");
-    return 0;
-}
-uint32_t sm_picture_state(uint64_t token, uint32_t remove) { return 0; }
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
 uint32_t sm_always_scroll(void) { return 0; }
