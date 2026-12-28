@@ -33,35 +33,43 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     release = plistlib.loads((Path(__file__).resolve().parents[1]/"Info.plist").read_bytes())
     for flag in ["--version", "-V"]:
         assert check(flag) == f"simplemd-blood {release['CFBundleShortVersionString']}\n"
-    for a in [["--unknown"], ["--stdin-name"], ["--stdin-name=a", "--stdin-name=b", "-"],
-              ["--format", "html"], ["--stdin-name=x", "a"], ["-", "-"], ["a", "-"],
-              [b"\xff"], ["#x"], ["a#"], ["a#x\n"], ["a#"+"é"*2049],
-              ["a:0"], ["a:4294967296"], ["a:0:1"], ["a:1:0"], ["a:1:4294967296"],
-              ["a"*32769], ["-" ,"--stdin-name="], ["-", "--stdin-name=a/b"],
-              ["-", "--stdin-name=a\\b"], ["-", "--stdin-name=a\r"], ["-", "--stdin-name="+"é"*128]]:
+    win = sys.platform == "win32"
+    bad_args = [["--unknown"], ["--stdin-name"], ["--stdin-name=a", "--stdin-name=b", "-"],
+                ["--format", "html"], ["--stdin-name=x", "a"], ["-", "-"], ["a", "-"],
+                ["#x"], ["a#"], ["a#x\n"], ["a#"+"é"*2049],
+                ["a:0"], ["a:4294967296"], ["a:0:1"], ["a:1:0"], ["a:1:4294967296"],
+                ["a"*32769], ["-" ,"--stdin-name="], ["-", "--stdin-name=a/b"],
+                ["-", "--stdin-name=a\\b"], ["-", "--stdin-name=a\r"], ["-", "--stdin-name="+"é"*128]]
+    if not win:
+        bad_args.append([b"\xff"])
+    for a in bad_args:
         check(*a, code=2)
     limit = "/x"+"🙂"*16383
     check(limit,code=1)
     check(limit+"x",code=2,error="32768")
-    vanished = root/"vanished"
-    vanished.mkdir()
-    p = subprocess.run(["/bin/sh", "-c", 'cd "$1" && rmdir "$1" && exec "$2" missing', "sh", vanished, exe],
-                       env=env, capture_output=True)
-    assert p.returncode == 1 and b"working directory" in p.stderr, p
+    if not win:
+        vanished = root/"vanished"
+        vanished.mkdir()
+        p = subprocess.run(["/bin/sh", "-c", 'cd "$1" && rmdir "$1" && exec "$2" missing', "sh", vanished, exe],
+                           env=env, capture_output=True)
+        assert p.returncode == 1 and b"working directory" in p.stderr, p
     check("-", code=1, data=b"\xff", error="UTF-8")
     check("-", code=1, data=b"x"*10485761, error="10 MiB")
     (root/"binary").write_bytes(b"a\0b")
-    (root/"locked").touch(mode=0)
-    for name, reason in [("binary","Binary"), ("locked","Permission"), (".","Directory"),
-                         ("missing/file","not found"), ("none","not found")]:
+    errors = [("binary","Binary"), (".","Directory"), ("missing/file","not found"), ("none","not found")]
+    if not win:
+        (root/"locked").touch(mode=0)
+        errors.insert(1, ("locked","Permission"))
+    for name, reason in errors:
         check(name, code=1, error=reason)
     print("Help, version, argument limits and diagnostics passed", flush=True)
-    for name in ["first.md", "last.md", "-", "--flag", "a#b", "a:2", "COMMIT_EDITMSG", "a.xyz"]:
+    colon_name = "a%2" if win else "a:2"
+    for name in ["first.md", "last.md", "-", "--flag", "a#b", colon_name, "COMMIT_EDITMSG", "a.xyz"]:
         (root/name).write_text("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50)
-    for name in ["-", "--flag", "COMMIT_EDITMSG", "a.xyz", "a#b", "a:2"]:
+    for name in ["-", "--flag", "COMMIT_EDITMSG", "a.xyz", "a#b", colon_name]:
         log = check("--", name, drive="say\nmode-place"+("\nlayout-options 1 0" if name=="COMMIT_EDITMSG" else ""))
         assert f"file {name} ready true" in log and "mode-place" in log, log
-    for name in ["first.md:3", "first.md:3:9", "a:2:3"]:
+    for name in ["first.md:3", "first.md:3:9", f"{colon_name}:3"]:
         log = check("--", name, drive="say\nmode-place\nlayout-options 1 0")
         assert " 2 0 7" in log or " 2 7 7" in log, log
     check("COMMIT_EDITMSG", drive="layout-options 1 0")

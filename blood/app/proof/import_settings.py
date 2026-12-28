@@ -13,8 +13,8 @@ with tempfile.TemporaryDirectory() as tmp:
     home=Path(tmp).resolve()/"import-proof"
     config=home/".config/simplemd/config"
     settings=home/"Library/Application Support/SimpleMD/settings.json"
-    if sys.platform=="linux":
-        settings=home/("SimpleMD/settings.json" if os.getenv("SIMPLEMD_WINE_CLI") else ".config/SimpleMD/settings.json")
+    if sys.platform=="linux" or sys.platform=="win32":
+        settings=home/("SimpleMD/settings.json" if (sys.platform=="win32" or os.getenv("SIMPLEMD_WINE_CLI")) else ".config/SimpleMD/settings.json")
     for file in (config,settings):
         file.parent.mkdir(parents=True)
         (file.parent/"cache").write_text("leave alone")
@@ -77,9 +77,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("limit","import hidden")
     settings.write_text(settings.read_text()[:-1])
     check("fits","import accept")
-    settings.chmod(0)
-    try: check("denied","import hidden")
-    finally: settings.chmod(0o600)
+    if sys.platform != "win32":
+        settings.chmod(0)
+        try: check("denied","import hidden")
+        finally: settings.chmod(0o600)
     assert settings.stat().st_size==999999
     settings.unlink()
     settings.mkdir()

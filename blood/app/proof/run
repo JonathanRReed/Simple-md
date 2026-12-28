@@ -9,11 +9,11 @@ SIMPLEMD_BLOOD_HOME="$home/settings" "$1" --headless-drive "$home/steps" > "$out
 rm -rf "$home"
 [ "$UPDATE" ] && cp "$out/said.txt" "$here/expected.txt"
 expected="$here/expected.txt"
-if [ -n "$SIMPLEMD_WINE_CLI" ]; then
+if [ -n "$SIMPLEMD_WINE_CLI" ] || { [ "$(uname -s)" != Darwin ] && [ "$(uname -s)" != Linux ]; }; then
     # The heading lands at exactly 100% on both hosts (asserted in steps.in).
     # Its pixel offset depends on the installed prose font.
     for f in "$expected" "$out/said.txt"; do
-        sed -E '/hover \[#last-part\]/s/offset [1-9][0-9]+\.[0-9]+ /offset end /' "$f" >"$out/$(basename "$f").positions"
+        tr -d '\r' < "$f" | sed -E '/hover \[#last-part\]/s/offset [1-9][0-9]+\.[0-9]+ /offset end /' >"$out/$(basename "$f").positions"
     done
     diff "$out/expected.txt.positions" "$out/said.txt.positions" || exit 1
 else
