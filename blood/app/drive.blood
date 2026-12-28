@@ -698,6 +698,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.panes[k].dirty=true
         }
         "find-error" => return d.panes[k].find.problem == rest
+        "contrast-label" => {
+            if !d.office.headless { return false }
+            let p:view Pane=d.panes[k]
+            for line in p.stage.said {
+                if line.text==rest {
+                    std.sys.Stdio.eprintln("contrast ${line.rgba} ${p.theme.back} ${frame_color(p.theme)} ${p.theme.select} ${rail_ink(p.theme,false)} ${p.theme.family} ${p.theme.dark}")
+                    return true
+                }
+            }
+            return false
+        }
         "info-has" | "info-lacks" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return what=="info-has" } }
             return what=="info-lacks"
