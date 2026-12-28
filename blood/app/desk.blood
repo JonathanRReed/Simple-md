@@ -620,6 +620,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 let choice=d.panes[k].choice
                 if d.panes[k].picker.receive_files(choice,o.tag,path) { d.panes[k].dirty=true }
             }
+            21 | 22 => d.place_tab(o.host,o.tag.to_u64(),std.num.parse_u64(path) ?? 0,o.kind==22)
             20 => if d.pane_of(0,o.host) is .Some(k) {
                 let y=std.num.parse_i64(path) ?? -1
                 d.panes[k].drop_cursor(o.tag.to_f32()/16.0,y.to_f32()/16.0)

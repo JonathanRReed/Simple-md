@@ -85,6 +85,16 @@ struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool 
 fn Pane.controls(p: Pane) -> Vec<Control> {
     let out: Vec<Control> = []
     if p.picker.kind==0 || p.picker.docked {
+        if !p.split.right.is_empty() {
+            for right in [false,true] {
+                let label=if right { p.split.other_title.clone() } else { reader_title(p) }
+                if (if right { p.split.other_edited } else { p.editor.edited }) { label.push(", Edited") }
+                let location=if p.stacked() { if right { "Bottom pane" } else { "Top pane" } }
+                    else if right { "Right pane" } else { "Left pane" }
+                label.push(", $location")
+                out.push(Control { label, role:.Button, at:p.title_bounds(right), selected:p.split.focused==right })
+            }
+        }
         for b in p.buttons {
             let label = match b.act {
                 .OpenProblem { forget } => if forget { "Remove from Recents" } else { "OK" }

@@ -128,6 +128,10 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         for i in 0..group.len() {
             let other: view Pane=d.panes[group[i]]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
+            if d.panes[k].split.id!=0 {
+                if other.id==d.panes[k].id { flags|=if d.panes[k].split.stacked { 16 } else { 4 } }
+                if other.id==d.panes[k].split.id { flags|=if d.panes[k].split.stacked { 32 } else { 8 } }
+            }
             Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 },if other.pinned { labels[i].clone() } else { "" })
         }
         let top = Mac.top(host)
@@ -146,7 +150,14 @@ fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper }
             if j!=k && !d.panes[j].closing { return d.select_tab(j) }
         }
         d.panes[k].tell("Unpin this tab to close it.")
-    } else { d.panes[k].closing = true }
+    } else {
+        // Only swap clean readers. A close that still needs a decision
+        // must retain its original focus and both documents.
+        if !d.panes[k].editor.edited && d.panes[k].editor.client==0 {
+            d.replace_reader(k)
+        }
+        d.panes[k].closing=true
+    }
 }
 
 // Pinning and unpinning append to the new section. Leave every other
@@ -520,5 +531,70 @@ fn native_text_path(path:str) -> bool {
     if name=="" { return false }
     if markdown_path(name) || name.lower().ends_with(".txt") { return true }
     for i in 1..name.len() { if name.byte(i)==46 { return false } }
+    true
+}
+
+// Both strips identify the origin and target by document ID. The mouse may
+// cross other tabs, or another tab may close, before the release arrives.
+fn Desk.place_tab(mut d:Desk,host:u64,source:u64,target:u64,after:bool) {
+    if source==target || source==0 || target==0 { return }
+    let from=d.pane_of(source,0) ?? { return }
+    let near=d.pane_of(target,0) ?? { return }
+    if d.panes[from].host!=host || d.panes[near].host!=host || d.panes[from].closing || d.panes[near].closing { return }
+    let pinned=d.panes[near].pinned
+    let path=d.panes[from].path.clone()
+    if pinned && (!path.starts_with("/") || d.panes[from].missing || !d.panes[from].editor.authorized) { return }
+    if pinned!=d.panes[from].pinned {
+        d.office.settings.pin(path,pinned)
+        d.panes[from].pinned=pinned
+    }
+    let slot=if after { near+if from>near { 1u64 } else { 0u64 } }
+        else { near-if from<near { 1u64 } else { 0u64 } }
+    let index=from
+    while index<slot { d.panes.swap(index,index+1); index+=1 }
+    while index>slot { d.panes.swap(index,index-1); index-=1 }
+    d.panes[index].tab_changed=true
+    if pinned {
+        d.office.settings.pin(path,false)
+        let order=d.office.settings.pin_order(d.panes[d.pane_of(target,0) ?? { return }].path)
+        let p=std.num.min(order+if after { 1u64 } else { 0u64 },d.office.settings.pins.len())
+        d.office.settings.pins.push(path.clone())
+        let i=d.office.settings.pins.len()-1
+        while i>p { d.office.settings.pins.swap(i-1,i); i-=1 }
+    }
+}
+
+struct TabDrag { source:u64=0,target:u64=0,after:bool=false,y:f32=0.0,edge:f32=0.0 }
+
+fn Desk.drag_sidebar(mut d:Desk,k:u64,ev:ui.engine.HostEvent) -> bool {
+    let drag=d.panes[k].picker.tab_drag
+    if drag.source==0 { return false }
+    if ev.kind==7 && ev.a==27 {
+        d.panes[k].picker.tab_drag=TabDrag {}
+        d.panes[k].dirty=true
+        return true
+    }
+    if ev.kind!=3 && ev.kind!=5 { return false }
+    let g:view Picker=d.panes[k].picker
+    let r=g.frame(d.panes[k].w,d.panes[k].h,d.panes[k].top)
+    let x=ev.a.to_f32()/16.0
+    let y=ev.b.to_f32()/16.0
+    drag.target=0
+    if r.holds(x,y) && y>=r.y+g.head() && std.f32.abs(y-drag.y)>=4.0 {
+        let row=((y-r.y-g.head())/ROW).to_u64()
+        let i=g.first(r)+row
+        if i<g.rows.len() {
+            let top=r.y+g.head()+row.to_f32()*ROW
+            drag.target=g.items[g.rows[i]].host
+            drag.after=y>=top+ROW*0.5
+            drag.edge=top+if drag.after { ROW } else { 0.0 }
+        }
+    }
+    d.panes[k].dirty=true
+    if ev.kind==5 {
+        d.panes[k].picker.tab_drag=TabDrag {}
+        let host=d.panes[k].host
+        d.place_tab(host,drag.source,drag.target,drag.after)
+    } else { d.panes[k].picker.tab_drag=drag }
     true
 }

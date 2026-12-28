@@ -13,7 +13,8 @@
 @property CGFloat offset;
 @property uint64_t focus;
 @property NSPoint start;
-@property BOOL dragging;
+@property BOOL dragging, after;
+@property NSUInteger dropIndex;
 @property NSColor *paper, *ink;
 @property NSTrackingArea *tracking;
 - (void)reveal;
@@ -168,16 +169,23 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
 - (void)mouseDragged:(NSEvent *)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
     if (!self.pressed || hypot(p.x-self.start.x,p.y-self.start.y)<5) return;
-    self.dragging = YES;
-    NSUInteger i = [self index:p];
-    if (i<self.count && self.tabs[i].number!=self.pressed)
-        add(12,(int32_t)self.pressed,host_of(self.window),@(self.tabs[i].number).stringValue);
+    self.dragging=YES;
+    self.dropIndex=[self index:p];
+    if (self.dropIndex<self.count) self.after=p.x>=NSMidX([self tabRect:self.dropIndex]);
+    self.needsDisplay=YES;
 }
 - (void)mouseUp:(NSEvent *)e {
     if (!self.pressed || !self.dragging) return;
     self.dragging = NO;
     NSPoint p = [self.window convertPointToScreen:e.locationInWindow];
-    if (NSPointInRect([self convertPoint:e.locationInWindow fromView:nil],self.bounds)) return;
+    self.needsDisplay=YES;
+    NSPoint local=[self convertPoint:e.locationInWindow fromView:nil];
+    if (NSPointInRect(local,self.bounds)) {
+        NSUInteger i=[self index:local];
+        if (i<self.tabs.count && self.tabs[i].number!=self.pressed)
+            add(local.x>=NSMidX([self tabRect:i]) ? 22 : 21,(int32_t)self.pressed,host_of(self.window),@(self.tabs[i].number).stringValue);
+        return;
+    }
     for (NSWindow *w in NSApp.orderedWindows) {
         if (w==self.window || !host_of(w) || !NSPointInRect(p,w.frame)) continue;
         SmTabs *bar = tabsFor(w);
@@ -254,6 +262,11 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
         [NSGraphicsContext restoreGraphicsState];
     }
     [NSGraphicsContext restoreGraphicsState];
+    if (self.dragging && self.dropIndex<self.tabs.count && self.tabs[self.dropIndex].number!=self.pressed) {
+        NSRect tab=[self visibleTab:self.dropIndex];
+        [NSColor.controlAccentColor setFill];
+        NSRectFill(NSMakeRect((self.after ? NSMaxX(tab) : NSMinX(tab))-1,3,2,22));
+    }
     [@"+" drawInRect:NSMakeRect(NSWidth(self.bounds)-30,4,30,20)
        withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:16],NSForegroundColorAttributeName:self.ink,
                         NSParagraphStyleAttributeName:style}];
@@ -314,6 +327,8 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
         tab.accessibilityParent = bar;
         tab.accessibilityHelp = [NSString stringWithFormat:@"%@%@%lu of %lu, %@",
             tab.pinned ? @"Pinned, " : @"",tab.edited ? @"Edited, " : @"",bar.tabs.count+1,bar.count,tab.path];
+        NSString *position=flags&4 ? @"Left pane" : flags&8 ? @"Right pane" : flags&16 ? @"Top pane" : flags&32 ? @"Bottom pane" : nil;
+        if (position) tab.accessibilityHelp=[NSString stringWithFormat:@"%@, %@",position,tab.accessibilityHelp];
         tab.accessibilityRole = NSAccessibilityRadioButtonRole;
         tab.accessibilitySubrole = NSAccessibilityTabButtonSubrole;
         tab.accessibilityLabel = n ? tab.path.lastPathComponent : @"Untitled";

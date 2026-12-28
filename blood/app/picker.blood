@@ -16,6 +16,7 @@ struct Choice {
 }
 
 struct Picker {
+    tab_drag:TabDrag=TabDrag {}
     section: FolderSection = FolderSection {}
     pan_x:f32 = 0.0
     pan_y:f32 = 0.0
@@ -463,6 +464,9 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             if d.pane_of(item.host,0) is .Some(j) {
                 d.select_tab(j)
                 d.pick(j,TAB_LIST,papers)
+                if ev.kind==4 && (ev.mods>>16)&3==0 && picker.query=="" {
+                    d.panes[j].picker.tab_drag=TabDrag { source:item.host,y:ev.b.to_f32()/16.0 }
+                }
             }
             return
         }

@@ -38,8 +38,11 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 "drop":[f"open {notes[0]}","menu 51","writing-select 0 0","source-at 7"]+(["drop-cursor 7"] if side=="after" else []),
                 "brackets":[f"open {notes[0]}","menu 51","writing-select 11 11","type ("],
                 "palette":[f"open {notes[0]}","menu 36","type New"],
+                "tab-drag":[f"open {notes[0]}",f"open {notes[1]}","menu 194"]+(["grab-tab 1","over-tab 0 before"] if side=="after" else []),
                 "sidebar":[f"open {notes[0]}","menu 194"],
                 "missing-shape":[f"open {notes[0]}","menu 84"]+(["missing-shape on"] if side=="after" else []),
+                "readers":[f"open {notes[0]}",f"open {notes[1]}","menu 92"],
+                "stacked":[f"open {notes[0]}",f"open {notes[1]}","menu 193"],
                 "split":[f"open {notes[0]}","menu 84"],
             }.items():
                 (profile/"state").write_text(state)

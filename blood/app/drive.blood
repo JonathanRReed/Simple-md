@@ -621,6 +621,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if p.split.right.is_empty() || p.page.width != p.column() { return false }
             return (p.page.offset() > 0.1) == (n != 0.0) && (p.split.right[0].offset() > 0.1) == (m != 0.0)
         }
+        "grab-tab" | "over-tab" | "release-tab" => {
+            if d.panes[k].picker.kind!=TAB_LIST || !d.office.headless { return false }
+            let y=d.panes[k].top+SIDE_HEAD+n.to_f32()*ROW+if b=="after" { 24.0 } else { 8.0 }
+            let kind=if what=="grab-tab" { 4u32 } else if what=="over-tab" { 3u32 } else { 5u32 }
+            d.event(mut papers,host,event(kind,0,50.0,y),jobs)
+        }
+        "drag-edge" => {
+            let drag=d.panes[k].picker.tab_drag
+            return drag.target!=0 && drag.source!=drag.target && drag.after==(rest=="after")
+        }
         "resize-tabs" | "drag-tabs" => {
             let x=d.panes[k].left()
             if d.panes[k].picker.kind!=TAB_LIST { return false }
