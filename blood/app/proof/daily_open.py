@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
     files.mkdir()
     home=root/"home"
     home.mkdir()
-    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+    env=dict(os.environ,HOME=str(home),SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
 
     def run(note,*actions,config=""):
         (home/"config").write_text(config)

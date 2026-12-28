@@ -89,7 +89,11 @@ int main(void) {
 ''')
     for extra,name in enumerate(["full","over"]):
         with (root/name).open("wb") as file: file.truncate((8<<20)+extra)
-    subprocess.run(["clang","-fobjc-arc","-framework","Foundation","-I",Path(__file__).resolve().parents[1]/"native",
-                    harness,"-o",root/"limit"],check=True)
+    if sys.platform == "linux":
+        flags=subprocess.check_output(["pkg-config","--cflags","--libs","glib-2.0"],text=True).split()
+        subprocess.run(["clang",Path(__file__).resolve().parents[2]/"linux/index-test.c",*flags,"-o",root/"limit"],check=True)
+    else:
+        subprocess.run(["clang","-fobjc-arc","-framework","Foundation","-I",Path(__file__).resolve().parents[1]/"native",
+                        harness,"-o",root/"limit"],check=True)
     subprocess.run([root/"limit"],cwd=root,timeout=14,check=True)
     print("8 MiB and 10 second process limits passed")

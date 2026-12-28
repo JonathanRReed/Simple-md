@@ -82,7 +82,11 @@ void sm_front(uint64_t host) {
     blood_ui_set_visible(host, 1);
     if (s->x.win) XSetInputFocus(display, s->x.win, RevertToParent, CurrentTime);
 }
-void sm_show_follow(uint64_t host) { sm_front(host); }
+void sm_show_follow(uint64_t host) {
+    Surface *s=surface(host);
+    if (!s || !s->x.win) {fprintf(stderr,"follow: show without activation\n");return;}
+    blood_ui_set_visible(host,1);
+}
 void sm_frame(uint64_t host, float *out, size_t n) {
     Surface *s = surface(host);
     if (s && s->x.win && n >= 4) {
@@ -180,10 +184,6 @@ static void keypress(Native *x, XKeyEvent *e) {
 }
 static void dispatch(XEvent *e) {
     if (XFilterEvent(e, None)) return;
-    if (e->type == SelectionRequest) {
-        selection(&e->xselectionrequest);
-        return;
-    }
     Surface *s = NULL;
     for (unsigned i = 1; i <= UI_MAX_WINDOWS; i++)
         if (surfaces[i] && surfaces[i]->x.win == e->xany.window) {
@@ -263,6 +263,8 @@ uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait, HostEvent *out, uint64
     Surface *s = surface(host);
     if (!s || !s->x.win) return 0;
     if (s->x.refresh) present(s);
+    for (int i=0;i<32 && g_main_context_iteration(NULL,FALSE);i++) {}
+    if (gdk_display_get_default()) wait=MIN(wait,16);
     GQueue *queue = &s->x.events;
     if (g_queue_is_empty(queue) && !XPending(display) && wait) {
         struct pollfd fds[] = {{ConnectionNumber(display), POLLIN, 0}, {bell, POLLIN, 0}};

@@ -18,14 +18,7 @@ static void saving(void) { unavailable("Saving"); }
 
 uint64_t sm_cwd(uint8_t *out, size_t cap) { return getcwd((char *)out, cap) ? strlen((char *)out) : 0; }
 #include "export.inc"
-uint32_t sm_install_cli(const uint8_t *raw, size_t n) {
-    unavailable("Command installation");
-    return 1;
-}
-int32_t sm_wait_ticket(const uint8_t *path, size_t n) { return -1; }
-void sm_wait_closed(int32_t ticket) {}
-void sm_stream_done(uint32_t failed) {}
-uint32_t sm_cli_client(uint32_t stream, uint32_t partial) { return 2; }
+#include "cli.inc"
 int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
                    const uint64_t *left, size_t l, const uint64_t *right, size_t r) {
     unavailable("Compare");
@@ -33,11 +26,6 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
 }
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_copy_chart(const uint8_t *svg, size_t n, const uint8_t *rgba, size_t len, uint32_t w, uint32_t h,
-                       uint32_t testing) {
-    unavailable("Copy chart");
-    return 0;
-}
 uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
     saving();
     return 0;
@@ -94,7 +82,6 @@ uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
     unavailable("This dialog");
     return 0;
 }
-uint64_t sm_table_html(uint8_t *out, size_t cap) { return 0; }
 uint32_t sm_launch(void) {
     char *args = NULL;
     size_t n;

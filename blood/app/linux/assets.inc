@@ -37,7 +37,9 @@ uint32_t sm_test_image(const uint8_t *path, size_t n, uint32_t panel) {
     return 1;
 }
 uint64_t sm_board_image(uint8_t *out, size_t cap) {
-    if (!offscreen || !private_png) return 0;
+    extern uint64_t sml_board_image(uint8_t *,size_t);
+    if (!offscreen) return sml_board_image(out,cap);
+    if (!private_png) return 0;
     size_t n;
     const void *data = g_bytes_get_data(private_png,&n);
     if (!cap) return n;
