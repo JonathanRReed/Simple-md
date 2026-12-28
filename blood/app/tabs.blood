@@ -116,7 +116,7 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         }
         let count=group.len()
         let single = count == 1
-        if single != d.panes[k].single { d.panes[k].single = single; d.panes[k].dirty = true }
+        if single != d.panes[k].single { d.panes[k].dirty = true }
         let selected=d.panes[k].id
         if d.panes[k].split.focused {
             for j in group { if d.panes[j].id==d.panes[k].split.id { selected=d.panes[j].id } }
@@ -140,6 +140,9 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
             names=strip_labels(paths)
         }
         for i in 0..group.len() {
+            // A parked pane can resume without rebuilding the strip. It must
+            // already know whether to draw a filename behind the native tabs.
+            d.panes[group[i]].single=single
             let other: view Pane=d.panes[group[i]]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
             if d.panes[k].split.id!=0 {
