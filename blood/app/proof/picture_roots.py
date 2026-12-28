@@ -31,6 +31,13 @@ with tempfile.TemporaryDirectory() as tmp:
         result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=10)
         assert not result.returncode,(name,result.stderr[-450:])
         assert note.read_text()==body
+    sibling=folder/"Landing.mdx"
+    sibling.write_text("Harbor")
+    link=folder/"Trip.mdx"
+    link.write_text("[Sibling](./Landing.mdx)")
+    steps.write_text(f"open {link}\nat Sibling\nclick\nsource-bytes Harbor\npane-path {sibling}\n")
+    p=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=10)
+    assert not p.returncode,p.stderr[-500:]
     check("Root","/Map.png",True)
     check("Relative","Map.png",False)
     check("Nested","/Other/Map.png",False)

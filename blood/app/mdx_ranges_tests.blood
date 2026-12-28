@@ -222,3 +222,18 @@ test "an unclosed opening delimiter never creates metadata" {
         }
     }
 }
+
+test "the complete outer MDX range contains its children and stops at EOF" {
+    let raw="<A>\n\n<B />\n\n**child**\n\n</A>"
+    for file in ["note.mdx","note.md","note"] {
+        let tree=markdown.parse(raw,markdown.Options.for_path(file))
+        defer tree.close()
+        let parsed=tree.mdx_ranges(raw)
+        assert parsed.problem==""
+        assert parsed.ranges.len()==if file=="note.mdx" { 2u64 } else { 0u64 }
+        for i in 0..=raw.len() {
+            let member=for span in parsed.ranges { if span.start<=i && i<span.end { break true } } else { false }
+            assert member==(file=="note.mdx" && i<raw.len())
+        }
+    }
+}

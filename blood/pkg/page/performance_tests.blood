@@ -126,3 +126,33 @@ test "nested Markdown and MDX fences retain colors through an intervening plain 
         }
     }
 }
+
+test "rendered heading offsets match the section starts after metadata and line shifts" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for file in ["note.md","note.mdx"] {
+            for nl in ["\n","\r\n","\r"] {
+                let head="---${nl}title: Route${nl}---${nl}$nl"
+                let first="# Pier${nl}$nl"
+                let body="Shore${nl}$nl"
+                let second="# Lake"
+                let raw="$head$first$body$second"
+                let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+                defer doc.close()
+                let tree=markdown.parse(raw,markdown.Options.for_path(file))
+                defer tree.close()
+                let p=new_page(tree,doc.text())
+                defer p.forget_all()
+                while !p.settle(tree,doc.text()) {}
+                let places:Vec<u64>=[]
+                for block in p.blocks {
+                    if p.index.at(block.i).entry.kind==markdown.HEADING.to_u8() { places.push(block.from) }
+                }
+                assert places==[head.len(),head.len()+first.len()+body.len()]
+                assert section(tree,doc.text(),places[0])=="${first}Shore"
+                assert section(tree,doc.text(),places[1])==second
+            }
+        }
+    }
+}
