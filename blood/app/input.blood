@@ -182,6 +182,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind==4 && !d.panes[k].split.right.is_empty() {
         for right in [false,true] {
             let bounds=d.panes[k].title_bounds(right)
+            // The divider runs along the bottom of the second title.
+            if right && d.panes[k].stacked() && ev.b.to_f32()/16.0>=bounds.y+bounds.h-4.0 { continue }
             if bounds.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
                 d.panes[k].focus_reader(right)
                 return
@@ -1026,6 +1028,13 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if d.panes[k].editor.marked.at!=ui.MAC_NONE && tag!=QUIT { return }
+        // A picker dismisses itself before dispatching a selected command.
+        // Shortcuts while its filter has focus must leave the note alone.
+        let panel=d.panes[k].picker.kind!=0 && (!d.panes[k].picker.docked || d.panes[k].picker.focus)
+        if (panel || d.panes[k].outline.focus || d.panes[k].find.focus || d.panes[k].tab_focus!=0) &&
+            (tag==CUT || (tag==PASTE && !d.panes[k].find.focus) || tag==PASTE_MARKDOWN || tag==UNDO ||
+             tag==REDO || tag==COMMENT || tag==INSERT_IMAGE || tag==UNDO_SELECTION || tag==REDO_SELECTION ||
+             (tag>=BOLD && tag<=FORMAT_TABLE) || (tag>=ROW_ABOVE && tag<=COMPLETE_LINK)) { return }
         if d.panes[k].editor.search && (tag==UNDO || tag==REDO || (tag>=BOLD && tag<=FORMAT_TABLE) ||
             (tag>=ROW_ABOVE && tag<=DUPLICATE_LINE) || tag==COMMENT || tag==COMPLETE_LINK) {
             let action=if tag==UNDO { -1i32 } else if tag==REDO { 1i32 } else { 0i32 }

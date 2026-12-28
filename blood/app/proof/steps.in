@@ -8,9 +8,11 @@ say
 menu 10
 say
 at paragraph
-drag words
+drag-start words
 menu 10
 menu 11
+notice-is Markdown copied.
+notice-idle
 say
 at weblink
 say

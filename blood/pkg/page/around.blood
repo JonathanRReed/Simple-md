@@ -147,6 +147,13 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     }
     if !facts.components.frames.is_empty() { right = std.num.min(right,std.num.max(room.width-em*6.0,0.0)*0.4) }
     let most_left = std.num.max(room.width - right - em * 6.0, 0.0)
+    // Let list text wrap sooner rather than move its marker off the page.
+    for frame in me.frames {
+        if frame.kind==markdown.LIST {
+            most_left=std.num.max(most_left,list_width)
+            break
+        }
+    }
     let x = std.num.min(left, most_left)
     let width = std.num.max(room.width - x - right, em * 2.0)
 

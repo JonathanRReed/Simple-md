@@ -1,7 +1,21 @@
 #!/bin/bash
 # Same generated files, timeout and assertions as the Linux runner, under private Xvfb.
 set -euo pipefail
-export WINEPREFIX=${WINEPREFIX:-$HOME/.wine} WINEDEBUG=-all
+inventory() {
+    {
+        sed -n '/^names = """/,/^""".split()/p' linux/app-proofs | sed '1d;$d'
+        cat <<'NAMES'
+cli_export export_details github_writing github_articles image_budget
+daily_static daily_formulas daily_mdx mdx_writing daily_web fault_panel_matrix
+night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch
+night_motion night_navigation night_offer night_quick night_screen night_side night_source
+night_spelling night_tabs night_tracks night_vim night_vim_keys
+NAMES
+    } | tr ' ' '\n' | awk 'NF && $1 != "printed" && !seen[$1]++'
+}
+if [[ ${1:-} == --list ]]; then inventory; exit; fi
+if [[ $# == 1 ]]; then mapfile -t tests < <(inventory); set -- "$1" "${tests[@]}"; fi
+export WINEPREFIX=${WINEPREFIX:?set a private test prefix} WINEDEBUG=-all
 : "${DISPLAY:?run through xvfb-run}"
 export SIMPLEMD_WINE_CLI=1 WINE_APP="$(realpath "$1")"
 shift
@@ -21,15 +35,6 @@ fi
 chmod +x build/wine-bin/app
 export PATH="$PWD/build/wine-bin:/usr/bin:$PATH"
 mkdir -p "$WINEPREFIX"
-wineserver -p || [[ $? == 2 ]]
+wineserver -p15 || [[ $? == 2 ]]
 wineboot -i
-if [[ $# == 0 ]]; then
-    # Keep the shared inventory, plus later headless scripts. printed requires PDFKit.
-    read -ra cases <<<"$(sed -n '/^names = """/,/^""".split()/p' linux/app-proofs | sed '1d;$d' | tr ' ' '\n' | grep -vx printed | tr '\n' ' ')"
-    set -- "${cases[@]}" cli_export export_details github_writing github_articles image_budget \
-        daily_static daily_formulas daily_mdx mdx_writing daily_web \
-        night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch \
-        night_motion night_navigation night_offer night_quick night_screen night_side night_source \
-        night_spelling night_tabs night_tracks night_vim night_vim_keys
-fi
 /usr/bin/python3 -B linux/app-proofs build/wine-bin/app "$@"
