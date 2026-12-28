@@ -6,7 +6,7 @@
 namespace app
 
 @derive(Copy)
-struct Driver { x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
+struct Driver { linked_top: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
 fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
@@ -899,7 +899,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !p.editor.split || p.editor.source.top == 0 { return false }
             let anchor = p.page.source_of(p.page.reading().0)
             let expected = p.editor.source.top
-            return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
+            let block=p.page.index.holding(expected).i
+            if rest=="down" && block<=at.linked_top { return false }
+            if rest=="up" && block>=at.linked_top { return false }
+            at.linked_top=block
+            return p.page.index.holding(anchor).i == block
         }
         "start-click" => {
             let point: Option<page.Rect> = .None
