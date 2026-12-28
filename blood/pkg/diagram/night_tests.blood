@@ -8,3 +8,14 @@ test "diagram.sankey reads CSV labels without splitting names or accepting stray
         assert example("sankey-beta\n$bad").line==2
     }
 }
+
+test "diagram.class fan leaves a lane for each multiplicity" {
+    let raw="classDiagram\n"
+    for i in 0..5 { raw.push("Shelf \"1\" o-- \"*\" Book$i : holds\nBook$i : +String title\n") }
+    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+        style.font_pt=16.0
+        let d=render(raw,style,mermaid.HeadlessMeasure {})
+        assert d.error=="" && d.scene.edges.len()==5
+        assert (d.scene.labels.filter { l => l.text=="1" || l.text=="*" }).len()==10
+    }
+}

@@ -23,6 +23,7 @@ struct Graph {
     show_branches: bool = true
     show_commits: bool = true
     table: bool = false
+    multiplicities: bool = false
     nodes: Vec<mermaid.FlowNode> = []
     edges: Vec<mermaid.FlowEdge> = []
     groups: Vec<mermaid.Subgraph> = []
@@ -257,6 +258,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let last = g.edges.len()-1
             if er || (words[k].starts_with("<|") || words[k].starts_with("o")) { g.edges[last].head_from = .None }
             if er || (words[k].ends_with("|>") || words[k].ends_with("o")) { g.edges[last].head_to = .None }
+            if !er && (k==2 || j>k+1) { g.multiplicities=true }
             d.items.push(Item { at:row.at,role:"relation",text:words[k].clone(),id:if k==2 { unquote(words[1]) } else { "" },target:if j>k+1 { unquote(words[k+1]) } else { "" } })
         } else if s.starts_with("<<") && words.len()>1 {
             let i = entity(mut g,after(s,">>"))
