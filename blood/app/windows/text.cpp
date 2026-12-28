@@ -3,10 +3,47 @@
 #include <dwrite.h>
 #include <cmath>
 #include <memory>
+#include <atomic>
 
 struct Run {
     u32 to, font, rgba;
     float shift, track, lead, trail, box_w, box_up, box_down;
+};
+// The page paints the picture itself. DirectWrite must still reserve
+// its width and baseline, otherwise a tall picture starts above its band.
+struct Inline final : IDWriteInlineObject {
+    DWRITE_INLINE_OBJECT_METRICS metrics;
+    std::atomic<ULONG> refs{1};
+    explicit Inline(const Run &r) : metrics{r.box_w, r.box_up+r.box_down, r.box_up, FALSE} {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
+        *out = nullptr;
+        if (id != IID_IUnknown && id != __uuidof(IDWriteInlineObject)) return E_NOINTERFACE;
+        *out = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --refs;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS *out) override {
+        *out = metrics;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS *out) override {
+        *out = {};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION *before,
+                                                  DWRITE_BREAK_CONDITION *after) override {
+        *before = *after = DWRITE_BREAK_CONDITION_CAN_BREAK;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, float, float, BOOL, BOOL, IUnknown *) override {
+        return S_OK;
+    }
 };
 struct Line {
     u32 from, to, flags;
@@ -168,6 +205,11 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         layout->SetFontSize(f.size, range);
         layout->SetFontWeight(f.weight, range);
         layout->SetFontStyle(f.style, range);
+        if (r.box_w > 0) {
+            auto box = new Inline(r);
+            layout->SetInlineObject(box, range);
+            box->Release();
+        }
         t->ends.push_back(end);
         t->colors.push_back(r.rgba);
         from = end;
@@ -197,7 +239,7 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
     if (t->advances.size() != s.size() + 1)
         return 0;
     float y = 0;
-    u32 pos = 0;
+    u32 pos = 0, run = 0;
     for (auto &m : metrics) {
         if (!m.length || pos + m.length > s.size())
             break;
@@ -207,6 +249,12 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         if (end > pos && FAILED(layout->HitTestTextPosition(end - 1, TRUE, &left, &top, &hit)))
             left = t->advances[end] - t->advances[pos];
         Line line{t->bytes[pos], t->bytes[pos + m.length], 0, 0, left, 0, 0};
+        while (run < count && runs[run].to <= line.from) ++run;
+        for (u32 k = run; k < count; ++k) {
+            line.up = std::max(line.up, runs[k].box_up);
+            line.down = std::max(line.down, runs[k].box_down);
+            if (runs[k].to >= line.to) break;
+        }
         if (t->lines.size() < cap)
             out[t->lines.size()] = line;
         t->lines.push_back(line);
@@ -360,7 +408,7 @@ struct Renderer final : IDWriteTextRenderer {
     }
     HRESULT STDMETHODCALLTYPE DrawInlineObject(void *, float, float, IDWriteInlineObject *, BOOL, BOOL,
                                                IUnknown *) override {
-        return E_NOTIMPL;
+        return S_OK;
     }
 };
 // All drawing is serialized on the UI thread. Keep one spare surface;
@@ -447,4 +495,11 @@ extern "C" HDC paper_dc(void *context, float scale) {
     auto renderer = static_cast<Renderer *>(context);
     renderer->scale = scale;
     return renderer->bitmap->GetMemoryDC();
+}
+
+extern "C" float paper_offset(u32 id, u32 line, u32 byte) {
+    auto text = lookup(id);
+    if (!text || line >= text->lines.size()) return 0;
+    const auto &row = text->lines[line];
+    return smt_caret(id,line,row.from + std::min(byte, row.to-row.from));
 }

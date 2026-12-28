@@ -70,7 +70,17 @@ struct Walk {
                     gather(file, depth - 1, false);
             } else if (!_wcsicmp(ext, L".md") || !_wcsicmp(ext, L".mdx") || !_wcsicmp(ext, L".markdown") ||
                        !_wcsicmp(ext, L".mdown") || !_wcsicmp(ext, L".mkd"))
+            {
+                if (direction == INT_MIN) {
+                    HANDLE h = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                           FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+                    if (h == INVALID_HANDLE_VALUE) continue;
+                    auto real = final_path(h);
+                    CloseHandle(h);
+                    if (real.size() <= 2 || real.substr(2) != file) continue;
+                }
                 names.push_back(file);
+            }
         } while (FindNextFileW(search, &f));
         FindClose(search);
         return true;

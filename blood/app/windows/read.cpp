@@ -73,13 +73,26 @@ int smd_reader(const char *p, size_t n, int follow, Identity *id, char *out, siz
         CloseHandle(h);
         return -7;
     }
+    // The display name can be an alias. Resolve the opened handle so
+    // image insertion and local-link checks use its actual directory.
+    auto real = final_path(h);
+    wchar_t current[32768];
+    auto cwd = GetCurrentDirectoryW(32768, current);
+    if (real.size() < 4 || cwd < 3 || cwd >= 32768 || towupper(real[0]) != towupper(current[0])) {
+        CloseHandle(h);
+        return -7;
+    }
+    auto resolved = utf8(real.data()+2, real.size()-2);
+    if (resolved.empty() || resolved.size() >= cap) {
+        CloseHandle(h);
+        return -8;
+    }
     int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
     if (fd < 0) {
         CloseHandle(h);
         return -9;
     }
-    memcpy(out, p, n);
-    out[n] = 0;
+    memcpy(out, resolved.c_str(), resolved.size()+1);
     return fd;
 }
 int smd_load(int fd, const char *p, size_t n, const Identity *id, char *out, size_t len) {

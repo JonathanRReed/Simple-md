@@ -70,5 +70,14 @@ extern "C" u64 sm_language(const u8 *raw, size_t n, u8 *out, size_t cap) {
         return 0;
     wchar_t name[LOCALE_NAME_MAX_LENGTH];
     int count = GetLocaleInfoEx(value.c_str(), LOCALE_SNAME, name, LOCALE_NAME_MAX_LENGTH);
-    return count > 1 ? copy_bytes(utf8(name,count-1),out,cap) : 0;
+    if (count < 2) return 0;
+    // Locale lookup can elide a script (zh-Hant-TW becomes zh-TW).
+    // Preserve the explicit four-letter script from valid metadata.
+    auto dash = value.find(L'-');
+    if (dash != wstring::npos && value.size() > dash+5 && value[dash+5] == L'-') {
+        for (size_t i=0; i<value.size(); ++i)
+            value[i] = i == dash+1 || i > dash+5 ? towupper(value[i]) : towlower(value[i]);
+        return copy_bytes(utf8(value.data(),value.size()),out,cap);
+    }
+    return copy_bytes(utf8(name,count-1),out,cap);
 }

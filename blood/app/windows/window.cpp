@@ -433,9 +433,12 @@ extern "C" u32 sm_find_write(const u8 *data, size_t n) {
 extern "C" u64 sm_find_read(u8 *out, size_t cap) { return copy_bytes(find_text, out, cap); }
 extern "C" void sm_probe_pin(u64 host, int index, const u8 *data, size_t n) {
     auto file = wide(data, n);
-    WIN32_FILE_ATTRIBUTE_DATA a;
-    bool ok = local(file) && GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a) &&
+    HANDLE h = local(file) ? CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                         FILE_FLAG_OPEN_REPARSE_POINT, nullptr) : INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION a;
+    bool ok = h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, &a) &&
               !(a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
               !a.nFileSizeHigh && a.nFileSizeLow <= 64 * 1024 * 1024;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     post(16, index, host, ok ? string((const char *)data, n) : "");
 }

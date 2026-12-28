@@ -40,20 +40,30 @@ struct Apartment {
     ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); }
 };
 static constexpr size_t input_limit = 25 << 20;
-static vector<u8> load_image(const wstring &path, bool &too_big) {
+static vector<u8> load_image(const wstring &path, bool &blocked) {
+    blocked = true;
     if (!local(path)) return {};
     auto parent = directory(path.substr(0, path.rfind('/')));
-    if (parent.empty() || parent.substr(2) != path.substr(0, path.rfind('/'))) return {};
+    if (parent.empty()) {
+        auto error = GetLastError();
+        blocked = error != ERROR_PATH_NOT_FOUND && error != ERROR_FILE_NOT_FOUND;
+        return {};
+    }
+    if (parent.substr(2) != path.substr(0, path.rfind('/'))) return {};
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return {};
+    if (h == INVALID_HANDLE_VALUE) {
+        auto error = GetLastError();
+        blocked = error != ERROR_PATH_NOT_FOUND && error != ERROR_FILE_NOT_FOUND;
+        return {};
+    }
     BY_HANDLE_FILE_INFORMATION info;
     vector<u8> data;
     if (GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, &info) &&
         !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
-        final_path(h).substr(0, parent.size()+1) == parent + L"/") {
-        too_big = info.nFileSizeHigh || info.nFileSizeLow > input_limit;
-        if (!too_big && info.nFileSizeLow) {
+        final_path(h) == parent.substr(0, 2) + path) {
+        blocked = info.nFileSizeHigh || info.nFileSizeLow > input_limit;
+        if (!blocked && info.nFileSizeLow) {
             data.resize(info.nFileSizeLow);
             DWORD got;
             if (!ReadFile(h, data.data(), data.size(), &got, nullptr) || got != data.size()) data.clear();
@@ -109,16 +119,16 @@ struct Picture {
 };
 extern "C" u32 smt_picture_size(const u8 *path, u64 n, float *size) {
     Picture image;
-    bool too_big = false;
-    bool ok = image.open(load_image(wide(path, n), too_big));
-    size[0] = ok ? float(image.w) : too_big ? -1.f : 0.f;
+    bool blocked = false;
+    bool ok = image.open(load_image(wide(path, n), blocked));
+    size[0] = ok ? float(image.w) : blocked ? -1.f : 0.f;
     size[1] = ok ? float(image.h) : 0.f;
     return ok;
 }
 extern "C" u32 smt_picture_pixels(const u8 *path, u64 n, u32 w, u32 h, u8 *out, u64 cap) {
     Picture image;
-    bool too_big = false;
-    return image.open(load_image(wide(path, n), too_big)) && image.pixels(w, h, out, cap);
+    bool blocked = false;
+    return image.open(load_image(wide(path, n), blocked)) && image.pixels(w, h, out, cap);
 }
 
 // Hold each parent without delete sharing until the exclusive create finishes.
@@ -217,12 +227,12 @@ bool export_image(const u8 *path, size_t n, vector<u8> &data) {
                            FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     BY_HANDLE_FILE_INFORMATION info;
-    bool too_big = false;
+    bool blocked = false;
     if (GetFileInformationByHandle(h,&info) && !info.nFileSizeHigh && info.nFileSizeLow <= input_limit) {
         if (seen.emplace(info.dwVolumeSerialNumber,(u64(info.nFileIndexHigh)<<32) | info.nFileIndexLow).second)
             charged += info.nFileSizeLow;
         over = charged > 64 << 20;
-        if (!over) data = load_image(file,too_big);
+        if (!over) data = load_image(file,blocked);
     }
     CloseHandle(h);
     return !data.empty();

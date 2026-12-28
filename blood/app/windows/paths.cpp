@@ -1,4 +1,5 @@
 #include "common.h"
+#include <atomic>
 
 extern "C" u32 sm_allowed(const u8 *root, size_t n, const u8 *name, size_t m) {
     auto file = wide(name, m);
@@ -73,16 +74,37 @@ extern "C" u32 sm_context_target(const u8 *base, size_t n, const u8 *path, size_
     auto result = target(wide(base, n), wide(path, m), nullptr, 0, true);
     return result > 0 ? result : 0;
 }
+// Some redirected Win32 streams do not implement PeekNamedPipe. Keep
+// one bounded read outstanding and never wait for the writer on the UI thread.
+extern "C" void sm_wake();
+static u8 input[32768];
+static std::atomic<int> available{0};
+static DWORD WINAPI read_pipe(void *handle) {
+    DWORD n;
+    BOOL ok = ReadFile(handle, input, sizeof input, &n, nullptr);
+    available = ok ? (n ? int(n) : -1) : GetLastError() == ERROR_BROKEN_PIPE ? -1 : -2;
+    sm_wake();
+    return 0;
+}
 extern "C" int32_t sm_stdin_chunk(u8 *out, size_t cap) {
     HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
-    DWORD got;
-    if (GetFileType(h) == FILE_TYPE_PIPE) {
-        if (!PeekNamedPipe(h, nullptr, 0, nullptr, &got, nullptr))
-            return GetLastError() == ERROR_BROKEN_PIPE ? -1 : -2;
-        if (!got) return 0;
-        cap = std::min<size_t>(cap, got);
+    if (GetFileType(h) == FILE_TYPE_DISK) {
+        DWORD got;
+        if (!ReadFile(h,out,std::min<size_t>(cap,sizeof input),&got,nullptr)) return -2;
+        return got ? int(got) : -1;
     }
-    return ReadFile(h, out, std::min<size_t>(cap, INT_MAX), &got, nullptr) ? (got ? int(got) : -1) : -2;
+    int n = available.load();
+    if (n == 0) {
+        available = -3;
+        if (!QueueUserWorkItem(read_pipe,h,WT_EXECUTELONGFUNCTION)) return -2;
+        return 0;
+    }
+    if (n == -3) return 0;
+    if (n < 0) return n;
+    if (size_t(n) > cap) return -2;
+    memcpy(out,input,n);
+    available = 0;
+    return n;
 }
 extern "C" u64 sm_relative(const u8 *path, size_t n, u8 *out, size_t cap) {
     auto file = wide(path, n);

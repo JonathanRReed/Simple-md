@@ -7,6 +7,7 @@
 #include <cstring>
 using std::to_string;
 extern "C" void smt_connect();
+extern "C" float paper_offset(u32,u32,u32);
 extern "C" void *begin_text(int,int,float,void *);
 extern "C" void end_text(void *,int,int,u8 *);
 extern "C" void draw_text(void *,u32,u32,float,float,float,float,float,float);
@@ -93,7 +94,9 @@ bool assemble() {
         string number = to_string((id-5)/3+1);
         add(stream("", "q "+w+" 0 0 "+h+" 0 0 cm /PageImage Do Q\nBT /F 9 Tf "+to_string(job.width/2)+
                    " 20 Td ("+number+") Tj ET\n"+sheet.words));
-        add(stream("/Type /XObject /Subtype /Image /Width "+to_string(job.w)+" /Height "+to_string(job.h)+
+        // Treat pure white as unprinted paper. Resampling a solid white
+        // page otherwise turns the margins gray on some PDF readers.
+        add(stream("/Type /XObject /Subtype /Image /Mask [255 255 255 255 255 255] /Width "+to_string(job.w)+" /Height "+to_string(job.h)+
                    " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode "
                    "/DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns "+to_string(job.w)+" >>",data));
         if (pdf.size() > limit) return false;
@@ -164,15 +167,32 @@ void sm_tick(float x,float y,float size) {
     SelectObject(job.dc,old);
     DeleteObject(pen);
 }
-void sm_actual(const u8 *s,size_t n) { job.actual = unicode(wide(s,n)); }
+void sm_actual(const u8 *s,size_t n) {
+    while (n && (s[n-1] == '\n' || s[n-1] == '\r')) --n;
+    job.actual.assign((const char *)s,n);
+}
 void sm_end_actual() { job.actual.clear(); }
 void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
     if (!job.dc || job.scale <= 0) return;
     float a = margin + x*job.scale, b = job.origin + base*job.scale;
     draw_text(job.context,text,line,a/job.scale,b/job.scale,0,0,job.width/job.scale,job.height/job.scale);
     if (!decoration && !job.actual.empty()) {
-        job.sheets.back().words += "/Span << /ActualText "+job.actual+" >> BDC BT /F 10 Tf 3 Tr "+
-            to_string(a)+" "+to_string(job.height-b)+" Td (x) Tj ET EMC\n";
+        // A text extractor needs a separate box for each word. Keep
+        // positions tied to the same shaped line as the visible sheet.
+        auto &words = job.sheets.back().words;
+        const auto &raw = job.actual;
+        size_t i = 0;
+        while ((i = raw.find_first_not_of(" \t\r\n",i)) != string::npos) {
+            size_t end = std::min(raw.size(),raw.find_first_of(" \t\r\n",i));
+            float start = paper_offset(text,line,i), stop = paper_offset(text,line,end);
+            float left = a + job.scale * std::min(start,stop);
+            float width = std::max(1.f, std::abs(stop-start)*job.scale);
+            auto word = unicode(wide(raw.data()+i,end-i));
+            words += "/Span << /ActualText "+word+" >> BDC BT /F 10 Tf 3 Tr "+
+                to_string(width*20)+" Tz "+to_string(left)+" "+to_string(job.height-b)+" Td (x) Tj ET EMC\n";
+            if (words.size() > limit - job.used) { job.failed = true; break; }
+            i = end;
+        }
     }
 }
 void sm_heading(const u8 *,size_t,const u8 *,size_t,float) {}

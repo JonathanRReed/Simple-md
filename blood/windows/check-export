@@ -43,3 +43,27 @@ with tempfile.TemporaryDirectory() as tmp:
         export(kind, note, "--force", success=False)
         assert file.read_bytes() == copied
         print(kind, len(copied), "bytes, original and existing output intact")
+    # Win32 absolute paths must refer to the same local input. A second
+    # process that creates the requested output during rendering wins.
+    import time
+    absolute = sp.check_output(["winepath","-w",note],env=env,text=True).strip()
+    steps = root/"steps"
+    steps.write_text("at West\nclick 2\nsay\n")
+    run = sp.run(["wine",exe,"--headless-drive",steps,absolute],env=env,cwd=root,capture_output=True,timeout=15)
+    assert run.returncode == 0 and b"chosen [West]" in run.stderr,run
+    input_file = root/"Long ferry.md"
+    input_file.write_text("# Last trip\n\n"+"Wind at the pier.\n\n"*2500)
+    dest = root/"race.html"
+    with sp.Popen(["wine",exe,"export",input_file,"--format=html","-o",dest],
+                  cwd=root,env=env,stderr=sp.PIPE) as app:
+        until = time.monotonic()+12
+        while not list(root.glob(".simplemd.*")):
+            assert app.poll() is None and time.monotonic()<until
+            time.sleep(.001)
+        with dest.open("xb") as writer:
+            writer.write(b"other process")
+        error = app.communicate(timeout=25)[1]
+        assert app.returncode==1 and b"already exists" in error,error
+    assert dest.read_bytes()==b"other process" and not list(root.glob(".simplemd.*"))
+    assert note.read_bytes()==original
+    print("Win32 drive path and concurrent creation passed.")
