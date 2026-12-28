@@ -58,6 +58,27 @@ int main(void) {
                 c->replacement->str, c->regex, c->exact, c->match);
         return 1;
     }
+    if (!sm_field_action(1, 10) || strcmp(board, "new")) {
+        fprintf(stderr, "Copy reported success with clipboard '%s'\n", board);
+        return 1;
+    }
+    search_key(c, 9, 0, NULL, 0);
+    sm_field_action(1, 12);
+    if (strcmp(c->replacement->str, "new")) return 2;
+    sm_field_action(1, 13);
+    refuse = true;
+    sm_field_action(1, 57);
+    if (strcmp(c->replacement->str, "new")) return 3;
+    refuse = false;
+    if (!search_key(c, 'x', 1, NULL, 0) || c->replacement->len) return 4;
+    sm_field_action(1, 12);
+    sm_field_action(1, 13);
+    search_key(c, 0, 0, "船", 3);
+    if (strcmp(c->replacement->str, "船") || strcmp(c->query->str, "new")) return 5;
+    sm_field_action(1, 57);
+    if (c->replacement->len || strcmp(board, "船")) return 6;
+    sm_search(1, 0);
+    if (sm_field_action(1, 12)) return 7;
     g_string_free(c->query, true);
     g_string_free(c->source, true);
     g_string_free(c->replacement, true);
