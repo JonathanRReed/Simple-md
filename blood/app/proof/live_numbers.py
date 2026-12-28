@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     note = root/"Note.md"
     body = "# Harbor\n\n"+"The ferry crosses the lake. "*15+"\n\nLast stop."
-    note.write_text(body)
+    note.write_text(body,newline="")
     frames = {}
     for numbers in ("true", "false"):
         for wrap in ("true", "false"):

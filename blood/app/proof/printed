@@ -38,9 +38,11 @@ if [ "$(uname -s)" != Darwin ]; then
   for light in "$work"/light-*.png; do cmp "$light" "$work/dark-${light##*-}"; done
   exit 0
 fi
-if command -v bun >/dev/null 2>&1 && [ -d "${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/old-app" ]; then
-  READER_OUT="$work" READER_FILE="$work/note.md" bun spikes/page/reference.ts >"$work/old.log" 2>&1
-  for mode in light dark; do
-    magick "$work/old-$mode.png" -resize x780 "$work/$mode-1.png" -gravity North +append -resize 1080x -strip "$work/print-$mode.png"
-  done
+if [ -n "${BLOOD_REFERENCE_APP:-}" ]; then
+  mkdir -p "$HOME/.t3/projects/simple-md-blood"
+  ln -s "$BLOOD_REFERENCE_APP" "$HOME/.t3/projects/simple-md-blood/old-app"
 fi
+READER_OUT="$work" READER_FILE="$work/note.md" bun spikes/page/reference.ts >"$work/old.log" 2>&1 || { cat "$work/old.log"; exit 1; }
+for mode in light dark; do
+  magick "$work/old-$mode.png" -resize x780 "$work/$mode-1.png" -gravity North +append -resize 1080x -strip "$work/print-$mode.png"
+done

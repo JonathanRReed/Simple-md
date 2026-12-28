@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from fixtures import nonregular
 
 exe = Path(sys.argv[1]).resolve()
 
@@ -53,14 +54,13 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     os.link(source,root/"alias")
     (root/"link").symlink_to("new file.html")
     (root/"broken").symlink_to("missing")
-    bad_dests = [name,"alias","link","broken",".","missing/out"]
-    if hasattr(os, "mkfifo"):
-        os.mkfifo(root/"fifo")
-        bad_dests.insert(4, "fifo")
+    nonregular(root/"fifo")
+    bad_dests = [name,"alias","link","broken","fifo",".","missing/out"]
     for dest in bad_dests:
         export(name,"--format=html","--output",dest,"--force",code=1)
         assert source.read_bytes() == original
-    assert (root/"link").is_symlink() and (root/"broken").is_symlink() and (not hasattr(os, "mkfifo") or (root/"fifo").is_fifo())
+    assert (root/"link").is_symlink() and (root/"broken").is_symlink()
+    assert (root/"fifo").is_dir() if sys.platform=="win32" else (root/"fifo").is_fifo()
     output="ok.html" if wine else "ok"
     args = ["--format=html","--output",output]
     for bad in [["-"], [name,name], [name,"--format=html"], [name,"-o","x"],

@@ -16,7 +16,10 @@ assert exe.is_file(), exe
 proof = Path("app/proof")
 logs = Path("build/windows-proofs")
 logs.mkdir(exist_ok=True, parents=True)
-tmp_base = Path("build/win-tmp").resolve()
+# A temporary note under the checkout inherits the checkout's project root.
+# Use a sibling on the same drive so ../outside.png really is outside.
+tmp_base = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "win-tmp"
+assert tmp_base.drive.lower() == exe.drive.lower()
 tmp_base.mkdir(exist_ok=True, parents=True)
 
 names = re.search(
@@ -58,7 +61,7 @@ def run(name):
         log_path = logs / name
         with log_path.open("w", encoding="utf-8", errors="replace") as log:
             if name in ("night_pages", "run"):
-                cmd.append(root)
+                cmd.append(Path(root).as_posix())
             env = dict(
                 os.environ,
                 MAC_SLOT_HELD="windows",

@@ -4,6 +4,10 @@
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${2:-$(mktemp -d)}"
 home="$(mktemp -d)"
+if command -v cygpath >/dev/null; then
+    here=$(cygpath -m "$here")
+    out=$(cygpath -m "$out")
+fi
 sed "s#@HERE@#$here#; s#@OUT@#$out#" "$here/steps.in" > "$home/steps"
 SIMPLEMD_BLOOD_HOME="$home/settings" "$1" --headless-drive "$home/steps" > "$out/said.txt" 2>&1 || echo "exit $?" >> "$out/said.txt"
 rm -rf "$home"
@@ -13,7 +17,7 @@ if [ -n "$SIMPLEMD_WINE_CLI" ] || { [ "$(uname -s)" != Darwin ] && [ "$(uname -s
     # The heading lands at exactly 100% on both hosts (asserted in steps.in).
     # Its pixel offset depends on the installed prose font.
     for f in "$expected" "$out/said.txt"; do
-        tr -d '\r' < "$f" | sed -E '/hover \[#last-part\]/s/offset [1-9][0-9]+\.[0-9]+ /offset end /' >"$out/$(basename "$f").positions"
+        sed -E '/hover \[#last-part\]/s/offset [1-9][0-9]+\.[0-9]+ /offset end /' "$f" >"$out/$(basename "$f").positions"
     done
     diff "$out/expected.txt.positions" "$out/said.txt.positions" || exit 1
 else

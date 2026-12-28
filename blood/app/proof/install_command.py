@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     win=sys.platform=="win32"
     tool="simplemd-blood.exe" if win else "simplemd-blood"
     def install(*args,code=0,binary=exe):
-        p=subprocess.run([binary,"--install-command",*args],cwd=root,env=env,text=True,capture_output=True,timeout=12)
+        p=subprocess.run([binary,"--install-command",*args],cwd=root,env=env,text=True,capture_output=True,timeout=5)
         assert p.returncode==code,(p.returncode,p.stderr,p.stdout)
         return p.stderr if code else p.stdout
     local=root/".local/bin"
@@ -24,22 +24,25 @@ with tempfile.TemporaryDirectory() as tmp:
         for folder,args in [(local,[]),(root/"custom bin",["custom bin"]),(root/"Café 夜",["Café 夜"])]:
             dest=folder/tool
             first=install(*args).strip()
-            assert first.endswith("\\"+tool),first
+            assert first==str(dest),first
             assert dest.read_bytes()==exe.read_bytes()
             if dest.stat().st_dev==exe.stat().st_dev:
                 assert dest.samefile(exe)
             assert install(folder).strip()==first
-            v1=subprocess.check_output([dest,"--version"],cwd=root,env=env,text=True,timeout=12)
-            v2=subprocess.check_output([exe,"--version"],cwd=root,env=env,text=True,timeout=12)
+            v1=subprocess.check_output([dest,"--version"],cwd=root,env=env,text=True,timeout=5)
+            v2=subprocess.check_output([exe,"--version"],cwd=root,env=env,text=True,timeout=5)
             assert v1==v2,(v1,v2)
             steps=root/"steps"
             steps.write_text("source-bytes Literal")
             for name in ["North & South.md","--wait"]:
                 (root/name).write_text("Literal")
-                subprocess.run([dest,"--headless-drive",steps,"--",name],cwd=root,env=env,timeout=12,check=True)
+                subprocess.run([dest,"--headless-drive",steps,"--",name],cwd=root,env=env,timeout=5,check=True)
             dest.unlink()
             dest.write_text("mine")
             assert "already" in install(folder,code=1) and dest.read_text()=="mine"
+            dest.unlink()
+            dest.symlink_to("other")
+            assert "already" in install(folder,code=1) and os.readlink(dest)=="other"
         print("Default, spaces, Unicode, repeat, unrelated file and literal argument passed on Windows")
         sys.exit(0)
     usr=root/"usr/local/bin"

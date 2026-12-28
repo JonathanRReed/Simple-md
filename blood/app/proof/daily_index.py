@@ -55,6 +55,19 @@ source-bytes Open
     result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=12)
     assert result.returncode==0,result.stderr[-500:]
     print("Tracked paths, untracked files, nested exclusions, extension filters and relative matches passed")
+    if sys.platform == "win32":
+        # The Windows walker reads the index itself and starts no git process.
+        index = repo/".git/index"
+        for extra in (0,1):
+            with index.open("r+b") as data:
+                data.truncate((8<<20)+extra)
+            choices = "River 3.mdx|River 6.mdown|River 7.mkd|"
+            if not extra: choices += "River 2.md|"
+            steps.write_text(f"open {note}\nmenu 35\nkey 27 0\nmenu 35\ntype River\nchoices {choices}River 5.MARKDOWN")
+            result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=10)
+            assert result.returncode==0,result.stderr[-500:]
+        print("Index search after cancellation at 8 MiB and one byte over passed")
+        sys.exit(0)
     harness=root/"limit.m"
     harness.write_text(r'''
 #import <Foundation/Foundation.h>

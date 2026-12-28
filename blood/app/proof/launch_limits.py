@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from fixtures import nonregular
 
 assert os.environ["MAC_SLOT_HELD"]
 exe=Path(sys.argv[1]).resolve()
@@ -17,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     broken=root/"dangling.md"
     broken.symlink_to(root/"absent.md")
     pipe=root/"stream.md"
-    os.mkfifo(pipe)
+    nonregular(pipe)
     def reject(status,*args):
         result=subprocess.run([exe,"--headless-drive",steps,*args],cwd=root,env=env,capture_output=True,
                               input=b"",timeout=6)

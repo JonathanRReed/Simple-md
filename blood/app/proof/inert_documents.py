@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from fixtures import nonregular
 
 assert os.environ["MAC_SLOT_HELD"]
 
@@ -53,8 +54,7 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
     for name in (folder/f"image #1{suffix}.png", root/"outside.png"):
         shutil.copyfile("spikes/page/moon.png",name)
     (folder/"alias.png").symlink_to(root/"outside.png")
-    if hasattr(os, "mkfifo"):
-        os.mkfifo(folder/"pipe.png")
+    nonregular(folder/"pipe.png")
     docs = {
         "author.md": f"""<figure><figcaption>Harbor</figcaption></figure>
 

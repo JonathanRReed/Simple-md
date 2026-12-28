@@ -33,6 +33,7 @@ env:
 
 jobs:
   linux-build:
+    if: github.ref == 'refs/heads/blood'
     name: Linux build and package
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -103,6 +104,7 @@ jobs:
           path: blood/build/simplemd-blood-linux-x86_64.tar.gz
 
   linux-tests:
+    if: github.ref == 'refs/heads/blood'
     name: Linux package and app tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -214,6 +216,7 @@ jobs:
           path: blood/build/linux-proofs
 
   windows-build:
+    if: github.ref == 'refs/heads/blood'
     name: Windows x64 cross-build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -316,6 +319,8 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: 'utf-8'
     steps:
+      - name: Preserve byte-exact fixtures and scripts
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -379,6 +384,7 @@ jobs:
           path: blood/build/windows-proofs
 
   macos-tests:
+    if: github.ref == 'refs/heads/blood'
     name: macOS check, package and app tests
     runs-on: macos-26
     timeout-minutes: 30
@@ -456,6 +462,7 @@ jobs:
           exit "$status"
 
   macos-build:
+    if: github.ref == 'refs/heads/blood'
     name: macOS build and detached native checks
     runs-on: macos-26
     timeout-minutes: 25
@@ -545,6 +552,21 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow pymupdf
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # The print comparison renders the existing app from a disposable copy.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: matrix.shard == '2/2'
+        with:
+          bun-version: '1.4.5'
+      - name: Prepare the print comparison
+        if: matrix.shard == '2/2'
+        run: |
+          set -euo pipefail
+          cp -R app "$RUNNER_TEMP/reference"
+          (cd "$RUNNER_TEMP/reference" && bun install --frozen-lockfile --ignore-scripts)
+          npm install --prefix "$RUNNER_TEMP/reference-tools" --ignore-scripts playwright-core@1.65.2
+          echo "BLOOD_REFERENCE_APP=$RUNNER_TEMP/reference" >> "$GITHUB_ENV"
+          echo "PW=$RUNNER_TEMP/reference-tools/node_modules/playwright-core/index.mjs" >> "$GITHUB_ENV"
+          echo "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
       - name: Unpack and run macOS headless proofs
         working-directory: blood
         run: |

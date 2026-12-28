@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from fixtures import unreadable
 
 exe = Path(sys.argv[1]).resolve()
 
@@ -38,15 +39,24 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
                 ["--format", "html"], ["--stdin-name=x", "a"], ["-", "-"], ["a", "-"],
                 ["#x"], ["a#"], ["a#x\n"], ["a#"+"é"*2049],
                 ["a:0"], ["a:4294967296"], ["a:0:1"], ["a:1:0"], ["a:1:4294967296"],
-                ["a"*32769], ["-" ,"--stdin-name="], ["-", "--stdin-name=a/b"],
+                ["-" ,"--stdin-name="], ["-", "--stdin-name=a/b"],
                 ["-", "--stdin-name=a\\b"], ["-", "--stdin-name=a\r"], ["-", "--stdin-name="+"é"*128]]
     if not win:
-        bad_args.append([b"\xff"])
+        bad_args.extend([[b"\xff"], ["a"*32769]])
     for a in bad_args:
         check(*a, code=2)
+    # CreateProcessW counts the executable and quotes too. Use a relative
+    # argument so the expanded path reaches both sides of the app limit.
+    cwd = root
     limit = "/x"+"🙂"*16383
-    check(limit,code=1)
-    check(limit+"x",code=2,error="32768")
+    if win:
+        cwd = root/("sub"*24)
+        cwd.mkdir()
+        units = 32768 - len((cwd.as_posix()[2:]+"/").encode("utf-16-le"))//2
+        limit = "x"*(units%2) + "🙂"*(units//2)
+        check("a"*(units+1),code=2,error="32768",cwd=cwd)
+    check(limit,code=1,cwd=cwd)
+    check(limit+"x",code=2,error="32768",cwd=cwd)
     if not win:
         vanished = root/"vanished"
         vanished.mkdir()
@@ -57,15 +67,15 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     check("-", code=1, data=b"x"*10485761, error="10 MiB")
     (root/"binary").write_bytes(b"a\0b")
     errors = [("binary","Binary"), (".","Directory"), ("missing/file","not found"), ("none","not found")]
-    if not win:
-        (root/"locked").touch(mode=0)
-        errors.insert(1, ("locked","Permission"))
+    (root/"locked").touch()
+    with unreadable(root/"locked"):
+        check("locked", code=1, error="Permission")
     for name, reason in errors:
         check(name, code=1, error=reason)
     print("Help, version, argument limits and diagnostics passed", flush=True)
     colon_name = "a%2" if win else "a:2"
     for name in ["first.md", "last.md", "-", "--flag", "a#b", colon_name, "COMMIT_EDITMSG", "a.xyz"]:
-        (root/name).write_text("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50)
+        (root/name).write_text("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50,newline="")
     for name in ["-", "--flag", "COMMIT_EDITMSG", "a.xyz", "a#b", colon_name]:
         log = check("--", name, drive="say\nmode-place"+("\nlayout-options 1 0" if name=="COMMIT_EDITMSG" else ""))
         assert f"file {name} ready true" in log and "mode-place" in log, log

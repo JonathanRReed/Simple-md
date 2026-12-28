@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
     profile.mkdir()
     a,b,c=root/"A.md",root/"B.md",nested/"B.md"
     a.write_text("# One")
-    b.write_text("# Two\n\n## Three")
+    b.write_text("# Two\n\n## Three",newline="")
     c.write_text("# Map")
     (profile/"state").write_text("".join(f"recent = 0 0 {path}\n" for path in (a,b,c)))
     steps=base/"steps"
