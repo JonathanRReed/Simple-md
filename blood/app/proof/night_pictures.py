@@ -20,7 +20,7 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
             notes=[root/name for name in ("Harbor.md","Coast.md","Walk.md","Ferry.md","Routes.md","Dates.md")]
             for note in notes:
                 note.write_text("North shore\nSouth ferry\nGreat lakes\n\nTake the last boat.")
-            (profile/"state").write_text("".join(f"recent = 0 0 {file}\n" for file in notes))
+            state="window = 0 0 720 554\n"+"".join(f"recent = 0 0 {file}\n" for file in notes)
             env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
             base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
             for name,commands in {
@@ -37,6 +37,7 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 "sidebar":[f"open {notes[0]}","menu 194"],
                 "split":[f"open {notes[0]}","menu 84"],
             }.items():
+                (profile/"state").write_text(state)
                 path=out/f"{name}-{theme}-{side}.png"
                 steps=root/"steps"
                 steps.write_text("\n".join(["size 720 554",*commands,"reader-idle",f"shot {path}"]))
