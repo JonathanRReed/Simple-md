@@ -103,8 +103,8 @@ export. Even `--force` cannot replace an existing file.
 
 Two Unix tests still need separate interpretation under Wine. A program's
 `wmain` sees the same character for a malformed Unix argument byte and a
-literal replacement character. The command installer creates an executable
-hard link on the same volume. It leaves the PATH alone. The Unix test
+literal replacement character. The command installer creates a hard link or
+copies the executable if the volume cannot link it. It leaves the PATH alone. The Unix test
 expects a symbolic link and shell launchers. Run `windows/check-arguments`
 and `windows/check-install` alongside those tests.
 

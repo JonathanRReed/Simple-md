@@ -152,8 +152,31 @@ extern "C" u64 sm_old_profile(const u8 *raw,size_t n,u32 which,u8 *out,size_t ca
     return size>0?size:0;
 }
 
-// An explicit install creates one command on the same volume. Never
-// overwrite an existing entry or edit the user's PATH.
+// A repeated install may find a hard link or an exact copy. Leave other
+// entries alone, including links to another executable.
+static bool same_command(const wstring &file,const wstring &dest) {
+    struct Input {
+        HANDLE handle;
+        explicit Input(const wstring &name):handle(CreateFileW(name.c_str(),GENERIC_READ,FILE_SHARE_READ,
+                nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)) {}
+        ~Input() { if (handle!=INVALID_HANDLE_VALUE) CloseHandle(handle); }
+    } original(file),installed(dest);
+    BY_HANDLE_FILE_INFORMATION a,b;
+    if (!GetFileInformationByHandle(original.handle,&a) || !GetFileInformationByHandle(installed.handle,&b) ||
+        (b.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        a.nFileSizeHigh || b.nFileSizeHigh || a.nFileSizeLow!=b.nFileSizeLow) return false;
+    if (a.dwVolumeSerialNumber==b.dwVolumeSerialNumber && a.nFileIndexHigh==b.nFileIndexHigh &&
+        a.nFileIndexLow==b.nFileIndexLow) return true;
+    u8 left[32768],right[32768];
+    DWORD n,m;
+    do {
+        if (!ReadFile(original.handle,left,sizeof left,&n,nullptr) ||
+            !ReadFile(installed.handle,right,sizeof right,&m,nullptr) || m!=n || memcmp(left,right,n)) return false;
+    } while (n);
+    return true;
+}
+// Prefer a hard link. A mounted folder may be on a different filesystem
+// even when both names start with the same drive letter under Wine.
 extern "C" u32 sm_install_cli(const u8 *raw,size_t n) {
     auto file=executable();
     wstring dir=wide(raw,n);
@@ -174,19 +197,10 @@ extern "C" u32 sm_install_cli(const u8 *raw,size_t n) {
     int result=SHCreateDirectoryExW(nullptr,full,nullptr);
     if (result && result!=ERROR_ALREADY_EXISTS && result!=ERROR_FILE_EXISTS) return 1;
     wstring dest=wstring(full)+L"\\simplemd-blood.exe";
-    if (!CreateHardLinkW(dest.c_str(),file.c_str(),nullptr)) {
-        if (GetLastError()!=ERROR_ALREADY_EXISTS && GetLastError()!=ERROR_FILE_EXISTS) return 1;
-        auto identity=[](const wstring &path,BY_HANDLE_FILE_INFORMATION *info) {
-            HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
-                                  nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-            if (h==INVALID_HANDLE_VALUE) return false;
-            bool ok=GetFileInformationByHandle(h,info) && !(info->dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
-            CloseHandle(h);
-            return ok;
-        };
-        BY_HANDLE_FILE_INFORMATION a,b;
-        if (!identity(dest,&a) || !identity(file,&b) || a.dwVolumeSerialNumber!=b.dwVolumeSerialNumber ||
-            a.nFileIndexHigh!=b.nFileIndexHigh || a.nFileIndexLow!=b.nFileIndexLow) return 3;
+    if (!CreateHardLinkW(dest.c_str(),file.c_str(),nullptr) && !CopyFileW(file.c_str(),dest.c_str(),TRUE)) {
+        DWORD error=GetLastError();
+        if (error!=ERROR_ALREADY_EXISTS && error!=ERROR_FILE_EXISTS) return 1;
+        if (!same_command(file,dest)) return 3;
     }
     puts(utf8(dest.data(),dest.size()).c_str());
     return 0;

@@ -5,7 +5,7 @@ import os, subprocess, sys, tempfile
 
 assert sys.platform=="linux" and os.environ["WINEPREFIX"]
 exe=Path(sys.argv[1]).resolve()
-with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+def check(tmp):
     root=Path(tmp)
     env=dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp,SIMPLEMD_BLOOD_EDIT_ONLY=tmp,WINEDEBUG="-all")
     def run(binary,*args,status=0):
@@ -15,7 +15,10 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     for folder,args in [(root/".local/bin",[]),(root/"Café 夜",["Café 夜"])]:
         command=folder/"simplemd-blood.exe"
         first=run(exe,"--install-command",*args)
-        assert first.endswith("\\simplemd-blood.exe") and command.samefile(exe)
+        assert first.endswith("\\simplemd-blood.exe")
+        assert command.read_bytes()==exe.read_bytes()
+        if command.stat().st_dev==exe.stat().st_dev:
+            assert command.samefile(exe)
         assert run(exe,"--install-command",folder)==first
         assert run(command,"--version")==run(exe,"--version")
         note=root/"North & South.md"
@@ -28,3 +31,7 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         assert "already" in run(exe,"--install-command",folder,status=1)
         assert command.read_text()=="mine"
     print("Default and explicit command, repeat, unrelated file, spaces and Unicode passed under Wine")
+
+for base in (exe.parent,None):
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        check(tmp)
