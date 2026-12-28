@@ -41,6 +41,11 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copy2(exe,relocated)
     assert "Applications" in install(root/"bad",code=1,binary=relocated) and not (root/"bad").exists()
     print("Install order, PATH, spaces, repeat, old link, unrelated entries and relocation passed")
+    steps=root/"steps"
+    steps.write_text("source-bytes Literal")
+    for name in ["file:note.md","simplemd:note.md","--wait"]:
+        (root/name).write_text("Literal")
+        subprocess.run([dest,"--headless-drive",steps,"--",name],cwd=root,env=env,timeout=6,check=True)
     dest.unlink()
     dest.write_text('#!/bin/sh\nprintf "%s\\0" "$@"\n')
     dest.chmod(0o700)

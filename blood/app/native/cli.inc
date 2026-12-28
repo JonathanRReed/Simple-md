@@ -227,6 +227,10 @@ void sm_stream_done(uint32_t failed) {
     if (streamSlot<0) return;
     close(streamSlot);
     streamSlot=-1;
+    // A different tab can keep the process alive after the producer stops.
+    // Release our end of the pipe even when the 1 MiB limit ended the read.
+    int empty=open("/dev/null",O_RDONLY);
+    if (empty>=0 && empty!=STDIN_FILENO) { dup2(empty,STDIN_FILENO); close(empty); }
     answer(failed ? 1 : 0);
 }
 

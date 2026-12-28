@@ -10,6 +10,8 @@ import time
 exe=Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
+    (root/"home").mkdir()
+    (root/"home/config").write_text("autosave = false\n")
     note=root/"North.md"
     note.write_text("North")
     south=root/"South.md"
@@ -59,6 +61,22 @@ with tempfile.TemporaryDirectory() as tmp:
         finished(clients[1])
         finished(held)
         print("Two files, window move, three peers, Ctrl+C and independent close notifications passed",flush=True)
+
+        done.unlink()
+        cancelled=root/"cancelled.png"
+        owner=start("cancel",["wait-source","writing-select 0 0","type New","reader-idle","menu 101","reader-idle",
+                    "wait-source","source-bytes NewNorth",f"shot {cancelled}","wait-for-writer","menu 54",
+                    "source-bytes North","menu 101","quit?"],"--wait",note)
+        until(owner,cancelled)
+        peer=start("same",["unexpected-second-reader"],"--wait",note)
+        time.sleep(.2)
+        assert owner.poll() is None and peer.poll() is None
+        owner.send_signal(signal.SIGINT)
+        assert owner.wait(timeout=2)==1 and peer.poll() is None
+        done.touch()
+        finished(peer)
+        assert b"FAILED" not in owner.stderr.read() and note.read_text()=="North"
+        print("Cancelled close and interrupting the first terminal kept the other caller waiting",flush=True)
 
         done.unlink()
         streams=[]
