@@ -44,6 +44,11 @@ static void show_status(GtkStatusIcon *icon,gpointer data) {
     status_popup(icon,1,gtk_get_current_event_time(),NULL);
 }
 void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login) {
+    if (login_state!=login) {
+        login_state=login;
+        Controls *c=controls(sm_key());
+        if (c && c->settings) sml_refresh(c->host);
+    }
     status_enabled=enabled;
     status_mode=mode;
     status_theme=theme;

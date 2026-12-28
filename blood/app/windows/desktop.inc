@@ -20,7 +20,8 @@ static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static bool trace, timing;
-static u32 preferences[24];
+static u32 preferences[29];
+static wstring font_names[3];
 
 static void post(u32 kind, int tag, u64 id, string text = {}) {
     std::lock_guard<std::recursive_mutex> guard(orders_lock);
@@ -57,25 +58,12 @@ static void update_menu(Surface &s) {
         DestroyMenu(old);
 }
 static const wchar_t *themes[] = {L"System", L"Light", L"Dark"};
-static void settings(Surface &s) {
-    HMENU menu = CreatePopupMenu();
-    for (int i = 0; i < 3; i++)
-        AppendMenuW(menu, preferences[0] == u32(i) ? MF_CHECKED : 0, 1 + i, themes[i]);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, 0, 4, L"Smaller reading text");
-    AppendMenuW(menu, 0, 5, L"Larger reading text");
-    AppendMenuW(menu, preferences[6] ? MF_CHECKED : 0, 6, L"Line numbers");
-    POINT pt{16, 16};
-    ClientToScreen(s.hwnd, &pt);
-    int choice = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, s.hwnd, nullptr);
-    DestroyMenu(menu);
-    if (choice && choice <= 3)
-        post(9, 0, choice - 1);
-    if (choice == 4 || choice == 5)
-        post(9, 4, std::clamp(int(preferences[4]) + (choice == 4 ? -1 : 1), 0, 30));
-    if (choice == 6)
-        post(9, 6, !preferences[6]);
+extern "C" {
+static void request_default() { post(23, 1, 0); }
+#include "../shared/default.inc"
 }
+#include "controls.inc"
+#include "find.inc"
 static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
     HostEvent e{kind, mods, a, b, blood_ui_now_ns()};
     if (timing && (kind == 6 || kind == 8)) {
@@ -124,9 +112,6 @@ static int mods() {
     return (GetKeyState(VK_CONTROL) < 0 ? 1 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 2 : 0) |
            (GetKeyState(VK_MENU) < 0 ? 4 : 0);
 }
-static int tab_width(Surface &s) {
-    return std::clamp(int(s.w / std::max<size_t>(s.tabs.size(), 1)), int(90 * s.scale), int(210 * s.scale));
-}
 static void paint(Surface &s, HDC dc) {
     if (s.pixels.size() != 4ULL * s.w * s.h)
         return;
@@ -148,22 +133,12 @@ static void paint(Surface &s, HDC dc) {
             hash = hash * 31 + s.pixels[i];
         fprintf(stderr, "paint %d %d %.2f %llu\n", s.w, s.h, s.scale, hash);
     }
-    if (s.tabs.size() < 2 || s.zen || s.sidebar)
-        return;
-    int w = tab_width(s), x = 0;
-    HFONT font = CreateFontW(int(-14 * s.scale), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0,
-                             L"Segoe UI");
-    auto old = SelectObject(dc, font);
-    SetBkMode(dc, TRANSPARENT);
-    for (auto &tab : s.tabs) {
-        RECT r{x, 0, x + w - 1, LONG(32 * s.scale)};
-        FillRect(dc, &r, GetSysColorBrush(tab.first == s.selected ? COLOR_WINDOW : COLOR_BTNFACE));
-        r.left += int(10 * s.scale);
-        DrawTextW(dc, tab.second.c_str(), -1, &r, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-        x += w;
+    if (!s.zen || s.settings || s.find.open) {
+        Canvas canvas(s,dc);
+        if (!s.zen) toolbar(s,0,&canvas,0);
+        if (s.find.open) search_bar(s,0,&canvas,0,0);
+        if (s.settings) settings(s,0,&canvas,0,0);
     }
-    SelectObject(dc, old);
-    DeleteObject(font);
 }
 static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCCREATE)
@@ -195,6 +170,13 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
         post(3, 0, host);
+        break;
+    case WM_TIMER:
+        if (wp==902) {
+            if (!s.settings || !s.sheet.previous) KillTimer(hwnd,902);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
         break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -238,6 +220,13 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         int m = mods(), key = keycode(wp);
+        if (s.settings) {
+            if (wp==VK_ESCAPE) s.settings=false;
+            if (wp==VK_TAB) change_section(s,(s.sheet.section+(m&2?3:1))%4);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
+        if (s.find.open && find_key(s,host,wp,m)) return 0;
         if ((m & 1) && GetKeyState(VK_RMENU) >= 0) {
             if (!key)
                 key = towlower(MapVirtualKeyW(wp, MAPVK_VK_TO_CHAR) & 0xffff);
@@ -274,6 +263,8 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ch = 0x10000 + ((s.high - 0xd800) << 10) + (ch - 0xdc00);
         }
         s.high = 0;
+        if (s.settings) return 0;
+        if (s.find.open) { find_character(s,host,ch); return 0; }
         event(s, 8, mods() & 2, 0, ch);
         return 0;
     }
@@ -286,10 +277,14 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
         bool down = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
-        if (down && !s.sidebar && !s.zen && s.tabs.size() > 1 && y < 32 * s.scale && x >= 0) {
-            size_t i = x / tab_width(s);
-            if (i < s.tabs.size())
-                post(10, s.tabs[i].first, host);
+        int px=int(x/s.scale),py=int(y/s.scale),top=s.zen?0:32;
+        if (s.settings || (down && py<top+(s.find.open?64:0))) {
+            if (down) {
+                if (s.settings) settings(s,host,nullptr,px,py);
+                else if (py<top) toolbar(s,host,nullptr,px);
+                else search_bar(s,host,nullptr,px,py);
+                InvalidateRect(hwnd,nullptr,FALSE);
+            }
             return 0;
         }
         if (down)

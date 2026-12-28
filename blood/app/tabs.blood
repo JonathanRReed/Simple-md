@@ -129,6 +129,16 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
             pins.push(name_of(d.panes[j].path))
         }
         let labels=pin_labels(pins)
+        // AppKit measures and shortens its own labels. Give both other hosts
+        // the first different folder before the filename they may truncate.
+        let names:Vec<str>=[]
+        if std.os.target_os()!=1u8 && count>1 {
+            let paths:Vec<Recent>=[]
+            for j in group {
+                paths.push(Recent { path:d.panes[j].path.clone(),place:0,down:0.0 })
+            }
+            names=strip_labels(paths)
+        }
         for i in 0..group.len() {
             let other: view Pane=d.panes[group[i]]
             let flags = if other.editor.edited { 1u32 } else { 0u32 }
@@ -136,7 +146,7 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
                 if other.id==d.panes[k].id { flags|=if d.panes[k].split.stacked { 16 } else { 4 } }
                 if other.id==d.panes[k].split.id { flags|=if d.panes[k].split.stacked { 32 } else { 8 } }
             }
-            Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 },if other.pinned { labels[i].clone() } else { "" })
+            Mac.tab(host,other.id,if other.stdin_name != "" { other.stdin_name.clone() } else { other.path.clone() },flags | if other.pinned { 2 } else { 0 },if other.pinned { labels[i].clone() } else if !names.is_empty() { names[i].clone() } else { "" })
         }
         let top = Mac.top(host)
         if d.panes[k].needs_fit || top != d.panes[k].top {
@@ -615,4 +625,38 @@ fn Desk.drag_sidebar(mut d:Desk,k:u64,ev:ui.engine.HostEvent) -> bool {
         d.place_tab(host,drag.source,drag.target,drag.after)
     } else { d.panes[k].picker.tab_drag=drag }
     true
+}
+
+// Show the first distinct parent. With a long shared prefix, start at
+// the first different character so the native ellipsis keeps it visible.
+fn strip_labels(paths:[Recent]) -> Vec<str> {
+    let files:Vec<str>=[]
+    let counts:Map<str,u64>=Map.new()
+    for item in paths {
+        let file=name_of(item.path)
+        let count=counts.get(file) ?? 0
+        counts.insert(file.clone(),count+1)
+        files.push(move file)
+    }
+    let folders:Vec<str>=[]
+    for i in 0..paths.len() {
+        let distinct=paths[i].path!="" && (counts.get(files[i]) ?? 0)>1
+        folders.push(if distinct { recent_folder(paths[i].path,paths).split("/")[0].clone() } else { "" })
+    }
+    let labels:Vec<str>=[]
+    for i in 0..paths.len() {
+        let folder=folders[i].clone()
+        if folder=="" { labels.push(""); continue }
+        let shared=0u64
+        for j in 0..paths.len() {
+            if i==j || files[i]!=files[j] { continue }
+            let n=0u64
+            while n<folder.len() && n<folders[j].len() && folder.byte(n)==folders[j].byte(n) { n+=1 }
+            while n>0 && n<folder.len() && folder.byte(n)&192==128 { n-=1 }
+            shared=std.num.max(shared,n)
+        }
+        if shared>=5 && shared<folder.len() { folder="…${folder[shared..folder.len()]}" }
+        labels.push("$folder · ${files[i]}")
+    }
+    labels
 }

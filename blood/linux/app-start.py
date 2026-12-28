@@ -39,7 +39,7 @@ for size in [2048, 5_000_000]:
                                 w
                                 for w in root.query_tree().children
                                 if w.get_attributes().map_state == X.IsViewable
-                                and w.get_geometry().width == 900
+                                and w.get_geometry().width == 860
                             ),
                             None,
                         )

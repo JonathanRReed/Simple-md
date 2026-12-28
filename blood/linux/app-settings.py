@@ -30,25 +30,26 @@ with tempfile.TemporaryDirectory() as tmp:
         tool("key","ctrl+comma")
         time.sleep(.25)
         for tab,fields in enumerate([
-                ["appearance","theme-light","theme-dark",None,"paper-size","open-in","folder-files",
-                 "open-quickly-scope","show-document-info","menu-bar-icon"],
+                ["show-document-info","open-in","folder-files","open-quickly-scope","outline-rail-levels","paper-size","remote-images","menu-bar-icon"],
+                ["appearance","theme-light","theme-dark",None],
                 ["reading-font-family","reading-font-size","reading-line-height","content-width",
-                 "writing-font-family","writing-font-size","writing-line-height","writing-content-width","outline-rail-levels"],
-                ["mode","source-wrap","source-line-numbers","spellcheck","code-font-family","code-font-size",
-                 "code-line-height","code-content-width","remote-images",None]]):
-            click(281+tab*124,220)
+                 "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
+                 "code-font-family","code-font-size","code-line-height","code-content-width"],
+                ["mode",None,"source-wrap","source-line-numbers","spellcheck"]]):
+            click(260+tab*100,137)
+            time.sleep(.1)
             for i,key in enumerate(fields):
                 if not key: continue
                 before=config.read_text()
-                click(634,259+i*37)
+                click(616,173+i*35)
                 after=config.read_text()
                 assert key in after and before!=after,(tab,i,key,after)
         before=config.read_text()
-        click(634,259+9*37)
+        click(616,173+35)
         assert config.read_text()==before
         tool("key","Escape")
         assert note.read_text()=="# Crossing\n\nAt noon."
-        print("All three settings pages changed the chosen profile. Autosave stayed off.")
+        print("All four settings pages changed the chosen profile. Autosave stayed off.")
     finally:
         p.terminate()
         p.wait(timeout=6)

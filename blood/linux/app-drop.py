@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
             spin(.7)
             geometry=win.get_geometry()
             print("scale",factor,geometry.width,geometry.height,flush=True)
-            assert (geometry.width,geometry.height)==(900*factor,820*factor)
+            assert (geometry.width,geometry.height)==(860*factor,700*factor)
             call("xdotool","key","--delay","65","ctrl+a","ctrl+c")
             spin()
             assert call("xclip","-selection","clipboard","-o")==text

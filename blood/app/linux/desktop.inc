@@ -23,6 +23,8 @@ typedef struct {
 } Menu;
 static Menu menus[20], popup, *building;
 static int nmenus;
+#include "../shared/controls.h"
+static unsigned default_state;
 static uint32_t prefs[29];
 static char *fonts[3];
 static Menu *recent_menu;
@@ -32,7 +34,9 @@ typedef struct {
     GArray *tabs;
     bool zen, side, settings;
     unsigned back, ink, bar, muted, accent;
-    int width, height, first, section, hover, scroll, left, top, rows;
+    SettingsPanel sheet;
+    int mode, writable, toolbar;
+    int width, height, first, hover, scroll, left, top, rows;
     Menu *menu;
     char *notice;
     GString *query, *replacement, *source;
@@ -87,7 +91,7 @@ void sm_zen(uint64_t host, uint32_t enabled) {
     Controls *c = controls(host);
     if (c) c->zen = enabled;
 }
-static int bar(Controls *c) { return c->zen ? 0 : 32 + (!c->side && c->tabs->len > 1 ? 34 : 0); }
+static int bar(Controls *c) { return c->zen ? 0 : 66; }
 float sm_top(uint64_t host) {
     Controls *c = controls(host);
     return c ? bar(c) : 0;
@@ -97,7 +101,7 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
     if (!c) return;
     c->back = back;
     c->ink = ink;
-    c->side = sidebar;
+    c->side = sidebar & 1;
     c->selected = selected;
     g_array_set_size(c->tabs, 0);
     sml_refresh(host);
@@ -215,7 +219,7 @@ void sm_popup_show(uint64_t host, float x, float y) {
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
                     const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config,
                     size_t pathLen, uint32_t section, uint32_t motion_ms) {
-    (void)motion_ms;
+
     memcpy(prefs, v, MIN(count, G_N_ELEMENTS(prefs)) * sizeof(uint32_t));
     Controls *c = controls(sm_key());
     if (!c) return;
@@ -225,7 +229,15 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         g_free(fonts[i]);
         fonts[i]=i<g_strv_length(parts)?g_strdup(parts[i]):NULL;
     }
-    if (open) { c->settings=true; c->section=0; }
+    gboolean motion=TRUE;
+    GtkSettings *desktop=gtk_settings_get_default();
+    if (desktop) g_object_get(desktop,"gtk-enable-animations",&motion,NULL);
+    c->sheet.motion=motion?motion_ms:0;
+    if (open) {
+        c->settings=true;
+        c->sheet.section=section<4?section:0;
+        c->sheet.previous=0;
+    }
     sml_refresh(c->host);
 }
 static void color(cairo_t *cr, unsigned rgb) {
@@ -283,8 +295,25 @@ static void draw_menu(cairo_t *cr, Controls *c) {
 }
 #include "settings.inc"
 #include "search.inc"
-static int tab_width(Controls *c) { return CLAMP((c->width - 36) / MAX(1, (int)c->tabs->len), 100, 210); }
-static int tab_count(Controls *c) { return MAX(1, (c->width - 36) / tab_width(c)); }
+static TabLayout strip(Controls *c) {
+    int index=0,tabs=c->side || c->tabs->len==1?0:(int)c->tabs->len;
+    for (int i=0;i<tabs;i++) if (g_array_index(c->tabs,Tab,i).id==c->selected) index=i;
+    TabLayout l=tab_layout(c->width,tabs,index,c->first,c->toolbar);
+    c->first=l.first;
+    if (!tabs) l.count=0;
+    return l;
+}
+static void mode_menu(Controls *c,int x) {
+    Menu *last=building;
+    sm_popup();
+    for (int i=0;i<4;i++) {
+        sm_item(mode_commands[i],(const uint8_t *)mode_labels[i],strlen(mode_labels[i]),NULL,0,
+                i && !c->writable?32:0);
+        g_array_index(popup.items,Item,i).on=i==c->mode;
+    }
+    building=last;
+    open_menu(c,&popup,x,65);
+}
 int sml_control_rows(uint64_t host, int height) {
     Controls *c = controls(host);
     if (!c || c->notice || c->settings || c->menu) return height;
@@ -315,10 +344,16 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
         }
         if (width - x > 170) caption(cr, "Saving unavailable", width - 150, 16, 144, 12, 450, c->muted);
         if (bar(c) > 32) {
-            int w = tab_width(c), count = tab_count(c);
-            for (int i = 0; i < (int)c->tabs->len; i++) {
-                Tab t = g_array_index(c->tabs, Tab, i);
-                if (t.id == c->selected) c->first = CLAMP(c->first, MAX(0, i - count + 1), i);
+            TabLayout l=strip(c);
+            int w=l.width,count=l.count;
+            if (c->toolbar) for (int i=0;i<4;i++) {
+                if (l.compact && i!=c->mode) continue;
+                int left=l.modes+(l.compact?0:mode_edges[i]);
+                int space=l.compact?108:mode_edges[i+1]-mode_edges[i];
+                if (i==c->mode) box(cr,left,35,space,27,c->back);
+                caption(cr,mode_labels[i],left+7,49,space-9,12,i==c->mode?600:450,
+                        !i || c->writable?c->ink:c->muted);
+                if (l.compact) caption(cr,"⌄",left+91,49,16,12,500,c->ink);
             }
             for (int i = c->first; i < MIN((int)c->tabs->len, c->first + count); i++) {
                 Tab t = g_array_index(c->tabs, Tab, i);
@@ -329,7 +364,7 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
                         t.id == c->focused ? c->accent : c->ink);
                 caption(cr, t.flags & 1 ? "●" : t.flags & 2 ? "◆" : "×", left + w - 23, 49, 20, 13, 400, c->muted);
             }
-            caption(cr, "+", width - 26, 49, 24, 18, 450, c->ink);
+            caption(cr, "+", l.modes - 26, 49, 24, 18, 450, c->ink);
         }
     }
     if (c->searching) search_bar(c, cr, 0, 0);
@@ -357,7 +392,7 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
     }
     if (c->settings) {
         if (kind == 7 && key == 27) c->settings = false;
-        if (kind == 7 && key == 9) c->section=(c->section+(mods&2?2:1))%3;
+        if (kind == 7 && key == 9) section(c,(c->sheet.section+(mods&2?3:1))%4);
         if (kind == 4 && key == 1) settings(c, NULL, x, y);
         if (kind == 7 || kind == 4) sml_refresh(host);
         return 1;
@@ -399,10 +434,16 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             for (int i = 0; i < nmenus; i++)
                 if (x >= menus[i].x && x < menus[i].x + menus[i].width) open_menu(c, menus + i, menus[i].x, 31);
         } else {
-            int w = tab_width(c), i = c->first + x / w;
-            if (x >= c->width - 36)
-                command(c, 3);
-            else if (i < (int)c->tabs->len) {
+            TabLayout l=strip(c);
+            int w=l.width,i=l.first+x/w;
+            if (c->toolbar && x>=l.modes) {
+                if (l.compact) mode_menu(c,l.modes);
+                else for (int j=0;j<4;j++) if (x<l.modes+mode_edges[j+1]) {
+                    if (!j || c->writable) command(c,mode_commands[j]);
+                    break;
+                }
+            } else if (x>=l.modes-32) command(c,3);
+            else if (x>=0 && i<l.first+l.count && i<(int)c->tabs->len) {
                 Tab tab = g_array_index(c->tabs, Tab, i);
                 post(x % w > w - 30 || key == 2 ? 11 : 10, tab.id, host, NULL);
             }
@@ -458,8 +499,13 @@ void sm_test_open(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
         post(2, 0, 0, next);
     }
 }
-static unsigned default_state;
-void sm_default_button(uint32_t state) { default_state = state; }
+
+void sm_default_button(uint32_t state) {
+    if (default_state==state) return;
+    default_state=state;
+    Controls *c=controls(sm_key());
+    if (c && c->settings) sml_refresh(c->host);
+}
 uint32_t sm_default_action(uint32_t action) {
     if (!offscreen) return 0;
     if (action != 4) return action == default_state;
@@ -477,4 +523,10 @@ void sml_drop(uint64_t host,const char *path,int tag,int x,int y) {
 }
 uint32_t sm_login_launch(void) { return 0; }
 #include "status.inc"
-void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
+void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {
+    Controls *c=controls(host);
+    if (!c) return;
+    c->toolbar=ready&1;
+    c->writable=writable;
+    c->mode=mode;
+}

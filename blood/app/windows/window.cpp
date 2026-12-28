@@ -7,7 +7,21 @@
 #include <mutex>
 #include <cstdio>
 
+#include "../shared/controls.h"
+struct FindPanel {
+    bool open=false, replace=false, all=false, ready=false, exact=false;
+    wstring query, replacement;
+    string source;
+    vector<u64> hits;
+    int match=0;
+    wstring issue;
+};
 struct Surface {
+    FindPanel find;
+    SettingsPanel sheet{};
+    int first=0, mode=0;
+    bool settings=false, toolbar=false, writable=false;
+    u32 back=0xf8f6f0,ink=0x272726;
     int w, h;
     float scale;
     FramePixels pixels;
@@ -60,8 +74,7 @@ void sm_pump(double seconds) {
         Sleep(seconds * 1000);
 }
 u64 sm_key() { return active; }
-static void request_default() { post(23, 1, 0); }
-#include "../shared/default.inc"
+
 static string next_open;
 void sm_test_open(const u8 *a, size_t n, const u8 *b, size_t m) {
     if (!offscreen || !n)
@@ -346,12 +359,14 @@ void sm_zen(u64 host, u32 enabled) {
 }
 float sm_top(u64 host) {
     auto s = surface(host);
-    return s && s->hwnd && !s->zen && !s->sidebar && s->tabs.size() > 1 ? 32 : 0;
+    return s && s->hwnd && !s->zen ? 32 : 0;
 }
-void sm_tabs(u64 host, u64 count, u64 selected, u32, u32, u32 sidebar) {
+void sm_tabs(u64 host, u64 count, u64 selected, u32 back, u32 ink, u32 sidebar) {
     if (auto s = surface(host)) {
         s->selected = selected;
-        s->sidebar = sidebar;
+        s->sidebar = sidebar & 1;
+        s->back=back;
+        s->ink=ink;
         s->tabs.clear();
     }
 }
@@ -360,7 +375,7 @@ void sm_tab(u64 host, u64 id, const u8 *path, size_t n, u32, const u8 *name, siz
     if (!s || !s->hwnd)
         return;
     auto title = len ? wide(name, len) : wide(path, n);
-    title = title.substr(title.find_last_of(L"/\\") + 1);
+    if (!len) title = title.substr(title.find_last_of(L"/\\") + 1);
     if (trace)
         fprintf(stderr, "tab %llu %llu\n", id, s->selected);
     s->tabs.emplace_back(id, title.empty() ? L"Untitled" : title);
@@ -427,7 +442,12 @@ void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear)
     building=last;
 }
 // The desk also sends this update before the settings menu first opens.
-void sm_status_menu(u32,u32 mode,u32 theme,u32) {
+void sm_status_menu(u32,u32 mode,u32 theme,u32 login) {
+    if (login_state!=login) {
+        login_state=login;
+        auto s=surface(active);
+        if (s && s->settings) InvalidateRect(s->hwnd,nullptr,FALSE);
+    }
     preferences[0]=theme;
     preferences[8]=mode;
 }
@@ -466,11 +486,28 @@ void sm_popup_show(u64 host, float x, float y) {
     if (selected>0) post(1,selected,host);
 }
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
-                    const u8 *, size_t, const u8 *, size_t, u32, u32) {
-    std::copy_n(values, std::min<size_t>(count, 24), preferences);
-    auto s = surface(active);
-    if (open && s && s->hwnd)
-        settings(*s);
+                    const u8 *names, size_t n, const u8 *, size_t, u32 section, u32 motion) {
+    std::copy_n(values,std::min<size_t>(count,29),preferences);
+    std::wistringstream fonts(wide(names,n));
+    for (auto &name:font_names) { name.clear(); std::getline(fonts,name); }
+    auto s=surface(active);
+    if (!s || !s->hwnd) return;
+    BOOL animate=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+    s->sheet.motion=animate?motion:0;
+    if (open) {
+        s->settings=true;
+        s->sheet.section=section<4?section:0;
+        s->sheet.previous=0;
+    }
+    if (s->settings) InvalidateRect(s->hwnd,nullptr,FALSE);
+}
+void sm_toolbar(u64 host,u32 mode,u32 writable,u32 ready) {
+    if (auto s=surface(host)) {
+        s->mode=mode;
+        s->writable=writable;
+        s->toolbar=ready&1;
+    }
 }
 }
 

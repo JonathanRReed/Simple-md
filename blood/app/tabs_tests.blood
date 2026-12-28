@@ -19,3 +19,14 @@ test "tab recent names include the first differing ancestor" {
     assert recent_folder(recent[1].path,recent)=="B/Plans/Day"
     assert recent_folder(recent[2].path,recent)=="Day"
 }
+
+test "port tab labels keep distinguishing parents ahead of the file" {
+    let paths:Vec<Recent>=[
+        Recent {path:"/研修 North/Day/Plan.md",place:0,down:0.0},
+        Recent {path:"/研修 South/Day/Plan.md",place:0,down:0.0},
+        Recent {path:"/Trip/Walk.md",place:0,down:0.0}]
+    let labels=strip_labels(paths)
+    assert labels[0]=="…North · Plan.md"
+    assert labels[1]=="…South · Plan.md"
+    assert labels[2]==""
+}

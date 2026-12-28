@@ -1,0 +1,37 @@
+#!/bin/bash
+# Use the same Blood objects as the app. Only replace the entry point and window host.
+set -euo pipefail
+: "${WINEPREFIX:?run under Wine with a disposable prefix}"
+mkdir -p build/controls
+obj=build/simplemd.exe.obj
+prefix=x86_64-w64-mingw32
+objects=()
+while read -r shard rest; do
+    [[ $shard =~ ^[0-9]{4}-[a-zA-Z0-9_]+[.]ll$ ]] || continue
+    file="$obj/$shard.o"
+    case "$file" in
+        *-entry.ll.o)
+            "$prefix-objcopy" --redefine-sym main=app_main "$file" build/entry.o
+            objects+=(build/entry.o) ;;
+        *) objects+=("$file") ;;
+    esac
+done < build/windows-app/MANIFEST.txt
+for file in "$obj"/*.cpp.o "$obj"/*.c.o "$obj"/{manifest,environ}.o; do
+    [[ $file == */window.cpp.o ]] || objects+=("$file")
+done
+"$prefix-g++" -std=c++17 -O2 -static -Iapp/windows windows/controls.cpp "${objects[@]}" \
+    -o build/controls.exe -Wl,--stack,8388608,--defsym,__chkstk=___chkstk_ms \
+    -Wl,--defsym,blood_restore_abnormal_exit=__blood_default_blood_restore_abnormal_exit \
+    -Wl,--defsym,blood_restore_abnormal_exit_async=__blood_default_blood_restore_abnormal_exit_async \
+    -lgdiplus -lcrypt32 -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -ldwrite -lole32 \
+    -lwindowscodecs -lshlwapi -lgdi32 -luuid -lsynchronization -lbcrypt -lws2_32
+(cd build/controls && wine ../controls.exe)
+python3 - <<'PY'
+from pathlib import Path
+from PIL import Image
+for raw in Path("build/controls").glob("wine-*.bgra"):
+    name,dimensions=raw.stem.rsplit("-",1)
+    size=tuple(map(int,dimensions.split("x")))
+    Image.frombytes("RGB",size,raw.read_bytes(),"raw","BGRX").save(raw.with_name(name+".png"))
+    raw.unlink()
+PY

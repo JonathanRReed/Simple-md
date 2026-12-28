@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+mkdir -p build/controls
+clang -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Iapp/linux linux/controls.c \
+    -o build/controls-linux $(pkg-config --cflags --libs gtk+-3.0 poppler-glib) -lm -licui18n -licuuc
+(cd build/controls && ../controls-linux)

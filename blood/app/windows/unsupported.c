@@ -75,24 +75,11 @@ unsigned smt_glyphs(const void *list, uint64_t count) { return 0; }
 unsigned smt_math(float size) { return 0; }
 uint64_t smt_font_file(unsigned font, uint8_t *out, uint64_t cap) { return 0; }
 uint64_t smt_glyph_boxes(unsigned font, unsigned from, unsigned count, float *out, uint64_t cap) { return 0; }
-void sm_search(uint64_t host, uint32_t open) {
-    if (open)
-        unavailable("Search");
-}
-void sm_find_seed(uint64_t host, const uint8_t *data, size_t n) {}
-uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) { return 0; }
-uint32_t sm_search_chunk(uint64_t host, const uint8_t *data, size_t n, uint32_t last) { return 0; }
-uint64_t sm_matches(uint64_t host, uint64_t offset, uint64_t *out, size_t cap) { return 0; }
-uint32_t sm_search_ready(uint64_t host) { return 0; }
-uint32_t sm_field_action(uint64_t host, int32_t action) { return 0; }
-void sm_find_count(uint64_t host, uint64_t at, uint64_t len) {}
-uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap) { return 0; }
 void sm_share(uint64_t host, const uint8_t *path, size_t n, float x, float y) { unavailable("Sharing"); }
 uint32_t sm_window_request(uint32_t action) { return 0; }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}
 uint32_t sm_login_launch(void) { return 0; }
 void sm_background(uint32_t hidden) {}
-void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
 // The CPU desk shapes via smt_shape and has no asynchronous GPU submissions.
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { return 0; }
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const void *rects, uint64_t n, uint64_t blocking) { return 0; }

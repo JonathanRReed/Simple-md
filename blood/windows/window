@@ -42,7 +42,7 @@ def frame():
     frames = re.findall(r"^paint (\d+) (\d+) ([\d.]+) (\d+)$", log.read_text(), re.M)
     assert frames
     w, h, scale, value = frames[-1]
-    assert float(scale) == z and int(w) == 900 * z and int(h) == 820 * z, frames[-1]
+    assert float(scale) == z and int(w) == 860 * z and int(h) == 700 * z, frames[-1]
     return value
 
 
@@ -87,7 +87,7 @@ for z in [2] if system_scale else [1, 2]:
             time.sleep(1)
             assert "Night ferry" in title() and "Can't save" in title(), title()
             geometry = run("xdotool", "getwindowgeometry", "--shell", wid)
-            menu = int(re.search(r"HEIGHT=(\d+)", geometry)[1]) - 820 * z
+            menu = int(re.search(r"HEIGHT=(\d+)", geometry)[1]) - 700 * z
             assert 0 < menu < 80, geometry
             run(
                 "xdotool",
@@ -123,7 +123,7 @@ for z in [2] if system_scale else [1, 2]:
             assert "Board at the pier" in copy()
             key("ctrl+s")
             assert "order 1 52 " in log.read_text() and note.read_bytes() == original
-            # First menu, second entry. Choose Dark in the Settings popup.
+            # First menu, second entry. Change Appearance in Settings.
             run(
                 "xdotool",
                 "mousemove",
@@ -137,7 +137,9 @@ for z in [2] if system_scale else [1, 2]:
             time.sleep(0.25)
             key("Home", "Down", "Return")
             time.sleep(0.25)
-            key("Home", "Down", "Down", "Return")
+            click(358,136)
+            click(616,173)
+            key("Escape")
             time.sleep(0.7)
             assert "order 1 97 " in log.read_text()
             assert "appearance = dark" in config.read_text(), config.read_text()[:220]

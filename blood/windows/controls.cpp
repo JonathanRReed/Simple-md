@@ -1,0 +1,73 @@
+// Exercise the GDI painter on a memory DC. Never read the display.
+#include "window.cpp"
+#include <cassert>
+int main() {
+    Surface &s=windows[1];
+    s.scale=2;
+    for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
+#ifdef BEFORE
+        if (test>=2) continue; // No Find bar, Settings used the system popup.
+#endif
+        int w=test==1?680:test==2?420:860,h=test<2?32:test==2?96:700;
+        s.w=w*2; s.h=h*2;
+        s.pixels.resize(s.w,s.h);
+        s.selected=2;
+        s.tabs={{1,L"Plan.md"},{2,L"Plan.md"},{3,L"Walk.md"}};
+        unsigned back=dark?0x191918:0xf8f6f0;
+        for (int i=0;i<s.w*s.h;i++) memcpy(s.pixels.data()+4*i,&back,4);
+#ifndef BEFORE
+        s.back=back;
+        s.ink=dark?0xeeeeec:0x272726;
+        s.tabs[0].second=L"North · Plan.md";
+        s.tabs[1].second=L"South · Plan.md";
+        sm_toolbar(1,0,1,1);
+        if (test==0) assert(!strip(s).compact);
+        if (test==1) assert(strip(s).compact);
+        s.find.open=test==2;
+        s.find.query=L"pier";
+        s.find.replacement=L"dock";
+        s.settings=test>=3;
+        s.sheet.section=test>=3?test-3:0;
+        preferences[0]=1+dark;
+        preferences[4]=9;
+        preferences[11]=60;
+        preferences[12]=18;
+        preferences[22]=preferences[25]=4;
+        preferences[23]=preferences[26]=55;
+        preferences[24]=18; preferences[27]=60;
+#endif
+        HDC dc=CreateCompatibleDC(nullptr);
+        BITMAPINFO info{};
+        info.bmiHeader={sizeof(BITMAPINFOHEADER),s.w,-s.h,1,32,BI_RGB};
+        void *pixels=nullptr;
+        HBITMAP image=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
+        auto old=SelectObject(dc,image);
+        paint(s,dc);
+        GdiFlush();
+        char file[80];
+        snprintf(file,sizeof file,"wine-%s-%d-%dx%d.bgra",dark?"dark":"light",test,s.w,s.h);
+        FILE *out=fopen(file,"wb");
+        assert(out && fwrite(pixels,4,s.w*s.h,out)==size_t(s.w*s.h));
+        fclose(out);
+        SelectObject(dc,old);
+        DeleteObject(image);
+        DeleteDC(dc);
+    }
+#ifndef BEFORE
+    sm_search(1,1);
+    sm_find_seed(1,(const u8 *)"pier",4);
+    assert(sm_begin_search(1,0,0));
+    string text="☕🙂 Pier pier";
+    assert(sm_search_chunk(1,(const u8 *)text.data(),5,0));
+    assert(sm_search_chunk(1,(const u8 *)text.data()+5,text.size()-5,1));
+    u64 pairs[4];
+    assert(sm_search_ready(1) && sm_matches(1,0,pairs,4)==2);
+    assert(pairs[0]==4 && pairs[1]==8 && pairs[2]==9 && pairs[3]==13);
+    find_key(s,1,VK_TAB,0);
+    find_character(s,1,'x');
+    u8 value[32];
+    assert(sm_replacement(1,0,value,sizeof value)==1 && value[0]=='x');
+    sm_search(1,0);
+    assert(!sm_field_action(1,0));
+#endif
+}
