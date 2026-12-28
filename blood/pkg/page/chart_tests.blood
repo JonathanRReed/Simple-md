@@ -61,7 +61,7 @@ test "diagram details expose the failing line and close without changing source 
     let state=std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { std.sys.Host, Even(state) } {
-        let code="graph TD\nA[https://example.org] -->"
+        let code="graph TD\nA[https://example.org] -->\nclick A href \"https://example.org\"\nB[![Moon](moon.png)]"
         let raw="```mermaid\n$code\n```"
         let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
         defer doc.close()

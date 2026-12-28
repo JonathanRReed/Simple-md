@@ -80,9 +80,9 @@ fn formula_document(source: str,size: f32,accent_height: f32) -> Option<math.tex
     if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
     let doc: math.tex.MathDoc=if source.contains("\\newcommand") || source.contains("\\renewcommand") {
         let limits=math.tex.Limits { max_macro_expansions:std.num.min(1000u64,math.tex.MAX_MACRO_EXPANSIONS) }
-        let expanded=math.tex.expand_macros(source,[],limits) catch { _ => { return .None } }
-        math.tex.parse(expanded,limits) catch { _ => { return .None } }
-    } else { math.tex.parse(source) catch { _ => { return .None } } }
+        let expanded=math.tex.expand_macros(source,[],limits) catch { math.tex.ParseError => { return .None } }
+        math.tex.parse(expanded,limits) catch { math.tex.ParseError => { return .None } }
+    } else { math.tex.parse(source) catch { math.tex.ParseError => { return .None } } }
     for gap in doc.row_gaps {
         let unit: f32=match gap.unit {
             .Point => 1.0

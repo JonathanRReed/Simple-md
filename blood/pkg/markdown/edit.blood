@@ -41,6 +41,7 @@ pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Chan
     t.counted_edit(now,delta,mut checks)
 }
 
+@derive(Copy)
 struct FrontChecks { scans: u64 = 0, lines: u64 = 0 }
 
 fn Tree.counted_edit(t: Tree, now: text.Content, delta: text.Delta, mut checks: FrontChecks) -> (Tree, Changes) {

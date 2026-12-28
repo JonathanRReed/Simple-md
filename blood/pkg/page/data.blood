@@ -173,7 +173,7 @@ priv fn map_rows(values: Map<str,str>,d: [u8],start: u64,name: str) -> Option<st
     let i=start
     if !take_byte(d,mut i,46) || word(d,mut i)!="map" || !take_byte(d,mut i,40) { return .None }
     let length=values.get_view(":$name") ?? { return .None }
-    let n=std.num.parse_u64(length) catch { _ => { return .None } }
+    let n=std.num.parse_u64(length) ?? { return .None }
     let grouped=take_byte(d,mut i,40)
     let item=word(d,mut i)
     if item=="" || (grouped && !take_byte(d,mut i,41)) || !take_byte(d,mut i,61) || !take_byte(d,mut i,62) { return .None }
