@@ -1,0 +1,72 @@
+#!/usr/bin/python3
+"""Drive the native Find controls in a 420-point private window. Use --wine for Win32."""
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+assert sys.platform=="linux" and os.getenv("SIMPLEMD_XVFB")=="1"
+wine="--wine" in sys.argv
+assert not wine or os.environ["WINEPREFIX"]
+exe=Path(sys.argv[1]).resolve()
+
+def tool(*args):
+    return sp.check_output(["xdotool",*map(str,args)],text=True,timeout=10).strip()
+
+def click(x,y):
+    tool("mousemove","--window",wid,x*scale,y*scale+menu,"click",1)
+    time.sleep(.25)
+
+for scale in (1,2):
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp)
+        note=root/"Trip.md"
+        body="# Night ferry\n\n☕🙂 Pier and pier."
+        note.write_text(body)
+        profile=root/"profile"
+        profile.mkdir()
+        (profile/"state").write_text("window = 0 0 420 540\n")
+        (profile/"config").write_text("appearance = light\n")
+        env=dict(os.environ,HOME=tmp,WINEHOME=tmp,SIMPLEMD_BLOOD_HOME=str(profile),
+                 SIMPLEMD_BLOOD_SCALE=str(scale),SIMPLEMD_WINE_TRACE="1",WINEDEBUG="-all")
+        log=root/"log"
+        with log.open("w") as sink:
+            p=sp.Popen((["wine"] if wine else [])+[exe,note],env=env,stdout=sink,stderr=sp.STDOUT)
+        try:
+            wid=tool("search","--onlyvisible","--sync","--name","Night ferry").splitlines()[0]
+            tool("windowfocus","--sync",wid)
+            time.sleep(.45)
+            geometry=tool("getwindowgeometry","--shell",wid)
+            width,height=[int(re.search(k+r"=(\d+)",geometry)[1]) for k in ("WIDTH","HEIGHT")]
+            assert width==420*scale,geometry
+            # A narrow Win32 menu can wrap onto two lines.
+            client=int(re.findall(r"^paint \d+ (\d+)",log.read_text(),re.M)[-1]) if wine else 540*scale
+            menu=height-client
+            assert menu>=0 and (wine or menu==0),geometry
+            top=32 if wine else 66
+            tool("key","ctrl+alt+3")
+            time.sleep(.45)
+            tool("key","ctrl+f")
+            time.sleep(.35)
+            tool("type","--delay",75,"pier")
+            time.sleep(.45)
+            tool("key","Tab")
+            tool("type","--delay",75,"dock")
+            time.sleep(.35)
+            click(383,top+48)
+            click(388,top+16)
+            tool("key","--delay",125,"ctrl+a","ctrl+c")
+            time.sleep(.3)
+            copied=sp.check_output(["xclip","-selection","clipboard","-o"],text=True,timeout=5)
+            assert copied==body.replace("Pier","dock").replace("pier","dock"),repr(copied)
+            assert note.read_text()==body
+            print(scale,"x: both matches changed in memory and the note kept its bytes")
+        except BaseException:
+            print(log.read_text()[-1400:],file=sys.stderr)
+            raise
+        finally:
+            p.terminate()
+            p.wait(10)
