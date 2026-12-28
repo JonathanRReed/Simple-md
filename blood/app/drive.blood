@@ -989,6 +989,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "hover-is" => return d.panes[k].hover==rest
         "outline-is" => return d.panes[k].outline.open==(n!=0.0)
+        "pane-path" => return d.panes[k].path==rest
         "pane-id" => return d.panes[k].id==n.to_u64()
         "rail-at" => {
             let p: view Pane=d.panes[k]

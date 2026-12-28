@@ -132,15 +132,6 @@ fn heading_path_bytes(name: str) -> str {
     escaped
 }
 
-fn local_note(link: str) -> Option<(str,str)> {
-    let (raw,fragment)=cut(link,'#')
-    let path=unescaped(raw)
-    if path=="" || path.contains(":") || path.contains("\u{0}") || path.starts_with("//") { return .None }
-    let lower=path.lower()
-    if !markdown_path(lower) && !lower.ends_with(".txt") { return .None }
-    .Some((path,unescaped(fragment)))
-}
-
 /// Display a local target relative to this document, without changing
 /// its encoded query or fragment. Never resolve it on disk for hover.
 fn destination(folder: str,url: str) -> str {

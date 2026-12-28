@@ -83,6 +83,7 @@ fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
     if link=="" || !page.address_limit(link) { return .Blocked }
     for b in std.bytes.of_str(unescaped(link)) { if b<32 || b==127 { return .Blocked } }
     if external_link(link) { return .Follow }
+    if checked_note(folder,link) is .Some(_) { return .Follow }
     let (file,_)=cut(link,35)
     let raw=unescaped(file)
     if !folder.starts_with("/") || raw=="" || raw.starts_with("/") || raw.contains(":") || raw.contains("\\") { return .Blocked }
@@ -94,5 +95,5 @@ fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
     let relative=project_path(sub,raw) ?? { return .Blocked }
     let kind=Mac.context_target(root,relative)
     if kind==0 { return .Blocked }
-    if kind==1 && local_note(link) is .Some(_) { .Follow } else { .Reveal("$root/$relative") }
+    .Reveal("$root/$relative")
 }

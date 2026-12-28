@@ -156,13 +156,11 @@ fn Pane.scroll_by(mut p: Pane, by: f32) {
 
 // A link must not replace an active editor or grant permission to edit another file.
 priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if std.mem.take(mut d.panes[k].split.link) is .Some((path,anchor)) {
+    if std.mem.take(mut d.panes[k].split.link) is .Some(link) {
         let id = d.open_window(host)
         if id==0 { return }
         let other = d.pane_of(id,0) ?? { return }
-        d.panes[other].editor.authorized = false
-        d.panes[other].read(d.office.settings,path,jobs)
-        d.panes[other].anchor = anchor
+        d.panes[other].read_note(d.office.settings,link,jobs)
     }
 }
 
@@ -778,24 +776,26 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
     }
     if p.stdin_name != "" { return p.tell("Standard input has no folder.") }
     // Any other scheme is never opened: `javascript:`, `file:` and the like.
-    let d_ = std.bytes.of_str(url)
-    let colon = std.bytes.find_byte(d_, 0, d_.len(), ':')
-    let slash = std.bytes.find_byte(d_, 0, d_.len(), '/')
-    if colon < d_.len() && colon < slash { return p.tell("This kind of link isn't opened: $url") }
-    let hash = std.bytes.find_byte(d_, 0, d_.len(), '#')
-    let file = unescaped(url[0..hash].clone())
-    let path = joined(if p.split.routing { p.page.room.folder.clone() } else { folder_of(p.path) }, file)
-    let ends = file.lower()
-    if !(ends.ends_with(".md") || ends.ends_with(".markdown") || ends.ends_with(".mdown") || ends.ends_with(".mdx") || ends.ends_with(".txt")) { return p.tell("Only Markdown files open here: $file") }
+    let folder=if p.split.routing { p.page.room.folder.clone() } else { folder_of(p.path) }
+    if url.contains(":") && !url.starts_with("#") {
+        let (file,_)=cut(url,'#')
+        let (name,_)=cut(file,'?')
+        if name.contains(":") { return p.tell("This kind of link isn't opened: $url") }
+    }
+    let link=checked_note(folder,url) ?? {
+        let (file,_)=cut(url,'#')
+        if !note_name(file) { return p.tell("Only Markdown files open here: $file") }
+        return p.tell("${name_of(file)} isn't there or can't be opened.")
+    }
     if p.split.routing || p.editor.active {
-        let anchor = if hash+1<url.len() { unescaped(url[hash+1..url.len()].clone()) } else { "" }
-        p.split.link = .Some((path,anchor))
+        p.split.link = .Some(link)
         return
     }
     if here is .Some(s) { p.back.push(s) }
     p.ahead.clear()
-    p.go_to(mut o, papers, path, .None, jobs)
-    if hash + 1 < url.len() { p.anchor = unescaped(url[hash + 1..url.len()].clone()) }
+    if p.path!=link.path { p.go_to(mut o,papers,link.checked,.None,jobs); p.path=link.path.clone() }
+    p.anchor=link.anchor.clone()
+    p.dirty=true
 }
 
 /// Another file in the same window.
@@ -870,7 +870,7 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
         .Follow => {
             Mac.item(FOLLOW_LINK,"Open Link","",0)
             Mac.item(COPY_LINK,"Copy Link","",0)
-            if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+            if p.stdin_name=="" && !external_link(link) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
         }
         .Reveal(_) => {
             Mac.item(SHOW_LINK_FILE,"Reveal in Finder","",0)
@@ -1049,21 +1049,17 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if id!=d.panes[k].id && id!=d.panes[k].split.id { return }
             let j=d.pane_of(id,0) ?? { return }
             if d.panes[j].stdin_name!="" { return }
-            if !(menu_target(folder_of(d.panes[j].path),d.office.asked.1) is .Follow) { return }
-            let (file,anchor)=local_note(d.office.asked.1) ?? { return }
-            let path=joined(folder_of(d.panes[j].path),file)
+            let link=checked_note(folder_of(d.panes[j].path),d.office.asked.1) ?? { return }
             for existing in 0..d.panes.len() {
-                if d.panes[existing].path==path {
-                    d.panes[existing].anchor=anchor
+                if d.panes[existing].path==link.path || d.panes[existing].path==link.checked {
+                    d.panes[existing].anchor=link.anchor.clone()
                     return d.select_tab(existing)
                 }
             }
             let number=d.open_window(host)
             if number==0 { return }
             let other=d.pane_of(number,0) ?? { return }
-            d.panes[other].editor.authorized=false
-            d.panes[other].read(d.office.settings,path,jobs)
-            d.panes[other].anchor=anchor
+            d.panes[other].read_note(d.office.settings,link,jobs)
             return
         }
         if tag == HEADING_LINK || tag==PROJECT_HEADING {
