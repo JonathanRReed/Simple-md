@@ -6,8 +6,11 @@ An image attachment, an export and changes to the preferences can write
 files. Undoing an image insertion leaves the attachment on disk.
 
 The Windows build has run **only under Wine 9 on Linux**. Both packages
-are unsigned. Neither installs the app, registers file types or changes a
-desktop default.
+are unsigned. Unpacking them leaves the desktop settings alone.
+You can choose Launch at Login and the default app in General. The
+editor opens at 860 by 700 points unless the profile has a saved size.
+Try two notes called Plan.md. The tab strip puts the different folder
+first, so you can still tell the tabs apart in a narrow window.
 
 ## Mac
 
@@ -17,9 +20,8 @@ breaks on all three systems. A stacked divider sits on the top edge of the
 lower pane's title. The desk routes editing commands to the focused field
 while a panel is open.
 
-For this port update the Mac ran the workspace check, the isolated app
-check and the native app tests. Each completed round passed 126 app tests.
-The Mac did not run a window, a release build or the package comparisons.
+The Mac ran the workspace check, isolated app tests, a release build
+for headless checks and detached tests of the toolbar and Find fields.
 The results here say nothing new about Mac saves, recovery, file watching
 or crashes. See [the feature inventory](FEATURES.md) for the separate
 Mac evidence. Actual input methods, VoiceOver, displays and printers need
@@ -40,8 +42,7 @@ page. The app loads Enchant on the first spelling check, Poppler on the
 first print and curl when a picture transfer starts. An explicit
 `GDK_GL` setting wins. Otherwise the CPU renderer skips GL initialization.
 
-On Ubuntu 24.04.5 the extracted program passed all 151 headless scripts
-and five additional checks. Desktop tests ran in Xvfb and a nested
+Earlier Ubuntu 24.04.5 desktop tests ran in Xvfb and a nested
 Weston session.
 A separate AT-SPI client read the article and changed a selection across
 an emoji. IBus committed Chinese and Japanese text. The English dictionary
@@ -51,18 +52,19 @@ to its file backend. The PDF checks read the text, outline and link
 destinations and compared light and dark output.
 
 The screen reader gets a flat list. Search replacement is literal.
-The app has no system dictionary lookup, automatic correction, login
-registration or Mac Dock menu. The tray, portal handoff to a mail app,
+Launch at Login uses XDG autostart. The app asks xdg-mime to open
+recognized Markdown types. It removes only its own entries from the
+desktop recent list. System dictionary lookup, automatic correction and the Mac Dock menu
+are unavailable. The tray, portal handoff to a mail app,
 assistive devices, real monitor changes and physical printing need checks
 on the intended desktop. No message went out.
 
 ## Windows under Wine
 
 The [PC checklist](windows/CHECKLIST.md) covers the unsigned x64 ZIP.
-The extracted program passed 147 of the 150 scripts from the earlier
-Wine report. Including the Linux command installer and four extra
-checks, it passed 151 of 155. The failing scripts were `cli`,
-`daily_web`, `output_job` and `install_command`.
+Under Wine the app sets a per-user Run entry and registers as a choice
+for Markdown files. Pick the default in the system settings. The PC checklist
+includes the remaining checks for notifications, startup and the recent list.
 In Wine the app opened notes through the Win32 picker, edited Unicode
 text, copied and pasted, changed tabs, scrolled and refused to save.
 A second terminal waited for the original tab. Interrupting a caller
@@ -93,14 +95,18 @@ the Windows spelling service.
 
 Windows 10 and 11 still need hands-on tests for real input methods and
 candidate placement, Narrator, spelling, fonts, high contrast, per-monitor
-DPI, Explorer drops and printers. The Windows app lacks online picture
-loading, the Linux command installer, full editor Find and Replace and
-a complete accessibility tree. Wine converts malformed Unix arguments to
-Unicode before the application sees them.
-The separate `night_pictures` check failed at 720 points under Wine.
-At that width the fallback font left too little space for the outline
-rail. The same window passed with a 46-character reading column. Choose a new name for each export. Even `--force` cannot
-replace a Windows file.
+DPI, Explorer drops and printers. Under Wine the editor can find and replace
+literal text. Online pictures use HTTPS through libcurl and Schannel.
+The tests use a local server and a temporary certificate. The outline
+fits at 720 points with the default text width. Choose a new name for each
+export. Even `--force` cannot replace an existing file.
+
+Two Unix tests still need separate interpretation under Wine. A program's
+`wmain` sees the same character for a malformed Unix argument byte and a
+literal replacement character. The command installer creates an executable
+hard link on the same volume. It leaves the PATH alone. The Unix test
+expects a symbolic link and shell launchers. Run `windows/check-arguments`
+and `windows/check-install` alongside those tests.
 
 ## Shared limits
 
@@ -123,8 +129,8 @@ compiler and package cache. Use generated documents and disposable
 profiles. The Mac checks run as one job in the project queue.
 
 ```sh
-~/.local/bin/mac-slot run --project Simple-md-Blood --gb 5 --limit 420 -- \
-  bash -ec './bloodw check && app/alone check app && BLOOD_NO_VERDICT_CACHE=1 app/alone test --engine native app/*_tests.blood'
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 6 --limit 420 -- \
+  bash -ec './bloodw check && BLOOD_NO_VERDICT_CACHE=1 app/alone test -k app.'
 ```
 
 The Linux compiler was Blood 0.0.23. Its x86-64 archive had SHA-256
@@ -135,7 +141,10 @@ The [Linux instructions](linux/APP.md) list the development packages
 and desktop checks.
 
 For Wine add Clang 18, the POSIX x86-64 MinGW-w64 GCC and G++ packages,
-Wine 9, fonts-wine and python3-fitz. The build emits Windows IR on Linux.
+Wine 9, fonts-wine, CMake and python3-fitz. Set `CURL_SRC` to a local
+patched curl source directory. For the executable tested under Wine I
+linked libcurl statically from Ubuntu's `curl 8.5.0-2ubuntu10.17` source
+package. Blood emits the intermediate code on Linux.
 The linker converts the resource, uses Blood's fallback exit hooks,
 maps the stack probe and provides the CRT environment. GNU ld still
 warns about MSVC directives. The package script verifies resource and
@@ -144,6 +153,7 @@ No Microsoft SDK was used.
 
 ```sh
 linux/package
+windows/build-curl "$CURL_SRC"
 windows/emit-app
 windows/build
 windows/package build/simplemd.exe
@@ -152,10 +162,18 @@ mkdir -p "$dir"
 tar -C "$dir" -xzf build/simplemd-blood-linux-x86_64.tar.gz
 python3 -m zipfile -e build/SimpleMD-Blood-Wine.zip "$dir"
 export SIMPLEMD_XVFB=1 WINEDEBUG=-all WINEPREFIX="$(mktemp -d)"
+linux/check-services
+linux/check-controls
+xvfb-run -a -s '-screen 0 2200x1900x24' linux/check-find "$dir/simplemd-blood/bin/simplemd-blood"
 linux/app-proofs "$dir/simplemd-blood/bin/simplemd-blood"
 win="$dir/SimpleMD Blood/SimpleMD Blood.exe"
 xvfb-run -a -s '-screen 0 2200x1900x24 -noreset' bash -ec '
     wineboot -i
+    windows/check-services
+    windows/check-controls
+    windows/check-install "$1"
+    windows/check-arguments "$1"
+    linux/check-find "$1" --wine
     windows/check-desktop "$1"
     windows/window "$1"
     windows/check-export "$1"
@@ -166,5 +184,5 @@ xvfb-run -a -s '-screen 0 2200x1900x24 -noreset' bash -ec '
 xvfb-run -a windows/app-proofs "$win"
 ```
 
-The [local report](build/REPORT.md) records the checks by name, the
-failures, timings, package hashes and 2x pictures for this worktree.
+Run the two inventories in separate build folders. Use a fresh folder
+for each pass so a picture from an earlier run cannot occupy its name.
