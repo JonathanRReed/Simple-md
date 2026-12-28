@@ -156,3 +156,41 @@ test "rendered heading offsets match the section starts after metadata and line 
         }
     }
 }
+
+test "local prose edits and heading shifts keep repeated blocks and update the title" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Home\n\nPier\n\nPier\n\n${"Wharf\n\n".repeat(5000)}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        for (a,b,change,label) in [(10u64,10u64,"x","Home"),(0,0,"\n","Home"),(3,7,"Station","Station")] {
+            let prior=p.made
+            let delta=doc.replace(a,b,change)?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            assert p.made-prior<100
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            assert entries(p.index)==entries(fresh.index)
+            let summary=Summary.new()
+            while !summary.done { summary.step(tree,doc.text()) }
+            assert summary.title_of("Note.md")==label
+            for block in p.blocks {
+                let expected=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                defer expected.laid.drop()
+                assert portrait(block)==portrait(expected)
+                assert std.bytes.eq(block.laid.shown.text.view_of(),expected.laid.shown.text.view_of())
+            }
+        }
+    }
+}
