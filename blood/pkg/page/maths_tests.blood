@@ -30,3 +30,31 @@ test "math.find each formula as a selectable object in page order" {
         assert voice
     }
 }
+
+test "math.static exports keep the TeX structure and escape every text node" {
+    for (raw,tag) in [("\\frac{x}{y}","<mfrac>"),("\\sqrt{x}","<msqrt>"),("\\hat{x}","<mover>"),
+                      ("\\begin{cases}1&x>0\\\\0&x<0\\end{cases}","<mtable>"),
+                      ("\\begin{aligned}x&=1\\\\y&=2\\end{aligned}","<mtr>"),
+                      ("\\textcolor{red}{\\cancel{x}}","updiagonalstrike"),
+                      ("\\qty{12}{m/s}","<mspace"),("\\sum_{i=1}^n i","<munderover>")] {
+        let html=mathml(raw,true)
+        assert html.contains(tag) && html.ends_with("</math>")
+    }
+    let text=mathml("\\text{<script>}",false)
+    assert text.contains("&lt;script&gt;") && !text.contains("<script")
+    assert mathml("\\href{bad}{x}",false)==""
+}
+
+test "math.TeX spaces the binary sign and relation on both sides but keeps unary minus tight" {
+    let options=math.tex.LayoutOptions.inline(18.0)
+    let a=math.tex.typeset("a",options)?
+    let b=math.tex.typeset("b",options)?
+    for (op,gap) in [("-",8.0f32),("=",10.0f32)] {
+        let mark=math.tex.typeset(op,options)?
+        let row=math.tex.typeset("a${op}b",options)?
+        assert std.f32.abs(row.width-a.width-b.width-mark.width-gap)<0.01
+    }
+    let minus=math.tex.typeset("-",options)?
+    let negative=math.tex.typeset("-b",options)?
+    assert std.f32.abs(negative.width-minus.width-b.width)<0.01
+}
