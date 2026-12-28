@@ -145,7 +145,7 @@ fn git_layout<M: mermaid.TextMeasure>(mut d: Drawing,g: Graph,a: Source,st: merm
     let center_u: Vec<f32> = []
     for w in widths_by_column {
         if w==0.0 { break }
-        let stride = if h { w+28.0 } else if tagged[center_u.len()] { 90.0 } else { 58.0 }
+        let stride = if h { w+28.0 } else if tagged[center_u.len()] { 90.0 } else if lanes.len()==1 { std.num.max(36.0,size*2.5) } else { 58.0 }
         center_u.push(cursor+stride/2.0)
         cursor+=stride
     }
