@@ -30,4 +30,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run("handler 0 other","default-button 2","menu 97","handler-calls query .md 5000","handler 1 ours","default-button 1",
         "menu 97","handler 2 other","default-button 2","default-button 4","default-button 3",
         "handler-result md=ok","default-button 1","handler-calls query .md 5000|"+sent)
+    env["SIMPLEMD_BLOOD_HOME"]=str(root/"fresh-window")
+    note=root/"Trip.md"
+    note.write_text("First")
+    run("handler 0 ours",f"open {note}","source-bytes First","handler 1 other","reopen new-window",
+        "handler-calls query .md 5000","handler 2 other","offer set")
     print("Offer, disabled pending click, recheck, dismissal and restart passed")
