@@ -92,13 +92,17 @@ C sources. I checked that with a tiny export, then built `app.main`.
 the source alone and does no extra drawing at startup.
 
 Run the compiler in the Mac queue. Copy the resulting IR directory to the
-same location in the Linux checkout. Add python3-pil and fonts-dejavu-core to the packages
-above. The proof scripts also use
-xdotool, xclip, poppler-utils, time, ImageMagick, Vim, Git and OpenSSL.
-The ZIP contains the x64 program, a generated note, licenses and a
+same location in the Linux checkout. Add python3-pil and fonts-dejavu-core
+to the packages above. The proof scripts also use xdotool, xclip,
+poppler-utils, time, ImageMagick, Vim, Git and OpenSSL.
+The 5,020,112-byte ZIP contains a 12,763,638-byte x64 program,
+a generated note, licenses and a
 [one-page checklist](windows/CHECKLIST.md). I checked its resource table,
 manifest, version, imports and extracted bytes. It includes no fonts,
 installer or extra DLLs. I neither signed nor published the ZIP.
+The host has 3,588 lines under `app/windows` and uses 53 more under
+`app/shared`. The executable imports system DLLs only. Windows 10 and
+11 still need separate checks for missing components.
 
 ```sh
 # Mac, from blood
@@ -144,7 +148,7 @@ image imports, undo, and local PNG rendering. The decoder accepts PNG,
 JPEG and the first GIF frame. It refuses files above 25 MiB and images
 above 32 million pixels. It never hands markup or a URL to a decoder.
 The HTML writer re-encodes local pixels. PDF uses the shared pagination,
-rasterized pages and a text layer. The export check reads the PDF back,
+rasterized pages and a searchable text layer with word positions. The export check reads the PDF back,
 renders it independently and checks the source and existing outputs
 after attempted replacements. The print dialog uses the same sheets.
 I didn't send anything to a printer.
@@ -157,12 +161,39 @@ the private clipboard. These checks cannot tell us how Narrator, Explorer
 or a physical display behaves. Japanese and Chinese input use IMM32.
 The spelling adapter asks for the system service. Both need a real PC.
 
+### App proof results under Wine
+
+The unpacked program passed 129 of 150 scripts in `windows/app-proofs`.
+I sent alternate names to two private Wine prefixes. Each
+copy had SHA-256
+`0cdc884fbe6e04dfed5e365ecd58dd596ee63f9b519672c9dd8ce7ab610bb840`.
+The run started at load 0.67, 1.08, 0.98 and ended at 2.98, 2.28, 1.51.
+The separate `night_pictures` script failed its narrow rail check at 720
+points on both Wine builds. The 900-point contrast checks passed.
+
+| What failed under Wine | Scripts |
+| --- | --- |
+| SVG images | `daily_gallery`, `daily_image_edit`, `daily_public_images`, `reader_keys` |
+| Git filters, system search and home abbreviation | `daily_index`, `daily_scope`, `night_quick` |
+| Argument encoding, Windows path rules and waiting for another process | `cli`, `cli_export`, `note_routes`, `callers` |
+| The proof expects replacement advice or a simulated Mac print job | `export_details`, `output_job` |
+| The proof counts PDF images to detect pictures, but every sheet is an image | `daily_unsaved`, `daily_web`, `inert_documents` |
+| Mac menu rows and unavailable spelling suggestions | `night_desktop`, `night_spelling` |
+| Live frame differences, wrapping and the Mac scroll transcript | `live_numbers`, `type_roles`, `run` |
+
+The separate Wine race check left a competing writer's output intact.
+`daily_pagination` passed with tall and wide pictures, code and tables on
+Letter and A4. `output_words` passed in both themes, including the nine-page
+text comparison. I ran eight rounds of the workspace check, app check and
+native app tests in the Mac queue. The last round passed 124 app tests.
+I removed the rented Linux machine after collecting the ZIP and pictures.
+
 ### CPU measurements in Wine
 
 One four-core Tesser machine ran `windows/measure` under Wine 9 and Xvfb.
 It used a new profile for each launch and a generated 2,482-byte note.
-The Wine prefix was warm. Load started at 0.52, 0.33, 0.43 and ended
-at 0.40, 0.31, 0.42. Each scale had three starts and 30 samples per
+The Wine prefix was warm. Load started at 1.38, 1.26, 1.03 and ended
+at 0.98, 1.17, 1.00. Each scale had three starts and 30 samples per
 input. Startup ends at the first submitted frame. Input timing runs
 from Win32 event dispatch to completion of the next GDI copy. These
 figures exclude display latency. RSS covers the Linux process running
@@ -170,8 +201,8 @@ the executable after scrolling, typing and copying.
 
 | Scale | Start in ms | Typing median / p95 in ms | Wheel median / p95 in ms | RSS in MiB |
 | --- | --- | --- | --- | --- |
-| 1x | 93.9, 95.1, 93.1 | 0.91 / 1.27 | 1.31 / 2.77 | 59.0, 60.4, 60.8 |
-| 2x | 99.4, 99.3, 99.2 | 3.20 / 3.56 | 3.76 / 6.74 | 108.2, 105.3, 107.0 |
+| 1x | 95.2, 114.0, 95.2 | 1.09 / 1.82 | 1.23 / 2.81 | 65.0, 61.2, 65.2 |
+| 2x | 99.6, 99.3, 99.2 | 3.12 / 3.46 | 3.71 / 6.86 | 101.4, 101.9, 101.5 |
 
 A first run reached 2,323 MiB at 2x. Reusing one DirectWrite target
 of the same size stopped the per-frame growth in the repeat. This short
@@ -324,7 +355,7 @@ The Windows estimates below start with the Wine build.
 | Pictures | Upstream uploads pixels. Add bounded local decoding, orientation, color conversion, chart labels and cache release. 350 to 700. | Add orientation, safe SVG, WebP, AVIF and color management. Check reparse points and aliases on NTFS. 350 to 750. |
 | Spelling | Blood picks prose ranges. Replace NSSpellChecker with an Enchant adapter, suggestions, ignored words and revision checks. 180 to 350. | Verify installed languages and suggestions. Connect asynchronous corrections and revision checks. 150 to 320. |
 | Accessibility | `page.voices` supplies roles. The upstream AT-SPI capability is off. Register the tree and expose text, focus, selection, actions and change signals. 1,000 to 2,000. | Add a navigable child tree, text-change notifications, scrolling and richer selection geometry. Verify COM lifetime with Narrator. 500 to 1,000. |
-| Printing and PDF | Reuse pagination. Replace Core Graphics and PDFKit with PDF output, embedded text, links, page setup and print submission. 500 to 1,000. | Finish vector text, selectable word geometry, outline entries and links. Verify print cancellation and pagination on real drivers. 450 to 900. |
+| Printing and PDF | Reuse pagination. Replace Core Graphics and PDFKit with PDF output, embedded text, links, page setup and print submission. 500 to 1,000. | Add vector text, outline entries and links. Verify print cancellation and pagination on real drivers. 450 to 900. |
 | File watching | Upstream can watch a descriptor. Add inotify directory watches, move pairing, replacement, overflow recovery and app dispatch. 250 to 500. | The upstream descriptor watch returns zero. Add ReadDirectoryChangesW, cancellation, overflow recovery and app dispatch. 300 to 600. |
 | Saving | Shared disk contract only. The table below covers the missing native calls and weaker guarantees. 450 to 900. | Only local reads ran. Add reparse point policy, sharing, ACLs, replacement, flushing and recovery. 700 to 1,300. |
 | Packaging | Only the proof builds. Add native links, dependency checks, a desktop entry, MIME registration, icons and installation. 200 to 450. | Test the unsigned ZIP on Windows 10 and 11. Optional installation and association UI would add 150 to 350. |
