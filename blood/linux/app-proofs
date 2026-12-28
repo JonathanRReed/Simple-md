@@ -34,7 +34,11 @@ mode_place nav_controls nav_read night_edits night_pages note_routes outline_lev
 output_words paths picture_choices pin_paths profile_files reader_edits reader_keys review_keys
 selection_keys side_keys source_keys tab_keys tab_layout tab_panes table_keys
 vim_reference welcome window_state writing_bytes writing_edges writing_parity
-chart large printed run
+chart large printed run cli_export export_details github_writing github_articles image_budget
+daily_static daily_formulas daily_mdx mdx_writing install_command
+night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch
+night_motion night_navigation night_offer night_quick night_screen night_side night_source
+night_spelling night_tabs night_tracks night_vim night_vim_keys
 """.split()
 
 

@@ -35,7 +35,6 @@ int32_t sm_wait_ticket(const uint8_t *path, size_t n) { return -1; }
 void sm_wait_closed(int32_t ticket) {}
 void sm_stream_done(uint32_t failed) {}
 uint32_t sm_cli_client(uint32_t stream, uint32_t partial) { return 2; }
-uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap) { return 0; }
 int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
                    const uint64_t *left, size_t l, const uint64_t *right, size_t r) {
     unavailable("Compare");
@@ -43,8 +42,6 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
 }
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
-uint64_t sm_guesses(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) { return 0; }
-void sm_learn(const uint8_t *raw, size_t n) { unavailable("Spelling"); }
 uint64_t sm_prepare_drag(const uint8_t *title, size_t n, uint32_t html, uint8_t *out, size_t cap) {
     unavailable("Prepare drag");
     return 0;
@@ -121,7 +118,7 @@ uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAS
 uint32_t sm_always_scroll(void) { return 0; }
 uint32_t sm_reduce_motion(void) { return 0; }
 uint64_t sm_seconds(void) { return time(NULL); }
-uint32_t sm_accent(void) { return 0x2468ce; }
+uint32_t sm_accent(void) { return offscreen && getenv("SIMPLEMD_BLOOD_TEST_ACCENT") ? 0xc04012 : 0x2468ce; }
 uint32_t sm_dark(void) { return 0; }
 void sm_capture(uint64_t host) {}
 
@@ -190,3 +187,5 @@ int32_t sm_stdin_chunk(uint8_t *out, size_t cap) {
 
 #include "desktop.inc"
 #include "portal.inc"
+
+#include "review.inc"
