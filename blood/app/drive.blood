@@ -1170,13 +1170,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless { return false }
             d.office.list_recent()
         }
-        "native-row" => {
+        "native-row" | "native-pick" => {
             if !d.office.headless { return false }
             let (slot,fields)=cut(b,' ')
             let (tag,label)=cut(fields,' ')
             let id=std.num.parse_i64(tag) ?? { return false }
             let index=std.num.parse_u64(slot) ?? { return false }
-            return Mac.menu_proof(n.to_u32(),index.to_u32(),label,id.to_i32(),if id<0 { 0 } else { 1 })==1
+            return Mac.menu_proof(n.to_u32(),index.to_u32(),label,id.to_i32(),if what=="native-pick" { 2 } else if id<0 { 0 } else { 1 })==1
         }
         "motion-time" => {
             if !d.office.headless || d.office.guard=="" { return false }

@@ -523,6 +523,10 @@ void sm_popup_show(uint64_t host, float x, float y) {
     }
 }
 
+static void openSelection(NSArray<NSURL *> *urls) {
+    for (NSURL *url in urls) if (url.isFileURL) add(2,0,0,url.path);
+}
+
 void sm_open_panel(void) {
     @autoreleasepool {
         if (testBoard) {
@@ -530,10 +534,22 @@ void sm_open_panel(void) {
             panelPath = nil;
             return;
         }
+        if (privateFind) {
+            NSDictionary *env=NSProcessInfo.processInfo.environment;
+            NSString *root=env[@"SIMPLEMD_BLOOD_EDIT_ONLY"];
+            if (![root.lastPathComponent isEqual:@"session-proof"]) return;
+            NSMutableArray *files=[NSMutableArray new];
+            for (NSString *name in [env[@"SIMPLEMD_BLOOD_TEST_PANEL"] componentsSeparatedByString:@"\n"]) {
+                if (!name.length || ![name.lastPathComponent isEqual:name] || [name hasPrefix:@"."]) continue;
+                [files addObject:[NSURL fileURLWithPath:[root stringByAppendingPathComponent:name]]];
+            }
+            openSelection(files);
+            return;
+        }
         NSOpenPanel *p = NSOpenPanel.openPanel;
         p.allowsMultipleSelection = YES;
         [p beginWithCompletionHandler:^(NSModalResponse r) {
-            if (r == NSModalResponseOK) for (NSURL *u in p.URLs) if (u.isFileURL) add(2, 0, 0, u.path);
+            if (r == NSModalResponseOK) openSelection(p.URLs);
         }];
     }
 }
