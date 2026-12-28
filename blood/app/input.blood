@@ -182,7 +182,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind==4 && !d.panes[k].split.right.is_empty() {
         for right in [false,true] {
             let bounds=d.panes[k].title_bounds(right)
-            if bounds.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
+            let (x,y)=(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)
+            if bounds.holds(x,y) && !d.panes[k].on_divider(x,y) {
                 d.panes[k].focus_reader(right)
                 return
             }
