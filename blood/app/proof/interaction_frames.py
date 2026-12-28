@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
             two.write_text("# Last sailing\n\n"+"The gate closes at dusk.\n\n"*60)
             home = root / f"{mode}-{draw}"
             home.mkdir()
-            (home/"config").write_text(f"appearance={mode}\nautosave=false\nui-motion=off\n")
+            (home/"config").write_text(f"appearance={mode}\nautosave=false\nui-motion=off\nfolder-files-collapsed=true\n")
             steps = root/"steps"
             actions = [f"open {one}", "reader-idle"]
             cases = []
@@ -35,6 +35,17 @@ with tempfile.TemporaryDirectory() as tmp:
             actions.extend(["menu 34", "menu 51", "writing-select 0 0", "source-at 8"])
             sample("click", "click")
             sample("typing", "type x")
+            actions.extend(["menu 54", "menu 187", "reader-idle"])
+            sample("tab-close", "menu 101")
+            # Keep the asynchronously loaded directory closed for this comparison.
+            sample("sidebar", "menu 194")
+            sample("sidebar-close", "menu 194")
+            sample("find", "menu 14")
+            sample("find-close", "key 27 0")
+            sample("palette", "menu 36")
+            sample("palette-close", "key 27 0")
+            sample("split", "menu 84")
+            sample("split-close", "menu 187")
             steps.write_text("\n".join(actions))
             env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
                        SIMPLEMD_BLOOD_DRAW=draw)
