@@ -31,3 +31,12 @@ test "diagram.kanban wraps the long card alone and preserves the title for copyi
     assert n>d.items.len() && labels[n-5].text=="Lock"
     assert labels[n-5].y-labels[n-6].y<50.0
 }
+
+test "diagram.timeline stacks long chronologies unless the author specified LR" {
+    let rows="\nSpring : Bird migration : Coastal survey\nSummer : Forest recovery\nFall : Count the local population again\nWinter : Write up results"
+    let d=example("timeline$rows")
+    let wide=example("timeline LR$rows")
+    assert d.error=="" && wide.error=="" && d.items.len()==9
+    assert d.scene.width<700.0 && wide.scene.width>700.0
+    assert d.scene.labels[1].y+d.scene.labels[1].h<d.scene.labels[2].y
+}
