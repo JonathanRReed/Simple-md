@@ -2,6 +2,13 @@ namespace app
 
 // Time is in milliseconds. Layout, keyboard focus and hit testing always use the
 // final state. Only the submitted drawing changes while a panel is settling.
+const MOVE_MS: u64 = 160
+const TURN_MS: u64 = 150
+const TINT_MS: u64 = 140
+const OPEN_MS: u64 = 120
+const CLOSE_MS: u64 = 100
+const PANEL_MS: u64 = 200
+
 struct Fade {
     start:u64=0
     duration:u64=0
@@ -47,13 +54,13 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
         let r=p.picker.frame(p.w,p.h,p.top)
         let first=p.picker.first(r)
         if p.picker.selected>=first {
-            p.motion.tab.aim(r.y+SIDE_HEAD+(p.picker.selected-first).to_f32()*ROW,time,160,enabled)
+            p.motion.tab.aim(r.y+SIDE_HEAD+(p.picker.selected-first).to_f32()*ROW,time,MOVE_MS,enabled)
         }
-        p.motion.arrow.aim(if p.picker.section.closed { 0.0 } else { 1.0 },time,150,enabled)
+        p.motion.arrow.aim(if p.picker.section.closed { 0.0 } else { 1.0 },time,TURN_MS,enabled)
     }
     if p.picker.docked || p.outline.open {
         let files=p.picker.kind==SIBLINGS
-        p.motion.color.aim(if files { 0.0 } else { 1.0 },time,140,enabled)
+        p.motion.color.aim(if files { 0.0 } else { 1.0 },time,TINT_MS,enabled)
     }
     if p.motion.tab.tick(time,enabled) { p.dirty=true }
     if p.motion.rail.tick(time,enabled) { p.dirty=true }
@@ -61,23 +68,23 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
     if p.motion.color.tick(time,enabled) { p.dirty=true }
     if p.motion.pointer {
         p.motion.pointer=false
-        p.motion.panel=Fade { start:time,duration:120 }
+        p.motion.panel=Fade { start:time,duration:OPEN_MS }
     }
     if p.picker.kind!=0 {
         if p.motion.exit.is_some() { p.motion.panel=Fade {} }
         p.motion.exit=.None
     } else if p.motion.exit.is_some() && !p.motion.panel.leaving {
-        p.motion.panel=Fade { start:time,duration:100,leaving:true }
+        p.motion.panel=Fade { start:time,duration:CLOSE_MS,leaving:true }
     }
     let side=p.outline.open || p.picker.docked
     let split=p.editor.split || p.split.id!=0
     if side!=p.motion.had_side {
         p.motion.had_side=side
-        p.motion.side=Fade { start:time,duration:200 }
+        p.motion.side=Fade { start:time,duration:PANEL_MS }
     }
     if split!=p.motion.had_split {
         p.motion.had_split=split
-        p.motion.split=Fade { start:time,duration:200 }
+        p.motion.split=Fade { start:time,duration:PANEL_MS }
     }
     if p.motion.panel.tick(time,enabled) { p.dirty=true }
     if p.motion.side.tick(time,enabled) { p.dirty=true }

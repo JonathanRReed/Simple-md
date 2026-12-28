@@ -214,7 +214,8 @@ void sm_popup_show(uint64_t host, float x, float y) {
 }
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
                     const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config,
-                    size_t pathLen, uint32_t section) {
+                    size_t pathLen, uint32_t section, uint32_t motion_ms) {
+    (void)motion_ms;
     memcpy(prefs, v, MIN(count, G_N_ELEMENTS(prefs)) * sizeof(uint32_t));
     Controls *c = controls(sm_key());
     if (!c) return;

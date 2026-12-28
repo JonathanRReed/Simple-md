@@ -815,7 +815,7 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         if ([step isEqual:@"settings-fit"]) {
             NSWindow *panel = preferences.window;
             NSScrollView *scroll = panel.contentView.subviews.firstObject;
-            CGFloat gap = NSHeight(scroll.contentView.bounds)-NSHeight([scroll.documentView bounds]);
+            CGFloat gap = NSHeight(scroll.contentView.bounds)-[scroll.documentView fittingSize].height;
             return panel && gap<=1 && (gap>=-1 || NSHeight(panel.frame)>=NSHeight((panel.screen ?: NSScreen.mainScreen).visibleFrame)-1);
         }
         if ([step isEqual:@"settings-picture"]) return framePicture(preferences.window,value,NO);

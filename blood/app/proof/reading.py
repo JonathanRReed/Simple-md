@@ -44,6 +44,21 @@ settings-picture {out}/more.png
 settings-toggle More
 settings-fit
 settings-picture {out}/closed.png
+settings-key 124
+section Appearance
+settings-fit
+settings-picture {out}/appearance.png
+settings-key 124
+section Text
+settings-fit
+settings-picture {out}/text.png
+settings-key 124
+section Editing
+settings-fit
+settings-picture {out}/editing.png
+settings-key 124
+section General
+settings-fit
 """)
     subprocess.run([sys.argv[1], "--window-drive", steps], check=True, timeout=12,
                    env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(base/"profile")))

@@ -40,6 +40,7 @@ static BOOL textFamily(NSString *name) {
         ![exclude firstMatchInString:name options:0 range:NSMakeRange(0,name.length)];
 }
 
+static void refitGeneral(void);
 static NSButton *defaultButton;
 @implementation SmTarget (Associations)
 - (void)requestDefault:(id)sender {
@@ -62,10 +63,12 @@ void sm_default_button(uint32_t status) {
         registrationButton();
         if (defaultButton.tag==status && defaultButton.title.length) return;
         defaultButton.tag=status;
+        BOOL changed=defaultButton.hidden!=(status==0);
         defaultButton.hidden=status==0;
         defaultButton.enabled=status==2;
         defaultButton.title=status==1 ? @"Default app for Markdown" :
             status==3 ? @"Setting default…" : @"Open .md files with SimpleMD Blood";
+        if (changed) refitGeneral();
     }
 }
 uint32_t sm_default_action(uint32_t action) {
@@ -117,7 +120,9 @@ uint32_t sm_default_action(uint32_t action) {
 
 static BOOL holdFonts;
 @interface SmPreferences : NSObject
+- (void)fitControls;
 @property BOOL fontsDone;
+@property NSTimeInterval duration;
 @property NSString *fontError;
 @property NSWindow *window;
 @property SmSections *sections;
@@ -131,6 +136,9 @@ static BOOL holdFonts;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
 static SmPreferences *preferences;
+static void refitGeneral(void) {
+    if (preferences && !preferences.groups.firstObject.hidden) [preferences fitControls];
+}
 
 @implementation SmPreferences
 - (void)selectSection:(NSSegmentedControl *)sender {
@@ -180,6 +188,22 @@ static SmPreferences *preferences;
     [_window.contentView layoutSubtreeIfNeeded];
     NSScrollView *scroll=_window.contentView.subviews.firstObject;
     CGFloat warning=_notice.hidden ? 0 : ceil(NSHeight(_notice.frame))+16;
+    // The document is allowed to be shorter than the clip. Keep the title
+    // bar in place unless the taller section would run below the screen.
+    NSRect frame=_window.frame;
+    NSRect screen=(_window.screen ?: NSScreen.mainScreen).visibleFrame;
+    CGFloat chrome=NSHeight(frame)-NSHeight(_window.contentView.bounds);
+    CGFloat height=MIN(NSHeight(screen),ceil([scroll.documentView fittingSize].height+warning+chrome));
+    if (height>chrome && fabs(height-NSHeight(frame))>=0.5) {
+        frame.origin.y=MAX(NSMinY(screen),NSMaxY(frame)-height);
+        frame.size.height=height;
+        if (_window.isVisible && _duration && !sm_reduce_motion()) {
+            [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+                context.duration=self.duration;
+                [[_window animator] setFrame:frame display:YES];
+            } completionHandler:nil];
+        } else [_window setFrame:frame display:NO];
+    }
     NSRect bounds=_window.contentView.bounds;
     bounds.size.height=MAX(100,NSHeight(bounds)-warning);
     scroll.frame=bounds;
@@ -239,11 +263,10 @@ static SmPreferences *preferences;
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    _window.contentMinSize = NSMakeSize(440,480);
+    _window.contentMinSize = NSMakeSize(440,160);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
-    [_window center];
 
     NSArray *labels = @[@"Appearance",@"Light theme",@"Dark theme",@"Reading style",@"Size",
         @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
@@ -278,7 +301,6 @@ static SmPreferences *preferences;
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
-    [body.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentView.heightAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
     _sections = [[SmSections alloc] initWithFrame:NSZeroRect];
     _sections.segmentCount = 4;
@@ -353,6 +375,7 @@ static SmPreferences *preferences;
             warning.textColor = NSColor.secondaryLabelColor;
             warning.font = [NSFont systemFontOfSize:12];
             [group addArrangedSubview:warning];
+            [warning.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active=YES;
         }
         if (i==12) {
             _sample = [NSTextField wrappingLabelWithString:@""];
@@ -381,9 +404,6 @@ static SmPreferences *preferences;
     [_groups[0] addArrangedSubview:extra];
     [_groups[0] addArrangedSubview:registrationButton()];
     [_config.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
-    NSView *space=[NSView new];
-    [space setContentHuggingPriority:NSLayoutPriorityDefaultLow-1 forOrientation:NSLayoutConstraintOrientationVertical];
-    [body addArrangedSubview:space];
     _window.initialFirstResponder=_sections;
     if (!holdFonts) [self loadFonts];
     return self;
@@ -411,11 +431,13 @@ void sm_service_notice(const uint8_t *message,size_t length) {
 }
 
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
-                    const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config, size_t pathLen, uint32_t section) {
+                    const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config, size_t pathLen, uint32_t section, uint32_t motion_ms) {
     @autoreleasepool {
-        if (open && !preferences) preferences = [SmPreferences new];
+        BOOL first=open && !preferences;
+        if (first) preferences = [SmPreferences new];
         SmPreferences *p=preferences;
         if (!p || count!=p.fields.count || length!=24) return;
+        p.duration=motion_ms/1000.;
         if (open) {
             p.config.stringValue = text_of(config,pathLen);
             p.sections.selectedSegment = section;
@@ -458,6 +480,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         p.sample.attributedStringValue=[[NSAttributedString alloc] initWithString:@"We crossed the footbridge at dawn. Across the lake, the first ferry pulled away from the pier."
             attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:tabColor(theme[1]),NSParagraphStyleAttributeName:style}];
         [p fitControls];
+        if (first) [p.window center];
         if (open && !testBoard) [p.window makeKeyAndOrderFront:nil];
     }
 }

@@ -464,7 +464,7 @@ void sm_popup_show(u64 host, float x, float y) {
     if (selected>0) post(1,selected,host);
 }
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
-                    const u8 *, size_t, const u8 *, size_t, u32) {
+                    const u8 *, size_t, const u8 *, size_t, u32, u32) {
     std::copy_n(values, std::min<size_t>(count, 24), preferences);
     auto s = surface(active);
     if (open && s && s->hwnd)

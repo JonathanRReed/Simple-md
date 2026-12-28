@@ -315,7 +315,7 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
     let active=marks[0].0
     for (at,_) in marks { if at<=here { active=at } }
     let target=down+rail_y(active,p.page.len,room)
-    p.motion.rail.aim(target,p.motion.now,160,p.motion.enabled)
+    p.motion.rail.aim(target,p.motion.now,MOVE_MS,p.motion.enabled)
     for (at,level) in marks {
         let y=if at==active { p.motion.rail.current } else { down+rail_y(at,p.page.len,room) }
         let focused=p.rail.focus==.Some(at)
