@@ -363,12 +363,23 @@ struct Renderer final : IDWriteTextRenderer {
         return E_NOTIMPL;
     }
 };
+// All drawing is serialized on the UI thread. Keep one spare surface;
+// a nested print or headless render gets its own target while this is busy.
+struct Spare {
+    IDWriteBitmapRenderTarget *bitmap = nullptr;
+    int w = 0, h = 0;
+    ~Spare() { if (bitmap) bitmap->Release(); }
+};
+static Spare spare;
 extern "C" void *begin_text(int w, int h, float scale, void *pixels) {
     if (!interop || !params)
         return nullptr;
     auto r = new Renderer();
     r->scale = scale;
-    if (FAILED(interop->CreateBitmapRenderTarget(nullptr, w, h, &r->bitmap))) {
+    if (spare.bitmap && spare.w == w && spare.h == h) {
+        r->bitmap = spare.bitmap;
+        spare.bitmap = nullptr;
+    } else if (FAILED(interop->CreateBitmapRenderTarget(nullptr, w, h, &r->bitmap))) {
         delete r;
         return nullptr;
     }
@@ -402,7 +413,10 @@ extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
     GetDIBits(dc, (HBITMAP)GetCurrentObject(dc, OBJ_BITMAP), 0, h, pixels, &info, DIB_RGB_COLORS);
     for (size_t i = 3; i < 4ULL * w * h; i += 4)
         pixels[i] = 255;
-    r->bitmap->Release();
+    if (spare.bitmap) spare.bitmap->Release();
+    spare.bitmap = r->bitmap;
+    spare.w = w;
+    spare.h = h;
     delete r;
 }
 

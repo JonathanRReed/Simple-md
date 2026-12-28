@@ -16,7 +16,7 @@ static Menu popup;
 static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-static bool trace;
+static bool trace, timing;
 static u32 preferences[24];
 
 static void post(u32 kind, int tag, u64 id, string text = {}) {
@@ -75,6 +75,10 @@ static void settings(Surface &s) {
 }
 static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
     HostEvent e{kind, mods, a, b, blood_ui_now_ns()};
+    if (timing && (kind == 6 || kind == 8)) {
+        s.input = e.t_ns;
+        s.kind = kind;
+    }
     if (kind == 3 && !s.events.empty() && s.events.back().kind == 3)
         s.events.back() = e;
     else
@@ -125,6 +129,15 @@ static void paint(Surface &s, HDC dc) {
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), s.w, -s.h, 1, 32, BI_RGB};
     int rows = SetDIBitsToDevice(dc, 0, 0, s.w, s.h, 0, 0, 0, s.h, s.pixels.data(), &info, DIB_RGB_COLORS);
+    if (timing && rows == s.h && s.submitted) {
+        if (!s.painted) fprintf(stderr, "first frame\n");
+        if (s.input && s.submitted >= s.input) {
+            fprintf(stderr, "%s %llu\n", s.kind == 6 ? "wheel" : "typing", blood_ui_now_ns()-s.input);
+            s.input = 0;
+        }
+        s.painted = true;
+        fflush(stderr);
+    }
     if (trace && rows == s.h) {
         u64 hash = 0;
         for (size_t i = 0; i < s.pixels.size(); i += 4)

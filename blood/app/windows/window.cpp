@@ -16,7 +16,9 @@ struct Surface {
     u32 high = 0;
     wstring labels;
     u64 focus = 0;
-    bool polling = false;
+    bool polling = false, painted = false;
+    u64 input = 0, submitted = 0;
+    u32 kind = 0;
     std::deque<HostEvent> events;
     vector<std::pair<u64, wstring>> tabs;
     u64 selected = 0;
@@ -44,6 +46,7 @@ extern "C" void unavailable(const char *);
 extern "C" {
 void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
 void sm_start(u32 testing) {
+    timing = getenv("SIMPLEMD_WINE_TIMING") != nullptr;
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
     offscreen = testing == 2;
     if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
@@ -143,6 +146,7 @@ u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
 }
 void present(u64 host) {
     auto s = surface(host);
+    if (timing && s) s->submitted = blood_ui_now_ns();
     if (s && s->hwnd)
         InvalidateRect(s->hwnd, nullptr, FALSE);
 }
