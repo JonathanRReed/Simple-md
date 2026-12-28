@@ -15,10 +15,12 @@ test "save keeps mixed endings, BOM, birth time and mode and never replaces on c
         let next = doc.snapshot()
         defer next.close()
         assert (try create(path, next)) is .Err(.Occupied)
-        let _ = save(base, next)?
+        let notice = save(base, next)?
         let saved = open(path)?
         assert saved.bytes == std.bytes.of_str("﻿edited\r\nsecond\rlast ")
-        assert saved.id.mode == base.id.mode && saved.id.created_ns == base.id.created_ns
+        assert saved.id.mode == base.id.mode
+        if std.os.target_os() == 1u8 { assert saved.id.created_ns == base.id.created_ns }
+        else if std.os.target_os() == 0u8 { assert saved.id.created_ns == base.id.created_ns || notice.birth_time_lost }
         assert (try save(base, old)) is .Err(_)
         assert open(path)?.bytes == saved.bytes
     }
@@ -42,8 +44,13 @@ test "symlinks, hard links, xattrs, ACLs, FIFO and an exclusive conflict copy" {
         run("ln", ["-s", path.clone(), alias.clone()])?
         run("mkfifo", ["$root/pipe"])?
         assert (try open("$root/pipe")) is .Err(.NotRegular)
-        run("xattr", ["-w", "com.simplemd.test", "hello", path.clone()])?
-        run("chmod", ["+a", "everyone allow read", path.clone()])?
+        if std.os.target_os() == 1u8 {
+            run("xattr", ["-w", "com.simplemd.test", "hello", path.clone()])?
+            run("chmod", ["+a", "everyone allow read", path.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            run("setfattr", ["-n", "user.simplemd.test", "-v", "hello", path.clone()])?
+            run("setfacl", ["-m", "u:nobody:r", path.clone()])?
+        }
         let doc = text.Document.open(std.bytes.of_str("﻿My edits\r\nUntouched\rTail\n"), text.Options {})?
         defer doc.close()
         let shot = doc.snapshot()
@@ -54,7 +61,11 @@ test "symlinks, hard links, xattrs, ACLs, FIFO and an exclusive conflict copy" {
         assert (try create(path, shot)) is .Err(.Occupied)
         let _ = save(open(alias)?, shot)?
         run("test", ["-L", alias.clone()])?
-        run("sh", ["-ec", "test \"$(xattr -p com.simplemd.test \"$1\")\" = hello && ls -le \"$1\" | grep -q 'everyone allow read'", "test", path.clone()])?
+        if std.os.target_os() == 1u8 {
+            run("sh", ["-ec", "test \"$(xattr -p com.simplemd.test \"$1\")\" = hello && ls -le \"$1\" | grep -q 'everyone allow read'", "test", path.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            run("sh", ["-ec", "test \"$(getfattr --only-values -n user.simplemd.test \"$1\")\" = hello && getfacl -p \"$1\" | grep -q 'user:nobody:r--'", "test", path.clone()])?
+        }
         assert open(path)?.bytes == open(copy)?.bytes
         run("ln", [path.clone(), "$root/link"])?
         let _ = doc.replace(0, 2, "Our")?
@@ -105,10 +116,17 @@ test "metadata fixture keeps its Finder tags and ACL through three exchanges" {
         std.sys.write_text(path, original)?
         run("chmod", ["640", path.clone()])?
         let tag = "<?xml version=\"1.0\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><array><string>SimpleMD\n6</string></array></plist>"
-        run("xattr", ["-w", "com.simplemd.test", "preserved", path.clone()])?
-        run("xattr", ["-w", "com.apple.metadata:_kMDItemUserTags", tag, path.clone()])?
-        run("chmod", ["+a", "everyone allow read", path.clone()])?
-        run("sh", ["-ec", "xattr -lx \"$1\" > \"$2/x\"; ls -le \"$1\" | tail -n +2 > \"$2/a\"", "test", path.clone(), root.clone()])?
+        if std.os.target_os() == 1u8 {
+            run("xattr", ["-w", "com.simplemd.test", "preserved", path.clone()])?
+            run("xattr", ["-w", "com.apple.metadata:_kMDItemUserTags", tag, path.clone()])?
+            run("chmod", ["+a", "everyone allow read", path.clone()])?
+            run("sh", ["-ec", "xattr -lx \"$1\" > \"$2/x\"; ls -le \"$1\" | tail -n +2 > \"$2/a\"", "test", path.clone(), root.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            run("setfattr", ["-n", "user.simplemd.test", "-v", "preserved", path.clone()])?
+            run("setfattr", ["-n", "user.xdg.tags", "-v", tag, path.clone()])?
+            run("setfacl", ["-m", "u:nobody:r", path.clone()])?
+            run("sh", ["-ec", "getfattr -d -e hex \"$1\" | grep '^user\\.' > \"$2/x\"; getfacl -cp \"$1\" > \"$2/a\"", "test", path.clone(), root.clone()])?
+        }
         for contents in ["${original}first", "short", original] {
             let doc = text.Document.open(std.bytes.of_str(contents), text.Options {})?
             defer doc.close()
@@ -117,7 +135,11 @@ test "metadata fixture keeps its Finder tags and ACL through three exchanges" {
             let _ = save(open(path)?, shot)?
             let saved = open(path)?
             assert saved.id.mode == 416 && saved.bytes == std.bytes.of_str(contents)
-            run("sh", ["-ec", "xattr -lx \"$1\" | cmp - \"$2/x\"; ls -le \"$1\" | tail -n +2 | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+            if std.os.target_os() == 1u8 {
+                run("sh", ["-ec", "xattr -lx \"$1\" | cmp - \"$2/x\"; ls -le \"$1\" | tail -n +2 | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+            } else if std.os.target_os() == 0u8 {
+                run("sh", ["-ec", "getfattr -d -e hex \"$1\" | grep '^user\\.' | cmp - \"$2/x\"; getfacl -cp \"$1\" | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+            }
         }
     }
 }
@@ -135,7 +157,8 @@ test "maximum component, oversized sparse file, alias retarget, deletion and per
         defer shot.close()
         create("$root/$name", shot)?
         let _ = save(open("$root/$name")?, shot)?
-        run("mkfile", ["-n", "67108865", "$root/large"])?
+        if std.os.target_os() == 1u8 { run("mkfile", ["-n", "67108865", "$root/large"])? }
+        else { run("truncate", ["-s", "67108865", "$root/large"])? }
         assert (try open("$root/large")) is .Err(.TooLarge)
         run("mkdir", ["$root/a", "$root/b"])?
         run("ln", ["-s", "$root/a", "$root/link"])?
@@ -159,13 +182,18 @@ test "staging must not grant an inherited ACL to a private note" {
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/note"
-        run("chmod", ["+a", "everyone allow read,file_inherit", root.clone()])?
+        if std.os.target_os() == 1u8 { run("chmod", ["+a", "everyone allow read,file_inherit", root.clone()])? }
+        else if std.os.target_os() == 0u8 { run("setfacl", ["-d", "-m", "u:nobody:r", root.clone()])? }
         let doc = text.Document.open([97], text.Options {})?
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
         create(path, shot)?
-        run("sh", ["-ec", "! ls -le \"$1\" | grep -q 'everyone allow read'", "test", path])?
+        if std.os.target_os() == 1u8 {
+            run("sh", ["-ec", "! ls -le \"$1\" | grep -q 'everyone allow read'", "test", path])?
+        } else if std.os.target_os() == 0u8 {
+            run("sh", ["-ec", "! getfacl -p \"$1\" | grep -q 'user:nobody:'", "test", path])?
+        }
     }
 }
 

@@ -1,0 +1,496 @@
+#define _GNU_SOURCE
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/xattr.h>
+#include <sys/ioctl.h>
+#include <sys/file.h>
+#include <sys/random.h>
+#include <linux/fs.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <dirent.h>
+#include <pthread.h>
+
+typedef struct {
+    int fd;
+    uint64_t device, inode;
+} TrackedFd;
+
+static pthread_mutex_t track_lock = PTHREAD_MUTEX_INITIALIZER;
+static TrackedFd tracked_fds[128];
+static size_t tracked_count;
+
+static void track_add(int fd, uint64_t device, uint64_t inode) {
+    pthread_mutex_lock(&track_lock);
+    for (size_t i = 0; i < tracked_count; i++) {
+        if (tracked_fds[i].fd == fd) {
+            tracked_fds[i].device = device;
+            tracked_fds[i].inode = inode;
+            pthread_mutex_unlock(&track_lock);
+            return;
+        }
+    }
+    if (tracked_count < sizeof tracked_fds / sizeof tracked_fds[0]) {
+        tracked_fds[tracked_count++] = (TrackedFd){fd, device, inode};
+    }
+    pthread_mutex_unlock(&track_lock);
+}
+
+static void track_del(int fd) {
+    pthread_mutex_lock(&track_lock);
+    for (size_t i = 0; i < tracked_count; i++) {
+        if (tracked_fds[i].fd == fd) {
+            tracked_fds[i] = tracked_fds[--tracked_count];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&track_lock);
+}
+
+typedef struct {
+    uint64_t device, inode, size;
+    int64_t modified, changed, created;
+    uint64_t mode, links, writable;
+} Identity;
+
+static int error(void) {
+    switch (errno) {
+        case ENOENT: case ENOTDIR: return -1;
+        case EROFS: case EPERM: case EACCES: return -2;
+        case EDQUOT: case ENOSPC: return -3;
+        case EEXIST: return -4;
+        case EXDEV: return -10;
+        case ENOTSUP: case ENOSYS: return -5;
+        case EWOULDBLOCK: case ELOOP: return -6;
+        case ENAMETOOLONG: return -8;
+        default: return -9;
+    }
+}
+
+static int path(char *dst, const char *s, size_t n) {
+    if (!n || n >= PATH_MAX || memchr(s, 0, n)) return 0;
+    memcpy(dst, s, n);
+    dst[n] = 0;
+    return 1;
+}
+
+static int64_t ns(struct timespec t) { return (int64_t)t.tv_sec * 1000000000LL + (int64_t)t.tv_nsec; }
+
+static int64_t birthtime_fd(int fd, int *has_btime) {
+    struct statx sx;
+    if (statx(fd, "", AT_EMPTY_PATH, STATX_BTIME, &sx) == 0 && (sx.stx_mask & STATX_BTIME)) {
+        if (has_btime) *has_btime = 1;
+        return (int64_t)sx.stx_btime.tv_sec * 1000000000LL + (int64_t)sx.stx_btime.tv_nsec;
+    }
+    if (has_btime) *has_btime = 0;
+    return 0;
+}
+
+static Identity identity(struct stat s, int64_t created) {
+    return (Identity){
+        (uint64_t)s.st_dev, (uint64_t)s.st_ino, (uint64_t)s.st_size,
+        ns(s.st_mtim), ns(s.st_ctim), created,
+        (uint64_t)(s.st_mode & 07777), (uint64_t)s.st_nlink, 0
+    };
+}
+
+static int same(Identity a, Identity b) {
+    // An empty file has no stable inode on exFAT and FAT.
+    return a.device == b.device && (a.inode == b.inode || !a.size) && a.size == b.size &&
+        a.modified == b.modified && a.changed == b.changed && a.links == b.links && a.mode == b.mode;
+}
+
+static int is_immutable(int fd) {
+    int flags = 0;
+    if (ioctl(fd, FS_IOC_GETFLAGS, &flags) == 0)
+        return (flags & (FS_IMMUTABLE_FL | FS_APPEND_FL)) != 0;
+    return 0;
+}
+
+static int fd_path(int fd, const struct stat *st, char *out, size_t cap) {
+    if (cap < 2) return -8;
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t len = readlink(link, out, cap);
+    if (len < 0) return error();
+    if (len == 0 || (size_t)len >= cap) return -8;
+    out[len] = 0;
+    struct stat named;
+    if (lstat(out, &named)) return errno == ENOENT ? -1 : error();
+    if (named.st_dev != st->st_dev || named.st_ino != st->st_ino) return -6;
+    return 0;
+}
+
+int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p, s, n) || cap < 2) return -8;
+    if ((follow ? stat(p, &st) : lstat(p, &st))) return error();
+    if (!S_ISREG(st.st_mode)) return -7;
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW));
+    if (fd < 0) return error();
+    if (fstat(fd, &st)) {
+        int e = error(); close(fd); return e;
+    }
+    if (!S_ISREG(st.st_mode)) { close(fd); return -7; }
+    int prc = fd_path(fd, &st, target, cap);
+    if (prc < 0) { close(fd); return prc; }
+    *id = identity(st, birthtime_fd(fd, NULL));
+    struct statvfs vfs;
+    int rofs = fstatvfs(fd, &vfs) == 0 && (vfs.f_flag & ST_RDONLY);
+    id->writable = !rofs && !is_immutable(fd) && !access(p, W_OK);
+    if (id->writable && geteuid() == 0 && !(st.st_mode & 0222)) id->writable = 0;
+    char parent[PATH_MAX];
+    strcpy(parent, target);
+    char *last = strrchr(parent, '/');
+    if (last) {
+        last[last == parent] = 0;
+        if (access(parent, W_OK | X_OK)) id->writable = 0;
+        else if (geteuid() == 0) {
+            struct stat pst;
+            if (stat(parent, &pst) || !(pst.st_mode & 0222)) id->writable = 0;
+        }
+    }
+    track_add(fd, id->device, id->inode);
+    return fd;
+}
+
+int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, size_t len) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p, s, n)) return -8;
+    while (len) {
+        ssize_t nr = read(fd, out, len);
+        if (nr < 0 && errno == EINTR) continue;
+        if (nr < 0) return error();
+        if (!nr) return -6;
+        out += nr; len -= (size_t)nr;
+    }
+    if (fstat(fd, &st) || !same(*id, identity(st, 0)) || stat(p, &st) || !same(*id, identity(st, 0))) return -6;
+    return 0;
+}
+
+int smd_close(int fd) {
+    track_del(fd);
+    return close(fd) ? error() : 0;
+}
+
+uint64_t smd_nonce(void) {
+    uint64_t n = 0;
+    size_t got = 0;
+    while (got < sizeof n) {
+        ssize_t r = getrandom(((char *)&n) + got, sizeof n - got, 0);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) abort();
+        got += (size_t)r;
+    }
+    return n;
+}
+
+static int strip_acl(int fd, mode_t mode) {
+    ssize_t acl_len = fgetxattr(fd, "system.posix_acl_access", NULL, 0);
+    if (acl_len >= 0) {
+        if (fremovexattr(fd, "system.posix_acl_access") && errno != ENODATA) return -2;
+        if (fchmod(fd, mode)) return -2;
+        struct stat st;
+        if (fstat(fd, &st) || (st.st_mode & 0777) != mode) return -2;
+        if (fgetxattr(fd, "system.posix_acl_access", NULL, 0) >= 0) return -2;
+    } else if (errno != ENODATA && errno != ENOTSUP) {
+        return error();
+    }
+    return 0;
+}
+
+int smd_create(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p, s, n)) return -8;
+    int fd = open(p, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0600);
+    if (fd < 0) return error();
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
+        int e = error(); close(fd); unlink(p); return e;
+    }
+    // A parent default POSIX ACL can grant access even with mode 0600. Strip it before the first byte.
+    int arc = strip_acl(fd, 0600);
+    if (arc < 0) { close(fd); unlink(p); return arc; }
+    return fd;
+}
+
+int smd_write(int fd, const char *data, size_t len) {
+    while (len) {
+        ssize_t written = write(fd, data, len);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return error();
+        data += written; len -= (size_t)written;
+    }
+    return 0;
+}
+
+int smd_flush(int fd) { return fsync(fd) ? error() : 0; }
+
+enum { OWNER = 1, GROUP = 2, MODE = 4, ACL = 8, BIRTH = 16, ATTR_LIST = 32 };
+
+// Compact failed names into the front of the list, keeping the trailing NULs.
+static int attributes(int src, int dst, char *names, size_t cap) {
+    ssize_t len = flistxattr(src, names, cap);
+    size_t used = 0;
+    if (len < 0 || (size_t)len > cap) { names[0] = 0; return ATTR_LIST; }
+    for (size_t i = 0; i < (size_t)len;) {
+        char *key = names + i;
+        size_t n = strnlen(key, (size_t)len - i) + 1;
+        if (n > (size_t)len - i) { names[used] = 0; return ATTR_LIST; }
+        // POSIX ACL xattrs are handled under the ACL bit with owner/group safety rules.
+        if (!strcmp(key, "system.posix_acl_access") || !strcmp(key, "system.posix_acl_default")) {
+            i += n;
+            continue;
+        }
+        ssize_t size = fgetxattr(src, key, NULL, 0);
+        void *data = size >= 0 && size <= 64 * 1024 * 1024 ? malloc(size ? (size_t)size : 1) : NULL;
+        if (!data || fgetxattr(src, key, data, (size_t)size) != size ||
+            fsetxattr(dst, key, data, (size_t)size, 0)) {
+            memmove(names + used, key, n);
+            used += n;
+        }
+        free(data);
+        i += n;
+    }
+    if (used < cap) names[used] = 0;
+    return 0;
+}
+
+int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap) {
+    char p[PATH_MAX];
+    struct stat st, dest;
+    if (!path(p, s, n) || !cap) return -8;
+    int src = open(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+    if (src < 0) return error();
+    int rc = -6;
+    if (fstat(src, &st)) goto done;
+    if (!S_ISREG(st.st_mode)) { rc = -7; goto done; }
+    if (is_immutable(src) || access(p, W_OK) || (geteuid() == 0 && !(st.st_mode & 0222))) {
+        rc = -2; goto done;
+    }
+    if (!same(*expected, identity(st, 0))) goto done;
+    rc = attributes(src, fd, names, cap);
+    // Linux has no syscall to set file birth time (stx_btime). Report loss honestly when present and changed.
+    int src_has_bt = 0, dst_has_bt = 0;
+    int64_t src_bt = birthtime_fd(src, &src_has_bt);
+    int64_t dst_bt = birthtime_fd(fd, &dst_has_bt);
+    if (src_has_bt && (!dst_has_bt || src_bt != dst_bt)) rc |= BIRTH;
+    if (fstat(fd, &dest)) { rc = error(); goto done; }
+    if (dest.st_uid != st.st_uid && fchown(fd, st.st_uid, -1)) rc |= OWNER;
+    if (dest.st_gid != st.st_gid && fchown(fd, -1, st.st_gid)) rc |= GROUP;
+    // Losing an ACL or changing owner/group can make the original mode unsafe.
+    ssize_t acl_len = fgetxattr(src, "system.posix_acl_access", NULL, 0);
+    if (acl_len > 0) {
+        if (rc & (OWNER | GROUP)) {
+            rc |= ACL;
+        } else {
+            void *acl_buf = acl_len <= 65536 ? malloc((size_t)acl_len) : NULL;
+            if (!acl_buf || fgetxattr(src, "system.posix_acl_access", acl_buf, (size_t)acl_len) != acl_len ||
+                fsetxattr(fd, "system.posix_acl_access", acl_buf, (size_t)acl_len, 0)) {
+                rc |= ACL;
+            }
+            free(acl_buf);
+        }
+    } else if (acl_len < 0 && errno != ENODATA && errno != ENOTSUP) {
+        rc |= ACL;
+    }
+    if (fstat(fd, &dest)) { rc = error(); goto done; }
+    mode_t mode = st.st_mode & 0777;
+    // The owner or group is someone else now, so both get only what group and others shared.
+    mode_t shared = mode & (mode >> 3) & 7;
+    if (rc & (OWNER | GROUP)) mode = (mode & 0700) | (shared << 3) | shared;
+    if (rc & ACL) mode &= 0700;
+    if (mode != (dest.st_mode & 0777) && fchmod(fd, mode)) rc |= MODE;
+    if (fstat(fd, &dest)) { rc = error(); goto done; }
+    if (dest.st_mode & 07777 & ~mode) { rc = -2; goto done; }
+    if ((dest.st_mode & 07777) != (st.st_mode & 07777)) rc |= MODE;
+done:
+    if (close(src) && rc >= 0) return error();
+    return rc;
+}
+
+int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
+    char x[PATH_MAX], y[PATH_MAX];
+    if (!path(x, a, an) || !path(y, b, bn)) return -8;
+    if (op == 2) return linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? error() : 0;
+    unsigned flags = op ? RENAME_EXCHANGE : RENAME_NOREPLACE;
+    if (!renameat2(AT_FDCWD, x, AT_FDCWD, y, flags)) return 0;
+    return (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP) ? -5 : error();
+}
+
+int smd_remove(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p, s, n)) return -8;
+    return unlink(p) ? error() : 0;
+}
+
+int smd_sync(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p, s, n)) return -8;
+    int fd = open(p, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return error();
+    int rc = fsync(fd) ? error() : 0;
+    close(fd);
+    return rc;
+}
+
+int smd_private(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p, s, n) || p[0] != '/') return -8;
+    if (mkdir(p, 0700) && errno != EEXIST) return error();
+    if (lstat(p, &st)) return error();
+    // A restore or copy can open our own folder to others. Close it again.
+    if (S_ISDIR(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 077)) {
+        int fd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0) return error();
+        int bad = fchmod(fd, 0700) || fstat(fd, &st);
+        close(fd);
+        if (bad) return error();
+    }
+    return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) ? 0 : -2;
+}
+
+int smd_claim(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat st;
+    if (!path(p, s, n)) return -8;
+    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+    if (fd < 0) return error();
+    if (flock(fd, LOCK_EX | LOCK_NB)) {
+        int e = error(); close(fd); return e;
+    }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
+        st.st_nlink != 1 || (st.st_mode & 077)) {
+        close(fd);
+        return -2;
+    }
+    return fd;
+}
+
+int smd_locate(int fd, char *out, size_t cap) {
+    struct stat st;
+    if (cap < 2 || fstat(fd, &st)) return -9;
+    if (!st.st_nlink) return -1;
+    return fd_path(fd, &st, out, cap);
+}
+
+// Linux has no unprivileged open-by-inode (open_by_handle_at needs CAP_DAC_READ_SEARCH).
+// If we hold an open descriptor for (device, inode), fstat tells us with certainty
+// whether any directory entry still points to it (st_nlink > 0). Otherwise answer 1
+// just like a Mac volume without fsgetpath: the editor asks instead of merging.
+int smd_elsewhere(const char *s, size_t n, const Identity *id) {
+    (void)s; (void)n;
+    int result = 1;
+    pthread_mutex_lock(&track_lock);
+    for (size_t i = 0; i < tracked_count; i++) {
+        if (tracked_fds[i].device == id->device && tracked_fds[i].inode == id->inode) {
+            struct stat st;
+            if (fstat(tracked_fds[i].fd, &st) == 0 &&
+                (uint64_t)st.st_dev == id->device && (uint64_t)st.st_ino == id->inode) {
+                result = st.st_nlink > 0 ? 1 : 0;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&track_lock);
+    return result;
+}
+
+int smd_verify_name(int fd, const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct stat held, named;
+    if (!path(p, s, n)) return -8;
+    if (fstat(fd, &held) || lstat(p, &named)) return error();
+    return held.st_nlink == 1 && held.st_dev == named.st_dev && held.st_ino == named.st_ino ? 0 : -6;
+}
+
+static void put_back_exclusive(int dir, const char *p) {
+    if (renameat2(dir, "old", AT_FDCWD, p, RENAME_NOREPLACE) == 0) return;
+    if (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP) {
+        if (linkat(dir, "old", AT_FDCWD, p, 0) == 0) unlinkat(dir, "old", 0);
+    }
+}
+
+// Detach the public name before checking it. Unlink only inside a private
+// directory. If a new file won the race, put it back without replacing one.
+int smd_remove_version(const char *s, size_t n, const Identity *expected) {
+    char p[PATH_MAX], tmp[PATH_MAX];
+    if (!path(p, s, n)) return -8;
+    const char *slash = strrchr(p, '/');
+    int len = slash ? (int)(slash - p + 1) : 0;
+    if (snprintf(tmp, sizeof tmp, "%.*s.simplemd-XXXXXX", len, p) >= (int)sizeof tmp) return -8;
+    if (!mkdtemp(tmp)) return error();
+    int dir = open(tmp, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int rc = 0;
+    struct stat st;
+    if (dir < 0) {
+        rc = error();
+    } else {
+        int moved = renameat2(AT_FDCWD, p, dir, "old", RENAME_NOREPLACE);
+        if (moved && (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP)) {
+            // Destination is a fresh private 0700 directory that cannot contain "old".
+            moved = renameat(AT_FDCWD, p, dir, "old");
+        }
+        if (moved) {
+            rc = error();
+        } else if (fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+                   (uint64_t)st.st_dev != expected->device ||
+                   ((uint64_t)st.st_ino != expected->inode && expected->size) ||
+                   (uint64_t)st.st_size != expected->size || ns(st.st_mtim) != expected->modified ||
+                   (uint64_t)(st.st_mode & 07777) != expected->mode || (uint64_t)st.st_nlink != expected->links ||
+                   unlinkat(dir, "old", 0)) {
+            put_back_exclusive(dir, p);
+            rc = -6;
+        }
+    }
+    if (dir >= 0) close(dir);
+    rmdir(tmp);
+    return rc;
+}
+
+// The new empty file is already visible. Count its data once. A successor
+// replaces the locked inode, never another draft that happens to share a name.
+int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
+    char pathbuf[PATH_MAX];
+    if (!path(pathbuf, s, n)) return -8;
+    int fd = open(pathbuf, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return error();
+    struct stat prior, item;
+    int status = -9;
+    if (flock(fd, LOCK_EX) || (replacing >= 0 && fstat(replacing, &prior))) goto fail;
+    int list = dup(fd);
+    if (list < 0) goto fail;
+    DIR *dir = fdopendir(list);
+    if (!dir) { close(list); goto fail; }
+    unsigned count = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) { status = errno ? error() : 0; break; }
+        const char *name = entry->d_name;
+        size_t namelen = strlen(name);
+        if (namelen < 10 || strncmp(name, "draft-", 6) || strcmp(name + namelen - 4, ".smd")) continue;
+        if (fstatat(fd, name, &item, AT_SYMLINK_NOFOLLOW)) {
+            if (errno == ENOENT) continue;
+            status = error();
+            break;
+        }
+        if (!S_ISREG(item.st_mode)) continue;
+        if (replacing >= 0 && item.st_dev == prior.st_dev && item.st_ino == prior.st_ino) continue;
+        bytes += (uint64_t)item.st_size;
+        if (++count > 64 || bytes > 536870912) { status = -11; break; }
+    }
+    closedir(dir);
+    if (!status) return fd;
+fail:
+    close(fd);
+    return status;
+}

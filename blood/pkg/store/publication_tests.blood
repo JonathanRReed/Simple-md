@@ -103,7 +103,8 @@ test "an empty replacement keeps its own metadata and inode" {
         let path = "$root/doc"
         std.sys.write_text(path,"")?
         std.sys.write_text("$path.other","")?
-        run("xattr",["-w","com.simplemd.test","unique","$path.other"])?
+        if std.os.target_os() == 1u8 { run("xattr",["-w","com.simplemd.test","unique","$path.other"])? }
+        else if std.os.target_os() == 0u8 { run("setfattr",["-n","user.simplemd.test","-v","unique","$path.other"])? }
         let other = open("$path.other")?
         assert other.id.inode != open(path)?.id.inode
         let d = text.Document.open([98],text.Options {})?

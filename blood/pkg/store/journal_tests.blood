@@ -289,9 +289,15 @@ test "draft count and byte limits keep older work and allow a replacement at cap
         let entry = record(d,delta)?
         for path in drafts(dir)? { if path != oldest.path { Disk.remove(path)? } }
         let sparse = "$dir/draft-large.smd"
-        let cmd = std.sys.command("mkfile")
-        for arg in ["-n","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
-        let _ = std.sys.Process.run(cmd)?
+        if std.os.target_os() == 1u8 {
+            let cmd = std.sys.command("mkfile")
+            for arg in ["-n","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
+            let _ = std.sys.Process.run(cmd)?
+        } else {
+            let cmd = std.sys.command("truncate")
+            for arg in ["-s","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
+            let _ = std.sys.Process.run(cmd)?
+        }
         assert (try oldest.append([entry.clone()])) is .Err(.DraftLimit)
         assert std.sys.Fs.read(oldest.path)? == original
         Disk.remove(sparse)?

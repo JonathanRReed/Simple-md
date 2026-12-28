@@ -7,5 +7,6 @@ Package {
     ffi: Ffi {
         symbols: ["smd_*"]
         macos: Link { c_sources: ["native/files.c"] }
+        linux: Link { c_sources: ["native/linux.c"] }
     }
 }
