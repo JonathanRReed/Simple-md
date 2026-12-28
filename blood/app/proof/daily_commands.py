@@ -3,6 +3,10 @@ from drive_cases import prove, source
 
 mdx = "## Before <i>after</i>\n\n<h2>Raw <em>Title</em></h2>\n\n[before](#before-after) [raw](#raw-title)"
 cases = [
+    ("first-heading", ["Title"], ["menu 51","type-before-block 148 ##␠",source("Title"),
+        "menu 54",source("## Title"),"menu 54",source("Title")]),
+    ("first-task", ["Ship"], ["menu 51","type-before-block 67 -␠[␠]␠",source("- [x] Ship"),
+        "menu 54",source("- [ ] Ship"),"menu 54",source("Ship")]),
     ("unicode", ["a猫bé猫\nx"], ["menu 51", "menu 167", "type f猫", "carets 1,1", "type ;",
         "carets 7,7", "type fx", "carets 7,7", "type F猫", "carets 1,1", "menu 167", source("a猫bé猫\nx")]),
     ("preview-mdx", ["<Card>\n\n**Harbor**\n\n</Card>"], ["menu 84", "divider 50", "at Harbor",
