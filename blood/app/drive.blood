@@ -14,12 +14,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
-        if what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
+        if what=="copy-feedback" || what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
             let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)
             let before=ui.WindowHost.now_ns()
             let ok=match what {
-                "first-live" | "first-picker" => d.play(mut at,mut papers,"menu",arg,jobs)
+                "copy-feedback" | "first-live" | "first-picker" => d.play(mut at,mut papers,"menu",arg,jobs)
                 "first-preview" => d.play(mut at,mut papers,"type","X",jobs)
                 "pending-image" => d.play(mut at,mut papers,"type",arg,jobs)
                 _ => d.play(mut at,mut papers,"type",rest,jobs)
@@ -31,6 +31,10 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             let after=std.hot.box_take<Desk>(id)
             let k=after.driver_pane()
             let shown=match what {
+                "copy-feedback" => {
+                    let due=after.panes[k].copied_until
+                    due>=before+1_400_000_000 && due<=ui.WindowHost.now_ns()+1_400_000_000
+                }
                 "recount-edit" => {
                     let e:view Editor=after.panes[k].editor
                     let i=paper_of(papers,after.panes[k].id) ?? { return 1 }
@@ -452,6 +456,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !source.starts_with("![]($rest") || !source.ends_with(")Keep") { return false }
             std.sys.Stdio.eprintln("Image link $source")
             return true
+        }
+        "insert-filter" => return d.office.headless && Mac.insert_filter(rest)==1
+        "image-menu" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            Mac.popup()
+            d.panes[k].media_items(mut d.office,"",at.x,at.y)
+            return Mac.context_item(REVEAL_IMAGE)!=0 && d.office.asked.2==rest
         }
         "image-board" | "image-panel" => {
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }

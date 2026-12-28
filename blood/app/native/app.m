@@ -1045,7 +1045,7 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
         else {
             NSOpenPanel *panel = NSOpenPanel.openPanel;
             NSMutableArray *types=[NSMutableArray new];
-            for (NSString *ext in assetTypes()) {
+            for (NSString *ext in insertTypes()) {
                 UTType *type=[UTType typeWithFilenameExtension:ext];
                 if (type) [types addObject:type];
             }

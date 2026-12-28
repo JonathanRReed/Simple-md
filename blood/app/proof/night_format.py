@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
             raw=ending.join(["North","South","East","West"])+tail
             note.write_bytes(raw.encode())
             steps=root/"steps"
-            actions=[f"open {note}"]
+            actions=[f"open {note}","insert-filter png jpg jpeg gif webp svg avif"]
             for mode in (51,59,84):
                 for at in [len("North"+ending),len(raw)-len(tail)]:
                     actions += [f"menu {mode}",f"writing-select {at} {at}",f"image-panel {image}","menu 73",

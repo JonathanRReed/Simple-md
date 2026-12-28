@@ -30,4 +30,9 @@ with tempfile.TemporaryDirectory() as tmp:
             SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
         assert not run.returncode,(mode,run.stderr[-400:])
         assert note.read_bytes()==raw.encode()
+    note.write_text("![Sky](Sky.png)")
+    steps.write_text("\n".join([f"open {note}","reader-idle","inside-image",f"image-menu {image}","menu 201",f"clipboard-is reveal {image}"]))
+    run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),
+        SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
+    assert not run.returncode,run.stderr[-400:]
     print("Drop, cancel, pair indentation, Control arrows and exact undo passed")

@@ -17,4 +17,11 @@ else:
         ("code","\x60\x60\x60\nexample\n\x60\x60\x60",89,"Code copied."),
         ("table","| One | Two |\n| --- | --- |\n| A | B |",86,"Table copied.")]:
         cases.append((name,[body],[f"menu {command}","notice-is "+notice,"deny-copy",f"menu {command}",failure,source(body)]))
+    cases.extend([
+        ("time",["```\nExample\n```"],["copy-feedback 89","code-confirmed 1","reader-idle","reader-idle","reader-idle","reader-idle","code-confirmed 0"]),
+        ("heading",["# North\n\nCoast"],["menu 34","menu 183","notice-is Heading link copied.","deny-copy","menu 183",failure]),
+        ("svg",["```mermaid\nflowchart LR\n A[Client] --> B[API]\n```"],
+         ["size 900 640","reader-idle","to 450 80","click","picture-zoom 0","to 335 619","click",
+          "notice-is SVG copied.","deny-copy","click","notice-is Could not copy the diagram."]),
+    ])
     prove(cases)
