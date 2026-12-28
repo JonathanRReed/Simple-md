@@ -1,86 +1,134 @@
 # SimpleMD Blood on Linux
 
-You can open Markdown files and edit them in memory. **Copy your changes
-before closing the app.** Linux has no note saving or recovery yet.
+**Copy your edits before you close a note.** You can read and edit Markdown
+and MDX in memory. Linux can't save a note or recover your changes. Export
+a copy to share or print it. Keep the original Markdown separately.
 
-The entry point is `app.main`. Blood handles the document, commands, layout
-and editing on both platforms. The Linux links in the app, ui and mactext
-packages select the X11 host, text shaper and local file reader. The sample
-in this folder has its own entry point and is independent of the app.
+## Start
 
-## Build
-
-Run from `blood` on Ubuntu 24.04 x86-64. Use the [pinned Linux compiler
-and package cache](../PLATFORMS.md#repeating-the-run). The compiler archive
-contains the executable and its standard library. Extract both into the
-directory that `bloodw` uses. Set `SIMPLEMD_BLOOD_ROOT` to the absolute
-folder containing `toolchain` and `cache`.
+Unpack the archive on x86-64 Ubuntu 24.04 and open the folder.
 
 ```sh
-sudo apt-get install clang rsync libpango1.0-dev libcairo2-dev libharfbuzz-dev \
-    libfreetype-dev libfontconfig-dev libicu-dev libgdk-pixbuf-2.0-dev \
-    librsvg2-common libx11-dev libxext-dev fonts-dejavu-extra fonts-inter \
-    fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk
-mkdir -p build
-./app/alone build app.main --release -o "$PWD/build/simplemd-blood"
-export SIMPLEMD_BLOOD_HOME="$(mktemp -d)"
-build/simplemd-blood app/proof/first.md app/proof/second.md
+tar xzf simplemd-blood-linux-x86_64.tar.gz
+cd simplemd-blood
+./SimpleMD
+./SimpleMD "My notes.md"
 ```
+
+The launcher opens a window on X11 or Wayland. The command in
+`bin/simplemd-blood` prints help when run without arguments. Use
+`--new-window` to open a blank window. The archive includes a desktop
+entry and icon in `share`. It doesn't install them or change the default
+app. Keep the folder in place if you link the command into your PATH.
+
+The package uses the system libraries. You can find their names in
+`libraries.txt`. To install them on Ubuntu 24.04, along with Git, fonts, an English
+dictionary and SVG support, run
+
+```sh
+sudo apt-get install libatk1.0-0t64 libc6 libcairo2 libcurl4t64 libenchant-2-2 \
+  libfontconfig1 libgdk-pixbuf-2.0-0 libglib2.0-0t64 libgtk-3-0t64 \
+  libharfbuzz0b libicu74 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 \
+  libpoppler-glib8t64 librsvg2-common git hunspell-en-us fonts-dejavu-extra \
+  fonts-inter fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk
+```
+
+## Use
 
 | Action | Shortcut |
 | --- | --- |
-| Open a project file | Ctrl+Shift+O |
-| Choose a local file through the portal | Ctrl+O |
+| Open a file | Ctrl+O |
+| Search project files | Ctrl+Shift+O |
 | Open the command palette | Ctrl+Shift+P |
 | Toggle the tab sidebar | Ctrl+Alt+B |
 | Toggle the outline | Ctrl+Alt+Shift+O |
-| Live Preview, Side by Side or Source | Ctrl+Alt+1, 2 or 3 |
+| Read, Live Preview, Side by Side or Source | Ctrl+Alt+0, 1, 2 or 3 |
 | Find | Ctrl+F |
+| Print | Ctrl+P |
 | Settings | Ctrl+, |
 
-The window uses MIT-SHM when available and XPutImage otherwise. To set the
-scale explicitly, use `SIMPLEMD_BLOOD_SCALE=1` or `SIMPLEMD_BLOOD_SCALE=2`.
-The CPU painter fills the frame. Cairo draws the same Pango lines that
-supplied the caret positions. Fontconfig selects installed fonts, including
-a monospace fallback for code. GdkPixbuf decodes local pictures.
+Drop a file into the window to open it. In an editor, you can drop an
+image or paste a PNG. The app can create a new attachment even if you
+undo the link. It leaves the note on disk alone.
 
-## Check
-
-Use generated notes in a private Xvfb session. The portal test starts a
-stand-in on its own session bus. The input test uses the US international
-keyboard layout inside that display.
+Use the File menu for HTML and PDF. The command reads the file on disk
+and also exports PNG. Pick a new name for the output.
 
 ```sh
-sudo apt-get install xvfb xauth xdotool xclip x11-xkb-utils python3-xlib \
-    python3-pil python3-gi python3-dbus dbus-daemon imagemagick vim-nox
-exe="$PWD/build/simplemd-blood"
-clang linux/shaper-test.c -o build/shaper-test \
-    $(pkg-config --cflags --libs pangocairo pangoft2 gdk-pixbuf-2.0 icu-i18n) -lm
-build/shaper-test
+./SimpleMD export Trip.md --format html -o Trip.html
+./SimpleMD export Trip.md --format pdf -o Trip.pdf
+./SimpleMD export Trip.md --format png -o Trip.png
+./SimpleMD --wait Trip.md
+```
+
+Open Quickly looks in the project. In a Git repository it includes
+tracked notes and untracked notes that Git would accept. Everywhere
+searches a bounded part of your home folder. Each scan stops after
+20,000 entries. The fallback walk descends up to six folders.
+
+GTK handles the display, keyboard focus, clipboard and input methods.
+The display scale follows the desktop. You can set
+`SIMPLEMD_BLOOD_SCALE=1` or `SIMPLEMD_BLOOD_SCALE=2` to override it.
+For Chinese and Japanese composition, use an active IBus session with
+`ibus-gtk3` and the appropriate engine.
+
+## Build from source
+
+Run these commands from `blood`. Use the pinned Linux compiler and
+package cache described in PLATFORMS.md. Set `SIMPLEMD_BLOOD_ROOT` to
+the absolute path of the folder containing `toolchain` and `cache`.
+
+```sh
+sudo apt-get install clang rsync binutils desktop-file-utils libgtk-3-dev \
+  libpoppler-glib-dev libcurl4-openssl-dev libenchant-2-dev libicu-dev \
+  libpango1.0-dev libcairo2-dev libharfbuzz-dev libfreetype-dev \
+  libfontconfig-dev libgdk-pixbuf-2.0-dev
+./linux/package
+```
+
+This builds `app.main`, checks library resolution and validates the desktop
+entry. It leaves `build/simplemd-blood-linux-x86_64.tar.gz` in the checkout.
+
+## Check the build
+
+The proofs use generated notes and temporary profiles. Run them in a
+disposable Linux session with the repository's theme and corpus fixtures.
+ImageMagick 6 needs a `magick` wrapper that routes `compare` to the compare
+program and other calls to convert.
+
+```sh
+sudo apt-get install xvfb xauth xdotool xclip x11-xkb-utils xsettingsd \
+  python3-xlib python3-pil python3-gi python3-dbus python3-pyatspi \
+  python3-fitz dbus-daemon at-spi2-core imagemagick vim-nox time poppler-utils \
+  ibus-gtk3 ibus-mozc ibus-libpinyin weston
+mkdir -p build
+mkdir -p build/unpacked
+tar -C build/unpacked -xzf build/simplemd-blood-linux-x86_64.tar.gz
+exe="$PWD/build/unpacked/simplemd-blood/bin/simplemd-blood"
+python3 -B linux/pdf.py "$exe"
 export SIMPLEMD_XVFB=1
-xvfb-run -a -s "-screen 0 2200x1800x24" python3 -B linux/app-window.py "$exe"
-xvfb-run -a -s "-screen 0 1200x1000x24" python3 -B linux/app-start.py "$exe"
+for name in window clipboard drop start; do
+  xvfb-run -a -s "-screen 0 2200x1800x24" python3 -B "linux/app-$name.py" "$exe"
+done
+for name in access background ibus wayland; do
+  xvfb-run -a -s "-screen 0 1920x1250x24" dbus-run-session -- python3 -B "linux/app-$name.py" "$exe"
+done
 xvfb-run -a -s "-screen 0 1024x900x24 -noreset" dbus-run-session -- \
-    sh -ec 'setxkbmap -layout us -variant intl; python3 -B linux/app-portal.py "$1"' sh "$exe"
+  sh -ec 'setxkbmap -layout us -variant intl; python3 -B linux/app-portal.py "$1"' sh "$exe"
 ./linux/app-proofs "$exe"
 ```
 
-The last command runs the existing headless scripts and keeps a log for
-each under `build/linux-proofs`. It exits with a failure if any script fails.
-Pass one or more script names without the extension after the executable
-to repeat a subset. The atlas script expects ImageMagick 7. With version 6,
-route `magick compare` to `compare` and ordinary `magick` calls to `convert`.
+The last command runs the shared headless proofs and retains each log
+under `build/linux-proofs`. A failed proof gives a nonzero exit. Append
+script names without the extension to repeat a subset.
 
 ## Limits
 
-The editor requires a journal at startup. On Linux its records live only
-in anonymous memory. The reader opens regular files read-only and checks
-the path and descriptor after reading. No operation publishes a note.
-The app still records preferences and recent file names in the profile.
-
-The settings panel exposes a subset of preferences. Project search uses a
-bounded folder walk. It does not read the Git index or search the whole
-desktop. Printing, export, file watching, spell checking, accessibility,
-remote pictures, file drops and large incremental clipboard transfers
-still need Linux support. XIM accepts committed text. Preedit and candidate
-placement need a real input method and further work.
+The app keeps preferences and recent file names in the profile. The
+editor's journal lives in memory. File watching and recovery are absent.
+The settings panel covers a subset of the Mac options. Menu bar and Dock
+controls, system dictionary lookup and automatic spelling corrections have
+no Linux equivalent in this build. Find in the editor uses a bounded ICU
+scan and treats replacement text literally. The screen reader sees a flat
+list of reader elements. Cairo preserves searchable text and navigation
+in the PDF. It doesn't provide the Mac's tagged text for every figure.

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=SimpleMD Blood
+Exec=simplemd-blood --new-window -- %F
+Icon=simplemd-blood
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;text/plain;
+StartupNotify=true
