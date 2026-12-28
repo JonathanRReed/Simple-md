@@ -46,4 +46,18 @@ straight lines and quadratic curves. Other markup should stay unloaded.
 
 For a one-time association, use Open with, Choose another app and browse
 to the executable. Choose Just once or leave Always unchecked for .md,
-.mdx, .markdown, .mdown and .mkd. This package registers nothing.
+.mdx, .markdown, .mdown and .mkd. Opening the app leaves your defaults alone. Test the following in a disposable account.
+These checks still need a PC. The tests under Wine used a temporary registry and local files.
+
+* In Settings, switch sections and check the height with animations on and off.
+  At 420 points wide, try Find, Replace and Replace all on a disposable note
+  with an emoji. Confirm that only the intended text changed.
+* Turn Launch at Login on. Sign out and back in. Check for one reader window,
+  then turn it off and repeat. Try Set default. Check that Default apps lets you
+  choose SimpleMD Blood. Try all five suffixes and check the recent list.
+* Run `--install-command` with a new folder on the same NTFS volume. Check
+  `simplemd-blood.exe --version`, paths with spaces and non-English letters,
+  and the exit status in a terminal. The command leaves your PATH alone.
+* With a generated note, check that pictures stay offline until you allow them.
+  Try an approved HTTPS test server. Check a redirect, cancel a transfer and
+  look for a notice when an operation fails.

@@ -29,7 +29,7 @@ dictionary and SVG support, run
 sudo apt-get install libatk1.0-0t64 libc6 libcairo2 libcurl4t64 libenchant-2-2 \
   libfontconfig1 libgdk-pixbuf-2.0-0 libglib2.0-0t64 libgtk-3-0t64 \
   libharfbuzz0b libicu74 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 \
-  libpoppler-glib8t64 librsvg2-common git hunspell-en-us fonts-dejavu-extra \
+  libpoppler-glib8t64 librsvg2-common git xdg-utils hunspell-en-us fonts-dejavu-extra \
   fonts-inter fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk
 ```
 
@@ -79,7 +79,7 @@ package cache described in PLATFORMS.md. Set `SIMPLEMD_BLOOD_ROOT` to
 the absolute path of the folder containing `toolchain` and `cache`.
 
 ```sh
-sudo apt-get install clang rsync binutils desktop-file-utils libgtk-3-dev \
+sudo apt-get install clang rsync binutils desktop-file-utils xdg-utils libgtk-3-dev \
   libpoppler-glib-dev libcurl4-openssl-dev libenchant-2-dev libicu-dev \
   libpango1.0-dev libcairo2-dev libharfbuzz-dev libfreetype-dev \
   libfontconfig-dev libgdk-pixbuf-2.0-dev
@@ -127,12 +127,15 @@ script names without the extension to repeat a subset.
 
 The app keeps preferences and recent file names in the profile. The
 editor's journal lives in memory. File watching and recovery are absent.
-Settings has General, Text and Editing pages. Tab switches pages. Click
+Settings has General, Appearance, Text and Editing pages. Tab switches pages. Click
 a font name to choose an installed family. Autosave stays off. The status
 icon needs a desktop with a tray. Share asks the desktop email portal to
 compose a message with a clean file attached. Right-click a misspelled
-word for suggestions. Automatic correction, dictionary lookup, a Dock
-menu and login registration are unavailable. Find in the editor uses a bounded ICU
+word for suggestions. In General, Launch at Login adds a per-user autostart entry. It starts the reader
+in the background. Setting the default app installs a per-user desktop entry
+and asks xdg-mime to open recognized Markdown types. Keep the unpacked folder
+in place. If two tabs have the same name, look for the folder first.
+Automatic correction, dictionary lookup and the Mac Dock menu are unavailable. Find in the editor uses a bounded ICU
 scan and treats replacement text literally. The screen reader sees a flat
 list of reader elements. Cairo preserves searchable text and navigation
 in the PDF. It doesn't provide the Mac's tagged text for every figure.
