@@ -67,40 +67,13 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
     saving();
     return 0;
 }
-uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_image_budget(uint32_t reset) { return 0; }
-uint64_t sm_region(uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_begin_pdf(float width, float height, const uint8_t *title, size_t n) {
-    unavailable("PDF export");
-    return 0;
-}
-void sm_sheet(void) {}
-void sm_band(float y, float top, float scale) {}
-void sm_heading(const uint8_t *name, size_t n, const uint8_t *anchor, size_t m, float y) {}
-void sm_pdf_link(const uint8_t *name, size_t n, float x, float y, float w, float h) {}
-void sm_rect(float x, float y, float w, float h, uint32_t rgba, uint32_t edge, float line, float radius) {}
-void sm_tick(float x, float y, float size) {}
-void sm_actual(const uint8_t *s, size_t n) {}
-void sm_end_actual(void) {}
-void sm_line(uint32_t text, uint32_t line, float x, float base, uint32_t decoration) {}
-void sm_pdf_chart(const uint8_t *pixels, size_t n, uint32_t pw, uint32_t ph, float x, float y, float w, float h) {}
-void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, float h) {}
-uint64_t sm_finish_pdf(void) { return 0; }
-void sm_pdf_bytes(uint8_t *out, size_t cap) {}
+#include "assets.inc"
+#include "paper.inc"
 uint32_t sm_print(const uint8_t *data, size_t n) {
     unavailable("Print");
     return 0;
 }
-uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) { return 0; }
-void sm_png_bytes(uint8_t *out, size_t cap) {}
 uint32_t sm_prefer(uint64_t host) { return 1; }
-uint32_t sm_test_image(const uint8_t *path, size_t n, uint32_t panel) { return 0; }
-uint64_t sm_board_image(uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_asset(const uint8_t *root, size_t n, const uint8_t *relative, size_t len, const uint8_t *bytes,
-                  size_t size) {
-    unavailable("Image insertion");
-    return 0;
-}
 void sm_picker(uint64_t host, uint32_t open) {}
 
 uint64_t sm_picture_start(const uint8_t *raw, size_t n) {
@@ -151,10 +124,6 @@ uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
     return 0;
 }
 uint64_t sm_table_html(uint8_t *out, size_t cap) { return 0; }
-uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap) {
-    unavailable("Image path");
-    return 0;
-}
 uint32_t sm_launch(void) {
     char *args = NULL;
     size_t n;

@@ -79,8 +79,8 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
-        if what=="reader-idle" {
-            let until=ui.WindowHost.now_ns()+380_000_000
+        if what=="reader-idle" || what=="notice-idle" {
+            let until=ui.WindowHost.now_ns()+if what=="notice-idle" { 2_200_000_000u64 } else { 380_000_000u64 }
             while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
             settle(id,mut papers,jobs,news,io)
             continue
@@ -279,11 +279,24 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane = d.panes[k]
             return p.split.focused && p.page.matches.is_empty() && p.split.right[0].matches.len()==n.to_u64() && p.split.right[0].match_now==m.to_u64()
         }
-        "at" | "drag" | "preview-at" | "preview-drag" => {
+        "at" | "drag" | "drag-start" | "preview-at" | "preview-drag" => {
             let to = d.panes[k].place_of(papers, rest) ?? { return false }
             let preview=what.starts_with("preview-")
             if preview && !d.panes[k].editor.split { return false }
-            let drag=what=="drag" || what=="preview-drag"
+            let drag=what=="drag" || what=="preview-drag" || what=="drag-start"
+            // A fixed eight points can cross a wide letter on one font and stop before it on another.
+            if what=="drag-start" {
+                let p: view Pane=d.panes[k]
+                let y=to.1-p.down()
+                let word=p.page.piece_at(to.0,y,.Word) ?? { return false }
+                let x=to.0
+                while x>=0.0 {
+                    if p.page.piece_at(x,y,.Letter) is .Some(hit) && hit.0==word.0 { break }
+                    x-=1.0
+                }
+                if x<0.0 { return false }
+                to=(x,to.1)
+            }
             if drag { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
             at.x = to.0+if preview { d.panes[k].source_width() } else { 0.0 }
             at.y = to.1

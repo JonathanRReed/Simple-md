@@ -502,4 +502,3 @@ void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready)
 uint32_t sm_menu_proof(uint32_t which, uint32_t index, const uint8_t *title, size_t n, int32_t tag, uint32_t enabled) {
     return 0; // No Dock or macOS status menu here.
 }
-uint32_t sm_insert_filter(const uint8_t *types, size_t n) { return 0; }

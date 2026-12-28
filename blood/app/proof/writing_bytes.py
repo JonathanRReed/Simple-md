@@ -2,15 +2,16 @@ from vim_reference import *
 def cases():
     tab='|a|b|\r\n|-|-|\n'
     yield 'code_pipe',tab+'|`x\\|y`|keep|',['menu 135'],'|b|\r\n|-|\n|keep|'
-    # The reader treats a pipe immediately following a backslash as cell text,
-    # even after an even number of backslashes. Test navigation without deletion.
+    # An even run ends before the separator. An odd run escapes the pipe.
+    # Keep these mixed endings as well as the uniform cases in daily_tables.
     yield 'two_slashes',tab+'|dir\\\\|keep|',[E,'type X'],tab+'|Xdir\\\\|keep|'
-    yield 'delete_full_escaped_cell',tab+'|dir\\\\|keep|',['menu 135'],'|b|\r\n|-|\n|  |'
+    yield 'delete_full_escaped_cell',tab+'|dir\\\\|keep|',['menu 135'],'|b|\r\n|-|\n|keep|'
+    yield 'delete_odd_escape',tab+'|dir\\\\\\|keep|',['menu 135'],'|b|\r\n|-|\n|  |'
     yield 'escaped',tab+'|a\\|b|keep|',['menu 135'],'|b|\r\n|-|\n|keep|'
     yield 'align_ragged',tab+'orphan',['menu 141'],tab.replace('|-|-|','|:---:|-|')+'orphan'
     yield 'align_extra',tab+'|x|y|z|',['menu 141'],tab.replace('|-|-|','|:---:|-|')+'|x|y|z|'
     yield 'last_col',tab+'|x|y|',[T,E,E,'type Q'],tab+'|x|y|\n|  | Q |'
-    yield 'format_code',tab+'|`x|y`|z|',['menu 69'],tab+'|`x|y`|z|'
+    yield 'format_code',tab+'|`x|y`|z|',['menu 69'],'| a     | b   |\r\n| ----- | --- |\n| `x|y` | z   |'
     for block in ['$$\nx = y\n$$','---\ntitle: Keep\n---','<div>\nHTML\n</div>','|H|\n|-|\n|x|','[ref]: url']:
         yield 'protected '+block,block+'\n\ntext',['menu 13','menu 62'],block+'\n\n**text**'
         yield 'nested '+block,block+'\n\n**hello** world',['menu 13','menu 62'],block+'\n\n**hello** **world**'

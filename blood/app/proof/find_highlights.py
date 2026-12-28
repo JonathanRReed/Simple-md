@@ -15,11 +15,15 @@ def bands(frame):
     rows = []
     pixels = image.load()
     for y in range(image.height):
+        # A single antialiased glyph pixel can equal the other tint.
+        # A highlight fills adjacent pixels, including on the wrong side.
         found = set()
+        previous = None
         for x in range(image.width):
             pixel = pixels[x,y]
-            if pixel in colors:
+            if pixel in colors and pixel == previous and x != image.width//2:
                 found.add((x>=image.width//2, colors.index(pixel)))
+            previous = pixel
         if found:
             assert len(found)==1, (y, found)
             if not rows or y!=rows[-1][1]+1:
