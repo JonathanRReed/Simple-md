@@ -223,6 +223,7 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
 fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool, web: Vec<page.WebPicture> = []) -> str needs { HtmlImages,page.Shaper } {
     let out="<article>"
     let ids=markdown.HtmlAnchors.new()
+    let anchors=author_anchors(tree,now)
     let p = page.paper(tree,now,folder,735.0,900.0)
     p.room.web=web.clone()
     p.facts.fill(imports)
@@ -233,6 +234,8 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
         if HtmlImages.expired() { return "" }
+        anchors.rewrite(mut l.shown)
+        anchors.place(mut out,l.shown.source_of(l.shown.here(),true))
         containers(mut out,frames,l.print_frames,p.facts)
         frames = std.mem.take(mut l.print_frames)
         if l.callout!="" { out.push("<strong>${escaped(l.callout)}</strong><br/>") }
@@ -307,6 +310,14 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
     containers(mut out,frames,[],p.facts)
+    anchors.place(mut out,now.len())
     out.push("</article>")
     out
+}
+
+priv fn AuthorAnchors.place(mut a:AuthorAnchors,mut out:str,through:u64) {
+    while a.next<a.locations.len() && a.locations[a.next].0<=through {
+        out.push("<span id=\"${escaped(a.locations[a.next].1)}\"></span>")
+        a.next+=1
+    }
 }

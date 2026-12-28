@@ -274,3 +274,41 @@ fn Pane.read_note(mut p: Pane, settings: Settings, link: LinkedNote, jobs: std.s
     p.path=link.path.clone()
     p.anchor=link.anchor.clone()
 }
+
+// Export only named destinations. Never copy an author's element or its
+// attributes. Reserve the heading names before allocating the prefixed IDs.
+struct AuthorAnchors {
+    locations: Vec<(u64,str)> = []
+    names: Map<str,str> = Map.new()
+    next: u64 = 0
+}
+
+fn author_anchors(tree: markdown.Tree, now: text.Content) -> AuthorAnchors {
+    let result=AuthorAnchors {}
+    let bytes=now.bytes(0,now.len())
+    if !bytes.contains(60) { return result }
+    let fragments=tree.fragments(bytes)
+    let taken:Map<str,bool>=Map.new()
+    for f in fragments { if f.heading { taken.insert(f.name.clone(),true) } }
+    for f in fragments {
+        if f.heading { continue }
+        let base="user-content-${f.name}"
+        let id=base.clone()
+        let n=0u64
+        while taken.contains(id) { n+=1; id="$base-$n" }
+        taken.insert(id.clone(),true)
+        result.names.insert(f.name.clone(),id.clone())
+        result.locations.push((f.at,id))
+    }
+    result
+}
+
+fn AuthorAnchors.rewrite(a:AuthorAnchors,mut shown:page.Shown) {
+    if a.locations.is_empty() { return }
+    for link in mut shown.links {
+        if link.note==0 && link.url.starts_with("#") {
+            let name=unescaped(link.url[1..link.url.len()].clone())
+            if a.names.get_view(name) is .Some(id) { link.url=heading_fragment(id) }
+        }
+    }
+}
