@@ -581,6 +581,30 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return what=="no-task" || (what=="task-count" && count==n.to_u64())
         }
+        "math-painted" => {
+            let p:view Pane=d.panes[k]
+            let inline=0u64
+            let block=0u64
+            for b in p.page.blocks {
+                let formula=false
+                for item in b.laid.shown.items {
+                    if item.thing is .Formula { display,.. } {
+                        if display { block+=1 } else { inline+=1 }
+                        formula=true
+                    }
+                }
+                if !formula { continue }
+                for hit in b.laid.hits { if hit.what is .CopyMath { .. } { return false } }
+                let drawn=false
+                for label in b.laid.labels {
+                    for run in p.stage.seen.words {
+                        if run.text==label.text && run.base>0.0 && run.base<p.h { drawn=true }
+                    }
+                }
+                if !drawn { return false }
+            }
+            return inline==n.to_u64() && block==m.to_u64()
+        }
         "drawn-block" | "no-block" => {
             let p: view Pane=d.panes[k]
             for block in p.page.blocks {

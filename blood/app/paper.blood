@@ -260,8 +260,11 @@ priv fn Output.export_once(mut job: Output, mut p: Pane, o: Office, tree: markdo
 
 /// Proof mode prints the reader's copy text for independent PDF readback.
 fn render_output(file: str, out: str, html: bool) -> u8 needs { std.sys.Env, Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
-    let bytes = std.sys.Fs.read(file)?
-    output_bytes(file,out,html,true,move bytes)?
+    // A local URL may name the requested document. Image addresses inside
+    // it still use the normal project grants relative to the decoded path.
+    let path=if file.lower().starts_with("file:") { local_url(file) ?? { return 1 } } else { file.clone() }
+    let bytes = std.sys.Fs.read(path)?
+    output_bytes(path,out,html,true,move bytes)?
 }
 
 fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8>) -> u8 needs { std.sys.Env, Bell, Mac, page.Shaper, store.Disk, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
