@@ -90,3 +90,22 @@ test "a clipped photo strip crossing worker boundaries matches a serial draw" {
     assert serial[2048*64+3]>0
     assert serial==parallel
 }
+
+test "a clipped focus ring preserves the bytes under its transparent center" {
+    let ring = Item { x:0.0, y:0.0, w:272.0, h:30.0, left:2.0, right:270.0,
+        a:0.0, edge:3.0, radius:4.0, ea:1.0, er:1.0 }
+    let pixels = [0u8; 1088]
+    for i in 0..256 {
+        let j = (8+i)*4
+        for c in 0..4 { pixels[j+c] = i.to_u8() }
+    }
+    provide { std.tasks.PoolTasks } {
+        draw(mut pixels,1088,272,15,[ring],[])
+    }
+    assert pixels[7]==0 && pixels[10]==255 && pixels[11]==255
+    assert pixels[269*4+2]==255 && pixels[270*4+3]==0
+    for i in 0..256 {
+        let j = (8+i)*4
+        for c in 0..4 { assert pixels[j+c]==i.to_u8() }
+    }
+}
