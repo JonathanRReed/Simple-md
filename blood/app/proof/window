@@ -93,7 +93,8 @@ test "$(grep '^frame' "$out/open.log" | tail -1)" = "$(grep '^frame' "$out/reope
 awk '/words \[\] place/ {if (++n==1) {a=$6; y=$7} else if (n==2) ok=(a>8 && $6==a+8 && y==$7)} END {exit !ok}' "$out/reopen.log"
 grep -q 'windows 2 file second.md ready true' "$out/reopen.log"
 grep -q 'windows 4 file ' "$out/reopen.log"
-test "$(grep -c 'tabs 2' "$out/reopen.log")" = 2
+# Drop, New and New Tab now share the original window.
+test "$(awk '/^frame / {print $(NF-2)}' "$out/reopen.log" | paste -sd, -)" = 1,1,1,2,3,4
 run files <<STEPS
 finder $tmp/first.md
 state
