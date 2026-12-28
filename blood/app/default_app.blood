@@ -8,6 +8,7 @@ enum Handler { Unknown, Other, ThisApp }
 enum Offer { Hidden, Available, Pending }
 
 struct Associations {
+    welcome:bool=false
     md:Handler=.Unknown
     requests:Vec<str>=[]
     check_at:u64=0
@@ -22,7 +23,7 @@ fn Associations.offer(a:Associations,dismissed:bool) -> Offer {
 }
 
 fn Associations.ask(mut a:Associations,now:u64) {
-    if a.clock.is_none() { return }
+    if a.clock.is_none() || a.deadline!=0 { return }
     a.requests.push("query .md 5000")
     a.deadline=now+5000
 }

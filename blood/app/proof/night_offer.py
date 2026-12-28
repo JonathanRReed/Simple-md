@@ -26,4 +26,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run("handler 0 other","offer set","click","handler-result md=ok mdx=refused mkd=unregistered",
         "notice-is SimpleMD Blood now opens .md. macOS declined .mdx. macOS does not recognize .mkd.","offer hidden",
         "handler 1 other","offer set","click","handler-result bad","notice-is Invalid default app result.","offer hidden")
+    env["SIMPLEMD_BLOOD_HOME"]=str(root/"settings")
+    run("handler 0 other","default-button 2","menu 97","handler-calls query .md 5000","handler 1 ours","default-button 1",
+        "menu 97","handler 2 other","default-button 2","default-button 4","default-button 3",
+        "handler-result md=ok","default-button 1","handler-calls query .md 5000|"+sent)
     print("Offer, disabled pending click, recheck, dismissal and restart passed")

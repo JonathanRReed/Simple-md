@@ -40,9 +40,39 @@ static BOOL textFamily(NSString *name) {
         ![exclude firstMatchInString:name options:0 range:NSMakeRange(0,name.length)];
 }
 
+static NSButton *defaultButton;
+@implementation SmTarget (Associations)
+- (void)requestDefault:(id)sender {
+    (void)sender;
+    if (privateFind) add(23,1,0,nil);
+}
+@end
+
+void sm_default_button(uint32_t status) {
+    if (!defaultButton && !status) return;
+    @autoreleasepool {
+        if (!defaultButton) defaultButton=[NSButton buttonWithTitle:@"" target:target action:@selector(requestDefault:)];
+        if (defaultButton.tag==status && defaultButton.title.length) return;
+        defaultButton.tag=status;
+        defaultButton.hidden=status==0;
+        defaultButton.enabled=status==2;
+        defaultButton.title=status==1 ? @"Default app for Markdown" :
+            status==3 ? @"Setting default…" : @"Open .md files with SimpleMD Blood";
+    }
+}
+uint32_t sm_default_action(uint32_t action) {
+    if (!privateFind) return 0;
+    if (action==4 && defaultButton.enabled) { [defaultButton performClick:nil]; return 1; }
+    return defaultButton && defaultButton.tag==action && defaultButton.enabled==(action==2);
+}
+
 @interface SmSettingsWindow : NSWindow
 @end
 @implementation SmSettingsWindow
+- (void)becomeKeyWindow {
+    [super becomeKeyWindow];
+    if (privateFind) add(23,0,0,nil);
+}
 - (void)cancelOperation:(id)sender { [self performClose:sender]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
     if ((event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask)==NSEventModifierFlagCommand &&
@@ -341,6 +371,7 @@ static SmPreferences *preferences;
     _more = extra;
     extra.hidden = YES;
     [_groups[0] addArrangedSubview:extra];
+    if (defaultButton) [_groups[0] addArrangedSubview:defaultButton];
     [_config.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
     NSView *space=[NSView new];
     [space setContentHuggingPriority:NSLayoutPriorityDefaultLow-1 forOrientation:NSLayoutConstraintOrientationVertical];

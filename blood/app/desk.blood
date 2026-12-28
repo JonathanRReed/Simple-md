@@ -656,6 +656,10 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 else { d.move_tab(k,o.host,std.num.parse_u64(path) ?? 0) }
             }
             ORDER_COLORS => d.restyle(papers)
+            23 => if d.office.associations.clock is .Some(t) {
+                if o.tag==1 { d.office.associations.request(t,false) }
+                else { d.office.associations.ask(t) }
+            }
             ORDER_REOPEN => d.reopen(o.tag==2)
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0 && d.panes[k].picker.deadline == 0 {
@@ -683,6 +687,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let recent = d.office.settings.recent.clone()
     let reduce=Mac.reduce_motion()!=0
     if d.office.associations.clock is .Some(t) { d.office.associations.advance(t) }
+    let home=for p in d.panes { if p.selected && !p.ready && p.path=="" && !p.editor.active { break true } } else { false }
+    if home && !d.office.associations.welcome && !d.office.settings.dismissed && d.office.associations.clock is .Some(t) {
+        d.office.associations.ask(t)
+    }
+    d.office.associations.welcome=home
     let offer=d.office.associations.offer(d.office.settings.dismissed)
     for p in mut d.panes {
         if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
@@ -840,6 +849,10 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
     if !d.office.background { d.office.menu = state }
     if first { d.office.list_recent() }
     let prefs=d.office.settings.prefs
+    let handler:view Associations=d.office.associations
+    let status=if handler.md==.Unknown { 0u32 } else if handler.md==.ThisApp { 1u32 }
+        else if handler.registration_due!=0 { 3u32 } else if handler.deadline!=0 { 0u32 } else { 2u32 }
+    Mac.default_button(status)
     Mac.status_menu(if prefs.menu_bar { 1 } else { 0 },prefs.mode,prefs.theme,d.office.login.status())
 }
 

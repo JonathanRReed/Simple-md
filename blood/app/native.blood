@@ -135,6 +135,8 @@ pub extern service Mac {
     fn state(tag: i32, enabled: u32, on: u32) = "sm_state"
     fn toolbar(host:u64,mode:u32,writable:u32,ready:u32) = "sm_toolbar"
     fn menu_proof(menu:u32,index:u32,title:[u8],tag:i32,enabled:u32) -> u32 = "sm_menu_proof"
+    fn default_button(status:u32) = "sm_default_button"
+    fn default_action(action:u32) -> u32 = "sm_default_action"
     fn status_menu(enabled:u32,mode:u32,theme:u32,login:u32) = "sm_status_menu"
     fn recent(paths: [u8], labels: [u8], clear: i32) = "sm_recent"
     fn popup() = "sm_popup"

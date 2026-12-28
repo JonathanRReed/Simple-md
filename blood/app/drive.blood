@@ -1036,6 +1036,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.office.associations.answer(handler)
             d.panes[k].tell(result)
         }
+        "default-button" => return d.office.headless && Mac.default_action(n.to_u32())==1
         "handler-calls" => return d.office.headless && std.text.join(d.office.associations.requests,"|")==rest
         "offer" => {
             if !d.office.headless { return false }
