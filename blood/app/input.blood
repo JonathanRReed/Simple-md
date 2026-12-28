@@ -344,6 +344,15 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if ev.kind==4 && (ev.mods>>16)&3==1 {
             return d.panes[k].editor_menu(mut d.office,papers,ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)
         }
+        if ev.kind==4 && ev.mods&1!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.split &&
+            !d.panes[k].editor.search && d.panes[k].editor.marked.at==ui.MAC_NONE {
+            let dx=ev.a.to_f32()/16.0-d.panes[k].left()-d.panes[k].source_width()
+            let dy=ev.b.to_f32()/16.0-d.panes[k].down()
+            if dx>5.0 && d.panes[k].page.under(dx,dy) is .Link { url,note,.. } {
+                d.panes[k].follow(mut d.office,papers,url,note,jobs)
+                return d.open_link_tab(k,host,jobs)
+            }
+        }
         if ev.kind==4 && ev.mods & 13!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.live &&
             !d.panes[k].editor.search && d.panes[k].editor.marked.at==ui.MAC_NONE {
             let x=ev.a.to_f32()/16.0
@@ -796,7 +805,10 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
     if note > 0 || url.starts_with("#") {
         let at = place ?? { return p.tell("There is no $url in this document") }
         if here is .Some(s) { p.back.push(s); p.ahead.clear() }
-        if p.ready { p.page.navigate(papers[i].syntax(), papers[i].content(), at, 12.0) }
+        if p.ready {
+            p.page.navigate(papers[i].syntax(), papers[i].content(), at, 12.0)
+            p.preview_anchor(at)
+        }
         p.dirty = true
         return
     }
@@ -1370,7 +1382,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.editor.commands.push(tag)
         return
     }
-    if p.editor.active && (tag == BACK || tag == FORWARD) { return }
+    if p.editor.active && (tag==BACK || tag==FORWARD) {
+        let history:view Vec<Stop>=if tag==BACK { p.back } else { p.ahead }
+        if history.is_empty() || history[history.len()-1].path!=p.path { return }
+    }
     if tag == BACK || tag == FORWARD { return p.travel(mut o, papers, tag == BACK, jobs) }
     if tag == NEXT || tag == PREVIOUS {
         if !p.find.open && p.ready && p.find.query != "" {
@@ -1455,6 +1470,7 @@ fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs:
     let s = to ?? { return p.tell(if back { "Nothing to go back to." } else { "Nothing to go forward to." }) }
     if here is .Some(h) { if back { p.ahead.push(h) } else { p.back.push(h) } }
     p.go_to(mut o, papers, s.path, .Some((s.place, s.down)), jobs)
+    if p.editor.active { p.preview_anchor(s.place); return }
     if p.path == s.path { p.editor.authorized = s.authorized }
 }
 
@@ -1491,4 +1507,14 @@ priv fn Desk.link_options(d: Desk,papers: Vec<Paper>,index: u64) -> Vec<str> {
         }
     }
     move out
+}
+
+fn Pane.preview_anchor(mut p:Pane,place:u64) {
+    if p.editor.client==0 { return }
+    p.editor.reveal=false
+    if p.editor.split {
+        p.editor.preview_leads=true
+        p.editor.source.top=p.page.source_of(place)
+        p.editor.mode_place=.None
+    }
 }

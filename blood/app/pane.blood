@@ -216,6 +216,13 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.editor.split {
             let split = p.left()+p.source_width()
             p.page.paint(mut p.stage.seen)
+            // A missing shape is not a valid native text handle. Keep the
+            // source and its input client mounted while the preview retries.
+            if p.editor.bad_preview_probe && !p.stage.seen.words.is_empty() { p.stage.seen.words[0].text=0 }
+            if (for word in p.stage.seen.words { if word.text==0 { break true } } else { false }) {
+                p.stage.seen.clear()
+                let _=p.stage.say("Could not draw the preview.",split+20.0,down+40.0,14.0,500,ink,all,true)
+            }
             p.stage.opacity=p.motion.split.opacity
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)

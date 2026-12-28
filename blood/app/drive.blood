@@ -581,6 +581,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return folds.len()==1 && folds[0].from==n.to_u64() && folds[0].to==m.to_u64()
         }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
+        "missing-shape" => {
+            if !d.office.headless || d.office.guard=="" || !d.panes[k].editor.split { return false }
+            d.panes[k].editor.bad_preview_probe=rest=="on"
+            d.panes[k].dirty=true
+        }
         "focused-reader" => {
             let p: view Pane=d.panes[k]
             if p.split.right.is_empty() || p.split.id==p.id { return false }

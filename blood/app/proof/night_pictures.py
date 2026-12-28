@@ -37,6 +37,7 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 "brackets":[f"open {notes[0]}","menu 51","writing-select 11 11","type ("],
                 "palette":[f"open {notes[0]}","menu 36","type New"],
                 "sidebar":[f"open {notes[0]}","menu 194"],
+                "missing-shape":[f"open {notes[0]}","menu 84"]+(["missing-shape on"] if side=="after" else []),
                 "split":[f"open {notes[0]}","menu 84"],
             }.items():
                 (profile/"state").write_text(state)
