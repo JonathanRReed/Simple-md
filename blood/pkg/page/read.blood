@@ -535,6 +535,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     let src = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
+        if catalog(facts.components,from,src) is .Some(table) { return table }
         if included(facts,from) is .Some(child) { return child }
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }

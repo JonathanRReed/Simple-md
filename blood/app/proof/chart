@@ -61,4 +61,22 @@ STEPS
 grep -q 'copied \[<svg xmlns="http://www.w3.org/2000/svg".*viewBox="0 0 ' "$dir/log"
 grep -q 'copied \[PNG [0-9]* × [0-9]*\]' "$dir/log"
 grep -q 'A\[Client\] -->|GET| B\[API\] --> C\[(Cache)\]\]' "$dir/log"
+# The vector and raster come from separate renders. Compare the viewer with both.
+python3 -B - "$dir/log" "$dir/steps" <<'PYTHON'
+import math, re, sys
+from pathlib import Path
+from xml.etree import ElementTree
+log=Path(sys.argv[1]).read_text()
+svg=ElementTree.fromstring(re.search(r'copied \[(<svg .*?</svg>)',log,re.S)[1])
+width,height=(float(svg.attrib[key]) for key in ("width","height"))
+assert list(map(float,svg.attrib["viewBox"].split()))==[0,0,width,height]
+ids=[e.attrib["id"] for e in svg.iter() if "id" in e.attrib]
+assert len(ids)==len(set(ids))
+assert all(name in ids for name in re.findall(r"url\(#([^)]+)\)",log))
+png=re.search(r"copied \[PNG (\d+) × (\d+)\]",log)
+assert tuple(map(int,png.groups()))==(math.ceil(2*width),math.ceil(2*height)),(png.groups(),width,height)
+steps=Path(sys.argv[2])
+steps.write_text(steps.read_text().split("info-has ×")[0]+f"info-has {math.ceil(width)} × {math.ceil(height)}    Request path\n")
+PYTHON
+"$1" --headless-drive "$dir/steps"
 echo 'Diagram zoom, SVG, picture and source passed'

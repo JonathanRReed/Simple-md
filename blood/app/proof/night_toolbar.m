@@ -46,11 +46,12 @@ static void choose(NSPopUpButton *button,NSInteger tag) {
     assert(selected==tag);
 }
 
-static void render(SmToolbar *bar,NSString *folder,NSInteger width,BOOL dark) {
+static void render(SmToolbar *bar,NSString *folder,NSInteger width,BOOL dark,BOOL omit) {
     BOOL high=[(SmModeCell *)bar.modes.cell highContrast];
     NSAppearanceName variant=high ? (dark ? NSAppearanceNameAccessibilityHighContrastDarkAqua : NSAppearanceNameAccessibilityHighContrastAqua)
         : (dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua);
     bar.appearance=[NSAppearance appearanceNamed:variant];
+    if (omit) ((SmModeCell *)bar.modes.cell).highContrast=NO;
     NSSize size=NSMakeSize(ceil(NSWidth(bar.bounds))+16,34);
     NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2*size.width
         pixelsHigh:2*size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
@@ -67,8 +68,9 @@ static void render(SmToolbar *bar,NSString *folder,NSInteger width,BOOL dark) {
         [bar displayRectIgnoringOpacity:bar.bounds inContext:context];
         [NSGraphicsContext restoreGraphicsState];
     }];
-    NSString *name=[NSString stringWithFormat:@"detached-%ld-%@%@.png",(long)width,high ? @"contrast-" : @"",dark ? @"dark" : @"light"];
+    NSString *name=[NSString stringWithFormat:@"detached-%ld-%@%@.png",(long)width,omit ? @"omitted-" : high ? @"contrast-" : @"",dark ? @"dark" : @"light"];
     NSData *png=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    ((SmModeCell *)bar.modes.cell).highContrast=high;
     assert([png writeToFile:[folder stringByAppendingPathComponent:name] atomically:YES]);
 }
 
@@ -91,7 +93,7 @@ int main(int argc,const char *argv[]) {
             [parent setFrameSize:NSMakeSize(width,34)];
             [bar place:width];
             if (argc==2 && (width==514 || width==679 || width==900)) {
-                for (NSNumber *dark in @[@NO,@YES]) render(bar,[NSString stringWithUTF8String:argv[1]],width,dark.boolValue);
+                for (NSNumber *dark in @[@NO,@YES]) render(bar,[NSString stringWithUTF8String:argv[1]],width,dark.boolValue,NO);
             }
             assert(bar.compact.hidden==(width>679) && bar.modes.hidden==(width<=679));
             assert(bar.reading.hidden==(width<=514) && !bar.layout.hidden);
@@ -106,7 +108,10 @@ int main(int argc,const char *argv[]) {
         }
         assert([bar.modes.cell isKindOfClass:SmModeCell.class]);
         ((SmModeCell *)bar.modes.cell).highContrast=YES;
-        if (argc==2) for (NSNumber *dark in @[@NO,@YES]) render(bar,[NSString stringWithUTF8String:argv[1]],900,dark.boolValue);
+        if (argc==2) for (NSNumber *dark in @[@NO,@YES]) {
+            render(bar,[NSString stringWithUTF8String:argv[1]],900,dark.boolValue,NO);
+            render(bar,[NSString stringWithUTF8String:argv[1]],900,dark.boolValue,YES);
+        }
         assert(bar.modes.acceptsFirstResponder);
         bar.modes.selectedSegment=0;
         key(bar.modes,123,51);

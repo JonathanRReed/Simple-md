@@ -210,7 +210,14 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let on = k == p.outline.active
         if on || (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0+p.left(), p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), if p.theme.family==3 { page.solid(p.theme.link,255) } else { 0 }, CORNER), true) }
         let left=x+13.0+h.level.saturating_sub(1).to_f32()*10.0
-        p.stage.result_title(h.title,q,if on && q=="" { 600 } else { 400 },if on { link } else { ink },box(left,top,width-left-INSET,ROW))
+        let copy=p.outline.reload_at==0 && row.holds(p.mouse.0+width,p.mouse.1)
+        let available=width-left-INSET-if copy { ROW } else { 0.0 }
+        p.stage.result_title(h.title,q,if on && q=="" { 600 } else { 400 },if on { link } else { ink },box(left,top,available,ROW))
+        if copy {
+            let button=box(width-INSET-ROW,top,ROW,ROW)
+            p.stage.symbol("link",button.x+9.0,top+9.0,14.0,link,button,ICON,true)
+            p.buttons.push(Press { at:button,act:.HeadingButton { row:i } })
+        }
         top += ROW
     }
 }
@@ -223,7 +230,7 @@ fn rail_y(at: u64,length: u64,room: f32) -> f32 {
 }
 
 struct Rail {
-    focus:Option<u64>=.None
+    focus: Option<u64> = .None
     heading: u64 = std.u64.MAX
     version: u64 = 0
     path: str = ""
@@ -311,11 +318,14 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
     p.motion.rail.aim(target,p.motion.now,160,p.motion.enabled)
     for (at,level) in marks {
         let y=if at==active { p.motion.rail.current } else { down+rail_y(at,p.page.len,room) }
-        let focused=if p.rail.focus is .Some(i) { i<marks.len() && marks[i].0==at } else { false }
+        let focused=p.rail.focus==.Some(at)
         let on=at==active || focused
         let ink=page.solid(rail_ink(p.theme,on),255)
         let w=16.0-level.to_f32()*1.8
-        let mark=box(left+8.0,y,w,if focused { 4.0 } else if on { 2.0 } else { 1.0 })
+        let mark=box(left+8.0,y,w,if on { 2.0 } else { 1.0 })
         p.stage.quad(plain(mark,all,ink,0,0.5),true)
+        if focused {
+            p.stage.quad(plain(box(left+5.0,y-5.0,20.0,12.0),all,0,page.solid(p.theme.link,255),4.0),true)
+        }
     }
 }

@@ -77,21 +77,55 @@ fn Pane.draw_path(mut p: Pane,all: page.Rect) needs { page.Shaper } {
 }
 
 fn Pane.rail_hover(mut p: Pane,papers: Vec<Paper>,x: f32,y: f32) {
-    if p.rail.focus is .Some(j) && p.has_rail() && j<p.rail.marks.len() && paper_of(papers,p.id) is .Some(i) {
-        let (at,level)=p.rail.marks[j]
-        p.hover="H$level · ${heading_label(papers[i],at)}"
+    if p.split.routing || !p.has_rail() { return }
+    if p.rail.focus is .Some(target) {
+        if paper_of(papers,p.id) is .Some(i) { p.show_marker(papers[i],target) }
         return
     }
-    if x<0.0 || x>=22.0 || p.split.routing || !p.has_rail() { return }
+    if x<0.0 || x>=22.0 { return }
     let target=p.rail_hit(y-p.down()) ?? { return }
     let i=paper_of(papers,p.id) ?? { return }
+    p.show_marker(papers[i],target)
+}
+
+fn Pane.show_marker(mut p: Pane,paper: Paper,target: u64) {
     for (at,level) in p.rail.marks {
         if at==target && level>0 {
-            p.hover="H$level · ${heading_label(papers[i],at)}"
+            p.hover="H$level · ${heading_label(paper,at)}"
             p.dirty=true
             return
         }
     }
+}
+
+// The rail is one tab stop. Moving focus leaves the current passage alone.
+fn Pane.rail_key(mut p: Pane,paper: Paper,key: i32,back: bool) -> bool needs { page.Shaper } {
+    if p.split.id!=0 || p.split.routing || p.picker.kind!=0 || p.find.open || p.outline.open || p.editor.client!=0 ||
+        !p.has_rail() || p.rail.marks.is_empty() || p.rail.marks[0].1==0 { return false }
+    let last=p.rail.marks.len()-1
+    let index=if back { last } else { 0u64 }
+    if p.rail.focus is .Some(target) {
+        for j in 0..p.rail.marks.len() { if p.rail.marks[j].0==target { index=j; break } }
+        match key {
+            63232 => index=index.saturating_sub(1)
+            63233 => index=std.num.min(last,index+1)
+            63273 => index=0
+            63275 => index=last
+            13 | 32 => p.jump_to_mark(paper,target)
+            9 | 25 | 27 | 63241 => {
+                p.rail.focus=.None
+                p.hover=""
+                p.dirty=true
+                return true
+            }
+            _ => return false
+        }
+    } else if key!=9 && key!=25 && key!=63241 { return false }
+    let target=p.rail.marks[index].0
+    p.rail.focus=.Some(target)
+    p.show_marker(paper,target)
+    p.dirty=true
+    true
 }
 
 fn Pane.scrub(mut p: Pane,y: f32) {
@@ -159,40 +193,6 @@ fn destination(folder: str,url: str) -> str {
     }
     label.push(raw[end..raw.len()])
     label
-}
-
-fn Pane.rail_key(mut p:Pane,papers:Vec<Paper>,key:i32,mods:u32) -> bool needs { page.Shaper } {
-    let n=p.rail.marks.len()
-    if !p.has_rail() || n==0 || p.rail.marks[0].1==0 || p.picker.kind!=0 || p.split.routing ||
-        p.find.open || p.outline.open || p.editor.client!=0 { return false }
-    let i=paper_of(papers,p.id) ?? { return false }
-    let index=p.rail.focus ?? n
-    if index>=n {
-        if key!=9 && key!=25 && key!=63241 { return false }
-        index=if key==25 || mods&2!=0 { n-1 } else { 0 }
-    } else {
-        match key {
-            63232 => index=index.saturating_sub(1)
-            63233 => index=std.num.min(n-1,index+1)
-            63273 => index=0
-            63275 => index=n-1
-            13 | 32 => {
-                p.jump_to_mark(papers[i],p.rail.marks[index].0)
-            }
-            27 | 9 | 25 | 63241 => {
-                p.rail.focus=.None
-                p.hover=""
-                p.dirty=true
-                return true
-            }
-            _ => return false
-        }
-    }
-    p.rail.focus=.Some(index)
-    let (at,level)=p.rail.marks[index]
-    p.hover="H$level · ${heading_label(papers[i],at)}"
-    p.dirty=true
-    true
 }
 
 fn Pane.jump_to_mark(mut p:Pane,paper:Paper,target:u64) needs { page.Shaper } {

@@ -106,6 +106,8 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .SkipImport => "Skip"
                 .HideOffer => "Hide"
                 .MoreRecent => "Open Quickly…"
+                .OutlineButton => "Outline"
+                .HeadingButton { .. } => "Copy Heading Link"
                 .Panel => "Open"
                 .Open { path } => if p.pinned && p.open_problem is .Some(_) && b.at.h==40.0 { "Retry" } else { path.clone() }
                 .Previous => "Find Previous"

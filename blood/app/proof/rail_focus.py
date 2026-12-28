@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
          "hover-is H2 · East","key 63275 0","hover-is H3 · South","key 63232 0","hover-is H2 · East",
          "key 13 0","at East","off-page North","key 63273 0","hover-is H1 · North","key 32 0","at North",
          "key 27 0","hover-is","rail-at 2","hover-is H3 · South","to 300 250","hover-is"])
-    run("threshold",["rail-threshold","progress 21 29","rail-drag 75 75","progress 73 78"])
+    run("threshold",["rail-scrub","progress 21 29","rail-drag 75 75","progress 73 78"])
     run("back",["rail-at 1","click","at East","off-page North","rail-at 2","click","at South",
          "menu 30","at East","off-page North","off-page South","menu 31","at South"])
     for theme in ("light","dark"):

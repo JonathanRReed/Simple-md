@@ -45,7 +45,17 @@ drag Next
 cmd l
 in-read
 source-bytes - [ ] Parent␊  - [x] Child␊  - [ ] Next
+at Next
+click
+cmd l
+source-bytes - [ ] Parent␊  - [x] Child␊  - [x] Next
+at Parent
+click
+cmd l
+source-bytes - [x] Parent␊  - [x] Child␊  - [x] Next
 menu 51
+menu 54
+menu 54
 menu 54
 source-bytes - [ ] Parent␊  - [ ] Child␊  - [ ] Next
 cmd q

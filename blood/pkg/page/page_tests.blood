@@ -257,7 +257,9 @@ test "deep split anchors inspect bounded mounted geometry and restore a fraction
         p.go(tree,doc.text(),target,-7.0)
         while !p.settle(tree,doc.text()) {}
         assert p.first==9000 && p.index.count==10000
-        let first=p.reading()
+        let reads=0u64
+        let first=p.reading_counted(mut reads)
+        assert reads==2 && first==p.reading()
         assert first.0==target && std.f32.abs(first.1+7.0)<=0.25
         // The slot search reads only block IDs. The answer must be in
         // the first row of the first visible block, as in scroll-geometry.

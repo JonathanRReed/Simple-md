@@ -25,10 +25,18 @@ click
 tree
 press-checkbox Check pier
 in-read
+ax-task Check pier
 tree
 press-checkbox Check pier
 in-read
+ax-task Check pier
 tree
+menu 41
+choices [ ] Check **pier**|[x] Board
+ax-choice [ ] Check **pier**
+key 63233 0
+ax-choice [x] Board
+key 27 0
 menu 194
 tree
 menu 194

@@ -26,6 +26,7 @@ struct Caption {
     file: str = ""
     hint: str = ""
     excerpt: str = ""
+    records: str = ""
     initially_open: bool = false
     icon: Option<text.Span> = .None
     href: str = ""
@@ -125,6 +126,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                     if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
                 }
             }
+            if (key=="items" && r.name=="ComponentCatalog") ||
+                (key=="props" && (r.name=="PropsTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
+                c.records=raw.clone()
+            }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
             if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(raw)) }
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
@@ -146,9 +151,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
-            if (key=="name" && r.name=="Include") || (key=="path" && r.name=="CodeSnippets") {
+            let snippet=r.name=="CodeSnippet" || r.name=="CodeSnippets" || r.name=="Snippet"
+            if (r.name=="Include" && (key=="name" || key=="path" || key=="src")) ||
+                (snippet && (key=="path" || key=="src" || key=="file")) {
                 let path=if value.starts_with("./") { value[2..value.len()].clone() } else { value.clone() }
-                if !path.starts_with(".") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) { c.file=path }
+                if !path.starts_with(".") && relative_asset(path) &&
+                    (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
             if key=="name" || key=="packageName" || key=="component" || key=="part" {
                 if c.hint!="" { c.hint.push(" · ") }
@@ -336,7 +344,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if end<r.end && !card { out.cuts.push(end) }
         }
         let initially_open=label.initially_open
-        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" {
+        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })

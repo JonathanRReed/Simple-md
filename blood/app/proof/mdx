@@ -21,6 +21,7 @@ menu 84
 editor-value **notes**
 cmd s
 cmd e
+in-read
 state
 open $tmp/plain.md
 menu 51

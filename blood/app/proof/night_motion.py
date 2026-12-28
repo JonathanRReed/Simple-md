@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as tmp:
     body="# North\n\n- [ ] Bring a coat\n\nWalk to the ferry."
     for file in notes:
         file.write_text(body)
-    for which in ("subtle","off","reduce"):
+    for which in ("subtle","off","reduce","system"):
         profile=root/which
         profile.mkdir()
         (profile/"config").write_text("autosave=false\nui-motion="+("off" if which=="off" else "subtle")+"\n")
@@ -45,7 +45,8 @@ with tempfile.TemporaryDirectory() as tmp:
                   "source-bytes "+body.replace(" ","␠").replace("\n","␊")]
         steps.write_text("\n".join(actions))
         run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
-            SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu"),
+            SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu",
+            SIMPLEMD_BLOOD_TEST_REDUCE="1" if which=="system" else "0"),
             capture_output=True,text=True,timeout=22)
         assert not run.returncode,(which,run.stderr[-1000:])
         for name in ("open","close","side","split"):

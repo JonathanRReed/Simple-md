@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
     note.write_text("Keep")
     steps=root/"steps"
 
-    def run(name,actions,folder="assets"):
+    def run(name,actions,folder="assets",expected=png):
         home=root/name
         home.mkdir()
         (home/"config").write_text(f"autosave = false\nimage-folder = {folder}\n")
@@ -36,13 +36,18 @@ with tempfile.TemporaryDirectory() as tmp:
         for line in result.stderr.splitlines():
             if line.startswith("Image link ![]("):
                 url=line.split("![](")[1].removesuffix(")Keep")
-                assert (notes/unquote(url)).read_bytes()==png,url
+                assert (notes/unquote(url)).read_bytes()==expected,url
 
     board=f"image-board {picture}"
     run("read",[board,"menu 12","source-bytes Keep","menu 44","menu 12","source-bytes Keep"])
     run("big",["menu 51",f"image-board {huge}","menu 12","source-bytes Keep","notice-is Images must be 25 MiB or smaller."])
     assert not (notes/"assets").exists()
     undo=["carets 2,2","menu 54","source-bytes Keep"]
+    with huge.open("r+b") as f:
+        f.truncate(25<<20)
+    run("limit",["menu 51",f"image-board {huge}","menu 12","image-link boundary/Our-Note-",*undo],
+        "boundary",huge.read_bytes())
+    assert [p.stat().st_size for p in (notes/"boundary").glob("Our-Note-*.png")]==[25<<20]
     run("paste",["menu 51",board,f"shot {build}/paste-before.png","menu 12","image-link assets/Our-Note-",
         f"shot {build}/paste-after.png",*undo,"menu 12","image-link assets/Our-Note-",*undo])
     assert len(list((notes/"assets").glob("Our-Note-*.png")))==2

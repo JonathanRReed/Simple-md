@@ -56,6 +56,10 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([binary,"--headless-drive",steps],env=env,check=True,timeout=10)
     assert nested.read_text()=="fixed"+deep
     marker = root/"ran"
+    module = root/"present.mjs"
+    module.write_text(f"import {{writeFileSync}} from 'node:fs'; writeFileSync('{marker}', 'import');")
+    present = render("present", f"import './present.mjs'\n\nexport const result = require('node:fs').writeFileSync('{marker}', 'export')\n\nStill here.")
+    assert "Still here." in present.text and not marker.exists()
     render("unsafe",f"import './missing'\n\nexport const x = Bun.write('{marker}', 'oops')\n\n{{Bun.write('{marker}', 'oops')}}\n\n<Chart src={{fetch('https://example.invalid')}} />")
     assert not marker.exists()
     pdf = root/"read.pdf"

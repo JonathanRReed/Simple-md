@@ -123,6 +123,21 @@ test "MDX edits map syntax through insertion, replacement, deletion and undo" {
         defer w.close()?
         let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
         defer s.close()
+        let _=s.apply(.Edit { changes:[
+            text.Change { from:0,to:4,text:"😀 start" },
+            text.Change { from:6,to:10,text:"Heading" },
+            text.Change { from:28,to:32,text:"<End />" }
+        ],kind:.Other,after:.None },1)?
+        let updated="😀 start <Heading className=\"x\" /> <End />"
+        assert source_string(s.text(),0,s.text().len())==updated
+        let full_tree=markdown.parse(updated,markdown.Options.for_path(path))
+        defer full_tree.close()
+        let both=s.tree().mdx_ranges(updated)
+        assert both==full_tree.mdx_ranges(updated) && both.ranges.len()==2
+        assert both.ranges[0].start==updated.find("<Heading")? && both.ranges[0].end==updated.find(" <End")?
+        assert both.ranges[1].start==updated.find("<End")? && both.ranges[1].end==updated.len()
+        let _=s.apply(.Undo,2)?
+        assert source_string(s.text(),0,s.text().len())==source
         for (at,n,value,name) in [(0u64,0u64,"😀\n","Card"),(13,0,"Extra","CaExtrard"),
             (10,0,"plain ","CaExtrard"),(43,0," more","CaExtrard"),(16,27,"",""),(0,4,"<New />","New")] {
             let before=s.text().bytes(0,s.text().len())
@@ -245,4 +260,14 @@ test "the complete outer MDX range contains its children and stops at EOF" {
             assert member==(file=="note.mdx" && i<raw.len())
         }
     }
+}
+
+test "MDX math excludes ESM, escaped dollars, code and JSX strings" {
+    let raw="import A from 'a$$b$$'\n\nexport const fee = '$$tax$$'\n\n😀 \\$$cash\\$$ `$$code$$` <A value=\"$$attr$$\" /> $$real$$\n\n```\n$$sample$$\n```"
+    let tree=markdown.parse(raw,markdown.Options.for_path("article.mdx"))
+    defer tree.close()
+    let spans: Vec<(u64,u64)>=[]
+    tree.tokens(0,tree.len) { t => if t.kind==markdown.MATH_TEXT { spans.push((t.from,t.to)) } }
+    let at=raw.find("real")?
+    assert spans==[(at,at+4)]
 }

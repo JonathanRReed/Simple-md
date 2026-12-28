@@ -770,7 +770,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let now = ui.WindowHost.now_ns()
         if p.import_offer!=import_offer { p.import_offer=import_offer.clone(); p.dirty=true }
         if p.offer!=offer { p.offer=offer; p.dirty=true }
-        if p.selected && p.animate(now/1_000_000,animate_chrome(d.office.settings.prefs,reduce && p.motion.clock.is_none())) {
+        if p.selected && p.animate(now/1_000_000,animate_chrome(d.office.settings.prefs,reduce)) {
             wait=std.num.min(wait,16)
         }
         if p.selected && p.reveal_at!=0 {
