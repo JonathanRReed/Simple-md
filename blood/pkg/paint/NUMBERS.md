@@ -54,6 +54,11 @@ and dark at 780 by 680 points, 2x, changed no color by more than one
 level. The historical build, starting build and final build started at loads of
 9.88, 16.22 and 10.57. I compared the resulting files.
 
+The app is built for speed after all. In 12 alternating headless renders of each build
+at load 6, the size setting changed nothing on a small note, but on 5 MB it took
+31.1 ms to parse instead of 28.1 and 21.8 ms to survey instead of 19.6. That is
+0.84 MB against a tenth of the work on every large note.
+
 ### Long use
 
 One offscreen release process used the CPU path and generated notes,
