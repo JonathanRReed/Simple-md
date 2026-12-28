@@ -277,7 +277,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 value.push(s.text().file().ending().text())
                 value.push(source_string(s.text(),std.num.min(other.anchor,other.head),std.num.max(other.anchor,other.head)))
             }
-            p.put_away(mut o, value)
+            if value!="" && !p.write_copy(mut o,value) { return p.tell("Could not write to the clipboard.") }
             if tag == CUT { p.commit(mut s, "", .Other, now) }
         }
         DROP_IMAGE => {
