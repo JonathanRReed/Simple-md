@@ -68,3 +68,11 @@ test "diagram.quadrant dense points share a compact key with no leader lines thr
     assert d.items.len()==15 && d.scene.labels.len()==30
     assert d.scene.labels[29].text=="15  Desk 14"
 }
+
+test "diagram.flowchart wraps wide fork labels without rotating the diagram" {
+    let raw="flowchart TB\n"
+    for i in 0..7 { raw.push("P --> U$i[Transfer at platform $i] --> Q\n") }
+    let d=example(raw)
+    assert d.error=="" && d.scene.width<1000.0 && d.scene.nodes.len()==9
+    assert d.scene.nodes[1].lines.len()>1 && d.scene.nodes[0].rect.y<d.scene.nodes[1].rect.y
+}

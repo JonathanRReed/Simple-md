@@ -190,16 +190,34 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     let dense = d.kind.starts_with("C4") && n>=6 && base>0
     let deployment = dense && d.kind=="C4Deployment" && base>=n
     let tight = dense && g.edges.len()>=8
-    let fan = Vec.filled(if g.state { n } else { 0 },0u64)
-    if g.state {
+    let flow=(d.kind=="flowchart" || d.kind=="graph") && (g.dir==.Down || g.dir==.Up) && n>=5
+    let fan = Vec.filled(if g.state || flow { n } else { 0 },0u64)
+    if g.state || flow {
         for e in g.edges {
             if e.from_subgraph is .None { fan[e.from.index()]+=1 }
             if e.to_subgraph is .None { fan[e.to.index()]+=1 }
         }
     }
+    let wrap=Vec.filled(if flow { n } else { 0 },232.0f32)
+    if flow {
+        // On wide forks give the captions a share of the column, keeping
+        // each word intact. Chains retain the ordinary width.
+        for e in g.edges {
+            if e.from_subgraph is .Some(_) || e.to_subgraph is .Some(_) { continue }
+            let u=e.from.index()
+            let v=e.to.index()
+            for (a,z) in [(u,v),(v,u)] {
+                if fan[a]<4 { continue }
+                let limit=std.num.max(84.0,700.0/fan[a].to_f32()-48.0)
+                let w=std.num.min(wrap[z],limit)
+                wrap[z]=w
+            }
+        }
+    }
     for node in g.nodes {
         let er = d.kind=="erDiagram"
         let limit: f32 = if deployment { 246.0 } else if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
+        if flow { limit=wrap[node.id.index()] }
         let t = measured_lines(node.label,m,st.font_pt,limit,g.state)
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
