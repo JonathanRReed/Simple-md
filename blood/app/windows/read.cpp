@@ -34,6 +34,13 @@ static HANDLE reader(const char *p, size_t n) {
     auto path = wide(p, n);
     std::replace(path.begin(), path.end(), L'\\', L'/');
     // The app uses slash paths. Accept local files on the current drive.
+    if (path.size() >= 3 && path[1] == ':' && path[2] == '/' && iswalpha(path[0])) {
+        wchar_t cwd[32768];
+        DWORD cn = GetCurrentDirectoryW(32768, cwd);
+        if (cn < 3 || cn >= 32768 || towupper(path[0]) != towupper(cwd[0]))
+            return INVALID_HANDLE_VALUE;
+        path.erase(0, 2);
+    }
     if (path.empty() || path.find(L':') != wstring::npos || path.find(L"//") == 0)
         return INVALID_HANDLE_VALUE;
     return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,

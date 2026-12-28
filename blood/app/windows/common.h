@@ -4,6 +4,8 @@
 #define UNICODE
 #include <windows.h>
 #include <stdint.h>
+#include <cstdlib>
+#include <cwctype>
 #include <string>
 #include <vector>
 #include <map>
@@ -44,6 +46,21 @@ inline u64 copy_bytes(const string &s, u8 *out, u64 cap) {
 inline bool local(const wstring &s) {
     return s.size() > 1 && s.size() <= 32767 && s[0] == '/' && s[1] != '/' &&
            s.find_first_of(L"\\:*?\"<>|") == wstring::npos && s.find(L'\0') == wstring::npos;
+}
+inline wstring same_volume(wstring s) {
+    std::replace(s.begin(), s.end(), L'\\', L'/');
+    if (s.size() >= 3 && s[1] == ':' && s[2] == '/' && iswalpha(s[0])) {
+        wchar_t cwd[32768];
+        DWORD n = GetCurrentDirectoryW(32768, cwd);
+        if (n < 3 || n >= 32768 || towupper(s[0]) != towupper(cwd[0]))
+            return {};
+        s.erase(0, 2);
+    }
+    return local(s) ? s : wstring{};
+}
+inline wstring env_local(const wchar_t *name) {
+    auto raw = _wgetenv(name);
+    return raw && *raw ? same_volume(raw) : wstring{};
 }
 inline wstring final_path(HANDLE h) {
     vector<wchar_t> path(32768);

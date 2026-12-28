@@ -114,9 +114,9 @@ extern "C" void sm_service_notice(const u8 *raw,size_t n) {
     });
 }
 extern "C" void sm_scheme_target(const u8 *raw,size_t n,u64 ticket) {
-    auto path=wide(raw,n);
+    auto path=same_volume(wide(raw,n));
     string resolved;
-    if (local(path)) {
+    if (!path.empty()) {
         HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
                                 nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if (file!=INVALID_HANDLE_VALUE) {
@@ -134,11 +134,11 @@ extern "C" void sm_scheme_target(const u8 *raw,size_t n,u64 ticket) {
 }
 extern "C" int64_t sm_local_target(const u8 *,size_t,const u8 *,size_t,u8 *,size_t);
 extern "C" u64 sm_old_profile(const u8 *raw,size_t n,u32 which,u8 *out,size_t cap) {
-    auto home=wide(raw,n);
-    auto guard=_wgetenv(L"SIMPLEMD_BLOOD_EDIT_ONLY");
-    bool proof=offscreen && guard && home==guard && home.size()>13 && home.substr(home.size()-13)==L"/import-proof";
+    auto home=same_volume(wide(raw,n));
+    auto guard=env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    bool proof=offscreen && !guard.empty() && home==guard && home.size()>13 && home.substr(home.size()-13)==L"/import-proof";
     if (proof) {
-        if (!local(home)) return 0;
+        if (home.empty()) return 0;
     } else {
         if (!user_desktop()) return 0;
         wchar_t path[MAX_PATH];
@@ -179,12 +179,13 @@ static bool same_command(const wstring &file,const wstring &dest) {
 // even when both names start with the same drive letter under Wine.
 extern "C" u32 sm_install_cli(const u8 *raw,size_t n) {
     auto file=executable();
-    wstring dir=wide(raw,n);
-    if (n && !local(dir)) return 1;
+    wstring dir=n ? same_volume(wide(raw,n)) : wstring{};
+    if (n && dir.empty()) return 1;
     if (!n) {
         if (auto profile=_wgetenv(L"SIMPLEMD_BLOOD_HOME")) {
-            if (!local(profile)) return 1;
-            dir=wstring(profile)+L"/.local/bin";
+            auto p=same_volume(profile);
+            if (p.empty()) return 1;
+            dir=p+L"/.local/bin";
         } else {
             wchar_t base[MAX_PATH];
             if (FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,base))) return 1;

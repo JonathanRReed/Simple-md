@@ -16,6 +16,8 @@ assert exe.is_file(), exe
 proof = Path("app/proof")
 logs = Path("build/windows-proofs")
 logs.mkdir(exist_ok=True, parents=True)
+tmp_base = Path("build/win-tmp").resolve()
+tmp_base.mkdir(exist_ok=True, parents=True)
 
 names = re.search(
     r'names = """(.*?)""".split\(\)',
@@ -52,7 +54,7 @@ def run(name):
         cmd = [sys.executable, "-B", str(script), str(exe)]
     else:
         cmd = [SH, str(proof / name), str(exe)]
-    with tempfile.TemporaryDirectory() as root:
+    with tempfile.TemporaryDirectory(dir=tmp_base) as root:
         log_path = logs / name
         with log_path.open("w", encoding="utf-8", errors="replace") as log:
             if name in ("night_pages", "run"):

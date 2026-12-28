@@ -84,7 +84,7 @@ int main() {
     sm_service_notice((const u8 *)"Hello",5);
     assert(notifications==1);
     assert(SUCCEEDED(CoInitialize(nullptr)));
-    auto file=wine ? executable().substr(2) : executable();
+    auto file=executable().substr(2);
     std::replace(file.begin(),file.end(),wchar_t(92),L'/');
     auto path=utf8(file.data(),file.size());
     for (int pass=0;pass<2;pass++) {
