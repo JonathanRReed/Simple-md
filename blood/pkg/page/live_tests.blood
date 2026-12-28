@@ -41,6 +41,9 @@ test "Live keeps math outside code, metadata, link addresses and JSX" {
             let p=new_page(tree,doc.text())
             defer p.forget_all()
             while !p.settle(tree,doc.text()) {}
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            assert p.theme.writing
             let live=p.focus(tree,doc.text(),input.len()-1)
             defer live.close()
             assert live.found
@@ -183,6 +186,7 @@ test "Live table links use the document destination and the multiline title insi
 
 test "Live keeps the footnote label in both positions and Read retains its numbers" {
     let state=std.sync.Shared.new_mutex(EvenState.new())
+    std.sync.Shared.with_mutex(state) { mut s => s.capture=true }
     defer std.sync.Shared.release_mutex(move state)
     provide { Even(state) } {
         for name in ["n","long-name"] {
@@ -205,6 +209,14 @@ test "Live keeps the footnote label in both positions and Read retains its numbe
                 if laid.shown.note_marker=="[^$name]:" {
                     assert laid.labels[0].width>0.0 && laid.labels[0].base==laid.rows[0].base
                     assert laid.labels[0].size==p.theme.size*0.82
+                    let reference=p.blocks[0].laid.rows[0].text
+                    let definition=laid.labels[0].text
+                    std.sync.Shared.with_mutex(state) { mut s =>
+                        let .Some(refs)=s.styles.get_view(reference) else { assert false; return }
+                        let .Some(label)=s.styles.get_view(definition) else { assert false; return }
+                        assert refs[0].to==4 && refs[1].to==5+name.len().to_u32()+2
+                        assert refs[1].font==label[0].font && refs[1].rgba==label[0].rgba && refs[1].shift==label[0].shift
+                    }
                     found=true
                 }
             }

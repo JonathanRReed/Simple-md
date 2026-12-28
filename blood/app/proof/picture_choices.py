@@ -50,6 +50,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert missing==chip("missing/child.png")
     for path in ["alias.png","../outside.png","x"*8193,"file:///missing.png"]:
         assert chip(path)==blocked,path[:40]
+    denied = folder/"denied.png"
+    shutil.copyfile(folder/"a,b.png",denied)
+    denied.chmod(0)
+    try:
+        assert not os.access(denied,os.R_OK) and chip("denied.png")==blocked
+    finally:
+        denied.chmod(0o600)
+    # A long query exercises the URL limit without exceeding the OS path limit.
+    exact = "gone.png?"+"𐐨"*4091+"a"
+    assert len(exact.encode("utf-16-le")) == 8192*2
+    assert chip(exact)==missing and chip(exact+"a")==blocked
     assert chip("/a,b.png")==chip("a,b.png")!=blocked
     (Path("build")/"picture-states.png").write_bytes(render("# Pier\n\n![West ferry](missing.png)\n\n![East ferry](../outside.png)"))
     # The user may open a note through a linked folder. Its pictures and imports still belong to it.
