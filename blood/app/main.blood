@@ -112,6 +112,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
+        d.office.home=std.sys.Env.var_non_empty("HOME") ?? ""
         // Drives only edit disposable inputs. A normal launch authorizes
         // documents opened by the user and explicit panel destinations.
         if guard.starts_with("/") && guard != "/" {

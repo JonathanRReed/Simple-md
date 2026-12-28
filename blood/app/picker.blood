@@ -39,6 +39,7 @@ struct Picker {
     everywhere: bool = false
     scope_focus: bool = false
     known: Map<str,bool> = Map.new()
+    home:str=""
     roots: Vec<str> = []
     initial: u64 = 0
     items: Vec<Choice> = []
@@ -56,7 +57,7 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
         p.items.push(Choice { title:name_of(dir),hint:"",folder:true,path:dir })
         return
     }
-    let hint=if p.kind==QUICK { quick_parent(path,p.roots) } else { name_of(folder_of(path)) }
+    let hint=if p.kind==QUICK { quick_parent(path,p.roots,p.home) } else { name_of(folder_of(path)) }
     p.items.push(Choice { title:name_of(path),hint,host,path:path.clone() })
 }
 
@@ -256,7 +257,7 @@ fn Pane.browse(mut p: Pane, file: str, direction: i32) needs { Mac } {
 
 fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = "") needs { Mac } {
     if kind == SIBLINGS && !d.menu_for(k).folders { return }
-    let picker = Picker { kind, everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
+    let picker = Picker { kind, home:d.office.home.clone(), everywhere:d.office.scopes.get(d.panes[k].host) ?? d.office.settings.prefs.everywhere }
     if kind==TAB_LIST {
         if d.panes[k].split.id!=0 { return }
         d.panes[k].outline=Outline {}
@@ -676,8 +677,9 @@ fn Desk.scan_picker(mut d: Desk,k: u64,papers: Vec<Paper>,mut picker: Picker) ne
     }
 }
 
-// Until the index supplies a project root, show just the immediate folder.
-fn quick_parent(path: str, roots:[str]) -> str {
+// A project relative name takes precedence. Use a component boundary
+// before replacing the home prefix, including for non-ASCII home names.
+fn quick_parent(path:str,roots:[str],home:str="") -> str {
     let folder=folder_of(path)
     for root in roots {
         if !folder.starts_with(root) { continue }
@@ -700,6 +702,10 @@ fn quick_parent(path: str, roots:[str]) -> str {
             left-=size
         }
         return "${prefix}…${label[end..label.len()]}"
+    }
+    if home.starts_with("/") && home!="/" {
+        if folder==home { return "~" }
+        if folder.starts_with("$home/") { return "~${folder[home.len()..folder.len()]}" }
     }
     name_of(folder)
 }

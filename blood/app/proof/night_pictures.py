@@ -24,6 +24,7 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
             env=dict(os.environ,SIMPLEMD_BLOOD_DRAW="cpu")
             base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
             for name,commands in {
+                "quick":[f"open {notes[0]}","menu 35"],
                 "rail":[f"open {notes[-1]}","reader-idle","rail-view start"],
                 "accent":[f"open {notes[0]}","menu 51","writing-select 0 11"],
                 "fallback":[f"open {notes[0]}"],
@@ -53,7 +54,7 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 shutil.copytree(notes[0].parent,case/"Harbor")
                 profile=case/"profile"
                 profile.mkdir()
-                env.update(SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(case))
+                env.update(HOME=str(case),SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(case))
                 (profile/"config").write_text(f"appearance={theme}\nautosave=false\n")
                 commands=[command.replace(str(root/"Harbor"),str(case/"Harbor")) for command in commands]
                 if name=="fallback":
