@@ -21,7 +21,7 @@ The launcher opens a window on X11 or Wayland. The command in
 entry and icon in `share`. It doesn't install them or change the default
 app. Keep the folder in place if you link the command into your PATH.
 
-The package uses the system libraries. You can find their names in
+The package loads the system print, spelling and download libraries when you first use them. You can find their names in
 `libraries.txt`. To install them on Ubuntu 24.04, along with Git, fonts, an English
 dictionary and SVG support, run
 
@@ -106,8 +106,9 @@ mkdir -p build/unpacked
 tar -C build/unpacked -xzf build/simplemd-blood-linux-x86_64.tar.gz
 exe="$PWD/build/unpacked/simplemd-blood/bin/simplemd-blood"
 python3 -B linux/pdf.py "$exe"
+python3 -B linux/app-spelling.py "$exe"
 export SIMPLEMD_XVFB=1
-for name in window clipboard drop start; do
+for name in window clipboard drop settings start; do
   xvfb-run -a -s "-screen 0 2200x1800x24" python3 -B "linux/app-$name.py" "$exe"
 done
 for name in access background ibus wayland; do
@@ -126,9 +127,12 @@ script names without the extension to repeat a subset.
 
 The app keeps preferences and recent file names in the profile. The
 editor's journal lives in memory. File watching and recovery are absent.
-The settings panel covers a subset of the Mac options. Menu bar and Dock
-controls, system dictionary lookup and automatic spelling corrections have
-no Linux equivalent in this build. Find in the editor uses a bounded ICU
+Settings has General, Text and Editing pages. Tab switches pages. Click
+a font name to choose an installed family. Autosave stays off. The status
+icon needs a desktop with a tray. Share asks the desktop email portal to
+compose a message with a clean file attached. Right-click a misspelled
+word for suggestions. Automatic correction, dictionary lookup, a Dock
+menu and login registration are unavailable. Find in the editor uses a bounded ICU
 scan and treats replacement text literally. The screen reader sees a flat
 list of reader elements. Cairo preserves searchable text and navigation
 in the PDF. It doesn't provide the Mac's tagged text for every figure.

@@ -18,7 +18,10 @@ has run under Wine on Linux. Windows 10 and 11 still need separate runs.
 5. With Japanese and Chinese keyboards, compose a word, cancel it, then
    compose and confirm it. The candidate window should follow the caret.
    Each confirmed word should appear once. Check spelling with a language
-   that has a dictionary installed.
+   that has a dictionary installed. You can also set
+   `SIMPLEMD_BLOOD_WORDLIST` to a local UTF-8 file with one word per line
+   before launching. This replaces the system dictionary for this process.
+   Learned words then last until the app exits.
 6. Paste a small PNG into Source in a disposable folder. Expect a local
    image link and a new image in assets. Undo should remove the link.
    Copy formatted text into a rich text editor and check the formatting.
@@ -28,12 +31,18 @@ has run under Wine on Linux. Windows 10 and 11 still need separate runs.
    near the end of a line. The hit should stay on that word. Check dark
    mode and a contrast theme, including the title bar and selected text.
 9. Export HTML and PDF under new names. Check the quote and page breaks.
+   Select and copy a sentence from the PDF. Try a link to another page.
    Try Print and cancel the dialog. If a printer is available, print a
    disposable page and compare it with the PDF.
 10. In PowerShell in the extracted folder, run
     `& '.\SimpleMD Blood.exe' export Ferry.md --format png -o Ferry.png`.
     Wait for the PNG and open it. Run the same command again. The PNG
     should stay unchanged. Copy any edits you want to keep before closing.
+
+Test `--wait` in two terminals with the same local note. Closing its tab
+should release both callers. In a project, try an ignored note and a tracked
+one with the same pattern. SVG supports plain rectangles and paths with
+straight lines and quadratic curves. Other markup should stay unloaded.
 
 For a one-time association, use Open with, Choose another app and browse
 to the executable. Choose Just once or leave Always unchecked for .md,
