@@ -56,7 +56,7 @@ static BOOL hideOnClick(BOOL document,BOOL visible,BOOL active) {
 }
 @end
 
-void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme) {
+void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login) {
     @autoreleasepool {
         if (!enabled) {
             if (statusItem) [NSStatusBar.systemStatusBar removeStatusItem:statusItem];
@@ -64,8 +64,9 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme) {
             statusMenu=nil;
             return;
         }
-        static uint32_t lastMode,lastTheme;
-        if (statusMenu && mode==lastMode && theme==lastTheme) return;
+        static uint32_t lastMode,lastTheme,lastLogin;
+        if (statusMenu && mode==lastMode && theme==lastTheme && login==lastLogin) return;
+        lastLogin=login;
         lastMode=mode;
         lastTheme=theme;
         if (!privateFind && !statusItem) {
@@ -78,6 +79,7 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme) {
             [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
         }
         statusMenu=[NSMenu new];
+        statusMenu.autoenablesItems=NO;
         appItem(statusMenu,@"Settings…",97);
         [statusMenu addItem:NSMenuItem.separatorItem];
         appItem(statusMenu,@"New File",3);
@@ -86,6 +88,9 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme) {
         statusChoices(@"Editing Mode",@[@"Live Preview",@"Side by Side",@"Source"],8,mode);
         statusChoices(@"Appearance",@[@"System",@"Light",@"Dark"],0,theme);
         [statusMenu addItem:NSMenuItem.separatorItem];
+        NSMenuItem *start=appItem(statusMenu,@"Launch at Login",311);
+        start.enabled=login!=0;
+        start.state=login==2 ? NSControlStateValueOn : NSControlStateValueOff;
         appItem(statusMenu,@"Quit SimpleMD Blood",7);
     }
 }

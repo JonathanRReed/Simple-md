@@ -1190,7 +1190,16 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {
-        SETTINGS => return d.office.settings.show(true)
+        LOGIN_ITEM => {
+            let wanted= !d.office.login.registered
+            d.login_change(wanted)
+            return
+        }
+        SETTINGS => {
+            if !d.office.headless { d.office.settings.show(true) }
+            if d.office.associations.clock is .Some(now) { d.office.associations.ask(now) }
+            return
+        }
         QUIT => {
             d.office.quitting = true
             for p in mut d.panes { p.closing = true }

@@ -6,6 +6,10 @@ pub struct Desk { pub panes: Vec<Pane>, pub office: Office }
 
 /// What all windows share.
 pub struct Office {
+    login:Login=Login {}
+    last_host:u64=0
+    hidden_host:u64=0
+    test_front:u64=0
     associations:Associations=Associations {}
     held_pin:str=""
     blocked_pin:Option<(u64,i32)>=.None
@@ -68,7 +72,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
 
 pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
     let dark = if settings.prefs.theme == 0 { Mac.dark() != 0 } else { settings.prefs.theme == 2 }
-    Desk { panes: [], office: Office { settings: settings.clone(), dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
+    Desk { panes: [], office: Office { settings: settings.clone(), login:Login { available:headless }, dark, next: 1, menu: MenuState {}, asked: (0, "", "", 0.0, 0.0), headless, copied: "", quitting: false } }
 }
 
 fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper, Mac } {
@@ -104,6 +108,8 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let p = new_pane(id, sh, w, h, move theme)
     if !p.sh.is_open() { return 0 }
     Mac.attach(p.host)
+    d.office.last_host=p.host
+    if d.office.headless { d.office.test_front=p.host }
     if known && beside == 0 && !d.office.headless {
         // The next window doesn't hide the one before.
         let step = d.panes.len().to_f32() * 24.0
@@ -494,6 +500,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
         std.hot.box_put<Desk>(box_id, move d)
     }
     let d = std.hot.box_take<Desk>(box_id)
+    if !d.office.headless && Mac.key()!=0 { d.office.last_host=Mac.key() }
     d.take_orders(mut papers, jobs)
     d.remember_tabs()
     d.apply_settings(papers)
@@ -833,7 +840,7 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
     if !d.office.background { d.office.menu = state }
     if first { d.office.list_recent() }
     let prefs=d.office.settings.prefs
-    Mac.status_menu(if prefs.menu_bar { 1 } else { 0 },prefs.mode,prefs.theme)
+    Mac.status_menu(if prefs.menu_bar { 1 } else { 0 },prefs.mode,prefs.theme,d.office.login.status())
 }
 
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {

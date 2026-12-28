@@ -1,0 +1,12 @@
+namespace app
+
+test "login registration never follows malformed requests or leaks out of a private host" {
+    for bad in ["", "yes", "1", "\"true\"", "active"] {
+        assert !parse_config("launch-at-login=$bad").prefs.login
+    }
+    let state=Login {}
+    assert !state.request(true) && state.calls.is_empty()
+    let forced=Login { available:true,refused:true }
+    assert !forced.request(true) && !forced.registered && forced.calls.len()==1
+    assert !parse_config("").prefs.login && parse_config("launch-at-login=true").prefs.login
+}

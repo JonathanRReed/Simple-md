@@ -303,6 +303,8 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
         }
     }
     let prefs = d.office.settings.prefs
+    if d.office.login.available && d.office.login.requested!=.Some(prefs.login) &&
+        (d.office.login.requested.is_none() || before.login!=prefs.login) { d.login_change(prefs.login) }
     if before != prefs {
         if before.everywhere!=prefs.everywhere { d.office.scopes=Map.new() }
         for p in mut d.panes {

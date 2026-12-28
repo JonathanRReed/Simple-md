@@ -1063,6 +1063,19 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             for v in g.items { if v.tag==LOAD_PICTURES { count+=1 } }
             return count==1 && item.tag==LOAD_PICTURES && item.hint=="This file" && item.title==b
         }
+        "login-state" => {
+            if !d.office.headless { return false }
+            return d.office.login.registered==(n==1.0) && d.office.login.calls.len()==m.to_u64()
+        }
+        "login-refuse" => {
+            if !d.office.headless { return false }
+            d.office.login.refused=n!=0.0
+        }
+        "background-notice" => {
+            if !d.office.headless { return false }
+            d.office.hidden_host=if n==0.0 { host } else { 0 }
+            d.background_notice(b)
+        }
         "native-menus" => {
             if !d.office.headless { return false }
             d.office.list_recent()
