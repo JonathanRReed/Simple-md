@@ -12,6 +12,8 @@ for mode in (51,59,84):
         ("%s/c.t/dog/g", "cat cat\r\ncot", "dog dog\r\ndog"),
         ("1,2substitute/o/X/", "one\noo\none", "Xne\nXo\none"),
         ("g/cat/d", "cat\nant\ncat", "ant"), ("vglobal/cat/delete", "ant\ncat\nbee", "cat"),
+        ("global/blue/s/sea/bay/g", "blue sea sea\nsea", "blue bay bay\nsea"),
+        ("v/blue/s/sea/bay/", "blue sea\nsea", "blue sea\nbay"),
         ("2delete", "one\ntwo\nthree", "one\nthree"), ("1,3join", "a\r\nb\r\nc", "a b c"),
         ("normal x", "a猫", "猫"), ("set sw=3", "one", "   one"),
     ]):

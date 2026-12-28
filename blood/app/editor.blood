@@ -539,13 +539,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let wait = if (s.pending(io) > 0 && (s.log_error is .None || now >= s.retry_at)) || s.checking || s.state(now) == .Saving || s.state(now) == .Slow { 10u64 } else { 86_400_000u64 }
     if p.selected && p.editor.client != 0 {
         if p.editor.vim.enabled!=o.settings.prefs.vim && p.editor.marked.at==ui.MAC_NONE {
+            if !p.editor.search { p.editor.matches.clear(); p.page.search() }
             p.editor.modal=Modal {}
             p.editor.vim=page.Vim.new(o.settings.prefs.vim)
             if !p.editor.vim.enabled { Mac.picker(p.host,0) }
             p.dirty=true
         }
         if p.editor.vim.enabled && !p.outline.focus && (p.picker.kind==0 || (p.picker.docked && !p.picker.focus)) {
-            Mac.picker(p.host,if (p.editor.vim.mode!=.Insert || p.editor.modal.insert_register) && !p.editor.search { 1 } else { 0 })
+            Mac.picker(p.host,if (p.editor.vim.mode!=.Insert || p.editor.modal.insert_register) && !p.editor.search && p.editor.marked.at==ui.MAC_NONE { 1 } else { 0 })
             Mac.state(VIM_KEYS,1,1)
         }
         if p.editor.search && p.editor.recount.due>now { wait=std.num.min(wait,p.editor.recount.due-now) }

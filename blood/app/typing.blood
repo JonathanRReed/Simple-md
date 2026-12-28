@@ -19,7 +19,10 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.editor.others.clear()
     p.editor.remap_pairs(u.delta,s.text())
     p.editor.vim.changed(u.delta)
-    if p.editor.vim.enabled { p.editor.modal.changed(u.delta) }
+    if p.editor.vim.enabled {
+        p.editor.matches.clear()
+        p.editor.modal.changed(u.delta)
+    }
     p.divider_focus=false
     p.editor.source.folds.clear()
     // Rebuild once typing pauses, never on the key-to-frame path.
@@ -571,7 +574,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper } {
     let id = p.editor.client
     let c = ui.MacClient.take(id)
-    if p.editor.vim.enabled && p.editor.vim.mode!=.Insert && c.mark.at==ui.MAC_NONE && !c.pending.is_empty() {
+    if p.editor.vim.enabled && p.editor.vim.mode!=.Insert && p.editor.marked.at==ui.MAC_NONE && c.mark.at==ui.MAC_NONE && !c.pending.is_empty() {
         // AppKit may commit an input method even with raw keys enabled.
         // Restore the current document instead of turning that commit into an edit.
         let pending=std.mem.take(mut c.pending)
@@ -602,6 +605,17 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             let ev=event(8,0,0.0,0.0)
             ev.b=ch.to_i32()
             p.editor.modal.recorded.push(ev)
+        }
+    }
+    if single && !c.pending[0].refused && p.editor.vim.mode==.Insert && !p.editor.modal.mappings.is_empty() &&
+        c.pending[0].range.len==0 && c.pending[0].value.len()==1 && c.pending[0].range==client_range(s.text(),s.place.selection) {
+        if p.editor.modal.mappings.lookup("i${c.pending[0].value}") is .Some(keys) {
+            let range=c.pending[0].range
+            c.pending.clear()
+            assert c.external(ui.MacRange { at:range.at,len:1 },"",range,0)
+            ui.MacClient.put(id,move c)
+            p.play_keys(mut s,keys,now)
+            return
         }
     }
     let assist = s.tree().options.mdx && single
@@ -1639,6 +1653,14 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
             }
             return true
         }
+        if ev.kind==8 && !p.editor.modal.replay && !p.editor.modal.mappings.is_empty() {
+            let mapkey="i"
+            mapkey.push_char(std.text.Char(ev.b.to_u32()))
+            if p.editor.modal.mappings.lookup(mapkey) is .Some(keys) {
+                p.play_keys(mut s,keys,now)
+                return true
+            }
+        }
         if ev.kind==7 && ev.a==114 && ev.mods&8!=0 { p.editor.modal.insert_register=true; return true }
         if !(ev.kind==7 && ev.a==27) { return false }
     }
@@ -1676,10 +1698,21 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
     let visual=p.editor.vim.mode==.Visual || p.editor.vim.mode==.Lines
     if (normal || visual) && p.editor.vim.seeking=="" {
         let prefix=p.editor.vim.keys.clone()
-        if prefix=="" && !p.editor.modal.replay && p.editor.modal.operator=="" {
-            let mapkey=if normal { "n$key" } else { "v$key" }
+        if key=="Escape" { p.editor.modal.mapping="" }
+        if prefix=="" && ev.kind==8 && !p.editor.modal.replay && p.editor.modal.operator=="" && !p.editor.modal.mappings.is_empty() {
+            let pending=std.mem.replace(mut p.editor.modal.mapping,"")
+            let mode=if normal { "n" } else { "v" }
+            let mapkey="$mode$pending$key"
             if p.editor.modal.mappings.lookup(mapkey) is .Some(keys) {
                 p.play_keys(mut s,keys,now)
+                return true
+            }
+            if (for lhs in p.editor.modal.mappings.keys_view() { if lhs.starts_with(mapkey) { break true } } else { false }) {
+                p.editor.modal.mapping="$pending$key"
+                return true
+            }
+            if pending!="" {
+                p.play_keys(mut s,"$pending$key",now)
                 return true
             }
         }
@@ -1721,6 +1754,10 @@ priv fn Pane.vim_event(mut p: Pane,mut s: session.Session,ev: ui.engine.HostEven
             key="o"
         }
         if visual && key=="O" { key="o" }
+    }
+    if key=="Enter" && p.editor.vim.seeking.len()>1 {
+        let query=p.editor.vim.seeking[1..p.editor.vim.seeking.len()].clone()
+        p.vim_highlights(s.text(),query)
     }
     let result=p.modal_step(s,key)
     p.apply_modal(mut s,result,now)
@@ -1837,7 +1874,14 @@ priv fn Pane.move_many(mut p: Pane,mut s: session.Session,key:i32,mods:u32,now:u
 fn Pane.play_keys(mut p:Pane,mut s:session.Session,keys:str,now:u64)
     needs { ui.MacTextHost,ui.WindowHost,page.Shaper,Mac } {
     let events:Vec<ui.engine.HostEvent>=[]
-    for ch in keys.chars() {
+    let expanded=keys.replace("<Esc>","\u{1b}").replace("<CR>","\r").replace("<Tab>","\t").replace("<BS>","\u{7f}").replace("<Space>"," ")
+    for ch in expanded.chars() {
+        if ch==27 || ch==13 || ch==9 || ch==127 {
+            let named=event(7,0,0.0,0.0)
+            named.a=ch.to_i32()
+            events.push(named)
+            continue
+        }
         let ev=event(8,0,0.0,0.0)
         ev.b=ch.to_i32()
         events.push(ev)

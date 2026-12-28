@@ -14,6 +14,7 @@ struct Modal {
     insert_register: bool = false
     operator: str = ""
     marks: [u64;26] = [std.u64.MAX;26]
+    mapping:str=""
     mappings: Map<str,str> = Map.new()
     width: u64 = 80
     shift: u64 = 2
@@ -163,4 +164,21 @@ fn Pane.vim_screen(mut p:Pane,mut s:session.Session,key:str) -> bool needs { ui.
     }
     p.select(mut s,target,false)
     true
+}
+
+// Match the literal search used by Vim. Keep painting bounded even when a
+// short pattern occurs on every line. Search navigation keeps its own query.
+fn Pane.vim_highlights(mut p:Pane,c:text.Content,query:str) {
+    p.editor.matches.clear()
+    p.page.search()
+    p.dirty=true
+    if query=="" || c.len()>2_000_000 { return }
+    let raw=source_string(c,0,c.len())
+    let next=0u64
+    while next<raw.len() && p.editor.matches.len()<4096 {
+        let at=raw.find_from(query,next) ?? { break }
+        next=at+query.len()
+        p.editor.matches.push(text.Span { from:at,to:next })
+        p.page.matches.push(page.Match { from:p.page.display_place(at),to:p.page.display_place(next) })
+    }
 }

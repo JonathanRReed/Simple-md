@@ -287,3 +287,11 @@ pub fn MacClient.paste(mut c: MacClient, value: str) -> bool needs { ui.MacTextH
     c.pending.push(MacChange { range: c.selection, value: value.clone(), refused: true })
     false
 }
+
+/// Replace the preedit up to its end, or cancel it with an empty value.
+/// Commit through paste, which follows insertText even with marked text.
+pub fn MacClient.preedit(mut c:MacClient,value:str) -> bool needs { ui.MacTextHost } {
+    if value.contains("\0") { return false }
+    let units=ui.edit_utf16(value,0,value.len(),value.len()).to_u64()
+    mac_edit(mut c,2,MacRange {},MacRange { at:units },units,value,[])
+}

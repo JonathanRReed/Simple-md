@@ -299,6 +299,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let word=source_string(s.text(),span.from,span.to)
             d.panes[k].spell_menu=.Some(SpellingMenu { rev:s.rev(),span,word,choices:[] })
         }
+        "ime-mark" | "ime-commit" | "ime-cancel" => {
+            let id=d.panes[k].editor.client
+            if !d.office.headless || id==0 || d.office.guard=="" { return false }
+            let client=ui.MacClient.take(id)
+            let ok=if what=="ime-commit" { client.paste(rest) } else { client.preedit(if what=="ime-mark" { rest } else { "" }) }
+            ui.MacClient.put(id,move client)
+            return ok
+        }
+        "preedit-is" => return d.office.headless && d.panes[k].editor.preedit==rest
         "client-insert" | "insert-and-click" => {
             // Text as the Mac's own text system hands it over.
             if !d.office.headless || d.panes[k].editor.client==0 { return false }
