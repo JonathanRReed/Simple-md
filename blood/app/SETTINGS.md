@@ -2,6 +2,10 @@
 
 Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private absolute directory. An absolute `XDG_CONFIG_HOME` puts the config at `$XDG_CONFIG_HOME/simplemd-blood/config`. Otherwise Blood uses `~/.config/simplemd-blood/config`. The separate state file stores zoom, window position, sidebar width, pins and recent files with their last open times.
 
+If the welcome screen offers to import SimpleMD settings, choose Import or Skip. Blood reads the old config and up to twelve recent paths from the old profile. It keeps any preferences and recents already in Blood. You still need to turn on Launch at Login and remote pictures yourself.
+
+Choose Open .md files with SimpleMD Blood on the welcome screen or in Settings to ask macOS to change the default app. Hide dismisses the welcome offer. You can still make the request in Settings.
+
 | Key | Values |
 | --- | --- |
 | image-folder | Relative folder for pasted and imported pictures. Defaults to `assets` beside the note. |
@@ -19,6 +23,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | outline-rail-levels | 1 to 6. The default is 3. |
 | ui-motion | subtle or off. Reduce Motion turns off transitions in either case. |
 | menu-bar-icon | Show in menu bar. Defaults to false. Click to hide or reveal the document. Right-click for commands. |
+| auto-update | Defaults to true. Blood remembers this preference. This build has no update feed or installer. |
 | launch-at-login | Change this to true while the app is running or choose Launch at Login from the menu bar. macOS can require approval in System Settings. The default is false. |
 | reading-font-size | 10 to 40 whole pixels |
 | reading-line-height | 1 to 2.5, rounded to hundredths |
@@ -40,6 +45,8 @@ Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 
 Live Preview uses the writing settings. Source and Side by Side use the code family at 85 percent of the writing size and the writing line height.
 
 Command+N and Command+T each create a new tab. Use New Window in File or the Dock for a separate window. In a split, click a filename to focus that side. Drag a saved tab into the pinned group to pin it, or back into the other tabs to unpin it.
+
+Press F6 in a long note to focus the heading markers. Up and Down move between headings. Home and End select the first and last markers. Return or Space jumps to that heading. Escape returns to reading.
 
 Control+F6 focuses the tab bar. Use Left, Right, Home or End to move and Return or Space to activate a tab. Escape cancels. Command+Shift+F6 switches back to the last active tab in the window.
 
