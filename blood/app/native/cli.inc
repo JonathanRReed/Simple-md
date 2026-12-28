@@ -90,3 +90,208 @@ int32_t sm_stdin_chunk(uint8_t *out,size_t cap) {
     if (n<0) return -2;
     return n ? (int32_t)n : -1;
 }
+
+#include <mach-o/dyld.h>
+
+static NSString *cliExecutable(void) {
+    char path[PATH_MAX], resolved[PATH_MAX];
+    uint32_t capacity=sizeof path;
+    if (_NSGetExecutablePath(path,&capacity) || !realpath(path,resolved)) return nil;
+    return [NSString stringWithUTF8String:resolved];
+}
+
+// Tests use the same search order under the disposable profile.
+static NSString *commandFolder(NSString *profile) {
+    for (NSString *folder in @[@"/opt/homebrew/bin",@"/usr/local/bin"]) {
+        NSString *dir=profile.length ? [profile stringByAppendingPathComponent:folder] : folder;
+        BOOL directory=NO;
+        if ([NSFileManager.defaultManager fileExistsAtPath:dir isDirectory:&directory] && directory &&
+            !access(dir.fileSystemRepresentation,W_OK|X_OK)) return dir;
+    }
+    return [(profile.length ? profile : NSHomeDirectory()) stringByAppendingPathComponent:@".local/bin"];
+}
+
+uint32_t sm_install_cli(const uint8_t *raw,size_t n) {
+    @autoreleasepool {
+        NSString *binary=cliExecutable();
+        if (!binary) return 1;
+        if ([binary hasPrefix:@"/Volumes/SimpleMD"] || [binary containsString:@"/AppTranslocation/"]) return 2;
+        NSDictionary *env=NSProcessInfo.processInfo.environment;
+        NSString *dir=n ? text_of(raw,n) : commandFolder(env[@"SIMPLEMD_BLOOD_HOME"]);
+        if (!dir.isAbsolutePath || ![NSFileManager.defaultManager createDirectoryAtPath:dir
+            withIntermediateDirectories:YES attributes:nil error:nil]) return 1;
+        NSString *dest=[dir stringByAppendingPathComponent:@"simplemd-blood"];
+        const char *path=dest.fileSystemRepresentation;
+        if (symlink(binary.fileSystemRepresentation,path)) {
+            if (errno!=EEXIST) return 1;
+            NSString *old=[NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:dest error:nil];
+            if (![old isEqual:binary]) {
+                if (![old hasSuffix:@"/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"]) return 3;
+                NSString *temp=[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                if (symlink(binary.fileSystemRepresentation,temp.fileSystemRepresentation)) return 1;
+                if (![[NSFileManager.defaultManager destinationOfSymbolicLinkAtPath:dest error:nil] isEqual:old] ||
+                    rename(temp.fileSystemRepresentation,path)) {
+                    unlink(temp.fileSystemRepresentation);
+                    return 1;
+                }
+            }
+        }
+        puts(dest.UTF8String);
+        if (!n && [dir hasSuffix:@"/.local/bin"] && ![[env[@"PATH"] componentsSeparatedByString:@":"] containsObject:dir])
+            puts("export PATH=\"$HOME/.local/bin:$PATH\"");
+        return 0;
+    }
+}
+
+// The command stays in the terminal's process group. The reader gets its
+// own group, so Ctrl+C ends just this caller. No shared command server.
+#include <spawn.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+
+static int replyFD=-1, streamSlot=-1;
+static unsigned waitingTabs;
+static NSMutableArray<NSFileHandle *> *observed;
+
+static int lease(NSString *name) {
+    NSString *profile=NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_HOME"];
+    if (!profile.length) {
+        char temp[PATH_MAX];
+        size_t len=confstr(_CS_DARWIN_USER_TEMP_DIR,temp,sizeof temp);
+        if (!len || len>sizeof temp) return -1;
+        profile=[NSString stringWithUTF8String:temp];
+    }
+    NSString *folder=[profile stringByAppendingPathComponent:@"simplemd-blood-wait"];
+    if (![NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES
+        attributes:@{NSFilePosixPermissions:@0700} error:nil]) return -1;
+    int dir=open(folder.fileSystemRepresentation,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+    if (dir<0) return -1;
+    struct stat st;
+    int fd=-1;
+    if (!fstat(dir,&st) && st.st_uid==geteuid() && !(st.st_mode&077))
+        fd=openat(dir,name.UTF8String,O_RDWR|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC|O_CREAT,0600);
+    close(dir);
+    if (fd>=0 && (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1 || (st.st_mode&077))) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static BOOL readerChild(void) {
+    const char *marker=getenv("SIMPLEMD_BLOOD_READER_PID");
+    int type=0;
+    socklen_t len=sizeof type;
+    return marker && (atoi(marker)==getppid() || getppid()==1) &&
+        !getsockopt(3,SOL_SOCKET,SO_TYPE,&type,&len) && type==SOCK_STREAM;
+}
+
+// The terminal opens a reference before launch. A reader holds the
+// exclusive lock only while its tab exists. Observers need no window.
+int32_t sm_wait_ticket(const uint8_t *path,size_t n) {
+    @autoreleasepool {
+        struct stat st;
+        if (stat(text_of(path,n).fileSystemRepresentation,&st)) return -1;
+        int fd=lease([NSString stringWithFormat:@"%u-%llu",st.st_dev,st.st_ino]);
+        if (fd<0) return -1;
+        if (!readerChild()) {
+            if (!observed) observed=[NSMutableArray new];
+            [observed addObject:[[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES]];
+            return 1;
+        }
+        if (flock(fd,LOCK_EX|LOCK_NB)) {
+            int error=errno;
+            close(fd);
+            return error==EWOULDBLOCK ? 0 : -1;
+        }
+        waitingTabs++;
+        return fd+1;
+    }
+}
+
+static void answer(uint8_t status) {
+    if (replyFD<0) return;
+    (void)send(replyFD,&status,1,0);
+    close(replyFD);
+    replyFD=-1;
+}
+
+void sm_wait_closed(int32_t ticket) {
+    if (ticket<=0) return;
+    close(ticket-1);
+    if (!--waitingTabs) answer(0);
+}
+
+void sm_stream_done(uint32_t failed) {
+    if (streamSlot<0) return;
+    close(streamSlot);
+    streamSlot=-1;
+    answer(failed ? 1 : 0);
+}
+
+static void stopCaller(int sig) { (void)sig; _exit(1); }
+
+// Return 2 in the reader and an exit code in the calling process.
+uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
+    if (readerChild()) {
+        replyFD=3;
+        int yes=1;
+        setsockopt(replyFD,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes);
+        fcntl(replyFD,F_SETFD,FD_CLOEXEC);
+        if (stream) {
+            for (int i=0;i<4;i++) {
+                int fd=lease([NSString stringWithFormat:@"stdin-%d",i]);
+                if (fd<0) break;
+                if (!flock(fd,LOCK_EX|LOCK_NB)) { streamSlot=fd; break; }
+                close(fd);
+            }
+            if (streamSlot<0) { answer(3); return 1; }
+        }
+        uint8_t ready=2;
+        (void)send(replyFD,&ready,1,0);
+        if (partial) answer(1);
+        return 2;
+    }
+    int pair[2];
+    if (socketpair(AF_UNIX,SOCK_STREAM,0,pair)) return 1;
+    signal(SIGINT,stopCaller);
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attr;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawnattr_init(&attr);
+    posix_spawn_file_actions_addclose(&actions,pair[0]);
+    posix_spawn_file_actions_adddup2(&actions,pair[1],3);
+    if (pair[1]!=3) posix_spawn_file_actions_addclose(&actions,pair[1]);
+    if (!getenv("SIMPLEMD_BLOOD_CALLER_TEST")) {
+        posix_spawn_file_actions_addopen(&actions,STDOUT_FILENO,"/dev/null",O_WRONLY,0);
+        posix_spawn_file_actions_addopen(&actions,STDERR_FILENO,"/dev/null",O_WRONLY,0);
+    }
+    posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attr,0);
+    char pidText[32];
+    snprintf(pidText,sizeof pidText,"%d",getpid());
+    setenv("SIMPLEMD_BLOOD_READER_PID",pidText,1);
+    pid_t child;
+    NSString *binary=cliExecutable();
+    int error=binary ? posix_spawn(&child,binary.fileSystemRepresentation,&actions,&attr,*_NSGetArgv(),*_NSGetEnviron()) : EINVAL;
+    unsetenv("SIMPLEMD_BLOOD_READER_PID");
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    close(pair[1]);
+    if (error) { close(pair[0]); return 1; }
+    struct pollfd p={.fd=pair[0],.events=POLLIN};
+    uint8_t status=1;
+    if (poll(&p,1,15000)>0 && read(pair[0],&status,1)==1 && status==2) {
+        if (read(pair[0],&status,1)!=1) {
+            int result;
+            status=waitpid(child,&result,0)==child && WIFEXITED(result) && !WEXITSTATUS(result) ? 0 : 1;
+        }
+    }
+    close(pair[0]);
+    if (!status) for (NSFileHandle *file in observed) {
+        if (flock(file.fileDescriptor,LOCK_SH)) return 1;
+        [file closeAndReturnError:nil];
+    }
+    return status;
+}

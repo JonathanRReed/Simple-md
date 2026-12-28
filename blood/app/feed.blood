@@ -4,6 +4,8 @@ namespace app
 
 struct Feed {
     pane: u64 = 0
+    revision: u64 = 0
+    host: u64 = 0
     bytes: Vec<u8> = []
     shown: u64 = 0
     next: u64 = 0
@@ -26,21 +28,32 @@ fn Feed.read(mut f: Feed) needs { Mac } {
             break
         }
         f.largest=std.num.max(f.largest,n.to_u64())
-        if f.bytes.len()+n.to_u64()>1048576 {
+        let accepted=std.num.min(n.to_u64(),1048576-f.bytes.len())
+        for b in chunk[0..accepted] { f.bytes.push(b) }
+        if accepted<n.to_u64() {
+            // Do not publish a partial final scalar at the byte limit.
+            for _ in 0..3 {
+                if std.bytes.is_valid_utf8(f.bytes) { break }
+                f.bytes.truncate(f.bytes.len()-1)
+            }
             f.error="Follow input exceeds 1 MiB."
             f.done=true
             break
         }
-        for b in chunk[0..n.to_u64()] { f.bytes.push(b) }
     }
 }
 
 fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost,page.Shaper } {
     let id=d.office.feed.pane
     if id==0 { return }
-    let k=d.pane_of(id,0) ?? { d.office.feed=Feed {}; return }
+    let k=d.pane_of(id,0) ?? { Mac.stream_done(0); d.office.feed=Feed {}; return }
     let i=paper_of(papers,id) ?? { return }
-    if d.panes[k].stdin_name=="" || !papers[i].writing.is_empty() { d.office.feed=Feed {}; return }
+    if d.panes[k].stdin_name=="" || !papers[i].writing.is_empty() ||
+        d.panes[k].revision!=d.office.feed.revision || d.panes[k].host!=d.office.feed.host {
+        Mac.stream_done(0)
+        d.office.feed=Feed {}
+        return
+    }
     let f=std.mem.replace(mut d.office.feed,Feed {})
     f.read()
     let now=ui.WindowHost.now_ns()
@@ -61,11 +74,13 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
                     if f.previous!=0 { f.shortest=std.num.min(f.shortest,now-f.previous) }
                     f.previous=now
                 }
+                f.revision=d.panes[k].revision
                 f.shown=f.bytes.len()
             } else { f.error="Could not display stdin."; f.done=true }
         } else if f.done { f.error="Stdin must be UTF-8." }
     }
     if f.done {
+        Mac.stream_done(if f.error!="" { 1 } else { 0 })
         f.pane=0
         f.bytes.clear()
         if f.error!="" { d.panes[k].tell(f.error) }

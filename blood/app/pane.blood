@@ -17,6 +17,7 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 pub struct Pane {
     task_focus: u64 = 0
     wait_tab: bool = false
+    wait_ticket: i32 = 0
     sleeping_pin: bool = false
     dropped_images: Vec<str> = []
     web: WebNote = WebNote {}
