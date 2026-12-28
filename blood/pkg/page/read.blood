@@ -52,6 +52,8 @@ priv struct Reader {
     gap_len: u64
     keep: bool
     picture: bool = false
+    picture_align: u8 = 0
+    image_align: u8 = 0
     writing: bool = false
     clipboard: bool = false
     sources: Vec<PictureSource>
@@ -459,12 +461,15 @@ priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
     }
     if t.name == "img" {
         if alt_open(r) { return true }
+        r.image_align=align_of(t)
+        if r.image_align==0 { r.image_align=r.picture_align }
         let thing = picture_of(t, std.mem.take(mut r.sources))
         put_item(mut r, thing, from, len)
         return true
     }
     if t.name == "picture" {
         r.picture = !t.close
+        r.picture_align=if t.close { 0u8 } else { align_of(t) }
         r.sources.clear()
         return true
     }
@@ -605,7 +610,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     let to_here = r.out.here()
     if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
     let formula = is_formula(r.out, 0, to_here)
-    r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else if to_here==3 && r.image_align!=0 { r.image_align } else { facts.regions.align_at(from) } })
     if tree.options.mdx && facts.components.captions.get_view(from) is .Some(label) {
         if label.icon is .Some(icon) && icon.from>=from && icon.to<=to {
             r.out.pieces[0].symbol=symbol(std.text.from_utf8_lossy(src[icon.from-from..icon.to-from]))
