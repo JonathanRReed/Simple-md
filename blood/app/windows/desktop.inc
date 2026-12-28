@@ -307,6 +307,7 @@ static bool create_window(Surface &s, u64 host) {
     cls.lpfnWndProc = procedure;
     cls.style = CS_DBLCLKS;
     cls.hInstance = GetModuleHandleW(nullptr);
+    cls.hIcon = LoadIconW(cls.hInstance, MAKEINTRESOURCEW(101));
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.lpszClassName = L"SimpleMDBlood";
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)

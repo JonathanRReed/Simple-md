@@ -1,0 +1,34 @@
+#!/usr/bin/python3
+"""Verify the x64 image and package the exact tested executable."""
+import hashlib
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+import zipfile
+
+exe = Path(sys.argv[1])
+version = plistlib.loads(Path("app/Info.plist").read_bytes())
+image = exe.read_bytes()
+info = subprocess.check_output(["x86_64-w64-mingw32-objdump", "-p", exe],text=True)
+assert "pei-x86-64" in info and "(Windows GUI)" in info
+assert "PerMonitorV2".encode() in image
+assert (version["CFBundleShortVersionString"]+"."+version["CFBundleVersion"]).encode("utf-16le") in image
+assert all(re.search(r"^\w+   Entry: ID: 0x%06x," % i, info, re.M) for i in (3,14,16,24))
+imports = re.findall(r"DLL Name: (.+)",info)
+system = """advapi32 bcrypt comdlg32 crypt32 dwmapi dwrite gdi32 gdiplus imm32 kernel32 msvcrt ole32
+oleaut32 shell32 shlwapi api-ms-win-core-synch-l1-2-0 user32 ws2_32""".split()
+assert imports and all(name.lower() in {lib+".dll" for lib in system} for name in imports), imports
+name = "SimpleMD Blood"
+output = Path("build/SimpleMD-Blood-Wine.zip")
+with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    for source, dest in [(exe,name+".exe"), ("windows/note.md","Ferry.md"),
+                         ("windows/CHECKLIST.md","CHECKLIST.txt"), ("../LICENSE","LICENSE.txt"),
+                         ("pkg/ui/LICENSE","Blood-License.txt"), ("pkg/ui/UNICODE-LICENSE.txt","Unicode-License.txt")]:
+        archive.write(source, name+"/"+dest)
+with zipfile.ZipFile(output) as archive:
+    assert archive.testzip() is None and archive.read(name+"/"+name+".exe") == image
+print("Imports",", ".join(imports))
+for file in [exe,output]:
+    print(file, file.stat().st_size, hashlib.sha256(file.read_bytes()).hexdigest())

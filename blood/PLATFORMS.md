@@ -79,89 +79,104 @@ rendered the comparison pages during the package run.
 
 ### The app in Wine
 
-The entry is `app.main`. With a Windows C source in the package's Link
-list, Blood emits `sm_paint` in the IR. Without one, even a tiny program
-with an unused export drops it. The build checks for the definition.
-It no longer changes the source or paints a pixel at startup. I checked
-selection, copying, save refusal, light and dark rendering and the 1x and
-2x window proof in Wine 9. No Windows PC has run this build.
+**Copy edits before closing.** The trial edits notes in memory. It opens
+local files on the current drive, checks the handle and verifies the
+identity again after reading. The note store cannot publish a file.
+Export has a separate writer that requires a new name, even with
+`--force`. I tested the x64 executable under Wine 9 on Ubuntu 24.04.5.
+I haven't run this build on a Windows PC.
 
-Run from blood on the Mac, then copy `build/windows-app`, `windows`,
-`app/windows`, `app/shared` and the host ABI headers under `pkg/ui` to the Linux box.
-Use the same toolchain as the console probe, plus python3-pil and
-fonts-dejavu-core. I used a private Wine prefix on the disposable box.
+Blood 0.0.23 emits the exported painter when the app declares its Windows
+C sources. I checked that with a tiny export, then built `app.main`.
+`windows/emit-app` now verifies the definition of `sm_paint`. It leaves
+the source alone and does no extra drawing at startup.
+
+Run the compiler in the Mac queue. Copy the resulting IR directory to the
+same location in the Linux checkout. Add python3-pil and fonts-dejavu-core to the packages
+above. The proof scripts also use
+xdotool, xclip, poppler-utils, time, ImageMagick, Vim, Git and OpenSSL.
+The ZIP contains the x64 program, a generated note, licenses and a
+[one-page checklist](windows/CHECKLIST.md). I checked its resource table,
+manifest, version, imports and extracted bytes. It includes no fonts,
+installer or extra DLLs. I neither signed nor published the ZIP.
 
 ```sh
-mkdir -p build
-tools/light windows/emit-app
-# Linux
+# Mac, from blood
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 6 --limit 420 -- windows/emit-app
+# Ubuntu, from blood
 windows/build
-xvfb-run -a /usr/bin/python3 windows/headless build/simplemd.exe build/wine-pages
+windows/package build/simplemd.exe
+python3 -m zipfile -e build/SimpleMD-Blood-Wine.zip build/unpacked
+export WINEPREFIX="$(mktemp -d)" SIMPLEMD_XVFB=1 WINEDEBUG=-all
+exe="build/unpacked/SimpleMD Blood/SimpleMD Blood.exe"
+xvfb-run -a -s '-screen 0 2200x1900x24 -noreset' bash -ec '
+    wineboot -i
+    /usr/bin/python3 windows/measure "$1"
+    /usr/bin/python3 windows/check-desktop "$1"
+    /usr/bin/python3 windows/window "$1"
+    /usr/bin/python3 windows/headless "$1" build/wine-pages
+    /usr/bin/python3 windows/check-export "$1"
+    windows/test-provider
+' bash "$exe"
+windows/app-proofs --list
+xvfb-run -a windows/app-proofs "$exe" >build/summary 2>&1 || tail build/summary
+windows/results build/summary
 ```
 
-The headless build and its proof ran once. Load rose from 1.24, 0.61,
-0.28 to 1.76, 0.77, 0.34. The driver opened a generated note, double-clicked "Wind",
-copied the selection and asked to save. The app said it couldn't save.
-All note bytes stayed intact. The renderer made light and dark
-1800 by 1640 PNGs and refused to replace an existing PNG.
+### What the Wine checks cover
 
-The file service opens a local file for reading, checks its identity and
-reads through that handle. It accepts relative and slash paths on the
-current drive. The editing session uses memory only. Settings have their
-own files in the test profile. Only the Mac host enables document saves,
-autosave and reopening drafts. I didn't test recovery, crashes or NTFS.
+The extracted app launched without arguments. Ctrl+O opened a generated
+note through the Win32 picker. At 1x and 2x the window took keyboard
+and mouse input, switched tabs, pasted Unicode, scrolled, changed theme
+and refused to save. The proof reads GDI row counts and frame checksums.
+The light and dark 1800 by 1640 pages came from headless rendering.
+Both matched the corresponding pages before the performance change,
+byte for byte. The Mac renders a narrower column and smaller letters.
 
-### Win32 window under Wine
+The Win32 host looks for Sitka Text or Constantia for prose, Segoe UI
+Variable or Segoe UI for controls, and Cascadia Mono or Consolas for code.
+Wine used fallback fonts. DirectWrite measures glyph clusters and reports
+caret positions when available. Wine 9 leaves some hit tests unimplemented.
+The fallback maps cluster widths to UTF-8 byte positions.
 
-The same app ran in a Win32 window on a private Xvfb display. The CPU
-painter in Blood draws the page. DirectWrite supplies line breaks, fonts
-and glyphs. Wine 9 reports its DirectWrite hit tests as stubs, so the
-adapter also maps cluster widths to byte offsets. At 2x Wine scaled the
-glyphs without moving their origins. Passing both positions and sizes in
-device pixels fixed the overlapping letters.
+Wine exercised folder navigation, bounded project searches, diagrams,
+image imports, undo, and local PNG rendering. The decoder accepts PNG,
+JPEG and the first GIF frame. It refuses files above 25 MiB and images
+above 32 million pixels. It never hands markup or a URL to a decoder.
+The HTML writer re-encodes local pixels. PDF uses the shared pagination,
+rasterized pages and a text layer. The export check reads the PDF back,
+renders it independently and checks the source and existing outputs
+after attempted replacements. The print dialog uses the same sheets.
+I didn't send anything to a printer.
 
-Use xdotool and xclip in addition to the headless packages. The app takes
-a path on the command line. With no arguments it prints usage.
+A separate Wine program exercised the actual text provider with a
+recording editor callback. It checked an emoji selection, range search,
+a stale selection and a focused action. It sent synthetic drop and DPI
+messages, tested a short bitmap and round-tripped HTML and PNG through
+the private clipboard. These checks cannot tell us how Narrator, Explorer
+or a physical display behaves. Japanese and Chinese input use IMM32.
+The spelling adapter asks for the system service. Both need a real PC.
 
-```sh
-export SIMPLEMD_XVFB=1
-xvfb-run -a -s '-screen 0 2200x1900x24' /usr/bin/python3 windows/window build/simplemd.exe
-```
+### CPU measurements in Wine
 
-The proof checks that GDI accepted every row of the CPU buffer. It reads
-a checksum from the app before and after wheel events. It also checks
-keyboard selection, copy, typing in a new tab, pasting Unicode text from
-X11, clicking back to the first tab, Ctrl+S, and choosing Dark through
-the Settings menu. Only the generated profile changed. I checked the
-headless pictures separately. I didn't capture the screen.
+One four-core Tesser machine ran `windows/measure` under Wine 9 and Xvfb.
+It used a new profile for each launch and a generated 2,482-byte note.
+The Wine prefix was warm. Load started at 0.52, 0.33, 0.43 and ended
+at 0.40, 0.31, 0.42. Each scale had three starts and 30 samples per
+input. Startup ends at the first submitted frame. Input timing runs
+from Win32 event dispatch to completion of the next GDI copy. These
+figures exclude display latency. RSS covers the Linux process running
+the executable after scrolling, typing and copying.
 
-I compared the ferry note in `linux/app-window.py` at 900 by 820 points
-in both themes. Mac and Wine used `--headless-render IN OUT --width 900
---height 820 --theme light` and the same command with `dark`. The Linux
-pictures include the menus and tabs. Wine has wider type and a wider
-table than the Mac. All three showed the quote, check mark and three
-crossings. There is no pixel match.
+| Scale | Start in ms | Typing median / p95 in ms | Wheel median / p95 in ms | RSS in MiB |
+| --- | --- | --- | --- | --- |
+| 1x | 93.9, 95.1, 93.1 | 0.91 / 1.27 | 1.31 / 2.77 | 59.0, 60.4, 60.8 |
+| 2x | 99.4, 99.3, 99.2 | 3.20 / 3.56 | 3.76 / 6.74 | 108.2, 105.3, 107.0 |
 
-I ran four rounds of `./bloodw check`, `app/alone check app` and
-`app/alone test --engine native app/*_tests.blood` on the Mac. All four
-passed with the same shared app sources and 102 app tests each. I used mac-slot with 5 GB and 320
-seconds for the first batch and 7 GB and 600 seconds for the second.
-The second batch covered the packages and three app checks. The Mac
-also built `app.main` for its headless pictures.
-
-The app has 1,733 lines of Windows host code. The final build and
-headless runs started at load 1.76, 0.77, 0.34 and ended at 1.89, 0.86,
-0.38. One window run with explicit scale factors of 1 and 2 started at
-0.41, 0.64, 0.35 and ended at 0.36, 0.61, 0.34. A second run took its
-scale from Wine at 192 DPI and finished at 0.47, 0.62, 0.35. Both passed.
-
-Repeat the 192 DPI run in a fresh, disposable Wine prefix only.
-
-```sh
-export WINEPREFIX="$(mktemp -d)" SIMPLEMD_XVFB=1
-xvfb-run -a bash -ec 'wineboot -i; wine reg add "HKCU\Control Panel\Desktop" /v LogPixels /t REG_DWORD /d 192 /f; wineserver -w'
-xvfb-run -a -s '-screen 0 2200x1900x24' /usr/bin/python3 windows/window build/simplemd.exe --system-2x
-```
+A first run reached 2,323 MiB at 2x. Reusing one DirectWrite target
+of the same size stopped the per-frame growth in the repeat. This short
+Wine run gave no reason to add Direct3D or DirectComposition. It says
+nothing about sustained use on a PC.
 
 ## Linux x86-64
 
@@ -300,23 +315,25 @@ The Windows estimates below start with the Wine build.
 
 | Area | Linux | Windows |
 | --- | --- | --- |
-| Window | The proof uses Xlib. Upstream has XCB and Wayland. Connect the app loop, resize, scale, tabs, wakeups, drop events and settings windows. 1,200 to 2,200. | Test monitor changes, add drag and drop, finish tab overflow, settings and multiwindow focus. 500 to 1,000. |
-| Input and input methods | The proof takes the wheel and Escape. Upstream has xkbcommon. The optional Wayland text-input-v3 headers are absent and `ti_delete_surrounding` does nothing. Add horizontal scroll, X11 composition and the editor bridge. 900 to 1,600. | The UTF-16 mirror supports plain edits. Add IMM32 composition, replacement ranges, candidate placement and cancellation. 600 to 1,100. |
+| Window | The proof uses Xlib. Upstream has XCB and Wayland. Connect the app loop, resize, scale, tabs, wakeups, drop events and settings windows. 1,200 to 2,200. | Check monitor transitions, title colors and contrast on real displays. Finish tab overflow, preference panels and multiwindow focus. 400 to 800. |
+| Input and input methods | The proof takes the wheel and Escape. Upstream has xkbcommon. The optional Wayland text-input-v3 headers are absent and `ti_delete_surrounding` does nothing. Add horizontal scroll, X11 composition and the editor bridge. 900 to 1,600. | Try the IMM32 bridge with real CJK keyboards. Add TSF text services, clause placement and reconversion. 400 to 850. |
 | Menus and shortcuts | Reuse command IDs and upstream Ctrl mapping. Replace Mac key codes, build menus, recent items and command state. 450 to 850. | Add recent files, context menus, shortcut labels, keyboard layouts and disabled commands. 250 to 500. |
-| File dialogs | `ui.desktop` returns Unsupported. Add portal open, save, folder and confirmation flows. 250 to 500. | Upstream COM open and save dialogs exist. Connect filters, folder choice, cancellation and path conversion. 120 to 280. |
-| Clipboard | X11 and Wayland text selections exist. Add HTML, local files, PNG and editor paste. 350 to 700. | Text copy and paste ran. Verify HTML with another app and add local files and PNG. 150 to 350. |
+| File dialogs | `ui.desktop` returns Unsupported. Add portal open, save, folder and confirmation flows. 250 to 500. | Add multi-drive and folder selection. Verify cancellation and long paths. 120 to 260. |
+| Clipboard | X11 and Wayland text selections exist. Add HTML, local files, PNG and editor paste. 350 to 700. | Test formatted paste in other applications and add more bitmap formats. 100 to 250. |
 | Fonts | Pango works for the sample. Upstream also has Fontconfig, HarfBuzz and FreeType. Finish caret maps, bidi spans, breaks, tabs, fallback, math and prepared lines. 650 to 1,200. | Finish bidi selection, word breaks, fallback, typography, inline boxes and math. 550 to 1,000. |
-| Pictures | Upstream uploads pixels. Add bounded local decoding, orientation, color conversion, chart labels and cache release. 350 to 700. | Add WIC decoding, limits, orientation, SVG, missing icons, chart labels and cache release. 450 to 850. |
-| Spelling | Blood picks prose ranges. Replace NSSpellChecker with an Enchant adapter, suggestions, ignored words and revision checks. 180 to 350. | Keep the same ranges. Connect ISpellChecker, locale choice, suggestions and revision checks. 220 to 420. |
-| Accessibility | `page.voices` supplies roles. The upstream AT-SPI capability is off. Register the tree and expose text, focus, selection, actions and change signals. 1,000 to 2,000. | UI Automation has nodes and read-only Value. Add TextPattern, text ranges, editing actions, new roles and notifications. 850 to 1,700. |
-| Printing and PDF | Reuse pagination. Replace Core Graphics and PDFKit with PDF output, embedded text, links, page setup and print submission. 500 to 1,000. | Reuse pagination. Add a PDF writer with searchable text and links, print dialog and spooler integration. 650 to 1,200. |
+| Pictures | Upstream uploads pixels. Add bounded local decoding, orientation, color conversion, chart labels and cache release. 350 to 700. | Add orientation, safe SVG, WebP, AVIF and color management. Check reparse points and aliases on NTFS. 350 to 750. |
+| Spelling | Blood picks prose ranges. Replace NSSpellChecker with an Enchant adapter, suggestions, ignored words and revision checks. 180 to 350. | Verify installed languages and suggestions. Connect asynchronous corrections and revision checks. 150 to 320. |
+| Accessibility | `page.voices` supplies roles. The upstream AT-SPI capability is off. Register the tree and expose text, focus, selection, actions and change signals. 1,000 to 2,000. | Add a navigable child tree, text-change notifications, scrolling and richer selection geometry. Verify COM lifetime with Narrator. 500 to 1,000. |
+| Printing and PDF | Reuse pagination. Replace Core Graphics and PDFKit with PDF output, embedded text, links, page setup and print submission. 500 to 1,000. | Finish vector text, selectable word geometry, outline entries and links. Verify print cancellation and pagination on real drivers. 450 to 900. |
 | File watching | Upstream can watch a descriptor. Add inotify directory watches, move pairing, replacement, overflow recovery and app dispatch. 250 to 500. | The upstream descriptor watch returns zero. Add ReadDirectoryChangesW, cancellation, overflow recovery and app dispatch. 300 to 600. |
 | Saving | Shared disk contract only. The table below covers the missing native calls and weaker guarantees. 450 to 900. | Only local reads ran. Add reparse point policy, sharing, ACLs, replacement, flushing and recovery. 700 to 1,300. |
-| Packaging | Only the proof builds. Add native links, dependency checks, a desktop entry, MIME registration, icons and installation. 200 to 450. | Add native build integration, dependency checks, installer, associations and drive-letter paths. 250 to 550. |
+| Packaging | Only the proof builds. Add native links, dependency checks, a desktop entry, MIME registration, icons and installation. 200 to 450. | Test the unsigned ZIP on Windows 10 and 11. Optional installation and association UI would add 150 to 350. |
 
-The Windows host also lacks search, folder navigation, config watching,
-links and command-line export. Allow 600 to 1,200 lines for those services.
-No Windows hardware, GPU, installer or accessibility session was tested.
+The Wine trial searches local project names and follows local links.
+Git ignore rules, system-wide indexing, editor Find and Replace, full
+regular expressions and cross-process command-line waits need another
+700 to 1,400 lines. These estimates overlap. I haven't tested a Windows
+PC, a GPU, an installer or a live screen reader.
 
 ### Mac disk calls and Linux counterparts
 
