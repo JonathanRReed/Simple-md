@@ -55,6 +55,47 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     return tab.accessibilityLabel;
 }
 
+// Keep the differing folder intact. Only the filename gives up space first.
+// For very long folders skip the part shared by the other copies.
+static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString *file,
+                               CGFloat width, NSDictionary *style) {
+    NSString *label=[NSString stringWithFormat:@"%@ · %@",folder,file];
+    if ([label sizeWithAttributes:style].width<=width) return label;
+    NSString *prefix=[folder stringByAppendingString:@" · …"];
+    if ([prefix sizeWithAttributes:style].width>width || width<52) {
+        NSUInteger shared=0;
+        for (SmTab *other in bar.tabs) {
+            if (other==tab || ![other.path.lastPathComponent isEqual:file]) continue;
+            NSString *name=shortName(bar,other);
+            if (name.length<=file.length+3) continue;
+            NSString *peer=[name substringFromIndex:file.length+3];
+            shared=MAX(shared,[folder commonPrefixWithString:peer options:NSLiteralSearch].length);
+        }
+        if (shared && shared<folder.length) {
+            NSUInteger start=[folder rangeOfComposedCharacterSequenceAtIndex:shared].location;
+            folder=[@"…" stringByAppendingString:[folder substringFromIndex:start]];
+        }
+        return folder;
+    }
+    NSUInteger cut=file.length;
+    while (cut && file.length-cut<7) {
+        NSUInteger next=[file rangeOfComposedCharacterSequenceAtIndex:cut-1].location;
+        NSString *candidate=[prefix stringByAppendingString:[file substringFromIndex:next]];
+        if ([candidate sizeWithAttributes:style].width>width) break;
+        cut=next;
+    }
+    NSString *tail=[@"…" stringByAppendingString:[file substringFromIndex:cut]];
+    NSString *head=[folder stringByAppendingString:@" · "];
+    for (NSUInteger i=0;i<cut;) {
+        NSRange cluster=[file rangeOfComposedCharacterSequenceAtIndex:i];
+        NSString *next=[head stringByAppendingString:[file substringWithRange:cluster]];
+        if ([[next stringByAppendingString:tail] sizeWithAttributes:style].width>width) break;
+        head=next;
+        i=NSMaxRange(cluster);
+    }
+    return [head stringByAppendingString:tail];
+}
+
 @implementation SmTabs
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isAccessibilityElement { return !self.hidden; }
@@ -71,7 +112,11 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
 - (CGFloat)lane { return MAX(1,self.available-self.leading); }
 - (CGFloat)width {
     CGFloat share = self.lane/MAX(1,self.count-self.pins);
-    return MIN(self.lane,MIN(225,MAX(112,share)));
+    if (share>=112) return MIN(225,share);
+    // Fill the lane with whole tabs at rest. Allow three compact tabs on
+    // smaller windows, keeping the close target clear of the folder name.
+    CGFloat slots=MAX(self.lane>=270 ? 3 : 1,floor(self.lane/112));
+    return self.lane/slots;
 }
 - (CGFloat)limit { return MAX(0,(self.count-self.pins)*self.width-self.lane); }
 - (NSRect)tabRect:(NSUInteger)i {
@@ -237,7 +282,8 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
         [NSGraphicsContext saveGraphicsState];
         NSRectClip(visible);
         if (i==self.selected || i==self.hover) {
-            [self.paper setFill];
+            CGFloat tint=self.pressed==tab.number ? 0.16 : i==self.selected ? 0.10 : 0.05;
+            [[self.paper blendedColorWithFraction:tint ofColor:self.ink] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:8 yRadius:8] fill];
         }
         if (self.highContrast && i==self.selected) {
@@ -250,40 +296,22 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
             [NSColor.keyboardFocusIndicatorColor setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:7 yRadius:7] stroke];
         }
-        NSString *label=shortName(self,tab);
-        NSString *file=tab.path.lastPathComponent;
-        if (file.length && label.length>file.length+3 && [label hasPrefix:file]) {
-            // Keep the first differing ancestor in front of the ellipsis.
-            NSString *folder=[[label substringFromIndex:file.length+3] componentsSeparatedByString:@"/"].firstObject;
-            label=[NSString stringWithFormat:@"%@ · %@",folder,file];
-        }
         NSRect title=NSInsetRect(r,0,6);
-        title.origin.x+=22;
-        title.size.width=MAX(0,NSWidth(r)-(tab.pinned ? 23 : 28));
-        if (tab.pinned) {
-            label=tab.caption;
-            style.lineBreakMode=NSLineBreakByTruncatingMiddle;
-        } else {
-            style.lineBreakMode=NSLineBreakByTruncatingHead;
-            if (label.length>10 && [label sizeWithAttributes:attrs].width>NSWidth(title)) {
-                NSRange suffix=[label rangeOfComposedCharacterSequencesForRange:NSMakeRange(label.length-7,7)];
-                NSString *end=[@"…" stringByAppendingString:[label substringWithRange:suffix]];
-                NSUInteger n=0;
-                while (n<suffix.location) {
-                    NSRange next=[label rangeOfComposedCharacterSequenceAtIndex:n];
-                    NSString *candidate=[[label substringToIndex:NSMaxRange(next)] stringByAppendingString:end];
-                    if ([candidate sizeWithAttributes:attrs].width>NSWidth(title)) break;
-                    n=NSMaxRange(next);
-                }
-                label=[[label substringToIndex:n] stringByAppendingString:end];
-            }
+        title.origin.x+=21;
+        title.size.width=MAX(0,NSWidth(r)-(tab.pinned ? 23 : NSWidth(r)<104 ? 24 : 28));
+        NSString *label=tab.pinned ? tab.caption : shortName(self,tab);
+        NSString *file=tab.path.lastPathComponent;
+        BOOL duplicate=!tab.pinned && file.length && label.length>file.length+3 && [label hasPrefix:file];
+        CGFloat size=12;
+        if (tab.pinned && [label sizeWithAttributes:attrs].width>NSWidth(title)) size=9;
+        if (duplicate && NSWidth(title)<76) size=NSWidth(title)<68 ? 10.5 : 11;
+        NSDictionary *textStyle=size==12 ? attrs : @{NSFontAttributeName:[NSFont systemFontOfSize:size],
+            NSForegroundColorAttributeName:self.ink,NSParagraphStyleAttributeName:style};
+        if (duplicate) {
+            NSString *folder=[[label substringFromIndex:file.length+3] componentsSeparatedByString:@"/"].firstObject;
+            label=folderCaption(self,tab,folder,file,NSWidth(title),textStyle);
         }
-        tab.caption=label;
-        NSDictionary *textStyle = attrs;
-        if (tab.pinned && [label sizeWithAttributes:attrs].width>NSWidth(title)) {
-            textStyle = @{NSFontAttributeName:[NSFont systemFontOfSize:9],NSForegroundColorAttributeName:self.ink,
-                          NSParagraphStyleAttributeName:style};
-        }
+        if (!tab.pinned) tab.caption=label;
         [label drawInRect:title withAttributes:textStyle];
         NSRect slot = [self actionSlot:i];
         if (i==self.hover) [@"×" drawInRect:slot withAttributes:attrs];

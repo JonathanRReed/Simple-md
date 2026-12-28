@@ -59,6 +59,10 @@ static BOOL tabStep(NSWindow *w, NSString *value) {
         return [got isEqual:args.lastObject];
     }
     if ([op isEqual:@"captions"]) {
+        // An inactive window can defer drawing past the resize. Read the
+        // labels from a fresh draw at this width, never the previous frame.
+        NSBitmapImageRep *frame=[bar bitmapImageRepForCachingDisplayInRect:bar.bounds];
+        [bar cacheDisplayInRect:bar.bounds toBitmapImageRep:frame];
         NSMutableSet *seen = [NSMutableSet new];
         for (NSUInteger j=bar.pins;j<bar.count;j++) {
             if (NSWidth([bar visibleTab:j])<bar.width-1) continue;

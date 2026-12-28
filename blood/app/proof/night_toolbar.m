@@ -125,6 +125,18 @@ int main(int argc,const char *argv[]) {
         choose(bar.layout,194);
         choose(bar.layout,92);
         choose(bar.layout,193);
+        bar.hasTabs=YES;
+        for (NSNumber *n in @[@420,@514,@550,@740,@860,@1440,@740]) {
+            CGFloat width=n.doubleValue;
+            [parent setFrameSize:NSMakeSize(width,34)];
+            [bar place:width];
+            CGFloat strip=NSMinX(bar.frame)-90-8;
+            assert(strip>=(width>=740 ? 392 : 194));
+            assert(!NSIntersectsRect(bar.compact.frame,bar.layout.frame));
+            assert((bar.layout.imagePosition==NSImageOnly)==(width<550));
+            choose(bar.layout,194);
+            choose(bar.compact,59);
+        }
         assert(!bar.window);
         puts("Detached toolbar geometry, mode arrows, Home and End, Settings and Layout dispatch passed");
     }

@@ -32,6 +32,45 @@ static void add(int kind,int tag,uint64_t host,NSString *text) {
 @implementation Detached
 - (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)v { (void)v;return p; }
 @end
+// A folder may share a long prefix with its neighbours. Read the actual
+// caption passed to AppKit, including after widening and narrowing again.
+static void captions(Detached *bar) {
+    bar.pins=1;
+    bar.tabs[0].pinned=YES;
+    bar.tabs[0].caption=@"Pin";
+    bar.selected=9;
+    bar.hover=NSNotFound;
+    bar.ink=NSColor.blackColor;
+    bar.paper=NSColor.whiteColor;
+    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2000 pixelsHigh:56
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    image.size=NSMakeSize(1000,28);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:image];
+    for (NSString *prefix in @[@"",@"The same long folder prefix "]) {
+        for (NSUInteger j=0;j<bar.count;j++) {
+            SmTab *tab=bar.tabs[j];
+            tab.path=[NSString stringWithFormat:@"/tmp/%@%lu/Plans/Day/Crossing schedule.md",prefix,j];
+            tab.accessibilityLabel=tab.path;
+        }
+        for (NSNumber *width in @[@392,@374,@380,@386,@512,@899,@200,@194]) {
+            [bar setFrameSize:NSMakeSize(width.doubleValue,28)];
+            [bar drawRect:bar.bounds];
+            NSUInteger seen=0;
+            for (NSUInteger j=1;j<bar.count;j++) {
+                if (NSWidth([bar visibleTab:j])<bar.width-1) continue;
+                NSString *caption=bar.tabs[j].caption;
+                if (!prefix.length && ![caption hasSuffix:@"dule.md"]) fprintf(stderr,"strip %g tab %g %s\n",width.doubleValue,bar.width,caption.UTF8String);
+                assert([caption containsString:@(j).stringValue]);
+                if (!prefix.length && width.integerValue>=374) assert([caption hasSuffix:@"dule.md"]);
+                seen++;
+            }
+            assert(seen>=(width.integerValue>=374 ? 3 : 1));
+        }
+    }
+    [NSGraphicsContext restoreGraphicsState];
+}
+
 int main(void) {
     @autoreleasepool {
         (void)titleHeight;
@@ -60,7 +99,7 @@ int main(void) {
             received=0;
             mouse.locationInWindow=NSMakePoint(50,14);
             [bar mouseDown:(id)mouse];
-            mouse.locationInWindow=NSMakePoint(168-(action==1),14);
+            mouse.locationInWindow=NSMakePoint(NSMidX([bar tabRect:1])-(action==1),14);
             [bar mouseDragged:(id)mouse];
             assert(bar.dragging && bar.dropIndex==1 && bar.after==(action!=1));
             if (action==0) {
@@ -73,6 +112,7 @@ int main(void) {
             [bar mouseUp:(id)mouse];
             assert(!bar.dragging && !bar.pressed && received==(action==0 ? 0 : action==1 ? 21 : 22));
         }
+        captions(bar);
         puts("Dominant axis, Control, exact midpoint, Escape and release passed.");
     }
 }

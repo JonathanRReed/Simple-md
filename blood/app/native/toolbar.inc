@@ -42,7 +42,7 @@
 @property NSPopUpButton *compact,*reading,*layout;
 @property NSArray<NSNumber *> *commands;
 @property NSInteger selected;
-@property BOOL writable;
+@property BOOL writable, hasTabs;
 @end
 
 @implementation SmToolbar
@@ -96,15 +96,25 @@
     return self;
 }
 - (void)place:(CGFloat)width {
-    BOOL compact=width<=679;
+    // Reserve room for the selected tab and its neighbours before expanding
+    // the four mode names. The menus still contain the same commands.
+    BOOL compact=width<=679 || (self.hasTabs && width<1000);
+    BOOL icons=self.hasTabs && width<550;
+    if (icons!=(_compact.imagePosition==NSImageOnly)) {
+        for (NSPopUpButton *button in @[_compact,_layout]) {
+            NSString *symbol=button==_compact ? @"book" : @"rectangle.split.2x1";
+            button.itemArray.firstObject.image=icons ? [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] : nil;
+            button.imagePosition=icons ? NSImageOnly : NSNoImage;
+        }
+    }
     _modes.hidden=compact;
     _compact.hidden=!compact;
     _reading.hidden=width<=514;
     NSView *control=compact ? (NSView *)_compact : _modes;
-    CGFloat size=compact ? 108 : NSWidth(_modes.frame);
+    CGFloat size=icons ? 40 : compact ? (self.hasTabs ? 100 : 108) : NSWidth(_modes.frame);
     control.frame=NSMakeRect(0,round((28-control.fittingSize.height)/2),size,control.fittingSize.height);
     _reading.frame=NSMakeRect(size+4,2,42,24);
-    _layout.frame=NSMakeRect(size+(_reading.hidden ? 4 : 50),2,68,24);
+    _layout.frame=NSMakeRect(size+(_reading.hidden ? 4 : 50),2,icons ? 40 : self.hasTabs ? 62 : 68,24);
     NSView *parent=self.superview;
     _folder.frame=NSMakeRect(NSMaxX(_layout.frame)+4,2,26,24);
     CGFloat w=_folder.hidden ? NSMaxX(_layout.frame) : NSMaxX(_folder.frame);
@@ -131,6 +141,8 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
             cell.highContrast=!!(ready&2);
             bar.modes.needsDisplay=YES;
         }
+        SmTabs *tabs=tabsFor(window);
+        bar.hasTabs=tabs.superview!=nil;
         [bar place:NSWidth(window.contentView.bounds)];
         // A keystroke repaints the page but usually leaves every control alone.
         if (bar.modes.selectedSegment!=mode) bar.modes.selectedSegment=mode;
@@ -153,7 +165,6 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
                 if (item.state!=base.state) item.state=base.state;
             }
         }
-        SmTabs *tabs=tabsFor(window);
         if (tabs.superview) {
             CGFloat right=bar.hidden ? NSWidth(parent.bounds)-27 : NSMinX(bar.frame)-8;
             CGFloat width=MAX(1,right-NSMinX(tabs.frame));
