@@ -39,6 +39,7 @@ pub struct Page {
     /// The entry at the top of the view and how far its top is above it.
     pub first: u64
     pub into: f32
+    priv jump_to_end: bool = false
     priv sideways: Vec<Sideways>
     priv table_slices: Vec<Entry> = []
     priv tables: Tables
@@ -268,6 +269,15 @@ priv fn Page.cached_height(mut p: Page, tree: markdown.Tree, now: text.Content, 
 pub fn Page.settle(mut p: Page, tree: markdown.Tree, now: text.Content) -> bool needs { Shaper } {
     let from = p.made
     if p.shown_from(0, false) is .None { return true }
+    // A table or picture can be much taller than its estimate. For an
+    // explicit jump to the bottom, measure the last visible block first.
+    // The normal backward walk then fills the rest of the viewport.
+    if std.mem.take(mut p.jump_to_end) {
+        if p.shown_from(p.index.count, true) is .Some(last) {
+            p.first = last.i
+            p.into = p.ensure(tree, now, last) + p.theme.bottom - p.height
+        }
+    }
     // The entry at the top.
     let f = if p.shown_from(p.first, false) is .Some(x) { x } else { p.shown_from(p.index.count, true) ?? p.index.at(0) }
     if f.i != p.first {
@@ -379,6 +389,7 @@ pub fn Page.scroll_by(mut p: Page, by: f32) {
         p.scroll_to(p.offset() + by.to_f64())
         return
     }
+    if by != 0.0 { p.jump_to_end = false }
     p.into = p.snap(p.into + by)
 }
 
@@ -392,7 +403,9 @@ pub fn Page.most(p: Page) -> f64 { std.num.max(p.index.height + (p.theme.top + p
 
 pub fn Page.scroll_to(mut p: Page, y: f64) {
     if p.index.count == 0 { return }
-    let top = std.num.clamp(y, 0.0, p.most()) - p.theme.top.to_f64()
+    let most = p.most()
+    p.jump_to_end = y > 0.0 && y >= most
+    let top = std.num.clamp(y, 0.0, most) - p.theme.top.to_f64()
     let f = p.index.under(std.num.max(top, 0.0))
     p.first = f.i
     p.into = p.snap((top - f.top).to_f32())
@@ -420,6 +433,7 @@ fn Page.reading_counted(p: Page, mut reads: u64) -> (u64, f32) {
 /// Puts the line of a place `down` below the top of the view.
 pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, down: f32) needs { Shaper } {
     if p.index.count == 0 { return }
+    p.jump_to_end = false
     let f = p.index.holding(place)
     if p.gone(f) { f = p.shown_from(f.i, false) ?? { return } }
     let _ = p.ensure(tree, now, f)
