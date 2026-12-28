@@ -699,6 +699,21 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
         MoveFileExW(mid, x, MOVEFILE_WRITE_THROUGH);
         return win_error(err);
     }
+    // For our own closed staging files (.simplemd-* and simplemd-conflict-*), publish via
+    // CreateHardLinkW + DeleteFileW so destination-existence is enforced atomically by the
+    // filesystem/kernel (both NTFS and POSIX link() under Wine) with zero TOCTOU window.
+    const wchar_t *xleaf = wcsrchr(x, L'\\');
+    xleaf = xleaf ? xleaf + 1 : x;
+    if (!wcsncmp(xleaf, L".simplemd-", 10) || !wcsncmp(xleaf, L"simplemd-conflict-", 18)) {
+        if (CreateHardLinkW(y, x, NULL)) {
+            if (DeleteFileW(x)) return 0;
+            // Once y is linked, never retry or unlink y; report failure so caller preserves both.
+            return win_error(GetLastError());
+        }
+        DWORD err = GetLastError();
+        if (err != ERROR_NOT_SUPPORTED && err != ERROR_INVALID_FUNCTION)
+            return win_error(err);
+    }
     if (MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH)) return 0;
     return win_error(GetLastError());
 }
