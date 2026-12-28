@@ -53,7 +53,7 @@ test "Live equals a fresh parse and layout after seeded edits and each undo" {
         std.sys.write_text(path,raw)?
         let w=session.Workers.new()
         defer w.close()?
-        let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
+        let s=session.open("$root/drafts",.Some(store.open(path)?),true,w)?
         defer s.close()
         let p=live_page(s.tree(),s.text())
         defer p.forget_all()

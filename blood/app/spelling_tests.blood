@@ -45,7 +45,7 @@ test "spelling refuses stale and multiline replies and undo preserves the origin
         std.sys.write_text(path,raw)?
         let workers=session.Workers.new()
         defer workers.close()?
-        let s=session.open("$root/log",.Some(store.open(path)?),true,workers)?
+        let s=session.open("$root/drafts",.Some(store.open(path)?),true,workers)?
         defer s.close()
         let range=text.Span { from:9,to:13 }
         s.place.selection=text.Selection.caret(13)
