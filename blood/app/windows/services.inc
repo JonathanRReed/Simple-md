@@ -151,3 +151,43 @@ extern "C" u64 sm_old_profile(const u8 *raw,size_t n,u32 which,u8 *out,size_t ca
     auto size=sm_local_target((const u8 *)base.data(),base.size(),(const u8 *)name,strlen(name),out,cap);
     return size>0?size:0;
 }
+
+// An explicit install creates one command on the same volume. Never
+// overwrite an existing entry or edit the user's PATH.
+extern "C" u32 sm_install_cli(const u8 *raw,size_t n) {
+    auto file=executable();
+    wstring dir=wide(raw,n);
+    if (n && !local(dir)) return 1;
+    if (!n) {
+        if (auto profile=_wgetenv(L"SIMPLEMD_BLOOD_HOME")) {
+            if (!local(profile)) return 1;
+            dir=wstring(profile)+L"/.local/bin";
+        } else {
+            wchar_t base[MAX_PATH];
+            if (FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,base))) return 1;
+            dir=wstring(base)+L"\\Programs\\SimpleMD Blood\\bin";
+        }
+    }
+    wchar_t full[32768];
+    DWORD len=GetFullPathNameW(dir.c_str(),32768,full,nullptr);
+    if (file.empty() || !len || len>=32768) return 1;
+    int result=SHCreateDirectoryExW(nullptr,full,nullptr);
+    if (result && result!=ERROR_ALREADY_EXISTS && result!=ERROR_FILE_EXISTS) return 1;
+    wstring dest=wstring(full)+L"\\simplemd-blood.exe";
+    if (!CreateHardLinkW(dest.c_str(),file.c_str(),nullptr)) {
+        if (GetLastError()!=ERROR_ALREADY_EXISTS && GetLastError()!=ERROR_FILE_EXISTS) return 1;
+        auto identity=[](const wstring &path,BY_HANDLE_FILE_INFORMATION *info) {
+            HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                                  nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+            if (h==INVALID_HANDLE_VALUE) return false;
+            bool ok=GetFileInformationByHandle(h,info) && !(info->dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT);
+            CloseHandle(h);
+            return ok;
+        };
+        BY_HANDLE_FILE_INFORMATION a,b;
+        if (!identity(dest,&a) || !identity(file,&b) || a.dwVolumeSerialNumber!=b.dwVolumeSerialNumber ||
+            a.nFileIndexHigh!=b.nFileIndexHigh || a.nFileIndexLow!=b.nFileIndexLow) return 3;
+    }
+    puts(utf8(dest.data(),dest.size()).c_str());
+    return 0;
+}

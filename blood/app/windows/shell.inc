@@ -67,7 +67,9 @@ static void title_theme(HWND hwnd, BOOL dark) {
 extern "C" u32 sm_launch() {
     int count = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
+    bool cli=argv && count && !_wcsicmp(PathFindFileNameW(argv[0]),L"simplemd-blood.exe");
     if (argv) LocalFree(argv);
+    if (cli) return 0;
     return count == 1 && !getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && !getenv("SIMPLEMD_WINE_CLI");
 }
 extern "C" void sm_open_panel() {

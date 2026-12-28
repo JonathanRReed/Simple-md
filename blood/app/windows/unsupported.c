@@ -6,10 +6,6 @@
 extern void unavailable(const char *);
 static void saving(void) { unavailable("Saving"); }
 
-uint32_t sm_install_cli(const uint8_t *raw, size_t n) {
-    unavailable("Command installation");
-    return 1;
-}
 int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
                    const uint64_t *left, size_t l, const uint64_t *right, size_t r) {
     unavailable("Compare");

@@ -277,6 +277,7 @@ fn Desk.reopen(mut d:Desk,new_window:bool) needs { ui.WindowHost,Mac,page.Shaper
 fn install_command(args:[str],here:str) -> u8 needs { Mac,std.sys.Stdio } {
     if args.len()>2 || (args.len()==2 && !clean_name(args[1])) { return diagnostic("Use --install-command [FOLDER]",2) }
     let folder=if args.len()==2 { absolute_path(here,args[1]) } else { "" }
+    if args.len()==2 && folder=="" { return diagnostic("Choose a folder on this drive.",1) }
     match Mac.install_cli(folder) {
         0 => 0
         2 => diagnostic(if std.os.target_os()==0u8 { "Please unpack SimpleMD Blood first." } else { "Move SimpleMD Blood to Applications first." },1)

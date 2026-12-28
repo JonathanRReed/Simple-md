@@ -1,0 +1,30 @@
+#!/usr/bin/python3
+"""Test the actual command on a disposable Wine volume."""
+from pathlib import Path
+import os, subprocess, sys, tempfile
+
+assert sys.platform=="linux" and os.environ["WINEPREFIX"]
+exe=Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root=Path(tmp)
+    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp,SIMPLEMD_BLOOD_EDIT_ONLY=tmp,WINEDEBUG="-all")
+    def run(binary,*args,status=0):
+        p=subprocess.run(["wine",binary,*args],cwd=root,env=env,capture_output=True,timeout=12)
+        assert p.returncode==status,(p.returncode,p.stdout,p.stderr)
+        return (p.stderr if status else p.stdout).decode().strip()
+    for folder,args in [(root/".local/bin",[]),(root/"Café 夜",["Café 夜"])]:
+        command=folder/"simplemd-blood.exe"
+        first=run(exe,"--install-command",*args)
+        assert first.endswith("\\simplemd-blood.exe") and command.samefile(exe)
+        assert run(exe,"--install-command",folder)==first
+        assert run(command,"--version")==run(exe,"--version")
+        note=root/"North & South.md"
+        note.write_text("Boat")
+        steps=root/"steps"
+        steps.write_text("source-bytes Boat")
+        run(command,"--headless-drive",steps,"--",note.name)
+        command.unlink()
+        command.write_text("mine")
+        assert "already" in run(exe,"--install-command",folder,status=1)
+        assert command.read_text()=="mine"
+    print("Default and explicit command, repeat, unrelated file, spaces and Unicode passed under Wine")
