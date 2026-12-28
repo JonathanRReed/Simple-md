@@ -76,6 +76,8 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
         return tag ? html : text
     }
 
+    private static func headingSize(_ level: Int) -> CGFloat { max(18, 34-CGFloat(level)*4) }
+
     static func pdf(_ source: PreviewSource, _ url: URL, _ dark: Bool, _ deadline: DispatchTime) throws -> Data {
         let body = source.body(mdx: url.pathExtension.lowercased() == "mdx")
         let parsed = try AttributedString(markdown: body, options: .init(allowsExtendedAttributes: false,
@@ -90,6 +92,9 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
             let intent = intents.first
             if last != intent?.identity {
                 try pages.flush(block)
+                if case .header(let level) = intent?.kind {
+                    pages.beforeHeading(size: headingSize(level))
+                }
                 last = intent?.identity
                 for part in intents {
                     if case .listItem = part.kind { pages.append("•  ", font: .systemFont(ofSize: 17), to: block) }
@@ -110,7 +115,7 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
             }
             if inline.contains(.code) { font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular) }
             switch intent?.kind {
-            case .header(let level): font = NSFont.boldSystemFont(ofSize: max(18, 34-CGFloat(level)*4))
+            case .header(let level): font = NSFont.boldSystemFont(ofSize: headingSize(level))
             case .codeBlock: font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
             default: break
             }

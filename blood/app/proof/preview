@@ -62,6 +62,14 @@ for i in range(6):
             assert high-low > 80, ("missing title or excerpt",i,dark,rect)
         page = Image.open(f"build/pictures/preview-{i}-{dark}.png").convert("RGB")
         assert page.size == (1320,880)
+        if i == 0:
+            # Field notes has four single lines. Measure between ink edges at 2x.
+            ink = page.convert("L").point(lambda x: 255 if (x>125)==(dark=="true") else 0)
+            rows = [y for y in range(ink.height) if ink.crop((0,y,ink.width,y+1)).getbbox()]
+            gaps = [(b-a-1)/2 for a,b in zip(rows,rows[1:]) if b-a>16]
+            assert len(gaps)==3 and 38 < rows[0]/2 < 55, (dark,rows[:1],gaps)
+            assert 45 <= gaps[1] <= 65 and gaps[1] > 2*max(gaps[0],gaps[2]), (dark,gaps)
+            print("Heading gaps in points", dark, gaps)
         if i == 5:
             r,g,b = page.getpixel((120,190))
             assert b-r > 40, ("missing raster",r,g,b)
