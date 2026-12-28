@@ -108,7 +108,10 @@ static bool matches(PaintItem a,PaintItem b,int dy,PaintRect overlap) {
     // Compare the rows that each command actually touches. A fixed background
     // and a scrolled rectangle can both cover the entire overlap.
     bool sharp=!a.kind && !a.radius && !a.tr && !a.br && !a.bl && !a.edge;
-    if (a.kind>1 || (!sharp && (double)a.y+dy!=(double)b.y)) return false;
+    // Photo sampling and rounded corners use the pixel center relative
+    // to the image. An exact integer translation preserves both distances.
+    // Curves have separate control points and still need a fresh draw.
+    if (a.kind>2 || (!sharp && (double)a.y+dy!=(double)b.y)) return false;
     if (a.kind==1 && (a.y!=truncf(a.y) || fabsf(a.y)>65536)) return false;
     float pad=!a.kind && (a.radius || a.tr || a.br || a.bl) ? .5f : 0;
     int at=ceilf(MAX(a.top,a.y-pad)-.5f)+dy,bt=ceilf(MAX(b.top,b.y-pad)-.5f);
