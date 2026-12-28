@@ -10,7 +10,6 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     let column: u64 = 0
     let widths: Vec<f32> = []
     let count: Vec<u64> = []
-    let extra: f32 = 0.0
     let size = st.font_pt
     let i: u64 = 1
     while i<a.rows.len() {
@@ -75,38 +74,44 @@ fn kanban<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         } else {
             count[column]+=1
         }
-        extra = std.num.max(extra,size*1.35*(label.split("\n").len()-1).to_f32())
-        widths[column] = std.num.max(widths[column],seq_width(label,m,size)+40.0)
         d.items.push(Item { role:if header { "column" } else { "card" },id,text:move label,group:column.to_u32(),at:row.at })
     }
     if widths.is_empty() { problem(mut d,a.header,"expected a column")
         return }
-    for item in d.items {
-        if item.role=="column" {
-            let k = item.group.to_u64()
-            widths[k] = std.num.max(widths[k],seq_width("${item.text}  ${count[k]}",m,size)+40.0)
-        }
-    }
-    let step = size*2.1+12.0+extra
-    let x: f32 = 10.0
-    let y: f32 = 0.0
+    // Measure the cards independently. A long title in one column must
+    // not add blank rows to every card on the board.
+    let available=std.num.clamp(692.0/widths.len().to_f32()-52.0,120.0,246.0)
+    let heights=Vec.filled(widths.len(),8.0f32)
+    let captions: Vec<Text>=[]
     for item in d.items {
         if item.role!="card" && item.role!="column" { continue }
-        let k = item.group.to_u64()
-        let w = widths[k]
+        let k=item.group.to_u64()
+        let title=if item.role=="column" { "${item.text}  ${count[k]}" } else { item.text.clone() }
+        let t=measure(title,m,size,available)
+        widths[k]=std.num.max(widths[k],t.w+40.0)
+        heights[k]+=t.h+24.0
+        captions.push(move t)
+    }
+    let x: f32=10.0
+    let y: f32=0.0
+    let index:u64=0
+    for item in d.items {
+        if item.role!="card" && item.role!="column" { continue }
+        let k=item.group.to_u64()
+        let w=widths[k]
+        let text=captions[index]
+        index+=1
         if item.role=="column" {
             if k>0 { x+=widths[k-1]+12.0 }
-            let h = (count[k]+1).to_f32()*step+8.0
-            box(mut d,x,8.0,w,h,st.node_fill,8.0)
+            box(mut d,x,8.0,w,heights[k],st.node_fill,8.0)
             box(mut d,x+10.0,14.0,w-20.0,3.0,series_color(k,luminance(st.surface)<0.3),1.5)
-            d.scene.height = std.num.max(d.scene.height,h+24.0)
-            d.scene.width = x+w+10.0
-            y = 12.0
+            d.scene.height=std.num.max(d.scene.height,heights[k]+24.0)
+            d.scene.width=x+w+10.0
+            y=16.0
         } else {
-            box(mut d,x+8.0,y,w-16.0,step-8.0,st.surface,5.0)
+            box(mut d,x+8.0,y,w-16.0,text.h+16.0,st.surface,5.0)
         }
-        let text = if item.role=="column" { "${item.text}  ${count[k]}" } else { item.text.clone() }
-        let _ = multiline(mut d,m,item.at,text,x+w/2.0,y+(step-size*1.35*text.split("\n").len().to_f32())/2.0-3.0,st.text,size,0)
-        y+=step
+        let _=multiline(mut d,m,item.at,std.text.join(text.lines,"\n"),x+w/2.0,y+8.0,st.text,size,0)
+        y+=text.h+24.0
     }
 }

@@ -10,7 +10,7 @@ from PIL import Image
 def margin(root, width, theme):
     note = root/"list.md"
     note.write_text("- Steady\n- Fast")
-    shot = root/f"split-{width}.png"
+    shot = root/f"split-{theme}-{width}.png"
     subprocess.run([sys.argv[1],"--headless-render",note,shot,"--width",str(width),"--height","350",
                     "--zoom","1.6","--theme",theme,"--colors","3","--side"], check=True, timeout=15,
                    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"profile"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root)))

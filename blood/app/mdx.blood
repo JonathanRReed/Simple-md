@@ -130,6 +130,13 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut bu
         defer doc.close()
         let now=doc.text()
         if now.file().nul_at is .Some(_) || now.file().damaged_at is .Some(_) { continue }
+        if !file.lower().ends_with(".md") && !file.lower().ends_with(".mdx") {
+            if now.len()<=budget.left {
+                budget.left-=now.len()
+                item.snippet(now.bytes(0,now.len()))
+            }
+            continue
+        }
         let tree=markdown.parse(now.bytes(0,now.len()),markdown.Options.for_path(file))
         defer tree.close()
         let read=page.read_document(tree,now,page.Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })

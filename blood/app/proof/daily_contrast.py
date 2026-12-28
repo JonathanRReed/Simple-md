@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 def pixels(key): return (build/f"{part}-{key}-{mode}.png").read_bytes()
                 assert pixels("forced")==pixels("contrast")!=pixels("editorial"),(mode,part)
             image=Image.open(build/f"folder-forced-{mode}.png").convert("RGB")
-            scale=image.width/900
+            scale=image.width/860 # The first window is 860 points wide.
             def point(x,y): return image.getpixel((int(x*scale),int(y*scale)))
             active=point(60,4.5)
             assert active==point(190,112)==point(190,143) and active!=point(190,124)

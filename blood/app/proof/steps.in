@@ -7,7 +7,7 @@ click 2
 say
 menu 10
 say
-at paragraph
+at-second paragraph
 drag-start words
 menu 10
 menu 11
@@ -31,6 +31,7 @@ key 27 0
 menu 32
 at jumplink
 click
+progress 100 100
 say
 at finalword
 menu 30

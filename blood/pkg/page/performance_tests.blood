@@ -1,0 +1,196 @@
+namespace page
+
+test "fence highlighting stops above 100000 UTF16 units across all slices" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for extra in ["","x"] {
+            // 12 units per line and a 4-unit tail. The emoji counts twice.
+            let line="let x='😺';\n"
+            let raw="```js\n${line.repeat(8333)}abc$extra\n```\n"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let slices=0u64
+            for i in 0..p.index.count {
+                let f=p.index.at(i)
+                if f.entry.kind!=markdown.CODE.to_u8() { continue }
+                slices+=1
+                assert (f.entry.flags & PLAIN_CODE!=0)==(extra!="")
+                let leaf=p.around(tree,doc.text(),f).me.leaf
+                let shown=p.read(tree,doc.text(),f,leaf)
+                if shown.text.len()>20 { assert (shown.looks.len()>1)==(extra=="") }
+            }
+            assert slices>100
+        }
+    }
+}
+
+test "large lists and tables retain one logical block per item or table and mount only nearby rows" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for raw in ["- Ferry\n".repeat(20000),"| Name | Day |\n| --- | --- |\n${"| Ferry | Sun |\n".repeat(20000)}"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let lists=0u64
+            let tables=0u64
+            let rows=0u64
+            tree.tokens(0,tree.len) { t =>
+                if t.kind==markdown.LIST { lists+=1 }
+                if t.kind==markdown.TABLE { tables+=1 }
+                if t.kind==markdown.ITEM || t.kind==markdown.ROW { rows+=1 }
+            }
+            assert lists+tables==1 && rows>=20000
+            while !p.settle(tree,doc.text()) {}
+            assert p.made>0 && p.made<200 && p.index.count>200
+            assert p.index.bytes==raw.len()
+        }
+    }
+}
+
+test "reordering and emptying lists and changing cross block syntax match a fresh page" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Dock\n\n- Pier\n- Boat\n- Pier\n\nShore\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        for body in ["- Boat\n- Pier\n- Pier\n","- Pier\n","","    code\n","\n---\n","> quote\n","```js\nlet a=2;\n","\n# Bay\n"] {
+            let delta=doc.replace(8,doc.text().len()-7,body)?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            while !fresh.settle(full,doc.text()) {}
+            assert entries(p.index)==entries(fresh.index)
+            assert p.blocks.len()==fresh.blocks.len()
+            for i in 0..p.blocks.len() {
+                assert portrait(p.blocks[i])==portrait(fresh.blocks[i])
+                assert std.bytes.eq(p.blocks[i].laid.shown.text.view_of(),fresh.blocks[i].laid.shown.text.view_of())
+            }
+        }
+    }
+}
+
+test "nested Markdown and MDX fences retain colors through an intervening plain layout" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (name,raw) in [("test.md","> ```js\n> const pier = 42\n> ```\n"),
+                           ("test.mdx","<Panel>\n\n```js\nconst pier = 42\n```\n\n</Panel>")] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path(name))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let plain="```text\nconst pier = 42\n```"
+            let other=text.Document.open(std.bytes.of_str(plain),text.Options {})?
+            defer other.close()
+            let parsed=markdown.parse(plain,markdown.Options.github())
+            defer parsed.close()
+            let q=new_page(parsed,other.text())
+            defer q.forget_all()
+            for _ in 0..2 {
+                while !q.settle(parsed,other.text()) {}
+                assert q.blocks[0].laid.shown.look_at(0).ink==0
+                while !p.settle(tree,doc.text()) {}
+                let found=false
+                for block in p.blocks {
+                    let shown:view Shown=block.laid.shown
+                    if shown.plain(0,shown.here())!="const pier = 42" { continue }
+                    assert shown.look_at(0).ink!=0 && shown.look_at(shown.here()-1).ink!=0
+                    found=true
+                }
+                assert found
+                p.forget_all()
+                q.forget_all()
+            }
+        }
+    }
+}
+
+test "rendered heading offsets match the section starts after metadata and line shifts" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for file in ["note.md","note.mdx"] {
+            for nl in ["\n","\r\n","\r"] {
+                let head="---${nl}title: Route${nl}---${nl}$nl"
+                let first="# Pier${nl}$nl"
+                let body="Shore${nl}$nl"
+                let second="# Lake"
+                let raw="$head$first$body$second"
+                let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+                defer doc.close()
+                let tree=markdown.parse(raw,markdown.Options.for_path(file))
+                defer tree.close()
+                let p=new_page(tree,doc.text())
+                defer p.forget_all()
+                while !p.settle(tree,doc.text()) {}
+                let places:Vec<u64>=[]
+                for block in p.blocks {
+                    if p.index.at(block.i).entry.kind==markdown.HEADING.to_u8() { places.push(block.from) }
+                }
+                assert places==[head.len(),head.len()+first.len()+body.len()]
+                assert section(tree,doc.text(),places[0])=="${first}Shore"
+                assert section(tree,doc.text(),places[1])==second
+            }
+        }
+    }
+}
+
+test "local prose edits and heading shifts keep repeated blocks and update the title" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Home\n\nPier\n\nPier\n\n${"Wharf\n\n".repeat(5000)}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        for (a,b,change,label) in [(10u64,10u64,"x","Home"),(0,0,"\n","Home"),(3,7,"Station","Station")] {
+            let prior=p.made
+            let delta=doc.replace(a,b,change)?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            assert p.made-prior<100
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            assert entries(p.index)==entries(fresh.index)
+            let summary=Summary.new()
+            while !summary.done { summary.step(tree,doc.text()) }
+            assert summary.title_of("Note.md")==label
+            for block in p.blocks {
+                let expected=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                defer expected.laid.drop()
+                assert portrait(block)==portrait(expected)
+                assert std.bytes.eq(block.laid.shown.text.view_of(),expected.laid.shown.text.view_of())
+            }
+        }
+    }
+}

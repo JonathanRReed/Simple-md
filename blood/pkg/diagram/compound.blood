@@ -158,6 +158,20 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
     }
     if !split_edges(mut plane,b.tracks,mut b.budget) { return false }
     let space: f32 = if g.table { 36.0 } else { 19.0 }
+    // Reserve room on the face for each endpoint number before placing
+    // its neighbors. A wide fan needs the same room in either direction.
+    if g.multiplicities {
+        for i in 0..b.children[id].len() {
+            let v=plane.nodes[i]
+            let degree=std.num.max(v.up.len(),v.down.len())
+            if degree<3 { continue }
+            let k=b.children[id][i]
+            let across=std.num.max(v.across,degree.to_f32()*st.font_pt*2.5)
+            plane.nodes[i].across=across
+            if h { b.rects[k].h=across } else { b.rects[k].w=across }
+            space=std.num.max(space,st.font_pt*3.5)
+        }
+    }
     // Fan-in needs enough depth for adjacent curves to meet their ports
     // at distinct angles even when captions are much wider than the node.
     if g.state {

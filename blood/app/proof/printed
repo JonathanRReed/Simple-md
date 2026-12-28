@@ -15,10 +15,29 @@ printf '\n```\n' >>"$work/note.md"
 for mode in light dark; do
   "$bin" --headless-render "$work/note.md" "$work/$mode.pdf" --pdf --theme "$mode" >"$work/$mode.txt"
   pdftoppm -scale-to 780 -png "$work/$mode.pdf" "$work/$mode"
-  build/read_pdf "$work/$mode.pdf" "Notes from the west trail" >"$work/$mode.body"
+  if [ "$(uname -s)" = Linux ]; then
+    python3 - "$work/$mode.pdf" >"$work/$mode.body" <<'PYTHON'
+import fitz,sys
+with fitz.open(sys.argv[1]) as pdf:
+    assert len(pdf)>1
+    assert pdf.get_toc()[0]==[1,"Notes from the west trail",1],pdf.get_toc()
+    assert any(link.get("uri")=="https://example.org/map" for link in pdf[0].get_links())
+    body="".join(page.get_text() for page in pdf)
+    assert all(f"Station {i}" in body for i in range(1,41))
+    assert all(page.rect.contains(fitz.Rect(word[:4])) for page in pdf for word in page.get_text("words"))
+    print(body)
+PYTHON
+  else
+    build/read_pdf "$work/$mode.pdf" "Notes from the west trail" >"$work/$mode.body"
+  fi
   pdfimages -list "$work/$mode.pdf" | head -5
 done
 cmp "$work/light-1.png" "$work/dark-1.png"
+if [ "$(uname -s)" = Linux ]; then
+  cmp "$work/light.body" "$work/dark.body"
+  for light in "$work"/light-*.png; do cmp "$light" "$work/dark-${light##*-}"; done
+  exit 0
+fi
 READER_OUT="$work" READER_FILE="$work/note.md" bun spikes/page/reference.ts >"$work/old.log" 2>&1
 for mode in light dark; do
   magick "$work/old-$mode.png" -resize x780 "$work/$mode-1.png" -gravity North +append -resize 1080x -strip "$work/print-$mode.png"

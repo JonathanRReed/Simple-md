@@ -1,6 +1,10 @@
 // A reader owns each transfer until it forgets the picture. Decode through
 // the same bounded descriptor path as local images, without a base URL.
 #include <curl/curl.h>
+#include "optional.h"
+#define TRANSFER_API(F) F(curl_easy_cleanup) F(curl_easy_getinfo) F(curl_easy_init) F(curl_easy_setopt) F(curl_multi_add_handle) F(curl_multi_cleanup) F(curl_multi_info_read) F(curl_multi_init) F(curl_multi_perform) F(curl_multi_poll) F(curl_multi_remove_handle) F(curl_slist_append) F(curl_slist_free_all)
+SERVICE(transfer,"libcurl.so.4",TRANSFER_API)
+
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <sys/mman.h>
@@ -114,52 +118,52 @@ static int fetch(Download *d) {
             if (ftruncate(d->fd, 0) || lseek(d->fd, 0, SEEK_SET) < 0)
                 return 5;
         }
-        CURL *curl = curl_easy_init();
+        CURL *curl = transfer.curl_easy_init();
         if (!curl)
             return 5;
         if (d->test) {
             g_autofree char *pem =
                 g_strdup_printf("-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n", cert);
             struct curl_blob ca = {pem, strlen(pem), CURL_BLOB_COPY};
-            curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &ca);
+            transfer.curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &ca);
         }
-        struct curl_slist *headers = curl_slist_append(NULL, "Accept-Language: *");
-        headers = curl_slist_append(headers, "Connection: close");
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-        curl_easy_setopt(curl, CURLOPT_USERAGENT, "ImageReader/1");
-        curl_easy_setopt(curl, CURLOPT_URL, d->url);
-        curl_easy_setopt(curl, CURLOPT_PROXY, "");
-        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
-        curl_easy_setopt(curl, CURLOPT_DISALLOW_USERNAME_IN_URL, 1L);
-        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-        curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, picture_socket);
-        curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, d);
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, picture_write);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, d);
-        curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)20000000);
-        CURLM *multi = curl_multi_init();
-        curl_multi_add_handle(multi, curl);
+        struct curl_slist *headers = transfer.curl_slist_append(NULL, "Accept-Language: *");
+        headers = transfer.curl_slist_append(headers, "Connection: close");
+        transfer.curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        transfer.curl_easy_setopt(curl, CURLOPT_USERAGENT, "ImageReader/1");
+        transfer.curl_easy_setopt(curl, CURLOPT_URL, d->url);
+        transfer.curl_easy_setopt(curl, CURLOPT_PROXY, "");
+        transfer.curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+        transfer.curl_easy_setopt(curl, CURLOPT_DISALLOW_USERNAME_IN_URL, 1L);
+        transfer.curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+        transfer.curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, picture_socket);
+        transfer.curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, d);
+        transfer.curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, picture_write);
+        transfer.curl_easy_setopt(curl, CURLOPT_WRITEDATA, d);
+        transfer.curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)20000000);
+        CURLM *multi = transfer.curl_multi_init();
+        transfer.curl_multi_add_handle(multi, curl);
         int running = 1;
         while (running && !g_atomic_int_get(&d->cancelled) && g_get_monotonic_time() < end) {
-            if (curl_multi_perform(multi, &running) != CURLM_OK)
+            if (transfer.curl_multi_perform(multi, &running) != CURLM_OK)
                 break;
             if (running)
-                curl_multi_poll(multi, NULL, 0, 50, NULL);
+                transfer.curl_multi_poll(multi, NULL, 0, 50, NULL);
         }
         int remaining;
-        CURLMsg *msg = curl_multi_info_read(multi, &remaining);
+        CURLMsg *msg = transfer.curl_multi_info_read(multi, &remaining);
         CURLcode code = msg ? msg->data.result : CURLE_OPERATION_TIMEDOUT;
         long status = 0;
         char *redirect = NULL, *mime = NULL;
-        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
-        curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &redirect);
-        curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &mime);
+        transfer.curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        transfer.curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &redirect);
+        transfer.curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &mime);
         gboolean svg = mime && g_str_has_prefix(mime, "image/svg+xml");
         g_autofree char *next = g_strdup(redirect);
-        curl_multi_remove_handle(multi, curl);
-        curl_multi_cleanup(multi);
-        curl_easy_cleanup(curl);
-        curl_slist_free_all(headers);
+        transfer.curl_multi_remove_handle(multi, curl);
+        transfer.curl_multi_cleanup(multi);
+        transfer.curl_easy_cleanup(curl);
+        transfer.curl_slist_free_all(headers);
         if (d->blocked)
             return 2;
         if (code == CURLE_OPERATION_TIMEDOUT)
@@ -209,6 +213,7 @@ static gpointer download_image(gpointer ctx) {
     return NULL;
 }
 uint64_t sm_picture_start(const uint8_t *raw, size_t n) {
+    if (!load_transfer()) return 0;
     if (!n || n > 8192 || memchr(raw, 0, n))
         return 0;
     g_mutex_lock(&downloads_lock);

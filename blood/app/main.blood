@@ -117,7 +117,22 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
+        if steps is .None && persistent_files() && guard=="" && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME").is_none() {
+            let state=Mac.login_item(0)
+            d.office.login.observe(state)
+            d.office.login.requested=.Some(settings.prefs.login)
+            d.office.associations.native=true
+            d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000)
+        }
         d.office.home=std.sys.Env.var_non_empty("HOME") ?? ""
+        if persistent_files() && !d.office.settings.imported && d.office.settings.issue=="" &&
+            std.sys.Env.var_non_empty("SMD_USER_DATA").is_none() && (d.office.associations.native ||
+            (d.office.headless && guard.ends_with("/import-proof") && guard==d.office.home)) {
+            if old_profile(d.office.home) is .Some(old) {
+                if !d.office.settings.recent.is_empty() { old.paths.clear() }
+                if d.office.settings.fresh || !old.paths.is_empty() { d.office.settings.old=.Some(move old) }
+            }
+        }
         // Drives only edit disposable inputs. A normal launch authorizes
         // documents opened by the user and explicit panel destinations.
         if guard.starts_with("/") && guard != "/" {

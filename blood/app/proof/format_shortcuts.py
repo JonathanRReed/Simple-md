@@ -20,7 +20,9 @@ with tempfile.TemporaryDirectory() as temp:
     for level in range(1, 7):
         actions += ["cmd a", f"cmd-control {level}", f"editor-value {'#'*level} Keep",
                     "cmd-control 0", "editor-value Keep"]
-    actions += ["cmd z", "cmd-shift Z", "editor-value Keep"]
+    # Toggling back creates another history entry. Redo restores its text,
+    # while the saved undo position is still at the beginning of the history.
+    actions += ["cmd z", "editor-value ###### Keep", "cmd-shift Z", "editor-value Keep", "state", "panel discard"]
     steps.write_text("\n".join([*actions, "cmd q", "quit?"]))
     result = subprocess.run([sys.argv[1], "--window-drive", steps], capture_output=True, text=True,
         timeout=18, env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)))

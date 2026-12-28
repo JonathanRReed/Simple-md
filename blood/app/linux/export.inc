@@ -1,5 +1,9 @@
 #include <gtk/gtk.h>
 #include <poppler.h>
+#include "optional.h"
+#define PRINTER_API(F) F(poppler_document_get_n_pages) F(poppler_document_get_page) F(poppler_document_new_from_bytes) F(poppler_page_get_size) F(poppler_page_get_text) F(poppler_page_render_for_printing)
+SERVICE(printer,"libpoppler-glib.so.8",PRINTER_API)
+
 #include <stdbool.h>
 #include <sys/syscall.h>
 #include <linux/fs.h>
@@ -142,37 +146,8 @@ static char *choose_file(const char *folder, const char *name, const char *exten
     g_object_unref(dialog);
     return file;
 }
-uint32_t sm_output_proof(void) {
-    return offscreen && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
-}
-static gint64 started, print_deadline;
-static bool printing, shown;
-uint32_t sm_progress(uint32_t action) {
-    if (action == 1 || action == 2) {
-        printing = action == 2;
-        shown = false;
-        started = g_get_monotonic_time();
-        print_deadline = started + 15000000;
-        return 0;
-    }
-    if (!started)
-        return 0;
-    gint64 elapsed = g_get_monotonic_time() - started;
-    const char *clock = sm_output_proof() ? getenv("SIMPLEMD_BLOOD_OUTPUT_TEST") : NULL;
-    if (clock && g_ascii_isdigit(*clock))
-        elapsed = g_ascii_strtoll(clock, NULL, 10) * 1000;
-    if (action == 3)
-        started = 0;
-    if (action == 4 && elapsed >= 2000000)
-        return 2;
-    if (elapsed >= 15000000)
-        return 1;
-    if (!shown && elapsed >= 300000) {
-        shown = true;
-        fprintf(stderr, "progress: %s\n", printing ? "Preparing to print…" : "Preparing export…");
-    }
-    return 0;
-}
+static int64_t output_time(void) { return g_get_monotonic_time(); }
+#include "../shared/progress.inc"
 uint32_t sm_retry_export(const uint8_t *reason, size_t n) {
     g_autofree char *message = g_strndup((char *)reason, n);
     if (offscreen) {
@@ -235,36 +210,31 @@ uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *prepared,
 }
 
 static void print_page(GtkPrintOperation *job, GtkPrintContext *context, int index, PopplerDocument *doc) {
-    PopplerPage *page = poppler_document_get_page(doc, index);
+    PopplerPage *page = printer.poppler_document_get_page(doc, index);
     double w, h;
-    poppler_page_get_size(page, &w, &h);
+    printer.poppler_page_get_size(page, &w, &h);
     double scale =
         MIN(1., MIN(gtk_print_context_get_width(context) / w, gtk_print_context_get_height(context) / h));
     cairo_t *cr = gtk_print_context_get_cairo_context(context);
     cairo_scale(cr, scale, scale);
-    poppler_page_render_for_printing(page, cr);
+    printer.poppler_page_render_for_printing(page, cr);
     g_object_unref(page);
 }
 uint32_t sm_print(const uint8_t *data, size_t n) {
+    if (!load_printer()) return 3;
     g_autoptr(GBytes) bytes = g_bytes_new_static(data, n);
-    PopplerDocument *doc = poppler_document_new_from_bytes(bytes, NULL, NULL);
+    PopplerDocument *doc = printer.poppler_document_new_from_bytes(bytes, NULL, NULL);
     if (!doc)
         return 3;
-    int pages = poppler_document_get_n_pages(doc);
+    int pages = printer.poppler_document_get_n_pages(doc);
     uint32_t answer = 3;
-    bool late = g_get_monotonic_time() >= print_deadline;
-    if (sm_output_proof()) {
-        static int attempts;
-        const char *mode = getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
-        if (!strcmp(mode, "late-print") || (!strcmp(mode, "retry") && !attempts++))
-            late = true;
-    }
+    bool late=late_print();
     if (late)
         answer = 2;
     else if (offscreen) {
         for (int i = 0; i < pages; i++) {
-            PopplerPage *page = poppler_document_get_page(doc, i);
-            g_autofree char *text = poppler_page_get_text(page);
+            PopplerPage *page = printer.poppler_document_get_page(doc, i);
+            g_autofree char *text = printer.poppler_page_get_text(page);
             fprintf(stderr, "print: %s\n", text);
             g_object_unref(page);
         }

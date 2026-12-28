@@ -123,6 +123,21 @@ test "MDX edits map syntax through insertion, replacement, deletion and undo" {
         defer w.close()?
         let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
         defer s.close()
+        let _=s.apply(.Edit { changes:[
+            text.Change { from:0,to:4,text:"😀 start" },
+            text.Change { from:6,to:10,text:"Heading" },
+            text.Change { from:28,to:32,text:"<End />" }
+        ],kind:.Other,after:.None },1)?
+        let updated="😀 start <Heading className=\"x\" /> <End />"
+        assert source_string(s.text(),0,s.text().len())==updated
+        let full_tree=markdown.parse(updated,markdown.Options.for_path(path))
+        defer full_tree.close()
+        let both=s.tree().mdx_ranges(updated)
+        assert both==full_tree.mdx_ranges(updated) && both.ranges.len()==2
+        assert both.ranges[0].start==updated.find("<Heading")? && both.ranges[0].end==updated.find(" <End")?
+        assert both.ranges[1].start==updated.find("<End")? && both.ranges[1].end==updated.len()
+        let _=s.apply(.Undo,2)?
+        assert source_string(s.text(),0,s.text().len())==source
         for (at,n,value,name) in [(0u64,0u64,"😀\n","Card"),(13,0,"Extra","CaExtrard"),
             (10,0,"plain ","CaExtrard"),(43,0," more","CaExtrard"),(16,27,"",""),(0,4,"<New />","New")] {
             let before=s.text().bytes(0,s.text().len())
@@ -181,4 +196,78 @@ test "the synthetic Astro post retains every byte and its component children" {
     for kind in ["esm","jsx-flow","jsx-text","expression-flow","expression-text","mdx-comment"] {
         assert kinds.get(kind)?
     }
+}
+
+test "simultaneous MDX replacements use new byte and UTF16 coordinates" {
+    let before="First\n\n<Outer>\n\n<Small />\n\n</Outer>\n\n<Last />"
+    let after="North 🌙\n\n<Outer>\n\n<MuchLonger />\n\n</Outer>\n\n<X />"
+    let options=markdown.Options.for_path("Trip.mdx")
+    let start=before.find("Small")?
+    let end=before.find("Last")?
+    let doc=text.Document.open(std.bytes.of_str(before),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(before,options)
+    defer tree.close()
+    let delta=doc.edit([text.Change { from:0,to:5,text:"North 🌙" },
+        text.Change { from:start,to:start+5,text:"MuchLonger" },
+        text.Change { from:end,to:end+4,text:"X" }],[],text.Context {})?
+    let (next,_)=tree.edited(doc.text(),delta)
+    defer next.close()
+    assert source_string(doc.text(),0,doc.text().len())==after
+    let fresh=markdown.parse(after,options)
+    defer fresh.close()
+    let result=next.mdx_ranges(after)
+    assert result==fresh.mdx_ranges(after) && result.problem=="" && result.ranges.len()==3
+    let outer=result.ranges[0]
+    let inner=result.ranges[1]
+    assert outer.start<inner.start && inner.end<outer.end
+    assert inner.start==after.find("<MuchLonger")? && after[inner.start..inner.end]=="<MuchLonger />"
+    let last=result.ranges[2]
+    assert last.end==after.len() && doc.text().utf16_at(last.start)==after.find("<X />")?-2
+}
+
+test "an unclosed opening delimiter never creates metadata" {
+    for newline in ["\n","\r\n","\r"] {
+        for file in ["a.md","a.mdx"] {
+            for close in ["","--","---- unfinished"] {
+                let raw="---${newline}title: Draft${newline}$close${newline}# Wharf"
+                let tree=markdown.parse(raw,markdown.Options.for_path(file))
+                defer tree.close()
+                let front=false
+                tree.tokens(0,tree.len) { t => if t.kind==markdown.FRONT || t.kind==markdown.FRONT_END { front=true } }
+                assert !front
+            }
+            let valid="---${newline}title: Draft${newline}---${newline}# Wharf"
+            let tree=markdown.parse(valid,markdown.Options.for_path(file))
+            defer tree.close()
+            let count=0u64
+            tree.tokens(0,tree.len) { t => if t.kind==markdown.FRONT { count+=1 } }
+            assert count==1
+        }
+    }
+}
+
+test "the complete outer MDX range contains its children and stops at EOF" {
+    let raw="<A>\n\n<B />\n\n**child**\n\n</A>"
+    for file in ["note.mdx","note.md","note"] {
+        let tree=markdown.parse(raw,markdown.Options.for_path(file))
+        defer tree.close()
+        let parsed=tree.mdx_ranges(raw)
+        assert parsed.problem==""
+        assert parsed.ranges.len()==if file=="note.mdx" { 2u64 } else { 0u64 }
+        for i in 0..=raw.len() {
+            let member=for span in parsed.ranges { if span.start<=i && i<span.end { break true } } else { false }
+            assert member==(file=="note.mdx" && i<raw.len())
+        }
+    }
+}
+
+test "MDX math excludes ESM, escaped dollars, code and JSX strings" {
+    let raw="import A from 'a$$b$$'\n\nexport const fee = '$$tax$$'\n\n😀 \\$$cash\\$$ `$$code$$` <A value=\"$$attr$$\" /> $$real$$\n\n```\n$$sample$$\n```"
+    let tree=markdown.parse(raw,markdown.Options.for_path("article.mdx"))
+    defer tree.close()
+    let spans: Vec<(u64,u64)>=[]
+    tree.tokens(0,tree.len) { t => if t.kind==markdown.MATH_TEXT { spans.push((t.from,t.to)) } }
+    let at=raw.find("real")?
+    assert spans==[(at,at+4)]
 }

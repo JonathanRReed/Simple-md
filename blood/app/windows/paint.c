@@ -47,6 +47,10 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
     if (!pixels)
         return 0;
     size_t size = 4ULL * width * height;
+    // The headless driver can shrink its viewport inside a larger buffer.
+    // Pixels outside the new page must not contain the previous editor frame.
+    if (qn && (quads[0].rect[2]*z < width || quads[0].rect[3]*z < height))
+        memset(pixels, 0, size);
     PaintItem *list = calloc(qn + sn + np + ni * 2 + 1, sizeof(PaintItem));
     if (!list)
         return 0;

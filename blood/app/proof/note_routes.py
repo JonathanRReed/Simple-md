@@ -18,7 +18,9 @@ with TemporaryDirectory() as tmp:
     home.write_text("# Index\n\n[License](LICENSE)\n\n[Sheet](sheet.csv)\n\n[Map](/map#harbor)")
     (notes/"LICENSE").write_text("Terms")
     (notes/"sheet.csv").write_text("Item,Price")
-    peer = notes/"Water #1?.md"
+    suffix = "%" if os.getenv("SIMPLEMD_WINE_CLI") else "?"
+    code = "%25" if suffix=="%" else "%3F"
+    peer = notes/f"Water #1{suffix}.md"
     peer.write_text("First\n\n" + "Along the coast.\n\n"*75 + "# Harbor\n\nBoats")
     (notes/"Copy.md").symlink_to(peer)
     (site/"src/pages").mkdir(parents=True)
@@ -41,7 +43,7 @@ with TemporaryDirectory() as tmp:
           "at License","click","source-bytes Terms")
     drive(home,"context-target tab /LICENSE","source-bytes Terms")
     for folder in [notes,alias]:
-        drive(folder/"Index.md","context-target tab Water%20%231%3F.md?layout=full#harbor",
+        drive(folder/"Index.md",f"context-target tab Water%20%231{code}.md?layout=full#harbor",
               f"pane-path {folder/peer.name}","at Boats","menu 188","at License")
         drive(folder/"Index.md","context-target tab Copy.md#harbor",f"pane-path {folder/'Copy.md'}","at Boats")
     for first,second in [(peer,notes/"Copy.md"),(notes/"Copy.md",peer)]:

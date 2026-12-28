@@ -62,6 +62,9 @@ priv fn Desk.pasted_line(d: Desk, host: u64) -> str needs { ui.WindowHost } {
 
 fn Desk.panel_command(mut d: Desk, k: u64, papers: Vec<Paper>, tag: i32) -> bool needs { Mac, ui.WindowHost } {
     if !field_command(tag) && !document_edit(tag) { return false }
+    // Filter fields contain only text. Leave the original command intact
+    // for document dispatch if the field editor declines it.
+    let tag=if tag==PLAIN_PASTE { PASTE } else { tag }
     let kind=d.panes[k].panel_focus()
     let host=d.panes[k].host
     if kind==0 && d.panes[k].editor.vim.seeking!="" {

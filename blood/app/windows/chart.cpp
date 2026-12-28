@@ -2,14 +2,10 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <cmath>
+#include "ink.h"
 
 namespace {
 using namespace Gdiplus;
-struct Ink {
-    u32 kind, rgba;
-    float x,y,w,h,a,b,line,dash;
-    u32 start,count;
-};
 struct Startup {
     ULONG_PTR token = 0;
     Startup() {

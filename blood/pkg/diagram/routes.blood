@@ -148,7 +148,7 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         }
         let r = b.rects[index/4]
         let across = if index%4>=2 { r.h } else { r.w }
-        let step = std.num.min(16.0,std.num.max(across*0.45,across-16.0)/std.num.max(1.0,(face.len()-1).to_f32()))
+        let step = std.num.min(if g.multiplicities && face.len()>=3 { 44.0 } else { 16.0 },std.num.max(across*0.45,across-16.0)/std.num.max(1.0,(face.len()-1).to_f32()))
         for k in 0..face.len() {
             let (_,idx) = face[k]
             offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step
@@ -292,6 +292,13 @@ fn align_track(mut t: Track,first: mermaid.Pt,last: mermaid.Pt) {
 fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.Style) {
     let n = g.nodes.len()
     let base = g.groups.len()+n
+    let fan=Vec.filled(if g.multiplicities { n } else { 0 },0u64)
+    if g.multiplicities {
+        for e in g.edges {
+            if e.from_subgraph is .None { fan[e.from.index()]+=1 }
+            if e.to_subgraph is .None { fan[e.to.index()]+=1 }
+        }
+    }
     let offsets = ports(g,b)
     let loops = Vec.filled(base,0u64)
     let lanes = Vec.filled(g.groups.len()*3,0u64)
@@ -335,6 +342,20 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             let er = d.kind=="erDiagram"
             let first = cap(mut d,e.head_from,start,side,sign,col,relation_space(before(op,"--"),er))
             let last = cap(mut d,e.head_to,end,side,back,col,relation_space(after(op,"--"),er))
+            if g.multiplicities && !t.looped && std.f32.abs(along(end,h)-along(start,h))>=100.0 {
+                // Leave a short straight stem for a number beside the marker.
+                let stem=std.num.max(26.0,st.font_pt*1.5+8.0)
+                if u<n && fan[u]>=3 {
+                    let tip=along(start,h)+sign*stem
+                    bend(mut d.scene,h,along(first,h),along(first,!h),tip,along(first,!h),group,stroke)
+                    first=point(h,tip,along(first,!h))
+                }
+                if v<n && fan[v]>=3 {
+                    let tip=along(end,h)+back*stem
+                    bend(mut d.scene,h,tip,along(last,!h),along(last,h),along(last,!h),group,stroke)
+                    last=point(h,tip,along(last,!h))
+                }
+            }
             path.push(point(side,along(start,side)+sign*20.0,along(start,!side)))
             let current = first
             if t.compact {

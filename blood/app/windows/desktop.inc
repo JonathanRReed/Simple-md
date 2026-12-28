@@ -13,6 +13,9 @@ struct Menu {
 };
 static vector<Menu> menus;
 static Menu popup;
+static int recent_section=-1;
+static vector<string> recent;
+constexpr int firstRecent=31000;
 static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -29,8 +32,8 @@ static void post(u32 kind, int tag, u64 id, string text = {}) {
 #include <shlwapi.h>
 #include "shell.inc"
 static void command(u64 host, int tag) {
-    if (tag > 0)
-        post(1, tag, host);
+    if (tag>=firstRecent && size_t(tag-firstRecent)<recent.size()) post(2,0,host,recent[tag-firstRecent]);
+    else if (tag>0) post(1,tag,host);
 }
 static void update_menu(Surface &s) {
     if (!s.hwnd)
@@ -53,9 +56,9 @@ static void update_menu(Surface &s) {
     if (old)
         DestroyMenu(old);
 }
+static const wchar_t *themes[] = {L"System", L"Light", L"Dark"};
 static void settings(Surface &s) {
     HMENU menu = CreatePopupMenu();
-    static const wchar_t *themes[] = {L"System", L"Light", L"Dark"};
     for (int i = 0; i < 3; i++)
         AppendMenuW(menu, preferences[0] == u32(i) ? MF_CHECKED : 0, 1 + i, themes[i]);
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -85,6 +88,7 @@ static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
         s.events.push_back(e);
 }
 #include "access.inc"
+#include "tsf.inc"
 static int keycode(int key) {
     switch (key) {
     case VK_LEFT:
@@ -174,7 +178,11 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETOBJECT:
         if (LONG(lp) == -25) return accessible(s, host, wp, lp);
         break;
+    case WM_IME_STARTCOMPOSITION:
+        if (s.polling) position_editor(s,host);
+        break;
     case WM_IME_COMPOSITION:
+        if (services.store && services.store->host==host && services.store->marked) return 0;
         if (composition(hwnd, host, lp)) return 0;
         break;
     case WM_IME_ENDCOMPOSITION:
@@ -269,6 +277,9 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         event(s, 8, mods() & 2, 0, ch);
         return 0;
     }
+    case WM_RBUTTONDOWN:
+        event(s,4,1<<16,point(GET_X_LPARAM(lp)),point(GET_Y_LPARAM(lp)));
+        return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONUP:

@@ -1,0 +1,32 @@
+#!/usr/bin/python3
+"""Verify the permitted geometry and refusal of unrecognized SVG elements."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import base64
+import io
+import re
+from PIL import Image
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"profile"),WINEDEBUG="-all")
+    note=root/"Note.md"
+    note.write_text("![Wave](wave.svg)")
+    wave=Path("spikes/page/wave.svg").read_text()
+    for i,source in enumerate([wave, wave.replace("<rect",'<script/> <rect'),
+            wave.replace("<rect",'<image href="https://example.invalid/a"/> <rect'),
+            wave.replace('width="160"', 'width="65536"'),wave.replace('fill="#243958"','fill="url(#other)"'),
+            wave.replace('M0 50','M0 50 '+'L1 1 '*2049)]):
+        (root/"wave.svg").write_text(source)
+        output=root/f"{i}.html"
+        subprocess.run(["wine",sys.argv[1],"export",note,"--format=html","-o",output],env=env,check=True,timeout=15)
+        encoded=re.findall('src="data:image/png;base64,([^"]+)',output.read_text())
+        assert len(encoded)==int(i==0),i
+        if not i:
+            image=Image.open(io.BytesIO(base64.b64decode(encoded[0]))).convert("RGB")
+            assert image.getpixel((0,0))==(36,57,88)
+            assert sum(r>210 and g>180 for r,g,b in image.getdata())>200
+    print("Wave ink, script, reference, size, fill and path limits passed.")

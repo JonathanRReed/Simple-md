@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
         steps.write_text("\n".join(actions))
         home=root/str(reduce)
         home.mkdir()
-        run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
+        run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_TEST_REDUCE="0",
             SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),
             capture_output=True,text=True,timeout=20)
         assert not run.returncode,run.stderr[-1000:]

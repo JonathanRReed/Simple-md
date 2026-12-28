@@ -102,6 +102,26 @@ extern "C" u64 sm_table_html(u8 *out, size_t cap) {
     return cap ? copy_bytes(fragment, out, cap) : fragment.size();
 }
 extern "C" u64 editor_op(u64, u64, u64, u64, const wchar_t *, size_t, float *);
+static bool position_ime(Surface &s,float x,float y,float w,float h) {
+    if (!s.hwnd) return false;
+    HIMC context=ImmGetContext(s.hwnd);
+    if (!context) return false;
+    RECT caret{LONG(x*s.scale),LONG(y*s.scale),LONG((x+w)*s.scale),LONG((y+h)*s.scale)};
+    POINT below{caret.left,caret.bottom};
+    COMPOSITIONFORM composition{CFS_POINT,below};
+    CANDIDATEFORM candidate{0,CFS_EXCLUDE,below,caret};
+    BOOL placed=ImmSetCompositionWindow(context,&composition);
+    ImmSetCandidateWindow(context,&candidate);
+    ImmReleaseContext(s.hwnd,context);
+    return placed;
+}
+static void position_editor(Surface &s,u64 host) {
+    if (!s.hwnd || GetFocus()!=s.hwnd) return;
+    auto at=editor_op(host,6,0,0,nullptr,0,nullptr);
+    float rect[4];
+    if (at!=INT64_MAX && editor_op(host,12,at,0,nullptr,0,rect)!=INT64_MAX)
+        position_ime(s,rect[0],rect[1],rect[2],rect[3]);
+}
 static bool composition(HWND hwnd, u64 host, LPARAM flags) {
     HIMC context = ImmGetContext(hwnd);
     if (!context) return false;
@@ -121,12 +141,7 @@ static bool composition(HWND hwnd, u64 host, LPARAM flags) {
 extern "C" u64 blood_ui_set_ime_cursor(u64 host, const UiImeCursor *cursor, u64 n) {
     auto s = surface(host);
     if (!s || !s->hwnd || !n || !cursor->active) return 0;
-    HIMC context = ImmGetContext(s->hwnd);
-    if (!context) return 0;
-    COMPOSITIONFORM pos{CFS_POINT, {LONG(cursor->x * s->scale), LONG((cursor->y + cursor->h) * s->scale)}};
-    BOOL ok = ImmSetCompositionWindow(context, &pos);
-    ImmReleaseContext(s->hwnd, context);
-    return ok;
+    return position_ime(*s,cursor->x,cursor->y,cursor->w,cursor->h);
 }
 
 static string board_file;
@@ -197,14 +212,38 @@ extern "C" u64 sm_board_image(u8 *out, size_t cap) {
     return len;
 }
 
+extern "C" {
+static int64_t output_time() { return GetTickCount64()*1000; }
+#include "../shared/progress.inc"
+u32 sm_retry_export(const u8 *reason,size_t n) {
+    auto text=wide(reason,n);
+    if (offscreen) {
+        static int retries;
+        fprintf(stderr,"export error: %.*s\n",int(n),reason);
+        return sm_output_proof() && !strcmp(getenv("SIMPLEMD_BLOOD_OUTPUT_TEST"),"retry") && !retries++;
+    }
+    return MessageBoxW(GetActiveWindow(),text.c_str(),L"SimpleMD Blood",MB_RETRYCANCEL|MB_ICONERROR)==IDRETRY;
+}
+}
 static bool html_panel;
 extern "C" u64 sm_prepare_drag(const u8 *, size_t, u32 html, u8 *out, size_t cap) {
     // Win32 only needs a filter for the Save dialog. Keep the prepared
     // bytes in Blood until the user chooses an unused file name.
     html_panel = html;
+    if (sm_output_proof()) {
+        static unsigned count;
+        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        return copy_bytes(folder+"/prepared"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++count)+(html?".html":".pdf"),out,cap);
+    }
     return copy_bytes(html ? "Export.html" : "Export.pdf", out, cap);
 }
-extern "C" u64 sm_export_panel(const u8 *, size_t, const u8 *, size_t, u8 *out, size_t cap) {
+extern "C" u64 sm_export_panel(const u8 *dir, size_t n, const u8 *file, size_t m, u8 *out, size_t cap) {
+    if (sm_output_proof()) {
+        static unsigned calls;
+        fprintf(stderr,"prepared: %.*s in %.*s filter %s\n",int(m),file,int(n),dir,html_panel?"public.html":"com.adobe.pdf");
+        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        return copy_bytes(folder+"/result"+std::to_string(++calls)+(html_panel?".html":".pdf"),out,cap);
+    }
     auto path = html_panel ? choose_file(L"HTML\0*.html\0", L"html") : choose_file(L"PDF\0*.pdf\0", L"pdf");
     return copy_bytes(path, out, cap);
 }

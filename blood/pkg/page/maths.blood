@@ -73,14 +73,36 @@ priv fn Maths.load_font(mut m: Maths) needs { Shaper } {
     m.font = .Some(Tight { font, boxes, id })
 }
 
+// A small siunitx vocabulary. Feed it through the existing bounded expander,
+// which observes command boundaries, comments and literal text groups.
+priv fn unit_commands() -> Vec<math.tex.Macro> {
+    let defs: Vec<math.tex.Macro> = []
+    for name in ["qty","SI"] {
+        defs.push(math.tex.Macro { name:name.clone(),arity:2,body:"{#1}\\,\\mathrm{#2}" })
+    }
+    for name in ["unit","si"] {
+        defs.push(math.tex.Macro { name:name.clone(),arity:1,body:"\\mathrm{#1}" })
+    }
+    for pair in ["metre m","meter m","second s","gram g","ampere A","kelvin K","mole mol","candela cd",
+                 "litre L","liter L","minute min","hour h","newton N","joule J","watt W","pascal Pa",
+                 "hertz Hz","volt V","coulomb C","ohm Ω","degreeCelsius ^{∘}C","percent \\%",
+                 "nano n","micro µ","milli m","centi c","kilo k","mega M","giga G","per /","squared ^{2}","cubed ^{3}"] {
+        let parts=pair.split(" ")
+        defs.push(math.tex.Macro { name:parts[0].clone(),body:parts[1].clone() })
+    }
+    move defs
+}
+
 /// Definitions belong to a single expression. The native parser accepts
 /// explicit lengths only as matrix row gaps. Convert those to points with
 /// the same units and font metrics as the layout package.
 fn formula_document(source: str,size: f32,accent_height: f32) -> Option<math.tex.MathDoc> {
     if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
-    let doc: math.tex.MathDoc=if source.contains("\\newcommand") || source.contains("\\renewcommand") {
+    let units=source.contains("\\qty") || source.contains("\\SI") || source.contains("\\unit") || source.contains("\\si{")
+    let doc: math.tex.MathDoc=if units || source.contains("\\newcommand") || source.contains("\\renewcommand") {
         let limits=math.tex.Limits { max_macro_expansions:std.num.min(1000u64,math.tex.MAX_MACRO_EXPANSIONS) }
-        let expanded=math.tex.expand_macros(source,[],limits) catch { math.tex.ParseError => { return .None } }
+        let defs: Vec<math.tex.Macro>=if units { unit_commands() } else { [] }
+        let expanded=math.tex.expand_macros(source,defs,limits) catch { math.tex.ParseError => { return .None } }
         math.tex.parse(expanded,limits) catch { math.tex.ParseError => { return .None } }
     } else { math.tex.parse(source) catch { math.tex.ParseError => { return .None } } }
     for gap in doc.row_gaps {

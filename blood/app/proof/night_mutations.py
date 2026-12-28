@@ -107,7 +107,7 @@ pub fn night_request(id:u64, op:u64, count:u64, value:str) -> bool needs { ui.Ma
     return mac_request(id,op,MAC_NONE,0,count,0,count,std.bytes.of_str(value),[],mut out)==1
 }
 """)
-    patch("drive.blood", '        "client-insert" => {', """
+    patch("drive.blood", '        "client-insert" | "insert-and-click" => {', """
         "night-mark" | "night-cancel" | "night-commit" => {
             let id=d.panes[k].editor.client
             if id==0 || !d.office.headless { return false }
@@ -115,7 +115,7 @@ pub fn night_request(id:u64, op:u64, count:u64, value:str) -> bool needs { ui.Ma
             let count=ui.edit_utf16(rest,0,rest.len(),rest.len()).to_u64()
             return ui.night_request(id,op,count,rest)
         }
-        "client-insert" => {""")
+        "client-insert" | "insert-and-click" => {""")
     patch("native.blood", "pub extern service Mac {", 'pub extern service Mac {\n    fn broken(n:u32) -> u32 = "sm_broken"')
     patch("native/app.m", "void sm_item(", r"""
 uint32_t sm_broken(uint32_t n) {

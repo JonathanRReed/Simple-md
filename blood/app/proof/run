@@ -8,4 +8,15 @@ sed "s#@HERE@#$here#; s#@OUT@#$out#" "$here/steps.in" > "$home/steps"
 SIMPLEMD_BLOOD_HOME="$home/settings" "$1" --headless-drive "$home/steps" > "$out/said.txt" 2>&1 || echo "exit $?" >> "$out/said.txt"
 rm -rf "$home"
 [ "$UPDATE" ] && cp "$out/said.txt" "$here/expected.txt"
-diff "$here/expected.txt" "$out/said.txt" && echo "same as expected: $(wc -l < "$out/said.txt") lines"
+expected="$here/expected.txt"
+if [ -n "$SIMPLEMD_WINE_CLI" ]; then
+    # The heading lands at exactly 100% on both hosts (asserted in steps.in).
+    # Its pixel offset depends on the installed prose font.
+    for f in "$expected" "$out/said.txt"; do
+        sed -E '/hover \[#last-part\]/s/offset [1-9][0-9]+\.[0-9]+ /offset end /' "$f" >"$out/$(basename "$f").positions"
+    done
+    diff "$out/expected.txt.positions" "$out/said.txt.positions" || exit 1
+else
+    diff "$expected" "$out/said.txt" || exit 1
+fi
+echo "same as expected: $(wc -l < "$out/said.txt") lines"

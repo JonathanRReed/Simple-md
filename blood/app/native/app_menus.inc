@@ -88,9 +88,12 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
         statusChoices(@"Editing Mode",@[@"Live Preview",@"Side by Side",@"Source"],8,mode);
         statusChoices(@"Appearance",@[@"System",@"Light",@"Dark"],0,theme);
         [statusMenu addItem:NSMenuItem.separatorItem];
-        NSMenuItem *start=appItem(statusMenu,@"Launch at Login",311);
-        start.enabled=login!=0;
-        start.state=login==2 ? NSControlStateValueOn : NSControlStateValueOff;
+        if (login) {
+            NSString *title=login>=8 ? @"Launch at Login (Change Failed)" :
+                login==3 ? @"Launch at Login (Needs Approval)" : @"Launch at Login";
+            NSMenuItem *start=appItem(statusMenu,title,311);
+            start.state=login%8==2 ? NSControlStateValueOn : login%8==3 ? NSControlStateValueMixed : NSControlStateValueOff;
+        }
         appItem(statusMenu,@"Quit SimpleMD Blood",7);
     }
 }
@@ -103,11 +106,17 @@ void sm_recent(const uint8_t *paths,size_t n,const uint8_t *labels,size_t count,
         dockMenu=[NSMenu new];
         appItem(dockMenu,@"New Window",2);
         NSUInteger i=0;
-        for (NSString *p in [text_of(paths,n) componentsSeparatedByString:@"\n"]) {
-            if (!p.length || i>=titles.count) continue;
+        NSArray<NSString *> *known=[text_of(paths,n) componentsSeparatedByString:@"\n"];
+        NSArray<NSString *> *files=desktopServices() ?
+            [NSDocumentController.sharedDocumentController.recentDocumentURLs valueForKey:@"path"] : known;
+        for (NSString *p in files) {
+            if (i>=12) break;
+            if (!p.isAbsolutePath) continue;
+            NSUInteger at=[known indexOfObject:p];
+            NSString *title=at<titles.count ? titles[at] : p.lastPathComponent;
             if (!i) [dockMenu addItem:NSMenuItem.separatorItem];
             for (NSMenu *parent in @[recent,dockMenu]) {
-                NSMenuItem *item=appItem(parent,titles[i],0);
+                NSMenuItem *item=appItem(parent,title,0);
                 item.representedObject=p;
                 item.toolTip=p.stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath;
             }
@@ -162,6 +171,17 @@ uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t
         if (index>=list.numberOfItems) return 0;
         NSMenuItem *item=[list itemAtIndex:index];
         if (item.target!=target || item.action!=(which<3 ? @selector(pick:) : @selector(selectPreference:))) return 0;
+        if (enabled==2) {
+            if (which<2 || which>4 || !item.enabled || item.tag!=tag || ![item.title isEqual:text_of(title,length)]) return 0;
+            if (which==2 && ![@[@1,@3,@311] containsObject:@(tag)]) return 0;
+            // Detached NSMenu still routes its action through NSApplication.
+            if (!NSApp) {
+                [NSApplication sharedApplication];
+                [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+            }
+            [list performActionForItemAtIndex:index];
+            return 1;
+        }
         if (which<2 && tag==0) {
             NSString *path=item.representedObject;
             if (!path.isAbsolutePath || ![item.toolTip isEqual:path.stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath]) return 0;

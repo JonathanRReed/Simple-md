@@ -11,7 +11,13 @@ details = article('<details className="fake" open>\n\n<summary>Title</summary>\n
                   '**child** <a href="javascript:run()" onClick={run()}>link</a>\n\n</details>', "mdx")
 assert "<p>Title</p><p><strong>child</strong> link</p>" in details, details
 assert not any(token in details for token in ["fake", "className", "onClick", "run()", "javascript:"])
-assert article(r'$`\sqrt{\$4}`$') == r'<p><code class="math-inline">\sqrt{\$4}</code></p>'
+author=article('See <a href="https://example.invalid/guide" className="ignored" onClick={run()}>guide</a> and <a href={target}>dynamic</a>.',"mdx")
+assert '<a rel="noreferrer" href="https://example.invalid/guide">guide</a>' in author,author
+assert author.count("<a ")==1 and "dynamic" in author and not any(x in author for x in ["className","ignored","run()","target"]),author
+assert article(r'$`\sqrt{\$4}`$') == (
+    '<p><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">'
+    '<msqrt><mrow><mi mathvariant="normal">$</mi><mn>4</mn></mrow></msqrt></math>'
+    r'<code class="math-inline">\sqrt{\$4}</code></p>')
 
 
 def scan(count):

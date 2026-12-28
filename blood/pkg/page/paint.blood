@@ -263,6 +263,18 @@ fn Page.block_len(p: Page, b: Block) -> u64 { p.index.at(b.i).entry.len }
 fn Page.paint_range(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], from: u64, to: u64, color: u32, through: bool, mut out: Picture) needs { Shaper } {
     let (a, z) = p.shown_range(b, from, to)
     if a >= z { return }
+    for pic in b.laid.pics {
+        if !is_chart(pic.path) { continue }
+        let .Some(chart)=p.room.charts.get_view(pic.path) else { continue }
+        let i=pic.area.to_u64()
+        let scale=pic.w/chart.w
+        for l in chart.labels {
+            if pic.at+l.to<=a || pic.at+l.from>=z { continue }
+            let r=l.box
+            let at=Rect { x:shifts[i]+pic.x+r.x*scale,y:y+pic.y+r.y*scale,w:r.w*scale,h:r.h*scale }
+            out.over.push(Quad { at,clip:clips[i],fill:(color & 0xffffff00) | 90,edge:0,line:0.0,radii:[2.0,2.0,2.0,2.0] })
+        }
+    }
     for r in b.laid.rows {
         if r.to <= a || r.from >= z || y + r.top + r.height < 0.0 || y + r.top > p.height { continue }
         let i = r.area.to_u64()

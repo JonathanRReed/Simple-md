@@ -65,6 +65,13 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
         p.stage.quad(plain(tip,tip,page.solid(frame_color(p.theme),255),page.solid(p.theme.rule,255),CORNER),true)
         let _=p.stage.say(COUNT_LIMIT,tip.x+PANEL,tip.y+20.0,CAPTION,400,ink,tip,true)
     }
+    if (p.keep_info || p.info) && !p.outline.open && p.picker.kind==0 && p.editor.client==0 &&
+        !p.summary.headings.is_empty() && p.split.id==0 && r.x>=44.0 {
+        let button=box(8.0,r.y,28.0,28.0)
+        if !p.keep_info { p.stage.quad(plain(button,button,page.solid(frame_color(p.theme),p.info_opacity),0,CORNER),true) }
+        p.stage.symbol("list.bullet",button.x+6.0,button.y+6.0,16.0,link,button,ICON,true)
+        p.buttons.push(Press { at:button,act:.OutlineButton })
+    }
     let x = r.x+PANEL
     for text in [label,time,tasks.clone()] {
         x += p.stage.say(text,x,r.y+18.0,CAPTION,400,if text==tasks { link } else { ink },r,true)+16.0
@@ -104,7 +111,7 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let w = std.num.min(448.0,p.w-48.0)
     let x = std.f32.floor((p.w-w)*0.5)
     let home = p.path == ""
-    let offer=home && p.offer!=.Hidden
+    let offer=home && (p.import_offer!="" || p.offer!=.Hidden)
     let extra=if offer { 44.0f32 } else { 0.0 }
     let more=home && count>5 && p.h-p.top-extra>=272.0
     let rows = std.num.min(std.num.min(5u64,count), (std.num.max(p.h-p.top-extra-if more { 228.0 } else { 184.0 },0.0)/44.0).to_u64())
@@ -124,7 +131,14 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
         p.start_action(box(x+half+PANEL,action,half,40.0),if forget { "Remove from Recents" } else { "OK" },"",
             if forget { "minus.circle" } else { "checkmark" },.OpenProblem { forget })
     }
-    if offer {
+    if home && p.import_offer!="" {
+        let rect=box(x,action+48.0,w-60.0,36.0)
+        let skip=box(x+w-54.0,rect.y,54.0,36.0)
+        let _=p.stage.say(p.import_offer,x,rect.y+23.0,13.0,500,page.solid(p.theme.link,255),rect,false)
+        let _=p.stage.say("Skip",skip.x+20.0,skip.y+23.0,13.0,400,muted,skip,false)
+        p.buttons.push(Press { at:rect,act:.ImportSettings })
+        p.buttons.push(Press { at:skip,act:.SkipImport })
+    } else if offer {
         let setting=p.offer==.Pending
         let rect=box(x,action+48.0,w-72.0,36.0)
         let hide=box(x+w-60.0,rect.y,60.0,36.0)

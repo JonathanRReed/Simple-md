@@ -72,8 +72,24 @@ pub fn Page.search_on(mut p: Page, tree: markdown.Tree, now: text.Content, mut s
         let needle: [u8] = if side.leaf.kind==markdown.CODE { s.folded } else { s.prose }
         let start = p.source_of(f.from)
         let at: u64 = 0
+        let item: u64 = 0
         loop {
             let a = std.bytes.find(d, at, d.len(), needle)
+            // A formula occupies one object in the line. Merge those hits in
+            // reading order so the next-match search can still use binary search.
+            while item<shown.items.len() && shown.items[item].at.to_u64()<a {
+                let pos=shown.items[item].at
+                if pos.to_u64()>=at && shown.items[item].thing is .Formula { source,.. } {
+                    let raw=std.bytes.of_str(source)
+                    if !s.exact { raw=folded(raw) }
+                    if std.bytes.find(raw,0,raw.len(),s.folded)<raw.len() {
+                        let from=f.from+shown.source_of(pos,false).saturating_sub(start)
+                        let to=f.from+shown.source_of(pos+3,true).saturating_sub(start)
+                        if to>from { p.matches.push(Match { from,to }) }
+                    }
+                }
+                item+=1
+            }
             if a >= d.len() { break }
             at = a + needle.len()
             let from = f.from + shown.source_of(a.to_u32(), false).saturating_sub(start)

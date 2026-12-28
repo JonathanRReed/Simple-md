@@ -15,6 +15,8 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    folder_button:bool=false
+    import_offer:str=""
     offer:Offer=.Hidden
     motion:Motion=Motion {}
     task_focus: u64 = 0
@@ -146,7 +148,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 
@@ -262,7 +264,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.top > 0.0 {
         let strip = box(0.0,0.0,p.w,if p.find.open { down } else { p.top })
         p.stage.quad(plain(strip,strip,page.solid(frame_color(p.theme),255),0,0.0),true)
-        let right=if !p.ready { 84.0 } else if p.w<=514.0 { 196.0 } else if p.w<=679.0 { 242.0 } else { 426.0 }
+        let right:f32=if !p.ready { 84.0 } else if p.w<=514.0 { 196.0 } else if p.w<=679.0 { 242.0 } else { 426.0 }
+        if p.folder_button { right+=30.0 }
         if p.single && p.path != "" && p.w>right+144.0 {
             let title = p.stage.fitted(name_of(p.path),p.w-right-96.0,CAPTION,400,ink)
             let width = p.stage.measure_hint(title,ink)

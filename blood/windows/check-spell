@@ -1,0 +1,24 @@
+#!/usr/bin/python3
+"""Observe typo ranges after a supplementary character with a disposable word list."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    home=root/"profile"
+    home.mkdir()
+    (home/"config").write_text("autosave=false\nspellcheck=true\n")
+    words=root/"words.txt"
+    words.write_text("ferry\npier\n")
+    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=tmp,
+             SIMPLEMD_BLOOD_WORDLIST=str(words))
+    note=root/"Page.md"
+    note.write_text("🌙 fery pier.")
+    steps=root/"steps"
+    steps.write_text(f"open {note}\nmenu 51\nreader-idle\nspelling-pass\nsource-at 6\nspelling-choices\nmenu 204\nsource-bytes 🌙␠ferry␠pier.\nmenu 54\nsource-bytes 🌙␠fery␠pier.")
+    subprocess.run(["wine",sys.argv[1],"--headless-drive",steps],env=env,check=True,timeout=12)
+    assert note.read_text()=="🌙 fery pier."
+    print("Suggestion after emoji, replacement, undo and original passed.")

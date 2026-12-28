@@ -11,7 +11,8 @@ import time
 
 assert sys.platform == "linux" and os.getenv("SIMPLEMD_XVFB") == "1"
 app = Path(sys.argv[1]).resolve()
-print("Wine CPU path", os.getloadavg(), flush=True)
+bare = "--bare" in sys.argv[2:]
+print("Bare window" if bare else "Wine CPU path", os.getloadavg(), flush=True)
 def tool(*args):
     return sp.check_output(["xdotool", *args], text=True, timeout=10).strip()
 
@@ -48,6 +49,10 @@ for scale in (1,2):
                 tool("windowfocus","--sync",wid)
                 tool("mousemove","--window",wid,str(420*scale),str(400*scale))
                 time.sleep(.4)
+                if bare:
+                    status = Path(f"/proc/{proc.pid}/status").read_text()
+                    memory.append(round(int(re.search(r"VmRSS:\s+(\d+)",status)[1])/1024,1))
+                    continue
                 def series(label, samples, command):
                     def values():
                         return re.findall(r"^"+label+r" (\d+)$",log.read_text(),re.M)
@@ -70,6 +75,7 @@ for scale in (1,2):
                 proc.terminate()
                 proc.wait(timeout=8)
     print(scale,"x", "bytes", size, "start ms", startup, "RSS MiB", memory, flush=True)
+    if bare: continue
     for label, samples in [("typing",keys),("wheel",wheel)]:
         print(label, "ms", len(samples), "median", statistics.median(samples), "p95", sorted(samples)[28], flush=True)
 print("end",os.getloadavg())

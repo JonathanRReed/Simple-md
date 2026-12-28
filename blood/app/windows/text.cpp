@@ -66,6 +66,7 @@ struct Text {
     vector<u32> bytes, ends, colors;
     vector<Line> lines;
     vector<float> bases, top, advances;
+    vector<float> slices;
     ~Text() {
         if (layout)
             layout->Release();
@@ -189,6 +190,8 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         return 0;
     if (how & 2)
         layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    else
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
     if (tab > 0)
         layout->SetIncrementalTabStop(tab);
     u32 from = 0;
@@ -248,18 +251,36 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         u32 end = pos + m.length - m.trailingWhitespaceLength;
         if (end > pos && FAILED(layout->HitTestTextPosition(end - 1, TRUE, &left, &top, &hit)))
             left = t->advances[end] - t->advances[pos];
-        Line line{t->bytes[pos], t->bytes[pos + m.length], 0, 0, left, 0, 0};
-        while (run < count && runs[run].to <= line.from) ++run;
-        for (u32 k = run; k < count; ++k) {
-            line.up = std::max(line.up, runs[k].box_up);
-            line.down = std::max(line.down, runs[k].box_down);
-            if (runs[k].to >= line.to) break;
+        // Some DirectWrite hosts report one over-wide row for an
+        // unbroken token. Break only between clusters, and use the same
+        // origin in drawing, hit testing, selection and export.
+        u32 next=pos+m.length;
+        for (u32 start=pos;start<next;) {
+            u32 stop=next;
+            float origin=t->advances[start]-t->advances[pos];
+            if (!(how&2) && width>0 && left-origin>width+0.5f && start<end) {
+                auto &a=t->advances;
+                auto it=std::upper_bound(a.begin()+start,a.begin()+end+1,a[start]+width);
+                if (it!=a.begin()+end+1) {
+                    auto first=std::lower_bound(a.begin()+start,it,*(it-1));
+                    stop=(first==a.begin()+start ? it : first)-a.begin();
+                }
+            }
+            float length=stop==next ? left-origin : t->advances[stop]-t->advances[start];
+            Line line{t->bytes[start], t->bytes[stop], 0, 0, length, 0, 0};
+            while (run < count && runs[run].to <= line.from) ++run;
+            for (u32 k = run; k < count; ++k) {
+                line.up = std::max(line.up, runs[k].box_up);
+                line.down = std::max(line.down, runs[k].box_down);
+                if (runs[k].to >= line.to) break;
+            }
+            if (t->lines.size() < cap) out[t->lines.size()] = line;
+            t->lines.push_back(line);
+            t->top.push_back(y);
+            t->bases.push_back(y+m.baseline);
+            t->slices.push_back(start==pos && stop==next ? -1.f : origin);
+            start=stop;
         }
-        if (t->lines.size() < cap)
-            out[t->lines.size()] = line;
-        t->lines.push_back(line);
-        t->top.push_back(y);
-        t->bases.push_back(y + m.baseline);
         y += m.height;
         pos += m.length;
     }
@@ -290,7 +311,7 @@ extern "C" float smt_caret(u32 id, u32 i, u32 at) {
     DWRITE_HIT_TEST_METRICS hit{};
     float x = 0, y;
     u32 offset = t->units(std::max(line.from, at));
-    if (FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
         return t->advances[offset] - t->advances[t->units(line.from)];
     return x;
 }
@@ -300,7 +321,7 @@ extern "C" u32 smt_at(u32 id, u32 i, float x) {
         return 0;
     BOOL trailing = FALSE, inside = FALSE;
     DWRITE_HIT_TEST_METRICS hit{};
-    if (FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
         !hit.length || u64(hit.textPosition) + hit.length >= t->bytes.size()) {
         auto &line = t->lines[i];
         u32 first = t->units(line.from), end = t->units(line.to);
@@ -328,7 +349,7 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
         return 0;
     DWRITE_HIT_TEST_METRICS hits[32];
     UINT32 count = 0;
-    if (FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
                                            &count)) || !count) {
         out[0] = smt_caret(id, i, from);
         out[1] = smt_caret(id, i, to);
@@ -344,9 +365,11 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
 
 // The page positions each prepared line separately. Only draw glyphs
 // whose baseline belongs to that line, into the CPU bitmap.
+extern void pdf_glyphs(const DWRITE_GLYPH_RUN &,float,float,float,u32);
 struct Renderer final : IDWriteTextRenderer {
     IDWriteBitmapRenderTarget *bitmap = nullptr;
     Text *text = nullptr;
+    bool paper=false, direct=false;
     float base = 0, scale = 1;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         *out = nullptr;
@@ -379,6 +402,7 @@ struct Renderer final : IDWriteTextRenderer {
         u32 c = i < text->colors.size() ? text->colors[i] : 255;
         if (!(c & 255))
             return S_OK;
+        if (paper) pdf_glyphs(*run,x,y,scale/2,c);
         // Wine 9 scales the em size but leaves origins and advances
         // unscaled at 2x. Give the target physical pixels throughout.
         DWRITE_GLYPH_RUN physical = *run;
@@ -419,11 +443,49 @@ struct Spare {
     ~Spare() { if (bitmap) bitmap->Release(); }
 };
 static Spare spare;
+// The map is local to the UI thread. Each window releases its target on
+// resize or close. A nested export still obtains a separate print surface.
+static auto &targets() {
+    static auto *table=new std::map<void *,IDWriteBitmapRenderTarget *>;
+    return *table;
+}
+u8 *open_pixels(int w,int h) {
+    IDWriteBitmapRenderTarget *target=nullptr;
+    if (!interop || !params || h<2 || FAILED(interop->CreateBitmapRenderTarget(nullptr,w,h,&target))) return nullptr;
+    HDC dc=target->GetMemoryDC();
+    DIBSECTION dib{};
+    if (GetObjectW(GetCurrentObject(dc,OBJ_BITMAP),sizeof dib,&dib)==sizeof dib &&
+        dib.dsBm.bmBits && dib.dsBm.bmBitsPixel==32 && dib.dsBm.bmWidthBytes==4*w &&
+        dib.dsBm.bmHeight==h && dib.dsBmih.biCompression==BI_RGB) {
+        // GetObject can report a positive biHeight for a top-down DIB.
+        // Check channel order and orientation before exposing the pointer.
+        auto pixels=static_cast<u8 *>(dib.dsBm.bmBits);
+        if (SetPixelV(dc,0,0,RGB(1,2,3)) && SetPixelV(dc,0,h-1,RGB(9,8,7)) && GdiFlush() &&
+            pixels[0]==3 && pixels[1]==2 && pixels[2]==1 && pixels[4ULL*w*(h-1)]==7) {
+            targets()[pixels]=target;
+            return pixels;
+        }
+    }
+    target->Release();
+    return nullptr;
+}
+void close_pixels(u8 *pixels) {
+    auto it=targets().find(pixels);
+    if (it==targets().end()) return;
+    it->second->Release();
+    targets().erase(it);
+}
 extern "C" void *begin_text(int w, int h, float scale, void *pixels) {
     if (!interop || !params)
         return nullptr;
     auto r = new Renderer();
     r->scale = scale;
+    if (auto it=targets().find(pixels);it!=targets().end()) {
+        r->direct=true;
+        r->bitmap=it->second;
+        r->bitmap->SetPixelsPerDip(1);
+        return r;
+    }
     if (spare.bitmap && spare.w == w && spare.h == h) {
         r->bitmap = spare.bitmap;
         spare.bitmap = nullptr;
@@ -448,6 +510,11 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
     HDC dc = r->bitmap->GetMemoryDC();
     int saved = SaveDC(dc);
     IntersectClipRect(dc, l * r->scale, top * r->scale, (l + w) * r->scale, (top + h) * r->scale);
+    if (t->slices[line]>=0) {
+        IntersectClipRect(dc,LONG(x*r->scale),LONG(top*r->scale),
+                          LONG((x+t->lines[line].width)*r->scale),LONG((top+h)*r->scale));
+        x-=t->slices[line];
+    }
     t->layout->Draw(nullptr, r, x, y - t->bases[line]);
     RestoreDC(dc, saved);
 }
@@ -455,6 +522,12 @@ extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
     auto r = static_cast<Renderer *>(context);
     if (!r)
         return;
+    if (r->direct) {
+        GdiFlush();
+        for (size_t i=3;i<4ULL*w*h;i+=4) pixels[i]=255;
+        delete r;
+        return;
+    }
     HDC dc = r->bitmap->GetMemoryDC();
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
@@ -494,6 +567,7 @@ extern "C" u64 smt_word(const u8 *p, u64 n, u32 at) {
 extern "C" HDC paper_dc(void *context, float scale) {
     auto renderer = static_cast<Renderer *>(context);
     renderer->scale = scale;
+    renderer->paper=true;
     return renderer->bitmap->GetMemoryDC();
 }
 

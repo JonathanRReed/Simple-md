@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
         output(kind,False)
     print("64 MiB unique image bytes with aliases and one byte over passed",flush=True)
 
+    advice=b"Choose a new name" if os.getenv("SIMPLEMD_WINE_CLI") else b"--force"
     dest=root/"race.html"
     args=[exe,"export",note,"--format","html","-o",dest]
     note.write_text("# Wait\n\n"+("Ferry crossing.\n\n"*2500))
@@ -58,8 +59,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert proc.poll() is None and time.monotonic()<end
         with dest.open("x") as f:
             f.write("winner")
-        assert b"--force" in proc.communicate(timeout=12)[1] and proc.returncode==1
+        assert advice in proc.communicate(timeout=12)[1] and proc.returncode==1
     note.write_bytes(b"\x00")
-    assert b"--force" in subprocess.run(args,env=env,capture_output=True).stderr
+    assert advice in subprocess.run(args,env=env,capture_output=True).stderr
     assert dest.read_text()=="winner" and not list(root.glob(".simplemd.*"))
     print("preflight and competing writer passed")

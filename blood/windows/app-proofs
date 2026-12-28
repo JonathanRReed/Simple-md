@@ -6,7 +6,7 @@ inventory() {
         sed -n '/^names = """/,/^""".split()/p' linux/app-proofs | sed '1d;$d'
         cat <<'NAMES'
 cli_export export_details github_writing github_articles image_budget
-daily_static daily_formulas daily_mdx mdx_writing daily_web fault_panel_matrix
+daily_static daily_formulas daily_mdx mdx_writing daily_web panel_matrix
 night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch
 night_motion night_navigation night_offer night_quick night_screen night_side night_source
 night_spelling night_tabs night_tracks night_vim night_vim_keys
@@ -23,6 +23,8 @@ mkdir -p build/wine-bin
 export SIMPLEMD_LIVE_PICTURES="$(mktemp -d "$PWD/build/wine-live.XXXXXXXX")"
 cat >build/wine-bin/app <<'SH'
 #!/bin/sh
+# Wine drops Unix HOME. Pass the disposable home selected by each case.
+export WINEHOME="$HOME"
 exec wine "$WINE_APP" "$@"
 SH
 if ! command -v magick >/dev/null; then

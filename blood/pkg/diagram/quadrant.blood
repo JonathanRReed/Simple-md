@@ -37,6 +37,7 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         let t = row.text.replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<sub>","").replace("</sub>","").replace("**","").replace("`","")
         let key = part(t)
         let v = after(t," ")
+        if row.at.line==a.header || key=="classDef" || key=="title" || key=="title:" { continue }
         if key=="x-axis" || key=="y-axis" {
             let x = key=="x-axis"
             let start = if v.ends_with("-->") { "${before(v,"-->")} ⟶" } else { before(v,"-->") }
@@ -51,7 +52,7 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
                 }
             }
             caption(mut d,m,row.at,after(v,"-->"),if x { 550.0 } else { 54.0 },if x { 462.0 } else { 70.0 },st.text,false)
-        } else if key.starts_with("quadrant-") {
+        } else if key=="quadrant-1" || key=="quadrant-2" || key=="quadrant-3" || key=="quadrant-4" {
             let right = key=="quadrant-1" || key=="quadrant-4"
             let top = key=="quadrant-1" || key=="quadrant-2"
             let text = clean(v).replace("\n"," ")
@@ -61,7 +62,7 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             caption(mut d,m,row.at,text,pos.x,pos.y,st.muted,true)
         } else if t.contains("[") {
             let vs = values(t)
-            if vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
+            if before(t,":").is_empty() || !t.contains(":") || vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
                 problem(mut d,row.at.line,"expected [x,y] in the unit square")
                 break
             }
@@ -92,33 +93,72 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             box(mut d,x-radius,y-radius,2.0*radius,2.0*radius,col,radius)
             radius+=width
             occupied.push(mermaid.Rect.new(x-radius,y-radius,2.0*radius,2.0*radius))
-            let size = m.measure_line(name,mermaid.FontSpec { size_pt:st.font_pt })
-            if points==0 {
-                for l in d.scene.labels { occupied.push(mermaid.Rect.new(l.x,l.y,l.w,l.h)) }
-            }
-            let pos = available(occupied,x,y,size)
-            if pos.y>450.0 { segment(mut d,x,y,pos.x+pos.w/2.0,pos.y,st.muted) }
-            caption(mut d,m,row.at,name,pos.x+pos.w/2.0,pos.y,st.text,false)
-            occupied.push(pos)
             d.items.push(Item { role:"point",text:move name,values:move vs,at:row.at })
             points+=1
             if points>600 { problem(mut d,row.at.line,"expected at most 600 points")
                 break }
+        } else {
+            problem(mut d,row.at.line,"expected a label and [x,y]")
+            return
         }
     }
+    if d.line>0 { return }
+    if points==0 { problem(mut d,a.header,"expected a point")
+        return }
+    // Reserve every dot before placing the first label. If long names
+    // cannot sit beside their dots, use a numbered key for the whole plot.
+    let labels: Vec<mermaid.Rect>=[]
+    for key in [false,true] {
+        let used=occupied.clone()
+        for l in d.scene.labels { used.push(mermaid.Rect.new(l.x,l.y,l.w,l.h)) }
+        used.push(mermaid.Rect.new(348.0,70.0,4.0,360.0))
+        used.push(mermaid.Rect.new(120.0,248.0,460.0,4.0))
+        labels.clear()
+        for item in d.items {
+            if item.role!="point" { continue }
+            let i=labels.len()
+            let text=if key { "${i+1}" } else { item.text.clone() }
+            let size=m.measure_line(text,mermaid.FontSpec { size_pt:st.font_pt })
+            let .Some(pos)=available(used,occupied[i],size) else { break }
+            used.push(pos)
+            labels.push(pos)
+        }
+        if labels.len()!=points { continue }
+        let i:u64=0
+        let y:f32=494.0
+        let x:f32=16.0
+        for item in d.items {
+            if item.role!="point" { continue }
+            let r=labels[i]
+            let text=if key { "${i+1}" } else { item.text.clone() }
+            caption(mut d,m,item.at,text,r.center().x,r.y+1.0,st.text,false)
+            if key {
+                let name="${i+1}  ${item.text}"
+                let w=seq_width(name,m,st.font_pt)+24.0
+                if x+w>640.0 && x>16.0 { y+=st.font_pt*1.65; x=16.0 }
+                caption(mut d,m,item.at,name,x+w/2.0,y,st.text,false)
+                x+=w
+            }
+            i+=1
+        }
+        return
+    }
+    problem(mut d,a.header,"points too close to label")
 }
 
-// Try the two nearest baselines first. A crowded plot gets a callout below it.
-fn available(used: Vec<mermaid.Rect>,x: f32,y: f32,size: mermaid.TextBox) -> mermaid.Rect {
-    let w = size.w+4.0
-    let h = size.h+2.0
-    for delta in [6.0f32, -22.0,26.0, -42.0,46.0, -62.0] {
-        let r = mermaid.Rect.new(x-w/2.0,y+delta,w,h)
-        if r.y<70.0 || r.y+h>430.0 { continue }
-        let free = for prior in used {
-            if prior.overlaps(r,0.0) { break false }
-        } else { true }
-        if free { return r }
+priv fn available(used: Vec<mermaid.Rect>,dot: mermaid.Rect,size: mermaid.TextBox) -> Option<mermaid.Rect> {
+    let w=size.w+4.0
+    let h=size.h+2.0
+    let x=dot.center().x
+    let y=dot.center().y
+    for (left,top) in [(x-w/2.0,dot.bottom()+2.0),(x-w/2.0,dot.y-h-2.0),
+                       (dot.right()+2.0,y-h/2.0),(dot.x-w-2.0,y-h/2.0),
+                       (dot.right()+2.0,dot.bottom()),(dot.x-w-2.0,dot.bottom()),
+                       (dot.right()+2.0,dot.y-h),(dot.x-w-2.0,dot.y-h)] {
+        let r=mermaid.Rect.new(left,top,w,h)
+        if r.y<64.0 || r.bottom()>436.0 || r.x<6.0 || r.right()>634.0 { continue }
+        let free=for prior in used { if prior.overlaps(r,0.0) { break false } } else { true }
+        if free { return .Some(r) }
     }
-    mermaid.Rect.new(120.0,490.0+used.len().to_f32()*h,w,h)
+    .None
 }

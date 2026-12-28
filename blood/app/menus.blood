@@ -450,7 +450,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         Mac.state(tag,if writing { 1 } else { 0 },0)
     }
     Mac.state(TASK,if writing || (!now.panel && now.reader && now.writable) { 1 } else { 0 },0)
-    for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
+    for tag in ROW_ABOVE..PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
+    Mac.state(PLAIN_PASTE,if writing || now.field { 1 } else { 0 },0)
     for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
     for tag in [UNDO_SELECTION,REDO_SELECTION] { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
     Mac.state(COMPLETE_LINK,if writing { 1 } else { 0 },0)
@@ -504,7 +505,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
 // different character, use the hardware key on the unhandled event only.
 fn physical_command(code:i32,mods:u32) -> i32 {
     match mods&15 {
-        3 => match code { 33=>PREV_TAB, 30=>NEXT_TAB, _=>0 }
+        3 => match code { 33=>PREV_TAB, 30=>NEXT_TAB, 31=>QUICK, 17=>REOPEN_TAB, _=>0 }
         5 => match code {
             3=>REPLACE, 8=>COPY_SOURCE, 14=>FIND_SELECTED
             29=>READ_MODE, 18=>LIVE, 19=>SIDE, 20=>SOURCE
@@ -512,6 +513,10 @@ fn physical_command(code:i32,mods:u32) -> i32 {
             _=>0
         }
         7 => match code { 31=>OUTLINE,9=>PASTE_MARKDOWN,_=>0 }
+        9 => match code {
+            29=>BODY,18=>HEADING,19=>BODY+2,20=>BODY+3,21=>BODY+4,23=>BODY+5,22=>BODY+6
+            _=>0
+        }
         _=>0
     }
 }

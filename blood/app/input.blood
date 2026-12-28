@@ -23,7 +23,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
         if same { picked = p.page.picked }
         p.page.forget_all()
     }
-    let x = page.Page.open(move read, p.theme.clone(), folder_of(p.path), p.column(), p.room(), p.scale)
+    let x = page.Page.open(move read, p.theme.clone(), if p.path=="" { "" } else { folder_of(p.path) }, p.column(), p.room(), p.scale)
     x.picked = picked
     x.room.web = std.mem.take(mut p.page.room.web)
     x.room.charts = std.mem.take(mut p.page.room.charts)
@@ -31,7 +31,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
     if p.outline.open { p.outline.load(paper) }
     p.damaged = paper.content().file().damaged_at is .Some(_)
     p.revision += 1
-    if !same { p.reader_focus=false }
+    if !same { p.reader_focus=false; p.rail.focus=.None }
     p.note=NotePopup {}
     p.previous_ranges.clear()
     p.later_ranges.clear()
@@ -196,9 +196,30 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             if button.act is .LoadRight && d.pane_of(d.panes[k].split.id,0) is .Some(j) { return d.panes[j].allow_pictures() }
         }
     }
+    if ev.kind==4 && d.panes[k].picker.kind==0 {
+        let x=ev.a.to_f32()/16.0
+        let y=ev.b.to_f32()/16.0
+        for button in d.panes[k].buttons {
+            if !button.at.holds(x,y) { continue }
+            if button.act is .OutlineButton { return d.command(papers,OUTLINE,host,jobs) }
+            if button.act is .HeadingButton { row } && d.panes[k].outline.open && d.panes[k].outline.reload_at==0 {
+                d.panes[k].outline.cursor=row
+                d.panes[k].outline.focus=true
+                Mac.picker(host,1)
+                return d.command(papers,HEADING_LINK,host,jobs)
+            }
+        }
+    }
+    if (ev.kind==4 || ev.kind==6) && d.panes[k].rail.focus is .Some(_) {
+        d.panes[k].rail.focus=.None
+        d.panes[k].hover=""
+        d.panes[k].dirty=true
+    }
     if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
     if ev.kind==7 && ev.a==27 && d.panes[k].drag is .RailDrag { .. } {
         d.panes[k].drag=.Nothing
+        d.panes[k].hover=""
+        d.panes[k].dirty=true
         return
     }
     if d.panes[k].tab_focus!=0 && d.tab_key(k,ev) { return }
@@ -474,6 +495,9 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         if ev.kind==7 && ev.a==27 { return }
     }
     if ev.kind==7 && p.ready && !p.part && !p.split.routing && !p.find.open && !p.outline.focus {
+        if (p.rail.focus.is_some() || ev.a==63241) && ev.mods&13==0 {
+            if paper_of(papers,p.id) is .Some(i) && p.rail_key(papers[i],ev.a,ev.mods&2!=0 || ev.a==25) { return }
+        }
         if (ev.a==9 || ev.a==25) && ev.mods & 13==0 && p.focus_note(ev.mods & 2!=0 || ev.a==25) { return }
         if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
             if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0,jobs) }
@@ -654,6 +678,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                     for i in 0..o.settings.recent.len() {
                         if o.settings.recent[i].path!=p.path { continue }
                         let _=try o.settings.recent.remove(i)
+                        if o.associations.native { Mac.change_recents(2,p.path) }
                         o.list_recent()
                         break
                     }
@@ -663,8 +688,19 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             .MakeDefault => {
                 if o.associations.clock is .Some(t) { o.associations.request(t,o.settings.dismissed) }
             }
+            .ImportSettings => {
+                if std.mem.take(mut o.settings.old) is .Some(old) {
+                    o.settings.imported=true
+                    if o.settings.fresh && o.settings.prefs==(Preferences {}) { o.settings.prefs=old.prefs }
+                    if o.settings.recent.is_empty() {
+                        for path in old.paths { o.settings.recent.push(Recent { path:path.clone(),place:0,down:0.0 }) }
+                        o.list_recent()
+                    }
+                }
+            }
+            .SkipImport => { o.settings.old=.None; o.settings.imported=true }
             .HideOffer => o.settings.dismissed=true
-            .MoreRecent => ()
+            .MoreRecent | .OutlineButton | .HeadingButton { .. } => ()
             .New => p.editor.commands.push(SOURCE)
             .LoadRight => ()
             .LoadPictures => p.allow_pictures()
@@ -690,6 +726,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if !p.ready { return }
     let at = y - down
     if x>=0.0 && x<22.0 && !p.split.routing && p.has_rail() {
+        p.rail_hover(papers,x,y)
         p.drag=.RailDrag { start:y,moved:false }
         return
     }
@@ -702,7 +739,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
         return
     }
     let target = p.page.under(x,at)
-    if target is .Picture { path } && page.is_chart(path) && p.photos.loaded(path) {
+    if target is .Picture { path } && page.is_chart(path) && p.photos.loaded(path) && p.page.chart_label_at(x,at,.Letter) is .None {
         return p.view_chart(path)
     }
     if target is .Press { what } {
@@ -780,10 +817,10 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     p.drag = .Nothing
     p.dirty = true
     if was is .RailDrag { start,moved } {
+        p.hover=""
         if moved { p.scrub(y-p.down()) }
         else if p.rail_hit(start-p.down()) is .Some(target) && paper_of(papers,p.id) is .Some(i) {
-            p.pause_tail()
-            p.page.navigate(papers[i].syntax(),papers[i].content(),target,8.0)
+            p.jump_to_mark(papers[i],target)
         } else { p.scrub(start-p.down()) }
         return
     }
@@ -793,7 +830,9 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     let under = p.page.under(x,y-p.down())
     if under is .Link { url, note, .. } { p.follow(mut o,papers,url,note,jobs) }
     else if under is .Hint { full } { p.tell(full) }
-    else if under is .Picture { path } && !page.is_chart(path) && p.photos.loaded(path) { p.view_picture() }
+    else if under is .Picture { path } && p.photos.loaded(path) {
+        if page.is_chart(path) { p.view_chart(path) } else { p.view_picture() }
+    }
 }
 
 /// A place in a document to come back to.
@@ -964,7 +1003,8 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
         return
     }
     if p.ready && !p.find.focus && !p.find.open && (mods==0 || mods==2) && paper_of(papers,p.reader_id()) is .Some(i) {
-        if p.page.reader_control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
+        if p.rail.focus is .None && p.page.reader_control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
+        if (key==9 || key==25) && p.rail_key(papers[i],key,mods&2!=0 || key==25) { return }
     }
     if key == 27 { return p.close_find() }
     if p.find.focus {
@@ -1183,7 +1223,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
     }
     match tag {
         LOGIN_ITEM => {
-            let wanted= !d.office.login.registered
+            let wanted= !d.office.login.registered && !d.office.login.approval
             d.login_change(wanted)
             return
         }
@@ -1221,6 +1261,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         SPELL => { d.office.settings.prefs.spelling = !d.office.settings.prefs.spelling; return }
         CLEAR_RECENT => {
             d.office.settings.recent.clear()
+            if d.office.associations.native { Mac.change_recents(3,"") }
             for p in mut d.panes {
                 if !p.ready && p.path=="" {
                     p.start_row=std.u64.MAX

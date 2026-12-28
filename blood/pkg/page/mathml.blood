@@ -1,0 +1,160 @@
+/// Only the bounded TeX tree supplies elements. All authored text stays
+/// in escaped text nodes. The caller keeps the original code as a fallback.
+namespace page
+
+priv fn math_text(s: str) -> str {
+    s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+}
+
+priv fn math_char(c:u32) -> str {
+    if c==0 { return "" }
+    let s=""
+    s.push_char(std.text.Char(c))
+    math_text(s)
+}
+
+priv fn fence_math(left:str,body:str,right:str) -> str {
+    let a=if left=="" { "" } else { "<mo stretchy=\"true\">$left</mo>" }
+    let b=if right=="" { "" } else { "<mo stretchy=\"true\">$right</mo>" }
+    "<mrow>$a$body$b</mrow>"
+}
+
+priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.NodeRange,cols:u32,depth:u64) -> Option<str> {
+    if cols==0 { return .None }
+    let out="<mtable>"
+    for j in 0..cells.len {
+        let col=j%cols
+        if col==0 { out.push("<mtr>") }
+        let align=if kind==.Aligned && col%2==0 { "right" } else if kind==.Aligned || kind==.Cases { "left" } else { "center" }
+        let cell=math_node(doc,doc.children[(cells.start+j).to_u64()],depth) ?? { return .None }
+        out.push("<mtd style=\"text-align:$align\">$cell</mtd>")
+        if col+1==cols { out.push("</mtr>") }
+    }
+    out.push("</mtable>")
+    let (a,b)=match kind {
+        .Cases => ("{","")
+        .Brace => ("{","}")
+        .Paren => ("(",")")
+        .Bracket => ("[","]")
+        .SingleBar => ("|","|")
+        .DoubleBar => ("∥","∥")
+        _ => ("","")
+    }
+    .Some(fence_math(a,out,b))
+}
+
+priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<str> {
+    if depth>128 { return .None }
+    let next=depth+1
+    let out=""
+    match doc.nodes[id.raw.to_u64()] {
+        .Empty => {}
+        .Glyph { codepoint:c,kind,.. } => {
+            let tag=if kind!=.Ord { "mo" } else if c>=48 && c<=57 { "mn" } else { "mi" }
+            let style=if tag=="mi" && c<128 { " mathvariant=\"normal\"" } else { "" }
+            out.push("<$tag$style>${math_char(c)}</$tag>")
+        }
+        .Space { mu } => out.push("<mspace width=\"${mu.to_f32()/18.0}em\"></mspace>")
+        .Row { items } | .Group { items,.. } => {
+            out.push("<mrow>")
+            let open:u64=0
+            for i in 0..items.len {
+                let child=doc.children[(items.start+i).to_u64()]
+                if doc.nodes[child.raw.to_u64()] is .SetColor { color:c } {
+                    out.push("<mstyle style=\"color:rgb(${c.r},${c.g},${c.b})\">")
+                    open+=1
+                } else {
+                    let body=math_node(doc,child,next) ?? { return .None }
+                    out.push(body)
+                }
+            }
+            out.push("</mstyle>".repeat(open))
+            out.push("</mrow>")
+        }
+        .TextRun { span } => {
+            let s=doc.text[span.start.to_u64()..(span.start+span.len).to_u64()].clone()
+            out.push("<mtext>${math_text(s)}</mtext>")
+        }
+        .Scripts { base,sub,sup,limits } => {
+            let big=doc.nodes[base.raw.to_u64()] is .Glyph { kind:.Op,.. }
+            let stack=limits==.Limits || (big && limits==.Auto)
+            let tag=if sub is .None { if stack { "mover" } else { "msup" } }
+                else if sup is .None { if stack { "munder" } else { "msub" } }
+                else if stack { "munderover" } else { "msubsup" }
+            let a=math_node(doc,base,next) ?? { return .None }
+            out.push("<$tag>$a")
+            for script in [sub,sup] {
+                if script is .Some(index) {
+                    let b=math_node(doc,index,next) ?? { return .None }
+                    out.push(b)
+                }
+            }
+            out.push("</$tag>")
+        }
+        .Frac { num,den } | .Binom { num,den } | .ContinuedFrac { num,den,.. } => {
+            let a=math_node(doc,num,next) ?? { return .None }
+            let b=math_node(doc,den,next) ?? { return .None }
+            if doc.nodes[id.raw.to_u64()] is .Binom { .. } {
+                out=fence_math("(","<mfrac linethickness=\"0\">$a$b</mfrac>",")")
+            } else { out.push("<mfrac>$a$b</mfrac>") }
+        }
+        .Sqrt { degree,body } => {
+            let a=math_node(doc,body,next) ?? { return .None }
+            if degree is .Some(index) {
+                let b=math_node(doc,index,next) ?? { return .None }
+                out.push("<mroot>$a$b</mroot>")
+            } else { out.push("<msqrt>$a</msqrt>") }
+        }
+        .Delimited { left,right,body } => {
+            let a=math_node(doc,body,next) ?? { return .None }
+            out=fence_math(math_char(left),a,math_char(right))
+        }
+        .Middle { codepoint:c } | .SizedDelimiter { codepoint:c,.. } => out.push("<mo stretchy=\"true\">${math_char(c)}</mo>")
+        .Accent { body,kind } => {
+            let a=math_node(doc,body,next) ?? { return .None }
+            let mark=match kind {
+                .Hat | .WideHat => "^"
+                .Bar | .Underline => "¯"
+                .Vec => "→"
+                .Tilde | .WideTilde => "~"
+                .Dot => "˙"
+                .Ddot => "¨"
+                .Acute => "´"
+                .Grave => "`"
+                .Breve => "˘"
+                .Check => "ˇ"
+                .Ring => "˚"
+                .Overbrace => "⏞"
+                .Underbrace => "⏟"
+            }
+            let tag=if kind==.Underline || kind==.Underbrace { "munder" } else { "mover" }
+            out.push("<$tag>$a<mo stretchy=\"true\">$mark</mo></$tag>")
+        }
+        .Color { color:c,body } => {
+            let a=math_node(doc,body,next) ?? { return .None }
+            out.push("<mstyle style=\"color:rgb(${c.r},${c.g},${c.b})\">$a</mstyle>")
+        }
+        .Cancel { body,kind } => {
+            let a=math_node(doc,body,next) ?? { return .None }
+            let lines=match kind { .Up=>"updiagonalstrike",.Down=>"downdiagonalstrike",.Cross=>"updiagonalstrike downdiagonalstrike" }
+            out.push("<menclose notation=\"$lines\">$a</menclose>")
+        }
+        .Matrix { kind,cells,cols,.. } => return math_table(doc,kind,cells,cols,next)
+        _ => return .None
+    }
+    .Some(move out)
+}
+
+pub fn mathml(source:str,display:bool) -> str {
+    let doc=formula_document(source,19.0,0.43) ?? { return "" }
+    let body=math_node(doc,doc.root,0) ?? { return "" }
+    if body=="" { return "" }
+    if doc.tag is .Some(tag) {
+        let span=tag.span
+        let s=math_text(doc.text[span.start.to_u64()..(span.start+span.len).to_u64()].clone())
+        let label=if tag.style==.Bare { s.clone() } else { "($s)" }
+        body.push("<mspace width=\"2em\"></mspace><mtext>$label</mtext>")
+    }
+    let mode=if display { "block" } else { "inline" }
+    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"$mode\">$body</math>"
+}

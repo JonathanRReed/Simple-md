@@ -10,10 +10,6 @@ uint32_t sm_install_cli(const uint8_t *raw, size_t n) {
     unavailable("Command installation");
     return 1;
 }
-int32_t sm_wait_ticket(const uint8_t *path, size_t n) { return -1; }
-void sm_wait_closed(int32_t ticket) {}
-void sm_stream_done(uint32_t failed) {}
-uint32_t sm_cli_client(uint32_t stream, uint32_t partial) { return 2; }
 int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
                    const uint64_t *left, size_t l, const uint64_t *right, size_t r) {
     unavailable("Compare");
@@ -21,9 +17,6 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
 }
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_output_proof(void) { return 0; }
-uint32_t sm_progress(uint32_t action) { return 0; }
-uint32_t sm_retry_export(const uint8_t *reason, size_t n) { return 0; }
 uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
     saving();
     return 0;
@@ -99,12 +92,7 @@ uint32_t sm_window_request(uint32_t action) { return 0; }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}
 uint32_t sm_login_launch(void) { return 0; }
 void sm_background(uint32_t hidden) {}
-void sm_status_menu(uint32_t enabled, uint32_t mode, uint32_t theme, uint32_t login) {}
 void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
-uint32_t sm_menu_proof(uint32_t which, uint32_t index, const uint8_t *title, size_t n, int32_t tag, uint32_t enabled) {
-    return 0; // No Dock or macOS status menu here.
-}
-
 // The CPU desk shapes via smt_shape and has no asynchronous GPU submissions.
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { return 0; }
 uint64_t blood_ui_set_overlay_hits(uint64_t host, const void *rects, uint64_t n, uint64_t blocking) { return 0; }

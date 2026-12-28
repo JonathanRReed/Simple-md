@@ -4,10 +4,19 @@
 #include "../app/windows/editor.cpp"
 #include <cassert>
 #include <shlobj.h>
+// This provider test has no painter.
+u8 *open_pixels(int,int) { return nullptr; }
+void close_pixels(u8 *) {}
 static u64 start = 1, length = 2;
 static u64 record(u64 box, u64 op, u64 at, u64 n, u64, u64, u64, const void *, size_t,
-                  const void *, size_t, float *, size_t) {
+                  const void *, size_t, float *rect, size_t) {
     assert(box == 42);
+    if (op==9) return 0;
+    if (op==10) return 9;
+    if (op==12 || op==13) {
+        rect[0]=12; rect[1]=at<4?10:30; rect[2]=20; rect[3]=18;
+        return at<4?std::min<u64>(4,at+n):at+n;
+    }
     if (op == 6) return start;
     if (op == 7) return length;
     if (op == 5) {
@@ -24,6 +33,25 @@ int main() {
     const string text = "A🌙 coast";
     assert(blood_ui_editor_attach(host,42,text.data(),text.size(),record));
     s->polling = true;
+    auto store=new Store(host);
+    LONG end;
+    assert(store->GetEndACP(&end)==TS_E_NOLOCK);
+    store->lock=TS_LF_READWRITE;
+    assert(store->GetEndACP(&end)==S_OK && end==9);
+    WCHAR copy[12]{};
+    ULONG countText, countRuns;
+    LONG next;
+    TS_RUNINFO run;
+    assert(store->GetText(0,-1,copy,12,&countText,&run,1,&countRuns,&next)==S_OK);
+    assert(countText==9 && countRuns==1 && next==9 && utf8(copy,9)==text);
+    assert(store->GetText(2,3,copy,12,&countText,&run,1,&countRuns,&next)==TS_E_INVALIDPOS);
+    RECT caret;
+    BOOL clipped;
+    assert(store->GetTextExt(1,1,3,&caret,&clipped)==S_OK && caret.right>caret.left && !clipped);
+    BOOL accepted;
+    assert(store->OnStartComposition(nullptr,&accepted)==S_OK && accepted && store->marked);
+    assert(store->OnEndComposition(nullptr)==S_OK && !store->marked);
+    store->Release();
     auto doc = new Document(s->hwnd,host,L"",0);
     ITextRangeProvider *range, *part;
     assert(doc->get_DocumentRange(&range) == S_OK);
@@ -31,6 +59,14 @@ int main() {
     assert(range->GetText(-1,&value)==S_OK && utf8(value, SysStringLen(value)) == text);
     SysFreeString(value);
     SAFEARRAY *array;
+    assert(range->GetBoundingRectangles(&array)==S_OK && array->rgsabound[0].cElements==8);
+    SafeArrayDestroy(array);
+    int moved;
+    assert(range->Clone(&part)==S_OK);
+    assert(part->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,2,&moved)==S_OK && moved==2);
+    assert(part->GetText(-1,&value)==S_OK && wstring(value)==L" coast");
+    SysFreeString(value);
+    part->Release();
     assert(doc->GetSelection(&array) == S_OK);
     LONG i = 0;
     IUnknown *item;

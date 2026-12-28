@@ -1,4 +1,5 @@
 #include "common.h"
+#include "frame.h"
 #define _Static_assert static_assert
 #define _Alignof alignof
 #include "../../pkg/ui/ui_host_abi.h"
@@ -9,7 +10,7 @@
 struct Surface {
     int w, h;
     float scale;
-    vector<u8> pixels;
+    FramePixels pixels;
     bool visible = false, zen = false, menu_dirty = false, sidebar = false;
     HWND hwnd = nullptr;
     float minw = 0, minh = 0;
@@ -116,6 +117,7 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
     return serial;
 }
 u64 blood_ui_close(u64 id) {
+    if (services.activeHost==id) services.detach();
     blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
     if (active == id)
         active = 0;
@@ -130,7 +132,7 @@ u8 *frame(u64 id, int *w, int *h, float *scale) {
     *w = s->w;
     *h = s->h;
     *scale = s->scale;
-    s->pixels.resize(4ULL * s->w * s->h);
+    s->pixels.resize(s->w,s->h);
     return s->pixels.data();
 }
 u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
@@ -172,7 +174,10 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
         MsgWaitForMultipleObjectsEx(1, &bell, std::min<u64>(wait, INT_MAX), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG msg;
     s->polling = true;
+    if (GetFocus()==s->hwnd) services.focus(host);
+    position_editor(*s,host);
     for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+        if (services.filter(msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
         if (pending() || !s->events.empty())
@@ -273,7 +278,11 @@ void sm_front(u64 host) {
     if (s->hwnd)
         SetForegroundWindow(s->hwnd);
 }
-void sm_show_follow(u64 host) { sm_front(host); }
+void sm_show_follow(u64 host) {
+    auto s=surface(host);
+    if (offscreen) fprintf(stderr,"follow: show without activation\n");
+    else if (s && s->hwnd) ShowWindow(s->hwnd,SW_SHOWNOACTIVATE);
+}
 void sm_frame(u64 host, float *out, size_t n) {
     auto s = surface(host);
     RECT r;
@@ -362,8 +371,7 @@ void sm_select_tab(u64 host, u64 id) {
     present(host);
 }
 void sm_menu(const u8 *title, size_t n, int, u32) {
-    if (offscreen)
-        return;
+    if (offscreen && (n!=11 || memcmp(title,"Open Recent",11))) return;
     auto label = wide(title, n);
     for (size_t i = 0; i < menus.size(); i++)
         if (menus[i].label == label) {
@@ -399,7 +407,37 @@ void sm_state(int tag, u32 enabled, u32 on) {
             CheckMenuItem(bar, tag, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
         }
 }
-void sm_recent(const u8 *, size_t, int) {}
+void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear) {
+    int last=building;
+    sm_menu((const u8 *)"Open Recent",11,0,0);
+    recent_section=building;
+    menus[building].items.clear();
+    recent.clear();
+    std::istringstream files(string((const char *)paths,n)),titles(string((const char *)labels,count));
+    string path,title;
+    while (recent.size()<12 && std::getline(files,path) && std::getline(titles,title)) {
+        if (!local(wide(path.data(),path.size()))) continue;
+        sm_item(firstRecent+int(recent.size()),(const u8 *)title.data(),title.size(),nullptr,0,0);
+        recent.push_back(path);
+    }
+    if (recent.empty()) sm_item(0,(const u8 *)"No Recent Files",15,nullptr,0,32);
+    sm_item(clear,(const u8 *)"Clear Recent",12,nullptr,0,recent.empty()?32:0);
+    building=last;
+}
+// The desk also sends this update before the settings menu first opens.
+void sm_status_menu(u32,u32 mode,u32 theme,u32) {
+    preferences[0]=theme;
+    preferences[8]=mode;
+}
+u32 sm_menu_proof(u32 which,u32 index,const u8 *title,size_t n,int tag,u32 enabled) {
+    if (!offscreen) return 0;
+    if (which==4 && index<3 && tag==0)
+        return preferences[0]==index && wide(title,n)==themes[index];
+    if (which!=0 || recent_section<0 || index>=menus[recent_section].items.size()) return 0;
+    const auto &item=menus[recent_section].items[index];
+    return item.enabled==bool(enabled) && item.title==wide(title,n) &&
+           (!enabled || (tag==0 && item.tag==firstRecent+int(index) && index<recent.size()));
+}
 void sm_popup() {
     building = -2;
     popup.items.clear();
@@ -410,7 +448,21 @@ u32 sm_context_item(int tag) {
             return item.enabled;
     return 0;
 }
-void sm_popup_show(u64, float, float) { unavailable("Context menu"); }
+void sm_popup_show(u64 host, float x, float y) {
+    auto s=surface(host);
+    if (!s || !s->hwnd || offscreen) return;
+    HMENU menu=CreatePopupMenu();
+    for (auto &item:popup.items) {
+        UINT flags=item.title.empty()?MF_SEPARATOR:MF_STRING;
+        if (!item.enabled || item.tag<=0) flags|=MF_GRAYED;
+        AppendMenuW(menu,flags,item.tag,item.title.c_str());
+    }
+    POINT point{LONG(x*s->scale),LONG(y*s->scale)};
+    ClientToScreen(s->hwnd,&point);
+    int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,s->hwnd,nullptr);
+    DestroyMenu(menu);
+    if (selected>0) post(1,selected,host);
+}
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
                     const u8 *, size_t, const u8 *, size_t, u32) {
     std::copy_n(values, std::min<size_t>(count, 24), preferences);

@@ -14,6 +14,17 @@ headings = "# Dock\n\n# Port\n\n[Second](#port-1) [Third](#port-2)"
 refs = "[Port][link]\n\n![Photo][photo]\n\n[link]: old.md\n[photo]: old.png"
 notes = "First[^a] repeated[^a] and second[^b].\n\n[^b]: Bravo\n\n[^a]: Alpha"
 stats = "North **pier**"
+def fresh(text,start,end):
+    # This sample has only ASCII prose and bold markers. Recount from the
+    # selected and edited bytes independently of the app's incremental totals.
+    def count(raw):
+        plain=raw.replace("**","")
+        words=len(plain.split())
+        return f"{words} word{'s' if words!=1 else ''} · {len(plain)} characters"
+    return [f"read-select {start} {end}","reader-idle",
+            f"info-has {count(text[start:end])} selected / {count(text)}"]
+
+edited=stats.replace("North","South ferry")
 prove([
     ("duplicates", [headings], [*missing("#port-1|#port-2"),"menu 51",
         *replace(headings,"Dock","Port"),"menu 187",*missing("#port-2"),*missing("#port-2"),
@@ -24,6 +35,9 @@ prove([
     ("footnotes", [notes], ["key 9 0","note-is Alpha","key 9 0","note-is Alpha",
         "key 9 0","note-is Bravo","key 27 0","menu 51",*replace(notes,"Alpha","Delta"),
         "menu 187","key 9 0","note-is Delta"]),
+    ("selections", [stats], ["size 1000 640", "menu 51", *replace(stats,"North","South ferry"),
+        "menu 187",*fresh(edited,0,11),*fresh(edited,6,11),
+        "menu 51","menu 54","menu 187",*fresh(stats,0,5)]),
     ("counts", [stats], ["size 800 600","to 750 585","reader-idle","info-has 2 words · 10 characters","menu 51",
         *replace(stats,"North","South ferry"),"menu 187","to 750 585","reader-idle","info-has 3 words · 16 characters",
         "menu 51","menu 54","menu 187","to 750 585","reader-idle","info-has 2 words · 10 characters"]),

@@ -84,7 +84,9 @@ with tempfile.TemporaryDirectory() as tmp:
     def run(name,paths,actions,auto=False,allow=True,body=None,guard=True):
         home=root/name
         home.mkdir()
-        (home/"config").write_text("remote-images = true\n" if auto else "")
+        config="remote-images = true\n" if auto else ""
+        if name=="history": config+=f"appearance={os.environ.get('SIDE_THEME','light')}\n"
+        (home/"config").write_text(config)
         note=root/(name+(".mdx" if name.startswith("mdx") else ".md"))
         note.write_text(body or "---\nremote-images: true\n---\n\n# Coast\n\n"+"\n\n".join(f"![Ferry]({base+p if p.startswith('/') else p})" for p in paths))
         actions=actions.replace("SELECT_URL",f"writing-select {len(note.read_bytes())-len(paths[0])-1} {len(note.read_bytes())-1}")
@@ -98,7 +100,48 @@ with tempfile.TemporaryDirectory() as tmp:
         result=subprocess.run([binary,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=20)
         assert not result.returncode,(name,result.stderr[-800:],requests[-2:])
         print(name,flush=True)
+        return result.stderr
 
+    if "--late-layout" in sys.argv:
+        gap="The ferry waits.\n\n"*60
+        body="# Start\n\n[Across](#pier)\n\n"+gap+f"## Pier\n\n[Next](#hill)\n\n![Ferry]({base}/slow-photo)\n\n"+gap+"## Hill\n\nWalk.\n\n"+gap
+        picture=Path(os.environ.get("SIDE_PICTURES",root))/("split-"+os.environ.get("SIDE_THEME","light")+".png")
+        log=run("history",["/slow-photo"],f"""size 850 600
+menu 84
+preview-at Across
+command-click
+linked
+mode-place
+preview-at Next
+command-click
+at Hill
+off-page Pier
+menu 30
+at Pier
+linked
+mode-place
+web-states 0
+no-image
+menu 295
+web-idle
+reader-idle
+web-states 1
+mode-place
+shot {picture}
+linked
+at Pier
+reader-idle
+web-image
+menu 59
+menu 84
+at Pier
+linked
+mode-place""",body=body)
+        rows=[tuple(map(int,s.split()[1:])) for s in log.splitlines() if s.startswith("mode-place ")]
+        assert len(rows)==4 and rows[0][2]>0 and all(r[2]==rows[0][2] for r in rows),rows
+        assert [path for path,_ in requests]==["/slow-photo"]
+        print(rows)
+        sys.exit()
     if "--editors" in sys.argv:
         for mode in (59,84):
             run(f"layout{mode}",[f"/layout{mode}"],f"menu {mode}\nwriting-select 0 0\nweb-button Load pictures\nclick\nweb-idle\nreader-idle\nweb-states 1\nweb-image\nmenu 187\nweb-image\nweb-output loaded")

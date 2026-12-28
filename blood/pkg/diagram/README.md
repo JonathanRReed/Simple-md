@@ -70,7 +70,8 @@ use + or - to zoom, scroll to pan, and press 0 to fit. Copy SVG uses
 `diagram.svg`, which emits a static fragment with a namespace and viewBox.
 The fragment has no IDs or external references. Copy Picture sends PNG
 data to the pasteboard. Copy Source also works after a layout error.
-Printing uses the source and omits the controls.
+Printing fits a standalone diagram on its sheet and omits the controls.
+Unsupported diagrams print as source. HTML includes static SVG beside the source.
 
 Use `Drawing.kind` for dispatch. The shared `scene` stores flat fills, triangles,
 strokes and text runs. Its own kind field has only the four Blood variants.
@@ -154,7 +155,33 @@ The [mapping tests](data_tests.blood) also cover unsupported headers and
 resource syntax. ZenUML, c4-beta and non-EBNF railroad
 grammars return an error with the source line.
 
-The page adapter and accessibility tree are outside this package.
+The page adapter maps literal label runs to source for selection and search.
+It passes the authored accessibility description to the picture when available.
+
+## Local reader checks
+
+The 60 original examples in [night.py](night.py) are development data.
+The geometry check reports the 720 by 480 panel result even for tall
+figures that scroll vertically. The separate regression check rejects
+unreadable width, failed drawings, and geometry faults other than a
+height-only fit failure on tall figures.
+
+Build the release probe in this directory, then run the following in the
+Mac queue. The reader proof expects a fresh headless app build.
+
+```sh
+python3 -B night.py prepare
+.run/native .run/sheet-*.mmd
+uv run --offline --python "$HOME/.local/bin/python3.12" --with shapely --with svg.path --with pillow python -B night.py verify
+python3 -B night_pages.py revised "../../build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+```
+
+For the paired checks, save the baseline app as `blood/build/before` and
+its probe as `.run/before` before rebuilding. Run `night_timing.py` from
+`blood`. After freezing the renderer, use the same offline Python environment
+as the geometry check to run [night_replay.py](night_replay.py) once in
+this package. It uses the existing split manifest, checks file digests,
+and never regenerates rival drawings. Its output directory must be new.
 
 ## Author styling and layout
 

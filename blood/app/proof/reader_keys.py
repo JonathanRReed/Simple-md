@@ -9,7 +9,8 @@ import tempfile
 assert os.environ["MAC_SLOT_HELD"]
 root = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as folder:
-    base = Path(folder).resolve()
+    base = Path(folder).resolve()/"session-proof"
+    base.mkdir()
     for name in ["moon.png", "wave.svg"]:
         shutil.copy(root/"spikes/page"/name, base/name)
     note = base/"lake.md"

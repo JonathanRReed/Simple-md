@@ -200,7 +200,7 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
     if tree.options.mdx && p.facts.components.grids.get_view(from) is .Some(parts) {
         return p.read_cards(tree,now,parts)
     }
-    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing)
+    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing, f.entry.flags & PLAIN_CODE!=0)
 }
 
 /// Lays out an entry.
@@ -393,11 +393,17 @@ pub fn Page.scroll_to(mut p: Page, y: f64) {
 
 /// The reader's place: a byte of the page and how far its line is below the top of the view.
 pub fn Page.reading(p: Page) -> (u64, f32) {
+    let reads=0u64
+    p.reading_counted(mut reads)
+}
+
+fn Page.reading_counted(p: Page, mut reads: u64) -> (u64, f32) {
     let k = p.slot(p.first)
     let y = -p.into
     while k < p.blocks.len() {
         let b: view Block = p.blocks[k]
-        for r in b.laid.rows { if y + r.top + r.height > 0.0 { return (b.place + (b.laid.shown.source_of(r.from, false).saturating_sub(b.from)), y + r.top) } }
+        reads+=1
+        for r in b.laid.rows { reads+=1; if y + r.top + r.height > 0.0 { return (b.place + (b.laid.shown.source_of(r.from, false).saturating_sub(b.from)), y + r.top) } }
         y += b.laid.height
         k += 1
     }

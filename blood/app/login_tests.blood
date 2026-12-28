@@ -10,3 +10,17 @@ test "login registration never follows malformed requests or leaks out of a priv
     assert !forced.request(true) && !forced.registered && forced.calls.len()==1
     assert !parse_config("").prefs.login && parse_config("launch-at-login=true").prefs.login
 }
+
+test "login approval is distinct from a failed disable and from active registration" {
+    let l=Login {}
+    l.observe(3)
+    assert !l.registered && l.approval && l.status()==3
+    l.observe(2)
+    assert l.registered && !l.approval && l.status()==2
+    l.refused=true
+    assert !l.request(false) && l.status()==10 && l.registered
+    l.refused=false
+    assert l.request(false) && l.status()==1 && !l.registered
+    l.observe(0)
+    assert !l.available && l.status()==0
+}

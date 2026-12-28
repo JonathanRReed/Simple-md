@@ -203,6 +203,18 @@ test "footnote targets use each document's label even beside an identically name
             assert target>=p.len && p.source_of(target)==raw.find("[^$label]:")?
             assert p.note_text(tree,doc.text(),1)=="The north pier."
             assert p.note_text(tree,doc.text(),2)=="Ferry stop."
+            // Keep the page warm. Renaming its first heading shifts the unchanged notes.
+            let delta=doc.replace(2,2+label.len(),"Other heading")?
+            let (updated,changes)=tree.edited(doc.text(),delta)
+            defer updated.close()
+            p.edited(updated,doc.text(),delta,changes)
+            while !p.settle(updated,doc.text()) {}
+            let new_raw="# Other heading${raw[2+label.len()..raw.len()]}"
+            let note=p.note_at(1) ?? { assert false; return }
+            assert p.source_of(note)==new_raw.find("[^$label]:")?
+            assert p.mention_of(1)==.Some(new_raw.find("[^$label]")?)
+            assert p.note_text(updated,doc.text(),1)=="The north pier."
+            assert p.note_text(updated,doc.text(),2)=="Ferry stop."
         }
     }
 }

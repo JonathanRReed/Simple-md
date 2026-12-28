@@ -57,6 +57,10 @@ fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     if tasks.is_empty() || pending { problem(mut d,section_at.line,"expected a journey step")
         return }
     let total = tasks.len().to_f32()*width
+    if total+84.0>700.0 {
+        journey_rows(mut d,a,tasks,sections,!title.is_empty(),st,m)
+        return
+    }
     let left = std.num.max(42.0,(seq_width(title,m,size)-total)/2.0+16.0)
     let top: f32 = if title.is_empty() { 12.0 } else { 16.0+step }
     let row = if section.is_empty() { top } else { top+step+5.0 }
@@ -96,4 +100,43 @@ fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         last = mermaid.Pt.new(cx,y)
         d.items.push(task.clone())
     }
+}
+
+// The scale has five fixed positions. Turning it across the page gives
+// long lists room for both the task and its participants.
+priv fn journey_rows<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,tasks: Vec<Item>,sections: Vec<Range>,title: bool,st: mermaid.Style,m: M) {
+    let pt=st.font_pt
+    let left:f32=352.0
+    let step:f32=64.0
+    let top:f32=if title { pt*2.0+12.0 } else { 8.0 }
+    d.scene.width=640.0
+    heading(mut d,a,st,m)
+    for i in 0..5 {
+        caption(mut d,m,a.rows[0].at,"${i+1}",left+i.to_f32()*step,top,st.muted,false)
+    }
+    let y=top+pt*1.5+8.0
+    let last=mermaid.Pt {}
+    for i in 0..tasks.len() {
+        let task=tasks[i]
+        if !task.id.is_empty() && (i==0 || sections[i].line!=sections[i-1].line) {
+            let name=measure(task.id,m,pt,280.0)
+            box(mut d,12.0,y,300.0,name.h+12.0,st.node_fill,4.0)
+            let _=multiline(mut d,m,sections[i],std.text.join(name.lines,"\n"),162.0,y+6.0,st.text,pt,0)
+            y+=name.h+16.0
+        }
+        let text=measure(task.text,m,pt,280.0)
+        let who=measure(task.target,m,pt,280.0)
+        let h=text.h+who.h+18.0
+        let _=multiline(mut d,m,task.at,std.text.join(text.lines,"\n"),162.0,y+9.0,st.text,pt,0)
+        let _=multiline(mut d,m,task.at,std.text.join(who.lines,"\n"),162.0,y+9.0+text.h,st.muted,pt,0)
+        let x=left+(task.values[0].to_f32()-1.0)*step
+        let mid=y+h/2.0
+        rule(mut d,left,mid,left+4.0*step,mid,st.node_border,true)
+        if i>0 { segment(mut d,last.x,last.y,x,mid,st.text) }
+        d.scene.fills.push(.Rect { x:x-5.0,y:mid-5.0,w:10.0,h:10.0,radius:5.0,corners:.Rounded,color:st.text,layer:2 })
+        last=mermaid.Pt.new(x,mid)
+        y+=h
+        d.items.push(task.clone())
+    }
+    d.scene.height=y+10.0
 }
