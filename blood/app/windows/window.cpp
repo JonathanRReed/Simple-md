@@ -59,6 +59,7 @@ extern "C" void unavailable(const char *);
 #include "desktop.inc"
 #include "folders.inc"
 #include "services.inc"
+#include "saving.inc"
 extern "C" {
 void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
 void sm_start(u32 testing) {
