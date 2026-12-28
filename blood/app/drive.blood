@@ -361,6 +361,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
             if drag { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }
         }
+        "pointer-down" | "pointer-up" => {
+            if !d.office.headless { return false }
+            d.event(mut papers,host,if what=="pointer-down" { event(4,1<<18,at.x,at.y) } else { event(5,0,at.x,at.y) },jobs)
+        }
         "click" | "shift-click" | "command-click" | "control-click" | "middle-click" | "option-click" => {
             let times = std.num.max(n.to_u32(), 1)
             let keys: u32 = match what { "command-click" => 1, "control-click" => 8, "middle-click" => 2<<16, "shift-click" => 2, "option-click" => 4, _ => 0 }

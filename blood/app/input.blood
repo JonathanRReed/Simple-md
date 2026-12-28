@@ -246,7 +246,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if id>=FIRST_CONTROL {
             let controls = d.panes[k].controls()
             let i = id-FIRST_CONTROL
-            if i>=controls.len() || controls[i].role is .Label { return }
+            if i>=controls.len() || controls[i].disabled || controls[i].role is .Label { return }
             let r = controls[i].at
             return d.event(mut papers,host,event(4,0,r.x+r.w*0.5,r.y+r.h*0.5),jobs)
         }
@@ -627,8 +627,8 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
     }
     for i in 0..p.buttons.len() {
         if p.buttons[i].at.holds(x, y) {
-            shape = 1
-            over = 1_000_000_000_000 + i
+            shape = if p.buttons[i].disabled { 0 } else { 1 }
+            over = BUTTON_OVER + i
         }
     }
     let _ = ui.WindowHost.set_cursor(p.host, shape)
@@ -668,7 +668,12 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     p.outline.focus = false
     if p.outline.open && x < 0.0 && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
-    for b in p.buttons { if b.at.holds(x, y) { act = .Some(b.act.clone()) } }
+    for b in p.buttons {
+        if !b.at.holds(x,y) { continue }
+        if b.disabled { return }
+        if p.find.open && y<p.down() { p.find.held_x=b.at.x; p.dirty=true }
+        act=.Some(b.act.clone())
+    }
     if act is .Some(a) {
         match a {
             .Open { path } => {
@@ -817,6 +822,7 @@ fn Pane.write_copy(p: Pane, mut o: Office, s: str) -> bool needs { ui.WindowHost
 }
 
 fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    p.find.held_x = -1.0
     p.page.held_knob = .None
     let was = p.drag
     p.drag = .Nothing
@@ -972,6 +978,7 @@ fn Pane.close_find(mut p: Pane) {
     p.find.closed_reader = if p.page.matches.is_empty() { 0 } else { p.reader_id() }
     p.find.closed_revision = if p.split.routing { p.split.revision } else { p.revision }
     p.find.open = false
+    p.find.held_x = -1.0
     p.find.focus = false
     if p.ready {
         p.page.search()

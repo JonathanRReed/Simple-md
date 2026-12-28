@@ -49,7 +49,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         nodes.push(ui.engine.A11yNode {
             id, parent:0, x:r.x, y:r.y, w:r.w, h:r.h
             label_at:bytes.len().to_u32(), label_len:c.label.len().to_u32(), value_at:0, value_len:0
-            pos_in_set:0, set_size:0, role:c.role.raw(), flags:if c.selected { ui.SELECTED } else { 0 }, reserved:0, pad:0
+            pos_in_set:0, set_size:0, role:c.role.raw(), flags:if c.disabled { ui.DISABLED } else if c.selected { ui.SELECTED } else { 0 }, reserved:0, pad:0
         })
         bytes.push_str(c.label)
         origin.insert(id,r)
@@ -80,7 +80,7 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
 
 /// Use the same rectangles as pointer input. Keep the document's IDs separate.
 const FIRST_CONTROL: u64 = 0xFFFF_FFFF_0000_0000
-struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool = false }
+struct Control { label: str, role: ui.engine.Role, at: page.Rect, selected:bool = false, disabled:bool=false }
 
 fn Pane.controls(p: Pane) -> Vec<Control> {
     let out: Vec<Control> = []
@@ -116,7 +116,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .Pattern => "Regular Expression"
                 .Exact => "Match Case"
             }
-            out.push(Control { label, role:.Button, at:b.at })
+            out.push(Control { label, role:.Button, at:b.at, disabled:b.disabled })
         }
         if p.find.open {
             let label="Find ${p.find.query}"
