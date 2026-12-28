@@ -29,6 +29,7 @@ struct Picker {
     revision: u64 = 0
     deadline: u64 = 0
     incomplete: bool = false
+    blocked_links: u64 = 0
     zoom: f32 = 1.0
     fit_zoom: f32 = 1.0
     kind: i32 = 0
@@ -191,6 +192,12 @@ fn Picker.filter(mut p: Picker) {
         if (p.kind==QUICK || p.kind==PALETTE) && q=="" && p.scanned && scores.len()>=p.initial { break }
         if p.kind==SIBLINGS && x.tag==QUICK && q!="" { scores.push(9); continue }
         let score = rank(x.title, q)
+        // Keep confirmed broken links first. Searching by target also
+        // reaches paths that could not be checked.
+        if p.kind==CHECK_LINKS && x.hint.starts_with("Blocked ·") {
+            if q=="" && p.blocked_links<p.items.len() { score=9 }
+            if q=="blocked" { score=0 }
+        }
         // Loose letters would match almost any long folder path.
         if score==9 && !x.path.is_empty() {
             let from=0u64
@@ -533,7 +540,8 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         s.quad(plain(all,all,if t.dark { 0x00000032 } else { 0x1c191514 },0,0.0),true)
         s.quad(plain(r,all,page.solid(t.back,255),page.solid(t.rule,255),PANEL),true)
         let label = if p.kind == CHECK_LINKS {
-            if p.incomplete { "Local links · incomplete" } else { "Local links" }
+            if p.blocked_links>0 { "Local links · ${p.blocked_links} blocked" }
+            else if p.incomplete { "Local links · incomplete" } else { "Local links" }
         } else if p.kind == PALETTE { "Search commands, files and headings" } else if p.kind == QUICK { "Open Quickly" } else if p.kind == TASKS { "Tasks" } else if p.kind == SORT_TABLE { "Sort Table by Column" } else { "Files in This Folder" }
         let q = if p.query == "" { label } else { p.query.clone() }
         let field = box(r.x+INSET,r.y+INSET,r.w-16.0,40.0)

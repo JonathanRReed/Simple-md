@@ -1,0 +1,27 @@
+namespace app
+
+test "reader refuses another edit while a mode change or permission check is pending" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let settings=Settings { dir:"",zoom:1.0,frame:[0.0;4],recent:[],state_was:"" }
+        let office=Office { settings,dark:false,next:1,menu:MenuState {},asked:(0,"","",0.0,0.0),headless:true,copied:"",quitting:false,logs:"test" }
+        let p=new_pane(0,ui.Window.headless(.Light),700.0,500.0,page.Theme.make(false,1.0))
+        p.ready=true
+        p.editor.authorized=true
+        assert p.can_edit_reading(office)
+        p.editor.commands.push(SOURCE)
+        assert !p.can_edit_reading(office)
+        p.editor.commands.clear()
+        p.checking=true
+        assert !p.can_edit_reading(office)
+        p.checking=false
+        p.part=true
+        assert !p.can_edit_reading(office)
+        p.part=false
+        p.locked=true
+        assert !p.can_edit_reading(office)
+        p.locked=false
+        assert p.can_edit_reading(office)
+    }
+}

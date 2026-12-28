@@ -102,3 +102,32 @@ test "fence labels shape the literal info word and keep the code independent" {
         assert found
     }
 }
+
+// No clock service is available. A time limit inside the highlighter
+// would make the compiler reject this call path.
+test "reader colors the last token without a clock on cold and repeated layouts" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let expected: Vec<Look>=[]
+        for name in ["warm","slow","warm"] {
+            let line="const $name: number = 1; const other = 2"
+            let raw="```ts\n$line\n```"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            for pass in 0..3 {
+                if pass==2 { p.forget_all() }
+                while !p.settle(tree,doc.text()) {}
+                let shown: view Shown=p.blocks[0].laid.shown
+                assert shown.plain(0,shown.here())==line
+                assert shown.look_at(0).ink!=0 && shown.look_at(shown.here()-1).ink!=0
+                if expected.is_empty() { expected=shown.looks.clone() }
+                assert shown.looks==expected
+            }
+        }
+    }
+}

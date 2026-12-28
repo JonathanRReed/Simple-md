@@ -60,11 +60,22 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     }
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
+    if visible && p.grow_prose(tree,now,delta,changes) {
+        p.go(tree,now,delta.map(place,.After),down)
+        return
+    }
     // A closing tag can change the grouping of earlier paragraphs.
     if tree.options.mdx && needs_components(p.facts.components,tree,now,changes) {
         let reading = read_document(tree,now,p.theme.measures(p.room.width))
         p.forget_all()
         p.index = reading.index
+        // Moving a tag does not change the imported content. Never reuse
+        // it for a different path or a different JSON binding.
+        if !reading.facts.components.includes.is_empty() {
+            let items=std.mem.take(mut p.facts.components.includes)
+            for item in mut items { item.at=delta.map(item.at,.After) }
+            reading.facts.fill(items)
+        }
         p.facts = reading.facts
         p.moved = reading.moved
         p.len = now.len()
@@ -72,10 +83,6 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
         p.tables.forget()
         p.numbers = Numbers.new()
         if visible && p.index.count>0 { p.go(tree,now,delta.map(place,.After),down) }
-        return
-    }
-    if visible && p.grow_prose(tree,now,delta,changes) {
-        p.go(tree,now,delta.map(place,.After),down)
         return
     }
     let noted = place >= p.len && !p.moved.is_empty()
@@ -175,14 +182,15 @@ fn Page.check_neighbors(mut p: Page, tree: markdown.Tree, now: text.Content) nee
 
 /// The ordinary incremental path is sufficient for prose-only MDX.
 priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,changes: markdown.Changes) -> bool {
-    if !c.frames.is_empty() || c.problem!="" { return true }
+    if !c.frames.is_empty() || c.multiline.len()>0 || c.problem!="" { return true }
     let found = false
     for part in changes.parts {
+        if part.old.from<c.declarations_end { return true }
         now.read(part.now.from,part.now.to) { bytes =>
             if std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() { found=true }
         }
         tree.tokens(part.now.from,part.now.to) { t =>
-            if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_ERROR { found = true }
+            if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_ESM || t.kind==markdown.MDX_EXPRESSION || t.kind==markdown.MDX_COMMENT || t.kind==markdown.MDX_ERROR { found = true }
         }
     }
     found
@@ -193,13 +201,17 @@ priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,cha
 // Leave structural changes and long, sliced paragraphs to replace_part.
 priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
     if delta.len()!=1 || changes.parts.len()!=1 || !changes.labels.is_empty() || !changes.lists.is_empty() ||
-        tree.options.mdx || !p.facts.marks.is_empty() || !p.collapsed.is_empty() || p.index.count==0 ||
+        p.facts.marks.len()>64 || !p.collapsed.is_empty() || p.index.count==0 ||
         p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
     let e=delta.splice(0)
     if e.gone!=0 || e.added!=1 || e.at<2 || e.at>=p.len { return false }
     let part=changes.parts[0]
     if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
     let here=p.index.holding(e.at)
+    // Earlier components have no offsets to move. Any edit that can
+    // reach a component or a declaration still goes through the index.
+    if tree.options.mdx && (p.facts.components.problem!="" || here.from<p.facts.components.markup_end ||
+        here.from<p.facts.components.declarations_end) { return false }
     if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | NOTED | GONE)!=COUNTS ||
         here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
         part.old.to>here.from+here.entry.len || part.now.to!=part.old.to+1 { return false }
@@ -216,6 +228,13 @@ priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta:
 
     p.index.resize(here.i,here.entry.len+1)
     p.len=now.len()
+    if !p.facts.marks.is_empty() {
+        for mark in mut p.facts.marks {
+            if mark.at>=e.at { mark.at+=1; mark.to+=1 }
+        }
+        for at in mut p.facts.flipped { if at>=e.at { at+=1 } }
+        p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
+    }
     for r in mut p.facts.refs { if r.at>=e.at { r.at+=1 } }
     for n in mut p.facts.notes { if n.from>=e.at { n.from+=1; n.to+=1 } }
     for m in mut p.moved { m.place+=1; if m.from>=e.at { m.from+=1 } }

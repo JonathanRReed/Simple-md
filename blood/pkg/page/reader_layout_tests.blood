@@ -67,3 +67,28 @@ test "reader scrolls only the overflowing table and stops at each edge" {
         assert p.slide(a,-10000.0) && !p.slide(a,-1.0) && p.aside(a)==0.0
     }
 }
+
+test "GitHub reader keeps local references, punctuated URLs and repeated note targets" {
+    let source="See [guide][path] and [direct](docs/read.md#start), www.example.org/a(b)). a.b-c_d@a_b.example.org. example.org `www.code.org`\n\nB[^b] again[^b] then A[^a].\n\n[path]: docs/read.md#start\n[^a]: Alpha\n[^b]: Bravo\n"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.github())
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let urls: Vec<str>=[]
+        let notes: Vec<u64>=[]
+        for block in p.blocks {
+            for link in block.laid.shown.links {
+                if link.note>0 { notes.push(link.note) }
+                else { urls.push(link.url.clone()) }
+            }
+        }
+        assert urls==["docs/read.md#start","docs/read.md#start","http://www.example.org/a(b)","mailto:a.b-c_d@a_b.example.org"]
+        assert notes==[1,1,2]
+    }
+}
