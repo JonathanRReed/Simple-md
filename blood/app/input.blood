@@ -1462,7 +1462,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         BOTTOM => p.jump(true)
         PRINT | PDF | HTML => { if !p.part && p.editor.client == 0 { p.output_tag = tag } }
         RELOAD => p.check_at = 1
-        REVEAL => { if !o.headless && !o.testing { Mac.reveal(p.path) } }
+        REVEAL => if p.path.starts_with("/") {
+            if o.headless || o.testing { o.copied="reveal ${p.path}" }
+            else { Mac.reveal(p.path) }
+        }
         _ => ()
     }
     if copy != "" { p.put_away(mut o, copy) }

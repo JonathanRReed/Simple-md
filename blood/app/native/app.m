@@ -216,6 +216,7 @@ void sm_start(uint32_t testing) {
                 }];
         }
         target = [SmTarget new];
+        listenForWindows();
         Class c = objc_getClass("UiAppDelegate");
         class_replaceMethod(c,@selector(applicationDockMenu:),(IMP)dockForApp,"@@:@");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");

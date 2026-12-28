@@ -237,3 +237,19 @@ fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) needs { 
     d.panes[k].show(papers[i],move read,.None,false)
     Mac.title(d.panes[k].host,launch.stdin_name,"")
 }
+
+fn Launch.window_intent(l:Launch) -> u32 {
+    if l.scheme || !l.files.is_empty() || l.stdin_name!="" || (l.background && !l.new_window) { return 0 }
+    if l.new_window { 2 } else { 1 }
+}
+
+fn Desk.reopen(mut d:Desk,new_window:bool) needs { ui.WindowHost,Mac,page.Shaper } {
+    if new_window || d.panes.is_empty() {
+        let _=d.open_window(0)
+        return
+    }
+    let latest=0u64
+    let host=0u64
+    for p in d.panes { if p.selected && !p.closing && p.used>=latest { host=p.host; latest=p.used } }
+    if host!=0 && !d.office.headless { Mac.front(host) }
+}

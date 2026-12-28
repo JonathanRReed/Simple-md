@@ -151,3 +151,54 @@ uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t
             (tag<0 || item.tag==tag) && (which<3 || item.state==NSControlStateValueOn);
     }
 }
+
+// Only a reveal or an empty window can be requested. No paths, URLs, text
+// or commands pass between processes. Scope it to this bundle and user.
+static NSString *windowPortName(void) {
+    NSString *bundle=NSBundle.mainBundle.bundleIdentifier;
+    if (![bundle isEqual:@"com.jonathanrreed.simplemd-blood"] || getenv("SIMPLEMD_BLOOD_HOME")) return nil;
+    return [NSString stringWithFormat:@"%@.%u.windows",bundle,getuid()];
+}
+
+static CFDataRef receiveWindow(CFMessagePortRef port,SInt32 message,CFDataRef data,void *context) {
+    (void)port; (void)context;
+    if ((message==1 || message==2) && (!data || !CFDataGetLength(data))) {
+        add(4,message,0,nil);
+        return CFDataCreate(NULL,(const UInt8 *)"ok",2);
+    }
+    return NULL;
+}
+
+static void listenForWindows(void) {
+    NSString *name=windowPortName();
+    if (!name || privateFind) return;
+    CFMessagePortRef port=CFMessagePortCreateLocal(NULL,(__bridge CFStringRef)name,receiveWindow,NULL,NULL);
+    if (!port) return;
+    CFRunLoopSourceRef source=CFMessagePortCreateRunLoopSource(NULL,port,0);
+    if (source) {
+        CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);
+        CFRelease(source);
+    }
+    CFRelease(port);
+}
+
+uint32_t sm_window_request(uint32_t action) {
+    @autoreleasepool {
+        NSString *name=windowPortName();
+        if (!name || (action!=1 && action!=2)) return 0;
+        CFMessagePortRef port=CFMessagePortCreateRemote(NULL,(__bridge CFStringRef)name);
+        if (!port) return 0;
+        CFDataRef response=NULL;
+        SInt32 status=CFMessagePortSendRequest(port,(SInt32)action,NULL,0.25,0.5,kCFRunLoopDefaultMode,&response);
+        BOOL ok=status==kCFMessagePortSuccess && response && CFDataGetLength(response)==2;
+        if (response) CFRelease(response);
+        CFRelease(port);
+        return ok;
+    }
+}
+
+uint32_t sm_login_launch(void) {
+    if (privateFind) return 0;
+    NSAppleEventDescriptor *event=NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    return event.eventID==kAEOpenApplication && [event paramDescriptorForKeyword:keyAELaunchedAsLogInItem]!=nil;
+}

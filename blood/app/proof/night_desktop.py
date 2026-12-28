@@ -11,14 +11,14 @@ with tempfile.TemporaryDirectory() as tmp:
     note=root/"Ferry.md"
     note.write_text("North coast")
     steps=root/"steps"
-    def drive(key,args,actions,config="",state=""):
+    def drive(key,args,actions,config="",state="",login=False):
         profile=root/key
         profile.mkdir()
         (profile/"config").write_text("autosave=false\n"+config)
         (profile/"state").write_text(state)
         steps.write_text("\n".join(actions))
         run=subprocess.run([sys.argv[1],"--headless-drive",steps,*args],env=dict(os.environ,
-            SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),
+            SIMPLEMD_BLOOD_TEST_LOGIN="1" if login else "",SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),
             capture_output=True,text=True,timeout=15)
         assert not run.returncode,(key,run.stderr[-500:])
         assert note.read_text()=="North coast"
@@ -33,9 +33,12 @@ with tempfile.TemporaryDirectory() as tmp:
         "menu 6","native-row 0 0 -1 No Recent Files","native-row 0 2 -1 Clear Menu"],
         "menu-bar-icon=true\nmode=source\nappearance=light\n",state)
     drive("hidden",["--background"],["hidden-launch","reopen","welcome-action new"])
+    drive("login",[],["hidden-launch","reopen","host-count 1"],login=True)
+    drive("login-note",[note],["at North","host-count 1"],login=True)
+    drive("again",[],["host-count 1","reopen new-window","host-count 2","reopen","host-count 2"])
     drive("visible",["--background",note],["at North","source-bytes North␠coast"])
     drive("new",["--new-window"],["welcome-action new","click","carets 0,0"])
-    drive("context",[],[f"open {note}","in-read","at North","read-select 0 5","context-service 19","clipboard-is lookup North",
+    drive("context",[],[f"open {note}","in-read","at North","menu 5",f"clipboard-is reveal {note}","read-select 0 5","context-service 19","clipboard-is lookup North",
         "context-service 310",f"clipboard-is share {note}","menu 51","writing-select 0 5",
         "context-service 19","clipboard-is lookup North","type F","context-service 310",
         "clipboard-is lookup North","menu 54","context-service 310",f"clipboard-is share {note}"])

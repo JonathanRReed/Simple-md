@@ -25,6 +25,8 @@ pub extern service Mac {
     fn stage_export(dir: [u8], mut out: [u8]) -> u64 = "sm_stage_export"
     fn drop_export(stage: [u8]) = "sm_drop_export"
     fn publish_export(input: [u8], out: [u8], stage: [u8], force: u32) -> u32 = "sm_publish_export"
+    fn login_launch() -> u32 = "sm_login_launch"
+    fn window_request(action:u32) -> u32 = "sm_window_request"
     fn background(hidden:u32) = "sm_background"
     fn share(host:u64,path:[u8],x:f32,y:f32) = "sm_share"
     fn announce(host:u64,words:[u8],urgent:u32) = "sm_announce"

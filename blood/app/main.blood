@@ -90,6 +90,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let status = parse_open(args[start..args.len()],here,mut launch)
                 if status != 0 { return status }
             }
+            if steps is .None && launch.window_intent()!=0 && (mode==1 || launch.new_window) &&
+                Mac.window_request(launch.window_intent())!=0 { return 0 }
             let result = run(launch,steps,window)
             return if launch.failed { 1 } else { result }
         }
@@ -126,7 +128,9 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         } else if steps is .None && guard == "" {
             d.office.logs = d.office.settings.journal_dir()
         }
-        let hidden=launch.background && launch.files.is_empty() && launch.stdin_name==""
+        let login=if steps is .None { Mac.login_launch()!=0 }
+            else { d.office.headless && guard!="" && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_LOGIN").is_some() }
+        let hidden=(launch.background || login) && !launch.new_window && launch.files.is_empty() && launch.stdin_name==""
         d.office.background=hidden
         if hidden && steps is .None { Mac.background(1) }
         if steps is .None || (window && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_RESTORE") is .Some(_)) {

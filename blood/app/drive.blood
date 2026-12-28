@@ -198,7 +198,15 @@ fn Desk.waits(d: Desk) -> bool {
 
 fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, std.sys.Stdio } {
     if what=="hidden-launch" { return d.office.headless && d.office.background && d.panes.is_empty() }
-    if what=="reopen" && d.office.headless && d.panes.is_empty() { return d.open_window(0)!=0 }
+    if what=="reopen" && d.office.headless {
+        d.reopen(rest=="new-window")
+        return !d.panes.is_empty()
+    }
+    if what=="host-count" && d.office.headless {
+        let total=0u64
+        for p in d.panes { if p.selected { total+=1 } }
+        return total==(std.num.parse_u64(rest) ?? std.u64.MAX)
+    }
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
     if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
     let k = d.driver_pane()

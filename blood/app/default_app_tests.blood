@@ -24,3 +24,11 @@ test "default app results separate successes, refusals and unknown types" {
         assert association_result(bad)=="Invalid default app result."
     }
 }
+
+test "a location or scheme is never swallowed by a second window request" {
+    assert (Launch {}).window_intent()==1
+    assert (Launch { new_window:true }).window_intent()==2
+    assert (Launch { new_window:true,scheme:true }).window_intent()==0
+    assert (Launch { new_window:true,files:[Opening { path:"/tmp/Note.md" }] }).window_intent()==0
+    assert (Launch { background:true }).window_intent()==0
+}

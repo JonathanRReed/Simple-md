@@ -649,7 +649,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 else { d.move_tab(k,o.host,std.num.parse_u64(path) ?? 0) }
             }
             ORDER_COLORS => d.restyle(papers)
-            ORDER_REOPEN => { if d.panes.is_empty() { let _ = d.open_window(0) } }
+            ORDER_REOPEN => d.reopen(o.tag==2)
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0 && d.panes[k].picker.deadline == 0 {
                     d.panes[k].picker.deadline = ui.WindowHost.now_ns() + 300_000_000
