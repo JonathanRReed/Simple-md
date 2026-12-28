@@ -55,14 +55,15 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     return tab.accessibilityLabel;
 }
 
-// Keep the differing folder intact. Only the filename gives up space first.
-// For very long folders skip the part shared by the other copies.
-static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString *file,
-                               CGFloat width, NSDictionary *style) {
-    NSString *label=[NSString stringWithFormat:@"%@ · %@",folder,file];
+// Keep the distinguishing folder, if any, and the last seven UTF-16 units.
+// Round outward to whole characters when an ending contains an emoji or accent.
+static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString *file,
+                             CGFloat width, NSDictionary *style) {
+    NSString *head=folder ? [folder stringByAppendingString:@" · "] : @"";
+    NSString *label=folder ? [head stringByAppendingString:file] : file;
     if ([label sizeWithAttributes:style].width<=width) return label;
-    NSString *prefix=[folder stringByAppendingString:@" · …"];
-    if ([prefix sizeWithAttributes:style].width>width || width<52) {
+    NSString *prefix=[head stringByAppendingString:@"…"];
+    if (folder && ([prefix sizeWithAttributes:style].width>width || width<52)) {
         NSUInteger shared=0;
         for (SmTab *other in bar.tabs) {
             if (other==tab || ![other.path.lastPathComponent isEqual:file]) continue;
@@ -77,15 +78,11 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
         }
         return folder;
     }
-    NSUInteger cut=file.length;
-    while (cut && file.length-cut<7) {
-        NSUInteger next=[file rangeOfComposedCharacterSequenceAtIndex:cut-1].location;
-        NSString *candidate=[prefix stringByAppendingString:[file substringFromIndex:next]];
-        if ([candidate sizeWithAttributes:style].width>width) break;
-        cut=next;
+    NSUInteger cut=file.length>7 ? [file rangeOfComposedCharacterSequenceAtIndex:file.length-7].location : 0;
+    while (cut<file.length && [[prefix stringByAppendingString:[file substringFromIndex:cut]] sizeWithAttributes:style].width>width) {
+        cut=NSMaxRange([file rangeOfComposedCharacterSequenceAtIndex:cut]);
     }
     NSString *tail=[@"…" stringByAppendingString:[file substringFromIndex:cut]];
-    NSString *head=[folder stringByAppendingString:@" · "];
     for (NSUInteger i=0;i<cut;) {
         NSRange cluster=[file rangeOfComposedCharacterSequenceAtIndex:i];
         NSString *next=[head stringByAppendingString:[file substringWithRange:cluster]];
@@ -322,7 +319,9 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
             NSForegroundColorAttributeName:self.ink,NSParagraphStyleAttributeName:style};
         if (duplicate) {
             NSString *folder=[[label substringFromIndex:file.length+3] componentsSeparatedByString:@"/"].firstObject;
-            label=folderCaption(self,tab,folder,file,NSWidth(title),textStyle);
+            label=fileCaption(self,tab,folder,file,NSWidth(title),textStyle);
+        } else if (!tab.pinned && label.length>10) {
+            label=fileCaption(self,tab,nil,label,NSWidth(title),textStyle);
         }
         if (!tab.pinned) tab.caption=label;
         [label drawInRect:title withAttributes:textStyle];

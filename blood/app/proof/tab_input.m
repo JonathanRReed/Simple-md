@@ -76,7 +76,7 @@ static void captions(Detached *bar) {
 }
 
 static NSData *paint(Detached *bar) {
-    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:760 pixelsHigh:56
+    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)(2*NSWidth(bar.bounds)) pixelsHigh:56
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     image.size=bar.bounds.size;
     [NSGraphicsContext saveGraphicsState];
@@ -116,6 +116,47 @@ static void insideSlot(NSData *blank, NSData *painted, NSRect slot) {
         changed++;
     }
     assert(changed>12);
+}
+
+// Draw at 90 points per tab. A full-size name and the production caption
+// must paint identical pixels once we replace the file with that caption.
+static void ordinaryNames(Detached *bar) {
+    SmTab *tab=bar.tabs[0];
+    bar.pins=0;
+    bar.selected=0;
+    bar.hover=NSNotFound;
+    bar.offset=0;
+    bar.highContrast=NO;
+    NSFont *font=[NSFont systemFontOfSize:12];
+    NSDictionary *style=@{NSFontAttributeName:font};
+    for (NSString *name in @[@"WWWWiii.md",@"WWWWWiii.md",@"miss-13-ceiling.md",
+                             @"Cabin under the hill.md",@"WW🐋Wiii.md",@"Ferry schedules e\u0301abc.md"]) {
+        tab.path=[@"/Generated" stringByAppendingPathComponent:name];
+        tab.accessibilityLabel=name;
+        [bar setFrameSize:NSMakeSize(300,28)];
+        assert(bar.width==90);
+        NSData *actual=paint(bar);
+        NSString *caption=tab.caption;
+        assert([name sizeWithAttributes:style].width>66);
+        if (name.length<=10) { assert([caption isEqual:name]); continue; }
+        NSRange gap=[caption rangeOfString:@"…"];
+        assert(gap.location!=NSNotFound);
+        assert([name hasPrefix:[caption substringToIndex:gap.location]]);
+        NSString *tail=[caption substringFromIndex:NSMaxRange(gap)];
+        assert([name hasSuffix:tail] && tail.length>=7);
+        assert([name rangeOfComposedCharacterSequenceAtIndex:name.length-tail.length].location==name.length-tail.length);
+        assert([caption sizeWithAttributes:style].width<=66);
+        assert([tab.accessibilityLabel isEqual:name]);
+        tab.path=[@"/Generated" stringByAppendingPathComponent:caption];
+        tab.accessibilityLabel=caption;
+        assert([actual isEqual:paint(bar)]);
+        tab.path=[@"/Generated" stringByAppendingPathComponent:name];
+        tab.accessibilityLabel=name;
+        [bar setFrameSize:NSMakeSize(2280,28)];
+        (void)paint(bar);
+        assert([tab.caption isEqual:name]);
+    }
+    [bar setFrameSize:NSMakeSize(380,28)];
 }
 
 static void targets(Detached *bar, Mouse *mouse) {
@@ -194,6 +235,7 @@ int main(void) {
         }
         middleClick(bar,mouse);
         targets(bar,mouse);
+        ordinaryNames(bar);
         captions(bar);
         puts("Dominant axis, Control, exact midpoint, Escape and release passed.");
     }
