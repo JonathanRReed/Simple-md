@@ -1,9 +1,15 @@
 # What a Blood port needs
 
-## Linux x86-64 partly runs
+## Linux x86-64
+
+The [full app](linux/APP.md) now builds and runs on X11. You can read,
+search and edit notes in memory. Linux cannot save or recover edits yet.
+The results below describe the earlier reader experiment.
+
+## Earlier Linux reader experiment
 
 A small Linux reader draws a fixed Markdown note and scrolls it in an X11
-window. The full app still fails to link. Windows has only the earlier
+window. The full app failed to link in that run. Windows has only the earlier
 object files and the source review below.
 
 On December 27, 2026 I ran the code in `990f637b` on one large Tesser
