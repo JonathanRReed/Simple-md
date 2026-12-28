@@ -4,6 +4,11 @@ import UniformTypeIdentifiers
 
 @objc(BloodPreview)
 final class BloodPreview: QLPreviewProvider, QLPreviewingController {
+    struct Result {
+        let type: UTType
+        let data: Data
+    }
+
     func providePreview(for request: QLFilePreviewRequest,
                         completionHandler handler: @escaping (QLPreviewReply?, Error?) -> Void) {
         do { handler(try Self.reply(request.fileURL), nil) }
@@ -11,47 +16,113 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
     }
 
     static func reply(_ url: URL) throws -> QLPreviewReply {
-        let data = try render(url)
-        return QLPreviewReply(dataOfContentType: .rtf, contentSize: CGSize(width: 800, height: 600)) { _ in data }
+        let dark = NSAppearance.currentDrawing().bestMatch(from:[.aqua, .darkAqua]) == .darkAqua
+        let result = try render(url, dark: dark)
+        return QLPreviewReply(dataOfContentType: result.type, contentSize: Pages.size) { _ in result.data }
     }
 
-    static func render(_ url: URL) throws -> Data {
-        guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
-        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY)
-        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw CocoaError(.fileReadUnsupportedScheme)
+    // A synchronous system parser or decoder may still be working at the
+    // deadline. Never queue more documents behind one that has timed out.
+    private static let free = DispatchSemaphore(value: 1)
+    private final class Work: @unchecked Sendable {
+        let done = DispatchSemaphore(value: 0)
+        var data: Data?
+    }
+
+    static func render(_ url: URL, dark: Bool, deadline: DispatchTime = .now() + .milliseconds(1500),
+                       draw: @escaping (PreviewSource, URL, Bool, DispatchTime) throws -> Data = pdf) throws -> Result {
+        let source = try PreviewSource.read(url)
+        guard !source.invalidUtf8, DispatchTime.now() < deadline, free.wait(timeout: .now()) == .success
+            else { return fallback(source) }
+        let work = Work()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { free.signal(); work.done.signal() }
+            work.data = try? draw(source, url, dark, deadline)
         }
-        let limit = 512 * 1024
-        let data = try file.read(upToCount: limit+1) ?? Data()
-        guard !data.contains(0) else { throw CocoaError(.fileReadCorruptFile) }
-        let source = String(decoding: data.prefix(limit), as: UTF8.self)
-        let parsed = try AttributedString(markdown: source, options: .init(allowsExtendedAttributes: false,
-            interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible))
-        // Copy only characters and font choices. Never pass through a link,
-        // attachment, authored style or HTML to the preview service.
-        let body = NSMutableAttributedString()
-        var block: Int?
+        guard work.done.wait(timeout: deadline) == .success,
+              let data = work.data, data.count <= Pages.limit else { return fallback(source) }
+        return Result(type: .pdf, data: data)
+    }
+
+    // Literal UTF-8 has no markup to escape, even when the note begins with a tag.
+    static func fallback(_ source: PreviewSource) -> Result {
+        let limit = 192 * 1024
+        let notice = source.invalidUtf8 ? "Invalid UTF-8 bytes appear as replacement characters.\n\n" : ""
+        let clipped = source.truncated || source.text.utf8.count + notice.utf8.count > limit
+        let suffix = clipped ? "\n\n… (truncated)" : ""
+        var bytes = Data(notice.utf8)
+        bytes.append(contentsOf:source.text.utf8.prefix(limit - bytes.count - suffix.utf8.count))
+        while String(data: bytes, encoding: .utf8) == nil { bytes.removeLast() }
+        bytes.append(contentsOf: suffix.utf8)
+        return Result(type: .utf8PlainText, data: bytes)
+    }
+
+    // Foundation marks raw HTML blocks as a single run. Keep their text
+    // without constructing a tree or interpreting attributes.
+    private static func visibleText(_ html: String) -> String {
+        var text = ""
+        var tag = false
+        var quote: Character?
+        for ch in html {
+            if !tag {
+                if ch == "<" { tag = true }
+                else { text.append(ch) }
+            } else if ch == quote { quote = nil }
+            else if quote == nil {
+                if ch == ">" { tag = false }
+                else if ch == "\"" || ch == "'" { quote = ch }
+            }
+        }
+        return tag ? html : text
+    }
+
+    static func pdf(_ source: PreviewSource, _ url: URL, _ dark: Bool, _ deadline: DispatchTime) throws -> Data {
+        let body = source.body(mdx: url.pathExtension.lowercased() == "mdx")
+        let parsed = try AttributedString(markdown: body, options: .init(allowsExtendedAttributes: false,
+            interpretedSyntax: .full, failurePolicy: .throwError))
+        let pages = try Pages(dark: dark, deadline: deadline)
+        var pictures = Pictures(folder: url.deletingLastPathComponent(), dark: dark, deadline: deadline)
+        let block = NSMutableAttributedString()
+        var last: Int?
         for run in parsed.runs {
-            let intent = run.presentationIntent?.components.first
-            if block != intent?.identity && body.length > 0 { body.append(NSAttributedString(string: "\n\n")) }
-            block = intent?.identity
+            guard DispatchTime.now() < deadline else { throw CocoaError(.fileReadTooLarge) }
+            let intents = run.presentationIntent?.components ?? []
+            let intent = intents.first
+            if last != intent?.identity {
+                try pages.flush(block)
+                last = intent?.identity
+                for part in intents {
+                    if case .listItem = part.kind { pages.append("•  ", font: .systemFont(ofSize: 17), to: block) }
+                }
+            }
+            if let imageURL = run.imageURL, pictures.hidden(imageURL) { continue }
+            if let imageURL = run.imageURL, let image = pictures.image(imageURL) {
+                try pages.flush(block)
+                try pages.draw(image)
+                continue
+            }
             let inline = run.inlinePresentationIntent ?? []
-            var font = NSFont.systemFont(ofSize: 15, weight: inline.contains(.stronglyEmphasized) ? .bold : .regular)
-            if inline.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
-            if inline.contains(.code) { font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular) }
+            if inline.contains(.inlineHTML) { continue }
+            var font = NSFont.systemFont(ofSize: 17, weight: inline.contains(.stronglyEmphasized) ? .bold : .regular)
+            if inline.contains(.emphasized) {
+                let traits = font.fontDescriptor.symbolicTraits.union(.italic)
+                font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font
+            }
+            if inline.contains(.code) { font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular) }
             switch intent?.kind {
-            case .header(let level): font = NSFont.boldSystemFont(ofSize: max(16, 28-CGFloat(level)*2))
-            case .codeBlock: font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+            case .header(let level): font = NSFont.boldSystemFont(ofSize: max(18, 34-CGFloat(level)*4))
+            case .codeBlock: font = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
             default: break
             }
             let words = String(parsed[run.range].characters)
-            body.append(NSAttributedString(string: words, attributes: [.font:font]))
+            if inline.contains(.blockHTML) {
+                let text = visibleText(words).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { pages.append(text, font: font, to: block) }
+            } else { pages.append(words, font: font, to: block) }
         }
-        if data.count > limit { body.append(NSAttributedString(string: "\n\n…")) }
-        return try body.data(from: NSRange(location: 0, length: body.length), documentAttributes: [.documentType:NSAttributedString.DocumentType.rtf])
+        if source.truncated { pages.append("\n… (truncated)", font: .systemFont(ofSize: 15), to: block) }
+        if parsed.characters.isEmpty && !source.text.isEmpty { throw CocoaError(.fileReadCorruptFile) }
+        try pages.flush(block)
+        return try pages.finish()
     }
 }

@@ -83,7 +83,7 @@ fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper, Mac } {
 }
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
-pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
+pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
     if d.office.background {
         d.office.background=false
         if !d.office.headless && !d.office.testing { Mac.background(0) }
@@ -91,7 +91,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
     let f = d.office.settings.frame
     let known = f[2] > 200.0 && f[3] > 150.0
     let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (900.0, 820.0) }
-    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing } }
+    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing || background } }
     let id = d.office.next
     d.office.next += 1
     let theme = d.theme()
@@ -442,6 +442,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
             d.panes.push(p)
             continue
         }
+        if p.wait_ticket>0 { Mac.wait_closed(p.wait_ticket) }
         if p.ready && !p.part {
             // Forget a pin only after the tab has actually closed. A cancelled
             // close never reaches this point and quitting keeps every pin.

@@ -81,6 +81,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let n = Mac.cwd(mut buf)
                 if n == 0 { return diagnostic("Cannot read working directory",1) }
                 let here = std.text.from_utf8_lossy(buf[0..n])
+                if start==0 && first=="--install-command" { return install_command(args,here) }
                 if start == 0 && first == "export" {
                     let job = Export {}
                     let error = parse_export(args,here,mut job)
@@ -92,6 +93,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             }
             if steps is .None && launch.window_intent()!=0 && (mode==1 || launch.new_window) &&
                 Mac.window_request(launch.window_intent())!=0 { return 0 }
+            if (launch.wait || launch.stream) && (steps is .None || std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_CALLER_TEST") is .Some(_)) {
+                let client=begin_caller(mut launch)
+                if client!=2 { return client }
+            }
             let result = run(launch,steps,window)
             return if launch.failed { 1 } else { result }
         }

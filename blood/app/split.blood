@@ -18,7 +18,7 @@ struct Split {
     adjust: bool = false
     dragging: bool = false
     routing: bool = false
-    link: Option<(str,str)> = .None
+    link: Option<LinkedNote> = .None
 }
 
 fn Split.clear(mut s: Split) needs { page.Shaper } {

@@ -296,6 +296,11 @@ void sm_attach(uint64_t host) {
     }
 }
 
+void sm_show_follow(uint64_t host) {
+    if (privateFind) { fprintf(stderr,"follow: show without activation\n"); return; }
+    [window_of(host) orderFront:nil];
+}
+
 void sm_front(uint64_t host) {
     @autoreleasepool {
         NSWindow *w = window_of(host);

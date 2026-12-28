@@ -1,0 +1,19 @@
+Package {
+    name: "reader"
+    entry: "reader.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "text", source: .Path { path: "../pkg/text" } }
+        Dep { name: "markdown", source: .Path { path: "../pkg/markdown" } }
+        Dep { name: "page", source: .Path { path: "../pkg/page" } }
+        Dep { name: "paint", source: .Path { path: "../pkg/paint" } }
+    ]
+    ffi: Ffi {
+        symbols: ["sml_*"]
+        linux: Link {
+            c_sources: ["reader.c"]
+            c_flags: ["-std=c17", "-Wall", "-Wextra", "-Werror", "-I/usr/include/pango-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/cairo"]
+            libs: ["pangocairo-1.0", "pango-1.0", "cairo", "gobject-2.0", "glib-2.0", "X11"]
+        }
+    }
+}

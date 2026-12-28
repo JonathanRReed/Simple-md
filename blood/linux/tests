@@ -1,0 +1,43 @@
+#!/bin/bash
+# Use the same compiler, lock files and test selection guard as the Mac.
+# In the Linux copy only, serialize with flock in place of mac-slot and lockf.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -sm) == "Linux x86_64" ]]
+export SIMPLEMD_BLOOD_ROOT="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
+export BLOOD_NO_VERDICT_CACHE=1
+work=$PWD/build/linux-tests
+mkdir -p "$work" "$SIMPLEMD_BLOOD_ROOT/cache"
+sed -e '/^  if \[ -z "\$MAC_SLOT_HELD"/,/^  fi$/d' -e 's|/usr/bin/lockf -k|/usr/bin/flock|' bloodw > "$work/bloodw"
+chmod +x "$work/bloodw"
+run_tests() {
+    echo "$1"
+    shift
+    "$work/bloodw" test --engine native "$@"
+}
+
+# The text fixtures are relative to the real package, three folders below the repo.
+(cd pkg/text && run_tests text ./*_tests.blood)
+run_tests examples pkg/markdown/bench/examples_tests.blood
+
+# Code has an executable proof instead of test declarations. Enable its Mac-only
+# sample loop on Linux in this copy. Keep all iterations and discard the timings.
+rsync -a --delete --exclude build pkg/code/ "$work/code/"
+(
+    cd "$work/code"
+    sed -i 's/"MAC_SLOT_HELD"/"LINUX_PROOF"/' bench/main.blood
+    mkdir -p build
+    "$work/bloodw" build codebench.main --release --opt 3 -o build/bench
+    names=(samples/*)
+    LINUX_PROOF=1 ./build/bench "${names[@]##*/}" >/dev/null
+    echo "code passed ${#names[@]} samples"
+)
+
+# app/alone stages the workspace under a hash of the absolute app folder.
+./app/alone check app
+cd "$SIMPLEMD_BLOOD_ROOT/cache/alone/$(printf %s "$PWD/app" | shasum | cut -c1-12)"
+for p in markdown page diagram paint; do
+    run_tests "$p" pkg/"$p"/*_tests.blood
+done
+# Keep the four tests with native dependencies visible, including their link errors.
+run_tests app app/*_tests.blood

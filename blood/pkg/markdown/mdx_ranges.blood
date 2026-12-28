@@ -179,7 +179,9 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
         }
         let kind = if k==MDX_ESM { "esm" } else if k==MDX_COMMENT { "mdx-comment" } else if flow { "expression-flow" } else { "expression-text" }
         let syntax = if k==MDX_ESM { "esm" } else if k==MDX_COMMENT { "comment" } else { "expression" }
-        if k==MDX_ESM && !out.ranges.is_empty() {
+        // Keep complete declarations separate for the reader. The syntax
+        // inspector groups adjacent imports and exports into one region.
+        if !fences && k==MDX_ESM && !out.ranges.is_empty() {
             let j = out.ranges.len()-1
             if out.ranges[j].kind=="esm" && skip_eol(d,out.ranges[j].end)==a {
                 out.ranges[j].end = end

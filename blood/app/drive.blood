@@ -10,6 +10,7 @@ struct Driver { x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
 fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
+    let held_output: Option<Output> = .None
     settle(id, mut papers, jobs, news, io)
     for line in steps.lines() {
         if line.trim() == "" { continue }
@@ -149,6 +150,23 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
         if what == "play-keys" {
             return play_keys(id,mut papers,jobs,news,io)
         }
+        if what=="hold-output" || what=="resume-output" {
+            let d=std.hot.box_take<Desk>(id)
+            let k=d.driver_pane()
+            let held=if !d.office.headless || Mac.output_proof()==0 { false } else if what=="hold-output" {
+                let sent=d.play(mut at,mut papers,"menu",rest,jobs)
+                held_output=std.mem.take(mut d.panes[k].output_job)
+                sent && held_output is .Some(_)
+            } else {
+                d.panes[k].output_job=std.mem.take(mut held_output)
+                d.panes[k].output_job is .Some(_)
+            }
+            std.hot.box_put<Desk>(id,move d)
+            if !held { std.sys.Stdio.eprintln("FAILED ${line}"); return 1 }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
+        // The measuring proofs look for this line.
         let d = std.hot.box_take<Desk>(id)
         let ok = d.play(mut at, mut papers, what, rest, jobs)
         std.hot.box_put<Desk>(id, move d)
@@ -1229,6 +1247,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "hover-is" => return d.panes[k].hover==rest
         "outline-is" => return d.panes[k].outline.open==(n!=0.0)
+        "pane-path" => return d.panes[k].path==rest
         "pane-id" => return d.panes[k].id==n.to_u64()
         "rail-at" => {
             let p: view Pane=d.panes[k]

@@ -122,6 +122,10 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut bu
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())
+        if item.binding!="" {
+            item.json(buf)
+            continue
+        }
         let doc=match try text.Document.open(move buf,text.Options {}) { .Ok(d) => move d, .Err(_) => continue }
         defer doc.close()
         let now=doc.text()

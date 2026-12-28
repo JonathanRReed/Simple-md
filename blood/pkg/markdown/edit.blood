@@ -37,6 +37,14 @@ priv fn grow_window(mut w: Window, now: text.Content, to: u64) {
 /// The tree of the text `now`, which `delta` made out of the text of `t`. The old tree stays right
 /// for the old text, and both must be closed.
 pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Changes) {
+    let checks=FrontChecks {}
+    t.counted_edit(now,delta,mut checks)
+}
+
+@derive(Copy)
+struct FrontChecks { scans: u64 = 0, lines: u64 = 0 }
+
+fn Tree.counted_edit(t: Tree, now: text.Content, delta: text.Delta, mut checks: FrontChecks) -> (Tree, Changes) {
     let pages: [Shared<Page>] = t.pages.view_linear()
     if pages.len() == 1 && delta.len() == 1 && t.len >= 16384 {
         let changed = Shared.with(pages[0]) { page => grow_word(page, now, delta.splice(0)) }
@@ -72,10 +80,10 @@ pub fn Tree.edited(t: Tree, now: text.Content, delta: text.Delta) -> (Tree, Chan
     let front = t.front
     let next: u64 = 0
     let shift: u64 = 0
-    if !delta.is_empty() && front == OPEN_FRONT && closes_front(now, delta) { front = HAS_FRONT }
+    if !delta.is_empty() && front == OPEN_FRONT && closes_front(now, delta,mut checks) { front = HAS_FRONT }
     while next < delta.len() {
         if front != t.front && next == 0 { let _ = reach(mut c, pages, 0) } else { find_start(mut c, pages, mut g, now, delta.splice(next), shift) }
-        regions.push_linear(read_region(t, now, delta, mut next, mut shift, mut c, pages, mut g, mut front, uncover))
+        regions.push_linear(read_region(t, now, delta, mut next, mut shift, mut c, pages, mut g, mut front, uncover,mut checks))
     }
     copy_rest(mut c, pages, mut g)
     release_cursor(move c)
@@ -104,7 +112,7 @@ priv fn release_cursor(move c: Cursor) {
 }
 
 /// Whether an edit made a line that closes frontmatter, in a text whose first line opens it.
-priv fn closes_front(now: text.Content, delta: text.Delta) -> bool {
+priv fn closes_front(now: text.Content, delta: text.Delta,mut checks: FrontChecks) -> bool {
     for i in 0..delta.len() {
         let s = delta.splice(i)
         let from = now.line_span(now.point_at(s.now).line).from
@@ -112,6 +120,7 @@ priv fn closes_front(now: text.Content, delta: text.Delta) -> bool {
         let d = now.bytes(from, last)
         let at: u64 = 0
         loop {
+            checks.lines+=1
             if front_line(d, at) > 0 { return true }
             at = skip_eol(d, line_stop(d, at, d.len()))
             if at >= d.len() { break }
@@ -154,7 +163,7 @@ priv fn shift_after(shift: u64, s: text.Splice) -> u64 { shift + s.added - s.gon
 
 /// Reads from the segment the cursor stands on until the old tree is right again. Takes all the
 /// edits on the way.
-priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64, mut shift: u64, mut c: Cursor, pages: [Shared<Page>], mut g: Grow, mut front: u8, uncover: bool) -> Region {
+priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64, mut shift: u64, mut c: Cursor, pages: [Shared<Page>], mut g: Grow, mut front: u8, uncover: bool,mut checks: FrontChecks) -> Region {
     let from = moved(c.at, shift)
     let edit = delta.splice(next)
     let r = Region { old_from: c.at, old_to: 0, from, to: 0, old_leaves: c.leaves, leaves: g.leaves, edit_from: edit.at, edit_to: 0, open: 0, gone: Vec.new_linear<Shared<Segment>>(), made: Vec.new_linear<Shared<Segment>>() }
@@ -181,7 +190,10 @@ priv fn read_region(t: Tree, now: text.Content, delta: text.Delta, mut next: u64
     take_edit(mut r, mut c, pages, delta, mut next, mut shift, 0)
     // Without an edit in the first line, only a new closing line can make frontmatter where there was none.
     let known_front = !uncover && front == t.front && front != HAS_FRONT && t.len > 0 && edit.at > now.line_span(0).to + 1
-    if from == 0 && t.options.frontmatter && !known_front { front = read_front_from(mut p, mut w, now, mut out) }
+    if from == 0 && t.options.frontmatter && !known_front {
+        checks.scans+=1
+        front = read_front_from(mut p, mut w, now, mut out)
+    }
     loop {
         let more = reach(mut c, pages, 0)
         p.mark = if more { moved(c.at, shift) - from } else { std.u64.MAX }

@@ -73,14 +73,43 @@ priv fn Maths.load_font(mut m: Maths) needs { Shaper } {
     m.font = .Some(Tight { font, boxes, id })
 }
 
+/// Definitions belong to a single expression. The native parser accepts
+/// explicit lengths only as matrix row gaps. Convert those to points with
+/// the same units and font metrics as the layout package.
+fn formula_document(source: str,size: f32,accent_height: f32) -> Option<math.tex.MathDoc> {
+    if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
+    let doc: math.tex.MathDoc=if source.contains("\\newcommand") || source.contains("\\renewcommand") {
+        let limits=math.tex.Limits { max_macro_expansions:std.num.min(1000u64,math.tex.MAX_MACRO_EXPANSIONS) }
+        let expanded=math.tex.expand_macros(source,[],limits) catch { math.tex.ParseError => { return .None } }
+        math.tex.parse(expanded,limits) catch { math.tex.ParseError => { return .None } }
+    } else { math.tex.parse(source) catch { math.tex.ParseError => { return .None } } }
+    for gap in doc.row_gaps {
+        let unit: f32=match gap.unit {
+            .Point => 1.0
+            .BigPoint => 72.27/72.0
+            .Pica => 12.0
+            .Inch => 72.27
+            .Centimeter => 72.27/2.54
+            .Millimeter => 72.27/25.4
+            .Pixel => 0.75
+            .Em => size
+            .Ex => size*if accent_height>0.0 { accent_height } else { 0.43 }
+            .MathUnit => size/18.0
+        }
+        if !std.f32.is_finite(gap.value) || std.f32.abs(gap.value*unit)>20.0*size { return .None }
+    }
+    .Some(move doc)
+}
+
 // MathMetrics cannot call Shaper. Collect the glyphs it asks for, measure
 // each once, then lay out again with exact bounds. A new size can select
 // another delimiter variant. Bound retries by filling the full table.
 priv fn Tight.layout(mut t: Tight, source: str, display: bool, size: f32, ink: u32) -> Option<Typeset> needs { Shaper } {
     let options = if display { math.tex.LayoutOptions.display(size) } else { math.tex.LayoutOptions.inline(size) }
+    let doc=formula_document(source,size,t.constants().accent_base_height) ?? { return .None }
     for pass in 0..4 {
         t.missing = std.hot.box_new<Vec<u16>>([])
-        let result = try math.tex.typeset_with(source, options, t)
+        let result = try math.tex.layout(doc, options, t)
         let pending = std.hot.box_into_inner<Vec<u16>>(t.missing)
         t.missing = 0
         if pending.is_empty() {

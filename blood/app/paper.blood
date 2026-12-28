@@ -161,44 +161,97 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
     bytes
 }
 
-fn Pane.output(mut p: Pane, o: Office, paper: Paper, tag: i32) needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
-    if p.part || p.editor.client != 0 || o.headless { return }
-    if tag == PRINT && o.testing { return }
+// Capture the requested text at the menu action. The panel and a retry may
+// outlive this revision, or even a switch to another document in the pane.
+struct Output {
+    tag: i32
+    path: str
+    title: str
+    size: u32
+    source: Vec<u8>
+    imports: Vec<page.Include>
+    web: Vec<page.WebPicture>
+    remote: bool
+}
+
+fn Pane.request_output(mut p: Pane, o: Office, papers: Vec<Paper>, tag: i32) needs { Mac } {
+    if !p.ready || p.part || p.closing || p.editor.client!=0 || p.output_job is .Some(_) { return }
+    if o.headless && (o.guard=="" || Mac.output_proof()==0) { return }
+    let i=paper_of(papers,p.id) ?? { return }
+    let now=papers[i].content()
+    p.output_job=.Some(Output { tag, path:p.path.clone(), title:p.summary.title_of(name_of(p.path)),
+        size:o.settings.prefs.paper, source:now.bytes(0,now.len()), imports:p.page.facts.includes(),
+        web:p.page.room.web.clone(), remote:o.settings.prefs.remote })
+}
+
+fn Pane.output(mut p: Pane, o: Office) needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
+    let job=std.mem.take(mut p.output_job) ?? { return }
+    if p.closing || job.remote!=o.settings.prefs.remote { return }
+    let doc=text.Document.open(std.mem.take(mut job.source),text.Options {}) catch {
+        _ => return p.tell("Could not prepare the document.")
+    }
+    defer doc.close()
+    let tree=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(job.path))
+    defer tree.close()
     loop {
-        let error = p.export_once(o,paper,tag)
-        if error == "" { return }
+        let error=job.export_once(mut p,o,tree,doc.text())
+        if error=="" { return }
         p.tell(error)
-        if Mac.retry_export(error) == 0 { return }
+        if Mac.retry_export(error)==0 { return }
     }
 }
 
-priv fn Pane.export_once(mut p: Pane, o: Office, paper: Paper, tag: i32) -> str needs { Mac, page.Shaper, ui.WindowHost, store.Disk } {
-    let _ = Mac.progress(if tag==PRINT { 2 } else { 1 })
-    let bytes = if tag == HTML { make_html(paper.syntax(),paper.content(),folder_of(p.path),p.page.facts.includes(),p.page.room.web) }
-        else { make_pdf(paper.syntax(),paper.content(),folder_of(p.path),o.settings.prefs.paper,name_of(p.path),p.page.facts.includes(),p.page.room.web) }
-    if Mac.progress(3) != 0 { return "Preparing the document took longer than 15 seconds." }
+// Only observe downloads already permitted and started by the reader.
+priv fn Output.await_pictures(mut job: Output) -> bool needs { Mac } {
+    loop {
+        let pending=false
+        for pic in mut job.web {
+            if pic.token==0 || pic.state!=0 { continue }
+            pic.state=Mac.picture_state(pic.token,0)
+            if pic.state==0 { pending=true }
+        }
+        if !pending { return true }
+        if Mac.progress(4)!=0 { return false }
+    }
+}
+
+priv fn Output.export_once(mut job: Output, mut p: Pane, o: Office, tree: markdown.Tree, now: text.Content) -> str needs { Mac, page.Shaper, store.Disk, ui.WindowHost } {
+    let tag=job.tag
+    let _=Mac.progress(if tag==PRINT { 2 } else { 1 })
+    if tag!=HTML && !job.await_pictures() {
+        let _=Mac.progress(3)
+        return "Pictures took longer than 2 seconds to load."
+    }
+    let bytes=if tag==HTML { make_html(tree,now,folder_of(job.path),job.imports,job.web) }
+        else { make_pdf(tree,now,folder_of(job.path),job.size,name_of(job.path),job.imports,job.web) }
+    let finish=Mac.progress(3)
+    if finish==2 { return "Pictures took longer than 2 seconds to load." }
+    if finish!=0 { return "Preparing the document took longer than 15 seconds." }
     if bytes.is_empty() { return "Could not prepare the document. Check the size of its pictures." }
-    if tag == PRINT {
-        if Mac.print_pdf(bytes) == 0 { p.tell("Printing cancelled.") }
+    if tag==PRINT {
+        let printed=Mac.print_pdf(bytes)
+        if printed==0 { p.tell("Printing cancelled.") }
+        if printed==2 { return "The print preview took longer than 15 seconds." }
+        if printed==3 { return "Could not prepare the print preview." }
         return ""
     }
-    let buf = Vec.filled<u8>(4096,0)
-    let len = Mac.prepare_drag(p.summary.title_of(name_of(p.path)),if tag==HTML { 1 } else { 0 },mut buf)
+    let buf=Vec.filled<u8>(4096,0)
+    let len=Mac.prepare_drag(job.title,if tag==HTML { 1 } else { 0 },mut buf)
     if len==0 { return "Could not prepare an export file." }
-    let drag = std.text.from_utf8_lossy(buf.view_of()[0..len])
+    let drag=std.text.from_utf8_lossy(buf.view_of()[0..len])
     store.create_bytes(drag,bytes) catch {
         e => { Mac.drop_export(drag); return session.reason(e) }
     }
-    let dir = if p.path=="" { o.guard.clone() } else { folder_of(p.path) }
-    let n = Mac.export_panel(dir,drag,mut buf)
-    if n == 0 { return "" }
-    let path = std.text.from_utf8_lossy(buf.view_of()[0..n])
+    let dir=if job.path=="" { o.guard.clone() } else { folder_of(job.path) }
+    let n=Mac.export_panel(dir,drag,mut buf)
+    if n==0 { return "" }
+    let path=std.text.from_utf8_lossy(buf.view_of()[0..n])
     if !allowed(o,path) { return "Choose a file in the editing folder." }
     store.create_bytes(path,bytes) catch {
         store.Problem.Occupied => return "File already exists. Choose a new name."
         e => return session.reason(e)
     }
-    if !o.testing { Mac.reveal(path) }
+    if !o.testing && !o.headless { Mac.reveal(path) }
     p.tell("Exported")
     ""
 }

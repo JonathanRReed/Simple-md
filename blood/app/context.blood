@@ -106,6 +106,7 @@ fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
     if link=="" || !page.address_limit(link) { return .Blocked }
     for b in std.bytes.of_str(unescaped(link)) { if b<32 || b==127 { return .Blocked } }
     if external_link(link) { return .Follow }
+    if checked_note(folder,link) is .Some(_) { return .Follow }
     let (file,_)=cut(link,35)
     let raw=unescaped(file)
     if !folder.starts_with("/") || raw=="" || raw.starts_with("/") || raw.contains(":") || raw.contains("\\") { return .Blocked }
@@ -117,7 +118,7 @@ fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
     let relative=project_path(sub,raw) ?? { return .Blocked }
     let kind=Mac.context_target(root,relative)
     if kind==0 { return .Blocked }
-    if kind==1 && local_note(link) is .Some(_) { .Follow } else { .Reveal("$root/$relative") }
+    .Reveal("$root/$relative")
 }
 
 // An invalid link must not erase an already validated selection, spelling
@@ -129,7 +130,7 @@ fn Pane.media_items(p:Pane,mut o:Office,candidate:str,screen_x:f32,y:f32) needs 
         .Follow => {
             Mac.item(FOLLOW_LINK,"Open Link","",0)
             Mac.item(COPY_LINK,"Copy Link","",0)
-            if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
+            if p.stdin_name=="" && !external_link(link) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
         }
         .Reveal(_) => {
             Mac.item(SHOW_LINK_FILE,"Reveal in Finder","",0)

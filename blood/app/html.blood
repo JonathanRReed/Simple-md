@@ -109,22 +109,75 @@ priv fn symbol_html(path: str) -> str {
 priv fn alignment(align: u8) -> str {
     if align==page.RIGHT { " style=\"text-align:right\"" }
     else if align==page.CENTER { " style=\"text-align:center\"" }
+    else if align==page.LEFT { " style=\"text-align:left\"" }
     else { "" }
 }
 
-priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool) needs { HtmlImages } {
+priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool, mut aligns: Vec<u8>) needs { HtmlImages } {
     if columns == 0 { return }
-    if first { out.push("<table>") }
+    if first {
+        out.push("<table>")
+        aligns.clear()
+        for i in 0..std.num.min(columns.to_u64(),cells.len()) {
+            if !cells[i].head { break }
+            aligns.push(cells[i].align)
+        }
+    }
     for i in 0..cells.len() {
         let c = cells[i]
         if i % columns.to_u64() == 0 { out.push("<tr>") }
         let tag = if c.head { "th" } else { "td" }
         if c.span==0 { if (i+1)%columns.to_u64()==0 { out.push("</tr>") }; continue }
         let span=if c.span>1 { " colspan=\"${c.span}\"" } else { "" }
-        out.push("<$tag$span${alignment(c.align)}>")
+        // Compact Markdown cells omit the alignment carried by the
+        // header. Left is already the default for ordinary body text.
+        let col=i%columns.to_u64()
+        let align=if c.align==0 && c.source!=std.u64.MAX && col<aligns.len() && aligns[col]!=page.LEFT { aligns[col] } else { c.align }
+        out.push("<$tag$span${alignment(align)}>")
         inline_html(mut out,l,c.from,c.to,false)
         out.push("</$tag>")
         if (i+1) % columns.to_u64() == 0 { out.push("</tr>") }
+    }
+    if last { out.push("</table>") }
+}
+
+/// Only split flat flow sequences. A quoted comma or nested collection
+/// keeps its literal spelling. No alias or tag is ever expanded.
+priv fn metadata_list(raw: str) -> str {
+    if raw.len()<3 || raw.len()>8192 || !raw.starts_with("[") || !raw.ends_with("]") { return "" }
+    let body=raw[1..raw.len()-1].clone()
+    if body.contains("[") || body.contains("]") || body.contains("{") || body.contains("}") || body.contains("\n") { return "" }
+    let parts=body.split(",")
+    if parts.len()>64 { return "" }
+    let table="<table><tr>"
+    for part in parts {
+        let text=part.trim()
+        if text=="" || text.contains("\\") || text.starts_with("!") || text.contains(": ") || text.contains("#") { return "" }
+        if text.len()>=2 && ((text.starts_with("'") && text.ends_with("'")) || (text.starts_with("\"") && text.ends_with("\""))) {
+            text=text[1..text.len()-1].clone()
+        }
+        if text.contains("'") || text.contains("\"") { return "" }
+        table.push("<td><div>${escaped(text)}</div></td>")
+    }
+    table.push("</tr></table>")
+    table
+}
+
+priv fn front_html(mut out: str,l: page.Laid,cells: [page.Cell],first: bool,last: bool) needs { HtmlImages } {
+    if first { out.push("<table>") }
+    for i in 0..cells.len() {
+        let c=cells[i]
+        let text=l.shown.plain(c.from,c.to)
+        if i%2==0 { out.push("<tr><th>${escaped(text)}</th>"); continue }
+        out.push("<td>")
+        if text.starts_with("&") || text.starts_with("*") || text.contains("[*") || text.contains(", *") {
+            out.push("<pre>${escaped(text)}</pre>")
+        } else {
+            let list=metadata_list(text)
+            if list!="" { out.push(list) }
+            else { inline_html(mut out,l,c.from,c.to,false) }
+        }
+        out.push("</td></tr>")
     }
     if last { out.push("</table>") }
 }
@@ -175,7 +228,7 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
             markdown.LIST => out.push(if f.value & 2 == 2 { "</ol>" } else { "</ul>" })
             markdown.ITEM => out.push("</li>")
             markdown.QUOTE => out.push("</blockquote>")
-            markdown.MDX_TAG => out.push("</aside>")
+            markdown.MDX_TAG => out.push(if facts.html_details(f.from) { "</details>" } else { "</aside>" })
             markdown.FOOTNOTE => {
                 let count: u64 = 0
                 if f.number > 0 && f.number <= facts.order.len() {
@@ -210,7 +263,8 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
                 }
             }
             markdown.QUOTE => out.push("<blockquote>")
-            markdown.MDX_TAG => out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">")
+            markdown.MDX_TAG => if facts.html_details(f.from) { out.push("<details open=\"\">") }
+                else { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
             markdown.FOOTNOTE => {
                 if !sibling_notes { out.push("<section aria-label=\"Footnotes\"><ol>") }
                 out.push("<li id=\"note:${f.number}\">")
@@ -220,9 +274,43 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
     }
 }
 
+// A piece can continue a list item, start a sibling or nest another
+// list inside it. Close the parent item only after its children.
+priv struct ArticleList { indent: u32, start: u64, ordered: bool }
+
+priv fn end_lists(mut out: str,mut lists: Vec<ArticleList>,keep: u64) {
+    while lists.len()>keep {
+        let last=lists.pop() ?? { return }
+        out.push(if last.ordered { "</li></ol>" } else { "</li></ul>" })
+    }
+}
+
+priv fn list_piece(mut out: str,mut lists: Vec<ArticleList>,piece: page.Piece) -> bool {
+    let ordered=piece.mark.ends_with(".")
+    let marked=ordered || piece.mark=="•"
+    let keep=lists.len()
+    while keep>0 {
+        let last: view ArticleList=lists[keep-1]
+        if last.indent<piece.indent { break }
+        if last.indent==piece.indent && last.start==piece.list_start && (!marked || last.ordered==ordered) { break }
+        keep-=1
+    }
+    end_lists(mut out,mut lists,keep)
+    if !marked { return false }
+    if keep>0 && lists[keep-1].indent==piece.indent { out.push("</li>") }
+    else {
+        if ordered { out.push("<ol start=\"${escaped(piece.mark.replace(".",""))}\">") }
+        else { out.push("<ul>") }
+        lists.push(ArticleList { indent:piece.indent,start:piece.list_start,ordered })
+    }
+    out.push("<li>")
+    true
+}
+
 fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<page.Include>,copy: bool, web: Vec<page.WebPicture> = []) -> str needs { HtmlImages,page.Shaper } {
     let out="<article>"
     let ids=markdown.HtmlAnchors.new()
+    let anchors=author_anchors(tree,now)
     let p = page.paper(tree,now,folder,735.0,900.0)
     p.room.web=web.clone()
     p.facts.fill(imports)
@@ -230,26 +318,27 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
         tree.tokens(0,1) { t => if t.kind == markdown.FRONT { p.facts.flipped.push(t.from) } }
     }
     let frames: Vec<page.Frame> = []
+    let aligns: Vec<u8>=[]
     while p.next_block(tree,now) is .Some(l) {
         defer l.drop()
         if HtmlImages.expired() { return "" }
+        anchors.rewrite(mut l.shown)
+        anchors.place(mut out,l.shown.source_of(l.shown.here(),true))
         containers(mut out,frames,l.print_frames,p.facts)
         frames = std.mem.take(mut l.print_frames)
         if l.callout!="" { out.push("<strong>${escaped(l.callout)}</strong><br/>") }
         if l.shown.cards { out.push("<div style=\"display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14em),1fr));gap:1em\">") }
         let card: u64 = 0
-        let bullets = false
+        let lists: Vec<ArticleList>=[]
         for piece in l.shown.pieces {
-            if bullets && (piece.mark!="•" || piece.card!=card || !(piece.part is .Text)) {
-                out.push("</ul>")
-                bullets = false
-            }
             if piece.card!=card {
+                end_lists(mut out,mut lists,0)
                 if card>0 { out.push("</div>") }
                 out.push("<div style=\"border:1px solid #dedee2;border-radius:8px;padding:1em;min-width:0;overflow:auto\">")
                 card=piece.card
             }
 
+            let item=list_piece(mut out,mut lists,piece)
             match piece.part {
                 .Heading { level } => {
                     let anchor = escaped(ids.next(l.shown.plain(piece.from,piece.to)))
@@ -270,8 +359,8 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => out.push("<pre>${escaped(l.shown.plain(piece.from,piece.to))}</pre>")
-                .Front { cells, open, first, last } => if open { table_html(mut out,l,cells,2,first,last) } else { inline_html(mut out,l,piece.from,piece.to,false) }
-                .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last)
+                .Front { cells, open, first, last } => if open { front_html(mut out,l,cells,first,last) } else { inline_html(mut out,l,piece.from,piece.to,false) }
+                .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last,mut aligns)
                 .Rule => out.push("<hr/>")
                 .Summary { .. } => {
                     out.push("<p><strong>")
@@ -279,34 +368,32 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     out.push("</strong></p>")
                 }
                 _ => {
-                    let mark=piece.mark.clone()
-                    let close="</p>"
-                    if mark=="•" {
-                        if !bullets { out.push("<ul>"); bullets = true }
-                        out.push("<li>")
-                        close="</li>"
-                    }
-                    else if mark.ends_with(".") {
-                        out.push("<ol start=\"${escaped(mark.replace(".",""))}\"><li>")
-                        close="</li></ol>"
-                    } else {
+                    if !item {
                         out.push("<p${alignment(piece.align)}>")
-                        if mark!="" { out.push("${escaped(mark)} ") }
+                        if piece.mark!="" { out.push("${escaped(piece.mark)} ") }
                     }
                     if piece.symbol!="" { out.push(symbol_html(piece.symbol)) }
                     inline_html(mut out,l,piece.from,piece.to,false)
-                    out.push(close)
+                    if !item { out.push("</p>") }
                 }
             }
             if out.len() > 134217728 { return "" }
         }
-        if bullets { out.push("</ul>") }
+        end_lists(mut out,mut lists,0)
         if card>0 { out.push("</div>") }
         if l.shown.cards { out.push("</div>") }
         if copy { continue }
         for tag in l.shown.tags { out.push("<details><summary>…</summary><code>${escaped(tag)}</code></details>") }
     }
     containers(mut out,frames,[],p.facts)
+    anchors.place(mut out,now.len())
     out.push("</article>")
     out
+}
+
+priv fn AuthorAnchors.place(mut a:AuthorAnchors,mut out:str,through:u64) {
+    while a.next<a.locations.len() && a.locations[a.next].0<=through {
+        out.push("<span id=\"${escaped(a.locations[a.next].1)}\"></span>")
+        a.next+=1
+    }
 }

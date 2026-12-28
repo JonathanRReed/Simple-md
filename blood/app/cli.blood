@@ -1,8 +1,9 @@
 namespace app
 
-const USAGE: str = "Usage: simplemd-blood [--wait] [--new-window] [--background] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE|-\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+const USAGE: str = "Usage: simplemd-blood [--wait] [--new-window] [--background] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE|-\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --install-command [FOLDER]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
 
 struct Opening {
+    ticket: i32 = 0
     path: str
     follow: bool = false
     line: u64 = 0
@@ -96,16 +97,16 @@ priv fn location(here: str, name: str, mut target: Opening) -> str needs { std.s
     if target.line == 0 { "Invalid line number" } else { "" }
 }
 
-fn file_error(path: str, problem: store.Problem) -> str {
+fn file_error(path: str, problem: store.Problem) -> str needs { std.sys.Fs } {
     match problem {
-        .Missing => "$path: File or parent folder not found"
+        .Missing => if exists(folder_of(path)) { "$path: File not found" } else { "$path: Parent folder not found" }
         .ReadOnly => "$path: Permission denied"
         .NotRegular => "$path: Directory or non-regular file"
         _ => "$path: ${session.reason(problem)}"
     }
 }
 
-priv fn inspect_target(mut target: Opening) -> str needs { store.Disk } {
+priv fn inspect_target(mut target: Opening) -> str needs { store.Disk, std.sys.Fs } {
     let path = target.path.clone()
     let file = store.open(path) catch { e => return file_error(path,e) }
     if file.bytes.contains(0) || !std.bytes.is_valid_utf8(file.bytes) { return "$path: Binary or invalid UTF-8 file" }
@@ -161,13 +162,13 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
             continue
         }
         if !literal && arg.starts_with("-") { return diagnostic("Unknown option: $arg",2) }
-        if arg.lower().starts_with("simplemd:") {
+        if !literal && arg.lower().starts_with("simplemd:") {
             let opened=open_url(arg) ?? { return diagnostic("Invalid SimpleMD open URL",2) }
             launch.scheme=true
             launch.files.push(opened)
             continue
         }
-        if arg.lower().starts_with("file:") {
+        if !literal && arg.lower().starts_with("file:") {
             let path=local_url(arg) ?? { continue }
             if path_fits(path) && exists(path) { launch.files.push(Opening { path }) }
             continue
@@ -215,6 +216,7 @@ fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) nee
         if p.path != file.path { continue }
         p.following=file.follow
         p.wait_tab=d.office.wait_batch
+        p.wait_ticket=file.ticket
         p.launch_line = if file.follow { 0 } else if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
         if p.wait_tab && p.launch_line==0 && file.slug=="" { p.launch_line=1 }
         if file.slug != "" { p.goal = .Some((file.at,12.0)) }
@@ -223,7 +225,7 @@ fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) nee
 }
 
 fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) needs { Mac, ui.WindowHost, page.Shaper } {
-    let id = d.open_window(0)
+    let id = d.open_window(0,launch.stream)
     let k = d.pane_of(id,0) ?? { return }
     let doc = text.Document.open(std.bytes.of_str(launch.content),text.Options {}) catch { _ => return }
     let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(launch.stdin_name))
@@ -235,6 +237,11 @@ fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) needs { 
     d.panes[k].locked = true
     if launch.stream { d.office.feed.pane=id; d.panes[k].following=true }
     d.panes[k].show(papers[i],move read,.None,false)
+    if launch.stream {
+        Mac.show_follow(d.panes[k].host)
+        d.office.feed.revision=d.panes[k].revision
+        d.office.feed.host=d.panes[k].host
+    }
     Mac.title(d.panes[k].host,launch.stdin_name,"")
 }
 
@@ -252,4 +259,37 @@ fn Desk.reopen(mut d:Desk,new_window:bool) needs { ui.WindowHost,Mac,page.Shaper
     let host=0u64
     for p in d.panes { if p.selected && !p.closing && p.used>=latest { host=p.host; latest=p.used } }
     if host!=0 && !d.office.headless { Mac.front(host) }
+}
+
+fn install_command(args:[str],here:str) -> u8 needs { Mac,std.sys.Stdio } {
+    if args.len()>2 || (args.len()==2 && !clean_name(args[1])) { return diagnostic("Use --install-command [FOLDER]",2) }
+    let folder=if args.len()==2 { absolute_path(here,args[1]) } else { "" }
+    match Mac.install_cli(folder) {
+        0 => 0
+        2 => diagnostic("Move SimpleMD Blood to Applications first.",1)
+        3 => diagnostic("Another simplemd-blood is already there. Choose a different folder.",1)
+        _ => diagnostic("Cannot install simplemd-blood in this folder.",1)
+    }
+}
+
+// A second caller waits on the first reader's tab without opening a copy.
+fn begin_caller(mut launch: Launch) -> u8 needs { Mac,std.sys.Stdio } {
+    if launch.wait && !launch.failed {
+        let files=std.mem.take(mut launch.files)
+        for item in files {
+            let ticket=Mac.wait_ticket(item.path)
+            if ticket<0 { return diagnostic("Cannot wait for ${item.path}",1) }
+            if ticket==0 { continue }
+            let accepted=item.clone()
+            accepted.ticket=ticket
+            launch.files.push(accepted)
+        }
+    }
+    let role=Mac.cli_client(if launch.stream { 1 } else { 0 },if launch.failed { 1 } else { 0 })
+    if role==3 { return diagnostic("Close a followed stdin tab before starting another. Four streams are open.",1) }
+    if role==1 && launch.stream { return diagnostic("Cannot follow stdin. Use UTF-8 text up to 1 MiB.",1) }
+    if role!=2 { return role.to_u8() }
+    if launch.failed { launch.wait=false }
+    if launch.wait && launch.files.is_empty() { return 0 }
+    2
 }

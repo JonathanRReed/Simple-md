@@ -242,11 +242,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let copies: Vec<(u64,str)> = []
     let attention: u64 = 0
     for p in mut d.panes {
-        if p.output_tag != 0 {
-            let tag = p.output_tag
-            p.output_tag = 0
-            if p.ready && paper_of(papers,p.id) is .Some(i) { p.output(d.office,papers[i],tag) }
-        }
+        if p.output_job is .Some(_) { p.output(d.office) }
         if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
         if p.locked && !p.editor.commands.is_empty() && !(p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) {
             p.editor.commands.clear()

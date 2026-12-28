@@ -111,7 +111,7 @@ fn route_files(route: str) -> Vec<str> {
 
 priv fn Project.resolve(p: Project, raw: str, picture: bool) -> Option<str> needs { Bell } {
     if !raw.starts_with("/") { return project_path(p.relative,raw) }
-    if !p.astro { return .None }
+    if !p.astro { return project_path(p.relative,raw) }
     let route = project_path("",raw) ?? { return .None }
     if !picture {
         let empty: Vec<u8> = []
@@ -141,24 +141,34 @@ priv fn Targets.check(mut cache: Targets, project: Project, here: Inventory, tar
     let anchor = if target.picture { "" } else { unescaped(hash) }
     if raw_path == "" { return if anchor == "" || here.has(anchor) { "" } else { "Heading" } }
     if project.root == "" { return "Incomplete" }
-    let file = project.resolve(raw_path,target.picture) ?? { return "Incomplete" }
+    let file = project.resolve(raw_path,target.picture) ?? {
+        if !raw_path.starts_with("/") || project_path("",raw_path) is .None { return "Blocked" }
+        return "Incomplete"
+    }
     if anchor == "" {
         let empty: Vec<u8> = []
         return match Bell.local_target(project.root,file,mut empty) {
             0 => ""
             -1 => if target.picture { "Picture" } else { "File" }
-            _ => "Incomplete"
+            _ => "Blocked"
         }
     }
-    if !markdown_path(file) { return "Incomplete" }
+    if !note_name(file) { return "Incomplete" }
     if !cache.files.contains(file) {
-        if cache.skipped.contains(file) || cache.pages.len()+cache.skipped.len() >= 16 { return "Incomplete" }
+        if cache.skipped.get_view(file) is .Some(blocked) { return if blocked.to_owned() { "Blocked" } else { "Incomplete" } }
+        if cache.pages.len()+cache.skipped.len() >= 16 { return "Incomplete" }
         if cache.buffer.is_empty() { cache.buffer = Vec.filled<u8>(LINK_LIMIT+1,0) }
         let n = Bell.local_target(project.root,file,mut cache.buffer)
         if n == -1 { return "File" }
-        if n < 0 { cache.skipped.insert(file.clone(),true); return "Incomplete" }
+        if n < 0 {
+            // An oversized file can still pass the path check.
+            let empty: Vec<u8>=[]
+            let blocked=Bell.local_target(project.root,file,mut empty)== -2
+            cache.skipped.insert(file.clone(),blocked)
+            return if blocked { "Blocked" } else { "Incomplete" }
+        }
         let raw: Option<str> = try std.text.from_utf8(cache.buffer.view_of()[0..n.to_u64()].to_vec())
-        let source = raw ?? { cache.skipped.insert(file.clone(),true); return "Incomplete" }
+        let source = raw ?? { cache.skipped.insert(file.clone(),false); return "Incomplete" }
         cache.files.insert(file.clone(),cache.pages.len())
         cache.pages.push(inventory(source,false))
     }
@@ -180,6 +190,7 @@ fn check_until(source: str, folder: str, deadline: u64) -> Report needs { Bell }
     for target in list.targets {
         if std.perf.now_ns() >= deadline { report.incomplete = true; break }
         let issue = cache.check(project,list,target)
+        if issue=="Blocked" { report.incomplete=true }
         if issue == "Incomplete" { report.incomplete = true }
         else if issue != "" { report.items.push(Choice { title: target.url.clone(), hint: issue, at: target.at }) }
     }
@@ -217,9 +228,99 @@ fn Pane.link_results(mut p: Pane, papers: Vec<Paper>, turn: u64, report: Report)
     p.picker.deadline = 0
     p.picker.incomplete = report.incomplete
     for issue in report.items {
+        if issue.hint=="Blocked" { p.picker.blocked_links+=1 }
         let line = papers[i].content().point_at(issue.at).line+1
         p.picker.items.push(Choice { title: issue.title.clone(), hint: "${issue.hint} · L$line", at: issue.at })
     }
     p.picker.filter()
     p.dirty = true
+}
+
+// Resolve against today's project markers on each click, including when
+// the same rendered page stays open. Keep the user's path to a sibling.
+struct LinkedNote { path: str, checked: str, anchor: str }
+
+fn checked_note(folder: str, link: str) -> Option<LinkedNote> needs { Mac,page.Shaper } {
+    if !folder.starts_with("/") || !page.address_limit(link) { return .None }
+    let (url,fragment)=cut(link,'#')
+    let (name,_)=cut(url,'?')
+    let raw=unescaped(name)
+    if raw=="" || raw.starts_with("//") || raw.contains(":") || raw.contains("\\") { return .None }
+    for b in std.bytes.of_str(raw) { if b<32 || b==127 { return .None } }
+    let base=page.Shaper.real_folder(folder)
+    if base=="" || base=="/" { return .None }
+    let (project,astro)=page.Shaper.picture_root(base)
+    let root=if project=="" { base.clone() } else { project.clone() }
+    if base!=root && !base.starts_with("$root/") { return .None }
+    let sub=if root==base { "" } else { base[root.len()+1..base.len()].clone() }
+    let anchor=unescaped(fragment)
+    for b in std.bytes.of_str(anchor) { if b<32 || b==127 { return .None } }
+    if raw.starts_with("/") && astro {
+        let route=project_path("",raw) ?? { return .None }
+        for file in route_files(route) {
+            if Mac.context_target(root,file)==1 { return .Some(LinkedNote { path:"$root/$file", checked:"$root/$file", anchor }) }
+        }
+        if !note_name(route) || Mac.context_target(root,"public/$route")!=1 { return .None }
+        return .Some(LinkedNote { path:"$root/public/$route", checked:"$root/public/$route", anchor })
+    }
+    let relative=project_path(sub,raw) ?? { return .None }
+    if !note_name(relative) { return .None }
+    let logical=if raw.starts_with("/") { joined(folder,raw[1..raw.len()].clone()) } else { joined(folder,raw) }
+    let checked=page.Shaper.real_folder("$root/$relative")
+    if checked=="" || !checked.starts_with("$root/") { return .None }
+    let real=checked[root.len()+1..checked.len()].clone()
+    if !note_name(real) || Mac.context_target(root,real)!=1 { return .None }
+    .Some(LinkedNote { path:logical, checked, anchor })
+}
+
+fn note_name(path: str) -> bool {
+    markdown_path(path) || path.lower().ends_with(".txt") || name_of(path).lower()=="license"
+}
+
+
+// The worker opens the resolved target. Tab captions and later relative
+// links use the path the reader followed.
+fn Pane.read_note(mut p: Pane, settings: Settings, link: LinkedNote, jobs: std.sync.Channel<Job>) needs { Mac } {
+    p.editor.authorized=false
+    p.read(settings,link.checked,jobs)
+    p.path=link.path.clone()
+    p.anchor=link.anchor.clone()
+}
+
+// Export only named destinations. Never copy an author's element or its
+// attributes. Reserve the heading names before allocating the prefixed IDs.
+struct AuthorAnchors {
+    locations: Vec<(u64,str)> = []
+    names: Map<str,str> = Map.new()
+    next: u64 = 0
+}
+
+fn author_anchors(tree: markdown.Tree, now: text.Content) -> AuthorAnchors {
+    let result=AuthorAnchors {}
+    let bytes=now.bytes(0,now.len())
+    if !bytes.contains(60) { return result }
+    let fragments=tree.fragments(bytes)
+    let taken:Map<str,bool>=Map.new()
+    for f in fragments { if f.heading { taken.insert(f.name.clone(),true) } }
+    for f in fragments {
+        if f.heading { continue }
+        let base="user-content-${f.name}"
+        let id=base.clone()
+        let n=0u64
+        while taken.contains(id) { n+=1; id="$base-$n" }
+        taken.insert(id.clone(),true)
+        result.names.insert(f.name.clone(),id.clone())
+        result.locations.push((f.at,id))
+    }
+    result
+}
+
+fn AuthorAnchors.rewrite(a:AuthorAnchors,mut shown:page.Shown) {
+    if a.locations.is_empty() { return }
+    for link in mut shown.links {
+        if link.note==0 && link.url.starts_with("#") {
+            let name=unescaped(link.url[1..link.url.len()].clone())
+            if a.names.get_view(name) is .Some(id) { link.url=heading_fragment(id) }
+        }
+    }
 }

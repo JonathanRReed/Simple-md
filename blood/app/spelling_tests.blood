@@ -86,3 +86,16 @@ test "spelling checks indented HTML children, link labels, titles and alt text b
         for word in exclude.split(" ") { assert !words.contains(word) }
     }
 }
+
+test "spelling bounds the selected word and the choices in UTF-16 units" {
+    let word=""
+    for _ in 0..128 { word.push("🌙") }
+    assert spelling_word(word) && !spelling_word("${word}a") && !spelling_word("")
+    assert spelling_choices("ok\n\nword").is_empty()
+    assert spelling_choices("ok\n${word}b").is_empty()
+    let raw=word.clone()
+    for i in 1..32 { raw.push("\nword$i") }
+    assert spelling_choices("$raw\nextra").is_empty()
+    let choices=spelling_choices(raw)
+    assert choices.len()==32 && choices[0]==word && choices[31]=="word31"
+}
