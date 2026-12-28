@@ -271,7 +271,11 @@ fn Rail.update(mut r: Rail,headings: [(u64,u32)],revision: u64,depth: u32,room: 
 }
 
 fn Pane.has_rail(p: Pane) -> bool {
-    p.rail_depth!=0 && !p.zen && p.page.left>=28.0 && p.summary.done && p.page.index.count>0 && p.page.most()>24.0
+    // A wide fallback face can leave just the 24-point page inset.
+    // Keep the same 22-point hit area and shorten the marks inside it.
+    let compact=std.os.target_os()==2u8 && p.column()>=680.0 && !p.theme.github
+    let minimum=if compact { 24.0f32 } else { 28.0f32 }
+    p.rail_depth!=0 && !p.zen && p.page.left>=minimum && p.summary.done && p.page.index.count>0 && p.page.most()>24.0
 }
 
 fn Pane.rail_hit(p: Pane,y: f32) -> Option<u64> {
@@ -321,11 +325,12 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
         let focused=p.rail.focus==.Some(at)
         let on=at==active || focused
         let ink=page.solid(rail_ink(p.theme,on),255)
-        let w=16.0-level.to_f32()*1.8
+        let inset=std.num.max(0.0f32,28.0-p.page.left)
+        let w=16.0-inset-level.to_f32()*1.8
         let mark=box(left+8.0,y,w,if on { 2.0 } else { 1.0 })
         p.stage.quad(plain(mark,all,ink,0,0.5),true)
         if focused {
-            p.stage.quad(plain(box(left+5.0,y-5.0,20.0,12.0),all,0,page.solid(p.theme.link,255),4.0),true)
+            p.stage.quad(plain(box(left+5.0,y-5.0,20.0-inset,12.0),all,0,page.solid(p.theme.link,255),4.0),true)
         }
     }
 }
