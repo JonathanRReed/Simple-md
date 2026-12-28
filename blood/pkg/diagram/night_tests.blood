@@ -19,3 +19,14 @@ test "diagram.class fan leaves a lane for each multiplicity" {
         assert (d.scene.labels.filter { l => l.text=="1" || l.text=="*" }).len()==10
     }
 }
+
+test "diagram.kanban wraps the long card alone and preserves the title for copying" {
+    let name="Return the borrowed book before taking the morning bus"
+    let raw="kanban\n  Queue\n    a[$name]\n    Read\n    Lock\n  Ready\n    Send\n  Later\n    File"
+    let d=example(raw)
+    assert d.error=="" && d.items[1].text==name && d.scene.width<=700.0
+    let labels=d.scene.labels
+    let n=labels.len()
+    assert n>d.items.len() && labels[n-5].text=="Lock"
+    assert labels[n-5].y-labels[n-6].y<50.0
+}
