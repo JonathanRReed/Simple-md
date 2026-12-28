@@ -64,16 +64,20 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     for name in ["first.md:3", "first.md:3:9", "a:2:3"]:
         log = check("--", name, drive="say\nmode-place\nlayout-options 1 0")
         assert " 2 0 7" in log or " 2 7 7" in log, log
+    check("COMMIT_EDITMSG", drive="layout-options 1 0")
+    check("first.md", "last.md", "a.xyz", drive="menu 194\nchoices first.md|last.md|a.xyz")
     assert "mode-place" in check("first.md:4294967295",drive="mode-place")
     for name in ["first.md#one-1","a#b#one-1"]:
-        log = check("--", name, drive="say")
+        log = check("--", name, drive="in-read\nsay")
         assert "ready true" in log and "offset 0.0 " not in log, log
     check("first.md#bad",code=1,error="Unknown heading")
     log = check("first.md","binary","last.md","missing",drive="say",code=1,error="Binary")
     assert "windows 2 file last.md ready true" in log and "missing:" not in log, log
     log = check("--", "first.md","-",drive="say")
     assert "windows 2 file - ready true" in log, log
-    for args, name in [([], "stdin.md"), (["--stdin-name", "doc.mdx"], "doc.mdx"),
+    for bad in ["-\nname", "é"*128]:
+        check("-", "--stdin-name="+bad, code=2)
+    for args, name in [(["--stdin-name", "é"*127+"x"], "é"*127+"x"), ([], "stdin.md"), (["--stdin-name", "doc.mdx"], "doc.mdx"),
                        (["--stdin-name=doc.mdx"], "doc.mdx")]:
         log = check("-",*args, data=b"# Test\n\n<X />", drive="menu 51\nsay")
         assert f"stdin [{name}] mdx {str(name.endswith('.mdx')).lower()} editor 0" in log and "locked true" in log and "ready true" in log, log
