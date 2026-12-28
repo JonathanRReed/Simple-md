@@ -91,3 +91,8 @@ test "diagram.architecture compresses a long single row while preserving text an
     assert d.error=="" && d.scene.nodes.len()==8 && d.scene.edges.len()==7
     assert d.scene.width<890.0
 }
+
+test "diagram.quadrant rejects a bad row after a valid point" {
+    let d=example("quadrantChart\nEarly: [0.3,0.5]\nLate")
+    assert d.line==3 && d.error.contains("label")
+}

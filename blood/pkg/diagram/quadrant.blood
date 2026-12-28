@@ -37,6 +37,7 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         let t = row.text.replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<sub>","").replace("</sub>","").replace("**","").replace("`","")
         let key = part(t)
         let v = after(t," ")
+        if row.at.line==a.header || key=="classDef" || key=="title" || key=="title:" { continue }
         if key=="x-axis" || key=="y-axis" {
             let x = key=="x-axis"
             let start = if v.ends_with("-->") { "${before(v,"-->")} ⟶" } else { before(v,"-->") }
@@ -51,7 +52,7 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
                 }
             }
             caption(mut d,m,row.at,after(v,"-->"),if x { 550.0 } else { 54.0 },if x { 462.0 } else { 70.0 },st.text,false)
-        } else if key.starts_with("quadrant-") {
+        } else if key=="quadrant-1" || key=="quadrant-2" || key=="quadrant-3" || key=="quadrant-4" {
             let right = key=="quadrant-1" || key=="quadrant-4"
             let top = key=="quadrant-1" || key=="quadrant-2"
             let text = clean(v).replace("\n"," ")
@@ -61,7 +62,7 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             caption(mut d,m,row.at,text,pos.x,pos.y,st.muted,true)
         } else if t.contains("[") {
             let vs = values(t)
-            if vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
+            if before(t,":").is_empty() || !t.contains(":") || vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
                 problem(mut d,row.at.line,"expected [x,y] in the unit square")
                 break
             }
@@ -96,6 +97,9 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             points+=1
             if points>600 { problem(mut d,row.at.line,"expected at most 600 points")
                 break }
+        } else {
+            problem(mut d,row.at.line,"expected a label and [x,y]")
+            return
         }
     }
     if d.line>0 { return }
