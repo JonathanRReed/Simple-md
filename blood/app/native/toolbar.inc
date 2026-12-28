@@ -1,4 +1,5 @@
 // Retain the OS focus ring, keyboard navigation and dismissal of native menus.
+__attribute__((visibility("hidden")))
 @interface SmModeCell : NSSegmentedCell
 @property BOOL highContrast;
 @end
@@ -14,6 +15,7 @@
 }
 @end
 
+__attribute__((visibility("hidden")))
 @interface SmModes : NSSegmentedControl
 @end
 @implementation SmModes
@@ -44,6 +46,7 @@ typedef struct {
     uint32_t mode, writable, ready;
 } ToolbarState;
 
+__attribute__((visibility("hidden")))
 @interface SmToolbar : NSView {
 @public
     ToolbarState last;

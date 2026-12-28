@@ -2470,7 +2470,7 @@ static bool event_is_close_key(NSEvent *e) {
 
 // Only the document app knows which menu items it validates itself.
 static bool (*document_shortcut)(NSMenu *, NSEvent *);
-void blood_ui_document_shortcuts(bool (*dispatch)(NSMenu *, NSEvent *)) {
+__attribute__((visibility("hidden"))) void blood_ui_document_shortcuts(bool (*dispatch)(NSMenu *, NSEvent *)) {
     document_shortcut = dispatch;
 }
 
