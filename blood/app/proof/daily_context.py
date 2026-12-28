@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "right 13", "carets 0,"+str(len(raw)), "right 10", "popup-check 57 1 Cut","popup-check 10 1 Copy",
         "table-board "+raw.replace("\n",";"),f"open {linked}", "reader-idle", "inside-image",
         "right 18","table-board peer.md","popup-check 202 1 View Image","popup-check 200 1 Copy Image Address",
+        "inside-image", "right 198", f"shown {peer}", "at Across",
         "cmd q","quit?"]))
     result=subprocess.run([sys.argv[1],"--window-drive",steps],env=dict(os.environ,
         SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),

@@ -65,6 +65,13 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
         p.stage.quad(plain(tip,tip,page.solid(frame_color(p.theme),255),page.solid(p.theme.rule,255),CORNER),true)
         let _=p.stage.say(COUNT_LIMIT,tip.x+PANEL,tip.y+20.0,CAPTION,400,ink,tip,true)
     }
+    if (p.keep_info || p.info) && !p.outline.open && p.picker.kind==0 && p.editor.client==0 &&
+        !p.summary.headings.is_empty() && p.split.id==0 && r.x>=44.0 {
+        let button=box(8.0,r.y,28.0,28.0)
+        if !p.keep_info { p.stage.quad(plain(button,button,page.solid(frame_color(p.theme),p.info_opacity),0,CORNER),true) }
+        p.stage.symbol("list.bullet",button.x+6.0,button.y+6.0,16.0,link,button,ICON,true)
+        p.buttons.push(Press { at:button,act:.OutlineButton })
+    }
     let x = r.x+PANEL
     for text in [label,time,tasks.clone()] {
         x += p.stage.say(text,x,r.y+18.0,CAPTION,400,if text==tasks { link } else { ink },r,true)+16.0
