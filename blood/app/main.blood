@@ -117,7 +117,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
-        if steps is .None && persistent_files() && guard=="" && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME").is_none() {
+        if steps is .None && guard=="" && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME").is_none() {
             let state=Mac.login_item(0)
             d.office.login.observe(state)
             d.office.login.requested=.Some(settings.prefs.login)
@@ -125,7 +125,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000)
         }
         d.office.home=std.sys.Env.var_non_empty("HOME") ?? ""
-        if persistent_files() && !d.office.settings.imported && d.office.settings.issue=="" &&
+        if !d.office.settings.imported && d.office.settings.issue=="" &&
             std.sys.Env.var_non_empty("SMD_USER_DATA").is_none() && (d.office.associations.native ||
             (d.office.headless && guard.ends_with("/import-proof") && guard==d.office.home)) {
             if old_profile(d.office.home) is .Some(old) {

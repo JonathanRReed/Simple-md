@@ -110,3 +110,4 @@ uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
     gtk_widget_destroy(dialog);
     return n;
 }
+#include "integration.inc"

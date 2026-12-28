@@ -44,12 +44,14 @@ static bool pending() {
 extern "C" void unavailable(const char *);
 #include "desktop.inc"
 #include "folders.inc"
+#include "services.inc"
 extern "C" {
 void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
 void sm_start(u32 testing) {
     timing = getenv("SIMPLEMD_WINE_TIMING") != nullptr;
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
     offscreen = testing == 2;
+    if (user_desktop()) SetCurrentProcessExplicitAppUserModelID(app_id);
     if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
 }
 void sm_wake() { SetEvent(bell); }

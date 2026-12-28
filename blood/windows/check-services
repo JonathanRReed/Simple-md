@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+: "${WINEPREFIX:?run under Wine with a disposable prefix}"
+mkdir -p build
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -static windows/services.cpp -o build/services.exe \
+    -lshell32 -lole32 -luuid -lshlwapi
+wine build/services.exe

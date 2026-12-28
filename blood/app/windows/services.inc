@@ -1,0 +1,153 @@
+#include <shlobj.h>
+#include <wrl/client.h>
+using Microsoft::WRL::ComPtr;
+
+static constexpr wchar_t app_id[]=L"com.jonathanrreed.simplemd-blood";
+static constexpr wchar_t app_name[]=L"SimpleMD Blood";
+static constexpr wchar_t run_key[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static bool user_desktop() {
+    return !offscreen && !getenv("SIMPLEMD_BLOOD_HOME") && !getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+}
+static wstring executable() {
+    wchar_t file[32768];
+    DWORD n=GetModuleFileNameW(nullptr,file,32768);
+    return n && n<32768 ? wstring(file,n) : L"";
+}
+static bool set_user(const wstring &key,const wchar_t *value,const wstring &text) {
+    return RegSetKeyValueW(HKEY_CURRENT_USER,key.c_str(),value,REG_SZ,text.c_str(),
+                           (text.size()+1)*sizeof(wchar_t))==ERROR_SUCCESS;
+}
+extern "C" u32 sm_login_item(u32 action) {
+    if (!user_desktop()) return 0;
+    auto file=executable();
+    // This port has no background window broker. Show the reader at login.
+    auto command=L"\""+file+L"\" --new-window";
+    if (file.empty() || command.size()>=260) return 0;
+    bool ok=true;
+    if (action==2) ok=set_user(run_key,app_name,command);
+    if (action==1) {
+        auto error=RegDeleteKeyValueW(HKEY_CURRENT_USER,run_key,app_name);
+        ok=error==ERROR_SUCCESS || error==ERROR_FILE_NOT_FOUND;
+    }
+    wchar_t value[260];
+    DWORD size=sizeof value;
+    auto err=RegGetValueW(HKEY_CURRENT_USER,run_key,app_name,RRF_RT_REG_SZ,nullptr,value,&size);
+    if (err!=ERROR_SUCCESS && err!=ERROR_FILE_NOT_FOUND && err!=ERROR_PATH_NOT_FOUND) return action?8:0;
+    return (ok?0:8) | (err==ERROR_SUCCESS && command==value?2:1);
+}
+static bool register_types(const wstring &file) {
+    const wstring types=L"Software\\Classes\\",caps=L"Software\\SimpleMD Blood\\Capabilities";
+    const wchar_t *id=L"SimpleMDBlood.Markdown";
+    if (file.empty() || !set_user(types+id,nullptr,L"Markdown document") ||
+        !set_user(types+id+L"\\shell\\open\\command",nullptr,L"\""+file+L"\" --new-window -- \"%1\"") ||
+        !set_user(caps,L"ApplicationName",app_name) ||
+        !set_user(caps,L"ApplicationDescription",L"Read Markdown and MDX files") ||
+        !set_user(L"Software\\RegisteredApplications",app_name,caps)) return false;
+    for (auto suffix:{L".md",L".markdown",L".mdown",L".mkd",L".mdx"})
+        if (!set_user(caps+L"\\FileAssociations",suffix,id) ||
+            !set_user(types+suffix+L"\\OpenWithProgids",id,L"")) return false;
+    return true;
+}
+extern "C" void sm_association(u32 change,u64 ticket) {
+    if (!user_desktop()) return;
+    auto file=executable();
+    if (!change) {
+        wchar_t current[32768];
+        DWORD n=32768;
+        bool ours=AssocQueryStringW(ASSOCF_NONE,ASSOCSTR_EXECUTABLE,L".md",L"open",current,&n)==S_OK &&
+                  !_wcsicmp(current,file.c_str());
+        post(24,file.empty()?0:ours?2:1,ticket);
+        return;
+    }
+    // Register as a choice. Only the user can change the effective default.
+    if (register_types(file)) {
+        SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);
+        if ((INT_PTR)ShellExecuteW(nullptr,L"open",L"ms-settings:defaultapps",nullptr,nullptr,SW_SHOW)>32) {
+            post(25,1,ticket);
+            return;
+        }
+    }
+    post(25,0,ticket,"md=refused markdown=refused mdown=refused mkd=refused mdx=refused");
+}
+extern "C" void sm_change_recents(u32 action,const u8 *raw,size_t n) {
+    if (!user_desktop()) return;
+    ComPtr<IShellItem> item;
+    if (action!=3) {
+        auto path=wide(raw,n);
+        wchar_t file[32768];
+        if (!local(path)) return;
+        DWORD length=GetFullPathNameW(path.c_str(),32768,file,nullptr);
+        if (!length || length>=32768 || FAILED(SHCreateItemFromParsingName(file,nullptr,IID_PPV_ARGS(&item)))) return;
+    }
+    if (action==1) {
+        SHARDAPPIDINFO info{item.Get(),app_id};
+        SHAddToRecentDocs(SHARD_APPIDINFO,&info);
+    } else {
+        ComPtr<IApplicationDestinations> list;
+        if (FAILED(CoCreateInstance(CLSID_ApplicationDestinations,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&list))) ||
+            FAILED(list->SetAppID(app_id))) return;
+        if (action==2) list->RemoveDestination(item.Get());
+        if (action==3) list->RemoveAllDestinations();
+    }
+}
+extern "C" void sm_service_notice(const u8 *raw,size_t n) {
+    auto s=surface(active);
+    if (!user_desktop() || !s || !s->hwnd) return;
+    NOTIFYICONDATAW icon{sizeof icon};
+    icon.hWnd=s->hwnd;
+    icon.uID=1;
+    icon.uFlags=NIF_ICON|NIF_TIP;
+    icon.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    wcscpy(icon.szTip,app_name);
+    Shell_NotifyIconW(NIM_ADD,&icon);
+    icon.uFlags=NIF_INFO;
+    icon.dwInfoFlags=NIIF_INFO;
+    wcscpy(icon.szInfoTitle,app_name);
+    lstrcpynW(icon.szInfo,wide(raw,n).c_str(),256);
+    Shell_NotifyIconW(NIM_MODIFY,&icon);
+    SetTimer(s->hwnd,901,12000,[](HWND hwnd,UINT,UINT_PTR id,DWORD) {
+        KillTimer(hwnd,id);
+        NOTIFYICONDATAW expired{sizeof expired};
+        expired.hWnd=hwnd;
+        expired.uID=1;
+        Shell_NotifyIconW(NIM_DELETE,&expired);
+    });
+}
+extern "C" void sm_scheme_target(const u8 *raw,size_t n,u64 ticket) {
+    auto path=wide(raw,n);
+    string resolved;
+    if (local(path)) {
+        HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                                nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if (file!=INVALID_HANDLE_VALUE) {
+            BY_HANDLE_FILE_INFORMATION info;
+            if (GetFileType(file)==FILE_TYPE_DISK && GetFileInformationByHandle(file,&info) &&
+                !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) {
+                auto real=final_path(file);
+                std::replace(real.begin(),real.end(),L'/',L'\\');
+                resolved=slash(real);
+            }
+            CloseHandle(file);
+        }
+    }
+    post(28,0,ticket,resolved);
+}
+extern "C" int64_t sm_local_target(const u8 *,size_t,const u8 *,size_t,u8 *,size_t);
+extern "C" u64 sm_old_profile(const u8 *raw,size_t n,u32 which,u8 *out,size_t cap) {
+    auto home=wide(raw,n);
+    auto guard=_wgetenv(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    bool proof=offscreen && guard && home==guard && home.size()>13 && home.substr(home.size()-13)==L"/import-proof";
+    if (proof) {
+        if (!local(home)) return 0;
+    } else {
+        if (!user_desktop()) return 0;
+        wchar_t path[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(nullptr,which?CSIDL_APPDATA:CSIDL_PROFILE,nullptr,SHGFP_TYPE_CURRENT,path))) return 0;
+        auto base=slash(path);
+        home=wide(base.data(),base.size());
+    }
+    auto base=utf8(home.data(),home.size());
+    const char *name=which?"SimpleMD/settings.json":".config/simplemd/config";
+    auto size=sm_local_target((const u8 *)base.data(),base.size(),(const u8 *)name,strlen(name),out,cap);
+    return size>0?size:0;
+}
