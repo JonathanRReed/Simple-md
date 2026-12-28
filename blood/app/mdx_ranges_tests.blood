@@ -123,6 +123,21 @@ test "MDX edits map syntax through insertion, replacement, deletion and undo" {
         defer w.close()?
         let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
         defer s.close()
+        let _=s.apply(.Edit { changes:[
+            text.Change { from:0,to:4,text:"😀 start" },
+            text.Change { from:6,to:10,text:"Heading" },
+            text.Change { from:28,to:32,text:"<End />" }
+        ],kind:.Other,after:.None },1)?
+        let updated="😀 start <Heading className=\"x\" /> <End />"
+        assert source_string(s.text(),0,s.text().len())==updated
+        let full_tree=markdown.parse(updated,markdown.Options.for_path(path))
+        defer full_tree.close()
+        let both=s.tree().mdx_ranges(updated)
+        assert both==full_tree.mdx_ranges(updated) && both.ranges.len()==2
+        assert both.ranges[0].start==updated.find("<Heading")? && both.ranges[0].end==updated.find(" <End")?
+        assert both.ranges[1].start==updated.find("<End")? && both.ranges[1].end==updated.len()
+        let _=s.apply(.Undo,2)?
+        assert source_string(s.text(),0,s.text().len())==source
         for (at,n,value,name) in [(0u64,0u64,"😀\n","Card"),(13,0,"Extra","CaExtrard"),
             (10,0,"plain ","CaExtrard"),(43,0," more","CaExtrard"),(16,27,"",""),(0,4,"<New />","New")] {
             let before=s.text().bytes(0,s.text().len())
@@ -181,4 +196,29 @@ test "the synthetic Astro post retains every byte and its component children" {
     for kind in ["esm","jsx-flow","jsx-text","expression-flow","expression-text","mdx-comment"] {
         assert kinds.get(kind)?
     }
+}
+
+test "nested MDX membership covers child prose and stops at the end" {
+    let raw="<A>\n\n<B />\n\n**child**\n\n</A>"
+    for path in ["post.mdx","post.md"] {
+        let t=markdown.parse(raw,markdown.Options.for_path(path))
+        defer t.close()
+        let ranges=t.mdx_ranges(raw)
+        for offset in 0..=raw.len() {
+            let inside=for r in ranges.ranges {
+                if r.start<=offset && offset<r.end { break true }
+            } else { false }
+            assert inside==(path=="post.mdx" && offset<raw.len())
+        }
+    }
+}
+
+test "MDX math excludes ESM, escaped dollars, code and JSX strings" {
+    let raw="import A from 'a$$b$$'\n\nexport const fee = '$$tax$$'\n\n😀 \\$$cash\\$$ `$$code$$` <A value=\"$$attr$$\" /> $$real$$\n\n```\n$$sample$$\n```"
+    let tree=markdown.parse(raw,markdown.Options.for_path("article.mdx"))
+    defer tree.close()
+    let spans: Vec<(u64,u64)>=[]
+    tree.tokens(0,tree.len) { t => if t.kind==markdown.MATH_TEXT { spans.push((t.from,t.to)) } }
+    let at=raw.find("real")?
+    assert spans==[(at,at+4)]
 }
