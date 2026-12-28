@@ -30,6 +30,8 @@ pub struct Survey {
 pub const NOTED: u8 = 4
 /// Raw HTML without anything to see: comments, or a tag that only opens or closes something.
 pub const GONE: u8 = 8
+// One decision for every slice of a fence, including slices inside MDX cards.
+const PLAIN_CODE: u8 = 16
 
 /// Longer blocks are cut into slices of about this many bytes, code and tables by lines.
 priv const SLICE: u64 = 16_384
@@ -86,7 +88,20 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
             value = t.value
             for b in mut boxes { b.filled = true }
         } else if kind & 1 == 1 && is_leaf(kind - 1) {
-            if leaf is .Some(at) { add_leaf(mut out, now, kind - 1, value, at, t.from, m, if noted > 0 { NOTED } else { 0 }) }
+            if leaf is .Some(at) {
+                let flags=if noted>0 { NOTED } else { 0u8 }
+                if kind==markdown.CODE_END && value==1 && t.from-at>100_000 {
+                    let units=0u64
+                    tree.tokens(at,t.from) { item =>
+                        if units>100_000 { return }
+                        if item.kind==markdown.CODE_TEXT {
+                            units+=now.utf16_at(item.to)-now.utf16_at(item.from)
+                        }
+                    }
+                    if units>100_000 { flags|=PLAIN_CODE }
+                }
+                add_leaf(mut out,now,kind-1,value,at,t.from,m,flags)
+            }
             leaf = .None
         } else if is_container(kind) {
             boxes.push(Box { from: t.from, filled: false })
@@ -121,7 +136,7 @@ priv fn is_container(kind: u32) -> bool {
 priv fn add_leaf(mut out: Survey, now: text.Content, kind: u32, value: u32, from: u64, to: u64, m: Measures, noted: u8) {
     let flags = COUNTS | noted
     let k = kind.to_u8()
-    let shown = noted == 0 && kind != markdown.DEFINITION
+    let shown = noted & NOTED == 0 && kind != markdown.DEFINITION
     if kind == markdown.HTML {
         let d = now.bytes(from, to)
         read_marks(mut out.marks, d, from)
@@ -256,7 +271,7 @@ priv fn entries_of(starts: [Start], from: u64, to: u64) -> Vec<Entry> {
 }
 
 @derive(Copy)
-struct CardPart { at: u64, to: u64, kind: u32, card: u64 }
+struct CardPart { plain:bool, at: u64, to: u64, kind: u32, card: u64 }
 
 /// Split paragraphs at tag boundaries. Keep the original leaf ranges inside
 /// each card so the grid can lay them out together at the final column width.
@@ -290,7 +305,7 @@ fn Survey.divide(mut s: Survey,mut c: Components,len: u64) {
             }
             if a<stop {
                 if card { owner=j }
-                parts.push(CardPart { at:a,to:b,kind,card:owner })
+                parts.push(CardPart { plain:block.flags & PLAIN_CODE!=0,at:a,to:b,kind,card:owner })
             }
             a=b
         }

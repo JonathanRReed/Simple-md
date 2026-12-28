@@ -37,6 +37,8 @@ pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content
 priv fn Page.same_rows(p: Page, tree: markdown.Tree, now: text.Content, e: text.Splice, here: Found, changes: markdown.Changes) -> bool {
     let code = here.entry.kind == markdown.CODE.to_u8()
     if !code && here.entry.kind != markdown.TABLE.to_u8() { return false }
+    // Recompute the whole-fence limit only where a new letter could cross it.
+    if code && now.len()>100_000 && here.entry.flags & PLAIN_CODE==0 { return false }
     if e.gone != 0 || e.added != 1 || e.at == 0 || e.at >= p.len || p.index.count < 2 ||
         p.index.counted(1) != p.index.count || has_far(p.facts) || p.room.order is .Some(_) ||
         changes.parts.len() != 1 || changes.parts[0].old_blocks != 1 || changes.parts[0].blocks != 1 ||

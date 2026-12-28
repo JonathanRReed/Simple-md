@@ -200,7 +200,7 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
     if tree.options.mdx && p.facts.components.grids.get_view(from) is .Some(parts) {
         return p.read_cards(tree,now,parts)
     }
-    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing)
+    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing, f.entry.flags & PLAIN_CODE!=0)
 }
 
 /// Lays out an entry.

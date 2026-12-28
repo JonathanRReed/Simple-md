@@ -1,0 +1,90 @@
+namespace page
+
+test "fence highlighting stops above 100000 UTF16 units across all slices" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for extra in ["","x"] {
+            // 12 units per line and a 4-unit tail. The emoji counts twice.
+            let line="let x='😺';\n"
+            let raw="```js\n${line.repeat(8333)}abc$extra\n```\n"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let slices=0u64
+            for i in 0..p.index.count {
+                let f=p.index.at(i)
+                if f.entry.kind!=markdown.CODE.to_u8() { continue }
+                slices+=1
+                assert (f.entry.flags & PLAIN_CODE!=0)==(extra!="")
+                let leaf=p.around(tree,doc.text(),f).me.leaf
+                let shown=p.read(tree,doc.text(),f,leaf)
+                if shown.text.len()>20 { assert (shown.looks.len()>1)==(extra=="") }
+            }
+            assert slices>100
+        }
+    }
+}
+
+test "large lists and tables retain one logical block per item or table and mount only nearby rows" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for raw in ["- Ferry\n".repeat(20000),"| Name | Day |\n| --- | --- |\n${"| Ferry | Sun |\n".repeat(20000)}"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let lists=0u64
+            let tables=0u64
+            let rows=0u64
+            tree.tokens(0,tree.len) { t =>
+                if t.kind==markdown.LIST { lists+=1 }
+                if t.kind==markdown.TABLE { tables+=1 }
+                if t.kind==markdown.ITEM || t.kind==markdown.ROW { rows+=1 }
+            }
+            assert lists+tables==1 && rows>=20000
+            while !p.settle(tree,doc.text()) {}
+            assert p.made>0 && p.made<200 && p.index.count>200
+            assert p.index.bytes==raw.len()
+        }
+    }
+}
+
+test "reordering and emptying lists and changing cross block syntax match a fresh page" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Dock\n\n- Pier\n- Boat\n- Pier\n\nShore\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        for body in ["- Boat\n- Pier\n- Pier\n","- Pier\n","","    code\n","\n---\n","> quote\n","```js\nlet a=2;\n","\n# Bay\n"] {
+            let delta=doc.replace(8,doc.text().len()-7,body)?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            while !fresh.settle(full,doc.text()) {}
+            assert entries(p.index)==entries(fresh.index)
+            assert p.blocks.len()==fresh.blocks.len()
+            for i in 0..p.blocks.len() {
+                assert portrait(p.blocks[i])==portrait(fresh.blocks[i])
+                assert std.bytes.eq(p.blocks[i].laid.shown.text.view_of(),fresh.blocks[i].laid.shown.text.view_of())
+            }
+        }
+    }
+}
