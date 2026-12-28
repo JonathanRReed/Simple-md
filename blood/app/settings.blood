@@ -33,9 +33,20 @@ pub struct Settings {
 
 priv const MOST_RECENT: u64 = 100
 
+fn config_home(override:str,xdg:str,home:str) -> str {
+    if override!="" { return override.clone() }
+    if xdg.starts_with("/") { return std.path.join(xdg,"simplemd-blood") }
+    std.path.join(home,".config/simplemd-blood")
+}
+
+priv fn profile_path() -> str needs { std.sys.Env } {
+    config_home(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "",
+        std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "",std.sys.Env.var_non_empty("HOME") ?? "/tmp")
+}
+
 // Export uses the same schema without starting a watch or creating a profile.
 fn export_size() -> u32 needs { std.sys.Env, std.sys.Fs, Mac } {
-    let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
+    let dir = profile_path()
     let file = config_path("$dir/config")
     if file == "" { return 0 }
     parse_config(file_text(file)).prefs.paper
@@ -43,7 +54,7 @@ fn export_size() -> u32 needs { std.sys.Env, std.sys.Fs, Mac } {
 
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
 pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
-    let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
+    let dir = profile_path()
     let s = Settings { dir, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
     s.refresh(true)
     s.state_was = file_text("${s.dir}/state")
@@ -324,7 +335,8 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar)],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar),
+        p.writing_size-10,p.writing_height-100,p.writing_width-40,p.code_size-10,p.code_height-100,p.code_width-40,p.levels-1],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
@@ -349,6 +361,13 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         17 => p.keep_info = n == 1
         21 => p.remote = n == 1
         22 => p.menu_bar = n == 1
+        23 => if n<=30 { p.writing_size=n+10 }
+        24 => if n<=150 { p.writing_height=n+100 }
+        25 => if n<=120 { p.writing_width=n+40 }
+        26 => if n<=30 { p.code_size=n+10 }
+        27 => if n<=150 { p.code_height=n+100 }
+        28 => if n<=160 { p.code_width=n+40 }
+        29 => if n<=5 { p.levels=n+1 }
         16 => p.everywhere = n == 1
         _ => ()
     }

@@ -72,7 +72,7 @@ pub fn new_desk(settings: Settings, headless: bool) -> Desk needs { Mac } {
 }
 
 fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper, Mac } {
-    let p = d.office.settings.prefs
+    let p = d.office.settings.prefs.display_fonts()
     p.reading(page.Theme.styled(d.office.dark,d.office.settings.zoom,page.Appearance {
         family: if Mac.increase_contrast()!=0 { 3 } else { p.family(d.office.dark) }, github: p.github, reading_size: p.reading_size }))
 }
@@ -784,13 +784,13 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if visible && !d.office.headless && (returning || p.dirty || p.needs_fit) {
             let mode=if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
-            Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },if p.ready { 1 } else { 0 })
+            Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },if !p.ready { 0 } else if p.theme.family==3 { 3 } else { 1 })
         }
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
-                if p.page.chosen() is .Some(_) && !d.office.headless {
-                    p.page.theme.select = page.mix(Mac.accent(),p.theme.back,12)
+                if p.page.chosen() is .Some(_) {
+                    p.page.theme.select=page.mix(Mac.accent(),p.theme.back,12)
                 }
                 let offset = p.page.offset()
                 if offset!=p.scroll_at {
@@ -798,6 +798,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                     p.scroll_at = offset
                 }
                 p.page.show_scroll = p.scroll_until>now || (!d.office.headless && Mac.always_scroll()!=0)
+            }
+            if p.editor.client!=0 && (p.editor.last.head!=p.editor.last.anchor || !p.editor.others.is_empty()) {
+                p.editor.selection_ink=page.mix(Mac.accent(),p.theme.back,12)
             }
             let moving = p.pulls()
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }

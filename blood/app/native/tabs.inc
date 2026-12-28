@@ -13,7 +13,7 @@
 @property CGFloat offset;
 @property uint64_t focus;
 @property NSPoint start;
-@property BOOL dragging, after;
+@property BOOL dragging, after, highContrast;
 @property NSUInteger dropIndex;
 @property NSColor *paper, *ink;
 @property NSTrackingArea *tracking;
@@ -216,6 +216,12 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
             [self.paper setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:8 yRadius:8] fill];
         }
+        if (self.highContrast && i==self.selected) {
+            [self.ink setStroke];
+            NSBezierPath *outline=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,3,2) xRadius:7 yRadius:7];
+            outline.lineWidth=2;
+            [outline stroke];
+        }
         if (self.focus==tab.number) {
             [NSColor.keyboardFocusIndicatorColor setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:7 yRadius:7] stroke];
@@ -301,7 +307,8 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
         bar.paper = tabColor(back);
         bar.ink = tabColor(ink);
         bar.hidden = count<2 || titleStrip(w).hidden;
-        if (count<2 || sidebar) [bar removeFromSuperview];
+        bar.highContrast=!!(sidebar&2);
+        if (count<2 || (sidebar&1)) [bar removeFromSuperview];
         else if (!bar.superview) {
             NSView *parent = titleStrip(w) ?: w.contentView;
             CGFloat inset = NSMaxX([parent convertRect:[w standardWindowButton:NSWindowZoomButton].bounds

@@ -26,6 +26,8 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
             base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
             for name,commands in {
                 "rail":[f"open {notes[-1]}","reader-idle","rail-view start"],
+                "accent":[f"open {notes[0]}","menu 51","writing-select 0 11"],
+                "fallback":[f"open {notes[0]}"],
                 "welcome":[],
                 "copied":[f"open {notes[0]}","menu 11"],
                 "failed":[f"open {notes[0]}","menu 51","writing-select 0 5","deny-copy","menu 57"],
@@ -45,6 +47,8 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 "stacked":[f"open {notes[0]}",f"open {notes[1]}","menu 193"],
                 "split":[f"open {notes[0]}","menu 84"],
             }.items():
+                if name=="fallback":
+                    (profile/"config").write_text(f'appearance={theme}\nautosave=false\nreading-font-family="Missing Ferry Font"\n')
                 (profile/"state").write_text(state)
                 path=out/f"{name}-{theme}-{side}.png"
                 steps=root/"steps"

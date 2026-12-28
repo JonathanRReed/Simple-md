@@ -879,6 +879,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return if rest=="github" { p.page.theme.size==16.0 && p.page.theme.line==24.0 }
                 else { rest=="editorial" && p.page.theme.reading_face==5 }
         }
+        "selection-tint" => {
+            let p:view Pane=d.panes[k]
+            let expected=page.mix(0xc04012,p.theme.back,12)
+            if p.editor.client!=0 { return p.editor.selection_ink==expected && p.editor.last.anchor!=p.editor.last.head }
+            return p.page.chosen() is .Some(_) && p.page.theme.select==expected
+        }
+        "resolved-fonts" => {
+            let style:view page.Theme=d.panes[k].theme
+            return "${style.prose_name()}|${style.for_writing().prose_name()}|${style.code_name()}"==rest
+        }
         "reading-layout" => {
             let (line,width) = cut(b,' ')
             let height = std.num.parse_u64(line) ?? 0

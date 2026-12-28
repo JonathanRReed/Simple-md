@@ -234,6 +234,7 @@ uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibili
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
 uint32_t sm_accent(void) {
+    if (privateFind && getenv("SIMPLEMD_BLOOD_TEST_ACCENT")) return 0xc04012;
     NSColor *c = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     if (!c) return 0x007aff;
     return (uint32_t)round(c.redComponent*255)<<16 | (uint32_t)round(c.greenComponent*255)<<8 |

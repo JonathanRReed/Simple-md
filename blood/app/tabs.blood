@@ -118,7 +118,8 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         if d.panes[k].split.focused {
             for j in group { if d.panes[j].id==d.panes[k].split.id { selected=d.panes[j].id } }
         }
-        Mac.tabs(host,count,selected,d.panes[k].theme.back,d.panes[k].theme.ink,if d.office.settings.prefs.tab_side { 1 } else { 0 })
+        Mac.tabs(host,count,selected,d.panes[k].theme.back,d.panes[k].theme.ink,
+            (if d.office.settings.prefs.tab_side { 1u32 } else { 0 }) | if d.panes[k].theme.family==3 { 2u32 } else { 0 })
         let pins: Vec<str>=[]
         for j in group {
             if !d.panes[j].pinned { break }

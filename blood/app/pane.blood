@@ -249,7 +249,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.reader_focus && !p.find.open && !p.outline.focus && p.picker.kind==0 && !p.split.focused {
             let high=p.theme.family==3
             let rect=box(p.left(),down,p.column(),p.room())
-            let ring=plain(rect,all,0,page.solid(if high { p.reader_accent } else { p.theme.link },if high { 255 } else { 140 }),0.0)
+            let ring=plain(rect,all,0,page.solid(p.reader_accent,255),0.0)
             ring.line=if high { 2.0 } else { 1.5 }
             p.stage.quad(ring,true)
         }

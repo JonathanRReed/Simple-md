@@ -194,7 +194,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                     (std.num.min(hi, r.to) - r.origin).to_u32(), mut spans)
                 for k in 0..(spans.len()/2) {
                     let x = spans[k*2]
-                    p.stage.quad(plain(box(left+r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.theme.select, 255), 0, 0.0), false)
+                    p.stage.quad(plain(box(left+r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.editor.selection_ink, 255), 0, 0.0), false)
                 }
             }
             p.stage.words(page.Words { text: r.id, line: r.line, x: left+r.x, base, clip }, false)
@@ -206,7 +206,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             if right<r.from { continue }
             let a = r.caret(std.num.max(left,r.from))
             let b = r.caret(std.num.min(right,r.to))
-            let color = if extra.anchor==extra.head { p.theme.link } else { p.theme.select }
+            let color = if extra.anchor==extra.head { p.theme.link } else { p.editor.selection_ink }
             p.stage.quad(plain(box(p.left()+std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
         }
         if p.editor.drop_at is .Some(target) && p.editor.source.row(target)==.Some(i) {

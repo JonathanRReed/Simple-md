@@ -16,6 +16,7 @@ struct Editor {
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
     pairs:Vec<AutoPair>=[]
+    selection_ink:u32=0
     matched:Option<text.Span>=.None
     bad_preview_probe:bool=false
     layout_revision: u64 = 0

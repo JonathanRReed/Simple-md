@@ -1,0 +1,30 @@
+namespace app
+
+test "reading and writing share the same serif fallback only when configured alike" {
+    let serif:Vec<str>=["Iowan Old Style","Sitka Text","Constantia","Noto Serif","Liberation Serif","Georgia","serif"]
+    assert fallback_families(10,"Missing","Missing")==serif
+    assert fallback_families(18,"missing","Missing")==serif
+    let sans:Vec<str>=["system-ui","sans-serif"]
+    assert fallback_families(18,"Other","Missing")==sans
+    assert fallback_families(10,"New York","Missing")[0]=="ui-serif"
+    assert fallback_families(18,"New York","Missing")[0]=="ui-serif"
+    let mono:Vec<str>=["SF Mono","Cascadia Mono","Menlo","Consolas","ui-monospace"]
+    assert fallback_families(19,"Other","Missing")==mono
+}
+
+test "writing and code steppers apply their offsets and outline depth stays integral" {
+    let p=Preferences {}
+    for (field,n) in [(23i32,11u64),(24,65),(25,21),(26,6),(27,50),(28,150),(29,5)] { p.select(field,n) }
+    assert p.writing_size==21 && p.writing_height==165 && p.writing_width==61
+    assert p.code_size==16 && p.code_height==150 && p.code_width==190 && p.levels==6
+    let changed=patch_config("",Preferences {},p,false)
+    assert parse_config(changed).prefs==p
+    let c=parse_config("reading-font-size = 19.5\nwriting-content-width = 60.6\nsidebar-width = 190.5\noutline-rail-levels = 2.5")
+    assert c.problems==1 && c.prefs.reading_size==20 && c.prefs.writing_width==61 && c.prefs.tab_width==191
+}
+
+test "explicit profiles override XDG and a relative XDG home is ignored" {
+    assert config_home("/tmp/disposable","/tmp/config","/tmp/home")=="/tmp/disposable"
+    assert config_home("","/tmp/config","/tmp/home")=="/tmp/config/simplemd-blood"
+    assert config_home("","relative","/tmp/home")=="/tmp/home/.config/simplemd-blood"
+}

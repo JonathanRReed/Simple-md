@@ -1,7 +1,23 @@
 // Retain the OS focus ring, keyboard navigation and dismissal of native menus.
+@interface SmModeCell : NSSegmentedCell
+@property BOOL highContrast;
+@end
+@implementation SmModeCell
+- (void)drawSegment:(NSInteger)index inFrame:(NSRect)frame withView:(NSView *)view {
+    [super drawSegment:index inFrame:frame withView:view];
+    if (self.highContrast && [self isSelectedForSegment:index]) {
+        [NSColor.labelColor setStroke];
+        NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,1.5,1.5) xRadius:5 yRadius:5];
+        ring.lineWidth=2;
+        [ring stroke];
+    }
+}
+@end
+
 @interface SmModes : NSSegmentedControl
 @end
 @implementation SmModes
++ (Class)cellClass { return SmModeCell.class; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)keyDown:(NSEvent *)key {
     NSInteger i=self.selectedSegment;
@@ -99,7 +115,12 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
             objc_setAssociatedObject(window,&toolbarKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [parent addSubview:bar];
         }
-        bar.hidden=!ready;
+        bar.hidden=!(ready&1);
+        SmModeCell *cell=(SmModeCell *)bar.modes.cell;
+        if ([cell isKindOfClass:SmModeCell.class] && cell.highContrast!=!!(ready&2)) {
+            cell.highContrast=!!(ready&2);
+            bar.modes.needsDisplay=YES;
+        }
         [bar place:NSWidth(window.contentView.bounds)];
         bar.modes.selectedSegment=mode;
         bar.compact.itemArray.firstObject.title=[bar.modes labelForSegment:mode];
