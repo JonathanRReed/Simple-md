@@ -2468,6 +2468,12 @@ static bool event_is_close_key(NSEvent *e) {
     return e.keyCode == 13; // kVK_ANSI_W: covers non-Latin layouts where AppKit falls back to ANSI keyCode.
 }
 
+// Only the document app knows which menu items it validates itself.
+static bool (*document_shortcut)(NSMenu *, NSEvent *);
+void blood_ui_document_shortcuts(bool (*dispatch)(NSMenu *, NSEvent *)) {
+    document_shortcut = dispatch;
+}
+
 // Dispatches a Cmd key equivalent through the main menu bar, skipping the Edit submenu when a
 // Blood view (or an active Blood overlay) owns the key so Cmd+Z/X/C/V/A stay routed to Blood
 // fields rather than being swallowed by AppKit or an obscured hosted sibling view. When
@@ -2481,6 +2487,7 @@ static bool menu_bar_perform_key(NSEvent *e, bool skip_close_key) {
     for (NSMenuItem *top in bar.itemArray) {
         NSMenu *sub = top.submenu;
         if (!sub || sub == g_edit_menu || sub == skip_menu) continue;
+        if (document_shortcut && document_shortcut(sub, e)) return true;
         if ([sub performKeyEquivalent:e]) return true;
     }
     return false;
