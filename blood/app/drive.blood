@@ -44,7 +44,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                         e.recount.due>=before/1_000_000+150 && e.recount.due<=ui.WindowHost.now_ns()/1_000_000+150
                 }
                 "first-live" => after.panes[k].first_live(expected)
-                "first-preview" => after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                "first-preview" => {
+                    let elapsed=ui.WindowHost.now_ns()-before
+                    let ceiling=if after.panes[k].path.lower().ends_with(".mdx") { 200_000_000u64 } else { 110_000_000u64 }
+                    std.sys.Stdio.eprintln("Split first frame $elapsed ns")
+                    elapsed<=ceiling && after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                }
                 "first-picker" => {
                     let p: view Pane=after.panes[k]
                     let found=false
@@ -987,6 +992,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane=d.panes[k]
             return p.editor.split && p.editor.divider==n.to_u32() && p.page.width+p.source_width()==p.w
         }
+        "spelling-visible" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let e:view Editor=d.panes[k].editor
+            let wanted: Vec<u64>=[]
+            for row in e.source.rows {
+                if row.y+e.source.pitch>0.0 && row.y<e.source.height && row.to-row.from==10 {
+                    wanted.push(row.from)
+                }
+            }
+            if wanted.is_empty() || wanted.len()!=e.errors.len() { return false }
+            for j in 0..wanted.len() {
+                if e.errors[j].from!=wanted[j] || e.errors[j].to!=wanted[j]+10 { return false }
+            }
+            return true
+        }
         "spelling-range" => {
             let e: view Editor=d.panes[k].editor
             return e.spelling && e.errors.len()==1 && e.errors[0].from==n.to_u64() && e.errors[0].to==m.to_u64()
@@ -1224,6 +1244,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             std.sync.Channel.close(held)
             std.sync.Channel.release(move held)
             let .Ok(.Links { pane,turn,.. })=work else { return false }
+            if rest=="stall" {
+                let left=d.panes[k].picker.deadline.saturating_sub(ui.WindowHost.now_ns())
+                return left>2_490_000_000 && left<=2_500_000_000 && d.panes[k].picker.loading
+            }
             if rest=="switch" {
                 if d.panes.len()<2 || k==0 { return false }
                 d.select_tab(0)
@@ -1283,6 +1307,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "path-click" => {
             let r=d.panes[k].rail.button
             d.event(mut papers,host,event(4,1<<18,r.x+3.0,r.y+3.0),jobs)
+        }
+        "rail-threshold" => {
+            let start=d.panes[k].down()+d.panes[k].room()*0.6
+            let before=d.panes[k].page.offset()
+            d.event(mut papers,host,event(4,1<<18,10.0,start),jobs)
+            d.event(mut papers,host,event(3,0,10.0,start+3.0),jobs)
+            if d.panes[k].page.offset()!=before || !(d.panes[k].drag is .RailDrag { moved:false,.. }) { return false }
+            d.event(mut papers,host,event(3,0,10.0,start+4.0),jobs)
+            if !(d.panes[k].drag is .RailDrag { moved:true,.. }) { return false }
+            d.event(mut papers,host,event(5,0,10.0,start+4.0),jobs)
         }
         "rail-drag" => {
             let top=d.panes[k].down()
