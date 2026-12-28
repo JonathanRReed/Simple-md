@@ -707,6 +707,11 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"mode-contrast"]) {
+            SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+            SmModeCell *cell=(SmModeCell *)bar.modes.cell;
+            return cell && cell.highContrast && !bar.modes.hidden && bar.modes.selectedSegment==value.integerValue;
+        }
         if ([step isEqual:@"mode-key"] || [step isEqual:@"mode-focus"]) {
             SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
             SmModes *modes=bar.modes;
