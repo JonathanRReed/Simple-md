@@ -462,6 +462,12 @@ void sm_popup(void) {
     }
 }
 
+uint32_t sm_context_item(int32_t tag) {
+    if (!privateFind || !menu) return 0;
+    NSMenuItem *item=[menu itemWithTag:tag];
+    return item && item.enabled && item.target==target;
+}
+
 void sm_popup_show(uint64_t host, float x, float y) {
     @autoreleasepool {
         NSView *v = blood_ui_editor_view(host);

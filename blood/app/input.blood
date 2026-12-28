@@ -890,31 +890,8 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     Mac.item(COPY_RICH,"Copy as rich text","",0)
     Mac.item(COPY_HTML,"Copy as HTML","",0)
-    match menu_target(p.page.room.folder,link) {
-        .Blocked => link=""
-        .Follow => {
-            Mac.item(FOLLOW_LINK,"Open Link","",0)
-            Mac.item(COPY_LINK,"Copy Link","",0)
-            if p.stdin_name=="" && local_note(link) is .Some(_) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
-        }
-        .Reveal(_) => {
-            Mac.item(SHOW_LINK_FILE,"Reveal in Finder","",0)
-            Mac.item(COPY_LINK,"Copy Link","",0)
-        }
-    }
-    let path=""
-    // A linked image has both actions. Only expose a path already
-    // decoded for the picture under this pointer.
     let screen_x=if p.split.routing { x+p.second_x() } else { x+p.left() }
-    for shot in p.stage.seen.shots {
-        if !shot.at.holds(screen_x,y) || !shot.clip.holds(screen_x,y) || page.is_chart(shot.path) || !p.photos.loaded(shot.path) { continue }
-        path=shot.path.clone()
-        Mac.item(VIEW_IMAGE,"View Image","",0)
-        if path.starts_with("/") || path.starts_with("web:") { Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0) }
-        if path.starts_with("/") { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
-        break
-    }
-    o.asked = (p.reader_id(),link,path,screen_x,y)
+    p.media_items(mut o,link,screen_x,y)
     Mac.popup_show(p.host,screen_x,y)
 }
 

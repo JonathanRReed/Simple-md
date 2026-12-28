@@ -59,6 +59,7 @@ pub extern service Mac {
     fn check_word(host: u64, rev: u64, bytes: [u8]) = "sm_check_word"
     fn correction(host: u64, rev: u64, mut out: [u8]) -> u64 = "sm_correction"
     fn guesses(word: [u8],mut out: [u8]) -> u64 = "sm_guesses"
+    fn context_item(tag:i32) -> u32 = "sm_context_item"
     fn learned(word:[u8]) -> u32 = "sm_learned"
     fn learn(word: [u8]) = "sm_learn"
     fn spelling(text: [u8], mut positions: [u64]) -> u64 = "sm_spelling"

@@ -289,6 +289,27 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless { return false }
             d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
+        "context-mixed" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            if papers[i].writing.is_empty() || d.panes[k].stage.seen.shots.is_empty() { return false }
+            let sel=papers[i].writing[0].place.selection
+            let shot=d.panes[k].stage.seen.shots[0].at
+            Mac.popup()
+            d.panes[k].spelling_items(papers[i].writing[0],at.x,at.y)
+            selection_items(true,sel.anchor!=sel.head)
+            d.panes[k].media_items(mut d.office,rest,shot.x+shot.w/2.0,shot.y+shot.h/2.0)
+            return Mac.context_item(LEARN_WORD)!=0 && Mac.context_item(LOOK_UP)!=0 && Mac.context_item(COPY)!=0 &&
+                Mac.context_item(REVEAL_IMAGE)!=0 && Mac.context_item(IMAGE_ADDRESS)!=0 &&
+                Mac.context_item(COPY_LINK)==0 && Mac.context_item(FOLLOW_LINK)==0 && d.office.asked.1=="" && d.office.asked.2!=""
+        }
+        "spelling-pass" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            if papers[i].writing.is_empty() { return false }
+            let _=d.panes[k].check_spelling(papers[i].writing[0],100)
+            let _=d.panes[k].check_spelling(papers[i].writing[0],800)
+        }
         "learned" => return d.office.headless && Mac.learned(rest)!=0
         "spelling-choice" => {
             if !d.office.headless || d.panes[k].editor.client==0 { return false }
