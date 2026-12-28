@@ -290,17 +290,17 @@ static LRESULT accessible(Surface &s, u64 host, WPARAM wp, LPARAM lp) {
     doc->Release();
     return result;
 }
+#include "../shared/speech.h"
+static void append_words(void *out, const char *words, size_t n) {
+    static_cast<string *>(out)->append(words,n);
+}
 extern "C" u64 blood_ui_a11y_update(u64 host, const A11yNode *nodes, u64 count, const u64 *, u64,
                                     const u8 *bytes, u64 n, u64 focus, u64) {
     auto s = surface(host);
     if (!s) return 0;
-    s->labels.clear();
+    string words;
+    if (!spoken_labels(nodes,count,bytes,n,&words,append_words)) return 0;
+    s->labels=wide(words.data(),words.size());
     s->focus = focus;
-    for (u64 i = 0; i < count; ++i) {
-        const auto &node = nodes[i];
-        if (!node.label_len || u64(node.label_at) + node.label_len > n) continue;
-        if (!s->labels.empty()) s->labels += L'\n';
-        s->labels += wide(bytes + node.label_at, node.label_len);
-    }
     return 1;
 }

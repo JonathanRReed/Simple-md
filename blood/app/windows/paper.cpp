@@ -18,7 +18,8 @@ extern bool decode_sheet(const vector<u8> &,u32,u32,vector<u8> &);
 extern vector<u8> encode_png(u8 *,UINT,UINT,bool);
 
 namespace {
-constexpr float margin = 43.2f;
+#include "../shared/paper.h"
+constexpr float margin = PAPER_MARGIN;
 constexpr size_t limit = 128ULL << 20;
 struct Sheet { vector<u8> png; string words; };
 struct Job {
@@ -121,7 +122,7 @@ BITMAPINFO bitmap(int w,int h) {
 }
 extern "C" {
 u32 sm_begin_pdf(float width,float height,const u8 *title,size_t n) {
-    if (job.context || !(width>0 && height>0 && width<=1000 && height<=1400)) return 0;
+    if (job.context || !paper_size(width,height)) return 0;
     smt_connect();
     job = Job{};
     job.width = width;
@@ -141,7 +142,7 @@ void sm_sheet() {
 }
 void sm_band(float y,float top,float scale) {
     job.scale = scale;
-    job.origin = margin + y - top*scale;
+    job.origin = band_origin(y,top,scale);
     if (job.context) job.dc = paper_dc(job.context,2*scale);
 }
 void sm_rect(float x,float y,float w,float h,u32 fill,u32 edge,float line,float radius) {

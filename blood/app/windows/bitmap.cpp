@@ -208,21 +208,19 @@ vector<u8> encode_png(u8 *data, UINT w, UINT h, bool opaque) {
     if (FAILED(stream->Read(result.data(),result.size(),&got)) || got != result.size()) return {};
     return result;
 }
-static bool over;
-static size_t charged, embedded;
+#include "../shared/images.h"
 static std::set<std::pair<DWORD,u64>> seen;
 static string encoded;
 static std::map<wstring,string> cache;
 extern "C" u32 sm_image_budget(u32 reset) {
-    if (reset) over = false;
+    if (reset) reset_images();
     seen.clear();
     cache.clear();
-    charged = embedded = 0;
-    return !over;
+    return !exceeded;
 }
 bool export_image(const u8 *path, size_t n, vector<u8> &data) {
     auto file = wide(path,n);
-    if (!local(file) || over) return false;
+    if (!local(file) || exceeded) return false;
     HANDLE h = CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -230,21 +228,20 @@ bool export_image(const u8 *path, size_t n, vector<u8> &data) {
     bool blocked = false;
     if (GetFileInformationByHandle(h,&info) && !info.nFileSizeHigh && info.nFileSizeLow <= input_limit) {
         if (seen.emplace(info.dwVolumeSerialNumber,(u64(info.nFileIndexHigh)<<32) | info.nFileIndexLow).second)
-            charged += info.nFileSizeLow;
-        over = charged > 64 << 20;
-        if (!over) data = load_image(file,blocked);
+            charge_image(info.nFileSizeLow,false);
+        if (!exceeded) data = load_image(file,blocked);
     }
     CloseHandle(h);
     return !data.empty();
 }
 extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
-    if (!(w > 0 && h > 0) || over) return 0;
+    if (!(w > 0 && h > 0) || exceeded) return 0;
     auto file = wide(path,n);
     if (!cache.count(file)) {
         Picture image;
         vector<u8> data;
         if (!export_image(path,n,data) || !image.open(data)) return 0;
-        float scale = std::min(1.f, std::min(2048.f, 2*std::max(w,h)) / std::max(image.w,image.h));
+        float scale = picture_scale(w,h,image.w,image.h,false);
         UINT width = std::max(1u, UINT(std::ceil(scale*image.w)));
         UINT height = std::max(1u, UINT(std::ceil(scale*image.h)));
         vector<u8> pixels(4ULL*width*height);
@@ -264,8 +261,7 @@ extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
         cache.emplace(file,std::move(value));
     }
     encoded = cache.at(file);
-    if ((embedded += encoded.size()) > 128ULL << 20) {
-        over = true;
+    if (!charge_image(encoded.size(),true)) {
         return 0;
     }
     return encoded.size();

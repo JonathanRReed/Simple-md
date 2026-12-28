@@ -8,6 +8,7 @@ typedef GtkDrawingAreaClass NoteAreaClass;
 typedef struct {
     GtkWidgetAccessible parent;
     GPtrArray *items;
+    GString *words;
 } NoteAccessible;
 typedef GtkWidgetAccessibleClass NoteAccessibleClass;
 typedef struct {
@@ -69,20 +70,10 @@ static int characters(Editor *e, uint64_t units) {
 static char *get_text(AtkText *a, int start, int end) {
     Editor *e = document(a);
     if (!e) {
-        GPtrArray *items = ((NoteAccessible *)a)->items;
-        GString *s = g_string_new(NULL);
-        for (unsigned i = 0; i < items->len; i++) {
-            const char *name = atk_object_get_name(items->pdata[i]);
-            if (name && *name) {
-                if (s->len)
-                    g_string_append_c(s, '\n');
-                g_string_append(s, name);
-            }
-        }
+        GString *s = ((NoteAccessible *)a)->words;
         int n = g_utf8_strlen(s->str, s->len);
         char *text =
             g_utf8_substring(s->str, CLAMP(start, 0, n), CLAMP(end < 0 ? n : end, CLAMP(start, 0, n), n));
-        g_string_free(s, TRUE);
         return text;
     }
     int first = units_at(e, start), last = units_at(e, end);
@@ -288,6 +279,7 @@ static void free_item(void *ptr) {
     g_object_unref(ptr);
 }
 static void finish_accessible(GObject *obj) {
+    g_string_free(((NoteAccessible *)obj)->words, TRUE);
     g_ptr_array_unref(((NoteAccessible *)obj)->items);
     G_OBJECT_CLASS(note_accessible_parent_class)->finalize(obj);
 }
@@ -297,7 +289,12 @@ static void note_accessible_class_init(NoteAccessibleClass *klass) {
     G_OBJECT_CLASS(klass)->finalize = finish_accessible;
 }
 static void note_accessible_init(NoteAccessible *a) {
+    a->words = g_string_new(NULL);
     a->items = g_ptr_array_new_with_free_func(free_item);
+}
+#include "../../../app/shared/speech.h"
+static void append_words(void *out, const char *words, size_t n) {
+    g_string_append_len(out, words, n);
 }
 uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t count, const uint64_t *removed,
                               uint64_t n, const uint8_t *text, uint64_t len, uint64_t focus_id,
@@ -312,10 +309,11 @@ uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t cou
         ATK_ROLE_LINK,      ATK_ROLE_IMAGE,     ATK_ROLE_TABLE,       ATK_ROLE_TABLE_CELL};
     AtkObject *parent = gtk_widget_get_accessible(s->x.area);
     GPtrArray *items = ((NoteAccessible *)parent)->items;
+    GString *words = ((NoteAccessible *)parent)->words;
+    g_string_truncate(words,0);
+    if (!spoken_labels(nodes,count,text,len,words,append_words)) return 0;
     for (unsigned i = 0; i < count; i++) {
         A11yNode node = nodes[i];
-        if ((uint64_t)node.label_at + node.label_len > len)
-            return 0;
         ItemAccessible *item = i < items->len ? items->pdata[i] : NULL;
         if (item && item->id != node.id) {
             g_signal_emit_by_name(parent, "children-changed::remove", i, item, NULL);

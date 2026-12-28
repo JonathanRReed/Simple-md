@@ -7,40 +7,7 @@ _Static_assert(sizeof(PaintItem) == 124, "paint.Item");
 extern void sm_paint(void *, size_t, uint64_t, uint64_t, uint64_t, const PaintItem *, size_t, const void *, size_t,
                      uint64_t) __attribute__((weak));
 extern void smt_draw(cairo_t *, unsigned, unsigned, double, double) __attribute__((weak));
-typedef struct {
-    unsigned offset, w, h;
-} Photo;
-static Photo photos[4096];
-static GByteArray *bank;
-uint64_t blood_ui_image_release(uint64_t host, uint64_t id) {
-    if (!id || id >= G_N_ELEMENTS(photos) || !photos[id].w) return 0;
-    Photo p = photos[id];
-    unsigned n = p.w * p.h * 4;
-    g_byte_array_remove_range(bank, p.offset, n);
-    for (unsigned j = 1; j < G_N_ELEMENTS(photos); j++)
-        if (photos[j].offset > p.offset) photos[j].offset -= n;
-    photos[id] = (Photo){0};
-    return 1;
-}
-uint64_t blood_ui_image(uint64_t host, uint64_t id, const uint8_t *rgba, uint64_t len, uint64_t w, uint64_t h) {
-    if (!id)
-        for (id = 1; id < G_N_ELEMENTS(photos) && photos[id].w; id++);
-    if (!w || !h || w > 16384 || h > 16384 || len < 4 * w * h || id >= G_N_ELEMENTS(photos)) return 0;
-    if (!bank) bank = g_byte_array_new();
-    if (4 * w * h + bank->len > 128 * 1024 * 1024) return 0;
-    blood_ui_image_release(host, id);
-    photos[id] = (Photo){bank->len, w, h};
-    unsigned start = bank->len;
-    g_byte_array_set_size(bank, start + 4 * w * h);
-    for (unsigned k = 0; k < 4 * w * h; k += 4) {
-        uint8_t *p = bank->data + start + k;
-        p[0] = rgba[k + 2];
-        p[1] = rgba[k + 1];
-        p[2] = rgba[k];
-        p[3] = rgba[k + 3];
-    }
-    return id;
-}
+#include "../../../app/shared/photos.inc"
 static PaintItem item(unsigned kind, blood_f32x4 r, blood_f32x4 clip, blood_f16x4 ink, float z) {
     r *= z;
     clip *= z;
@@ -189,7 +156,7 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
         }
         cairo_surface_flush(img);
         if (n)
-            sm_paint(s->pixels, size, s->w * 4, s->w, 0, list, n, bank ? bank->data : NULL, bank ? bank->len : 0,
+            sm_paint(s->pixels, size, s->w * 4, s->w, 0, list, n, bank, bank_len,
                      size / 4);
         cairo_surface_mark_dirty(img);
         for (unsigned i = 0; i < ni; i++)

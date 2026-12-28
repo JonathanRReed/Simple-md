@@ -25,15 +25,15 @@ uint64_t sm_region(uint8_t *out, size_t cap) {
     return uloc_getCountry(NULL, (char *)out, cap, &err) == 2 && U_SUCCESS(err) ? 2 : 0;
 }
 static GHashTable *pictures;
-static uint64_t unique_bytes, encoded_bytes;
-static gboolean exceeded;
+#include "../shared/paper.h"
+#include "../shared/images.h"
 static char *encoded;
 uint32_t sm_image_budget(uint32_t reset) {
     g_clear_pointer(&pictures, g_hash_table_unref);
     g_clear_pointer(&encoded, g_free);
     if (reset) {
         pictures = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-        unique_bytes = encoded_bytes = exceeded = 0;
+        reset_images();
     }
     return !exceeded;
 }
@@ -51,17 +51,14 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
     }
     g_autofree char *id = g_strdup_printf("%lu:%lu", st.st_dev, st.st_ino);
     if (pictures && !g_hash_table_contains(pictures, id)) {
-        unique_bytes += st.st_size;
-        if (unique_bytes > 64 * 1024 * 1024) {
-            exceeded = TRUE;
+        if (!charge_image(st.st_size, false)) {
             close(fd);
             return NULL;
         }
         g_hash_table_insert(pictures, g_strdup(id), NULL);
     }
-    float scale = MIN(2048., ceil(2 * MAX(w, h))) / MAX(size[0], size[1]);
-    if (n < 4 || g_ascii_strncasecmp((char *)path + n - 4, ".svg", 4))
-        scale = MIN(1., scale);
+    bool svg = n >= 4 && !g_ascii_strncasecmp((char *)path + n - 4, ".svg", 4);
+    float scale = picture_scale(w,h,size[0],size[1],svg);
     int pw = MAX(1, round(size[0] * scale)), ph = MAX(1, round(size[1] * scale));
     if (key && pictures) {
         *key = g_strdup_printf("%s:%dx%d", id, pw, ph);
@@ -102,8 +99,7 @@ uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
     if (!encoded)
         return 0;
     size_t len = strlen(encoded);
-    if ((encoded_bytes += len) > 128 * 1024 * 1024) {
-        exceeded = TRUE;
+    if (!charge_image(len, true)) {
         return 0;
     }
     return len;
@@ -128,7 +124,7 @@ static cairo_status_t append_pdf(void *unused, const uint8_t *bytes, unsigned n)
     return CAIRO_STATUS_SUCCESS;
 }
 uint32_t sm_begin_pdf(float w, float h, const uint8_t *title, size_t n) {
-    if (pdf.cr)
+    if (pdf.cr || !paper_size(w,h))
         return 0;
     pdf.w = w;
     pdf.h = h;
@@ -158,7 +154,7 @@ void sm_sheet(void) {
 }
 void sm_band(float y, float top, float scale) {
     cairo_identity_matrix(pdf.cr);
-    cairo_translate(pdf.cr, 43.2, 43.2 + y - top * scale);
+    cairo_translate(pdf.cr, PAPER_MARGIN, band_origin(y,top,scale));
     cairo_scale(pdf.cr, scale, scale);
 }
 static char *attribute(const uint8_t *s, size_t n) {

@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <dirent.h>
 #include "index.inc"
+#include "../shared/search.h"
 #include <errno.h>
 
 typedef struct {
@@ -45,17 +46,6 @@ static gboolean below(const char *path, const char *root) {
     return !strncmp(path, root, n) && (!path[n] || path[n] == '/');
 }
 uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
-    static const char *markers[] = {"astro.config.mjs",
-                                    "astro.config.ts",
-                                    "astro.config.js",
-                                    "astro.config.cjs",
-                                    "astro.config.mts",
-                                    "astro.config.cts",
-                                    ".git",
-                                    "package.json",
-                                    "mkdocs.yml",
-                                    "hugo.toml",
-                                    "_config.yml"};
     if (!n || n >= PATH_MAX || *path != '/' || memchr(path, 0, n)) return 0;
     char folder[PATH_MAX];
     memcpy(folder, path, n);
@@ -104,7 +94,26 @@ static GMutex walk_lock;
 static GHashTable *current;
 static GThreadPool *walks;
 
-static void gather(GPtrArray *paths, int fd, const char *dir, int depth, int folders, unsigned *left, Walk *walk) {
+static char *rules_file(int dir, const char *name, size_t max, size_t *len) {
+    struct open_how how={.flags=O_NONBLOCK|O_RDONLY|O_CLOEXEC,.resolve=RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS};
+    int fd=syscall(SYS_openat2,dir,name,&how,sizeof how);
+    if (fd<0) return NULL;
+    struct stat st;
+    char *data=NULL;
+    if (!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size>0 && (uint64_t)st.st_size<=max) {
+        data=malloc(st.st_size+1);
+        if (data && read(fd,data,st.st_size)==st.st_size) {
+            data[st.st_size]=0;
+            *len=st.st_size;
+        } else {
+            free(data);
+            data=NULL;
+        }
+    }
+    close(fd);
+    return data;
+}
+static void gather(GPtrArray *paths, int fd, const char *dir, int depth, int folders, unsigned *left, Walk *walk, ProjectFiles *files, const Ignore *parent, size_t prefix) {
     DIR *d = fdopendir(fd);
     if (!d) {
         close(fd);
@@ -116,6 +125,8 @@ static void gather(GPtrArray *paths, int fd, const char *dir, int depth, int fol
         closedir(d);
         return;
     }
+    size_t len=0;
+    Ignore rules={parent, parent ? strlen(dir)+1-prefix : 0, files ? rules_file(fd,".gitignore",65536,&len) : NULL};
     while (*left && !g_atomic_int_get(&walk->cancelled) && (e = readdir(d))) {
         const char *name = e->d_name;
         if (*name == '.' || strchr(name, '\n') || !g_utf8_validate(name, -1, NULL)) continue;
@@ -129,15 +140,15 @@ static void gather(GPtrArray *paths, int fd, const char *dir, int depth, int fol
             if (depth && !g_str_has_suffix(name, ".app") && strcmp(name, "node_modules") && strcmp(name, "build") &&
                 strcmp(name, "dist") && strcmp(name, "vendor")) {
                 int child = openat(fd, name, O_DIRECTORY | O_NOFOLLOW | O_RDONLY | O_CLOEXEC);
-                if (child >= 0) gather(paths, child, file, depth - 1, -1, left, walk);
+                if (child >= 0) gather(paths, child, file, depth - 1, -1, left, walk, files, &rules, prefix);
             }
         } else if (S_ISREG(st.st_mode) || (folders >= 0 && S_ISLNK(st.st_mode))) {
             const char *ext = strrchr(name, '.');
-            if (ext && (!strcasecmp(ext, ".md") || !strcasecmp(ext, ".mdx") || !strcasecmp(ext, ".markdown") ||
-                        !strcasecmp(ext, ".mdown") || !strcasecmp(ext, ".mkd")))
+            if (note_extension(ext) && (!files || visible_file(files,&rules,file+prefix)))
                 g_ptr_array_add(paths, g_strdup(file));
         }
     }
+    free(rules.lines);
     closedir(d);
 }
 static void siblings(Walk *walk) {
@@ -148,8 +159,8 @@ static void siblings(Walk *walk) {
     int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return post(15, turn, host, "Could not read this folder.");
     g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
-    unsigned left = 20000;
-    gather(names, fd, dir, 0, direction == 0 || direction == 3, &left, walk);
+    unsigned left = scan_limit;
+    gather(names, fd, dir, 0, direction == 0 || direction == 3, &left, walk, NULL, NULL, 0);
     if (g_atomic_int_get(&walk->cancelled)) return;
     g_ptr_array_sort(names, sort_names);
     unsigned count = names->len, i = 0;
@@ -171,8 +182,8 @@ static void nearby(Walk *walk) {
     char *raw = walk->paths;
     g_auto(GStrv) dirs = g_strsplit(raw, "\n", 33);
     g_autoptr(GPtrArray) names = g_ptr_array_new_with_free_func(g_free);
-    unsigned left = 20000;
-    for (int i = 0; dirs[i] && i < 32 && left; i++) {
+    unsigned left = scan_limit;
+    for (int i = 0; dirs[i] && i < scan_roots && left; i++) {
         char *dir = dirs[i];
         uint8_t project[PATH_MAX + 1];
         size_t size = sm_project((uint8_t *)dir, strlen(dir), project, PATH_MAX);
@@ -185,14 +196,20 @@ static void nearby(Walk *walk) {
         int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
         if (fd < 0) continue;
         if (git_files(fd,dir,names,&left,&walk->cancelled)) close(fd);
-        else gather(names,fd,dir,6,-1,&left,walk);
+        else {
+            size_t n=0;
+            char *data=rules_file(fd,".git/index",8u<<20,&n);
+            ProjectFiles files=project_files(data,n);
+            gather(names,fd,dir,scan_depth,-1,&left,walk,&files,NULL,strlen(dir)+1);
+            release_files(&files);
+        }
     }
     if (g_atomic_int_get(&walk->cancelled)) return;
     g_ptr_array_sort(names, sort_names);
     GString *batch = g_string_new(NULL);
     for (unsigned j = 0; j < names->len; j++) {
         char *p = names->pdata[j];
-        if (strlen(p) + batch->len >= 8192) {
+        if (strlen(p) + batch->len >= path_batch) {
             post(7, turn, host, batch->str);
             g_string_truncate(batch, 0);
         }
@@ -209,8 +226,7 @@ static void nearby(Walk *walk) {
             g_auto(GStrv) lines=g_strsplit(sample,"\n",20001);
             for (int i=0;lines[i] && left;i++) {
                 char *file=lines[i];
-                if (!below(file,guard) || strstr(file,"/.") || strstr(file,"/Library/") ||
-                    strstr(file,"/Cache/") || strstr(file,"/node_modules/") || strstr(file,".app/")) continue;
+                if (!search_candidate(file,guard)) continue;
                 struct stat st;
                 if (!lstat(file,&st) && S_ISREG(st.st_mode)) {
                     g_ptr_array_add(names,g_strdup(file));
@@ -220,7 +236,7 @@ static void nearby(Walk *walk) {
         } else if (!guard && !getenv("SIMPLEMD_BLOOD_HOME")) {
             const char *home=g_get_home_dir();
             int fd=open(home,O_DIRECTORY|O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-            if (fd>=0) gather(names,fd,home,6,-1,&left,walk);
+            if (fd>=0) gather(names,fd,home,scan_depth,-1,&left,walk,NULL,NULL,0);
         }
         if (g_atomic_int_get(&walk->cancelled)) return;
         g_ptr_array_sort(names,sort_names);
