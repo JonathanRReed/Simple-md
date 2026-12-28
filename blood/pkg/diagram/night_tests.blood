@@ -1,0 +1,10 @@
+namespace diagram
+
+test "diagram.sankey reads CSV labels without splitting names or accepting stray quotes" {
+    let d=example("sankey-beta\nEast,\"Pier, \"\"north\"\"\",7\n\"Pier, \"\"north\"\"\",West,7")
+    assert d.error=="" && d.scene.labels.len()==3
+    assert d.items[0].target=="Pier, \"north\"" && d.items[0].target==d.items[1].id
+    for bad in ["A,\"Dock,1","A,\"Dock\"tail,1","A,B,2,3"] {
+        assert example("sankey-beta\n$bad").line==2
+    }
+}
