@@ -37,6 +37,10 @@ for hook in blood_restore_abnormal_exit blood_restore_abnormal_exit_async; do
 done
 objects=()
 for file in "${files[@]}"; do objects+=("$obj/${file##*/}.o"); done
-"$prefix-g++" -static -o "$exe" "${objects[@]}" "$obj"/{manifest,environ}.o "$@" \
+# GNU ld turns IMAGE_REL_AMD64_SECREL TLS offsets into bogus HIGHLOW base
+# relocations that crash under real Windows ASLR. Link with lld-18 instead.
+gcclib=$(dirname "$("$prefix-g++" -print-libgcc-file-name)")
+clang++-18 --target=x86_64-w64-windows-gnu -fuse-ld=lld-18 -L"$gcclib" -static -pthread \
+    -o "$exe" "${objects[@]}" "$obj"/{manifest,environ}.o "$@" \
     -Wl,--stack,8388608 -Wl,"$(IFS=,;echo "${names[*]}")" -lsynchronization -lbcrypt -lws2_32
 file "$exe"
