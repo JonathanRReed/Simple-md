@@ -638,6 +638,10 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 }
                 p.closing=true
             }
+            .MakeDefault => {
+                if o.associations.clock is .Some(t) { o.associations.request(t,o.settings.dismissed) }
+            }
+            .HideOffer => o.settings.dismissed=true
             .MoreRecent => ()
             .New => p.editor.commands.push(SOURCE)
             .LoadRight => ()

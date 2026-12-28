@@ -1,0 +1,26 @@
+namespace app
+
+test "no association request outside the fake layer" {
+    let a=Associations {}
+    a.ask(1)
+    a.request(2,false)
+    assert a.requests.is_empty() && a.offer(false)==.Hidden
+}
+
+test "an expired default app query does not expose an ambiguous offer" {
+    let a=Associations { clock:.Some(0) }
+    a.answer(.Other)
+    a.ask(50)
+    a.advance(5049)
+    assert a.md==.Other
+    a.advance(5050)
+    assert a.md==.Unknown && a.offer(false)==.Hidden
+}
+
+test "default app results separate successes, refusals and unknown types" {
+    assert association_result("md=ok markdown=ok mkd=refused mdx=unregistered")==
+        "SimpleMD Blood now opens .md, .markdown. macOS declined .mkd. macOS does not recognize .mdx."
+    for bad in ["","md","md=ok md=ok","exe=ok","md=missing"] {
+        assert association_result(bad)=="Invalid default app result."
+    }
+}

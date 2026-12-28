@@ -91,6 +91,8 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .LoadRight => p.split.web_action.clone()
                 .LoadPictures => p.web.action.clone()
                 .New => "New"
+                .MakeDefault => "Open .md files with SimpleMD Blood"
+                .HideOffer => "Hide"
                 .MoreRecent => "Open Quickly…"
                 .Panel => "Open"
                 .Open { path } => if p.pinned && p.open_problem is .Some(_) && b.at.h==40.0 { "Retry" } else { path.clone() }

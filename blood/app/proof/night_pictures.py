@@ -24,9 +24,12 @@ for side,binary in zip(("before","after"),sys.argv[1:],strict=True):
             base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
             for name,commands in {
                 "welcome":[],
+                "offer":["handler 10 other"] if side=="after" else [],
+                "pending":["handler 10 other","offer set","click"] if side=="after" else [],
                 "block":base+["key 118 8","type jj3l"],
                 "command":base+["type :%s/shore/pier/g"],
                 "macro":base+["type qa"],
+                "brackets":[f"open {notes[0]}","menu 51","writing-select 11 11","type ("],
                 "palette":[f"open {notes[0]}","menu 36","type New"],
                 "sidebar":[f"open {notes[0]}","menu 194"],
                 "split":[f"open {notes[0]}","menu 84"],

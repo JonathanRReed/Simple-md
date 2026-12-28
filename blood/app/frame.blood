@@ -103,9 +103,11 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let w = std.num.min(448.0,p.w-48.0)
     let x = std.f32.floor((p.w-w)*0.5)
     let home = p.path == ""
-    let more=home && count>5 && p.h-p.top>=272.0
-    let rows = std.num.min(std.num.min(5u64,count), (std.num.max(p.h-p.top-if more { 228.0 } else { 184.0 },0.0)/44.0).to_u64())
-    let height = if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0+if more { 44.0 } else { 0.0 } }
+    let offer=home && p.offer!=.Hidden
+    let extra=if offer { 44.0f32 } else { 0.0 }
+    let more=home && count>5 && p.h-p.top-extra>=272.0
+    let rows = std.num.min(std.num.min(5u64,count), (std.num.max(p.h-p.top-extra-if more { 228.0 } else { 184.0 },0.0)/44.0).to_u64())
+    let height = extra+if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0+if more { 44.0 } else { 0.0 } }
     let y = p.top+std.f32.floor(std.num.max(24.0,(p.h-p.top-height)*0.45))
     let _ = p.stage.say(if home { "SimpleMD Blood" } else { p.words.0.clone() },x,y+TITLE,TITLE,600,ink,box(x,y,w,ROW),false)
     if !home { let _ = p.stage.say(p.words.1,x,y+48.0,LABEL,400,muted,all,false) }
@@ -121,11 +123,21 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
         p.start_action(box(x+half+PANEL,action,half,40.0),if forget { "Remove from Recents" } else { "OK" },"",
             if forget { "minus.circle" } else { "checkmark" },.OpenProblem { forget })
     }
+    if offer {
+        let setting=p.offer==.Pending
+        let rect=box(x,action+48.0,w-72.0,36.0)
+        let hide=box(x+w-60.0,rect.y,60.0,36.0)
+        let _=p.stage.say(if setting { "Setting default…" } else { "Open .md files with SimpleMD Blood" },
+            x,rect.y+23.0,13.0,500,if setting { muted } else { page.solid(p.theme.link,255) },rect,false)
+        let _=p.stage.say("Hide",hide.x+24.0,hide.y+23.0,13.0,400,muted,hide,false)
+        if !setting { p.buttons.push(Press { at:rect,act:.MakeDefault }) }
+        p.buttons.push(Press { at:hide,act:.HideOffer })
+    }
     if rows==0 {
-        if home { let _ = p.stage.say("Drop a Markdown file here to read it.",x,action+72.0,LABEL,400,muted,all,false) }
+        if home && !offer { let _ = p.stage.say("Drop a Markdown file here to read it.",x,action+72.0,LABEL,400,muted,all,false) }
         return
     }
-    let top = action+84.0
+    let top = action+84.0+extra
     let _ = p.stage.say("Recent",x,top-12.0,CAPTION,600,muted,all,false)
     let shown = 0u64
     for item in recent {

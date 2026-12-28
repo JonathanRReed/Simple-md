@@ -663,6 +663,14 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"toolbar"]) {
+            SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+            NSInteger width=value.integerValue;
+            return bar && !bar.hidden && bar.modes.hidden==(width<=679) && bar.compact.hidden==(width>679) &&
+                bar.reading.hidden==(width<=514) && [bar.reading.menu itemWithTag:97] &&
+                [bar.layout.menu itemWithTag:194] && [bar.layout.menu itemWithTag:193] && [bar.layout.menu itemWithTag:92] &&
+                bar.modes.selectedSegment==0 && bar.modes.segmentCount==4;
+        }
         if ([step isEqual:@"expire-copy"]) return checkLease();
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
         if ([step isEqual:@"swatches"]) {

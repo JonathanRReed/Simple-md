@@ -1,0 +1,76 @@
+namespace app
+
+// Association changes are unavailable in the test bundle. The driver supplies
+// a handler answer and inspects requests without calling Launch Services.
+@derive(Copy,Eq)
+enum Handler { Unknown, Other, ThisApp }
+@derive(Copy,Eq)
+enum Offer { Hidden, Available, Pending }
+
+struct Associations {
+    md:Handler=.Unknown
+    requests:Vec<str>=[]
+    check_at:u64=0
+    deadline:u64=0
+    clock:Option<u64>=.None
+}
+
+fn Associations.offer(a:Associations,dismissed:bool) -> Offer {
+    if dismissed || a.md!=.Other { return .Hidden }
+    if a.check_at!=0 { .Pending } else { .Available }
+}
+
+fn Associations.ask(mut a:Associations,now:u64) {
+    if a.clock.is_none() { return }
+    a.requests.push("query .md 5000")
+    a.deadline=now+5000
+}
+
+fn Associations.request(mut a:Associations,now:u64,dismissed:bool) {
+    if a.clock.is_none() || a.offer(dismissed)!=.Available || a.deadline!=0 { return }
+    a.requests.push("register .md .markdown .mdown .mkd .mdx 10000")
+    a.check_at=now+2500
+    a.deadline=now+10000
+}
+
+fn Associations.advance(mut a:Associations,now:u64) {
+    if a.check_at!=0 && now>=a.check_at {
+        a.check_at=0
+        a.ask(now)
+    }
+    if a.deadline!=0 && now>=a.deadline { a.md=.Unknown; a.deadline=0 }
+}
+
+fn Associations.answer(mut a:Associations,handler:Handler) {
+    a.md=handler
+    a.deadline=0
+    a.check_at=0
+}
+
+fn association_result(raw:str) -> str {
+    let changed:Vec<str>=[]
+    let refused:Vec<str>=[]
+    let missing:Vec<str>=[]
+    let seen:Vec<str>=[]
+    for field in raw.split(" ") {
+        let parts=field.split("=")
+        if parts.len()!=2 { return "Invalid default app result." }
+        let ext=parts[0].clone()
+        if (ext!="md" && ext!="mdx" && ext!="markdown" && ext!="mdown" && ext!="mkd") || seen.contains(ext) {
+            return "Invalid default app result."
+        }
+        seen.push(ext.clone())
+        match parts[1] {
+            "ok" => changed.push(".$ext")
+            "refused" => refused.push(".$ext")
+            "unregistered" => missing.push(".$ext")
+            _ => return "Invalid default app result."
+        }
+    }
+    let messages:Vec<str>=[]
+    if !changed.is_empty() { messages.push("SimpleMD Blood now opens ${std.text.join(changed,", ")}.") }
+    if !refused.is_empty() { messages.push("macOS declined ${std.text.join(refused,", ")}.") }
+    if !missing.is_empty() { messages.push("macOS does not recognize ${std.text.join(missing,", ")}.") }
+    if messages.is_empty() { return "Invalid default app result." }
+    std.text.join(messages," ")
+}

@@ -15,6 +15,7 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    offer:Offer=.Hidden
     motion:Motion=Motion {}
     task_focus: u64 = 0
     wait_tab: bool = false
@@ -143,7 +144,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 

@@ -6,6 +6,7 @@ pub struct Desk { pub panes: Vec<Pane>, pub office: Office }
 
 /// What all windows share.
 pub struct Office {
+    associations:Associations=Associations {}
     background:bool=false
     pub settings: Settings
     pub dark: bool
@@ -661,6 +662,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     let reduce=Mac.reduce_motion()!=0
+    if d.office.associations.clock is .Some(t) { d.office.associations.advance(t) }
+    let offer=d.office.associations.offer(d.office.settings.dismissed)
     for p in mut d.panes {
         if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
             let now=ui.WindowHost.now_ns()
@@ -687,6 +690,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
+        if p.offer!=offer { p.offer=offer; p.dirty=true }
         if p.selected && p.animate(now/1_000_000,animate_chrome(d.office.settings.prefs,reduce && p.motion.clock.is_none())) {
             wait=std.num.min(wait,16)
         }
@@ -805,7 +809,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
 fn Desk.update_menus(mut d: Desk) needs { Mac } {
     let state = d.state()
     let first = d.office.menu.theme == 9 && !d.office.headless && !d.panes.is_empty()
-    if first { build_menus(d.office.logs != "") }
+    if first {
+        build_menus(d.office.logs != "")
+        for pane in mut d.panes { pane.dirty=true }
+    }
     if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
     if !d.office.background { d.office.menu = state }
     if first { d.office.list_recent() }

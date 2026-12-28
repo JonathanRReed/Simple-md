@@ -910,6 +910,27 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
+        "handler" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.office.associations.clock=.Some(n.to_u64())
+            if b=="check" { d.office.associations.ask(n.to_u64()) }
+            else if b=="other" { d.office.associations.answer(.Other) }
+            else if b=="ours" { d.office.associations.answer(.ThisApp) }
+            else if b=="unknown" { d.office.associations.answer(.Unknown) }
+            else if b!="" { return false }
+        }
+        "handler-calls" => return d.office.headless && std.text.join(d.office.associations.requests,"|")==rest
+        "offer" => {
+            if !d.office.headless { return false }
+            for button in d.panes[k].buttons {
+                if (button.act is .MakeDefault && rest=="set") || (button.act is .HideOffer && rest=="hide") {
+                    at.x=button.at.x+9.0
+                    at.y=button.at.y+9.0
+                    return true
+                }
+            }
+            return rest=="hidden" && d.panes[k].offer==.Hidden
+        }
         "native-menus" => {
             if !d.office.headless { return false }
             d.office.list_recent()
