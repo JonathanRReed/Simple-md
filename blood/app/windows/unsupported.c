@@ -17,9 +17,6 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
 }
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_output_proof(void) { return 0; }
-uint32_t sm_progress(uint32_t action) { return 0; }
-uint32_t sm_retry_export(const uint8_t *reason, size_t n) { return 0; }
 uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
     saving();
     return 0;

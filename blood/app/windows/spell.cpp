@@ -1,5 +1,6 @@
 #include "common.h"
 #include <spellcheck.h>
+#include "wordlist.inc"
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 
@@ -20,9 +21,11 @@ static ISpellChecker *checker() {
 }
 static wstring learned;
 extern "C" u64 sm_spelling(const u8 *raw, size_t n, u64 *ranges, size_t cap) {
-    auto service = checker();
-    if (!service || n > 1024 * 1024) return 0;
-    auto words = wide(raw, n);
+    if (n>1024*1024) return 0;
+    auto words=wide(raw,n);
+    if (!dictionary().words.empty()) return dictionary().check(words,ranges,cap);
+    auto service=checker();
+    if (!service) return 0;
     ComPtr<IEnumSpellingError> errors;
     if (FAILED(service->Check(words.c_str(), &errors)) || !errors) return 0;
     size_t used = 0;
@@ -38,6 +41,7 @@ extern "C" u64 sm_spelling(const u8 *raw, size_t n, u64 *ranges, size_t cap) {
     return used / 2;
 }
 extern "C" u64 sm_guesses(const u8 *raw, size_t n, u8 *out, size_t cap) {
+    if (!dictionary().words.empty()) return copy_bytes(dictionary().guesses(wide(raw,n),cap),out,cap);
     ComPtr<IEnumString> list;
     if (!checker() || FAILED(checker()->Suggest(wide(raw, n).c_str(), &list)) || !list) return 0;
     string result;
@@ -53,7 +57,10 @@ extern "C" u64 sm_guesses(const u8 *raw, size_t n, u8 *out, size_t cap) {
 }
 extern "C" void sm_learn(const u8 *raw, size_t n) {
     auto word = wide(raw, n);
-    if (getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) learned = word;
+    if (!dictionary().words.empty()) {
+        dictionary().words.insert(lower(word));
+        learned=word;
+    } else if (getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) learned = word;
     else if (checker()) checker()->Add(word.c_str());
 }
 extern "C" u32 sm_learned(const u8 *raw, size_t n) {

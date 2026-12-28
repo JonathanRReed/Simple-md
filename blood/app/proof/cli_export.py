@@ -20,7 +20,8 @@ def export(*args, code=0):
 with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     root = Path(tmp)
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"unused"), PWD="/")
-    name = "literal.md#part:3"
+    wine=bool(os.getenv("SIMPLEMD_WINE_CLI"))
+    name = "literal.md#part%3A3" if wine else "literal.md#part:3"
     source = root/name
     original = b"# Sea turtle\n\n<script>alert(42)</script>\n"
     source.write_bytes(original)
@@ -28,12 +29,21 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         target = root/("new file."+fmt)
         export(name,"--format",fmt,"-o",target.name)
         assert target.read_bytes().startswith(magic)
-        assert target.stat().st_mode & 0o777 == 0o600
+        if wine:
+            assert target.is_file() and not target.is_symlink() and target.stat().st_nlink==1
+        else:
+            assert target.stat().st_mode & 0o777 == 0o600
         if fmt == "html":
             assert b"Sea turtle" in target.read_bytes() and b"<script>" not in target.read_bytes()
         target.write_bytes(b"original")
         target.chmod(0o640)
         args = [name, "--format="+fmt, "--output="+target.name]
+        if wine:
+            identity=target.stat()
+            for extra in ([],["--force"]):
+                assert b"Choose a new name" in export(*args,*extra,code=1)
+                assert target.read_bytes()==b"original" and os.path.samestat(target.stat(),identity) and target.stat().st_mode==identity.st_mode
+            continue
         assert b"--force" in export(*args,code=1)
         assert target.read_bytes() == b"original"
         export(*args,"--force")
@@ -46,7 +56,8 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         export(name,"--format=html","--output",dest,"--force",code=1)
         assert source.read_bytes() == original
     assert (root/"link").is_symlink() and (root/"broken").is_symlink() and (root/"fifo").is_fifo()
-    args = ["--format=html","--output","ok"]
+    output="ok.html" if wine else "ok"
+    args = ["--format=html","--output",output]
     for bad in [["-"], [name,name], [name,"--format=html"], [name,"-o","x"],
                 [name,"--force","--force"], [name,"--stdin-name=a"], [name,"--bad"]]:
         export(*args,*bad,code=2)
@@ -54,5 +65,5 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         export(name,*bad,code=2)
     (root/"-").write_bytes(original)
     export(*args,"--","-")
-    assert b"Sea turtle" in (root/"ok").read_bytes() and not (root/"unused").exists()
+    assert b"Sea turtle" in (root/output).read_bytes() and not (root/"unused").exists()
     print("HTML, PDF, PNG, literal input, invalid options and replacement checks passed")

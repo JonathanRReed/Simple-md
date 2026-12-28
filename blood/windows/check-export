@@ -67,3 +67,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dest.read_bytes()==b"other process" and not list(root.glob(".simplemd.*"))
     assert note.read_bytes()==original
     print("Win32 drive path and concurrent creation passed.")
+    links = root/"Links.md"
+    links.write_text("# Shore\n\n[Map](https://example.org/map) and [end](#pier).\n\n"+"Wind and water.\n\n"*90+"## Pier\n\nReturn.")
+    pdf = root/"Links.pdf"
+    sp.run(["wine",exe,"export",links,"--format=pdf","-o",pdf],env=env,check=True,timeout=20)
+    import fitz
+    with fitz.open(pdf) as doc:
+        assert len(doc)>1
+        targets=doc[0].get_links()
+        assert any(t.get("uri")=="https://example.org/map" for t in targets),targets
+        assert any(t.get("page")==len(doc)-1 for t in targets),targets
+        assert all(not page.get_images() for page in doc)
+    assert b"Type 3" in sp.check_output(["pdffonts",pdf])
+    assert b"Return." in sp.check_output(["pdftotext","-raw",pdf,"-"])
+    print("Text, internal and external links and page breaks passed without page images.")

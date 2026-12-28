@@ -230,11 +230,15 @@ vector<u8> encode_png(u8 *data, UINT w, UINT h, bool opaque) {
 #include "../shared/images.h"
 static std::set<std::pair<DWORD,u64>> seen;
 static string encoded;
-static std::map<wstring,string> cache;
+using IdentityKey=std::pair<DWORD,u64>;
+static std::map<IdentityKey,string> cache;
+static std::map<wstring,IdentityKey> aliases;
+extern "C" u32 sm_output_proof();
 extern "C" u32 sm_image_budget(u32 reset) {
     if (reset) reset_images();
     seen.clear();
     cache.clear();
+    aliases.clear();
     return !exceeded;
 }
 bool export_image(const u8 *path, size_t n, vector<u8> &data) {
@@ -246,7 +250,9 @@ bool export_image(const u8 *path, size_t n, vector<u8> &data) {
     BY_HANDLE_FILE_INFORMATION info;
     bool blocked = false;
     if (GetFileInformationByHandle(h,&info) && !info.nFileSizeHigh && info.nFileSizeLow <= input_limit) {
-        if (seen.emplace(info.dwVolumeSerialNumber,(u64(info.nFileIndexHigh)<<32) | info.nFileIndexLow).second)
+        IdentityKey id={info.dwVolumeSerialNumber,(u64(info.nFileIndexHigh)<<32) | info.nFileIndexLow};
+        aliases[file]=id;
+        if (seen.insert(id).second)
             charge_image(info.nFileSizeLow,false);
         if (!exceeded) data = load_image(file,blocked);
     }
@@ -256,10 +262,13 @@ bool export_image(const u8 *path, size_t n, vector<u8> &data) {
 extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
     if (!(w > 0 && h > 0) || exceeded) return 0;
     auto file = wide(path,n);
-    if (!cache.count(file)) {
+    vector<u8> data;
+    if (!aliases.count(file) && !export_image(path,n,data)) return 0;
+    auto key=aliases.at(file);
+    if (!cache.count(key)) {
         Picture image;
-        vector<u8> data;
-        if (!export_image(path,n,data) || !image.open(data)) return 0;
+        if (data.empty() && !export_image(path,n,data)) return 0;
+        if (!image.open(data)) return 0;
         float scale = picture_scale(w,h,image.w,image.h,!image.drawing.ops.empty());
         UINT width = std::max(1u, UINT(std::ceil(scale*image.w)));
         UINT height = std::max(1u, UINT(std::ceil(scale*image.h)));
@@ -277,9 +286,9 @@ extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
         if (!CryptBinaryToStringA(png.data(),png.size(),flags,value.data(),&length)) return 0;
         value.resize(length);
         while (!value.empty() && !value.back()) value.pop_back();
-        cache.emplace(file,std::move(value));
-    }
-    encoded = cache.at(file);
+        cache.emplace(key,std::move(value));
+    } else if (sm_output_proof()) fprintf(stderr,"reused raster\n");
+    encoded = cache.at(key);
     if (!charge_image(encoded.size(),true)) {
         return 0;
     }

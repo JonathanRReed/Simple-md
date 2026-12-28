@@ -142,37 +142,8 @@ static char *choose_file(const char *folder, const char *name, const char *exten
     g_object_unref(dialog);
     return file;
 }
-uint32_t sm_output_proof(void) {
-    return offscreen && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
-}
-static gint64 started, print_deadline;
-static bool printing, shown;
-uint32_t sm_progress(uint32_t action) {
-    if (action == 1 || action == 2) {
-        printing = action == 2;
-        shown = false;
-        started = g_get_monotonic_time();
-        print_deadline = started + 15000000;
-        return 0;
-    }
-    if (!started)
-        return 0;
-    gint64 elapsed = g_get_monotonic_time() - started;
-    const char *clock = sm_output_proof() ? getenv("SIMPLEMD_BLOOD_OUTPUT_TEST") : NULL;
-    if (clock && g_ascii_isdigit(*clock))
-        elapsed = g_ascii_strtoll(clock, NULL, 10) * 1000;
-    if (action == 3)
-        started = 0;
-    if (action == 4 && elapsed >= 2000000)
-        return 2;
-    if (elapsed >= 15000000)
-        return 1;
-    if (!shown && elapsed >= 300000) {
-        shown = true;
-        fprintf(stderr, "progress: %s\n", printing ? "Preparing to print…" : "Preparing export…");
-    }
-    return 0;
-}
+static int64_t output_time(void) { return g_get_monotonic_time(); }
+#include "../shared/progress.inc"
 uint32_t sm_retry_export(const uint8_t *reason, size_t n) {
     g_autofree char *message = g_strndup((char *)reason, n);
     if (offscreen) {
@@ -252,13 +223,7 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
         return 3;
     int pages = poppler_document_get_n_pages(doc);
     uint32_t answer = 3;
-    bool late = g_get_monotonic_time() >= print_deadline;
-    if (sm_output_proof()) {
-        static int attempts;
-        const char *mode = getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
-        if (!strcmp(mode, "late-print") || (!strcmp(mode, "retry") && !attempts++))
-            late = true;
-    }
+    bool late=late_print();
     if (late)
         answer = 2;
     else if (offscreen) {

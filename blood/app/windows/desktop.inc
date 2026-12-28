@@ -13,6 +13,8 @@ struct Menu {
 };
 static vector<Menu> menus;
 static Menu popup;
+static vector<string> recent;
+constexpr int firstRecent=31000;
 static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -29,8 +31,8 @@ static void post(u32 kind, int tag, u64 id, string text = {}) {
 #include <shlwapi.h>
 #include "shell.inc"
 static void command(u64 host, int tag) {
-    if (tag > 0)
-        post(1, tag, host);
+    if (tag>=firstRecent && size_t(tag-firstRecent)<recent.size()) post(2,0,host,recent[tag-firstRecent]);
+    else if (tag>0) post(1,tag,host);
 }
 static void update_menu(Surface &s) {
     if (!s.hwnd)

@@ -407,7 +407,22 @@ void sm_state(int tag, u32 enabled, u32 on) {
             CheckMenuItem(bar, tag, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
         }
 }
-void sm_recent(const u8 *, size_t, int) {}
+void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear) {
+    if (offscreen) return;
+    int last=building;
+    sm_menu((const u8 *)"Open Recent",11,0,0);
+    menus[building].items.clear();
+    recent.clear();
+    std::istringstream files(string((const char *)paths,n)),titles(string((const char *)labels,count));
+    string path,title;
+    while (recent.size()<12 && std::getline(files,path) && std::getline(titles,title)) {
+        if (!local(wide(path.data(),path.size()))) continue;
+        sm_item(firstRecent+int(recent.size()),(const u8 *)title.data(),title.size(),nullptr,0,0);
+        recent.push_back(path);
+    }
+    sm_item(clear,(const u8 *)"Clear Recent",12,nullptr,0,recent.empty()?32:0);
+    building=last;
+}
 void sm_popup() {
     building = -2;
     popup.items.clear();

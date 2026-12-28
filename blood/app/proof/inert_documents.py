@@ -47,7 +47,9 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
     marker = root/"ran"
     url = f"http://127.0.0.1:{listener.getsockname()[1]}/forbidden"
     action = f'fetch("{url}");require("fs").writeFileSync("{marker}","ran")'
-    for name in (folder/"image #1?.png", root/"outside.png"):
+    suffix = "%" if os.getenv("SIMPLEMD_WINE_CLI") else "?"
+    code = "%25" if suffix=="%" else "%3F"
+    for name in (folder/f"image #1{suffix}.png", root/"outside.png"):
         shutil.copyfile("spikes/page/moon.png",name)
     (folder/"alias.png").symlink_to(root/"outside.png")
     os.mkfifo(folder/"pipe.png")
@@ -72,7 +74,7 @@ $\\href{{{url}}}{{math}}$
 
 ![Mail](mailto:reader@example.invalid) ![Remote]({url})
 """,
-        "paths.md": f"""![Allowed](image%20%231%3F.png)
+        "paths.md": f"""![Allowed](image%20%231{code}.png)
 
 ![Escaped](../outside.png) ![Alias](alias.png) ![Missing](absent.png)
 ![Pipe](pipe.png) ![Directory](.) ![File]({(root/'outside.png').as_uri()})
@@ -92,7 +94,7 @@ $\\href{{{url}}}{{math}}$
                    SIMPLEMD_BLOOD_EDIT_ONLY=str(folder),SIMPLEMD_BLOOD_DRAW="cpu")
         steps = root/"steps"
         click = "at Unsafe\nclick\n" if name=="links.md" else ""
-        steps.write_text(f"open {note}\nat Ferry\n{click}say\nshot {root}/frame.png\n")
+        steps.write_text(f"open {note}\nat Ferry\n{click}say\nshot {root}/{name}-frame.png\n")
         def run(*args):
             result = subprocess.run([sys.argv[1],*args],env=env,capture_output=True,text=True,timeout=10)
             assert not marker.exists()

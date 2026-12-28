@@ -212,14 +212,38 @@ extern "C" u64 sm_board_image(u8 *out, size_t cap) {
     return len;
 }
 
+extern "C" {
+static int64_t output_time() { return GetTickCount64()*1000; }
+#include "../shared/progress.inc"
+u32 sm_retry_export(const u8 *reason,size_t n) {
+    auto text=wide(reason,n);
+    if (offscreen) {
+        static int retries;
+        fprintf(stderr,"export error: %.*s\n",int(n),reason);
+        return sm_output_proof() && !strcmp(getenv("SIMPLEMD_BLOOD_OUTPUT_TEST"),"retry") && !retries++;
+    }
+    return MessageBoxW(GetActiveWindow(),text.c_str(),L"SimpleMD Blood",MB_RETRYCANCEL|MB_ICONERROR)==IDRETRY;
+}
+}
 static bool html_panel;
 extern "C" u64 sm_prepare_drag(const u8 *, size_t, u32 html, u8 *out, size_t cap) {
     // Win32 only needs a filter for the Save dialog. Keep the prepared
     // bytes in Blood until the user chooses an unused file name.
     html_panel = html;
+    if (sm_output_proof()) {
+        static unsigned count;
+        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        return copy_bytes(folder+"/prepared"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++count)+(html?".html":".pdf"),out,cap);
+    }
     return copy_bytes(html ? "Export.html" : "Export.pdf", out, cap);
 }
-extern "C" u64 sm_export_panel(const u8 *, size_t, const u8 *, size_t, u8 *out, size_t cap) {
+extern "C" u64 sm_export_panel(const u8 *dir, size_t n, const u8 *file, size_t m, u8 *out, size_t cap) {
+    if (sm_output_proof()) {
+        static unsigned calls;
+        fprintf(stderr,"prepared: %.*s in %.*s filter %s\n",int(m),file,int(n),dir,html_panel?"public.html":"com.adobe.pdf");
+        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        return copy_bytes(folder+"/result"+std::to_string(++calls)+(html_panel?".html":".pdf"),out,cap);
+    }
     auto path = html_panel ? choose_file(L"HTML\0*.html\0", L"html") : choose_file(L"PDF\0*.pdf\0", L"pdf");
     return copy_bytes(path, out, cap);
 }

@@ -365,9 +365,11 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
 
 // The page positions each prepared line separately. Only draw glyphs
 // whose baseline belongs to that line, into the CPU bitmap.
+extern void pdf_glyphs(const DWRITE_GLYPH_RUN &,float,float,float,u32);
 struct Renderer final : IDWriteTextRenderer {
     IDWriteBitmapRenderTarget *bitmap = nullptr;
     Text *text = nullptr;
+    bool paper=false;
     float base = 0, scale = 1;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         *out = nullptr;
@@ -400,6 +402,7 @@ struct Renderer final : IDWriteTextRenderer {
         u32 c = i < text->colors.size() ? text->colors[i] : 255;
         if (!(c & 255))
             return S_OK;
+        if (paper) pdf_glyphs(*run,x,y,scale/2,c);
         // Wine 9 scales the em size but leaves origins and advances
         // unscaled at 2x. Give the target physical pixels throughout.
         DWRITE_GLYPH_RUN physical = *run;
@@ -520,6 +523,7 @@ extern "C" u64 smt_word(const u8 *p, u64 n, u32 at) {
 extern "C" HDC paper_dc(void *context, float scale) {
     auto renderer = static_cast<Renderer *>(context);
     renderer->scale = scale;
+    renderer->paper=true;
     return renderer->bitmap->GetMemoryDC();
 }
 

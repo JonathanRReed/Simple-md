@@ -279,13 +279,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane = d.panes[k]
             return p.split.focused && p.page.matches.is_empty() && p.split.right[0].matches.len()==n.to_u64() && p.split.right[0].match_now==m.to_u64()
         }
-        "at" | "drag" | "drag-start" | "preview-at" | "preview-drag" => {
+        "at" | "at-second" | "drag" | "drag-start" | "preview-at" | "preview-drag" => {
             let to = d.panes[k].place_of(papers, rest) ?? { return false }
             let preview=what.starts_with("preview-")
             if preview && !d.panes[k].editor.split { return false }
             let drag=what=="drag" || what=="preview-drag" || what=="drag-start"
             // A fixed eight points can cross a wide letter on one font and stop before it on another.
-            if what=="drag-start" {
+            if what=="drag-start" || what=="at-second" {
                 let p: view Pane=d.panes[k]
                 let y=to.1-p.down()
                 let word=p.page.piece_at(to.0,y,.Word) ?? { return false }
@@ -295,6 +295,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                     x-=1.0
                 }
                 if x<0.0 { return false }
+                if what=="at-second" {
+                    while x<p.w {
+                        if p.page.piece_at(x,y,.Letter) is .Some(hit) && hit.0>word.0 { break }
+                        x+=1.0
+                    }
+                    if x>=p.w { return false }
+                }
                 to=(x,to.1)
             }
             if drag { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
@@ -359,6 +366,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return Mac.context_item(LEARN_WORD)!=0 && Mac.context_item(LOOK_UP)!=0 && Mac.context_item(COPY)!=0 &&
                 Mac.context_item(REVEAL_IMAGE)!=0 && Mac.context_item(IMAGE_ADDRESS)!=0 &&
                 Mac.context_item(COPY_LINK)==0 && Mac.context_item(FOLLOW_LINK)==0 && d.office.asked.1=="" && d.office.asked.2!=""
+        }
+        "spelling-choices" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            if papers[i].writing.is_empty() { return false }
+            Mac.popup()
+            d.panes[k].spelling_items(papers[i].writing[0],at.x,at.y)
+            return Mac.context_item(LEARN_WORD)!=0 && Mac.context_item(FIRST_GUESS)!=0
         }
         "spelling-pass" => {
             if !d.office.headless || d.office.guard=="" { return false }
@@ -620,7 +635,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let c=papers[i].content()
             let sel=papers[i].writing[0].place.selection
             let got="${sel.anchor},${sel.head},${c.file().bom}"
-            let raw=source_string(c,0,c.len()).replace("","␍").replace("
+            let raw=source_string(c,0,c.len()).replace("
+","␍").replace("
 ","␊").replace(" ","␠").replace("	","␉")
             if a!=got || b!=raw { std.sys.Stdio.eprintln("got $got $raw"); return false }
             return true
