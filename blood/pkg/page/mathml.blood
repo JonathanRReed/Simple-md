@@ -156,5 +156,5 @@ pub fn mathml(source:str,display:bool) -> str {
         body.push("<mspace width=\"2em\"></mspace><mtext>$label</mtext>")
     }
     let mode=if display { "block" } else { "inline" }
-    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"$mode\">$body</math>"
+    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"$mode\"><semantics><mrow>$body</mrow><annotation encoding=\"application/x-tex\">${math_text(source)}</annotation></semantics></math>"
 }
