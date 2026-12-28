@@ -14,7 +14,7 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
-        if what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
+        if what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
             let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)
             let before=ui.WindowHost.now_ns()
@@ -31,6 +31,13 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             let after=std.hot.box_take<Desk>(id)
             let k=after.driver_pane()
             let shown=match what {
+                "recount-edit" => {
+                    let e:view Editor=after.panes[k].editor
+                    let i=paper_of(papers,after.panes[k].id) ?? { return 1 }
+                    let rev=papers[i].writing[0].rev()
+                    e.search && e.recount.revision==rev && e.search_rev!=rev && !e.scanning &&
+                        e.recount.due>=before/1_000_000+150 && e.recount.due<=ui.WindowHost.now_ns()/1_000_000+150
+                }
                 "first-live" => after.panes[k].first_live(expected)
                 "first-preview" => after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
                 "first-picker" => {
@@ -585,6 +592,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless || d.office.guard=="" || !d.panes[k].editor.split { return false }
             d.panes[k].editor.bad_preview_probe=rest=="on"
             d.panes[k].dirty=true
+        }
+        "recount-complete" => {
+            let e:view Editor=d.panes[k].editor
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            return e.search && e.recount.due==0 && e.search_rev==papers[i].writing[0].rev()
         }
         "focused-reader" => {
             let p: view Pane=d.panes[k]
