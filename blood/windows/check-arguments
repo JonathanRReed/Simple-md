@@ -1,0 +1,40 @@
+#!/usr/bin/python3
+"""Compare Wine's argv conversion with an ordinary wmain, then drive the extracted app."""
+from pathlib import Path
+import os, subprocess as sp, sys, tempfile
+
+assert sys.platform=="linux" and os.environ["WINEPREFIX"]
+exe=Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    (root/"units.c").write_text(r"""
+#include <stdio.h>
+int wmain(int n,wchar_t **v) {
+    if (n!=2) return 2;
+    for (const wchar_t *p=v[1];*p;p++) printf("%04x ",*p);
+    return 0;
+}
+""")
+    sp.run(["x86_64-w64-mingw32-gcc","-municode","units.c","-o","units.exe"],cwd=root,check=True)
+    env=dict(os.environ,WINEDEBUG="-all",SIMPLEMD_BLOOD_HOME=tmp,SIMPLEMD_BLOOD_EDIT_ONLY=tmp,
+             SIMPLEMD_WINE_CLI="1",WINEHOME=tmp)
+    def run(binary,*args,code=0,data=b""):
+        result=sp.run(["wine",binary,*args],cwd=root,env=env,timeout=12,input=data,capture_output=True)
+        assert result.returncode==code,(args[:1],result.returncode,result.stderr[:240])
+        return result.stdout+result.stderr
+    probe=root/"units.exe"
+    assert run(probe,b"\xff")==run(probe,"�")==b"fffd "
+    assert run(probe,"🙂")==b"d83d de42 "
+    print("Under Wine, wmain gets the same UTF-16 unit for byte FF and the replacement character")
+    assert b"UTF-8" in run(exe,"-",data=b"\xff",code=1)
+    assert b"10 MiB" in run(exe,"-",data=b"x"*10485761,code=1)
+    for arg in ["--unknown","a:0","a:4294967296","a:1:0","--stdin-name=x"]:
+        run(exe,arg,code=2)
+    steps=root/"steps"
+    for name in ["--wait","Ferry é 夜.md","�","a#b"]:
+        (root/name).write_text("Boat")
+        steps.write_text("source-bytes Boat")
+        run(exe,"--headless-drive",steps,"--",name)
+    steps.write_text("source-bytes Harbor")
+    run(exe,"--headless-drive",steps,"--stdin-name=Coast.md","-",data=b"Harbor")
+    print("Under Wine, valid Unicode filenames, literal options, bad options and stdin passed")
