@@ -172,10 +172,20 @@ pub fn paint_rows(mut dst: [u8], stride: u64, width: u64, first: u64, items: [pa
 
 /// Keep the end of a filename visible. Never cut through a UTF-8 scalar.
 fn Stage.fitted(mut s: Stage, label: str, width: f32, size: f32, weight: u32, ink: u32) -> str needs { page.Shaper } {
-    if s.measure(label,size,weight,ink)<=width { return label.clone() }
+    if label=="" || s.measure(label,size,weight,ink)<=width { return label.clone() }
     let end = label.len().saturating_sub(7)
     while end<label.len() && !label.is_char_boundary(end) { end+=1 }
-    let suffix = if end==0 { "…" } else { "…${label[end..label.len()]}" }
+    if end==0 { end=label.len() }
+    let suffix = "…${label[end..label.len()]}"
+    // A narrow row still needs the beginning of the name. Shorten the
+    // suffix first if it would occupy the whole row.
+    let first=1u64
+    while first<label.len() && !label.is_char_boundary(first) { first+=1 }
+    while end<label.len() && s.measure("${label[0..first]}${suffix}",size,weight,ink)>width {
+        end+=1
+        while end<label.len() && !label.is_char_boundary(end) { end+=1 }
+        suffix="…${label[end..label.len()]}"
+    }
     let lo = 0u64
     let hi = end
     while lo+1<hi {

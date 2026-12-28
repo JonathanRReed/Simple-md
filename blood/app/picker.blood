@@ -615,9 +615,15 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         previous = group
         let x = r.x+if grouped { 102.0 } else if marked { 42.0 } else { 18.0 }
         let weight = if i==p.selected { 500u32 } else { 400u32 }
-        let title = if item.path=="" { item.title.clone() } else { s.fitted(item.title,right-x-hint,LABEL,weight,ink) }
+        // A short folder name should not take a third of a tab row.
+        // Reserve the gap too, so adjacent names never touch.
+        if p.kind==TAB_LIST && hint>0.0 {
+            hint=std.num.min(hint,s.measure_hint(item.hint,muted))
+        }
+        let room=right-x-hint-if p.kind==TAB_LIST && hint>0.0 { INSET } else { 0.0 }
+        let title = if item.path=="" { item.title.clone() } else { s.fitted(item.title,room,LABEL,weight,ink) }
         let (name_query,parent_query)=if p.kind==QUICK { quick_terms(item.title,p.query) } else { (p.query.clone(),"") }
-        s.result_title(title,name_query,weight,ink,box(x,y,right-x-hint,ROW))
+        s.result_title(title,name_query,weight,ink,box(x,y,room,ROW))
         if hint == 0.0 { y += 32.0; continue }
         let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else if p.kind==PALETTE && item.tag!=0 { shortcut_label(item.hint) } else { item.hint.clone() }
         let width = s.measure_hint(detail,muted)

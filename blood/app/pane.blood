@@ -432,10 +432,11 @@ fn Pane.resume_tail(mut p: Pane) {
 priv fn Pane.draw_chip(mut p:Pane,chip:str,muted:u32,all:page.Rect) needs { page.Shaper } {
     if chip != "" {
         let y = p.h - if p.editor.status == "" { 34.0 } else { 56.0 }
-        let base = p.stage.quads.len()
-        p.stage.quad(plain(box(12.0, y, 10.0, 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
-        let w = p.stage.say(chip, 21.0, y + 16.0, 12.0, 400, muted, box(0.0, 0.0, p.w - 24.0, p.h), true)
-        p.stage.quads.truncate(base)
-        p.stage.quad(plain(box(12.0, y, std.num.min(w + 18.0, p.w - 24.0), 24.0), all, page.solid(p.theme.code_back, 255), page.solid(p.theme.rule, 255), 6.0), true)
+        let x=p.left()+PANEL
+        let room=p.w-x-PANEL
+        let w=std.num.min(room,p.stage.measure_hint(chip,muted)+18.0)
+        let r=box(x,y,w,24.0)
+        p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),6.0),true)
+        let _=p.stage.say(chip,x+9.0,y+16.0,CAPTION,400,muted,r,true)
     }
 }
