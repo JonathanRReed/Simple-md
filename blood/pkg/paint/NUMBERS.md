@@ -1,8 +1,239 @@
 # Drawing the page on the processor
 
-Metal is the default. Set `SIMPLEMD_BLOOD_DRAW=cpu` before starting the
-ordinary app to try the CPU path. The switch applies to all its windows.
-Both paths use the same document commands and CoreText glyphs.
+## Mac drawing, December 27
+
+The Mac document app now draws on the CPU by default. Set
+`SIMPLEMD_BLOOD_DRAW=metal` to use Metal for the whole app.
+Other clients of the shared window code still use Metal.
+
+### What changed
+
+The scroll code treated every photograph as new ink. It now reuses
+the overlapping rows when the photo moved by a whole number of pixels.
+The source, tint, scale, corners and visible crop must still agree.
+The small C test failed on the old comparison. It also checks that
+changing the crop or the tint forces a redraw. The CPU surface now
+carries the same sRGB profile as the Metal layer. Core Graphics converts
+the Display P3 input to sRGB before either renderer sees it.
+
+The one-pixel Metal control went from 0.67 MiB of graphics memory
+after encoding to 115.66 MiB after the first clear. The texture and
+other live Metal resources still totalled 0.91 MiB. A copy raised the
+charge to 211.73 MiB. After 2.2 seconds idle it fell to 3.13 MiB.
+This run had no window or drawables. I ran it once on the M4 Pro at
+load 8.65. The driver accounts for most of the peak even at one pixel.
+
+A color glyph used to trigger that second copy. On unified memory
+the compact color texture now starts with empty gutters and takes
+direct writes while every frame slot is idle. Busy frames still use
+the queue. The initial text texture uses 256 rows instead of 512.
+In a separate three-pair launch trial at load 10.02 using
+`spikes/page/sample.md` with a moon emoji, Metal's median peak fell
+from 248.69 to 163.52 MiB. This was before the final surface metadata
+and row changes. On both paths, Latin, CJK and emoji text matched
+fresh renders after the textures grew.
+
+### Size
+
+I rebuilt the December 26 comparison commit, 709b6f1c. Its stripped
+executable was 3,867,220 bytes. The starting
+commit 495e7581 was 5,755,024. Machine code grew by 1,603,192 bytes,
+C strings by 106,824, constants by 54,848 and Blood's trap locations
+by 43,127. These are sections of the executable. The source changes
+included typing commands, the app driver, tabs, diagrams, page layout
+and native controls. Source line counts cannot tell us how many
+executable bytes each feature added.
+
+Using the compiler's size setting, `--opt s`, reduced the packaged
+app from 5,758,393 to 4,919,241 bytes, counting all files once.
+I built both with `app/build-app`. The release executable now takes
+4,915,872 bytes. The package still includes both renderers, commands
+and the window driver. Both bundles lack Finder extensions. I checked
+the final bundle signature. Rendering `app/proof/first.md` in light
+and dark at 780 by 680 points, 2x, changed no color by more than one
+level. The historical build, starting build and final build started at loads of
+9.88, 16.22 and 10.57. I compared the resulting files.
+
+### Long use
+
+One offscreen release process used the CPU path and generated notes,
+each with 100 headings. I warmed it with the same 30 notes, a round
+of 2,000 switches and 500 opens and closes. I then repeated the round
+and scrolled the first note for 600 seconds without pacing. The app
+submitted all 821,224 requested scroll frames. The process footprint
+was 36.02 MiB after warmup, 37.66 after switching, 37.80 after opening
+and closing, and 29.72 at the end. After the first 10 seconds of
+scrolling the live allocation count stayed between 25,317 and 25,333.
+The second batch of opens still added
+about 150 KB of live allocations in that sample. I couldn't attribute
+those to an owner.
+
+This was the size-optimized drawing trial before the display link,
+surface profile, photo band and offscreen row changes. Load started at 9.58
+and reached 35.98 during other jobs. This tests retention under load.
+I excluded the run from speed comparisons. It doesn't test AppKit
+windows or the compositor.
+
+### Large pictures
+
+I rendered a translucent Display P3 gradient with code, a table and a
+Mermaid diagram. All 24 CPU and Metal pairs were within two levels per
+8-bit channel. That included light and dark, 1x and 2x, split pages and
+zoom. The offscreen proof used 5120 by 2880 and 6016 by 3384 pixels.
+I also compared the light and dark split pictures by eye. The scale
+and full screen tests used delegate callbacks. I didn't change displays.
+
+The starting CPU path lost on big pictures. Even after I reused
+translated photos, the CPU completed 273 frames at 5K and 245 at 6K
+in the same two-second test at load 6.25 to 6.47. Offscreen drawing moved
+every row in memory at every step and a single worker could get the
+whole strip of new pixels. I now keep a row offset as the window does
+and copy in order on readback. Large photos get 64-row bands.
+
+Each cell counts completed offscreen frames in one two-second run.
+The driver scrolled 180 points at a time and reversed every 40 steps.
+It checked the selected document and the number of submissions. I ran
+the starting version at load 6.30 to 6.98 and the new one at 7.15 to 9.60.
+
+| Frame | Starting CPU | Starting Metal | New CPU | New Metal |
+| --- | ---: | ---: | ---: | ---: |
+| 5K | 182 | 363 | 800 | 342 |
+| 6K | 153 | 253 | 755 | 264 |
+
+At 6K the CPU spent 7.96 processor ms per frame against 2.61 for Metal.
+These are aggregate CPU times. I didn't measure energy or screen refresh.
+
+The separate 100-tab case showed every tab with a picture and switched back and forth.
+Footprint after the last switch was 171.25 MiB on the CPU and 544.27 on
+Metal. This is a heavier workload than the ten-note test.
+
+A 120-step inactive resize trial at starting load 9.62 took 9.36 ms
+at p95 on CPU and 75.86 ms on Metal. These include accumulated lateness.
+CPU missed 18 scheduled starts through completion and Metal missed 119.
+The trial predates the final profile and row changes.
+
+### Opening a note
+
+I ran 20 alternating rounds of four packaged release builds with a fresh
+profile and a 1,300-byte generated note per process. The one-minute load
+ranged from 8.95 to 11.87. The clock starts before spawning the program.
+I passed the file on the command line. An inactive
+window driver checked that the reader had words, the page submission
+succeeded and the Metal fence finished. It kept the app behind other
+windows. This excludes Finder, activation and display latency.
+
+| Build | Median ms | p95 ms | Median peak through first menu update, MiB |
+| --- | ---: | ---: | ---: |
+| Starting Metal | 131.55 | 146.67 | 152.49 |
+| Starting CPU | 136.38 | 155.58 | 30.19 |
+| New CPU | 139.07 | 161.27 | 29.99 |
+| New Metal | 125.41 | 137.57 | 151.92 |
+
+The new default took 7.52 ms longer at the median than the old default.
+Both missed 120 ms. For windows that stay still I deferred display refresh
+callbacks until the first request for them. I checked the first request
+and the pause that follows. The time after window creation through view
+attachment fell from 4.25 to 1.69 ms on CPU and 8.08 to 1.89 ms on Metal.
+The first draw and AppKit startup varied more than that.
+
+| Stage in ms | Starting Metal median / p95 | New CPU median / p95 |
+| --- | ---: | ---: |
+| Spawn through reader entry | 8.22 / 9.82 | 7.85 / 9.35 |
+| Settings | 0.77 / 1.10 | 0.72 / 0.99 |
+| Theme and font metrics | 3.75 / 4.69 | 3.77 / 4.06 |
+| Shared application | 62.28 / 71.03 | 67.48 / 84.40 |
+| Finish launching | 1.42 / 5.06 | 1.51 / 5.42 |
+| Window | 23.06 / 26.97 | 30.26 / 33.86 |
+| Sidebar restore | 0.006 / 0.007 | 0.006 / 0.007 |
+| Layout | 0.92 / 1.05 | 0.90 / 1.00 |
+| Draw through submission | 13.38 / 18.01 | 13.64 / 16.51 |
+| Menu construction | 5.93 / 24.25 | 5.92 / 8.09 |
+| Recents | 0.048 / 0.052 | 0.046 / 0.055 |
+
+The menu and recents stages ran after drawing. Each row has its own
+median. The peaks are early samples. The guard declined the separate
+four-second rest proof twice.
+
+### Posted keys on December 27
+
+I posted 40 letters at the start of each file in three alternating
+pairs per size. I kept every key, including the first. The time ends
+after submission, the CPU transaction flush and return from the app
+loop. This excludes physical display latency. The proof checked each
+selection, 40 moves and 40 Shift selections, then compared the bytes.
+Load was 7.57 to 9.28.
+
+| File | Starting CPU median / p95 ms | Trial CPU median / p95 ms | Median through renderer entry, before / after |
+| --- | ---: | ---: | ---: |
+| 10 KiB | 0.745 / 2.361 | 0.720 / 2.127 | 0.504 / 0.483 |
+| 10 MiB | 0.758 / 2.003 | 0.760 / 1.421 | 0.519 / 0.517 |
+
+The smaller note still missed 2 ms. These timings include the toolbar
+and display link changes. They precede the last surface profile, photo
+band and offscreen row changes. The Mac stayed in use on two attempts
+to repeat the comparison on the final build.
+
+The old script asked for 50% zoom. The app now stops at 70%, which
+put the requested 60 lines beyond the screen. I kept the line count,
+set the writing size to 13 and line height to 1.72 and used 900 points
+at 2x. I also corrected the Shift injection. The previous search matched
+an unrelated key event after the driver gained another input path.
+
+The early keys account for much of the variation. With phase logging
+at load 6.73, the first 10 KiB key needed a fresh buffer, a full draw
+and a flush. The second spent 5.98 of 6.67 ms in event delivery and
+polling. On the fifth, AppKit processed another event before the key
+and the app submitted an extra unchanged frame. Avoiding redundant
+toolbar assignments removed the repeated writes to the selected segment.
+It didn't eliminate those AppKit delays.
+
+The 10 MiB case repeats a sentence and a newline without a blank line.
+The starting branch already has the plain paragraph edit path in
+`pkg/markdown/words.blood`. It updates the length of the edited text token
+and keeps the other tokens. I couldn't reproduce the historical 15 ms
+before rendering and made no parser change.
+
+### Repeating the comparison
+
+Run from `blood` on an Apple Silicon Mac. Build the probes one at a
+time because each uses the same compiler folder. The option
+`TRIAL_BASE` restores the starting Mac and Blood drawing sources
+in the disposable build.
+
+```sh
+slot() {
+    gb=$1
+    seconds=$2
+    shift 2
+    ~/.local/bin/mac-slot run --project Simple-md-Blood --gb "$gb" --limit "$seconds" -- "$@"
+}
+export WAIT=0 BLOOD_JOBS=2
+slot 5 150 env TRIAL=Before TRIAL_BASE=495e7581 python3 -B pkg/paint/trial.py
+cp build/keys build/Before-keys
+slot 5 150 env TRIAL=Final KEY_OPT=s python3 -B pkg/paint/trial.py
+cp build/keys build/Final-keys
+bin="$PWD/build/Final-keys"
+slot 1 30 python3 -B pkg/paint/path.py "$bin"
+slot 1 30 python3 -B pkg/paint/surface.py
+slot 1 30 sh -ec 'clang -std=c17 -Wall -Werror pkg/paint/scroll.c -o build/scroll && build/scroll'
+slot 2 115 python3 -B pkg/paint/panels.py "$bin"
+slot 2 90 python3 -B pkg/paint/stress.py "$bin"
+slot 2 90 env SMD_CHECK_PAINT=1 python3 -B pkg/paint/stress.py "$bin"
+slot 1 660 env REPEAT=2 python3 -B pkg/paint/distance.py "$bin" 600 500
+slot 1 120 env STARTS="Before-metal Final-default Before-cpu Final-metal" PAIRS=20 tools/proofs "$PWD/build" ../../pkg/paint/launch.py
+slot 1 45 env NOTE=moon STARTS="Before-metal Final-metal" PAIRS=3 tools/proofs "$PWD/build" ../../pkg/paint/launch.py
+slot 1 45 env SIMPLEMD_BLOOD_DRAW=cpu tools/proofs "$bin" ../../pkg/paint/controls.py
+slot 1 45 env KEY_DEBUG=1 CASE=geometry tools/proofs "$bin" life.py
+slot 1 45 env CASE=resize RESIZE_DRAW=cpu tools/proofs "$bin" life.py
+slot 1 45 env CASE=resize RESIZE_DRAW=metal tools/proofs "$bin" life.py
+slot 1 150 env PAIRS=3 python3 -B pkg/paint/keys-paired.py Before Final
+slot 1 30 sh -ec 'clang -O2 -Wall -Werror -fobjc-arc -framework Metal -framework Foundation app/proof/metal_cost.m -o build/metal_cost && build/metal_cost'
+slot 5 150 app/build-app
+./bloodw check
+./bloodw test -k 'paint.'
+```
+
+The results below predate the change of default.
 
 ## Posted keys and frame completion
 

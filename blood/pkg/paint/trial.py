@@ -9,7 +9,7 @@ import keys
 def prepare(stage):
     # Same compiler workspace and probes on both sides of the comparison.
     if os.getenv("TRIAL_BASE"):
-        for name in ("app/native/app.m", "app/native/toolbar.inc", "pkg/ui/mac/metal_mac.m",
+        for name in ("pkg/paint/paint.blood", "app/native/app.m", "app/native/toolbar.inc", "pkg/ui/mac/metal_mac.m",
                      "pkg/ui/mac/shell_mac.m", "pkg/ui/mac/damage.h", "pkg/ui/mac/paint_cache.inc", "pkg/ui/mac/paint.inc"):
             (stage/name).write_bytes(subprocess.check_output(
                 ["git","show",os.environ["TRIAL_BASE"]+":blood/"+name],cwd=keys.root))
