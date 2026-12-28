@@ -112,3 +112,33 @@ test "math limits each dimension and keeps macro definitions local" {
         assert formula_document("\\begin{matrix}a\\\\[$len]b\\end{matrix}",16.0,0.43) is .None
     }
 }
+
+test "diagram.drawn labels map to source, selection, search and the spoken description" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let code="graph LR\nA[Desk] --> B"
+        let raw="```mermaid\n$code\n```"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let label=ChartLabel { from:11,to:15,box:Rect { x:10.0,y:10.0,w:40.0,h:20.0 } }
+        p.received("L:$code",Chart { w:150.0,h:60.0,error:"",description:"The front desk",labels:[label] })
+        while !p.settle(tree,doc.text()) {}
+        let pic=p.blocks[0].laid.pics[0]
+        let x=p.left+pic.x+pic.w*0.2
+        let y=pic.y+pic.h/3.0-p.into
+        let .Some((a,z))=p.piece_at(x,y,.Word) else { assert false; return }
+        assert p.plain(tree,doc.text(),a,z)=="Desk"
+        let q=Search.new("Desk",true)
+        p.search_on(tree,doc.text(),mut q,1000)
+        assert p.matches.len()==1 && p.matches[0].from==a && p.matches[0].to==z
+        let picture=Picture.new()
+        p.paint(mut picture)
+        assert !picture.over.is_empty() && picture.over[0].at.holds(x,y)
+        assert (p.voices().filter { v => v.label=="The front desk" }).len()==1
+    }
+}

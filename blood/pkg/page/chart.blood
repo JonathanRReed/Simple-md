@@ -1,6 +1,15 @@
 namespace page
 
+@derive(Copy)
+pub struct ChartLabel {
+    pub box: Rect
+    pub from: u32
+    pub to: u32
+}
+
 pub struct Chart {
+    pub labels: Vec<ChartLabel> = []
+    pub description: str = ""
     pub caption: str = ""
     pub w: f32
     pub h: f32
@@ -27,6 +36,7 @@ priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64,
     if room.printing { return lay_code(mut out,p,"",true,true,x,y,width,key,room,t,mut maths) }
     let src = std.text.from_utf8_lossy(out.shown.text.view_of()[p.from.to_u64()..p.to.to_u64()])
     let path = if t.dark { "D:$src" } else { "L:$src" }
+    let alt=src.clone()
     let w = width
     let h: f32 = 180.0
     if room.charts.get_view(path) is .Some(c) {
@@ -34,6 +44,7 @@ priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64,
             let bottom=lay_code(mut out,p,"Diagram",true,true,x,y,width,key,room,t,mut maths)
             return diagram_error(mut out,c.error,p.diagram_open,x,bottom,width,key,t)
         }
+        if c.description!="" { alt=c.description.clone() }
         let scale = std.num.max(11.0 / c.smallest, std.num.min(t.zoom, width / c.w))
         w = c.w * scale
         h = c.h * scale
@@ -43,7 +54,7 @@ priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64,
         out.areas.push(Area { x, y, w: width, h, inner: w, key })
         area = out.areas.len().to_u32()
     }
-    out.pics.push(Pic { path, alt: src, x: x + std.num.max(0.0, (width - w) / 2.0), y, w, h, area, at: p.from })
+    out.pics.push(Pic { path, alt, x: x + std.num.max(0.0, (width - w) / 2.0), y, w, h, area, at: p.from })
     y + h
 }
 
@@ -56,7 +67,9 @@ priv fn diagram_error(mut out: Laid,error: str,open: bool,x: f32,y: f32,width: f
     let top=y+size*0.5
     let h=style.line
     out.icons.push(Icon { name:if open { ICON_OPEN } else { ICON_CLOSED },x,y:top+h*0.5-size*0.3,size:size*0.6,rgba:ink })
-    let _=put_label(mut out,"Details",style,x+size,top+size*1.1,0,false)
+    let line=error.split(":")[0]
+    let hint=if line.starts_with("Line ") && line.len()<16 { "$line · Details" } else { "Cannot draw · Details" }
+    let _=put_label(mut out,hint,style,x+size,top+size*1.1,0,false)
     out.hits.push(Hit { x,y:top,w:width,h,what:.Fold { at:key },area:0 })
     let bottom=top+h
     if !open { return bottom }

@@ -72,8 +72,40 @@ priv fn byte_in(b: Block, s: Spot) -> u32 needs { Shaper } {
     std.num.clamp(r.origin + Shaper.at(r.text, r.line, s.x), r.from, r.to)
 }
 
+/// Select the source span of a drawn label. The bitmap stays a single
+/// picture for zooming. Dragging across a label selects the whole run.
+pub fn Page.chart_label_at(p: Page,x: f32,y: f32,grain: Grain) -> Option<(u64,u64)> {
+    if p.room.charts.is_empty() { return .None }
+    let top= -p.into
+    for k in p.slot(p.first)..p.blocks.len() {
+        let b:view Block=p.blocks[k]
+        if top>y { break }
+        if y<top+b.laid.height {
+            for pic in b.laid.pics {
+                if !is_chart(pic.path) || pic.w<=0.0 { continue }
+                let .Some(chart)=p.room.charts.get_view(pic.path) else { continue }
+                let scale=chart.w/pic.w
+                let u=(x-p.left-pic.x+p.shift_of(b,pic.area))*scale
+                let v=(y-top-pic.y)*scale
+                for label in chart.labels {
+                    if !label.box.holds(u,v) { continue }
+                    let a=b.place_at(pic.at+label.from,false)
+                    let z=b.place_at(pic.at+label.to,true)
+                    if grain!=.Letter { return .Some((a,z)) }
+                    let at=if u<label.box.x+label.box.w/2.0 { a } else { z }
+                    return .Some((at,at))
+                }
+            }
+            break
+        }
+        top+=b.laid.height
+    }
+    .None
+}
+
 /// The word or block around a point, as two places.
 pub fn Page.piece_at(p: Page, x: f32, y: f32, grain: Grain) -> Option<(u64, u64)> needs { Shaper } {
+    if p.chart_label_at(x,y,grain) is .Some(label) { return .Some(label) }
     let .Some(s) = p.spot(x, y) else { return .None }
     let b: view Block = p.blocks[s.block]
     let at = byte_in(b, s)

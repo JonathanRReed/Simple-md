@@ -702,7 +702,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
         return
     }
     let target = p.page.under(x,at)
-    if target is .Picture { path } && page.is_chart(path) && p.photos.loaded(path) {
+    if target is .Picture { path } && page.is_chart(path) && p.photos.loaded(path) && p.page.chart_label_at(x,at,.Letter) is .None {
         return p.view_chart(path)
     }
     if target is .Press { what } {
@@ -793,7 +793,9 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     let under = p.page.under(x,y-p.down())
     if under is .Link { url, note, .. } { p.follow(mut o,papers,url,note,jobs) }
     else if under is .Hint { full } { p.tell(full) }
-    else if under is .Picture { path } && !page.is_chart(path) && p.photos.loaded(path) { p.view_picture() }
+    else if under is .Picture { path } && p.photos.loaded(path) {
+        if page.is_chart(path) { p.view_chart(path) } else { p.view_picture() }
+    }
 }
 
 /// A place in a document to come back to.
