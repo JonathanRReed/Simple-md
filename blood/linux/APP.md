@@ -1,8 +1,10 @@
 # SimpleMD Blood on Linux
 
-**Copy your edits before you close a note.** You can read and edit Markdown
-and MDX in memory. Linux can't save a note or recover your changes. Export
-a copy to share or print it. Keep the original Markdown separately.
+SimpleMD Blood reads, edits, saves, watches and recovers Markdown and MDX
+notes on x86-64 Linux. Edits write to a private recovery journal and publish
+to disk through staged atomic exchange (`renameat2`) with `fsync`. Keep a
+separate backup of important notes as usual, especially on network or
+unusual filesystems.
 
 ## Start
 
@@ -49,7 +51,7 @@ sudo apt-get install libatk1.0-0t64 libc6 libcairo2 libcurl4t64 libenchant-2-2 \
 
 Drop a file into the window to open it. In an editor, you can drop an
 image or paste a PNG. The app can create a new attachment even if you
-undo the link. It leaves the note on disk alone.
+undo the link. Press Ctrl+S to save or turn on Autosave in Settings.
 
 Use the File menu for HTML and PDF. The command reads the file on disk
 and also exports PNG. Pick a new name for the output.
@@ -125,11 +127,13 @@ script names without the extension to repeat a subset.
 
 ## Limits
 
-The app keeps preferences and recent file names in the profile. The
-editor's journal lives in memory. File watching and recovery are absent.
-Settings has General, Appearance, Text and Editing pages. Tab switches pages. Click
-a font name to choose an installed family. Autosave stays off. The status
-icon needs a desktop with a tray. Share asks the desktop email portal to
+The app keeps preferences, recent file names and private recovery journals
+in the profile. File watching uses `inotify` and `sm_moved` tracks renames
+of open notes by descriptor. Linux cannot set file creation time (`btime`),
+so a replacement notes when birth time changed. Settings has General,
+Appearance, Text and Editing pages. Tab switches pages. Click
+a font name to choose an installed family. Autosave can be turned on or off
+in Editing. The status icon needs a desktop with a tray. Share asks the desktop email portal to
 compose a message with a clean file attached. Right-click a misspelled
 word for suggestions. In General, Launch at Login adds a per-user autostart entry. It starts the reader
 in the background. Setting the default app installs a per-user desktop entry
