@@ -75,6 +75,12 @@ int main(void) {
     sm_field_action(1, 13);
     search_key(c, 0, 0, "船", 3);
     if (strcmp(c->replacement->str, "船") || strcmp(c->query->str, "new")) return 5;
+    search_key(c, 'x', 1, NULL, 0);
+    if (strcmp(c->replacement->str, "船") || strcmp(board, "new")) {
+        fprintf(stderr, "Cut without selecting left '%s' and copied '%s'\n", c->replacement->str, board);
+        return 8;
+    }
+    search_key(c, 'a', 1, NULL, 0);
     sm_field_action(1, 57);
     if (c->replacement->len || strcmp(board, "船")) return 6;
     sm_search(1, 0);

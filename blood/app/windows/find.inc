@@ -108,6 +108,7 @@ extern "C" u32 sm_field_action(u64 host,int tag) {
     auto &v=f.replace?f.replacement:f.query;
     if (tag==13) f.all=true;
     else if (tag==10 || tag==57) {
+        if (!f.all || v.empty()) return 1;
         auto value=utf8(v.data(),v.size());
         if (blood_ui_clipboard_write(host,(const u8 *)value.data(),value.size()) && tag==57) {
             v.clear();

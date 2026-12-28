@@ -61,6 +61,15 @@ int main() {
             fprintf(stderr,"Select All then type left '%ls'\n",field.c_str());
             return 1;
         }
+        board = "keep";
+        find_key(window,1,'X',1);
+        if (field != L"new" || board != "keep") {
+            fprintf(stderr,"Cut without selecting left '%ls' and copied '%s'\n",field.c_str(),board.c_str());
+            return 2;
+        }
+        find_key(window,1,'A',1);
+        find_key(window,1,'X',1);
+        if (!field.empty() || board != "new") return 3;
     }
     puts("Windows Find passed");
 }

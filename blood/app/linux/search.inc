@@ -151,7 +151,7 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     } else if ((mods & 1) && key == 'a')
         c->all = true;
     else if ((mods & 1) && (key == 'c' || key == 'x')) {
-        if (v->len && blood_ui_clipboard_write(c->host, (uint8_t *)v->str, v->len) && key == 'x') {
+        if (c->all && v->len && blood_ui_clipboard_write(c->host, (uint8_t *)v->str, v->len) && key == 'x') {
             g_string_truncate(v, 0);
             c->all = false;
             if (!c->replace) post(1, 76, c->host, NULL);
