@@ -424,6 +424,11 @@ void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear)
     sm_item(clear,(const u8 *)"Clear Recent",12,nullptr,0,recent.empty()?32:0);
     building=last;
 }
+// The desk also sends this update before the settings menu first opens.
+void sm_status_menu(u32,u32 mode,u32 theme,u32) {
+    preferences[0]=theme;
+    preferences[8]=mode;
+}
 u32 sm_menu_proof(u32 which,u32 index,const u8 *title,size_t n,int tag,u32 enabled) {
     if (!offscreen) return 0;
     if (which==4 && index<3 && tag==0)

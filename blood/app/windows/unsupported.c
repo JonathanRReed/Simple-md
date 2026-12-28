@@ -92,7 +92,6 @@ uint32_t sm_window_request(uint32_t action) { return 0; }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}
 uint32_t sm_login_launch(void) { return 0; }
 void sm_background(uint32_t hidden) {}
-void sm_status_menu(uint32_t enabled, uint32_t mode, uint32_t theme, uint32_t login) {}
 void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
 // The CPU desk shapes via smt_shape and has no asynchronous GPU submissions.
 uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { return 0; }
