@@ -3184,6 +3184,15 @@ static uint64_t blood_ui_poll_impl(
     (void)inbox_flush_repaint_locked(s);
     bool wake_pending = s->wake_pending || s->fd_overflow || s->quit_pending;
     s->wake_pending = false;
+    // setFrameSize: can queue a resize between polls. Draw that size before
+    // the next AppKit turn commits the changed window with the previous page.
+    if (document_mode && on_live && s->in_live_resize && s->inbox_head != s->inbox_tail &&
+        s->inbox[s->inbox_head].kind == 2u) {
+        uint64_t written = inbox_drain_locked(s, ev_buf, ev_cap);
+        pthread_mutex_unlock(&s->mu);
+        end_shell_borrow(s);
+        return written;
+    }
     pthread_mutex_unlock(&s->mu);
     // Check all live shell inboxes before blocking on NSApp; wait_ms == 0 is strictly non-blocking.
     bool has_pending = any_live_inbox_pending();
