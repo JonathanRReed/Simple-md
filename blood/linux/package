@@ -21,6 +21,8 @@ install -Dm644 "linux/$desktop" "$app/share/applications/$desktop"
 desktop-file-validate "$app/share/applications/$desktop"
 install -m644 linux/APP.md "$app/README.md"
 readelf -d "$exe" | awk '/NEEDED/{gsub(/[][]/,"",$NF);print $NF}' > "$app/libraries.txt"
+# Optional services are loaded on first use and have no NEEDED entry.
+printf '%s\n' libcurl.so.4 libpoppler-glib.so.8 libenchant-2.so.2 >>"$app/libraries.txt"
 ldd "$exe" > "$stage/dependencies"
 if grep 'not found' "$stage/dependencies"; then exit 1; fi
 "$app/SimpleMD" --version

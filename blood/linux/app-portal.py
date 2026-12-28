@@ -26,6 +26,16 @@ class Request(dbus.service.Object):
 
 class Chooser(dbus.service.Object):
     calls = 0
+    shares = 0
+
+    @dbus.service.method("org.freedesktop.portal.Email", in_signature="sa{sv}", out_signature="o")
+    def ComposeEmail(self, parent, options):
+        files = options["attachment_fds"]
+        assert len(files) == 1
+        with os.fdopen(files[0].take(), "rb") as attached:
+            assert attached.read() == target.read_bytes()
+        self.shares += 1
+        return base + "/request/sample/share"
 
     @dbus.service.method("org.freedesktop.portal.FileChooser", in_signature="ssa{sv}", out_signature="o")
     def OpenFile(self, parent, title, options):
@@ -75,6 +85,12 @@ with tempfile.TemporaryDirectory() as tmp:
             pump()
             assert service.calls == i and expected in call("xdotool", "getwindowname", wid)
         print("Mock chooser cancel and open passed")
+        call("xdotool","mousemove","--window",wid,"280","280","click","3")
+        time.sleep(.25)
+        call("xdotool","mousemove","--window",wid,"300","350","click","1")
+        pump()
+        assert service.shares == 1
+        print("Mock email portal received exactly the chosen file by descriptor")
         call("xdotool", "key", "ctrl+alt+3")
         time.sleep(0.3)
         call("xdotool", "key", "--delay", "90", "dead_acute", "e", "ctrl+a", "ctrl+c")

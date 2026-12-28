@@ -78,6 +78,9 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_
     return 0;
 }
 uint32_t sm_launch(void) {
+    // All drawing uses Cairo and the CPU. Avoid starting a GL driver for
+    // the first GTK frame. Keep an explicit desktop override intact.
+    setenv("GDK_GL","disable",0);
     char *args = NULL;
     size_t n;
     if (!g_file_get_contents("/proc/self/cmdline", &args, &n, NULL)) return 0;

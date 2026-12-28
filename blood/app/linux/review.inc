@@ -1,19 +1,24 @@
 #include <enchant-2/enchant.h>
+#include "optional.h"
+#define SPELLER_API(F) F(enchant_broker_init) F(enchant_broker_request_dict) F(enchant_dict_add) F(enchant_dict_check) F(enchant_dict_free_string_list) F(enchant_dict_suggest)
+SERVICE(speller,"libenchant-2.so.2",SPELLER_API)
+
 #include <pango/pangocairo.h>
 
 // Enchant's word offsets are bytes. The editor expects UTF-16 ranges.
 static EnchantDict *dictionary(void) {
+    if (!load_speller()) return NULL;
     static EnchantBroker *broker;
     static EnchantDict *dict;
     if (!broker) {
-        broker = enchant_broker_init();
+        broker = speller.enchant_broker_init();
         if (!broker)
             return NULL;
         const char *const *languages = g_get_language_names();
         for (; *languages && !dict; languages++)
-            dict = enchant_broker_request_dict(broker, *languages);
+            dict = speller.enchant_broker_request_dict(broker, *languages);
         if (!dict)
-            dict = enchant_broker_request_dict(broker, "en_US");
+            dict = speller.enchant_broker_request_dict(broker, "en_US");
     }
     return dict;
 }
@@ -29,7 +34,7 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
     size_t begin = 0, used = 0, at = 0;
     for (size_t i = 0; i <= count && used + 2 <= cap; i++) {
         if (attrs[i].is_word_end && word) {
-            if (s - word <= 256 && enchant_dict_check(dict, word, s - word) > 0) {
+            if (s - word <= 256 && speller.enchant_dict_check(dict, word, s - word) > 0) {
                 ranges[used++] = begin;
                 ranges[used++] = at;
             }
@@ -51,7 +56,7 @@ uint64_t sm_guesses(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
     if (!dict || !n || n > 256)
         return 0;
     size_t count = 0, used = 0;
-    char **list = enchant_dict_suggest(dict, (char *)raw, n, &count);
+    char **list = speller.enchant_dict_suggest(dict, (char *)raw, n, &count);
     for (size_t i = 0; i < count; i++) {
         size_t len = strlen(list[i]);
         if (used + len + !!i > cap)
@@ -62,7 +67,7 @@ uint64_t sm_guesses(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
         used += len;
     }
     if (list)
-        enchant_dict_free_string_list(dict, list);
+        speller.enchant_dict_free_string_list(dict, list);
     return used;
 }
 static char *learned;
@@ -71,7 +76,7 @@ void sm_learn(const uint8_t *raw, size_t n) {
         g_free(learned);
         learned = g_strndup((char *)raw, n);
     } else if (dictionary())
-        enchant_dict_add(dictionary(), (char *)raw, n);
+        speller.enchant_dict_add(dictionary(), (char *)raw, n);
 }
 uint32_t sm_learned(const uint8_t *raw, size_t n) {
     return offscreen && learned && n == strlen(learned) && !memcmp(learned, raw, n);

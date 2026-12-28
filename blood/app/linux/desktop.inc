@@ -23,14 +23,16 @@ typedef struct {
 } Menu;
 static Menu menus[20], popup, *building;
 static int nmenus;
-static uint32_t prefs[24];
+static uint32_t prefs[29];
+static char *fonts[3];
+static Menu *recent_menu;
 
 typedef struct {
     uint64_t host, selected, focused;
     GArray *tabs;
     bool zen, side, settings;
     unsigned back, ink, bar, muted, accent;
-    int width, height, first, hover, scroll, left, top, rows;
+    int width, height, first, section, hover, scroll, left, top, rows;
     Menu *menu;
     char *notice;
     GString *query, *replacement, *source;
@@ -160,21 +162,34 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
             }
         }
 }
-void sm_recent(const uint8_t *paths, size_t n, int32_t clear) {
-    if (offscreen) return;
-    Menu *last = building;
-    sm_menu((const uint8_t *)"Open Recent", 11, 0, 0);
-    if (!building) return;
-    g_array_set_size(building->items, 0);
-    g_autofree char *list = n ? g_strndup((char *)paths, n) : g_strdup("");
-    g_auto(GStrv) files = g_strsplit(list, "\n", -1);
-    for (int i = 0; files[i]; i++)
-        if (files[i][0] == '/') {
-            Item it = {0, 0, 0, g_path_get_basename(files[i]), g_strdup(files[i]), true, false};
-            g_array_append_val(building->items, it);
+void sm_recent(const uint8_t *paths,size_t n,const uint8_t *labels,size_t count,int32_t clear) {
+    Menu *last=building;
+    static Menu private_menu;
+    if (offscreen) {
+        if (!private_menu.items) {
+            private_menu.items=g_array_new(FALSE,FALSE,sizeof(Item));
+            g_array_set_clear_func(private_menu.items,item_free);
         }
-    sm_item(clear, (const uint8_t *)"Clear Recent", 12, NULL, 0, n ? 0 : 32);
-    building = last;
+        building=&private_menu;
+    } else {
+        building=NULL;
+        sm_menu((const uint8_t *)"Open Recent",11,0,0);
+    }
+    if (!building) { building=last; return; }
+    recent_menu=building;
+    g_array_set_size(building->items,0);
+    g_autofree char *list=n?g_strndup((char *)paths,n):g_strdup("");
+    g_autofree char *names=count?g_strndup((char *)labels,count):g_strdup("");
+    g_auto(GStrv) files=g_strsplit(list,"\n",-1);
+    g_auto(GStrv) titles=g_strsplit(names,"\n",-1);
+    for (int i=0;files[i] && titles[i];i++) {
+        if (*files[i]!='/') continue;
+        Item it={0,0,0,g_strdup(titles[i]),g_strdup(files[i]),true,false};
+        g_array_append_val(building->items,it);
+    }
+    if (!n) sm_item(0,(const uint8_t *)"No Recent Files",15,NULL,0,32);
+    sm_item(clear,(const uint8_t *)"Clear Recent",12,NULL,0,n?0:32);
+    building=last;
 }
 void sm_popup(void) {
     if (!popup.items) {
@@ -203,7 +218,13 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
     memcpy(prefs, v, MIN(count, G_N_ELEMENTS(prefs)) * sizeof(uint32_t));
     Controls *c = controls(sm_key());
     if (!c) return;
-    if (open) c->settings = true;
+    g_autofree char *text=sizeNames?g_strndup((const char *)names,sizeNames):g_strdup("");
+    g_auto(GStrv) parts=g_strsplit(text,"\n",3);
+    for (unsigned i=0;i<3;i++) {
+        g_free(fonts[i]);
+        fonts[i]=i<g_strv_length(parts)?g_strdup(parts[i]):NULL;
+    }
+    if (open) { c->settings=true; c->section=0; }
     sml_refresh(c->host);
 }
 static void color(cairo_t *cr, unsigned rgb) {
@@ -259,55 +280,7 @@ static void draw_menu(cairo_t *cr, Controls *c) {
     if (total > c->rows)
         box(cr, x + 305, y + 4 + c->scroll * c->rows * 27 / total, 3, c->rows * c->rows * 27 / total, c->muted);
 }
-typedef struct {
-    int field;
-    const char *label;
-    const char *values[5];
-} Setting;
-static const Setting options[] = {{0, "Appearance", {"System", "Light", "Dark"}},
-                                  {1, "Light colors", {"Paper", "GitHub", "Solarized", "Contrast"}},
-                                  {2, "Dark colors", {"Paper", "GitHub", "Solarized", "Contrast"}},
-                                  {4, "Reading size", {NULL}},
-                                  {8, "Editor", {"Live Preview", "Side by Side", "Source"}},
-                                  {5, "Wrap source", {"Off", "On"}},
-                                  {6, "Line numbers", {"Off", "On"}},
-                                  {17, "Document info", {"Off", "On"}},
-                                  {13, "Open files in", {"Tabs", "Windows"}},
-                                  {14, "Folder files", {"Off", "On"}}};
-static void settings(Controls *c, cairo_t *cr, int mx, int my) {
-    int w = MIN(420, c->width - 24), step = MIN(37, (c->height - 62) / 10);
-    int x = (c->width - w) / 2, y = (c->height - 48 - step * 10) / 2;
-    if (cr) {
-        panel(cr, c, x, y, w, 48 + step * 10);
-        caption(cr, "Settings", x + 18, y + 21, 160, 17, 650, c->ink);
-        caption(cr, "×", x + w - 30, y + 20, 26, 20, 400, c->muted);
-    } else if (mx < x || mx >= x + w || my < y + 40 || my >= y + 40 + step * 10)
-        c->settings = false;
-    for (int i = 0; i < 10; i++) {
-        const Setting *opt = options + i;
-        int field = opt->field, val = prefs[field], row = y + 40 + i * step;
-        const char *text = NULL;
-        char number[24];
-        if (field == 4) {
-            snprintf(number, sizeof number, "%d pt", val + 10);
-            text = number;
-        } else if (val < 5)
-            text = opt->values[val];
-        if (cr) {
-            if (i % 2 == 0) box(cr, x + 8, row, w - 16, step, c->bar);
-            caption(cr, opt->label, x + 18, row + step / 2, 145, 13, 450, c->ink);
-            caption(cr, "‹", x + w - 176, row + step / 2, 20, 17, 500, c->accent);
-            caption(cr, text ? text : "", x + w - 148, row + step / 2, 104, 13, 550, c->accent);
-            caption(cr, "›", x + w - 34, row + step / 2, 20, 17, 500, c->accent);
-        } else if (c->settings && my >= row && my < row + step) {
-            int n = 0;
-            while (n < 5 && opt->values[n]) n++;
-            int dir = mx < x + w - 151 ? -1 : 1;
-            int next = field == 4 ? CLAMP(val + dir, 0, 30) : (val + n + dir) % n;
-            post(9, field, next, NULL);
-        }
-    }
-}
+#include "settings.inc"
 #include "search.inc"
 static int tab_width(Controls *c) { return CLAMP((c->width - 36) / MAX(1, (int)c->tabs->len), 100, 210); }
 static int tab_count(Controls *c) { return MAX(1, (c->width - 36) / tab_width(c)); }
@@ -383,6 +356,7 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
     }
     if (c->settings) {
         if (kind == 7 && key == 27) c->settings = false;
+        if (kind == 7 && key == 9) c->section=(c->section+(mods&2?2:1))%3;
         if (kind == 4 && key == 1) settings(c, NULL, x, y);
         if (kind == 7 || kind == 4) sml_refresh(host);
         return 1;
@@ -501,8 +475,5 @@ void sml_drop(uint64_t host,const char *path,int tag,int x,int y) {
     post(8,tag,host,path);
 }
 uint32_t sm_login_launch(void) { return 0; }
-void sm_status_menu(uint32_t enabled, uint32_t mode, uint32_t theme, uint32_t login) {}
+#include "status.inc"
 void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
-uint32_t sm_menu_proof(uint32_t which, uint32_t index, const uint8_t *title, size_t n, int32_t tag, uint32_t enabled) {
-    return 0; // No Dock or macOS status menu here.
-}

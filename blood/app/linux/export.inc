@@ -1,5 +1,9 @@
 #include <gtk/gtk.h>
 #include <poppler.h>
+#include "optional.h"
+#define PRINTER_API(F) F(poppler_document_get_n_pages) F(poppler_document_get_page) F(poppler_document_new_from_bytes) F(poppler_page_get_size) F(poppler_page_get_text) F(poppler_page_render_for_printing)
+SERVICE(printer,"libpoppler-glib.so.8",PRINTER_API)
+
 #include <stdbool.h>
 #include <sys/syscall.h>
 #include <linux/fs.h>
@@ -206,30 +210,31 @@ uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *prepared,
 }
 
 static void print_page(GtkPrintOperation *job, GtkPrintContext *context, int index, PopplerDocument *doc) {
-    PopplerPage *page = poppler_document_get_page(doc, index);
+    PopplerPage *page = printer.poppler_document_get_page(doc, index);
     double w, h;
-    poppler_page_get_size(page, &w, &h);
+    printer.poppler_page_get_size(page, &w, &h);
     double scale =
         MIN(1., MIN(gtk_print_context_get_width(context) / w, gtk_print_context_get_height(context) / h));
     cairo_t *cr = gtk_print_context_get_cairo_context(context);
     cairo_scale(cr, scale, scale);
-    poppler_page_render_for_printing(page, cr);
+    printer.poppler_page_render_for_printing(page, cr);
     g_object_unref(page);
 }
 uint32_t sm_print(const uint8_t *data, size_t n) {
+    if (!load_printer()) return 3;
     g_autoptr(GBytes) bytes = g_bytes_new_static(data, n);
-    PopplerDocument *doc = poppler_document_new_from_bytes(bytes, NULL, NULL);
+    PopplerDocument *doc = printer.poppler_document_new_from_bytes(bytes, NULL, NULL);
     if (!doc)
         return 3;
-    int pages = poppler_document_get_n_pages(doc);
+    int pages = printer.poppler_document_get_n_pages(doc);
     uint32_t answer = 3;
     bool late=late_print();
     if (late)
         answer = 2;
     else if (offscreen) {
         for (int i = 0; i < pages; i++) {
-            PopplerPage *page = poppler_document_get_page(doc, i);
-            g_autofree char *text = poppler_page_get_text(page);
+            PopplerPage *page = printer.poppler_document_get_page(doc, i);
+            g_autofree char *text = printer.poppler_page_get_text(page);
             fprintf(stderr, "print: %s\n", text);
             g_object_unref(page);
         }
