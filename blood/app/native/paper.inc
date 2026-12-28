@@ -275,8 +275,12 @@ void sm_pdf_chart(const uint8_t *pixels, size_t n, uint32_t pw, uint32_t ph, flo
 
 void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, float h) {
     @autoreleasepool {
+        if (sm_progress(0)) return;
+        NSTimeInterval start = outputNow();
         CGImageRef image = raster(path,n,w,h);
+        imageTime += outputNow()-start;
         if (!image) return;
+        if (sm_progress(0)) { CGImageRelease(image); return; }
         CGContextDrawImage(pdf,onPaper(x,y,w,h),image);
         CGImageRelease(image);
     }
@@ -305,11 +309,24 @@ void sm_pdf_bytes(uint8_t *out, size_t cap) {
 }
 
 uint32_t sm_print(const uint8_t *data, size_t n) {
-    if (testBoard) return 0;
     @autoreleasepool {
         PDFDocument *doc = [[PDFDocument alloc] initWithData:[NSData dataWithBytes:data length:n]];
+        if (!doc.pageCount) return 3;
+        NSTimeInterval loaded = outputNow();
+        if (sm_output_proof()) {
+            static unsigned attempts;
+            const char *mode = getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
+            if (!strcmp(mode,"late-print") || (!strcmp(mode,"retry") && attempts++==0)) loaded = printDeadline;
+        }
+        if (loaded>=printDeadline) return 2;
+        if (privateFind) {
+            fprintf(stderr,"print: %s\n",doc.string.UTF8String);
+            return 1;
+        }
         NSPrintOperation *job = [doc printOperationForPrintInfo:NSPrintInfo.sharedPrintInfo
             scalingMode:kPDFPrintPageScaleDownToFit autoRotate:YES];
+        if (!job) return 3;
+        if (outputNow()>=printDeadline) return 2;
         return [job runOperation];
     }
 }

@@ -1432,7 +1432,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         }
         TOP => p.jump(false)
         BOTTOM => p.jump(true)
-        PRINT | PDF | HTML => { if !p.part && p.editor.client == 0 { p.output_tag = tag } }
+        PRINT | PDF | HTML => p.request_output(o,papers,tag)
         RELOAD => p.check_at = 1
         REVEAL => { if !o.headless && !o.testing { Mac.reveal(p.path) } }
         _ => ()

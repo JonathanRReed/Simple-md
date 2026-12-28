@@ -27,7 +27,7 @@ pub struct Pane {
     stdin_name: str = ""
     missing: bool = false
     copying: bool = false
-    output_tag: i32 = 0
+    output_job: Option<Output> = .None
     split: Split = Split {}
     divider_focus: bool = false
     preview_image: Option<(u64,str)> = .None

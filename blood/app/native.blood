@@ -82,6 +82,7 @@ pub extern service Mac {
     fn edit_prompt(kind: u32, mut out: [u8]) -> u64 = "sm_edit_prompt"
     fn allowed(root: [u8], path: [u8]) -> u32 = "sm_allowed"
     fn prepare_drag(title: [u8], html: u32, mut out: [u8]) -> u64 = "sm_prepare_drag"
+    fn output_proof() -> u32 = "sm_output_proof"
     fn progress(action: u32) -> u32 = "sm_progress"
     fn retry_export(reason: [u8]) -> u32 = "sm_retry_export"
     fn export_panel(root: [u8], name: [u8], mut out: [u8]) -> u64 = "sm_export_panel"
