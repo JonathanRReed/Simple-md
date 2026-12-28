@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
                SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
     live = "inside-image\noption-click"
     for i, (mode, action, body, caption) in enumerate([
-        (84, "to 450 300\nclick\nkey 9 0\nkey 13 0",raw,"Moon"),
+        (84, "to 430 300\nclick\nkey 9 0\nkey 13 0",raw,"Moon"),
         (59, live, raw, "Moon"), (0, "key 13 0", raw, "Moon"), (84, "menu 49", raw, "Moon"),
         (59, live, 'Intro\n\n![][logo]\n\n> [logo]: moon.png\n>   "Nested title"\n\nEnd', "Nested title"),
         (59, live, 'Intro\n\n![][logo]\n\n- [logo]: moon.png\n    "Nested title"\n\nEnd', "Nested title"),
