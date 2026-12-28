@@ -72,6 +72,40 @@ static void captions(Detached *bar) {
     [NSGraphicsContext restoreGraphicsState];
 }
 
+static NSData *paint(Detached *bar) {
+    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:760 pixelsHigh:56
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    image.size=bar.bounds.size;
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:image];
+    [bar.paper setFill];
+    NSRectFill(bar.bounds);
+    [bar drawRect:bar.bounds];
+    [NSGraphicsContext restoreGraphicsState];
+    return [NSData dataWithBytes:image.bitmapData length:image.bytesPerRow*image.pixelsHigh];
+}
+
+static void targets(Detached *bar, Mouse *mouse) {
+    for (int i=0;i<4;i++) {
+        bar.highContrast=i>=2;
+        bar.ink=i%2 ? NSColor.whiteColor : NSColor.blackColor;
+        bar.paper=i%2 ? NSColor.blackColor : NSColor.whiteColor;
+        [bar mouseExited:(id)mouse];
+        NSData *rest=paint(bar);
+        mouse.locationInWindow=NSMakePoint(365,14);
+        [bar mouseMoved:(id)mouse];
+        assert(![rest isEqual:paint(bar)]);
+        mouse.locationInWindow=NSMakePoint(40,14);
+        [bar mouseMoved:(id)mouse];
+        NSData *body=paint(bar);
+        mouse.locationInWindow=NSMakePoint(12,14);
+        [bar mouseMoved:(id)mouse];
+        assert(![body isEqual:paint(bar)]);
+        [bar mouseExited:(id)mouse];
+        assert(!bar.toolTip && [rest isEqual:paint(bar)]);
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         (void)titleHeight;
@@ -113,6 +147,7 @@ int main(void) {
             [bar mouseUp:(id)mouse];
             assert(!bar.dragging && !bar.pressed && received==(action==0 ? 0 : action==1 ? 21 : 22));
         }
+        targets(bar,mouse);
         captions(bar);
         puts("Dominant axis, Control, exact midpoint, Escape and release passed.");
     }

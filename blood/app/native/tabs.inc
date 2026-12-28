@@ -13,7 +13,7 @@
 @property CGFloat offset;
 @property uint64_t focus;
 @property NSPoint start;
-@property BOOL dragging, after, highContrast;
+@property BOOL dragging, after, highContrast, overClose;
 @property id escapeMonitor;
 @property NSUInteger dropIndex;
 @property NSColor *paper, *ink;
@@ -160,19 +160,25 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
     return i<self.count ? i : NSNotFound;
 }
 - (void)mouseMoved:(NSEvent *)e {
-    self.hover = [self index:[self convertPoint:e.locationInWindow fromView:nil]];
+    NSPoint point=[self convertPoint:e.locationInWindow fromView:nil];
+    self.hover = [self index:point];
+    self.overClose = self.hover<self.tabs.count && NSPointInRect(point,[self actionSlot:self.hover]);
     self.toolTip = self.hover<self.tabs.count ? self.tabs[self.hover].path : nil;
     self.needsDisplay = YES;
 }
 - (void)mouseEntered:(NSEvent *)e { [self mouseMoved:e]; }
-- (void)mouseExited:(NSEvent *)e { (void)e; self.hover = NSNotFound; self.needsDisplay = YES; }
+- (void)clearHover {
+    self.hover=NSNotFound;
+    self.overClose=NO;
+    self.toolTip=nil;
+    self.needsDisplay=YES;
+}
+- (void)mouseExited:(NSEvent *)e { (void)e; [self clearHover]; }
 - (void)scrollWheel:(NSEvent *)e {
     if (e.modifierFlags & NSEventModifierFlagControl) return;
     CGFloat delta = fabs(e.scrollingDeltaX)>fabs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY;
     self.offset=MIN(self.limit,MAX(0,self.offset-delta*(e.hasPreciseScrollingDeltas ? 1 : 28)));
-    self.hover=NSNotFound;
-    self.toolTip=nil;
-    self.needsDisplay = YES;
+    [self clearHover];
 }
 // Keep the target document stable while AppKit tracks the menu.
 - (void)tabAction:(NSMenuItem *)item {
@@ -265,6 +271,12 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
     }
     add(12,(int32_t)pressed,0,nil);
 }
+- (void)highlightButton:(NSRect)rect {
+    [[self.paper blendedColorWithFraction:0.18 ofColor:self.ink] setFill];
+    NSBezierPath *button=[NSBezierPath bezierPathWithRoundedRect:rect xRadius:5 yRadius:5];
+    [button fill];
+    if (self.highContrast) { [self.ink setStroke]; [button stroke]; }
+}
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
 
@@ -315,7 +327,10 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
         if (!tab.pinned) tab.caption=label;
         [label drawInRect:title withAttributes:textStyle];
         NSRect slot = [self actionSlot:i];
-        if (i==self.hover) [@"×" drawInRect:slot withAttributes:attrs];
+        if (i==self.hover) {
+            if (self.overClose) [self highlightButton:slot];
+            [@"×" drawInRect:NSOffsetRect(slot,0,1) withAttributes:attrs];
+        }
         else if (tab.edited) { [self.ink setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(slot,6,6)] fill]; }
         else if (tab.pinned) [@"•" drawInRect:slot withAttributes:attrs];
         [NSGraphicsContext restoreGraphicsState];
@@ -326,6 +341,7 @@ static NSString *folderCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSStri
         [NSColor.controlAccentColor setFill];
         NSRectFill(NSMakeRect((self.after ? NSMaxX(tab) : NSMinX(tab))-1,3,2,22));
     }
+    if (self.hover==self.count) [self highlightButton:NSMakeRect(NSWidth(self.bounds)-26,3,22,22)];
     [@"+" drawInRect:NSMakeRect(NSWidth(self.bounds)-30,4,30,20)
        withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:16],NSForegroundColorAttributeName:self.ink,
                         NSParagraphStyleAttributeName:style}];
@@ -353,6 +369,7 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
             bar.hover = NSNotFound;
             objc_setAssociatedObject(w,&TabsKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        if (bar.count!=count && bar.hover!=NSNotFound) [bar clearHover];
         bar.tabs = [NSMutableArray new];
         bar.pins = 0;
         bar.count = count;
