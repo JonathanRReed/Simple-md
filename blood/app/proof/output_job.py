@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp:
     hits = []
     done = threading.Event()
     subprocess.run(["openssl","req","-new","-x509","-nodes","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1",
-                    "-keyout","key","-out","cert","-days","1","-subj","/CN=127.0.0.1"],cwd=root,check=True,capture_output=True)
+                    "-keyout","key","-out","cert","-days","1","-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1"],cwd=root,check=True,capture_output=True)
     with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(root/"cert",root/"key")

@@ -17,16 +17,7 @@ static int offscreen;
 static void saving(void) { unavailable("Saving"); }
 
 uint64_t sm_cwd(uint8_t *out, size_t cap) { return getcwd((char *)out, cap) ? strlen((char *)out) : 0; }
-uint32_t sm_existing_export(const uint8_t *path, size_t n) { return 0; }
-uint64_t sm_stage_export(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
-    unavailable("Export");
-    return 0;
-}
-void sm_drop_export(const uint8_t *stage, size_t n) {}
-uint32_t sm_publish_export(const uint8_t *input, size_t a, const uint8_t *out, size_t b, const uint8_t *stage,
-                           size_t c, uint32_t force) {
-    return 0;
-}
+#include "export.inc"
 uint32_t sm_install_cli(const uint8_t *raw, size_t n) {
     unavailable("Command installation");
     return 1;
@@ -42,18 +33,6 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
 }
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
-uint64_t sm_prepare_drag(const uint8_t *title, size_t n, uint32_t html, uint8_t *out, size_t cap) {
-    unavailable("Prepare drag");
-    return 0;
-}
-uint32_t sm_output_proof(void) { return 0; }
-uint32_t sm_progress(uint32_t action) { return 0; }
-uint32_t sm_retry_export(const uint8_t *reason, size_t n) { return 0; }
-uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *prepared, size_t m, uint8_t *out,
-                         size_t cap) {
-    unavailable("Export");
-    return 0;
-}
 uint32_t sm_copy_chart(const uint8_t *svg, size_t n, const uint8_t *rgba, size_t len, uint32_t w, uint32_t h,
                        uint32_t testing) {
     unavailable("Copy chart");
@@ -69,18 +48,10 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
 }
 #include "assets.inc"
 #include "paper.inc"
-uint32_t sm_print(const uint8_t *data, size_t n) {
-    unavailable("Print");
-    return 0;
-}
 uint32_t sm_prefer(uint64_t host) { return 1; }
 void sm_picker(uint64_t host, uint32_t open) {}
 
-uint64_t sm_picture_start(const uint8_t *raw, size_t n) {
-    unavailable("Online pictures");
-    return 0;
-}
-uint32_t sm_picture_state(uint64_t token, uint32_t remove) { return 0; }
+#include "web.inc"
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
 void sm_start(uint32_t testing) {

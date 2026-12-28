@@ -47,7 +47,10 @@ uint64_t sm_board_image(uint8_t *out, size_t cap) {
 }
 uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap) {
     g_autofree char *path = g_steal_pointer(&panel_path);
-    if (!offscreen) unavailable("Choose image");
+    if (!offscreen) {
+        g_autofree char *dir = n ? g_strndup((char *)folder,n) : NULL;
+        path = choose_file(dir,NULL,insert_types);
+    }
     if (!path || strlen(path)>cap) return 0;
     memcpy(out,path,strlen(path));
     return strlen(path);
