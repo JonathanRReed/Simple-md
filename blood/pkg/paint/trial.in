@@ -1,0 +1,45 @@
+        if what=="request-ticks" {
+            let desk=std.hot.box_take<Desk>(id)
+            let recent=desk.office.settings.recent.clone()
+            let pane=desk.driver_pane()
+            assert desk.panes[pane].ready && !desk.office.headless
+            desk.panes[pane].draw(recent,7)
+            desk.panes[pane].draw(recent,6)
+            std.hot.box_put<Desk>(id,move desk)
+            continue
+        }
+        if what=="mark" {
+            Mac.mark((std.num.parse_u64(rest) ?? 99).to_u32())
+            continue
+        }
+        if what=="switches" || what=="sweep" {
+            let total = std.num.parse_u64(rest) ?? 0
+            let start=ui.WindowHost.now_ns()
+            let tick=0u64
+            let sample=0u64
+            let before=Mac.submissions()
+            while (if what=="switches" { tick<total } else { ui.WindowHost.now_ns()-start<total*1_000_000_000 }) {
+                let desk=std.hot.box_take<Desk>(id)
+                if what=="switches" {
+                    assert desk.panes.len()==30
+                    desk.select_tab(tick%30)
+                } else {
+                    let k=desk.driver_pane()
+                    desk.panes[k].wheel(0.0,if tick%80<40 { -180.0 } else { 180.0 })
+                }
+                std.hot.box_put<Desk>(id,move desk)
+                let _=round(id,mut papers,jobs,news,io,0)
+                let result=std.hot.box_take<Desk>(id)
+                let k=result.driver_pane()
+                if what=="switches" { assert k==tick%30 }
+                assert result.panes[k].ready && !result.panes[k].stage.seen.words.is_empty()
+                std.hot.box_put<Desk>(id,move result)
+                let elapsed=(ui.WindowHost.now_ns()-start)/1_000_000_000
+                if elapsed>=sample { Mac.mark(1000+elapsed.to_u32()); sample+=10 }
+                tick+=1
+            }
+            let n=Mac.submissions()-before
+            std.sys.Stdio.eprintln("trial $what $tick $n")
+            assert n>=tick.to_u32()
+            continue
+        }

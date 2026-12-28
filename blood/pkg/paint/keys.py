@@ -21,7 +21,7 @@ exe = root / "build/keys"
 sys.path.insert(0, str(app / "proof"))
 
 
-def build():
+def build(instrument=None, prepare=None):
     import life
     from instrument import candidate
 
@@ -29,6 +29,8 @@ def build():
     mirror = cache / "cache/alone" / hashlib.sha1(str(app).encode()).hexdigest()[:12]
     subprocess.run([app / "alone", "check", "app"], check=True)
     with candidate(mirror) as stage:
+        if prepare:
+            prepare(stage)
 
         def patch(name, old, new):
             path = stage / "app" / name
@@ -73,8 +75,8 @@ void sm_resize(unsigned stage) {
         patch("native/app.m", '[step isEqual:@"stroke"]', '[step hasSuffix:@"stroke"]')
         patch(
             "native/app.m",
-            "NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0",
-            'NSEventTypeKeyDown location:NSZeroPoint modifierFlags:([step hasPrefix:@"shift"] ? NSEventModifierFlagShift : 0)',
+            "NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0",
+            'NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:([step hasPrefix:@"shift"] ? NSEventModifierFlagShift : 0)',
         )
         patch(
             "drive.blood",
@@ -92,8 +94,11 @@ void sm_resize(unsigned stage) {
             r"""    if (getenv("KEY_DEBUG")) fprintf(stderr,"damage %zu %d %d\n",area,next.w,next.h);
     int origin=0;""",
         )
+        if instrument:
+            instrument(stage, patch)
         subprocess.run(
-            [root / "bloodw", "build", "app.main", "--release", "-o", "keys"],
+            [root / "bloodw", "build", "app.main", "--release",
+             *(["--opt", os.environ["KEY_OPT"]] if os.getenv("KEY_OPT") else []), "-o", "keys"],
             cwd=stage,
             check=True,
         )
@@ -128,7 +133,11 @@ def run():
         steps = Path(tmp) / "steps"
         window = "normal" if width == "900" else "full"
         scroll = "menu 50\nscroll-frames\n" if os.getenv("KEY_SCROLL") else ""
-        zoom = "menu 21\n" * 5  # 50% fits sixty complete source lines on the laptop.
+        # The lowest zoom is now 70%. Keep the 60-row workload on a laptop.
+        profile = Path(tmp) / "settings"
+        profile.mkdir()
+        (profile / "config").write_text("writing-font-size=13\nwriting-line-height=1.72\n")
+        zoom = "menu 21\n" * 2
         steps.write_text(
             f"open {note}\nmenu 51\n{zoom}life {window}\nlife {scale}\n"
             f"appearance {theme}\nframes {width} {at}\ncmd s\n{scroll}close\n"
@@ -193,7 +202,9 @@ def run():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
-        assert os.environ["MAC_SLOT_HELD"] and Path(sys.argv[1]) == exe
+        assert os.environ["MAC_SLOT_HELD"]
+        exe = root / "build" / os.getenv("KEY_BINARY", "keys")
+        assert Path(sys.argv[1]) == exe and exe.parent == root / "build"
         run()
     else:
         assert os.environ["MAC_SLOT_HELD"]
