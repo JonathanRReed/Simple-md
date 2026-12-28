@@ -76,7 +76,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 }
             }
             let start = if steps is .None { 0u64 } else { 2u64 }
-            if mode == 0 && args.len() > start {
+            if (mode == 0 || first=="--background" || first=="--new-window") && args.len() > start {
                 let buf: [u8;4096] = [0;4096]
                 let n = Mac.cwd(mut buf)
                 if n == 0 { return diagnostic("Cannot read working directory",1) }
@@ -91,6 +91,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let status = parse_open(args[start..args.len()],here,mut launch)
                 if status != 0 { return status }
             }
+            if steps is .None && launch.window_intent()!=0 && (mode==1 || launch.new_window) &&
+                Mac.window_request(launch.window_intent())!=0 { return 0 }
             if (launch.wait || launch.stream) && (steps is .None || std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_CALLER_TEST") is .Some(_)) {
                 let client=begin_caller(mut launch)
                 if client!=2 { return client }
@@ -115,19 +117,33 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let settings = read_settings()
         let d = new_desk(settings, !window && steps is .Some(_))
         d.office.testing = window
+        d.office.home=std.sys.Env.var_non_empty("HOME") ?? ""
         // Drives only edit disposable inputs. A normal launch authorizes
         // documents opened by the user and explicit panel destinations.
         if guard.starts_with("/") && guard != "/" {
             d.office.guard = guard.clone()
+            if d.office.headless {
+                let first=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_OPEN") ?? ""
+                let during=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_DURING_OPEN") ?? ""
+                if first!="" && Mac.allowed(guard,first)!=0 && (during=="" || Mac.allowed(guard,during)!=0) {
+                    Mac.test_open(first,during)
+                }
+                d.office.held_pin=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOLD_PIN") ?? ""
+            }
             d.office.logs = "$guard/.drafts"
         } else if steps is .None && guard == "" {
             d.office.logs = d.office.settings.journal_dir()
         }
+        let login=if steps is .None { Mac.login_launch()!=0 }
+            else { d.office.headless && guard!="" && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_LOGIN").is_some() }
+        let hidden=(launch.background || login) && !launch.new_window && launch.files.is_empty() && launch.stdin_name==""
+        d.office.background=hidden
+        if hidden && steps is .None { Mac.background(1) }
         if steps is .None || (window && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_RESTORE") is .Some(_)) {
             let folder = d.office.settings.journal_dir()
             if folder != "" {
                 d.office.tab_file = "${folder_of(folder)}/tabs"
-                if launch.files.is_empty() && launch.stdin_name == "" { d.restore_tabs(jobs) }
+                if !hidden && !launch.new_window && launch.files.is_empty() && launch.stdin_name == "" { d.restore_tabs(jobs) }
             }
         }
         d.office.wait_batch=launch.wait
@@ -147,7 +163,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let other = fork { try io.save_files() }
         // Linux editing sessions are volatile. There are no drafts to reopen.
         if std.os.target_os() != 0u8 && d.office.logs != "" { d.reopen_draft() }
-        if d.panes.is_empty() {
+        if !hidden && d.panes.is_empty() {
             let home=d.open_window(0)
             if home!=0 && launch.files.is_empty() && launch.stdin_name=="" && !d.office.settings.pins.is_empty() {
                 d.office.pin_home=home

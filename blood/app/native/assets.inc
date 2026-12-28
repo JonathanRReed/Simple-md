@@ -1,6 +1,15 @@
 // File picker, private test board and exclusive creation under a pinned directory.
+static NSArray<NSString *> *insertTypes(void) {
+    return @[@"png",@"jpg",@"jpeg",@"gif",@"webp",@"svg",@"avif"];
+}
+
+uint32_t sm_insert_filter(const uint8_t *types,size_t count) {
+    return privateFind && [[insertTypes() componentsJoinedByString:@" "] isEqual:text_of(types,count)];
+}
+
+// Also accept a HEIC or TIFF handed over directly by a Mac service.
 static NSArray<NSString *> *assetTypes(void) {
-    return @[@"png",@"jpg",@"jpeg",@"gif",@"webp",@"svg",@"avif",@"heic",@"tiff"];
+    return [insertTypes() arrayByAddingObjectsFromArray:@[@"heic",@"tiff"]];
 }
 
 uint32_t sm_test_image(const uint8_t *path,size_t n,uint32_t panel) {

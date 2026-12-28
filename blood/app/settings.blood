@@ -10,6 +10,7 @@ pub struct Recent {
 }
 
 pub struct Settings {
+    dismissed:bool=false
     section: u32 = 0
     priv dir: str
     prefs: Preferences = Preferences {}
@@ -32,9 +33,20 @@ pub struct Settings {
 
 priv const MOST_RECENT: u64 = 100
 
+fn config_home(override:str,xdg:str,home:str) -> str {
+    if override!="" { return override.clone() }
+    if xdg.starts_with("/") { return std.path.join(xdg,"simplemd-blood") }
+    std.path.join(home,".config/simplemd-blood")
+}
+
+priv fn profile_path() -> str needs { std.sys.Env } {
+    config_home(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "",
+        std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "",std.sys.Env.var_non_empty("HOME") ?? "/tmp")
+}
+
 // Export uses the same schema without starting a watch or creating a profile.
 fn export_size() -> u32 needs { std.sys.Env, std.sys.Fs, Mac } {
-    let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
+    let dir = profile_path()
     let file = config_path("$dir/config")
     if file == "" { return 0 }
     parse_config(file_text(file)).prefs.paper
@@ -42,7 +54,7 @@ fn export_size() -> u32 needs { std.sys.Env, std.sys.Fs, Mac } {
 
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
 pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
-    let dir = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "${std.sys.Env.var_non_empty("HOME") ?? "/tmp"}/.config/simplemd-blood"
+    let dir = profile_path()
     let s = Settings { dir, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
     s.refresh(true)
     s.state_was = file_text("${s.dir}/state")
@@ -53,6 +65,7 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
             if key=="opened" { last.opened=std.num.parse_u64(value) ?? 0 }
             s.restore_recent(move last)
         }
+        if key=="hide-default-offer" { s.dismissed=value=="true" }
         if key=="find-pattern" { s.find_pattern=value=="true" }
         if key == "zoom" { s.zoom = std.num.clamp(std.num.parse_f64(value) ?? 1.0,0.7,1.8).to_f32() }
         if key=="across" || key=="stacked" {
@@ -130,6 +143,7 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 /// Writes what changed.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
     let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    if s.dismissed { state.push("hide-default-offer = true\n") }
     if s.find_pattern { state.push("find-pattern = true\n") }
     if s.across!=50 { state.push("across = ${s.across}\n") }
     if s.stacked!=50 { state.push("stacked = ${s.stacked}\n") }
@@ -292,6 +306,8 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
         }
     }
     let prefs = d.office.settings.prefs
+    if d.office.login.available && d.office.login.requested!=.Some(prefs.login) &&
+        (d.office.login.requested.is_none() || before.login!=prefs.login) { d.login_change(prefs.login) }
     if before != prefs {
         if before.everywhere!=prefs.everywhere { d.office.scopes=Map.new() }
         for p in mut d.panes {
@@ -324,7 +340,8 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote)],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar),
+        p.writing_size-10,p.writing_height-100,p.writing_width-40,p.code_size-10,p.code_height-100,p.code_width-40,p.levels-1],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
@@ -348,6 +365,14 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         15 => p.autosave = n == 1
         17 => p.keep_info = n == 1
         21 => p.remote = n == 1
+        22 => p.menu_bar = n == 1
+        23 => if n<=30 { p.writing_size=n+10 }
+        24 => if n<=150 { p.writing_height=n+100 }
+        25 => if n<=120 { p.writing_width=n+40 }
+        26 => if n<=30 { p.code_size=n+10 }
+        27 => if n<=150 { p.code_height=n+100 }
+        28 => if n<=160 { p.code_width=n+40 }
+        29 => if n<=5 { p.levels=n+1 }
         16 => p.everywhere = n == 1
         _ => ()
     }

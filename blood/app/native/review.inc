@@ -234,6 +234,13 @@ uint64_t sm_guesses(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
     }
 }
 
+static NSString *testLearned;
 void sm_learn(const uint8_t *raw, size_t n) {
-    @autoreleasepool { if (!privateFind) [NSSpellChecker.sharedSpellChecker learnWord:text_of(raw,n)]; }
+    @autoreleasepool {
+        if (privateFind) testLearned = text_of(raw,n);
+        else [NSSpellChecker.sharedSpellChecker learnWord:text_of(raw,n)];
+    }
+}
+uint32_t sm_learned(const uint8_t *raw, size_t n) {
+    @autoreleasepool { return privateFind && [testLearned isEqual:text_of(raw,n)]; }
 }

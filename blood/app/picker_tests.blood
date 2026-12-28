@@ -205,3 +205,12 @@ test "picker only replaces folder results after a complete refresh" {
     p.incoming_files.push("/notes/C.md")
     assert p.finish_folder(true) && p.rows.len()==1 && p.items[p.rows[0]].title=="C.md"
 }
+
+test "home paths retain their displayed highlight terms without shortening a sibling" {
+    let house="/People/猫"
+    assert quick_parent("$house/File.md",[],house)=="~"
+    assert quick_parent("$house/Travel/West/Pier.md",[],house)=="~/Travel/West"
+    assert quick_parent("${house}bird/Travel/West/Pier.md",[],house)=="West"
+    assert quick_parent("$house/Travel/West/Pier.md",["$house/Travel/"],house)=="West"
+    assert quick_terms("Pier.md","West pier")==("pier","west")
+}

@@ -116,6 +116,17 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
                     break
                 }
             }
+        } else if hit.what is .Fold { at:key } {
+            for piece in shown.pieces {
+                if !(piece.part is .Diagram { .. }) || (if piece.card>0 { piece.key } else { me.leaf.from })!=key { continue }
+                let label="Diagram details"
+                if piece.diagram_open {
+                    let source=shown.plain(piece.from,piece.to)
+                    let path=if p.theme.dark { "D:$source" } else { "L:$source" }
+                    if p.room.charts.get_view(path) is .Some(chart) { label.push(". ${chart.error}") }
+                }
+                t.out.push(Voice { id:name_of(key,244),parent,role:.Button,at,label,level:0,pressed:.Some(piece.diagram_open) })
+            }
         } else if hit.what is .Wrap { at: key } {
             t.out.push(Voice { id: name_of(b.place, 241), parent, role: .Button, at, label: "Wrap Code", level: 0, pressed: .Some(p.room.wrapped.contains(key)) })
         } else if hit.what is .CopyMath { at:key } {

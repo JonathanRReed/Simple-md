@@ -91,3 +91,10 @@ test "metadata accepts Unicode fence whitespace and a word disqualifies a closin
         assert !found
     }
 }
+
+test "escaped currency keeps paired emphasis inside TeX but lets Markdown cross the closing dollar" {
+    assert html_of("$$x *y + \\$$4$$ z*")=="<p>$$x <em>y + $$4$$ z</em></p>\n"
+    assert html_of("$$x **y + \\$$4$$ z**")=="<p>$$x <strong>y + $$4$$ z</strong></p>\n"
+    assert html_of("$$x *y* + \\$$4$$ *z*")=="<p><span class=\"math\">x *y* + \\$$4</span> <em>z</em></p>\n"
+    assert html_of("$$x * y + \\$$4$$ z*")=="<p><span class=\"math\">x * y + \\$$4</span> z*</p>\n"
+}

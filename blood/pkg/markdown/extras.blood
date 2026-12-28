@@ -31,10 +31,38 @@ priv fn read_math(mut x: Inline, d: [u8], i: u64, first: u64) -> u64 {
     if end >= d.len() || is_white(d[end - 1]) || (size == 2 && peek(d, end + 1) != '$') { return from }
     // A price in a destination or code span cannot close an earlier
     // currency amount as TeX. Keep ordinary formulas and code math intact.
-    if currency && (link || ticks>=2) { return from }
+    if currency && (link || ticks>=2 || crossing_emphasis(d,from,end)) { return from }
     let after = peek(d, end + size)
     if is_word(after) || after == '$' { return from }
     add_math(mut x, i, from, end, end + size)
+}
+
+/// Only a delimiter pair crossing the closing dollar belongs to Markdown.
+/// Reuse the normal pairing rules. Stop at the next formula, code or line
+/// so a paragraph of prices never makes us scan the same tail repeatedly.
+priv fn crossing_emphasis(d: [u8],from: u64,end: u64) -> bool {
+    let probe=new_inline()
+    let i=from
+    let options=Options.github()
+    while i<d.len() {
+        if i==end && probe.runs.is_empty() { return false }
+        let b=d[i]
+        if i>end && (b=='$' || b==96 || is_eol(b)) { break }
+        if b==92 { i+=2 }
+        else if b=='*' || b=='_' { i=read_run(mut probe,d,i,options) }
+        else { i+=1 }
+    }
+    match_runs(mut probe,0,options)
+    let depth: u64=0
+    for event in probe.events {
+        if place_of(event)>=end { break }
+        match kind_of(token_in(event)) {
+            EM_OPEN | STRONG_OPEN => depth+=1
+            EM_CLOSE | STRONG_CLOSE => depth=depth.saturating_sub(1)
+            _ => ()
+        }
+    }
+    depth>0
 }
 
 priv fn add_math(mut x: Inline, i: u64, from: u64, to: u64, end: u64) -> u64 {

@@ -209,6 +209,13 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)
     let shown = p.read(tree, now, f, a.me.leaf)
+    if !p.facts.flipped.is_empty() && p.room.charts.len()>0 {
+        for piece in mut shown.pieces {
+            if piece.part is .Diagram { .. } {
+                piece.diagram_open=p.facts.flipped.contains(if piece.card>0 { piece.key } else { a.me.leaf.from })
+            }
+        }
+    }
     if p.theme.writing && f.from>=p.len {
         for frame in a.me.frames {
             if frame.kind!=markdown.FOOTNOTE { continue }

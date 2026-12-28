@@ -56,3 +56,59 @@ test "math with extra info keeps the ordinary copy code control" {
         assert found
     }
 }
+
+test "diagram details expose the failing line and close without changing source or making links active" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let code="graph TD\nA[https://example.org] -->\nclick A href \"https://example.org\"\nB[![Moon](moon.png)]"
+        let raw="```mermaid\n$code\n```"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.room.width=270.0
+        let message="Line 2: expected an endpoint after the arrow in this diagram"
+        p.received("L:$code",Chart { w:0.0,h:0.0,error:message.clone() })
+        let initial: f32=0.0
+        for i in 0..3 {
+            while !p.settle(tree,doc.text()) {}
+            let laid: view Laid=p.blocks[0].laid
+            assert laid.shown.links.is_empty() && laid.pics.is_empty()
+            if i==0 { initial=laid.height }
+            if i==1 { assert laid.height>initial+20.0 } else { assert laid.height==initial }
+            let button=false
+            for voice in p.voices() {
+                if voice.label.starts_with("Diagram details") {
+                    assert voice.label.contains(message)==(i==1)
+                    button=true
+                }
+            }
+            assert button && p.code_at(tree,doc.text(),0).trim()==code
+            if i==2 { break }
+            let key: Option<u64>=.None
+            for hit in laid.hits {
+                if hit.what is .Fold { at } {
+                    assert p.under(p.left+hit.x+4.0,hit.y+4.0-p.into) is .Press { what:.Fold { .. } }
+                    key=.Some(at)
+                }
+            }
+            p.fold(tree,doc.text(),key ?? { assert false; return })
+        }
+    }
+}
+
+test "math limits each dimension and keeps macro definitions local" {
+    assert formula_document("\\newcommand{\\city}{x}\\city",16.0,0.43) is .Some(_)
+    assert formula_document("\\city",16.0,0.43) is .None
+    assert formula_document("\\newcommand{\\city}{\\city}\\city",16.0,0.43) is .None
+    assert formula_document("\\newcommand{\\itemX}{x}${"\\itemX".repeat(1001)}",16.0,0.43) is .None
+    for len in ["20em","-20em","320pt","360mu","2in"] {
+        assert formula_document("\\begin{matrix}a\\\\[$len]b\\end{matrix}",16.0,0.43) is .Some(_)
+    }
+    for len in ["20.1em","-21em","321pt","361mu","5in"] {
+        assert formula_document("\\begin{matrix}a\\\\[$len]b\\end{matrix}",16.0,0.43) is .None
+    }
+}

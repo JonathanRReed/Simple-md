@@ -105,3 +105,49 @@ test "editing a reference definition replaces its picture but reuses unrelated p
         assert p.made-before==1
     }
 }
+
+test "Live typing after a component or between HTML disclosures preserves unaffected layouts" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for mdx in [true,false] {
+            let prefix=if mdx { "export const city = 'Boston'\n\n<Callout title={city}>Waterfront.</Callout>\n\n" }
+                else { "<details open><summary>Start</summary>North</details>\n\n" }
+            let suffix=if mdx { "" } else { "<details><summary>End</summary>South</details>\n" }
+            let line="A walk along the waterfront.\n\n"
+            let source="$prefix${line.repeat(1500)}$suffix"
+            let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(source,markdown.Options.for_path(if mdx { "file.mdx" } else { "file.md" }))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            if mdx { p.expand_components() }
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            let at=prefix.len()+line.len()*780+6
+            p.go(tree,doc.text(),at,300.0)
+            while !p.settle(tree,doc.text()) {}
+            let made=p.made
+            for i in 0..12u64 {
+                let delta=doc.replace(at+i,at+i,"s")?
+                let (next,changed)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,next).close()
+                p.edited(tree,doc.text(),delta,changed)
+                while !p.settle(tree,doc.text()) {}
+                assert p.made==made+i+1
+            }
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            if mdx { fresh.expand_components() }
+            fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+            assert entries(p.index)==entries(fresh.index) && p.facts.marks==fresh.facts.marks
+            for block in p.blocks {
+                let expected=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                defer expected.laid.drop()
+                assert portrait(block)==portrait(expected)
+            }
+        }
+    }
+}

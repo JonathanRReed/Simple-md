@@ -80,6 +80,7 @@ static void add(uint32_t kind, int32_t tag, uint64_t host, NSString *text) {
     sm_wake();
 }
 
+static NSString *testNextOpen;
 uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
     @autoreleasepool {
         pthread_mutex_lock(&lock);
@@ -88,6 +89,10 @@ uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
         pthread_mutex_unlock(&lock);
         if (!i) return 0;
         *out = i->order;
+        if (privateFind && out->kind==2 && testNextOpen) {
+            add(2,0,0,testNextOpen);
+            testNextOpen=nil;
+        }
         const char *s = i->text.UTF8String;
         size_t n = s ? strlen(s) : 0;
         if (n <= cap) { if (n) memcpy(text, s, n); out->len = n; }
@@ -107,6 +112,12 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     return [[NSString alloc] initWithBytes:s ?: (const uint8_t *)"" length:n encoding:NSUTF8StringEncoding] ?: @"";
 }
 
+void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) {
+    if (!privateFind || !n) return;
+    testNextOpen=m ? text_of(second,m) : nil;
+    add(2,0,0,text_of(first,n));
+}
+
 @implementation SmTarget
 - (void)visibility:(NSNotification *)note {
     if (host_of(note.object)) sm_wake();
@@ -121,6 +132,10 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     return w && !w.attachedSheet && (w.styleMask & NSWindowStyleMaskClosable);
 }
 - (void)pick:(NSMenuItem *)sender {
+    NSWindow *w=current();
+    if (NSApp.modalWindow || w.attachedSheet) return;
+    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7] containsObject:@(sender.tag)]) return;
+    if (host_of(w) && [(id<NSTextInputClient>)blood_ui_editor_view(host_of(w)) hasMarkedText]) return;
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
 }
@@ -129,6 +144,8 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     add(3, 0, 0, nil);
 }
 @end
+
+#include "app_menus.inc"
 
 static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
     (void)me; (void)what; (void)app;
@@ -150,9 +167,22 @@ static NSDragOperation drag_in(id me, SEL what, id<NSDraggingInfo> info) {
     return dropped(info).count ? NSDragOperationCopy : NSDragOperationNone;
 }
 
+static NSDragOperation drag_position(NSView *view, SEL action, id<NSDraggingInfo> info) {
+    (void)action;
+    if (![info respondsToSelector:@selector(draggingLocation)]) return NSDragOperationCopy;
+    NSPoint point=[view convertPoint:info.draggingLocation fromView:nil];
+    add(20,(int32_t)lround(point.x*16),host_of(view.window),@((int32_t)lround(point.y*16)).stringValue);
+    return NSDragOperationCopy;
+}
+static void drag_exit(NSView *view, SEL action, id<NSDraggingInfo> info) {
+    (void)action; (void)info;
+    add(20,-1,host_of(view.window),nil);
+}
+
 static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
     (void)what;
     NSArray<NSURL *> *urls = dropped(info);
+    drag_position(me,what,info);
     for (NSURL *u in urls) {
         if (u.hasDirectoryPath) {
             add(8,1,host_of(me.window),u.path);
@@ -165,6 +195,7 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
         }
         add(8,0,host_of(me.window),u.path);
     }
+    drag_exit(me,what,info);
     return urls.count > 0;
 }
 
@@ -185,7 +216,9 @@ void sm_start(uint32_t testing) {
                 }];
         }
         target = [SmTarget new];
+        listenForWindows();
         Class c = objc_getClass("UiAppDelegate");
+        class_replaceMethod(c,@selector(applicationDockMenu:),(IMP)dockForApp,"@@:@");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
         class_replaceMethod(c, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)reopen, "c@:@c");
     }
@@ -202,6 +235,7 @@ uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibili
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
 uint32_t sm_accent(void) {
+    if (privateFind && getenv("SIMPLEMD_BLOOD_TEST_ACCENT")) return 0xc04012;
     NSColor *c = [NSColor.controlAccentColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     if (!c) return 0x007aff;
     return (uint32_t)round(c.redComponent*255)<<16 | (uint32_t)round(c.greenComponent*255)<<8 |
@@ -230,6 +264,8 @@ void sm_attach(uint64_t host) {
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
                 name:NSWindowDidChangeOcclusionStateNotification object:nil];
             class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
+            class_addMethod(v.class, @selector(draggingUpdated:), (IMP)drag_position, "Q@:@");
+            class_addMethod(v.class, @selector(draggingExited:), (IMP)drag_exit, "v@:@");
             class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
             NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
             [workspace addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
@@ -412,7 +448,7 @@ void sm_menu_again(const uint8_t *title, size_t n) {
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     @autoreleasepool {
         if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }
-        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -4 ? @selector(toggleFullScreen:) :
+        SEL own = tag == -1 ? @selector(about:) : tag == -4 ? @selector(toggleFullScreen:) :
             tag == -5 ? @selector(arrangeInFront:) : @selector(pick:);
         NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:text_of(title, n) action:own keyEquivalent:text_of(key, m)];
         i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
@@ -420,7 +456,7 @@ void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, si
         if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
         if (keys & 32) i.enabled = NO;
         i.tag = tag;
-        i.target = tag == -5 ? NSApp : tag >= 0 ? target : nil;
+        i.target = tag == -5 ? NSApp : (tag >= 0 || tag == -1) ? target : nil;
         // The shell sends Quit only to open windows. Keep it available after the last close.
         if (own == @selector(pick:) && [i.keyEquivalent isEqual:@"q"]) {
             for (NSMenuItem *old in menu.itemArray) if ([old.keyEquivalent isEqual:@"q"]) [menu removeItem:old];
@@ -450,25 +486,7 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     }
 }
 
-// The recent files, one path in a line.
-void sm_recent(const uint8_t *paths, size_t n, int32_t clear) {
-    @autoreleasepool {
-        [recent removeAllItems];
-        for (NSString *p in [text_of(paths, n) componentsSeparatedByString:@"\n"]) {
-            if (!p.length) continue;
-            NSMenuItem *i = [recent addItemWithTitle:p.lastPathComponent action:@selector(pick:) keyEquivalent:@""];
-            i.target = target;
-            i.representedObject = p;
-            i.toolTip = p.stringByAbbreviatingWithTildeInPath;
-        }
-        BOOL some = recent.numberOfItems > 0;
-        if (some) [recent addItem:NSMenuItem.separatorItem];
-        NSMenuItem *c = [recent addItemWithTitle:@"Clear Menu" action:@selector(pick:) keyEquivalent:@""];
-        c.target = target;
-        c.tag = clear;
-        c.enabled = some;
-    }
-}
+#include "toolbar.inc"
 
 // A menu at a point of a window, filled with `sm_item`.
 void sm_popup(void) {
@@ -476,6 +494,12 @@ void sm_popup(void) {
         menu = [[NSMenu alloc] initWithTitle:@""];
         menu.autoenablesItems = NO;
     }
+}
+
+uint32_t sm_context_item(int32_t tag) {
+    if (!privateFind || !menu) return 0;
+    NSMenuItem *item=[menu itemWithTag:tag];
+    return item && item.enabled && item.target==target;
 }
 
 void sm_popup_show(uint64_t host, float x, float y) {
@@ -679,6 +703,14 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"toolbar"]) {
+            SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+            NSInteger width=value.integerValue;
+            return bar && !bar.hidden && bar.modes.hidden==(width<=679) && bar.compact.hidden==(width>679) &&
+                bar.reading.hidden==(width<=514) && [bar.reading.menu itemWithTag:97] &&
+                [bar.layout.menu itemWithTag:194] && [bar.layout.menu itemWithTag:193] && [bar.layout.menu itemWithTag:92] &&
+                bar.modes.selectedSegment==0 && bar.modes.segmentCount==4;
+        }
         if ([step isEqual:@"expire-copy"]) return checkLease();
         if ([step isEqual:@"frame-picture"]) return framePicture(w,value,YES);
         if ([step isEqual:@"swatches"]) {
@@ -1031,7 +1063,7 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
         else {
             NSOpenPanel *panel = NSOpenPanel.openPanel;
             NSMutableArray *types=[NSMutableArray new];
-            for (NSString *ext in assetTypes()) {
+            for (NSString *ext in insertTypes()) {
                 UTType *type=[UTType typeWithFilenameExtension:ext];
                 if (type) [types addObject:type];
             }

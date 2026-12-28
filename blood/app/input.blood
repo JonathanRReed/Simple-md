@@ -4,9 +4,15 @@ namespace app
 priv const OUTLINE_SECTION: i32 = 100
 priv const SECOND: u64 = 1_000_000_000
 
+fn notice_ms(words:str,action:bool) -> u64 {
+    let units=ui.edit_utf16(words,0,words.len(),words.len()).to_u64()
+    std.num.clamp(units*60,if action { 5000u64 } else { 2200u64 },12000u64)
+}
+
 pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
     p.toast = words.clone()
-    p.toast_until = ui.WindowHost.now_ns() + SECOND * 5 / 2
+    p.announce=true
+    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,false)*1_000_000
     p.dirty = true
 }
 
@@ -166,7 +172,22 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if (ev.kind==7 || ev.kind==8) && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
+    if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
+        let tag=physical_command(ev.b,ev.mods)
+        if tag!=0 { return d.command(papers,tag,host,jobs) }
+    }
+    if d.panes[k].picker.kind==TAB_LIST && d.drag_sidebar(k,ev) { return }
     if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
+    if ev.kind==4 && !d.panes[k].split.right.is_empty() {
+        for right in [false,true] {
+            let bounds=d.panes[k].title_bounds(right)
+            if bounds.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
+                d.panes[k].focus_reader(right)
+                return
+            }
+        }
+    }
     if ev.kind==4 && (d.panes[k].web.action!="" || d.panes[k].split.web_action!="") {
         for button in d.panes[k].buttons {
             if !button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) { continue }
@@ -204,9 +225,19 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
         return
     }
+    if ev.kind==7 || ev.kind==8 {
+        d.panes[k].motion.exit=.None
+        d.panes[k].motion.panel=Fade {}
+    }
+    if !d.panes[k].ready && d.panes[k].picker.kind==0 && ev.kind==4 && (ev.mods>>16)&3==0 {
+        let quick=for button in d.panes[k].buttons {
+            if button.act is .MoreRecent && button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) { break true }
+        } else { false }
+        if quick { d.panes[k].motion.pointer=true; return d.pick(k,QUICK,papers) }
+    }
     if !d.panes[k].ready && d.panes[k].picker.kind==0 && ev.kind==7 && ev.mods==0 {
         let rows: Vec<page.Rect> = []
-        for b in d.panes[k].buttons { if b.act is .Open { .. } { rows.push(b.at) } }
+        for b in d.panes[k].buttons { if b.act is .Open { .. } || b.act is .MoreRecent { rows.push(b.at) } }
         if !rows.is_empty() {
             let row=d.panes[k].start_row
             if ev.a==63232 || ev.a==63233 {
@@ -325,6 +356,15 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if ev.kind==4 && (ev.mods>>16)&3==1 {
             return d.panes[k].editor_menu(mut d.office,papers,ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)
         }
+        if ev.kind==4 && ev.mods&1!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.split &&
+            !d.panes[k].editor.search && d.panes[k].editor.marked.at==ui.MAC_NONE {
+            let dx=ev.a.to_f32()/16.0-d.panes[k].left()-d.panes[k].source_width()
+            let dy=ev.b.to_f32()/16.0-d.panes[k].down()
+            if dx>5.0 && d.panes[k].page.under(dx,dy) is .Link { url,note,.. } {
+                d.panes[k].follow(mut d.office,papers,url,note,jobs)
+                return d.open_link_tab(k,host,jobs)
+            }
+        }
         if ev.kind==4 && ev.mods & 13!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.live &&
             !d.panes[k].editor.search && d.panes[k].editor.marked.at==ui.MAC_NONE {
             let x=ev.a.to_f32()/16.0
@@ -361,7 +401,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
         let review = d.panes[k].review_button(x)
         if review != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,review,host,jobs) }
-        if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers); return }
+        if d.panes[k].has_task_button(x,y) { d.panes[k].motion.pointer=true; d.pick(k,TASKS,papers); return }
         if d.panes[k].keep_info { return }
     }
     if ev.kind>=3 && ev.kind<=8 {
@@ -619,6 +659,11 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 }
                 p.closing=true
             }
+            .MakeDefault => {
+                if o.associations.clock is .Some(t) { o.associations.request(t,o.settings.dismissed) }
+            }
+            .HideOffer => o.settings.dismissed=true
+            .MoreRecent => ()
             .New => p.editor.commands.push(SOURCE)
             .LoadRight => ()
             .LoadPictures => p.allow_pictures()
@@ -697,8 +742,9 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
                     p.tell("Could not write to the clipboard.")
                     return
                 }
+                p.tell("Code copied.")
                 p.page.copied(.Some(at))
-                p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
+                p.copied_until = ui.WindowHost.now_ns() + 1_400_000_000
                 return
             }
             .Sort { col } => {
@@ -713,9 +759,10 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
     if copy != "" { p.put_away(mut o, copy) }
 }
 
-fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
+fn Pane.put_away(mut p: Pane, mut o: Office, s: str, success:str="") needs { ui.WindowHost, Mac } {
     if s == "" { return }
-    let _ = p.write_copy(mut o,s)
+    if !p.write_copy(mut o,s) { return p.tell("Could not write to the clipboard.") }
+    if success!="" { p.tell(success) }
 }
 
 fn Pane.write_copy(p: Pane, mut o: Office, s: str) -> bool needs { ui.WindowHost, Mac } {
@@ -770,7 +817,10 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
     if note > 0 || url.starts_with("#") {
         let at = place ?? { return p.tell("There is no $url in this document") }
         if here is .Some(s) { p.back.push(s); p.ahead.clear() }
-        if p.ready { p.page.navigate(papers[i].syntax(), papers[i].content(), at, 12.0) }
+        if p.ready {
+            p.page.navigate(papers[i].syntax(), papers[i].content(), at, 12.0)
+            p.preview_anchor(at)
+        }
         p.dirty = true
         return
     }
@@ -862,34 +912,12 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     let link = if p.page.under(x, y - down) is .Link { url, .. } { url.clone() } else { "" }
     Mac.popup()
     selection_items(false,p.page.chosen() is .Some(_))
+    p.share_item()
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     Mac.item(COPY_RICH,"Copy as rich text","",0)
     Mac.item(COPY_HTML,"Copy as HTML","",0)
-    match menu_target(p.page.room.folder,link) {
-        .Blocked => link=""
-        .Follow => {
-            Mac.item(FOLLOW_LINK,"Open Link","",0)
-            Mac.item(COPY_LINK,"Copy Link","",0)
-            if p.stdin_name=="" && !external_link(link) { Mac.item(OPEN_LINK_TAB,"Open in New Tab","",0) }
-        }
-        .Reveal(_) => {
-            Mac.item(SHOW_LINK_FILE,"Reveal in Finder","",0)
-            Mac.item(COPY_LINK,"Copy Link","",0)
-        }
-    }
-    let path=""
-    // A linked image has both actions. Only expose a path already
-    // decoded for the picture under this pointer.
     let screen_x=if p.split.routing { x+p.second_x() } else { x+p.left() }
-    for shot in p.stage.seen.shots {
-        if !shot.at.holds(screen_x,y) || !shot.clip.holds(screen_x,y) || page.is_chart(shot.path) || !p.photos.loaded(shot.path) { continue }
-        path=shot.path.clone()
-        Mac.item(VIEW_IMAGE,"View Image","",0)
-        if path.starts_with("/") || path.starts_with("web:") { Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0) }
-        if path.starts_with("/") { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
-        break
-    }
-    o.asked = (p.reader_id(),link,path,screen_x,y)
+    p.media_items(mut o,link,screen_x,y)
     Mac.popup_show(p.host,screen_x,y)
 }
 
@@ -997,6 +1025,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].tell("Saving isn't available on Linux yet")
             return
         }
+        if d.panes[k].editor.marked.at!=ui.MAC_NONE && tag!=QUIT { return }
         if d.panes[k].editor.search && (tag==UNDO || tag==REDO || (tag>=BOLD && tag<=FORMAT_TABLE) ||
             (tag>=ROW_ABOVE && tag<=DUPLICATE_LINE) || tag==COMMENT || tag==COMPLETE_LINK) {
             let action=if tag==UNDO { -1i32 } else if tag==REDO { 1i32 } else { 0i32 }
@@ -1073,7 +1102,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
                 let fragment=heading_fragment(o.headings[index].anchor)
                 let link=if tag==PROJECT_HEADING { project_heading(d.panes[k].path,fragment) } else { fragment.clone() }
                 if link=="" { return d.panes[k].tell("No heading link is available.") }
-                d.panes[k].put_away(mut d.office,link)
+                d.panes[k].put_away(mut d.office,link,"Heading link copied.")
             } else { d.panes[k].tell("Choose a heading in the outline.") }
             return
         }
@@ -1165,7 +1194,16 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {
-        SETTINGS => return d.office.settings.show(true)
+        LOGIN_ITEM => {
+            let wanted= !d.office.login.registered
+            d.login_change(wanted)
+            return
+        }
+        SETTINGS => {
+            if !d.office.headless { d.office.settings.show(true) }
+            if d.office.associations.clock is .Some(now) { d.office.associations.ask(now) }
+            return
+        }
         QUIT => {
             d.office.quitting = true
             for p in mut d.panes { p.closing = true }
@@ -1183,7 +1221,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             }
             return
         }
-        NEW_TAB => {
+        NEW_TAB | NEW_DOCUMENT => {
             let id = d.open_window(host)
             if d.office.logs != "" {
                 if d.pane_of(id, 0) is .Some(i) { d.panes[i].editor.commands.push(SOURCE) }
@@ -1261,7 +1299,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.dirty=true
         return
     }
-    if tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
+    if tag==SHARE_FILE || tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
         return p.context_action(mut o,papers,tag,jobs)
     }
     if tag==TASK && p.editor.client==0 {
@@ -1284,7 +1322,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             page.heading_section(papers[i].syntax(),papers[i].content(),at) ?? { return p.tell("Choose the heading again.") }
         } else { page.section(papers[i].syntax(),papers[i].content(),at) }
         if source == "" { return p.tell("No Markdown section at this position.") }
-        if !p.write_copy(mut o,source) { p.tell("Could not write to the clipboard.") }
+        p.put_away(mut o,source,"Section copied.")
         return
     }
     if tag == WRAP_CODE || tag == COPY_CODE {
@@ -1304,7 +1342,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         if !p.ready || p.part || p.editor.client != 0 { return }
         let i = paper_of(papers,p.id) ?? { return }
         let data = p.page.table_tsv(papers[i].syntax(),papers[i].content())
-        if data != "" { p.put_away(mut o,data) }
+        if data != "" { p.put_away(mut o,data,"Table copied.") }
         return
     }
     if tag == NEXT_CHANGE || tag == PREV_CHANGE {
@@ -1367,7 +1405,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.editor.commands.push(tag)
         return
     }
-    if p.editor.active && (tag == BACK || tag == FORWARD) { return }
+    if p.editor.active && (tag==BACK || tag==FORWARD) {
+        let history:view Vec<Stop>=if tag==BACK { p.back } else { p.ahead }
+        if history.is_empty() || history[history.len()-1].path!=p.path { return }
+    }
     if tag == BACK || tag == FORWARD { return p.travel(mut o, papers, tag == BACK, jobs) }
     if tag == NEXT || tag == PREVIOUS {
         if !p.find.open && p.ready && p.find.query != "" {
@@ -1434,7 +1475,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         BOTTOM => p.jump(true)
         PRINT | PDF | HTML => p.request_output(o,papers,tag)
         RELOAD => p.check_at = 1
-        REVEAL => { if !o.headless && !o.testing { Mac.reveal(p.path) } }
+        REVEAL => if p.path.starts_with("/") {
+            if o.headless || o.testing { o.copied="reveal ${p.path}" }
+            else { Mac.reveal(p.path) }
+        }
         _ => ()
     }
     if copy != "" { p.put_away(mut o, copy) }
@@ -1452,6 +1496,7 @@ fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs:
     let s = to ?? { return p.tell(if back { "Nothing to go back to." } else { "Nothing to go forward to." }) }
     if here is .Some(h) { if back { p.ahead.push(h) } else { p.back.push(h) } }
     p.go_to(mut o, papers, s.path, .Some((s.place, s.down)), jobs)
+    if p.editor.active { p.preview_anchor(s.place); return }
     if p.path == s.path { p.editor.authorized = s.authorized }
 }
 
@@ -1488,4 +1533,14 @@ priv fn Desk.link_options(d: Desk,papers: Vec<Paper>,index: u64) -> Vec<str> {
         }
     }
     move out
+}
+
+fn Pane.preview_anchor(mut p:Pane,place:u64) {
+    if p.editor.client==0 { return }
+    p.editor.reveal=false
+    if p.editor.split {
+        p.editor.preview_leads=true
+        p.editor.source.top=p.page.source_of(place)
+        p.editor.mode_place=.None
+    }
 }

@@ -2,7 +2,7 @@ namespace page
 
 /// Only accept a single scalar. In particular a quote at either end of
 /// an expression does not make a concatenation a string literal.
-priv fn scalar(s: str,front: bool) -> str {
+fn scalar(s: str,front: bool) -> str {
     if s=="" || s.len()>1024 { return "" }
     let d=std.bytes.of_str(s)
     if d[0]==34 || d[0]==39 {
@@ -33,6 +33,10 @@ priv fn binding(mut c: Components,line: str,front: bool) {
     }
     let value=line[end+1..line.len()].trim()
     if !front && value.ends_with(";") { value=value[0..value.len()-1].trim() }
+    if !front && key!="" && (value.starts_with("[") || value.starts_with("{")) {
+        read_data(mut c.values,key,std.bytes.of_str(value))
+        return
+    }
     let raw=scalar(value,front)
     if key=="" || raw=="" { return }
     if front { c.values.insert("frontmatter.$key",raw.clone()) }
@@ -43,6 +47,7 @@ fn Components.constants(mut c: Components,tree: markdown.Tree,source: [u8],range
     if source.starts_with("---") {
         tree.tokens(0,std.num.min(65536u64,source.len())) { t =>
             if t.kind!=markdown.FRONT_END || t.from>65536 { return }
+            c.declarations_end=t.to
             for line in std.text.from_utf8_lossy(source[0..t.from]).lines() {
                 if !line.starts_with(" ") { binding(mut c,line,true) }
             }
@@ -50,34 +55,56 @@ fn Components.constants(mut c: Components,tree: markdown.Tree,source: [u8],range
     }
     for r in ranges {
         if r.kind!="esm" || r.end-r.start>65536 { continue }
-        for line in std.text.from_utf8_lossy(source[r.start..r.end]).lines() {
-            if line.starts_with("import ") { local_import(mut c,line) }
-            if line.starts_with("export const ") { binding(mut c,line[13..line.len()],false) }
-        }
+        c.declarations_end=r.end
+        let line=std.text.from_utf8_lossy(source[r.start..r.end])
+        if line.starts_with("import ") { local_import(mut c,line,r.start) }
+        if line.starts_with("export const ") { binding(mut c,line[13..line.len()],false) }
     }
+}
+
+fn relative_asset(path: str) -> bool {
+    path!="" && !path.starts_with("/") && !path.starts_with("..") && !path.contains("\\") &&
+        !path.contains(":") && !path.contains("%") && !path.contains("?") && !path.contains("#") &&
+        !path.contains("/.") && !path.contains("//")
 }
 
 /// Constrain even the names passed to the host. The host also checks every
 /// directory and the final file through descriptors rooted at the document.
-priv fn local_import(mut c: Components,line: str) {
+priv fn local_import(mut c: Components,line: str,at: u64) {
     let i=std.bytes.find(std.bytes.of_str(line),7,line.len()," from ")
     if i<=7 || i+6>=line.len() { return }
     let name=line[7..i].trim()
-    if name=="" || name.contains(" ") || name.contains("{") { return }
+    let start: u64=0
+    if name=="" || word(std.bytes.of_str(name),mut start)!=name { return }
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
-    if !path.starts_with("./") || path.contains(":") || path.contains("%") || path.contains("?") || path.contains("#") || path.contains("/.") || path.contains("//") { return }
+    if !path.starts_with("./") || !relative_asset(path) { return }
     let file=path[2..path.len()]
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {
         c.files.insert(name.clone(),file.clone())
+    } else if ext.ends_with(".json") && c.includes.len()<32 {
+        c.by_start.insert(at,c.includes.len())
+        c.includes.push(Include { at,file:file.clone(),binding:name.clone() })
     } else if ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
         c.pictures.insert(name.clone(),file.clone())
     }
 }
 
-pub struct Include { pub at: u64, pub file: str, pub preview: Option<Shown> = .None }
+pub struct Include {
+    pub at: u64
+    pub file: str
+    pub preview: Option<Shown> = .None
+    pub binding: str = ""
+    data: Map<str,str> = Map.new()
+}
+
+pub fn Include.json(mut item: Include,raw: [u8]) {
+    if item.binding=="" || raw.len()>131072 { return }
+    if (try std.json.decode_value_bytes(raw,10)) is .Err(_) { return }
+    read_data(mut item.data,item.binding,raw)
+}
 
 /// Imported text is a projection. No imported byte becomes a document offset.
 pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() }
@@ -85,7 +112,11 @@ pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() 
 pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     for item in items {
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
-            f.components.includes[i].preview=item.preview.clone()
+            if f.components.includes[i].binding!=item.binding { continue }
+            if item.binding!="" {
+                f.components.includes[i].data=item.data.clone()
+                item.data.for_each { key,value => f.components.values.insert(key.clone(),value.clone()) }
+            } else { f.components.includes[i].preview=item.preview.clone() }
         }
     }
 }
@@ -160,7 +191,12 @@ fn fence_filename(info: str) -> str {
         if d[i..d.len()].starts_with("title=") { i+=6 }
         else if d[i..d.len()].starts_with("file=") { i+=5 }
         else if d[i]!='[' {
+            let a=i
             while i<d.len() && d[i]>32 { i+=1 }
+            let word=std.text.from_utf8_lossy(d[a..i])
+            if word.contains(".") && !word.contains("=") && !word.contains("{") && !word.contains(":") && !word.ends_with(".") {
+                return word
+            }
             continue
         }
         if i>=d.len() { return "" }

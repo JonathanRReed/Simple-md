@@ -24,6 +24,7 @@ const MERGE: i32 = 105
 const MOVE_LEFT: i32 = 106
 const MOVE_RIGHT: i32 = 107
 const NUMBER_TAB: i32 = 108
+const NEW_DOCUMENT:i32 = 309
 pub const NEW_TAB: i32 = 3
 pub const RELOAD: i32 = 4
 pub const REVEAL: i32 = 5
@@ -194,7 +195,8 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(SETTINGS, "Settings…", ",", CMD)
     book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
     book.menu("File", 1, 0)
-    book.item(NEW_WINDOW, "New Window", "n", CMD)
+    book.item(NEW_DOCUMENT, "New", "n", CMD | HIDDEN)
+    book.item(NEW_WINDOW, "New Window", "", 0)
     book.item(NEW_TAB, "New Tab", "t", CMD)
     book.item(REOPEN_TAB, "Reopen Closed Tab", "T", CMD | SHIFT)
     book.item(QUICK, "Open Quickly…", "O", CMD | SHIFT)
@@ -490,4 +492,20 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(BIG_TEXT,if !now.github && now.size < 40 { 1 } else { 0 },0)
     for k in 0..4u32 { Mac.state(EDITORIAL + k.to_i32(),1,if k == now.family { 1 } else { 0 }) }
     for k in 0..3u32 { Mac.state(SYSTEM + k.to_i32(), 1, if k == now.theme { 1 } else { 0 }) }
+}
+
+// AppKit normally consumes these through the menu. If Option produced a
+// different character, use the hardware key on the unhandled event only.
+fn physical_command(code:i32,mods:u32) -> i32 {
+    match mods&15 {
+        3 => match code { 33=>PREV_TAB, 30=>NEXT_TAB, _=>0 }
+        5 => match code {
+            3=>REPLACE, 8=>COPY_SOURCE, 14=>FIND_SELECTED
+            29=>READ_MODE, 18=>LIVE, 19=>SIDE, 20=>SOURCE
+            33=>PREV_FILE, 30=>NEXT_FILE, 27=>SMALL_TEXT, 24=>BIG_TEXT
+            _=>0
+        }
+        7 => match code { 31=>OUTLINE,9=>PASTE_MARKDOWN,_=>0 }
+        _=>0
+    }
 }
