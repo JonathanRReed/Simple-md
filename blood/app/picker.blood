@@ -395,6 +395,7 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
     } else if ev.kind == 7 {
         if ev.a == 27 {
             if picker.kind==TAB_LIST { d.office.settings.prefs.tab_collapsed=true }
+            if !picker.docked { d.panes[k].motion.exit=.Some(move picker) }
             return d.panes[k].dismiss_picker()
         }
         if picker.kind==TAB_LIST && picker.query=="" && ev.mods==0 && (ev.a==127 || ev.a==63272) && picker.selected<picker.rows.len() {
@@ -437,7 +438,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                 return d.neighbor(k,row.path,ev.mods & 9 != 0 || (ev.mods >> 16) & 3 != 0,papers,jobs)
             }
         }
-        if ev.kind==4 && !r.holds(ev.a.to_f32()/16.0, y) { return d.panes[k].dismiss_picker() }
+        if ev.kind==4 && !r.holds(ev.a.to_f32()/16.0, y) {
+            if !picker.docked { d.panes[k].motion.exit=.Some(move picker) }
+            return d.panes[k].dismiss_picker()
+        }
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
             if row < picker.rows.len() {

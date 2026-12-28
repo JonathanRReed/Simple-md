@@ -15,6 +15,7 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    motion:Motion=Motion {}
     task_focus: u64 = 0
     wait_tab: bool = false
     sleeping_pin: bool = false
@@ -141,7 +142,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
 
 pub struct Press { pub at: page.Rect, pub act: Act }
 
@@ -211,8 +212,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.editor.split {
             let split = p.left()+p.source_width()
             p.page.paint(mut p.stage.seen)
+            p.stage.opacity=p.motion.split.opacity
             p.stage.shift(split)
             p.stage.page(mut p.photos,p.scale,down)
+            p.stage.opacity=255
             if p.preview_image is .Some((i,path)) && i<p.stage.seen.shots.len() && p.stage.seen.shots[i].path==path {
                 let r=p.stage.seen.shots[i].at
                 let ring=plain(box(r.x-3.0,r.y-3.0,r.w+6.0,r.h+6.0),all,0,page.solid(p.theme.link,255),8.0)
@@ -226,7 +229,9 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
         p.stage.quad(plain(box(0.0, 0.0, p.w, down), all, page.solid(p.theme.back, 255), 0, 0.0), true)
+        p.stage.opacity=p.motion.split.opacity
         for r in p.split.right { p.stage.right_page(r,mut p.photos,p.scale,down+p.second_y(),p.second_x(),all,p.split.focused || p.split.adjust,p.stacked()) }
+        p.stage.opacity=255
         if p.reader_focus && !p.find.open && !p.outline.focus && p.picker.kind==0 && !p.split.focused {
             let high=p.theme.family==3
             let rect=box(p.left(),down,p.column(),p.room())
@@ -268,7 +273,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
-    if p.ready && p.outline.open { p.draw_outline() }
+    if p.ready && p.outline.open { p.stage.opacity=p.motion.side.opacity; p.draw_outline(); p.stage.opacity=255 }
     if p.find.open { p.draw_find(all, ink, muted) }
     let chip = if p.toast!="" { p.toast.clone() } else if p.hover!="" { p.hover.clone() }
         else if p.editor.client==0 { destination(p.page.room.folder,p.note.url) }
@@ -306,7 +311,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             if p.page.changed is .Some(_) { let _ = p.stage.say("Changed",x,p.h-11.0,12.0,500,link,clip,true) }
         }
     }
-    if p.picker.kind != 0 { p.picker.draw(mut p.stage, p.theme, p.w, p.h, p.top, p.path) }
+    p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
+    if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path) }
+    else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path) }
+    p.stage.opacity=255
     let _ = p.stage.show(p.host, flags)
     p.stage.tidy()
     p.dirty = false

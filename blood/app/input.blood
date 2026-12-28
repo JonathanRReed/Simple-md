@@ -206,9 +206,19 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
         return
     }
+    if ev.kind==7 || ev.kind==8 {
+        d.panes[k].motion.exit=.None
+        d.panes[k].motion.panel=Fade {}
+    }
+    if !d.panes[k].ready && d.panes[k].picker.kind==0 && ev.kind==4 && (ev.mods>>16)&3==0 {
+        let quick=for button in d.panes[k].buttons {
+            if button.act is .MoreRecent && button.at.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) { break true }
+        } else { false }
+        if quick { d.panes[k].motion.pointer=true; return d.pick(k,QUICK,papers) }
+    }
     if !d.panes[k].ready && d.panes[k].picker.kind==0 && ev.kind==7 && ev.mods==0 {
         let rows: Vec<page.Rect> = []
-        for b in d.panes[k].buttons { if b.act is .Open { .. } { rows.push(b.at) } }
+        for b in d.panes[k].buttons { if b.act is .Open { .. } || b.act is .MoreRecent { rows.push(b.at) } }
         if !rows.is_empty() {
             let row=d.panes[k].start_row
             if ev.a==63232 || ev.a==63233 {
@@ -363,7 +373,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
         let review = d.panes[k].review_button(x)
         if review != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,review,host,jobs) }
-        if d.panes[k].has_task_button(x,y) { d.pick(k,TASKS,papers); return }
+        if d.panes[k].has_task_button(x,y) { d.panes[k].motion.pointer=true; d.pick(k,TASKS,papers); return }
         if d.panes[k].keep_info { return }
     }
     if ev.kind>=3 && ev.kind<=8 {
@@ -621,6 +631,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 }
                 p.closing=true
             }
+            .MoreRecent => ()
             .New => p.editor.commands.push(SOURCE)
             .LoadRight => ()
             .LoadPictures => p.allow_pictures()

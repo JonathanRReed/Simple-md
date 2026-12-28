@@ -1,0 +1,66 @@
+namespace app
+
+// Time is in milliseconds. Layout, keyboard focus and hit testing always use the
+// final state. Only the submitted drawing changes while a panel is settling.
+struct Fade {
+    start:u64=0
+    duration:u64=0
+    opacity:u32=255
+    leaving:bool=false
+}
+
+fn Fade.tick(mut f:Fade,now:u64,enabled:bool) -> bool {
+    if f.duration==0 { return false }
+    let elapsed=now.saturating_sub(f.start)
+    if !enabled || elapsed>=f.duration { f=Fade {}; return true }
+    let t=elapsed.to_f32()/f.duration.to_f32()
+    let eased=1.0-(1.0-t)*(1.0-t)*(1.0-t)
+    f.opacity=if f.leaving { (255.0*(1.0-eased)).to_u32() } else { 128+(127.0*eased).to_u32() }
+    true
+}
+
+struct Motion {
+    clock:Option<u64> = .None
+    reduce:bool=false
+    pointer:bool=false
+    exit:Option<Picker> = .None
+    panel:Fade=Fade {}
+    side:Fade=Fade {}
+    split:Fade=Fade {}
+    had_side:bool=false
+    had_split:bool=false
+}
+
+fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
+    let time=p.motion.clock ?? now
+    let enabled=if p.motion.clock.is_some() { !p.motion.reduce && allowed } else { allowed }
+    if p.motion.pointer {
+        p.motion.pointer=false
+        p.motion.panel=Fade { start:time,duration:120 }
+    }
+    if p.picker.kind!=0 {
+        if p.motion.exit.is_some() { p.motion.panel=Fade {} }
+        p.motion.exit=.None
+    } else if p.motion.exit.is_some() && !p.motion.panel.leaving {
+        p.motion.panel=Fade { start:time,duration:100,leaving:true }
+    }
+    let side=p.outline.open || p.picker.docked
+    let split=p.editor.split || p.split.id!=0
+    if side!=p.motion.had_side {
+        p.motion.had_side=side
+        p.motion.side=Fade { start:time,duration:200 }
+    }
+    if split!=p.motion.had_split {
+        p.motion.had_split=split
+        p.motion.split=Fade { start:time,duration:200 }
+    }
+    if p.motion.panel.tick(time,enabled) { p.dirty=true }
+    if p.motion.side.tick(time,enabled) { p.dirty=true }
+    if p.motion.split.tick(time,enabled) { p.dirty=true }
+    if p.motion.panel.duration==0 { p.motion.exit=.None }
+    p.motion.clock.is_none() && (p.motion.panel.duration>0 || p.motion.side.duration>0 || p.motion.split.duration>0)
+}
+
+fn Stage.fade(s:Stage,rgba:u32) -> u32 {
+    if s.opacity==255 { rgba } else { (rgba & 0xffffff00) | ((rgba & 255)*s.opacity/255) }
+}

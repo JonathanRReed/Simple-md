@@ -648,6 +648,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     if d.office.feed.pane!=0 { wait=std.num.min(wait,25) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
+    let reduce=Mac.reduce_motion()!=0
     for p in mut d.panes {
         if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
             let now=ui.WindowHost.now_ns()
@@ -674,6 +675,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
+        if p.selected && p.animate(now/1_000_000,animate_chrome(d.office.settings.prefs,reduce && p.motion.clock.is_none())) {
+            wait=std.num.min(wait,16)
+        }
         if p.selected && p.reveal_at!=0 {
             if now>=p.reveal_at { p.reveal_zen(papers,true) }
             else { wait=std.num.min(wait,1+(p.reveal_at-now)/1_000_000) }

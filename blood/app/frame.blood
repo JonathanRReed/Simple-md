@@ -99,12 +99,13 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
     let ink = page.solid(p.theme.ink,255)
     let muted = page.solid(p.theme.muted,255)
     let count = 0u64
-    for item in recent { if markdown_path(item.path) { count+=1; if count==5 { break } } }
+    for item in recent { if markdown_path(item.path) { count+=1; if count==6 { break } } }
     let w = std.num.min(448.0,p.w-48.0)
     let x = std.f32.floor((p.w-w)*0.5)
     let home = p.path == ""
-    let rows = std.num.min(count, (std.num.max(p.h-p.top-184.0,0.0)/44.0).to_u64())
-    let height = if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0 }
+    let more=home && count>5 && p.h-p.top>=272.0
+    let rows = std.num.min(std.num.min(5u64,count), (std.num.max(p.h-p.top-if more { 228.0 } else { 184.0 },0.0)/44.0).to_u64())
+    let height = if rows==0 { 100.0 } else { 144.0+rows.to_f32()*44.0+if more { 44.0 } else { 0.0 } }
     let y = p.top+std.f32.floor(std.num.max(24.0,(p.h-p.top-height)*0.45))
     let _ = p.stage.say(if home { "SimpleMD Blood" } else { p.words.0.clone() },x,y+TITLE,TITLE,600,ink,box(x,y,w,ROW),false)
     if !home { let _ = p.stage.say(p.words.1,x,y+48.0,LABEL,400,muted,all,false) }
@@ -141,8 +142,11 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
         let _ = p.stage.say(age,x+w-width,top+26.0,CAPTION,400,muted,row,false)
         p.buttons.push(Press { at:row, act:.Open { path:item.path.clone() } })
         shown+=1
-        if shown==rows { break }
         top+=row.h
+        if shown==rows { break }
+    }
+    if more {
+        p.start_action(box(x,top+4.0,w,40.0),"Open Quickly…","⇧⌘O","magnifyingglass",.MoreRecent)
     }
 }
 
@@ -211,6 +215,14 @@ fn Pane.count_work(mut p: Pane,paper: Paper,now: u64) -> bool {
     p.selected_count.step(paper.syntax(),paper.content())
     p.dirty=p.dirty || p.selected_count.done
     !p.selected_count.done
+}
+
+fn recent_title(path:str,recent:[Recent]) -> str {
+    let name=name_of(path)
+    for other in recent {
+        if other.path!=path && name_of(other.path)==name { return "$name · ${recent_folder(path,recent)}" }
+    }
+    name
 }
 
 fn recent_folder(path: str,recent: [Recent]) -> str {

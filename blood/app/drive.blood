@@ -908,6 +908,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
+        "motion-time" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.panes[k].motion.clock=.Some(n.to_u64())
+            d.panes[k].motion.reduce=b=="reduce"
+            d.panes[k].dirty=true
+        }
+        "motion-frame" => {
+            let p: view Pane=d.panes[k]
+            if !d.office.headless || p.motion.clock.is_none() { return false }
+            let opacity=match rest { "side" => p.motion.side.opacity, "split" => p.motion.split.opacity,
+                _ => if p.picker.kind==0 && p.motion.exit.is_none() { 0u32 } else { p.motion.panel.opacity } }
+            let faded=for run in p.stage.runs { if run.rgba[3].to_u32()==opacity { break true } } else { false }
+            std.sys.Stdio.eprintln("motion $rest ${p.motion.clock ?? 0} $opacity $faded")
+            return opacity==0 || faded
+        }
         "start-click" => {
             let point: Option<page.Rect> = .None
             for button in d.panes[k].buttons {
@@ -925,7 +940,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "welcome-action" => {
             for button in d.panes[k].buttons {
-                if (rest=="open" && button.act is .Panel) || (rest=="new" && button.act is .New) {
+                if (rest=="quick" && button.act is .MoreRecent) || (rest=="open" && button.act is .Panel) || (rest=="new" && button.act is .New) {
                     at.x=button.at.x+button.at.w*0.5
                     at.y=button.at.y+button.at.h*0.5
                     return true
