@@ -7,6 +7,7 @@
 #include <memory>
 #include <cwctype>
 extern const wstring *editor_text(u64);
+extern u64 editor_document(u64);
 static HMODULE automation() {
     static HMODULE module = LoadLibraryExW(L"uiautomationcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     return module;
@@ -92,12 +93,13 @@ struct Range final : ITextRangeProvider {
 struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvider {
     std::atomic<ULONG> refs{1};
     HWND hwnd;
-    u64 host, focus;
+    u64 host, focus, box;
     DWORD thread = GetCurrentThreadId();
     bool editing;
     wstring text;
     Document(HWND window, u64 id, const wstring &labels, u64 item) : hwnd(window), host(id), focus(item) {
         auto source = editor_text(host);
+        box = editor_document(host);
         editing = source != nullptr;
         text = source ? *source : labels;
     }
@@ -105,7 +107,7 @@ struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvide
         if (thread != GetCurrentThreadId() || !IsWindow(hwnd) || u64(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != host)
             return false;
         auto s = surface(host);
-        if (!s || s->hwnd != hwnd || !s->polling) return false;
+        if (!s || s->hwnd != hwnd || !s->polling || editor_document(host) != box) return false;
         auto source = editor_text(host);
         return editing ? source && *source == text : !source && s->labels == text;
     }

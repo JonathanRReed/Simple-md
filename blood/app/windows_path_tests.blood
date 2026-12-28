@@ -1,0 +1,11 @@
+namespace app
+
+test "Windows arguments cannot switch volumes or become network paths" {
+    assert absolute_path("C:/Docs","C:\\Work\\one.md")=="/Work/one.md"
+    assert absolute_path("C:/Docs","c:/Work/one.md")=="/Work/one.md"
+    assert absolute_path("C:/Docs","sub\\a.md")=="/Docs/sub/a.md"
+    assert absolute_path("C:/","a.md")=="/a.md"
+    assert absolute_path("C:/Docs","D:\\Work\\one.md")==""
+    assert absolute_path("C:/Docs","\\\\server\\work")==""
+    assert absolute_path("/tmp","a\\b.md")=="/tmp/a\\b.md"
+}

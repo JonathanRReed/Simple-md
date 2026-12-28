@@ -52,7 +52,20 @@ priv fn clean_name(s: str) -> bool {
     s != "" && !s.contains("\r") && !s.contains("\n") && !std.bytes.of_str(s).contains(0)
 }
 
+// The Win32 host returns its drive letter with cwd. All desk paths use
+// slashes on that volume. Reject another drive instead of opening a namesake.
 fn absolute_path(here: str, name: str) -> str {
+    if here.len()>=3 && here.byte(1)==58 && here.byte(2)==47 && here.byte(0)<128 {
+        let path=name.replace("\\","/")
+        if path.starts_with("//") { return "" }
+        if path.len()>=3 && path.byte(1)==58 {
+            if path.byte(0)>=128 || path.byte(2)!=47 || path[0..1].lower()!=here[0..1].lower() { return "" }
+            return path[2..path.len()].clone()
+        }
+        if path.starts_with("/") || here.len()==3 { return if path.starts_with("/") { path } else { "/$path" } }
+        let folder=here[2..here.len()].clone()
+        return "$folder/$path"
+    }
     if name.starts_with("/") { name.clone() } else if here == "/" { "/$name" } else { "$here/$name" }
 }
 

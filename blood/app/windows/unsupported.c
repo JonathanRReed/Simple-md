@@ -3,20 +3,9 @@
 #include <stddef.h>
 #include <time.h>
 #include <stdlib.h>
-typedef struct Ink Ink;
 extern void unavailable(const char *);
 static void saving(void) { unavailable("Saving"); }
 
-uint32_t sm_existing_export(const uint8_t *path, size_t n) { return 0; }
-uint64_t sm_stage_export(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) {
-    unavailable("Export");
-    return 0;
-}
-void sm_drop_export(const uint8_t *stage, size_t n) {}
-uint32_t sm_publish_export(const uint8_t *input, size_t a, const uint8_t *out, size_t b, const uint8_t *stage,
-                           size_t c, uint32_t force) {
-    return 0;
-}
 uint32_t sm_install_cli(const uint8_t *raw, size_t n) {
     unavailable("Command installation");
     return 1;
@@ -32,23 +21,9 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
 }
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
-uint64_t sm_prepare_drag(const uint8_t *title, size_t n, uint32_t html, uint8_t *out, size_t cap) {
-    unavailable("Prepare drag");
-    return 0;
-}
 uint32_t sm_output_proof(void) { return 0; }
 uint32_t sm_progress(uint32_t action) { return 0; }
 uint32_t sm_retry_export(const uint8_t *reason, size_t n) { return 0; }
-uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *prepared, size_t m, uint8_t *out,
-                         size_t cap) {
-    unavailable("Export");
-    return 0;
-}
-uint32_t sm_copy_chart(const uint8_t *svg, size_t n, const uint8_t *rgba, size_t len, uint32_t w, uint32_t h,
-                       uint32_t testing) {
-    unavailable("Copy chart");
-    return 0;
-}
 uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
     saving();
     return 0;
@@ -57,33 +32,6 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
     saving();
     return 0;
 }
-uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_image_budget(uint32_t reset) { return 0; }
-uint64_t sm_region(uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_begin_pdf(float width, float height, const uint8_t *title, size_t n) {
-    unavailable("PDF export");
-    return 0;
-}
-void sm_sheet(void) {}
-void sm_band(float y, float top, float scale) {}
-void sm_heading(const uint8_t *name, size_t n, const uint8_t *anchor, size_t m, float y) {}
-void sm_pdf_link(const uint8_t *name, size_t n, float x, float y, float w, float h) {}
-void sm_rect(float x, float y, float w, float h, uint32_t rgba, uint32_t edge, float line, float radius) {}
-void sm_tick(float x, float y, float size) {}
-void sm_actual(const uint8_t *s, size_t n) {}
-void sm_end_actual(void) {}
-void sm_line(uint32_t text, uint32_t line, float x, float base, uint32_t decoration) {}
-void sm_pdf_chart(const uint8_t *pixels, size_t n, uint32_t pw, uint32_t ph, float x, float y, float w,
-                  float h) {}
-void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, float h) {}
-uint64_t sm_finish_pdf(void) { return 0; }
-void sm_pdf_bytes(uint8_t *out, size_t cap) {}
-uint32_t sm_print(const uint8_t *data, size_t n) {
-    unavailable("Print");
-    return 0;
-}
-uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) { return 0; }
-void sm_png_bytes(uint8_t *out, size_t cap) {}
 uint32_t sm_prefer(uint64_t host) { return 1; }
 void sm_picker(uint64_t host, uint32_t open) {}
 uint64_t sm_picture_start(const uint8_t *raw, size_t n) {
@@ -146,11 +94,6 @@ uint32_t sm_search_ready(uint64_t host) { return 0; }
 uint32_t sm_field_action(uint64_t host, int32_t action) { return 0; }
 void sm_find_count(uint64_t host, uint64_t at, uint64_t len) {}
 uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap) { return 0; }
-void sm_advances(const uint8_t *text, size_t n, float *out, size_t cap) {}
-uint32_t sm_chart(const Ink *ops, size_t n, const uint8_t *text, size_t len, uint32_t w, uint32_t h,
-                  float scale, uint8_t *out, size_t cap) {
-    return 0;
-}
 void sm_share(uint64_t host, const uint8_t *path, size_t n, float x, float y) { unavailable("Sharing"); }
 uint32_t sm_window_request(uint32_t action) { return 0; }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}

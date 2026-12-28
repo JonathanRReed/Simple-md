@@ -428,3 +428,9 @@ extern "C" u64 smt_word(const u8 *p, u64 n, u32 at) {
         b++;
     return (u64(utf8(word.data(), a).size()) << 32) | utf8(word.data(), b).size();
 }
+
+extern "C" HDC paper_dc(void *context, float scale) {
+    auto renderer = static_cast<Renderer *>(context);
+    renderer->scale = scale;
+    return renderer->bitmap->GetMemoryDC();
+}

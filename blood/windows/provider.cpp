@@ -3,6 +3,7 @@
 #include "../app/windows/window.cpp"
 #include "../app/windows/editor.cpp"
 #include <cassert>
+#include <shlobj.h>
 static u64 start = 1, length = 2;
 static u64 record(u64 box, u64 op, u64 at, u64 n, u64, u64, u64, const void *, size_t,
                   const void *, size_t, float *, size_t) {
@@ -57,6 +58,36 @@ int main() {
     RECT r{20,20,1000,900};
     SendMessageW(s->hwnd, WM_DPICHANGED, MAKELONG(144,144), (LPARAM)&r);
     assert(s->scale == 1.5f);
+    wchar_t path[32768];
+    DWORD path_len = GetFullPathNameW(L"windows/note.md",32768,path,nullptr);
+    assert(path_len && path_len<32768);
+    auto packet = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT,sizeof(DROPFILES)+(path_len+2)*2);
+    auto drop = (DROPFILES *)GlobalLock(packet);
+    assert(drop);
+    drop->pFiles = sizeof(DROPFILES);
+    drop->fWide = TRUE;
+    memcpy(drop+1,path,path_len*2);
+    GlobalUnlock(packet);
+    SendMessageW(s->hwnd,WM_DROPFILES,(WPARAM)packet,0);
+    Order order;
+    u8 buffer[8192];
+    assert(sm_take(&order,buffer,sizeof buffer) && order.kind == 8 && order.host == host && order.tag == 0);
+    assert(string((char *)buffer,order.len) == slash(path));
+    const string plain = "Harbor 猫", html = "<b>Harbor 猫</b>";
+    assert(sm_rich((u8 *)plain.data(),plain.size(),(u8 *)html.data(),html.size(),0));
+    auto count = sm_table_html(buffer,sizeof buffer);
+    assert(string((char *)buffer,count) == html);
+    u8 pixels[] = {255,0,0,255,0,0,255,255};
+    assert(sm_copy_chart(nullptr,0,pixels,sizeof pixels,2,1,0));
+    count = sm_board_image(nullptr,0);
+    assert(count>=8 && count<=sizeof buffer && sm_board_image(buffer,count)==count);
+    assert(!memcmp(buffer,"\x89PNG\r\n\x1a\n",8));
+    BITMAPINFOHEADER header{sizeof(BITMAPINFOHEADER),2,1,1,24,BI_RGB};
+    vector<u8> dib(sizeof header+8, 0);
+    memcpy(dib.data(),&header,sizeof header);
+    assert(dib_png(dib.data(),dib.size()).size()>8);
+    assert(dib_png(dib.data(),dib.size()-1).empty());
+    puts("Synthetic DROPFILES packet and CF_HTML and PNG clipboard round trips passed.");
     blood_ui_close(host);
     puts("Provider text, emoji selection, find, stale range, action and synthetic DPI passed.");
 }

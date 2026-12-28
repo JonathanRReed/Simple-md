@@ -167,3 +167,108 @@ extern "C" u32 sm_asset(const u8 *root, size_t n, const u8 *relative, size_t m, 
     CloseHandle(h);
     return ok;
 }
+
+#include <wincrypt.h>
+#include <set>
+#include <cmath>
+// Encode fresh pixels so that file metadata and embedded objects never leave
+// the decoder. PDF sheets use the opaque RGB variant of the same encoder.
+vector<u8> encode_png(u8 *data, UINT w, UINT h, bool opaque) {
+    Apartment com;
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> image;
+    ComPtr<IStream> stream;
+    GUID desired = opaque ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
+    GUID format = desired;
+    UINT stride = w * (opaque ? 3 : 4);
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+        FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
+        FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+        FAILED(encoder->CreateNewFrame(&image, nullptr)) || FAILED(image->Initialize(nullptr)) ||
+        FAILED(image->SetSize(w,h)) || FAILED(image->SetPixelFormat(&format)) || format != desired ||
+        FAILED(image->WritePixels(h,stride,h*stride,data)) || FAILED(image->Commit()) || FAILED(encoder->Commit()))
+        return {};
+    STATSTG info{};
+    if (FAILED(stream->Stat(&info, STATFLAG_NONAME)) || info.cbSize.QuadPart > 128ULL << 20 ||
+        FAILED(stream->Seek({}, STREAM_SEEK_SET,nullptr))) return {};
+    vector<u8> result(info.cbSize.LowPart);
+    ULONG got;
+    if (FAILED(stream->Read(result.data(),result.size(),&got)) || got != result.size()) return {};
+    return result;
+}
+static bool over;
+static size_t charged, embedded;
+static std::set<std::pair<DWORD,u64>> seen;
+static string encoded;
+static std::map<wstring,string> cache;
+extern "C" u32 sm_image_budget(u32 reset) {
+    if (reset) over = false;
+    seen.clear();
+    cache.clear();
+    charged = embedded = 0;
+    return !over;
+}
+bool export_image(const u8 *path, size_t n, vector<u8> &data) {
+    auto file = wide(path,n);
+    if (!local(file) || over) return false;
+    HANDLE h = CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info;
+    bool too_big = false;
+    if (GetFileInformationByHandle(h,&info) && !info.nFileSizeHigh && info.nFileSizeLow <= input_limit) {
+        if (seen.emplace(info.dwVolumeSerialNumber,(u64(info.nFileIndexHigh)<<32) | info.nFileIndexLow).second)
+            charged += info.nFileSizeLow;
+        over = charged > 64 << 20;
+        if (!over) data = load_image(file,too_big);
+    }
+    CloseHandle(h);
+    return !data.empty();
+}
+extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
+    if (!(w > 0 && h > 0) || over) return 0;
+    auto file = wide(path,n);
+    if (!cache.count(file)) {
+        Picture image;
+        vector<u8> data;
+        if (!export_image(path,n,data) || !image.open(data)) return 0;
+        float scale = std::min(1.f, std::min(2048.f, 2*std::max(w,h)) / std::max(image.w,image.h));
+        UINT width = std::max(1u, UINT(std::ceil(scale*image.w)));
+        UINT height = std::max(1u, UINT(std::ceil(scale*image.h)));
+        vector<u8> pixels(4ULL*width*height);
+        if (!image.pixels(width,height,pixels.data(),pixels.size())) return 0;
+        for (size_t i = 0; i < pixels.size(); i += 4) {
+            std::swap(pixels[i], pixels[i+2]);
+            if (pixels[i+3]) for (int j=0; j<3; ++j)
+                pixels[i+j] = std::min(255, pixels[i+j]*255/pixels[i+3]);
+        }
+        auto png = encode_png(pixels.data(),width,height,false);
+        DWORD length = 0, flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+        if (png.empty() || !CryptBinaryToStringA(png.data(),png.size(),flags,nullptr,&length) || !length) return 0;
+        string value(length,0);
+        if (!CryptBinaryToStringA(png.data(),png.size(),flags,value.data(),&length)) return 0;
+        value.resize(length);
+        while (!value.empty() && !value.back()) value.pop_back();
+        cache.emplace(file,std::move(value));
+    }
+    encoded = cache.at(file);
+    if ((embedded += encoded.size()) > 128ULL << 20) {
+        over = true;
+        return 0;
+    }
+    return encoded.size();
+}
+extern "C" void sm_png_bytes(u8 *out, size_t cap) {
+    copy_bytes(encoded,out,cap);
+    encoded.clear();
+}
+bool decode_sheet(const vector<u8> &png, u32 w, u32 h, vector<u8> &pixels) {
+    Picture picture;
+    if (!picture.open(png)) return false;
+    pixels.resize(4ULL * w * h);
+    if (!picture.pixels(w,h,pixels.data(),pixels.size())) return false;
+    for (size_t i = 0; i < pixels.size(); i += 4) std::swap(pixels[i],pixels[i+2]);
+    return true;
+}

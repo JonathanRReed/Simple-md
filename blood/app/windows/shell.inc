@@ -137,6 +137,26 @@ extern "C" u32 sm_test_image(const u8 *p, size_t n, u32 dialog) {
     (dialog ? panel : board_file).assign((const char *)p, n);
     return 1;
 }
+extern vector<u8> encode_png(u8 *, UINT, UINT, bool);
+// A device-independent bitmap can have a bottom-up row order and padding.
+// Only the uncompressed 24- and 32-bit layouts have a fixed byte contract here.
+static vector<u8> dib_png(const void *data, size_t size) {
+    if (size < sizeof(BITMAPINFOHEADER)) return {};
+    BITMAPINFOHEADER info;
+    memcpy(&info,data,sizeof info);
+    if (info.biSize != sizeof info || info.biCompression != BI_RGB || info.biPlanes != 1 ||
+        info.biClrUsed || (info.biBitCount != 24 && info.biBitCount != 32) || info.biWidth <= 0 ||
+        info.biWidth > 16384 || !info.biHeight || info.biHeight < -16384 || info.biHeight > 16384) return {};
+    size_t w = info.biWidth, h = std::abs(info.biHeight), bpp = info.biBitCount / 8;
+    size_t stride = (w*bpp + 3) & ~size_t(3);
+    if (w*h > 16000000 || h*stride > size - sizeof info) return {};
+    vector<u8> pixels(w*h*3);
+    for (size_t y=0; y<h; ++y) {
+        auto line = (const u8 *)data + sizeof info + stride*(info.biHeight<0 ? y : h-y-1);
+        for (size_t x=0; x<w; ++x) memcpy(pixels.data()+3*(y*w+x),line+bpp*x,3);
+    }
+    return encode_png(pixels.data(),w,h,true);
+}
 extern "C" u64 sm_board_image(u8 *out, size_t cap) {
     if (offscreen) {
         if (board_file.empty()) return 0;
@@ -150,10 +170,22 @@ extern "C" u64 sm_board_image(u8 *out, size_t cap) {
         return size;
     }
     if (!OpenClipboard(nullptr)) return 0;
-    HANDLE data = IsClipboardFormatAvailable(CF_UNICODETEXT) ||
-        IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format")) ? nullptr :
-        GetClipboardData(RegisterClipboardFormatW(L"PNG"));
-    size_t len = data ? GlobalSize(data) : 0;
+    if (IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format"))) {
+        CloseClipboard();
+        return 0;
+    }
+    HANDLE data = GetClipboardData(RegisterClipboardFormatW(L"PNG"));
+    if (!data) {
+        HANDLE dib = GetClipboardData(CF_DIB);
+        auto bytes = dib ? GlobalLock(dib) : nullptr;
+        auto image = bytes ? dib_png(bytes,GlobalSize(dib)) : vector<u8>{};
+        if (bytes) GlobalUnlock(dib);
+        CloseClipboard();
+        if (cap && cap != image.size()) return 0;
+        if (cap) memcpy(out,image.data(),cap);
+        return image.size();
+    }
+    size_t len = GlobalSize(data);
     if (cap) {
         auto bytes = data && len == cap && len <= 25 << 20 ? GlobalLock(data) : nullptr;
         if (bytes) {
@@ -163,4 +195,48 @@ extern "C" u64 sm_board_image(u8 *out, size_t cap) {
     }
     CloseClipboard();
     return len;
+}
+
+static bool html_panel;
+extern "C" u64 sm_prepare_drag(const u8 *, size_t, u32 html, u8 *out, size_t cap) {
+    // Win32 only needs a filter for the Save dialog. Keep the prepared
+    // bytes in Blood until the user chooses an unused file name.
+    html_panel = html;
+    return copy_bytes(html ? "Export.html" : "Export.pdf", out, cap);
+}
+extern "C" u64 sm_export_panel(const u8 *, size_t, const u8 *, size_t, u8 *out, size_t cap) {
+    auto path = html_panel ? choose_file(L"HTML\0*.html\0", L"html") : choose_file(L"PDF\0*.pdf\0", L"pdf");
+    return copy_bytes(path, out, cap);
+}
+
+extern "C" u32 sm_copy_chart(const u8 *svg, size_t n, const u8 *rgba, size_t len, u32 w, u32 h, u32 testing) {
+    auto s = surface(active);
+    if (testing || offscreen || !s || !s->hwnd) return 0;
+    vector<u8> data;
+    if (n) data.assign(svg, svg+n);
+    else {
+        if (!w || !h || w>4096 || h>4096 || len!=4ULL*w*h) return 0;
+        vector<u8> pixels(rgba,rgba+len);
+        for (size_t i=0; i<len; i+=4) {
+            std::swap(pixels[i],pixels[i+2]);
+            if (pixels[i+3]) for (int j=0; j<3; ++j) pixels[i+j] = std::min(255, pixels[i+j]*255/pixels[i+3]);
+        }
+        data = encode_png(pixels.data(),w,h,false);
+    }
+    if (data.empty()) return 0;
+    auto format = RegisterClipboardFormatW(n ? L"image/svg+xml" : L"PNG");
+    HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE,data.size());
+    if (!block) return 0;
+    auto dest = GlobalLock(block);
+    if (dest) {
+        memcpy(dest,data.data(),data.size());
+        GlobalUnlock(block);
+    }
+    bool ok = false;
+    if (dest && format && OpenClipboard(s->hwnd)) {
+        ok = EmptyClipboard() && SetClipboardData(format,block);
+        CloseClipboard();
+    }
+    if (!ok) GlobalFree(block);
+    return ok;
 }

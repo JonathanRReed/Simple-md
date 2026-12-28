@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Open a generated local file in the real app's Win32 picker inside Xvfb."""
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+assert sys.platform == "linux" and os.getenv("SIMPLEMD_XVFB") == "1"
+exe = Path(sys.argv[1]).resolve()
+def xd(*args):
+    return sp.check_output(["xdotool",*args],text=True,timeout=12).strip()
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    profile = root/"profile"
+    profile.mkdir()
+    note = root/"Ferry.md"
+    note.write_text("# Gate seven\n\nAt noon.")
+    env = dict(os.environ, WINEDEBUG="-all", SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_WINE_TRACE="1")
+    with (root/"trace").open("w") as output:
+        app = sp.Popen(["wine",exe],cwd=root,env=env,stdout=output,stderr=sp.STDOUT)
+    try:
+        window = xd("search","--sync","--onlyvisible","--name","SimpleMD Blood").splitlines()[0]
+        xd("windowfocus","--sync",window)
+        time.sleep(.5)
+        xd("key","ctrl+o")
+        dialog = xd("search","--sync","--onlyvisible","--name","^Open$").splitlines()[0]
+        xd("windowfocus","--sync",dialog)
+        path = sp.check_output(["winepath","-w",note],text=True,env=env).strip()
+        xd("type","--delay","25",path)
+        xd("key","Return")
+        for _ in range(100):
+            if "Gate seven" in xd("getwindowname",window): break
+            time.sleep(.05)
+        else: raise AssertionError((root/"trace").read_text()[-650:])
+        print("No-argument launch, Ctrl+O and Win32 file picker passed.")
+    finally:
+        app.terminate()
+        app.wait(timeout=10)

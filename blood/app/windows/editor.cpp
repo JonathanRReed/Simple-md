@@ -106,3 +106,7 @@ const wstring *editor_text(u64 host) {
     auto e = editor(host);
     return e && e->box ? &e->text : nullptr;
 }
+u64 editor_document(u64 host) {
+    auto e = editor(host);
+    return e ? e->box : 0;
+}

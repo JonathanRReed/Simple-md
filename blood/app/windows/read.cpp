@@ -141,7 +141,7 @@ u64 sm_cwd(u8 *out, size_t cap) {
     DWORD n = GetCurrentDirectoryW(32768, path);
     if (n < 3 || n >= 32768 || path[1] != ':')
         return 0;
-    auto s = utf8(path + 2, n - 2);
+    auto s = utf8(path, n);
     std::replace(s.begin(), s.end(), '\\', '/');
     if (s.size() > cap)
         return 0;
