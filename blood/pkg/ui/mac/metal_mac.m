@@ -3608,7 +3608,11 @@ static bool emit_prepared(UiMetal *m, const TextRun *tr, const float shift_px[2]
         const UiGlyphRun *r = &runs[i];
         uint32_t font_id = font_id_for_ctfont(m, r->font);
         bool single_bin = CTFontGetSize(r->font) * sc > GLYPH_SINGLE_BIN_PX;
-        _Float16 col[4] = { (_Float16)r->ink[0], (_Float16)r->ink[1], (_Float16)r->ink[2], (_Float16)r->ink[3] };
+        // Shaping supplies premultiplied ink. The enclosing run still owns
+        // the fade, including when the same prepared line is drawn again.
+        float opacity = tr->rgba[3] / 255.0f;
+        _Float16 col[4] = { (_Float16)(r->ink[0] * opacity), (_Float16)(r->ink[1] * opacity),
+                            (_Float16)(r->ink[2] * opacity), (_Float16)(r->ink[3] * opacity) };
         for (uint32_t j = 0; j < r->count; j++) {
             if (!emit_glyph_inst(m, r->font, font_id, single_bin, r->is_color != 0u, r->glyphs[j], x + (float)r->at[j].x * sc,
                                  y - (float)r->at[j].y * sc, shift_px, loose, col, 0u, 1.0f / (float)ATLAS_SIZE, out, count)) return false;
