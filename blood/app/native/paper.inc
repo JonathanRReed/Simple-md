@@ -326,6 +326,10 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
         }
         if (loaded>=printDeadline) return 2;
         if (privateFind) {
+            if (sm_output_proof() && getenv("SIMPLEMD_BLOOD_PRINT_PDF")) {
+                NSString *dest = [NSString stringWithUTF8String:getenv("SIMPLEMD_BLOOD_PRINT_PDF")];
+                [[NSData dataWithBytes:data length:n] writeToFile:dest atomically:YES];
+            }
             fprintf(stderr,"print: %s\n",doc.string.UTF8String);
             return 1;
         }
