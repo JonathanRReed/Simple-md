@@ -79,20 +79,23 @@ static void scanText(SmScan *scan) {
 - (void)layout {
     [super layout];
     CGFloat w = self.bounds.size.width;
-    CGFloat extra = MIN(136,MAX(58,w-348));
-    self.query.frame = NSMakeRect(12,4,MAX(40,w-296-extra),24);
-    self.replacement.frame = NSMakeRect(12,34,MAX(40,w-296-extra),24);
-    self.words.frame = NSMakeRect(w-278-extra,36,extra,22);
-    self.selection.frame = NSMakeRect(w-278-extra,6,extra,22);
-    self.count.frame = NSMakeRect(w-264,8,100,20);
-    self.pattern.frame = NSMakeRect(w-264,36,60,22);
-    self.exact.frame = NSMakeRect(w-206,36,48,22);
+    // Keep both rows aligned as the field editor grows. The same controls
+    // fit the minimum window without changing size during a resize.
+    CGFloat options=w-330;
+    CGFloat field=MAX(40,options-18);
+    self.query.frame = NSMakeRect(12,4,field,24);
+    self.replacement.frame = NSMakeRect(12,34,field,24);
+    self.words.frame = NSMakeRect(options,36,96,22);
+    self.selection.frame = NSMakeRect(options,6,96,22);
+    self.count.frame = NSMakeRect(options+100,8,78,20);
+    self.pattern.frame = NSMakeRect(options+100,36,60,22);
+    self.exact.frame = NSMakeRect(options+162,36,41,22);
     for (NSView *v in self.subviews) {
         if (![v isKindOfClass:NSButton.class]) continue;
-        if (v.tag == Forward || v.tag == Backward) v.frame = NSMakeRect(w-(v.tag==Forward?130:166),2,36,28);
-        if (v.tag == Finish) v.frame = NSMakeRect(w-88,2,78,28);
-        if (v.tag == Replace) v.frame = NSMakeRect(w-155,32,86,28);
-        if (v.tag == ReplaceAll) v.frame = NSMakeRect(w-67,32,57,28);
+        if (v.tag == Forward || v.tag == Backward) v.frame = NSMakeRect(w-(v.tag==Forward?116:150),2,30,28);
+        if (v.tag == Finish) v.frame = NSMakeRect(w-80,2,70,28);
+        if (v.tag == Replace) v.frame = NSMakeRect(w-126,32,72,28);
+        if (v.tag == ReplaceAll) v.frame = NSMakeRect(w-50,32,40,28);
     }
 }
 @end
@@ -218,7 +221,7 @@ void sm_search(uint64_t host, uint32_t open) {
             bar.words = [NSButton checkboxWithTitle:@"Whole words" target:bar action:@selector(request:)];
             bar.selection = [NSButton checkboxWithTitle:@"In selection" target:bar action:@selector(request:)];
             bar.selection.enabled = open == 2;
-            for (NSButton *b in @[bar.pattern,bar.exact,bar.words,bar.selection]) { b.tag = Preview; [bar addSubview:b]; }
+            for (NSButton *b in @[bar.pattern,bar.exact,bar.words,bar.selection]) { b.controlSize = NSControlSizeSmall; b.tag = Preview; [bar addSubview:b]; }
             NSArray *titles = @[@"Replace",@"All",@"Done",@"›",@"‹"];
             for (NSInteger i=0; i<(NSInteger)titles.count; ++i) {
                 NSButton *b = [NSButton buttonWithTitle:titles[i] target:bar action:@selector(request:)];
@@ -226,6 +229,7 @@ void sm_search(uint64_t host, uint32_t open) {
                 if (b.tag == Forward) b.accessibilityLabel = @"Find Next";
                 if (b.tag == Backward) b.accessibilityLabel = @"Find Previous";
                 if (b.tag == ReplaceAll) b.accessibilityLabel = @"Replace All";
+                b.controlSize = NSControlSizeSmall;
                 b.bezelStyle = NSBezelStylePush;
                 [bar addSubview:b];
             }
