@@ -23,6 +23,9 @@ static void present(Surface *s) {
     memcpy(s->pixels,base,bytes); g_free(base);
     XFlush(display);x->refresh=false;
 }
+uint64_t sml_xid(uint64_t host) {
+    Surface *s=surface(host); return s?s->x.win:0;
+}
 void sml_refresh(uint64_t host) {
     Surface *s=surface(host);
     if(s && s->x.win) { s->x.refresh=true; sm_wake(); }

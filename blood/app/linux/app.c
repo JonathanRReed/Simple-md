@@ -5,10 +5,11 @@
 #include <unistd.h>
 #include <string.h>
 typedef struct { uint32_t kind; int32_t tag; uint64_t host,len; } SmOrder;
+static void unavailable(const char *what);
 #include "folders.inc"
 typedef struct Ink Ink;
 static int offscreen;
-static void unavailable(const char *what);
+
 static void saving(void) { unavailable("Saving"); }
 
 uint64_t sm_cwd(uint8_t *out, size_t cap) { return getcwd((char *)out,cap) ? strlen((char *)out) : 0; }
@@ -74,7 +75,6 @@ uint32_t sm_accent(void) { return 0x2468ce; }
 uint32_t sm_dark(void) { return 0; }
 void sm_capture(uint64_t host) {  }
 
-void sm_open_panel(void) { unavailable("Open dialog"); }
 uint32_t sm_open_link(const uint8_t *url, size_t n) { unavailable("Open link"); return 0; }
 void sm_reveal(const uint8_t *path, size_t n) { unavailable("Show in folder"); }
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) { unavailable("Dictionary"); }
@@ -119,3 +119,4 @@ int32_t sm_stdin_chunk(uint8_t *out,size_t cap) {
 #include "chart.inc"
 
 #include "desktop.inc"
+#include "portal.inc"

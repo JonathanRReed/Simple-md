@@ -18,6 +18,9 @@ static void post(unsigned kind,int tag,uint64_t host,const char *path) {
 uint32_t sm_take(SmOrder *o,uint8_t *out,size_t cap) {
     Message *m=g_async_queue_try_pop(orders);
     if(!m) return 0;
+    if(m->order.kind==UINT32_MAX) {
+        g_free(m);unavailable("Open dialog");return 0;
+    }
     *o=m->order;
     memcpy(out,m->text,MIN(cap,o->len)); g_free(m); return 1;
 }
