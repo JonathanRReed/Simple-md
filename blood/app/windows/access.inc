@@ -1,0 +1,304 @@
+// UI Automation is optional on Wine. Each range keeps the text it was
+// created against. A stale range must never move the cursor in a new tab.
+#include <uiautomationcore.h>
+#include <uiautomationclient.h>
+#include <oleauto.h>
+#include <atomic>
+#include <memory>
+#include <cwctype>
+extern const wstring *editor_text(u64);
+static HMODULE automation() {
+    static HMODULE module = LoadLibraryExW(L"uiautomationcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return module;
+}
+struct Document;
+struct Range final : ITextRangeProvider {
+    std::atomic<ULONG> refs{1};
+    Document *doc;
+    int a, b;
+    Range(Document *owner, int start, int end);
+    ~Range();
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG n = --refs;
+        if (!n) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **p) override {
+        *p = nullptr;
+        if (id != IID_IUnknown && id != __uuidof(ITextRangeProvider)) return E_NOINTERFACE;
+        *p = static_cast<ITextRangeProvider *>(this);
+        AddRef();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Clone(ITextRangeProvider **out) override { *out = new Range(doc,a,b); return S_OK; }
+    HRESULT STDMETHODCALLTYPE Compare(ITextRangeProvider *other, BOOL *out) override {
+        auto r = dynamic_cast<Range *>(other);
+        *out = r && r->doc == doc && a == r->a && b == r->b;
+        return S_OK;
+    }
+    int &edge(TextPatternRangeEndpoint side) { return side == TextPatternRangeEndpoint_Start ? a : b; }
+    void move_edge(TextPatternRangeEndpoint side, int pos) {
+        edge(side) = pos;
+        if (a > b) a = b = pos;
+    }
+    HRESULT STDMETHODCALLTYPE CompareEndpoints(TextPatternRangeEndpoint side, ITextRangeProvider *other,
+                                               TextPatternRangeEndpoint which, int *out) override {
+        auto r = dynamic_cast<Range *>(other);
+        if (!r || r->doc != doc) return E_INVALIDARG;
+        *out = edge(side) - r->edge(which);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE MoveEndpointByRange(TextPatternRangeEndpoint side, ITextRangeProvider *other,
+                                                  TextPatternRangeEndpoint which) override {
+        auto r = dynamic_cast<Range *>(other);
+        if (!r || r->doc != doc) return E_INVALIDARG;
+        move_edge(side, r->edge(which));
+        return S_OK;
+    }
+    bool stop(int pos, TextUnit unit);
+    int step(int pos, TextUnit unit, int delta, int *moved);
+    HRESULT STDMETHODCALLTYPE ExpandToEnclosingUnit(TextUnit unit) override;
+    HRESULT STDMETHODCALLTYPE MoveEndpointByUnit(TextPatternRangeEndpoint side, TextUnit unit,
+                                                 int count, int *moved) override {
+        move_edge(side, step(edge(side), unit, count, moved));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Move(TextUnit unit, int count, int *moved) override {
+        bool collapsed = a == b;
+        if (!collapsed) ExpandToEnclosingUnit(unit);
+        a = b = step(a, unit, count, moved);
+        if (!collapsed) ExpandToEnclosingUnit(unit);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetText(int max, BSTR *value) override;
+    HRESULT STDMETHODCALLTYPE FindText(BSTR word, BOOL back, BOOL fold, ITextRangeProvider **out) override;
+    HRESULT STDMETHODCALLTYPE Select() override;
+    HRESULT STDMETHODCALLTYPE AddToSelection() override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE RemoveFromSelection() override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE ScrollIntoView(BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetEnclosingElement(IRawElementProviderSimple **out) override;
+    HRESULT STDMETHODCALLTYPE GetBoundingRectangles(SAFEARRAY **out) override;
+    HRESULT STDMETHODCALLTYPE GetChildren(SAFEARRAY **out) override {
+        *out = SafeArrayCreateVector(VT_UNKNOWN,0,0);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetAttributeValue(TEXTATTRIBUTEID, VARIANT *v) override { VariantInit(v); return S_OK; }
+    HRESULT STDMETHODCALLTYPE FindAttribute(TEXTATTRIBUTEID, VARIANT, BOOL, ITextRangeProvider **out) override {
+        *out = nullptr;
+        return S_OK;
+    }
+};
+struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvider {
+    std::atomic<ULONG> refs{1};
+    HWND hwnd;
+    u64 host, focus;
+    DWORD thread = GetCurrentThreadId();
+    bool editing;
+    wstring text;
+    Document(HWND window, u64 id, const wstring &labels, u64 item) : hwnd(window), host(id), focus(item) {
+        auto source = editor_text(host);
+        editing = source != nullptr;
+        text = source ? *source : labels;
+    }
+    bool current() const {
+        if (thread != GetCurrentThreadId() || !IsWindow(hwnd) || u64(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != host)
+            return false;
+        auto s = surface(host);
+        if (!s || s->hwnd != hwnd || !s->polling) return false;
+        auto source = editor_text(host);
+        return editing ? source && *source == text : !source && s->labels == text;
+    }
+    u64 request(u64 op, u64 at=0, u64 len=0, float *box=nullptr) const {
+        if (!editing || !current()) return INT64_MAX;
+        return editor_op(host, op, at, len, nullptr, 0, box);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG n = --refs;
+        if (!n) delete this;
+        return n;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **p) override {
+        *p = nullptr;
+        if (id == IID_IUnknown || id == __uuidof(IRawElementProviderSimple))
+            *p = static_cast<IRawElementProviderSimple *>(this);
+        if (id == __uuidof(ITextProvider)) *p = static_cast<ITextProvider *>(this);
+        if (id == __uuidof(IInvokeProvider) && focus) *p = static_cast<IInvokeProvider *>(this);
+        if (!*p) return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_ProviderOptions(ProviderOptions *out) override {
+        *out = ProviderOptions(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_HostRawElementProvider(IRawElementProviderSimple **out) override {
+        using Host = HRESULT (WINAPI *)(HWND, IRawElementProviderSimple **);
+        auto get = (Host)(void *)GetProcAddress(automation(), "UiaHostProviderFromHwnd");
+        *out = nullptr;
+        return get ? get(hwnd, out) : S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern, IUnknown **out) override {
+        *out = nullptr;
+        if (pattern == UIA_TextPatternId) *out = static_cast<ITextProvider *>(this);
+        if (pattern == UIA_InvokePatternId && focus) *out = static_cast<IInvokeProvider *>(this);
+        if (*out) AddRef();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke() override {
+        if (!current() || !focus || surface(host)->focus != focus) return E_FAIL;
+        event(*surface(host), UI_EV_A11Y_ACTION, UI_A11Y_ACT_PRESS, int(focus), int(focus >> 32));
+        SetEvent(bell);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID prop, VARIANT *v) override {
+        VariantInit(v);
+        if (prop == UIA_ControlTypePropertyId) {
+            v->vt = VT_I4;
+            v->lVal = editing ? UIA_EditControlTypeId : UIA_DocumentControlTypeId;
+        } else if (prop == UIA_HasKeyboardFocusPropertyId || prop == UIA_IsKeyboardFocusablePropertyId) {
+            v->vt = VT_BOOL;
+            v->boolVal = prop == UIA_IsKeyboardFocusablePropertyId || GetFocus() == hwnd ? VARIANT_TRUE : VARIANT_FALSE;
+        } else if (prop == UIA_NamePropertyId) {
+            v->vt = VT_BSTR;
+            v->bstrVal = SysAllocString(editing ? L"Markdown editor" : L"Markdown document");
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_DocumentRange(ITextRangeProvider **out) override {
+        *out = new Range(this,0,text.size());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_SupportedTextSelection(SupportedTextSelection *out) override {
+        *out = editing ? SupportedTextSelection_Single : SupportedTextSelection_None;
+        return S_OK;
+    }
+    HRESULT one(SAFEARRAY **out, u64 a, u64 b) {
+        bool valid = a <= b && b <= text.size();
+        *out = SafeArrayCreateVector(VT_UNKNOWN,0,valid);
+        if (!*out) return E_OUTOFMEMORY;
+        if (!valid) return S_OK;
+        LONG index = 0;
+        auto range = new Range(this,a,b);
+        HRESULT result = SafeArrayPutElement(*out, &index, static_cast<ITextRangeProvider *>(range));
+        range->Release();
+        return result;
+    }
+    HRESULT STDMETHODCALLTYPE GetSelection(SAFEARRAY **out) override {
+        u64 at = request(6);
+        return one(out,at,at + request(7));
+    }
+    HRESULT STDMETHODCALLTYPE GetVisibleRanges(SAFEARRAY **out) override {
+        return editing ? one(out,request(9),request(10)) : one(out,0,text.size());
+    }
+    HRESULT STDMETHODCALLTYPE RangeFromChild(IRawElementProviderSimple *, ITextRangeProvider **out) override {
+        *out = nullptr;
+        return E_INVALIDARG;
+    }
+    HRESULT STDMETHODCALLTYPE RangeFromPoint(UiaPoint point, ITextRangeProvider **out) override {
+        *out = nullptr;
+        if (!current()) return E_FAIL;
+        POINT pt{LONG(point.x), LONG(point.y)};
+        ScreenToClient(hwnd, &pt);
+        float scale = surface(host)->scale;
+        float box[4] = {pt.x / scale, pt.y / scale};
+        auto pos = request(11,0,0,box);
+        if (pos <= text.size()) *out = new Range(this,pos,pos);
+        return S_OK;
+    }
+};
+Range::Range(Document *owner, int start, int end) : doc(owner), a(start), b(end) { doc->AddRef(); }
+Range::~Range() { doc->Release(); }
+bool Range::stop(int i, TextUnit unit) {
+    auto &s = doc->text;
+    if (i <= 0 || i >= int(s.size())) return true;
+    if (IS_LOW_SURROGATE(s[i]) || (s[i] == '\n' && s[i-1] == '\r')) return false;
+    if (unit == TextUnit_Character) return true;
+    if (unit == TextUnit_Word || unit == TextUnit_Format) return iswspace(s[i-1]) && !iswspace(s[i]);
+    if (unit == TextUnit_Line || unit == TextUnit_Paragraph) return s[i-1] == '\n' || s[i-1] == '\r';
+    return false;
+}
+int Range::step(int i, TextUnit unit, int delta, int *moved) {
+    int dir = delta < 0 ? -1 : 1;
+    *moved = 0;
+    while (*moved != delta && (dir < 0 ? i > 0 : i < int(doc->text.size()))) {
+        i += dir;
+        if (stop(i,unit)) *moved += dir;
+    }
+    return i;
+}
+HRESULT Range::ExpandToEnclosingUnit(TextUnit unit) {
+    while (!stop(a,unit)) --a;
+    int moved;
+    b = step(a,unit,1,&moved);
+    return S_OK;
+}
+HRESULT Range::GetText(int max, BSTR *out) {
+    int end = max < 0 ? b : a + std::min(max, b-a);
+    if (end > a && IS_HIGH_SURROGATE(doc->text[end-1])) --end;
+    *out = SysAllocStringLen(doc->text.data()+a,end-a);
+    return *out ? S_OK : E_OUTOFMEMORY;
+}
+HRESULT Range::FindText(BSTR word, BOOL back, BOOL fold, ITextRangeProvider **out) {
+    *out = nullptr;
+    int n = SysStringLen(word);
+    if (n <= 0 || n > b-a) return S_OK;
+    for (int k = 0; k <= b-a-n; ++k) {
+        int i = back ? b-n-k : a+k;
+        if (CompareStringOrdinal(doc->text.data()+i,n,word,n,fold) == CSTR_EQUAL) {
+            *out = new Range(doc,i,i+n);
+            break;
+        }
+    }
+    return S_OK;
+}
+HRESULT Range::Select() {
+    if (doc->request(5,a,b-a) != 1) return E_FAIL;
+    SetFocus(doc->hwnd);
+    SetEvent(bell);
+    return S_OK;
+}
+HRESULT Range::GetEnclosingElement(IRawElementProviderSimple **out) {
+    *out = doc;
+    doc->AddRef();
+    return S_OK;
+}
+HRESULT Range::GetBoundingRectangles(SAFEARRAY **out) {
+    float box[4]{};
+    bool found = doc->request(13,a,b-a,box) != INT64_MAX;
+    *out = SafeArrayCreateVector(VT_R8,0,found ? 4 : 0);
+    if (!*out) return E_OUTOFMEMORY;
+    if (found) {
+        POINT origin{};
+        ClientToScreen(doc->hwnd, &origin);
+        for (LONG i = 0; i < 4; ++i) {
+            double value = box[i] * surface(doc->host)->scale + (i == 0 ? origin.x : i == 1 ? origin.y : 0);
+            SafeArrayPutElement(*out, &i, &value);
+        }
+    }
+    return S_OK;
+}
+static LRESULT accessible(Surface &s, u64 host, WPARAM wp, LPARAM lp) {
+    using Return = LRESULT (WINAPI *)(HWND, WPARAM, LPARAM, IRawElementProviderSimple *);
+    auto send = (Return)(void *)GetProcAddress(automation(), "UiaReturnRawElementProvider");
+    if (!send) return 0;
+    auto doc = new Document(s.hwnd,host,s.labels,s.focus);
+    auto result = send(s.hwnd,wp,lp,doc);
+    doc->Release();
+    return result;
+}
+extern "C" u64 blood_ui_a11y_update(u64 host, const A11yNode *nodes, u64 count, const u64 *, u64,
+                                    const u8 *bytes, u64 n, u64 focus, u64) {
+    auto s = surface(host);
+    if (!s) return 0;
+    s->labels.clear();
+    s->focus = focus;
+    for (u64 i = 0; i < count; ++i) {
+        const auto &node = nodes[i];
+        if (!node.label_len || u64(node.label_at) + node.label_len > n) continue;
+        if (!s->labels.empty()) s->labels += L'\n';
+        s->labels += wide(bytes + node.label_at, node.label_len);
+    }
+    return 1;
+}

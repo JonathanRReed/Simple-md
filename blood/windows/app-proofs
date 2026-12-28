@@ -3,7 +3,7 @@
 set -euo pipefail
 export WINEPREFIX=${WINEPREFIX:-$HOME/.wine} WINEDEBUG=-all
 : "${DISPLAY:?run through xvfb-run}"
-export WINE_APP="$(realpath "$1")"
+export SIMPLEMD_WINE_CLI=1 WINE_APP="$(realpath "$1")"
 shift
 mkdir -p build/wine-bin
 cat >build/wine-bin/app <<'SH'

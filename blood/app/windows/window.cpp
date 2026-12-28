@@ -3,6 +3,7 @@
 #define _Alignof alignof
 #include "../../pkg/ui/ui_host_abi.h"
 #include <deque>
+#include <mutex>
 #include <cstdio>
 
 struct Surface {
@@ -13,6 +14,9 @@ struct Surface {
     HWND hwnd = nullptr;
     float minw = 0, minh = 0;
     u32 high = 0;
+    wstring labels;
+    u64 focus = 0;
+    bool polling = false;
     std::deque<HostEvent> events;
     vector<std::pair<u64, wstring>> tabs;
     u64 selected = 0;
@@ -29,8 +33,14 @@ struct Order {
     u64 host, len;
 };
 static std::deque<std::pair<Order, string>> orders;
+static std::recursive_mutex orders_lock;
+static bool pending() {
+    std::lock_guard<std::recursive_mutex> guard(orders_lock);
+    return !orders.empty();
+}
 extern "C" void unavailable(const char *);
 #include "desktop.inc"
+#include "folders.inc"
 extern "C" {
 void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
 void sm_start(u32 testing) {
@@ -55,6 +65,7 @@ void sm_test_open(const u8 *a, size_t n, const u8 *b, size_t m) {
         next_open.assign((const char *)b, m);
 }
 u32 sm_take(Order *out, u8 *text, u64 cap) {
+    std::lock_guard<std::recursive_mutex> guard(orders_lock);
     if (orders.empty())
         return 0;
     *out = orders.front().first;
@@ -101,7 +112,6 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
     active = serial;
     return serial;
 }
-u64 blood_ui_editor_attach(u64, u64, const void *, u64, void *);
 u64 blood_ui_close(u64 id) {
     blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
     if (active == id)
@@ -154,15 +164,17 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
         update_menu(*s);
         s->menu_dirty = false;
     }
-    if (wait && s->events.empty() && orders.empty())
+    if (wait && s->events.empty() && !pending())
         MsgWaitForMultipleObjectsEx(1, &bell, std::min<u64>(wait, INT_MAX), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG msg;
+    s->polling = true;
     for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
-        if (!orders.empty() || !s->events.empty())
+        if (pending() || !s->events.empty())
             break;
     }
+    s->polling = false;
     u64 n = 0;
     while (n < cap && !s->events.empty()) {
         out[n++] = s->events.front();
@@ -170,7 +182,11 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
     }
     return n;
 }
-u64 blood_ui_set_theme(u64 host, u64 light) { return surface(host) != nullptr; }
+u64 blood_ui_set_theme(u64 host, u64 light) {
+    auto s = surface(host);
+    if (s && s->hwnd) title_theme(s->hwnd, !light);
+    return s != nullptr;
+}
 u64 blood_ui_set_min_size(u64 host, float w, float h) {
     auto s = surface(host);
     if (!s)
@@ -274,7 +290,7 @@ void sm_title(u64 host, const u8 *title, size_t n, const u8 *, size_t) {
     if (s && s->hwnd)
         SetWindowTextW(s->hwnd, (wide(title, n) + L" | SimpleMD Blood | Can't save yet").c_str());
 }
-void sm_open_panel() { unavailable("File picker"); }
+
 void sm_attach(u64 host) {}
 u32 sm_rich(const u8 *text, size_t n, const u8 *article, size_t len, u32 testing) {
     if (testing || !blood_ui_clipboard_write(active, text, n))

@@ -66,3 +66,7 @@ inline wstring directory(const wstring &s) {
     CloseHandle(h);
     return dir;
 }
+
+using Request = u64 (*)(u64, u64, u64, u64, u64, u64, u64, const void *, size_t, const void *, size_t,
+                        float *, size_t);
+extern "C" u64 blood_ui_editor_attach(u64, u64, const void *, u64, Request);

@@ -20,11 +20,14 @@ static bool trace;
 static u32 preferences[24];
 
 static void post(u32 kind, int tag, u64 id, string text = {}) {
+    std::lock_guard<std::recursive_mutex> guard(orders_lock);
     if (trace)
         fprintf(stderr, "order %u %d %llu\n", kind, tag, id);
     orders.push_back({{kind, tag, id, text.size()}, std::move(text)});
     SetEvent(bell);
 }
+#include <shlwapi.h>
+#include "shell.inc"
 static void command(u64 host, int tag) {
     if (tag > 0)
         post(1, tag, host);
@@ -77,6 +80,7 @@ static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
     else
         s.events.push_back(e);
 }
+#include "access.inc"
 static int keycode(int key) {
     switch (key) {
     case VK_LEFT:
@@ -154,6 +158,23 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto &s = *ptr;
     auto point = [&](int x) { return int(x * 16 / s.scale); };
     switch (msg) {
+    case WM_GETOBJECT:
+        if (LONG(lp) == -25) return accessible(s, host, wp, lp);
+        break;
+    case WM_IME_COMPOSITION:
+        if (composition(hwnd, host, lp)) return 0;
+        break;
+    case WM_IME_ENDCOMPOSITION:
+        if (editor_op(host, 8, 0, 0, nullptr, 0, nullptr) != INT64_MAX)
+            editor_op(host, 3, INT64_MAX, 0, nullptr, 0, nullptr);
+        break;
+    case WM_DROPFILES:
+        dropped((HDROP)wp, host);
+        return 0;
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+        post(3, 0, host);
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
@@ -284,6 +305,7 @@ static bool create_window(Surface &s, u64 host) {
                            cls.hInstance, (void *)host);
     if (!s.hwnd)
         return false;
+    DragAcceptFiles(s.hwnd, TRUE);
     update_menu(s);
     if (s.visible)
         ShowWindow(s.hwnd, SW_SHOW);
