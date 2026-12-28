@@ -49,7 +49,7 @@ build/preview-check "$fixtures" >"$fixtures/log" 2>&1 || { cat "$fixtures/log"; 
 if grep -q KeepThisNamePrivate "$fixtures/log"; then echo "Provider logged the filename" >&2; exit 1; fi
 cat "$fixtures/log"
 python3 - <<'PY'
-from PIL import Image
+from PIL import Image, ImageChops
 for i in range(6):
     for dark in ("true","false"):
         image = Image.open(f"build/pictures/card-{i}-{dark}.png").convert("L")
@@ -60,6 +60,11 @@ for i in range(6):
         for rect in [(66,140,700,258),(66,250,700,656)]:
             low, high = image.crop(rect).getextrema()
             assert high-low > 80, ("missing title or excerpt",i,dark,rect)
+        if i == 3:
+            plain = Image.open(f"build/pictures/plain-{dark}.png").convert("L")
+            difference = ImageChops.difference(image, plain)
+            assert not difference.crop((70,80,700,260)).getbbox()
+            assert difference.crop((85,300,680,665)).getbbox(), ("missing code style",dark)
         page = Image.open(f"build/pictures/preview-{i}-{dark}.png").convert("RGB")
         assert page.size == (1320,880)
         if i == 0:
