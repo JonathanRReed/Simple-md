@@ -208,7 +208,7 @@ fn Pane.draw_outline(mut p: Pane) needs { page.Shaper } {
         let h: view markdown.Heading = p.outline.headings[k]
         let row = box(x + INSET, top, width - 16.0, ROW)
         let on = k == p.outline.active
-        if on || (p.outline.focus && i == p.outline.cursor) || row.holds(p.mouse.0+p.left(), p.mouse.1) { p.stage.quad(plain(row, all, page.solid(p.theme.select,255), if p.theme.family==3 { page.solid(p.theme.link,255) } else { 0 }, CORNER), true) }
+        p.stage.row_state(p.theme,row,all,on,p.outline.focus && i==p.outline.cursor,row.holds(p.mouse.0+width,p.mouse.1))
         let left=x+13.0+h.level.saturating_sub(1).to_f32()*10.0
         let copy=p.outline.reload_at==0 && row.holds(p.mouse.0+width,p.mouse.1)
         let available=width-left-INSET-if copy { ROW } else { 0.0 }

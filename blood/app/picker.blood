@@ -16,6 +16,7 @@ struct Choice {
 }
 
 struct Picker {
+    hot_y:f32 = -1.0
     tab_drag:TabDrag=TabDrag {}
     section: FolderSection = FolderSection {}
     pan_x:f32 = 0.0
@@ -385,6 +386,18 @@ fn Picker.accepts(p: Picker, code: u32) -> bool {
     units<=256
 }
 
+// Track the visible row, including the separate folder section below the tabs.
+fn Picker.row_top(p:Picker,r:page.Rect,x:f32,y:f32) -> f32 {
+    if !r.holds(x,y) || y<r.y+p.head() || x<r.x+INSET || x>=r.x+r.w-INSET { return -1.0 }
+    let index=((y-r.y-p.head())/ROW).to_u64()
+    let top=r.y+p.head()+index.to_f32()*ROW
+    if p.first(r)+index<p.rows.len() && top+ROW<=r.y+r.h-INSET { return top }
+    if p.kind==TAB_LIST {
+        for row in p.folder_rows(r) { if row.at.holds(x,y) { return row.at.y } }
+    }
+    -1.0
+}
+
 fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let host = d.panes[k].host
     let picker = std.mem.replace(mut d.panes[k].picker, Picker {})
@@ -557,7 +570,7 @@ fn Picker.scope_button(p: Picker,r: page.Rect) -> page.Rect {
     box(r.x+r.w-w-14.0,r.y+14.0,w,28.0)
 }
 
-fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32, current: str) needs { page.Shaper } {
+fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32, current: str, id:u64=0) needs { page.Shaper } {
     let r = p.frame(w,h,top)
     let all = box(0.0,top,w,h-top)
     let ink = page.solid(t.ink,255)
@@ -594,15 +607,22 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         else if p.kind==TASKS && p.items.is_empty() { "No tasks in this file." }
         else if p.kind == CHECK_LINKS && p.items.is_empty() { "No broken local links" }
         else if p.kind==QUICK { "No matching files" } else if p.kind==PALETTE { "No matching commands or files" } else { "No matches" },r.x+18.0,y+21.0,14.0,400,muted,r,true) }
+    let folder=p.folder_rows(r)
+    let shared=!folder.is_empty() && (for tab in p.items {
+        if folder_of(tab.path)!=p.section.path { break false }
+    } else { true })
     let grouped = p.kind==PALETTE && r.w>=440.0
     let previous = ""
     for i in p.first(r)..p.rows.len() {
         if y+ROW > r.y+r.h-INSET { break }
         let item: view Choice = p.items[p.rows[i]]
         let row = box(r.x+INSET,y,r.w-16.0,ROW)
-        if (p.docked && current==item.path) || (i == p.selected && p.focus) { s.quad(plain(row,r,page.solid(t.select,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
+        let active=if p.kind==TAB_LIST { id!=0 && item.host==id } else { p.docked && current==item.path }
+        let focus=i==p.selected && p.focus && !p.scope_focus
+        let pressed=p.tab_drag.source!=0 && p.tab_drag.source==item.host
+        s.row_state(t,row,r,active || (!p.docked && focus),focus,p.hot_y==y,pressed)
         let right = r.x+r.w-18.0
-        let hint = if p.kind == SIBLINGS || item.hint=="" { 0.0 } else { std.num.min(135.0,r.w*0.33) }
+        let hint = if p.kind == SIBLINGS || item.hint=="" || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
         let marked = p.kind==PALETTE || p.kind==QUICK || p.kind==SIBLINGS
         let group = if item.heading { "Headings" } else if p.kind==PALETTE && item.host!=0 { "Open Tabs" } else if item.path=="" { "Commands" }
@@ -614,7 +634,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         }
         previous = group
         let x = r.x+if grouped { 102.0 } else if marked { 42.0 } else { 18.0 }
-        let weight = if i==p.selected { 500u32 } else { 400u32 }
+        let weight = if active || (!p.docked && i==p.selected) { 500u32 } else { 400u32 }
         // A short folder name should not take a third of a tab row.
         // Reserve the gap too, so adjacent names never touch.
         if p.kind==TAB_LIST && hint>0.0 {
@@ -630,7 +650,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         s.result_title(detail,parent_query,400,muted,box(right-std.num.min(hint,width),y,hint,ROW),12.0)
         y += 32.0
     }
-    if p.kind==TAB_LIST { p.draw_folder(mut s,t,r,current) }
+    if p.kind==TAB_LIST { p.draw_folder(mut s,t,r,current,folder) }
 }
 
 // Shape the full title in one pass so spaces and text direction survive

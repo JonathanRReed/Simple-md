@@ -38,20 +38,20 @@ fn Picker.folder_rows(p: Picker, r: page.Rect) -> Vec<FolderRow> {
     rows
 }
 
-fn Picker.draw_folder(p: Picker, mut s: Stage,t: page.Theme,r: page.Rect,current:str) needs { page.Shaper } {
+fn Picker.draw_folder(p: Picker, mut s: Stage,t: page.Theme,r: page.Rect,current:str,rows:[FolderRow]) needs { page.Shaper } {
     let ink=page.solid(t.ink,255)
     let muted=page.solid(t.muted,255)
-    for row in p.folder_rows(r) {
+    for row in rows {
         let header=row.path==""
         let active=row.path==current
         let icon=if header { if p.section.closed { "chevron.right" } else { "chevron.down" } }
             else if row.path=="?" { "magnifyingglass" } else { "doc.text" }
         let at=row.at
-        if active { s.quad(plain(at,r,page.solid(t.select,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
+        s.row_state(t,at,r,false,false,p.hot_y==at.y)
         if header && s.arrow>0.0 && s.arrow<1.0 {
             s.disclosure(at.x+14.0,at.y+16.0,s.arrow,muted)
         } else { s.symbol(icon,at.x+8.0,at.y+10.0,CAPTION,muted,r,ICON,true) }
-        let color=if header { muted } else if row.path=="?" { page.solid(t.link,255) } else { ink }
+        let color=if header { muted } else if active || row.path=="?" { page.solid(t.link,255) } else { ink }
         let size=if header { CAPTION } else { LABEL }
         let weight=if header || active { 500u32 } else { 400u32 }
         let title=s.fitted(row.title,at.w-36.0,size,weight,color)

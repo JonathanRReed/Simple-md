@@ -185,6 +185,19 @@ fn side_width(w: f32, wanted: f32, tabs: bool = false) -> f32 {
     std.f32.floor(std.num.min(w*0.44,std.num.clamp(wanted,if tabs { 140.0 } else { 172.0 },420.0)))
 }
 
+// Keep the open document filled. The keyboard can point elsewhere without
+// making two documents look open. Hover never changes what Return chooses.
+fn Stage.row_state(mut s:Stage,t:page.Theme,row:page.Rect,clip:page.Rect,active:bool,focus:bool,hot:bool,pressed:bool=false) {
+    if !active && !focus && !hot && !pressed { return }
+    let fill=if active { page.solid(t.select,255) }
+        else if hot { page.solid(page.mix(t.ink,t.back,10),255) } else { 0 }
+    let edge=if pressed || (focus && !active) { page.solid(t.link,255) }
+        else if t.family==3 { page.solid(if active { t.link } else { t.muted },255) } else { 0 }
+    let q=plain(row,clip,fill,edge,CORNER)
+    if pressed || (focus && !active && t.family==3) { q.line=2.0 }
+    s.quad(q,true)
+}
+
 fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: bool, query: str, selected: bool) needs { page.Shaper } {
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)

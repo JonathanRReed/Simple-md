@@ -178,6 +178,11 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if tag!=0 { return d.command(papers,tag,host,jobs) }
     }
     if d.panes[k].picker.kind==TAB_LIST && d.drag_sidebar(k,ev) { return }
+    if d.panes[k].picker.kind!=0 && d.panes[k].picker.kind!=PICTURE && (ev.kind==3 || ev.kind==6 || ev.kind==7 || ev.kind==8) {
+        let p:view Pane=d.panes[k]
+        let hot=if ev.kind==3 { p.picker.row_top(p.picker.frame(p.w,p.h,p.top),ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) } else { -1.0 }
+        if hot!=p.picker.hot_y { d.panes[k].picker.hot_y=hot; d.panes[k].dirty=true }
+    }
     if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
     if ev.kind==4 && !d.panes[k].split.right.is_empty() {
         for right in [false,true] {

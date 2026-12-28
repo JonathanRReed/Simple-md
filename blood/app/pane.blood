@@ -330,10 +330,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
-    if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path) }
-    else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path) }
+    if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
+    else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
     p.stage.opacity=255
-    if p.picker.kind==TAB_LIST && !p.picker.rows.is_empty() && p.motion.tab.ready {
+    if p.picker.kind==TAB_LIST && p.picker.focus && !p.picker.rows.is_empty() && p.motion.tab.ready {
         let x=p.left()-6.0
         let line=box(x,p.motion.tab.current+8.0,2.0,ROW-16.0)
         p.stage.quad(plain(line,all,page.solid(p.theme.link,255),0,1.0),true)
