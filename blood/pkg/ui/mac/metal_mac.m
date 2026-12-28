@@ -2514,7 +2514,7 @@ static CFDictionaryRef font_attrs_for_ctfont(UiMetal *m, CTFontRef font) {
 // uninitialized 1 px gutters cannot bleed along glyph edges.
 static bool ensure_glyph_atlas(UiMetal *m) {
     if (m->atlas_tex) return true;
-    MTLTextureDescriptor *ad = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:(m->compact_atlas ? 512 : ATLAS_SIZE) mipmapped:NO];
+    MTLTextureDescriptor *ad = [objc_getClass("MTLTextureDescriptor") texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:ATLAS_SIZE height:(m->compact_atlas ? 256 : ATLAS_SIZE) mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
     ad.storageMode = m->compact_atlas && m->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModePrivate;
     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
@@ -2540,11 +2540,23 @@ static bool ensure_color_glyph_atlas(UiMetal *m) {
                                                                                  height:(m->compact_atlas ? 128 : COLOR_ATLAS_SIZE)
                                                                               mipmapped:NO];
     ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
-    ad.storageMode = MTLStorageModePrivate;
+    ad.storageMode = m->compact_atlas && m->device.hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModePrivate;
     id<MTLTexture> atlas = [m->device newTextureWithDescriptor:ad];
     if (!atlas) return false;
     m->color_atlas_tex = atlas;
     m->color_atlas_needs_clear = true;
+    // A fresh compact texture has no GPU readers. Zero its gutters once
+    // here so the first emoji can use the same idle upload as plain text.
+    if (atlas.storageMode == MTLStorageModeShared) {
+        size_t stride = atlas.width * 4;
+        void *zero = calloc(atlas.height, stride);
+        if (zero) {
+            [atlas replaceRegion:MTLRegionMake2D(0,0,atlas.width,atlas.height) mipmapLevel:0
+                withBytes:zero bytesPerRow:stride];
+            free(zero);
+            m->color_atlas_needs_clear = false;
+        }
+    }
     return true;
 }
 
@@ -6155,11 +6167,12 @@ static bool upload_idle_atlas(UiMetal *m, uint32_t ri) {
         m->color_atlas_needs_clear || m->atlas_tex.storageMode != MTLStorageModeShared ||
         !m->device.hasUnifiedMemory) return false;
     for (unsigned i = 0; i < RING_COUNT; ++i) if (!slot_is_gpu_idle(m,i)) return false;
-    for (unsigned i = 0; i < m->glyph_blit_n; ++i) if (m->glyph_blits[i].color) return false;
+    if (m->color_atlas_tex && m->color_atlas_tex.storageMode != MTLStorageModeShared) return false;
     for (unsigned i = 0; i < m->glyph_blit_n; ++i) {
         const __auto_type g = m->glyph_blits[i];
-        [m->atlas_tex replaceRegion:MTLRegionMake2D(g.x,g.y,g.w,g.h) mipmapLevel:0
-            withBytes:(uint8_t *)m->glyph_stage[ri].contents + g.off bytesPerRow:g.w];
+        id<MTLTexture> atlas = g.color ? m->color_atlas_tex : m->atlas_tex;
+        [atlas replaceRegion:MTLRegionMake2D(g.x,g.y,g.w,g.h) mipmapLevel:0
+            withBytes:(uint8_t *)m->glyph_stage[ri].contents + g.off bytesPerRow:g.w * (g.color ? 4u : 1u)];
     }
     for (unsigned i = 0; i < m->icon_upload_n; ++i) {
         const __auto_type g = m->icon_uploads[i];
