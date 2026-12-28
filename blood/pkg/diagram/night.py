@@ -215,7 +215,10 @@ if __name__ == '__main__':
             (run/f'bench-{n}.mmd').write_text('graph TD\n'+'\n'.join(f'A{i} --> A{i+1}' for i in range(n-1)))
     else:
         import geometry
+        if len(sys.argv)>2:
+            run=Path(sys.argv[2])
         drawn = clean = 0
+        bad = []
         for stem, raw in sources():
             scene = json.loads((run/f'sheet-{stem}.mmd.new').read_text())
             if scene['error']:
@@ -224,6 +227,15 @@ if __name__ == '__main__':
             drawn += 1
             faults = geometry.native(scene)
             clean += not any(faults.values())
+            # A tall drawing can scroll down the page without shrinking.
+            # Keep the original panel score, and check column fit separately.
+            tall = scene['size'][1]>720 and geometry.fitted_type(scene,720,scene['size'][1])>=9
+            if any(faults.values()) and not (tall and dict(faults)=={'type below 9 pt':1}):
+                bad.append(stem)
+            if scene['size'][0]>960:
+                bad.append(stem+' over 960 points')
             if faults or scene['size'][0]>700:
                 print(stem,scene['size'],dict(faults))
         print(len(list(sources())),drawn,clean)
+        if sys.argv[1]=='verify':
+            assert len(cases)==20 and drawn==60 and not bad, (drawn,bad)
