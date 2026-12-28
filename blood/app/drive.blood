@@ -794,6 +794,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return what=="info-lacks"
         }
         "review" => return d.panes[k].locked==(n!=0.0)
+        "update-check" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let (kind,expected)=cut(b,' ')
+            let u=d.office.settings.update
+            if kind!="development" { u.packaged=true; u.signed=true; u.metadata=true }
+            let started=u.check(n.to_u64(),kind=="manual",d.office.settings.prefs.automatic_updates)
+            d.office.settings.update=u
+            return (expected=="start" && started) || (expected=="skip" && !started)
+        }
         "commit-source" => {
             let e:view Editor=d.panes[k].editor
             return e.client!=0 && !e.live && !e.split && e.source.plain_message

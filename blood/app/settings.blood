@@ -10,6 +10,7 @@ pub struct Recent {
 }
 
 pub struct Settings {
+    update:Update=Update {}
     old:Option<OldProfile> = .None
     imported:bool=false
     fresh:bool=false
@@ -68,6 +69,7 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
             if key=="opened" { last.opened=std.num.parse_u64(value) ?? 0 }
             s.restore_recent(move last)
         }
+        if key=="last-update-check" { s.update.previous=std.num.parse_u64(value) ?? 0 }
         if key=="import-decided" { s.imported=value=="true" }
         if key=="hide-default-offer" { s.dismissed=value=="true" }
         if key=="find-pattern" { s.find_pattern=value=="true" }
@@ -149,6 +151,7 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 /// Writes what changed.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
     let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
+    if s.update.previous!=0 { state.push("last-update-check = ${s.update.previous}\n") }
     if s.old.is_some() && s.fresh { state.push("import-pending = true\n") }
     if s.imported { state.push("import-decided = true\n") }
     if s.dismissed { state.push("hide-default-offer = true\n") }
