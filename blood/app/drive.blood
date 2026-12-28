@@ -954,11 +954,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "stack" => {
             let p: view Pane=d.panes[k]
             return p.stacked() && !p.split.right.is_empty() && p.page.width==p.w && p.split.right[0].width==p.w &&
-                p.page.height==std.f32.floor(p.total_room()*n.to_f32()/100.0) && p.page.height+p.split.right[0].height==p.total_room()
+                p.title_bounds(true).h==28.0 && p.title_bounds(true).y==p.down()+p.page.height &&
+                p.page.height+28.0==std.f32.floor(p.total_room()*n.to_f32()/100.0) &&
+                p.page.height+28.0+p.split.right[0].height==p.total_room()
         }
         "move-stack" => {
             let x=d.panes[k].w/2.0
-            let y=d.panes[k].down()+d.panes[k].room()
+            let y=d.panes[k].down()+d.panes[k].second_y()
             let target=d.panes[k].down()+n.to_f32()*d.panes[k].total_room()/100.0
             d.event(mut papers,host,event(4,1<<18,x,y),jobs)
             d.event(mut papers,host,event(3,0,x,target),jobs)

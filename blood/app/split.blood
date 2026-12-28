@@ -210,7 +210,7 @@ fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent,
     let stack=p.split.stacked
     let ratio=if stack { p.split.vertical } else { p.split.ratio }
     let pos=if stack { y-p.down() } else { x }
-    let edge=if stack { p.room() } else { p.column() }
+    let edge=if stack { p.second_y() } else { p.column() }
     let length=if stack { p.total_room() } else { p.w }
     if ev.kind==4 {
         p.split.adjust = std.f32.abs(pos-edge)<=4.0 && y>=p.down() && (ev.mods>>16)&3==0
