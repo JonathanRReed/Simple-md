@@ -253,7 +253,7 @@ jobs:
           sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
+            clang-18 lld-18 gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
             binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev cmake rsync python3-pil dpkg-dev
       - name: Cache static MinGW libcurl
         id: cache-curl
@@ -358,8 +358,10 @@ jobs:
           $status = 0
           if ('${{ matrix.shard }}' -eq '1/3') {
             Write-Host '=== windows/services.exe ==='
+            $env:SIMPLEMD_BLOOD_TEST_SERVICES = '1'
             & '.\build\services.exe'
             if ($LASTEXITCODE -ne 0) { Write-Host "FAIL services.exe ($LASTEXITCODE)"; $status = 1 }
+            Remove-Item Env:SIMPLEMD_BLOOD_TEST_SERVICES -ErrorAction SilentlyContinue
             Write-Host '=== windows/provider.exe ==='
             & '.\build\provider.exe'
             if ($LASTEXITCODE -ne 0) { Write-Host "FAIL provider.exe ($LASTEXITCODE)"; $status = 1 }
