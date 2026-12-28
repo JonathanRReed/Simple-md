@@ -22,6 +22,8 @@ test "reader title chooses a scalar, visible H1 or stem" {
 
 test "reader prose and task markers skip fenced code and metadata" {
     let s = summarize("---\ntitle: words not counted\n---\n# Hello\n\n- [x] Café 你好 👋\n- [ ] [Now](https://example.org) `here`\n\n```\n- [ ] not a task\n```")
+    assert summarize("    ignored code\n\nCount `inline code`.").words==3
+    assert summarize("    ignored words\n\nCount.").words==1
     assert s.words == 5
     assert s.tasks.len() == 2 && s.checked == 1
     assert summarize("hel**lo** isn't one").words == 3

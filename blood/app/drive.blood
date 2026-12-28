@@ -691,6 +691,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return p.picker.kind==PICTURE && p.picker.items.len()==n.to_u64() &&
                 p.stage.images.len()==1 && p.stage.icons.len()==m.to_u64()
         }
+        "picture-pixels" => {
+            let p: view Pane=d.panes[k]
+            if p.picker.kind!=PICTURE || p.stage.seen.shots.len()!=1 { return false }
+            let r=p.stage.seen.shots[0].at
+            return r.w*p.scale==n.to_f32() && r.h*p.scale==m.to_f32()
+        }
         "picture-zoom" => return d.panes[k].picker.kind == PICTURE && (d.panes[k].picker.zoom*100.0).to_u64() == n.to_u64()
         "picture" => {
             let g: view Picker = d.panes[k].picker
