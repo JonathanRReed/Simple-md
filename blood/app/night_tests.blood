@@ -1,0 +1,33 @@
+namespace app
+
+test "replace all preserves mixed separators across the dense replacement threshold" {
+    let seed = 6811u64
+    let separators = ["\t","\r","\n","\r\n","👩🏽‍💻","e\u{0301}","שלום"]
+    for count in [1u64,2,127,128,129,503] {
+        for replacement in ["", "長い", "猫猫", "🐈\r\n"] {
+            let raw = "First "
+            let want = raw.clone()
+            for _ in 0..count {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223)
+                let gap = separators[seed % separators.len()]
+                raw.push("猫$gap")
+                want.push("$replacement$gap")
+            }
+            raw.push("end")
+            want.push("end")
+            let d = text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer d.close()
+            let selection = text.Selection { anchor:raw.len(), head:0 }
+            let plan = session.plan(d.text(),selection,.Replace { search:"猫",value:replacement.clone(),all:true })
+            assert plan.matches==count
+            let _ = d.edit(plan.changes,[selection],text.Context {})?
+            assert d.text().bytes(0,d.text().len())==std.bytes.of_str(want)
+            assert d.undo() is .Some(_)
+            assert d.text().bytes(0,d.text().len())==std.bytes.of_str(raw)
+            assert d.redo() is .Some(_)
+            assert d.text().bytes(0,d.text().len())==std.bytes.of_str(want)
+            assert d.undo() is .Some(_)
+            assert d.text().bytes(0,d.text().len())==std.bytes.of_str(raw)
+        }
+    }
+}

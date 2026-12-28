@@ -139,10 +139,10 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
         if what == "play-keys" {
             return play_keys(id,mut papers,jobs,news,io)
         }
-        let d = std.hot.box_take<Desk>(id)
-        let ok = if d.office.headless && Mac.output_proof()!=0 && (what=="hold-output" || what=="resume-output") {
+        if what=="hold-output" || what=="resume-output" {
+            let d=std.hot.box_take<Desk>(id)
             let k=d.driver_pane()
-            if what=="hold-output" {
+            let held=if !d.office.headless || Mac.output_proof()==0 { false } else if what=="hold-output" {
                 let sent=d.play(mut at,mut papers,"menu",rest,jobs)
                 held_output=std.mem.take(mut d.panes[k].output_job)
                 sent && held_output is .Some(_)
@@ -150,7 +150,14 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                 d.panes[k].output_job=std.mem.take(mut held_output)
                 d.panes[k].output_job is .Some(_)
             }
-        } else { d.play(mut at, mut papers, what, rest, jobs) }
+            std.hot.box_put<Desk>(id,move d)
+            if !held { std.sys.Stdio.eprintln("FAILED ${line}"); return 1 }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
+        // The measuring proofs look for this line.
+        let d = std.hot.box_take<Desk>(id)
+        let ok = d.play(mut at, mut papers, what, rest, jobs)
         std.hot.box_put<Desk>(id, move d)
         if !ok {
             std.sys.Stdio.eprintln("FAILED ${line}")
