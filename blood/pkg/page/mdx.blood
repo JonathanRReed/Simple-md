@@ -52,6 +52,7 @@ struct Components {
     includes: Vec<Include> = []
     values: Map<str,str> = Map.new()
     declarations_end: u64 = 0
+    markup_end: u64 = 0
     multiline: Map<u64,markdown.Token> = Map.new()
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
@@ -248,6 +249,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     }
     let parent: u64 = 0
     for r in spans.ranges {
+        out.markup_end=std.num.max(out.markup_end,r.end)
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
             out.remember_lines(source,r.start,r.end,if r.kind=="mdx-comment" { markdown.MDX_COMMENT } else { markdown.MDX_EXPRESSION })
             continue
