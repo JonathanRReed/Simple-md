@@ -38,9 +38,11 @@ uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) {
 
 // One budget per output. Count aliases of the same open file once.
 static NSMutableSet *seenImages;
+static NSMutableDictionary<NSArray *,NSData *> *encodedByFile;
 static uint64_t uniqueBytes, encodedBytes;
 static BOOL exceeded;
 uint32_t sm_image_budget(uint32_t reset) {
+    encodedByFile = reset ? [NSMutableDictionary new] : nil;
     seenImages = reset ? [NSMutableSet new] : nil;
     uniqueBytes = encodedBytes = 0;
     if (reset) exceeded = NO;
@@ -205,7 +207,7 @@ void sm_line(uint32_t text, uint32_t line, float x, float base, uint32_t decorat
 
 // Only regular raster files within the document directory. Read from
 // the checked descriptor so a later rename cannot change what gets embedded.
-static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
+static CGImageRef raster(const uint8_t *path, size_t n, float w, float h, NSArray **cacheKey) {
     if (!(w > 0 && h > 0) || memchr(path,0,n)) return NULL;
     NSString *file = text_of(path,n);
     NSData *data;
@@ -223,11 +225,15 @@ static CGImageRef raster(const uint8_t *path, size_t n, float w, float h) {
             close(fd);
             return NULL;
         }
+        identity=@[@(info.st_dev),@(info.st_ino)];
+        if (cacheKey && encodedByFile) {
+            *cacheKey=@[identity,@(svg),@(w),@(h)];
+            if (encodedByFile[*cacheKey]) { close(fd); return NULL; }
+        }
         NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
         data = [handle readDataUpToLength:(NSUInteger)info.st_size error:nil];
         [handle closeAndReturnError:nil];
         if (data.length != (NSUInteger)info.st_size) return NULL;
-        identity=@[@(info.st_dev),@(info.st_ino)];
     }
     if (seenImages) {
         id key = identity;
@@ -275,8 +281,12 @@ void sm_pdf_chart(const uint8_t *pixels, size_t n, uint32_t pw, uint32_t ph, flo
 
 void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, float h) {
     @autoreleasepool {
-        CGImageRef image = raster(path,n,w,h);
+        if (sm_progress(0)) return;
+        NSTimeInterval start = outputNow();
+        CGImageRef image = raster(path,n,w,h,NULL);
+        imageTime += outputNow()-start;
         if (!image) return;
+        if (sm_progress(0)) { CGImageRelease(image); return; }
         CGContextDrawImage(pdf,onPaper(x,y,w,h),image);
         CGImageRelease(image);
     }
@@ -305,11 +315,24 @@ void sm_pdf_bytes(uint8_t *out, size_t cap) {
 }
 
 uint32_t sm_print(const uint8_t *data, size_t n) {
-    if (testBoard) return 0;
     @autoreleasepool {
         PDFDocument *doc = [[PDFDocument alloc] initWithData:[NSData dataWithBytes:data length:n]];
+        if (!doc.pageCount) return 3;
+        NSTimeInterval loaded = outputNow();
+        if (sm_output_proof()) {
+            static unsigned attempts;
+            const char *mode = getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
+            if (!strcmp(mode,"late-print") || (!strcmp(mode,"retry") && attempts++==0)) loaded = printDeadline;
+        }
+        if (loaded>=printDeadline) return 2;
+        if (privateFind) {
+            fprintf(stderr,"print: %s\n",doc.string.UTF8String);
+            return 1;
+        }
         NSPrintOperation *job = [doc printOperationForPrintInfo:NSPrintInfo.sharedPrintInfo
             scalingMode:kPDFPrintPageScaleDownToFit autoRotate:YES];
+        if (!job) return 3;
+        if (outputNow()>=printDeadline) return 2;
         return [job runOperation];
     }
 }
@@ -318,16 +341,25 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
 static NSData *encodedPNG;
 uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
     @autoreleasepool {
-        CGImageRef image = raster(path,n,w,h);
-        if (!image) return 0;
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
-        CGImageRelease(image);
-        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        if (seenImages && (encodedBytes += 4*((png.length+2)/3)) > 128ull*1024*1024) {
+        NSArray *key=nil;
+        CGImageRef image = raster(path,n,w,h,&key);
+        NSData *encoded=key ? encodedByFile[key] : nil;
+        if (encoded) {
+            if (sm_output_proof()) fprintf(stderr,"reused raster\n");
+        } else {
+            if (!image) return 0;
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+            CGImageRelease(image);
+            NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            encoded = [png base64EncodedDataWithOptions:0];
+        }
+        // Each appearance still costs bytes in the finished HTML.
+        if (seenImages && (encodedBytes += encoded.length) > 128ull*1024*1024) {
             exceeded = YES;
             return 0;
         }
-        encodedPNG = [png base64EncodedDataWithOptions:0];
+        if (key) encodedByFile[key]=encoded;
+        encodedPNG=encoded;
         return encodedPNG.length;
     }
 }

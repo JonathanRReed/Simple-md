@@ -1,0 +1,12 @@
+namespace app
+
+test "an old stdin stream cannot resume after a move or another revision" {
+    let peer=Feed { pane:2,host:10,revision:3 }
+    for (pane,host,rev) in [(1u64,11u64,3u64),(2u64,10u64,3u64),(1u64,10u64,4u64)] {
+        let stream=Feed { pane:1,host:10,revision:3 }
+        assert stream.owns(1,10,3)
+        assert !stream.owns(pane,host,rev)
+        assert !stream.owns(1,10,3)
+        assert peer.owns(2,10,3)
+    }
+}

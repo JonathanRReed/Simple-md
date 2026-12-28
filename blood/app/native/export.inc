@@ -49,7 +49,7 @@ static void discardDrag(NSString *file) {
 
 uint64_t sm_prepare_drag(const uint8_t *title,size_t n,uint32_t html,uint8_t *out,size_t cap) {
     @autoreleasepool {
-        NSString *folder = testBoard ? NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_EDIT_ONLY"] : NSTemporaryDirectory();
+        NSString *folder = privateFind ? NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_EDIT_ONLY"] : NSTemporaryDirectory();
         NSData *tmp = [folder dataUsingEncoding:NSUTF8StringEncoding];
         size_t len = sm_stage_export(tmp.bytes,tmp.length,out,cap);
         if (!len) return 0;
@@ -91,39 +91,73 @@ static BOOL checkLease(void) {
     return ![NSFileManager.defaultManager fileExistsAtPath:file];
 }
 
-static NSTimeInterval startedOutput;
+static NSTimeInterval startedOutput, imageTime, printDeadline;
 static NSPanel *progress;
-static BOOL printing;
+static BOOL printing, shown;
+
+// Headless drives can replace the panels and clock without opening a window.
+uint32_t sm_output_proof(void) {
+    return privateFind && !testBoard && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") &&
+        getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
+}
+
+static NSTimeInterval outputNow(void) {
+    if (sm_output_proof()) {
+        const char *clock = getenv("SIMPLEMD_BLOOD_OUTPUT_TEST");
+        if (clock && startedOutput && *clock>='0' && *clock<='9')
+            return startedOutput + strtod(clock,NULL)/1000.;
+    }
+    return NSProcessInfo.processInfo.systemUptime;
+}
+
 uint32_t sm_progress(uint32_t action) {
     if (action==1 || action==2) {
-        startedOutput = NSProcessInfo.processInfo.systemUptime;
+        startedOutput = 0;
+        startedOutput = outputNow();
         printing = action==2;
+        printDeadline = startedOutput + 15;
+        imageTime = 0;
+        shown = NO;
         return 0;
     }
     if (!startedOutput) return 0;
-    NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime-startedOutput;
-    if (action==3 || elapsed>=15) {
+    NSTimeInterval now = outputNow();
+    BOOL waiting = action==4;
+    BOOL picturesLate = imageTime>=2 || (waiting && now>=startedOutput+2);
+    BOOL late = now>=printDeadline;
+    if (action==3 || late || picturesLate) {
         [progress orderOut:nil];
         progress = nil;
         if (action==3) startedOutput = 0;
-        return elapsed>=15;
+        return picturesLate ? 2 : late;
     }
-    if (elapsed>=.3 && !progress && !testBoard) {
-        progress = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,260,50)
-            styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-        progress.releasedWhenClosed = NO;
-        NSTextField *label = [NSTextField labelWithString:printing ? @"Preparing to print…" : @"Preparing export…"];
-        label.frame = NSMakeRect(20,14,220,22);
-        [progress.contentView addSubview:label];
-        [progress center];
-        [progress orderFront:nil];
-        [progress display];
+    if (now>=startedOutput+.3 && !shown) {
+        shown = YES;
+        NSString *message = printing ? @"Preparing to print…" : @"Preparing export…";
+        if (privateFind) fprintf(stderr,"progress: %s\n",message.UTF8String);
+        else {
+            progress = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,260,50)
+                styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+            progress.releasedWhenClosed = NO;
+            NSTextField *label = [NSTextField labelWithString:message];
+            label.frame = NSMakeRect(20,14,220,22);
+            [progress.contentView addSubview:label];
+            [progress center];
+            [progress orderFront:nil];
+            [progress display];
+        }
     }
+    if (waiting) [NSThread sleepForTimeInterval:.01];
     return 0;
 }
 
 uint32_t sm_retry_export(const uint8_t *reason, size_t n) {
     @autoreleasepool {
+        if (sm_output_proof()) {
+            static unsigned retries;
+            fprintf(stderr,"export error: %s\n",text_of(reason,n).UTF8String);
+            return !strcmp(getenv("SIMPLEMD_BLOOD_OUTPUT_TEST"),"retry") && retries++==0;
+        }
         NSAlert *alert = [NSAlert new];
         alert.messageText = text_of(reason,n);
         [alert addButtonWithTitle:@"Try Again"].keyEquivalent = @"\r";
@@ -143,6 +177,18 @@ uint64_t sm_export_panel(const uint8_t *root,size_t n,const uint8_t *prepared,si
         NSString *name = file.lastPathComponent;
         NSURL *url = [NSURL fileURLWithPath:file];
         NSString *folder = n ? text_of(root,n) : [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+        UTType *type = [name.pathExtension isEqual:@"html"] ? UTTypeHTML : UTTypePDF;
+        if (sm_output_proof()) {
+            NSString *rootPath = NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_EDIT_ONLY"];
+            static unsigned calls;
+            NSString *leaf = [NSString stringWithFormat:@"result%u.%@",++calls,name.pathExtension];
+            NSData *path = [[rootPath stringByAppendingPathComponent:leaf] dataUsingEncoding:NSUTF8StringEncoding];
+            fprintf(stderr,"prepared: %s in %s filter %s\n",file.UTF8String,folder.UTF8String,type.identifier.UTF8String);
+            finishPanel(file,YES);
+            if (path.length>cap) return 0;
+            memcpy(out,path.bytes,path.length);
+            return path.length;
+        }
         if (testBoard) {
             [testBoard clearContents];
             if (![testBoard writeObjects:@[url]]) return 0;
@@ -153,7 +199,7 @@ uint64_t sm_export_panel(const uint8_t *root,size_t n,const uint8_t *prepared,si
         }
         NSSavePanel *panel = NSSavePanel.savePanel;
         panel.directoryURL = [NSURL fileURLWithPath:folder isDirectory:YES];
-        panel.allowedContentTypes = @[[name.pathExtension isEqual:@"html"] ? UTTypeHTML : UTTypePDF];
+        panel.allowedContentTypes = @[type];
         panel.nameFieldStringValue = name;
         SmExportFile *drag = [[SmExportFile alloc] initWithFrame:NSMakeRect(0,0,360,28)];
         drag.editable = drag.selectable = drag.bordered = drag.drawsBackground = NO;

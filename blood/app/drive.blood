@@ -10,6 +10,7 @@ struct Driver { x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
 fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
+    let held_output: Option<Output> = .None
     settle(id, mut papers, jobs, news, io)
     for line in steps.lines() {
         if line.trim() == "" { continue }
@@ -139,7 +140,17 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             return play_keys(id,mut papers,jobs,news,io)
         }
         let d = std.hot.box_take<Desk>(id)
-        let ok = d.play(mut at, mut papers, what, rest, jobs)
+        let ok = if d.office.headless && Mac.output_proof()!=0 && (what=="hold-output" || what=="resume-output") {
+            let k=d.driver_pane()
+            if what=="hold-output" {
+                let sent=d.play(mut at,mut papers,"menu",rest,jobs)
+                held_output=std.mem.take(mut d.panes[k].output_job)
+                sent && held_output is .Some(_)
+            } else {
+                d.panes[k].output_job=std.mem.take(mut held_output)
+                d.panes[k].output_job is .Some(_)
+            }
+        } else { d.play(mut at, mut papers, what, rest, jobs) }
         std.hot.box_put<Desk>(id, move d)
         if !ok {
             std.sys.Stdio.eprintln("FAILED ${line}")
@@ -978,6 +989,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "hover-is" => return d.panes[k].hover==rest
         "outline-is" => return d.panes[k].outline.open==(n!=0.0)
+        "pane-path" => return d.panes[k].path==rest
         "pane-id" => return d.panes[k].id==n.to_u64()
         "rail-at" => {
             let p: view Pane=d.panes[k]

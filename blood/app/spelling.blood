@@ -63,17 +63,13 @@ fn Pane.spelling_items(mut p: Pane,s: session.Session,x: f32,y: f32) needs { Mac
         }
     } else { p.editor.source.hit(local,y-p.down()) }
     for span in p.editor.errors {
-        if at<span.from || at>=span.to || span.to-span.from>512 { continue }
+        if at<span.from || at>=span.to || span.to-span.from>1024 { continue }
         let word=source_string(s.text(),span.from,span.to)
-        let bytes: [u8;4096]=[0;4096]
+        if !spelling_word(word) { return }
+        let bytes=Vec.filled<u8>(32768,0)
         let n=Mac.guesses(word,mut bytes)
-        let choices: Vec<str>=[]
-        let raw=std.text.from_utf8_lossy(bytes[0..n])
-        for value in raw.lines() {
-            if value=="" || choices.len()>=32 { continue }
-            Mac.item(FIRST_GUESS+choices.len().to_i32(),value,"",0)
-            choices.push(value.clone())
-        }
+        let choices=spelling_choices(std.text.from_utf8_lossy(bytes.view_of()[0..n]))
+        for i in 0..choices.len() { Mac.item(FIRST_GUESS+i.to_i32(),choices[i],"",0) }
         if choices.is_empty() { Mac.item(0,"No Spelling Suggestions","",32) }
         Mac.item(LEARN_WORD,"Add to Dictionary","",0)
         Mac.item(0,"","",0)
@@ -131,4 +127,17 @@ fn spelling_ranges(tree: markdown.Tree,c: text.Content,from: u64,to: u64) -> Vec
     }
     if !blocks.is_empty() { spans.sort_by_key { r => r.from } }
     move spans
+}
+
+fn spelling_word(value:str) -> bool {
+    value!="" && !value.contains("\n") && !value.contains("\r") && ui.edit_utf16(value,0,value.len(),value.len())<=256
+}
+
+fn spelling_choices(raw:str) -> Vec<str> {
+    let choices:Vec<str>=[]
+    for value in raw.split("\n") {
+        if choices.len()==32 || !spelling_word(value) { return [] }
+        choices.push(value.clone())
+    }
+    choices
 }
