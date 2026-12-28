@@ -318,6 +318,24 @@ pub fn Page.code_at(p: Page, tree: markdown.Tree, now: text.Content, at: u64) ->
 /// The beginning of the block includes Markdown hidden by Read.
 pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
     if !(p.under(x,y) is .Text) { return .None }
+    // On a very narrow page the deletion mark can cover a letter.
+    if !p.marks.is_empty() && deletion_rect(p.left,y).holds(x,y) {
+        let top= -p.into
+        for k in p.slot(p.first)..p.blocks.len() {
+            let block: view Block=p.blocks[k]
+            if top>y+1.5 { break }
+            let size=p.block_len(block)
+            if top+block.laid.height>=y-1.5 {
+                for mark in p.marks {
+                    if mark.from>block.from+size { break }
+                    if mark.from!=mark.to || mark.from<block.from || (mark.from==block.from+size && mark.from!=p.len) { continue }
+                    let pos=if mark.from==p.len { block.laid.height } else { block.top_of(block.place+mark.from-block.from) }
+                    if deletion_rect(p.left,top+pos).holds(x,y) { return .None }
+                }
+            }
+            top+=block.laid.height
+        }
+    }
     let .Some(spot) = p.spot(x,y) else { return .None }
     let b: view Block = p.blocks[spot.block]
     if b.around.me.leaf.kind==markdown.CODE { return .None }

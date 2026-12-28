@@ -24,6 +24,7 @@ pub struct Row {
 @derive(Copy)
 pub struct Label {
     pub text: u32
+    pub line: u32 = 0
     pub x: f32
     pub base: f32
     pub width: f32

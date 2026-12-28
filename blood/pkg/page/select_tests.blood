@@ -258,3 +258,23 @@ test "Copy as Markdown takes whole touched blocks and nothing of the next one" {
         }
     }
 }
+
+test "a deletion mark over the first letter of a narrow page does not start editing" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let doc=text.Document.open(std.bytes.of_str("Text"),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse("Text",markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        p.left=1.0
+        let y=p.blocks[0].laid.rows[0].top-p.into
+        assert p.edit_start(3.0,y+0.5)==.Some(0)
+        p.marks=[Match { from:0,to:0 }]
+        assert p.edit_start(3.0,y+0.5) is .None
+        assert p.edit_start(3.0,y+4.0)==.Some(0)
+    }
+}
