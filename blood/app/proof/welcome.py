@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
     steps.write_text(f"""info-has Drop a Markdown file
 info-has {modifier}N
 info-has {modifier}O
-shot {Path.cwd()}/build/welcome.png
+shot {root}/welcome.png
 welcome-action new
 click
 carets 0,0

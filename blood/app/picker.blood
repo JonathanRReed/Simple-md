@@ -65,7 +65,7 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
 
 // Translate only displayed shortcut labels, never a path or note.
 fn shortcut_label(key: str) -> str {
-    if std.os.target_os()!=0u8 { return key.clone() }
+    if std.os.target_os()==1u8 { return key.clone() }
     key.replace("⌘","Ctrl+").replace("⌥","Alt+").replace("⇧","Shift+").replace("⌃","Ctrl+")
 }
 
