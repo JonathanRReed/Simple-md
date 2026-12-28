@@ -3,6 +3,8 @@ namespace app
 
 /// The lists of one frame. They are kept and filled again.
 pub struct Stage {
+    arrow:f32=1.0
+    control_mix:f32=1.0
     opacity:u32=255
     quads: Vec<ui.engine.QuadInst>
     icons: Vec<ui.engine.IconRun>

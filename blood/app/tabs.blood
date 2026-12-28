@@ -72,6 +72,9 @@ fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper 
             }
             d.panes[k].previous_tab=d.panes[i].id
             d.panes[k].previous_turn=d.panes[i].turn
+            if d.panes[i].picker.kind==TAB_LIST {
+                d.panes[k].motion.tab=d.panes[i].motion.tab
+            }
             d.panes[i].park()
             let stage = std.mem.replace(mut d.panes[i].stage,Stage.new())
             d.panes[k].stage = move stage

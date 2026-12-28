@@ -199,6 +199,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     let down = p.down()
     p.buttons.clear()
     p.stage.clear()
+    p.stage.arrow=p.motion.arrow.current
+    p.stage.control_mix=p.motion.color.current
     p.stage.quad(plain(all, all, page.solid(p.theme.back, 255), 0, 0.0), false)
     if p.picker.kind == PICTURE {
         p.picker.picture(mut p.stage,mut p.photos,p.theme,all,p.top,p.scale)
@@ -326,6 +328,11 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path) }
     else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path) }
     p.stage.opacity=255
+    if p.picker.kind==TAB_LIST && !p.picker.rows.is_empty() && p.motion.tab.ready {
+        let x=p.left()-6.0
+        let line=box(x,p.motion.tab.current+8.0,2.0,ROW-16.0)
+        p.stage.quad(plain(line,all,page.solid(p.theme.link,255),0,1.0),true)
+    }
     let drag=p.picker.tab_drag
     if p.picker.kind==TAB_LIST && drag.target!=0 && drag.target!=drag.source {
         p.stage.quad(plain(box(8.0,drag.edge-1.0,p.left()-16.0,2.0),all,page.solid(p.theme.link,255),0,1.0),true)

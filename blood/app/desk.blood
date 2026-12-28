@@ -757,7 +757,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 wait=std.num.min(wait,left/1_000_000+1)
             }
             else if left<=140_000_000 {
-                p.info_opacity=(left*255/140_000_000).to_u32()
+                p.info_opacity=((1.0-ease_out(1.0-left.to_f32()/140_000_000.0))*255.0).to_u32()
                 p.dirty=true
                 wait=std.num.min(wait,16)
             } else { wait=std.num.min(wait,left.saturating_sub(140_000_000)/1_000_000+1) }

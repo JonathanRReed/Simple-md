@@ -14,13 +14,19 @@ fn Fade.tick(mut f:Fade,now:u64,enabled:bool) -> bool {
     let elapsed=now.saturating_sub(f.start)
     if !enabled || elapsed>=f.duration { f=Fade {}; return true }
     let t=elapsed.to_f32()/f.duration.to_f32()
-    let eased=1.0-(1.0-t)*(1.0-t)*(1.0-t)
+    let eased=ease_out(t)
     let last=f.opacity
     f.opacity=if f.leaving { (255.0*(1.0-eased)).to_u32() } else { 128+(127.0*eased).to_u32() }
     f.opacity!=last
 }
 
 struct Motion {
+    now:u64=0
+    enabled:bool=false
+    tab:Glide=Glide {}
+    rail:Glide=Glide {}
+    arrow:Glide=Glide {}
+    color:Glide=Glide {}
     clock:Option<u64> = .None
     reduce:bool=false
     pointer:bool=false
@@ -35,6 +41,24 @@ struct Motion {
 fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
     let time=p.motion.clock ?? now
     let enabled=if p.motion.clock.is_some() { !p.motion.reduce && allowed } else { allowed }
+    p.motion.now=time
+    p.motion.enabled=enabled
+    if p.picker.kind==TAB_LIST {
+        let r=p.picker.frame(p.w,p.h,p.top)
+        let first=p.picker.first(r)
+        if p.picker.selected>=first {
+            p.motion.tab.aim(r.y+SIDE_HEAD+(p.picker.selected-first).to_f32()*ROW,time,160,enabled)
+        }
+        p.motion.arrow.aim(if p.picker.section.closed { 0.0 } else { 1.0 },time,150,enabled)
+    }
+    if p.picker.docked || p.outline.open {
+        let files=p.picker.kind==SIBLINGS
+        p.motion.color.aim(if files { 0.0 } else { 1.0 },time,140,enabled)
+    }
+    if p.motion.tab.tick(time,enabled) { p.dirty=true }
+    if p.motion.rail.tick(time,enabled) { p.dirty=true }
+    if p.motion.arrow.tick(time,enabled) { p.dirty=true }
+    if p.motion.color.tick(time,enabled) { p.dirty=true }
     if p.motion.pointer {
         p.motion.pointer=false
         p.motion.panel=Fade { start:time,duration:120 }
@@ -59,9 +83,56 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
     if p.motion.side.tick(time,enabled) { p.dirty=true }
     if p.motion.split.tick(time,enabled) { p.dirty=true }
     if p.motion.panel.duration==0 { p.motion.exit=.None }
-    p.motion.clock.is_none() && (p.motion.panel.duration>0 || p.motion.side.duration>0 || p.motion.split.duration>0)
+    p.motion.clock.is_none() && (p.motion.tab.duration>0 || p.motion.rail.duration>0 || p.motion.color.duration>0 || p.motion.arrow.duration>0 || p.motion.panel.duration>0 || p.motion.side.duration>0 || p.motion.split.duration>0)
 }
 
 fn Stage.fade(s:Stage,rgba:u32) -> u32 {
     if s.opacity==255 { rgba } else { (rgba & 0xffffff00) | ((rgba & 255)*s.opacity/255) }
+}
+
+fn ease_out(t:f32) -> f32 { 1.0-(1.0-t)*(1.0-t)*(1.0-t) }
+
+@derive(Copy)
+struct Glide {
+    start:u64=0
+    duration:u64=0
+    from:f32=0.0
+    target:f32=0.0
+    current:f32=0.0
+    ready:bool=false
+}
+
+fn Glide.aim(mut g:Glide,target:f32,now:u64,duration:u64,enabled:bool) {
+    if !enabled || !g.ready {
+        g=Glide { current:target,target,ready:true }
+    } else if g.target!=target {
+        g=Glide { current:g.current,from:g.current,start:now,duration,target,ready:true }
+    }
+}
+
+fn Glide.tick(mut g:Glide,now:u64,enabled:bool) -> bool {
+    if g.duration==0 { return false }
+    let elapsed=now.saturating_sub(g.start)
+    if !enabled || elapsed>=g.duration {
+        g.duration=0
+        g.current=g.target
+        return true
+    }
+    let last=g.current
+    g.current=g.from+(g.target-g.from)*ease_out(elapsed.to_f32()/g.duration.to_f32())
+    last!=g.current
+}
+
+fn Stage.disclosure(mut s:Stage,x:f32,y:f32,amount:f32,ink:u32) {
+    let angle=amount*1.5707963
+    let u=std.f32.cos(angle)
+    let v=std.f32.sin(angle)
+    for end in [-3.5f32,3.5f32] {
+        let ax=x+2.0*u
+        let ay=y+2.0*v
+        let bx=x-1.5*u-end*v
+        let by=y-1.5*v+end*u
+        s.strokes.push(ui.engine.stroke_inst(ax,ay,(ax+bx)/2.0,(ay+by)/2.0,bx,by,0.8,4.95,0.0,1.0,0.0,0.0,255,
+            ui.engine.STROKE_LINE,ui.CAP_ROUND | ui.canvas.STROKE_OVERLAY,color(ink),s.opacity.to_f32()/255.0,ui.engine.NO_CLIP))
+    }
 }

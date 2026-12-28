@@ -184,7 +184,9 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
         if on { s.quad(plain(option,r,page.solid(t.back,255),if t.family==3 { page.solid(t.link,255) } else { 0 },CORNER),true) }
         let label = if i==0 { "Files" } else { "Outline" }
         let x = option.x+std.f32.floor((width-s.measure_hint(label,ink))*0.5)
-        let _ = s.say(label,x,option.y+21.0,CAPTION,400,if on { ink } else { muted },option,true)
+        let fraction=if files { 1.0-s.control_mix } else { s.control_mix }
+        let color=page.solid(page.mix(t.ink,t.muted,(fraction*100.0).to_u32()),255)
+        let _ = s.say(label,x,option.y+21.0,CAPTION,400,if on { color } else { muted },option,true)
     } }
     let field = box(r.x+INSET,r.y+40.0,r.w-16.0,ROW)
     s.quad(plain(field,r,page.solid(t.back,255),if focus { page.solid(t.link,255) } else { 0 },CORNER),true)
