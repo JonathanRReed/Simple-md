@@ -513,7 +513,10 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
     return nil;
 }
 
+#include "toolbar.inc"
+
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
+    menuRevision++;
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
         if (tag == 194) i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
@@ -524,8 +527,6 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }
 }
-
-#include "toolbar.inc"
 
 // A menu at a point of a window, filled with `sm_item`.
 void sm_popup(void) {
