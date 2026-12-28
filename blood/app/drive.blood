@@ -15,6 +15,37 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
+        // Capture the first submission before settle can mask a stale frame.
+        if what=="first-shot" {
+            let (path,action)=cut(rest,' ')
+            let (step,arg)=cut(action,' ')
+            let d=std.hot.box_take<Desk>(id)
+            if !d.office.headless || d.panes.is_empty() { return 1 }
+            let host=d.panes[d.driver_pane()].host
+            if !d.play(mut at,mut papers,step,arg,jobs) { return 1 }
+            std.hot.box_put<Desk>(id,move d)
+            let deadline=ui.WindowHost.now_ns()+5_000_000_000
+            loop {
+                Mac.capture(host)
+                let _=round(id,mut papers,jobs,news,io,0)
+                let after=std.hot.box_take<Desk>(id)
+                if after.panes.is_empty() { return 1 }
+                let k=after.driver_pane()
+                // An open is asynchronous. Read the first frame with the
+                // requested note, without waiting for background layout.
+                let pending=step=="open" && (!after.panes[k].ready || after.panes[k].path!=arg)
+                let ok=pending || (after.panes[k].host==host && after.panes[k].sh.screenshot(path))
+                std.hot.box_put<Desk>(id,move after)
+                if !ok || ui.WindowHost.now_ns()>deadline {
+                    std.sys.Stdio.eprintln("No first frame for $action")
+                    return 1
+                }
+                if !pending { break }
+                Mac.pump(0.001)
+            }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what=="copy-feedback" || what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
             let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)

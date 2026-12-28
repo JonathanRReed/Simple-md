@@ -247,12 +247,19 @@ fn Page.slot(p: Page, i: u64) -> u64 {
 
 /// Lays out an entry if it isn't, and says how high it is.
 fn Page.ensure(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> f32 needs { Shaper } {
+    let h=p.cached_height(tree,now,f)
+    if f.entry.flags & MEASURED==0 || h!=f.entry.height { p.index.measured(f.i,h) }
+    h
+}
+
+// Preparing offscreen text must not change the scroll thumb or reading
+// progress while the reader is still. Publish its height when it enters view.
+priv fn Page.cached_height(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> f32 needs { Shaper } {
     let k = p.slot(f.i)
     if k < p.blocks.len() && p.blocks[k].i == f.i { return p.blocks[k].laid.height }
     let b = p.lay(tree, now, f)
     let h = b.laid.height
     p.blocks.insert(k, b) catch { NotFound => assert false }
-    p.index.measured(f.i, h)
     h
 }
 
@@ -351,7 +358,7 @@ pub fn Page.prepare(mut p: Page, tree: markdown.Tree, now: text.Content, down: b
         }
         if far > p.height * 2.5 || p.blocks.len() - at > BEYOND * 2 { return false }
         if p.shown_from(i + 1, false) is .Some(n) {
-            let _ = p.ensure(tree, now, n)
+            let _ = p.cached_height(tree, now, n)
             return true
         }
         return false
@@ -360,7 +367,7 @@ pub fn Page.prepare(mut p: Page, tree: markdown.Tree, now: text.Content, down: b
     for k in 0..at { far += p.blocks[k].laid.height }
     if far > p.height { return false }
     if p.shown_from(p.blocks[0].i, true) is .Some(n) {
-        let _ = p.ensure(tree, now, n)
+        let _ = p.cached_height(tree, now, n)
         return true
     }
     false
