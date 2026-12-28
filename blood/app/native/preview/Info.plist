@@ -7,14 +7,16 @@
   <key>CFBundlePackageType</key><string>XPC!</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSExtension</key><dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.quicklook.preview</string>
     <key>NSExtensionPrincipalClass</key><string>BloodPreview</string>
     <key>NSExtensionAttributes</key><dict>
       <key>QLIsDataBasedPreview</key><true/>
+      <key>QLSupportsSearchableItems</key><false/>
       <key>QLSupportedContentTypes</key>
-      <array><string>net.daringfireball.markdown</string><string>public.markdown</string></array>
+      <array><string>net.daringfireball.markdown</string><string>public.markdown</string>
+        <string>com.jonathanreed.simplemd.mdx</string><string>com.fluxmarkdown.mdx</string></array>
     </dict>
   </dict>
 </dict></plist>
