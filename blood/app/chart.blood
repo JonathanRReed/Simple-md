@@ -103,7 +103,7 @@ fn draw_chart(path: str, t: page.Theme, vector: bool) -> Decoded needs { Brush }
     for l in s.labels { size.smallest = std.num.min(size.smallest, l.font.size_pt) }
     if size.error == "" {
         if d.description!="" || d.title!="" {
-            size.description=if d.title=="" { d.description.clone() } else if d.description=="" { "$caption. $src" } else { "$caption. ${d.description}" }
+            size.description=if d.title=="" { d.description.clone() } else if d.description=="" { "${size.caption}. $src" } else { "${size.caption}. ${d.description}" }
         }
         // Use only literal labels at their declared source sites. Generated
         // numbers and formatting do not get spurious selection targets.
