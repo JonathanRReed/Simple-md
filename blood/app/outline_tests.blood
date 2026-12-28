@@ -38,6 +38,9 @@ test "outline depth and motion settings round trip and respect Reduce Motion" {
 }
 
 test "outline samples eligible headings before caching the rail" {
+    let defaults=Rail {}
+    defaults.update([(0u64,1u32),(10,2),(20,3),(30,4)],1,Preferences {}.levels,600.0)
+    assert defaults.marks==[(0u64,1u32),(10,2),(20,3)]
     let headings: Vec<(u64,u32)> = []
     for i in 0..1000u64 { headings.push((i,if i==901 { 1u32 } else { 4u32 })) }
     let rail=Rail {}
