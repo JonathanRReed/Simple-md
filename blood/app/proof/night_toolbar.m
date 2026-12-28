@@ -80,6 +80,10 @@ int main(int argc,const char *argv[]) {
         SmToolbar *bar=[[SmToolbar alloc] initWithFrame:NSZeroRect];
         [parent addSubview:bar];
         assert(!parent.window && !bar.window && bar.modes.segmentCount==4);
+        assert(bar.folder.hidden);
+        bar.folder.hidden=NO;
+        [bar.folder performClick:nil];
+        assert(selected==37 && [bar.folder.accessibilityLabel isEqual:@"Files in This Folder"]);
         bar.modes.selectedSegment=0;
         bar.compact.itemArray.firstObject.title=@"Read";
         for (NSNumber *n in @[@420,@514,@515,@679,@680,@900]) {
@@ -94,6 +98,7 @@ int main(int argc,const char *argv[]) {
             assert(NSHeight(bar.frame)==28 && NSMaxX(bar.frame)==width-8 && NSMinX(bar.frame)>80);
             NSRect active=bar.compact.hidden ? bar.modes.frame : bar.compact.frame;
             assert(!NSIntersectsRect(active,bar.layout.frame));
+            assert(!NSIntersectsRect(bar.folder.frame,bar.layout.frame) && NSMaxX(bar.folder.frame)==NSWidth(bar.bounds));
             if (!bar.reading.hidden) {
                 assert(!NSIntersectsRect(bar.reading.frame,active));
                 assert(!NSIntersectsRect(bar.reading.frame,bar.layout.frame));

@@ -38,6 +38,7 @@
 
 @interface SmToolbar : NSView
 @property SmModes *modes;
+@property NSButton *folder;
 @property NSPopUpButton *compact,*reading,*layout;
 @property NSArray<NSNumber *> *commands;
 @property NSInteger selected;
@@ -48,7 +49,7 @@
 - (void)chooseMode:(SmModes *)sender {
     add(1,self.commands[sender.selectedSegment].intValue,host_of(self.window),nil);
 }
-- (void)choose:(NSMenuItem *)sender {
+- (void)choose:(NSControl *)sender {
     add(1,(int32_t)sender.tag,host_of(self.window),nil);
 }
 - (NSPopUpButton *)button:(NSString *)label commands:(NSArray<NSNumber *> *)commands {
@@ -84,6 +85,13 @@
     _compact=[self button:@"Mode" commands:_commands];
     _reading=[self button:@"Aa" commands:@[@8,@9,@48,@97]];
     _reading.accessibilityLabel=@"Reading Options";
+    _folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:nil]
+        target:self action:@selector(choose:)];
+    _folder.bordered=NO;
+    _folder.tag=37;
+    _folder.toolTip=_folder.accessibilityLabel=@"Files in This Folder";
+    _folder.hidden=YES;
+    [self addSubview:_folder];
     _layout=[self button:@"Layout" commands:@[@194,@92,@193]];
     return self;
 }
@@ -98,7 +106,8 @@
     _reading.frame=NSMakeRect(size+4,2,42,24);
     _layout.frame=NSMakeRect(size+(_reading.hidden ? 4 : 50),2,68,24);
     NSView *parent=self.superview;
-    CGFloat w=NSMaxX(_layout.frame);
+    _folder.frame=NSMakeRect(NSMaxX(_layout.frame)+4,2,26,24);
+    CGFloat w=_folder.hidden ? NSMaxX(_layout.frame) : NSMaxX(_folder.frame);
     self.frame=NSMakeRect(NSWidth(parent.bounds)-w-8,round((NSHeight(parent.bounds)-28)/2),w,28);
 }
 @end
@@ -116,6 +125,7 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
             [parent addSubview:bar];
         }
         bar.hidden=!(ready&1);
+        bar.folder.hidden=!(ready&4);
         SmModeCell *cell=(SmModeCell *)bar.modes.cell;
         if ([cell isKindOfClass:SmModeCell.class] && cell.highContrast!=!!(ready&2)) {
             cell.highContrast=!!(ready&2);

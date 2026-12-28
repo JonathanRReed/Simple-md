@@ -846,9 +846,12 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 Mac.announce(p.host,p.toast,0)
             }
         }
+        let folder=p.ready && !p.part && p.path!="" && p.editor.authorized && d.office.settings.prefs.folders &&
+            !p.picker.docked && !p.outline.open
+        if folder!=p.folder_button { p.folder_button=folder; p.dirty=true }
         if visible && !d.office.headless && (returning || p.dirty || p.needs_fit) {
             let mode=if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
-            Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },if !p.ready { 0 } else if p.theme.family==3 { 3 } else { 1 })
+            Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }))
         }
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)

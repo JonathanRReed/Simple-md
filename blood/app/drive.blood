@@ -1332,6 +1332,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if rest=="typing" { return p.count_due>ui.WindowHost.now_ns() && !p.summary.started() && p.count_range==(0u64,0u64) }
             return p.selected_count.done && p.selected_count.words==n.to_u64()
         }
+        "folder-button" => return d.panes[k].folder_button==(rest=="shown")
         "quick-pending" => {
             if !d.office.headless || d.panes[k].picker.kind!=QUICK { return false }
             for c in rest.chars() {
