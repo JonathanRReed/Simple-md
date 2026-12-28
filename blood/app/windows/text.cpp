@@ -393,3 +393,16 @@ extern "C" u64 smt_word(const u8 *p, u64 n, u32 at) {
         b++;
     return (u64(utf8(word.data(), a).size()) << 32) | utf8(word.data(), b).size();
 }
+
+static bool installed(const wstring &family) {
+    static IDWriteFontCollection *fonts;
+    if (!fonts && (!factory || FAILED(factory->GetSystemFontCollection(&fonts))))
+        return false;
+    UINT32 index;
+    BOOL found;
+    return SUCCEEDED(fonts->FindFamilyName(family.c_str(), &index, &found)) && found;
+}
+extern "C" u32 sm_has_family(const u8 *name, size_t n) {
+    smt_connect();
+    return installed(wide(name, n));
+}

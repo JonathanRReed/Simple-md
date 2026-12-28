@@ -17,6 +17,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["sm_*"]
+        windows: Link { c_sources: ["windows/paint.c", "windows/unsupported.c"] }
         linux: Link {
             c_sources: ["linux/app.c", "linux/read.c"]
             c_flags: ["-std=gnu17", "-Wall", "-Wextra", "-Werror", "-I/usr/include/pango-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/cairo", "-Wno-unused-parameter", "-I/usr/include/gdk-pixbuf-2.0"]

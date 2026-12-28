@@ -1,20 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root=$PWD
-cache=${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone
-app/alone check app
-cd "$cache/$(printf %s "$root/app" | shasum | cut -c1-12)"
-# As in app/proof/measure.py, root the callback that only C calls.
-# The regular app source and entry point stay in place. Restore the mirror.
-trap 'cp "$root/app/main.blood" app/main.blood' EXIT
-python3 - <<'PY'
-from pathlib import Path
-p=Path('app/main.blood')
-start='let args = std.os.args()'
-assert p.read_text().count(start)==1
-p.write_text(p.read_text().replace(start,start+'''
-        let probe = [0u8; 4]
-        paint_rows(mut probe,4,1,0,[paint.Item { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }],[],1)'''))
-PY
-BLOOD_CPU=x86-64 "$root/bloodw" build app.main --target x86_64-pc-windows-msvc --emit ir -o "$root/build/windows-app"
+mkdir -p build
+# The Windows Link entry in app/package.blood roots the exports used from C.
+BLOOD_CPU=x86-64 app/alone build app.main --target x86_64-pc-windows-msvc --emit ir -o "$PWD/build/windows-app"
+grep -q '^define .*@sm_paint(' build/windows-app/*.ll

@@ -12,16 +12,17 @@ struct Menu {
     vector<Item> items;
 };
 static vector<Menu> menus;
+static Menu popup;
 static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static bool trace;
 static u32 preferences[24];
 
-static void post(u32 kind, int tag, u64 id) {
+static void post(u32 kind, int tag, u64 id, string text = {}) {
     if (trace)
         fprintf(stderr, "order %u %d %llu\n", kind, tag, id);
-    orders.push_back({kind, tag, id, 0});
+    orders.push_back({{kind, tag, id, text.size()}, std::move(text)});
     SetEvent(bell);
 }
 static void command(u64 host, int tag) {

@@ -194,3 +194,24 @@ uint32_t smt_picture_pixels(const uint8_t *path, uint64_t n, uint32_t w, uint32_
                             uint64_t cap) {
     return 0;
 }
+void sm_share(uint64_t host, const uint8_t *path, size_t n, float x, float y) { unavailable("Sharing"); }
+uint32_t sm_window_request(uint32_t action) { return 0; }
+void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}
+uint32_t sm_login_launch(void) { return 0; }
+void sm_background(uint32_t hidden) {}
+void sm_status_menu(uint32_t enabled, uint32_t mode, uint32_t theme, uint32_t login) {}
+void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
+uint32_t sm_menu_proof(uint32_t which, uint32_t index, const uint8_t *title, size_t n, int32_t tag, uint32_t enabled) {
+    return 0; // No Dock or macOS status menu here.
+}
+uint32_t sm_insert_filter(const uint8_t *types, size_t count) { return 0; }
+uint32_t sm_learned(const uint8_t *word, size_t n) { return 0; }
+
+// The CPU desk shapes via smt_shape and has no asynchronous GPU submissions.
+uint64_t blood_ui_gpu_fence(uint64_t host, uint64_t token) { return 0; }
+uint64_t blood_ui_set_overlay_hits(uint64_t host, const void *rects, uint64_t n, uint64_t blocking) { return 0; }
+uint64_t blood_ui_toggle_fullscreen(uint64_t host) { return 0; }
+uint64_t blood_ui_set_ime_cursor(uint64_t host, const void *cursor, uint64_t n) { return 0; }
+float blood_ui_measure_text(uint64_t host, const uint8_t *text, uint64_t n, float size, uint64_t weight,
+                            const uint8_t *family, uint64_t len) { return 0; }
+uint64_t blood_ui_font_metrics(uint64_t host, float size, uint64_t face, float *out, uint64_t len) { return 0; }

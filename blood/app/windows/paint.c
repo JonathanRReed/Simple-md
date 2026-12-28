@@ -1,5 +1,5 @@
 // Keep Clang's packed vector types on the C side of the host ABI.
-#include "../../pkg/ui/ui_host_abi.h"
+#include <ui_host_abi.h>
 #include <stdlib.h>
 #include <string.h>
 

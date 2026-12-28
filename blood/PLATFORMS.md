@@ -79,14 +79,15 @@ rendered the comparison pages during the package run.
 
 ### The app in Wine
 
-The entry is `app.main`. Blood 0.0.23 drops the exported CPU painter
-when it emits IR without a native caller. As in the earlier object check,
-`windows/emit-app` adds a one-pixel call to `paint_rows` in the build
-copy, then restores that copy. The Windows build executes that call at
-startup. The ordinary app and Mac builds have no probe.
+The entry is `app.main`. With a Windows C source in the package's Link
+list, Blood emits `sm_paint` in the IR. Without one, even a tiny program
+with an unused export drops it. The build checks for the definition.
+It no longer changes the source or paints a pixel at startup. I checked
+selection, copying, save refusal, light and dark rendering and the 1x and
+2x window proof in Wine 9. No Windows PC has run this build.
 
 Run from blood on the Mac, then copy `build/windows-app`, `windows`,
-`app/windows` and the host ABI headers under `pkg/ui` to the Linux box.
+`app/windows`, `app/shared` and the host ABI headers under `pkg/ui` to the Linux box.
 Use the same toolchain as the console probe, plus python3-pil and
 fonts-dejavu-core. I used a private Wine prefix on the disposable box.
 

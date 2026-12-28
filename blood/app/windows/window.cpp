@@ -28,7 +28,7 @@ struct Order {
     int tag;
     u64 host, len;
 };
-static std::deque<Order> orders;
+static std::deque<std::pair<Order, string>> orders;
 extern "C" void unavailable(const char *);
 #include "desktop.inc"
 extern "C" {
@@ -44,10 +44,28 @@ void sm_pump(double seconds) {
         Sleep(seconds * 1000);
 }
 u64 sm_key() { return active; }
-u32 sm_take(Order *out, u8 *, u64) {
+static void request_default() { post(23, 1, 0); }
+#include "../shared/default.inc"
+static string next_open;
+void sm_test_open(const u8 *a, size_t n, const u8 *b, size_t m) {
+    if (!offscreen || !n)
+        return;
+    post(2, 0, 0, string((const char *)a, n));
+    if (m)
+        next_open.assign((const char *)b, m);
+}
+u32 sm_take(Order *out, u8 *text, u64 cap) {
     if (orders.empty())
         return 0;
-    *out = orders.front();
+    *out = orders.front().first;
+    if (out->len && out->len <= cap)
+        memcpy(text, orders.front().second.data(), out->len);
+    else
+        out->len = 0;
+    if (out->kind == 2 && !next_open.empty()) {
+        post(2, 0, 0, std::move(next_open));
+        next_open.clear();
+    }
     orders.pop_front();
     return 1;
 }
@@ -337,12 +355,12 @@ void sm_menu(const u8 *title, size_t n, int, u32) {
 }
 void sm_menu_again(const u8 *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int tag, const u8 *title, size_t n, const u8 *key, size_t m, u32 mods) {
-    if (building < 0)
+    if (building == -1)
         return;
     for (auto &[id, s] : windows)
         s.menu_dirty = true;
     auto code = wide(key, m);
-    menus[building].items.push_back(
+    (building == -2 ? popup : menus[building]).items.push_back(
         {tag, code.empty() ? 0 : towlower(code[0]), mods, wide(title, n), !(mods & 32), false});
 }
 void sm_state(int tag, u32 enabled, u32 on) {
@@ -362,7 +380,16 @@ void sm_state(int tag, u32 enabled, u32 on) {
         }
 }
 void sm_recent(const u8 *, size_t, int) {}
-void sm_popup() { building = -1; }
+void sm_popup() {
+    building = -2;
+    popup.items.clear();
+}
+u32 sm_context_item(int tag) {
+    for (auto &item : popup.items)
+        if (item.tag == tag)
+            return item.enabled;
+    return 0;
+}
 void sm_popup_show(u64, float, float) { unavailable("Context menu"); }
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
                     const u8 *, size_t, const u8 *, size_t, u32) {
