@@ -55,17 +55,51 @@ extern "C" void smt_connect() {
     factory->CreateRenderingParams(&params);
     factory->GetGdiInterop(&interop);
 }
+static bool installed(const wstring &family) {
+    static IDWriteFontCollection *fonts;
+    if (!fonts && (!factory || FAILED(factory->GetSystemFontCollection(&fonts))))
+        return false;
+    UINT32 index;
+    BOOL found;
+    return SUCCEEDED(fonts->FindFamilyName(family.c_str(), &index, &found)) && found;
+}
+extern "C" u32 sm_has_family(const u8 *name, size_t n) {
+    smt_connect();
+    auto face = wide(name, n);
+    if (face == L"system-ui" || face == L"ui-serif" || face == L"sans-serif" ||
+        face == L"serif" || face == L"ui-monospace")
+        return 1;
+    const char *list = getenv("SIMPLEMD_BLOOD_TEST_FAMILIES");
+    if (list && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && !face.empty())
+        return (L"|" + wide(list, strlen(list)) + L"|").find(L"|" + face + L"|") != wstring::npos;
+    return installed(face);
+}
+
+static wstring choose(std::initializer_list<const wchar_t *> names) {
+    for (auto name : names)
+        if (installed(name))
+            return name;
+    return L"Arial";
+}
+static wstring resolve(const wstring &name) {
+    if (name == L"mono" || name == L"ui-monospace" || name == L"SF Mono" || name == L"Menlo" || name == L"Monaco") {
+        static auto mono = choose({L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New"});
+        return mono;
+    }
+    if (name == L"serif" || name == L"ui-serif" || name == L"Charter" || name == L"New York" || name == L"Iowan Old Style") {
+        static auto serif = choose({L"Sitka Text", L"Constantia", L"Georgia", L"DejaVu Serif", L"Times New Roman"});
+        return serif;
+    }
+    if (name != L"sans" && name != L"sans-serif" && name != L"system-ui" && installed(name))
+        return name;
+    static auto sans = choose({L"Segoe UI Variable", L"Segoe UI", L"DejaVu Sans", L"Arial"});
+    return sans;
+}
 extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags, Font *out) {
     smt_connect();
     if (!factory)
         return 0;
-    wstring family = wide(name, n);
-    if (family.find(L"mono") != wstring::npos)
-        family = L"DejaVu Sans Mono";
-    else if (family == L"serif" || family == L"ui-serif" || family == L"New York" || family == L"Charter")
-        family = L"DejaVu Serif";
-    else if (family == L"sans" || family == L"sans-serif" || family == L"system-ui")
-        family = L"DejaVu Sans";
+    auto family = resolve(wide(name, n));
     auto style = flags & 1 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
     auto bold = DWRITE_FONT_WEIGHT(weight);
     for (auto &f : faces)
@@ -205,10 +239,10 @@ extern "C" float smt_caret(u32 id, u32 i, u32 at) {
     auto &line = t->lines[i];
     if (at >= line.to)
         return line.width;
-    DWRITE_HIT_TEST_METRICS hit;
+    DWRITE_HIT_TEST_METRICS hit{};
     float x = 0, y;
     u32 offset = t->units(std::max(line.from, at));
-    if (FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)))
+    if (FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
         return t->advances[offset] - t->advances[t->units(line.from)];
     return x;
 }
@@ -216,9 +250,10 @@ extern "C" u32 smt_at(u32 id, u32 i, float x) {
     auto t = lookup(id);
     if (!t || i >= t->lines.size())
         return 0;
-    BOOL trailing, inside;
+    BOOL trailing = FALSE, inside = FALSE;
     DWRITE_HIT_TEST_METRICS hit{};
-    if (FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit))) {
+    if (FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
+        !hit.length || u64(hit.textPosition) + hit.length >= t->bytes.size()) {
         auto &line = t->lines[i];
         u32 first = t->units(line.from), end = t->units(line.to);
         const auto &a = t->advances;
@@ -246,7 +281,7 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
     DWRITE_HIT_TEST_METRICS hits[32];
     UINT32 count = 0;
     if (FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
-                                           &count))) {
+                                           &count)) || !count) {
         out[0] = smt_caret(id, i, from);
         out[1] = smt_caret(id, i, to);
         return 2;
@@ -392,17 +427,4 @@ extern "C" u64 smt_word(const u8 *p, u64 n, u32 at) {
     } else if (IS_HIGH_SURROGATE(word[a]))
         b++;
     return (u64(utf8(word.data(), a).size()) << 32) | utf8(word.data(), b).size();
-}
-
-static bool installed(const wstring &family) {
-    static IDWriteFontCollection *fonts;
-    if (!fonts && (!factory || FAILED(factory->GetSystemFontCollection(&fonts))))
-        return false;
-    UINT32 index;
-    BOOL found;
-    return SUCCEEDED(fonts->FindFamilyName(family.c_str(), &index, &found)) && found;
-}
-extern "C" u32 sm_has_family(const u8 *name, size_t n) {
-    smt_connect();
-    return installed(wide(name, n));
 }

@@ -108,7 +108,7 @@ uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAS
 uint32_t sm_always_scroll(void) { return 0; }
 uint32_t sm_reduce_motion(void) { return 0; }
 uint64_t sm_seconds(void) { return time(NULL); }
-uint32_t sm_accent(void) { return 0x2468ce; }
+uint32_t sm_accent(void) { return getenv("SIMPLEMD_BLOOD_TEST_ACCENT") && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") ? 0xc04012 : 0x2468ce; }
 uint32_t sm_dark(void) { return 0; }
 void sm_capture(uint64_t host) {}
 uint32_t sm_open_link(const uint8_t *url, size_t n) {
