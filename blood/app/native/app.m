@@ -230,7 +230,11 @@ uint32_t sm_increase_contrast(void) {
 }
 
 uint32_t sm_always_scroll(void) { return NSScroller.preferredScrollerStyle==NSScrollerStyleLegacy; }
-uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+uint32_t sm_reduce_motion(void) {
+    const char *setting=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
+    if (privateFind && setting && getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) return !strcmp(setting,"1");
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
 
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
@@ -703,6 +707,24 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"mode-key"] || [step isEqual:@"mode-focus"]) {
+            SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+            SmModes *modes=bar.modes;
+            if (!modes || modes.hidden || bar.hidden) return 0;
+            if ([step isEqual:@"mode-focus"])
+                return w.firstResponder==modes && modes.selectedSegment==value.integerValue;
+            if (![w makeFirstResponder:modes]) return 0;
+            [modes keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:value.intValue]];
+            return 1;
+        }
+        if ([step isEqual:@"ax-choice"] || [step isEqual:@"ax-task"]) {
+            id<NSAccessibility> focus=[v accessibilityFocusedUIElement];
+            if (!focus || !focus.accessibilityFocused) return 0;
+            if ([step isEqual:@"ax-choice"]) return [focus.accessibilityRole isEqual:NSAccessibilityRowRole] &&
+                focus.accessibilitySelected && [focus.accessibilityLabel isEqual:value];
+            return [focus.accessibilityRole isEqual:NSAccessibilityCheckBoxRole] && [focus.accessibilityTitle isEqual:value];
+        }
         if ([step isEqual:@"toolbar"]) {
             SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
             NSInteger width=value.integerValue;
