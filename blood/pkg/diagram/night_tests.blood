@@ -40,3 +40,10 @@ test "diagram.timeline stacks long chronologies unless the author specified LR" 
     assert d.scene.width<700.0 && wide.scene.width>700.0
     assert d.scene.labels[1].y+d.scene.labels[1].h<d.scene.labels[2].y
 }
+
+test "diagram.journey keeps every score and participant in a narrow plot" {
+    let d=example("journey\nsection Visit\n${"Take the next tour: 3: Sam, Ann\n".repeat(10)}")
+    assert d.error=="" && d.scene.width<=700.0 && d.items.len()==10
+    assert (d.scene.labels.filter { l => l.text=="Sam, Ann" }).len()==10
+    assert d.scene.labels[6].y<d.scene.labels[8].y
+}
