@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Compile and run store + session native test suites under Wine."""
+
+from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+work = root / "build/windows-store-tests"
+work.mkdir(parents=True, exist_ok=True)
+headers = re.compile(r'^test "((?:[^"\\]|\\.)*)" *(\(seed: u64\))? *\{', re.M)
+env = dict(os.environ, BLOOD_CPU="x86-64")
+pkg_cache = Path(os.environ.get("SIMPLEMD_BLOOD_ROOT", str(Path.home() / ".t3/projects/simple-md-blood"))) / "cache/pkgs"
+
+def copy_pkg(src_dir: Path, dst_dir: Path):
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns("build", "bench", "workspace.blood", "package.lock", "*_tests.blood"))
+
+def build_suite(target: str):
+    ws = work / f"{target}-ws"
+    if ws.exists():
+        shutil.rmtree(ws)
+    ws.mkdir(parents=True)
+    if target == "session":
+        shutil.copyfile(root / "pkg/session/alone.lock", ws / "package.lock")
+    members = ["text", "store"] if target == "store" else ["text", "markdown", "code", "page", "store", "session"]
+    for m in members:
+        copy_pkg(root / "pkg" / m, ws / "pkg" / m)
+
+    # For store, make verify a local path dep from cache so package.lock stays untouched.
+    if target == "store":
+        verify_candidates = list(pkg_cache.glob("*verify*")) + list(pkg_cache.glob("*/pkg/verify"))
+        verify_src = None
+        for c in pkg_cache.rglob("package.blood"):
+            if 'name: "verify"' in c.read_text():
+                verify_src = c.parent
+                break
+        assert verify_src, f"verify package not found in {pkg_cache}"
+        shutil.copytree(verify_src, ws / "pkg/verify")
+
+    (ws / "workspace.blood").write_text('Workspace { members: ["pkg/*"] }\n')
+    tdir = ws / "pkg" / target
+    errors = "std.sys.IoError, std.sys.Nonzero, text.Refused, store.Problem, std.Malformed"
+    f = tdir / "package.blood"
+    src = f.read_text()
+    src = re.sub(r"^    (?:test_)?caps: .*\n", "", src, flags=re.M)
+    src = re.sub(r"^    test_deps: .*\n", "", src, flags=re.M)
+    if target == "store":
+        src = src.replace(
+            'deps: [Dep { name: "text", source: .Path { path: "../text" } }]',
+            'deps: [Dep { name: "text", source: .Path { path: "../text" } }, Dep { name: "verify", source: .Path { path: "../verify" } }]',
+        )
+    else:
+        src = src.replace(
+            'Dep { name: "store", source: .Path { path: "../store" }, allow_ffi: true }',
+            'Dep { name: "store", source: .Path { path: "../store" }, allow_ffi: true }\n        Dep { name: "page", source: .Path { path: "../page" } }',
+        )
+    src = src.replace(
+        "Package {",
+        f'Package {{\n    entry: "{target}.main"\n    caps: [.Env, .Fs, .Stdio, .Process, .Clock, .Scheduler]',
+    )
+    f.write_text(src)
+
+    calls = []
+
+    def make_fn(match):
+        label = match.group(1)
+        seed = match.group(2)
+        fn = "wine_case_" + str(len(calls))
+        safe = label.replace('"', '\\"')
+        if seed:
+            calls.append(f'std.sys.Stdio.write_out("RUN {safe}\\n")?; for seed in 0..8 {{ {fn}(seed)? }}')
+        else:
+            calls.append(f'std.sys.Stdio.write_out("RUN {safe}\\n")?; {fn}()?')
+        native = "Native, Disk" if target == "store" else "store.Native, store.Disk"
+        return (
+            f"fn {fn}{seed or '()'} needs {{ {native}, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks }} "
+            f"fails {{ {errors} }} {{"
+        )
+
+    for tf in sorted((root / "pkg" / target).glob("*_tests.blood")):
+        if tf.name == "model_tests.blood":
+            continue
+        body_src = tf.read_text()
+        body = re.sub(r"^@timeout\([^)]*\)\n", "", body_src, flags=re.M)
+        body = body.replace("provide { std.sys.Host }", "if true")
+        body = re.sub(r"provide \{\s*std\.sys\.Host,\s*(?:std\.os\.Libc,\s*)?(?:store\.)?Native,\s*(?:store\.)?Mac(?:,\s*std\.tasks\.PoolTasks)?\s*\}", "if true", body)
+        body = re.sub(r"provide \{\s*std\.sys\.Host,\s*(?:std\.os\.Libc,\s*)?(?:store\.)?Native,\s*", "provide { ", body)
+        body = re.sub(r"provide \{\s*std\.sys\.Host,\s*(?:std\.os\.Libc,\s*)?", "provide { ", body)
+        body = re.sub(r",\s*std\.tasks\.PoolTasks\b", "", body)
+        body = re.sub(
+            r"(\w+\.find\([^)]*\))\?(?!\?)", r"(\1 ?? { assert false; return })", body
+        )
+        body, n = headers.subn(make_fn, body)
+        assert n == len(re.findall(r"^test ", body_src, re.M)), tf
+        (tdir / ("wine_" + tf.name.replace("_tests", ""))).write_text(body)
+
+    print(target, len(calls), "tests", flush=True)
+    native = "Native, Mac" if target == "store" else "store.Native, store.Mac"
+    main = (
+        f"namespace {target}\n"
+        f"pub fn main() fails {{ {errors} }} {{\n"
+        f"    provide {{ std.sys.Host, std.os.Libc, {native}, std.tasks.PoolTasks }} {{\n"
+    )
+    for call in calls:
+        main += f"        {call}\n"
+    main += (
+        f'        std.sys.Stdio.write_out("{target} {len(calls)} passed\\n")?\n'
+        f"    }}\n"
+        f"}}\n"
+    )
+    (tdir / "wine.blood").write_text(main)
+
+    subprocess.run([root / "bloodw", "check"], check=True, env=env, cwd=ws)
+    ir = work / f"{target}-ir"
+    subprocess.run(
+        [
+            root / "bloodw",
+            "build",
+            f"{target}.main",
+            "--release",
+            "--target",
+            "x86_64-pc-windows-msvc",
+            "--emit",
+            "ir",
+            "-o",
+            str(ir),
+        ],
+        check=True,
+        env=env,
+        cwd=ws,
+    )
+    win_obj = work / "windows.o"
+    subprocess.run(
+        [
+            "clang-18",
+            "--target=x86_64-w64-windows-gnu",
+            "-std=gnu17",
+            "-O2",
+            "-Wall",
+            "-Werror",
+            "-c",
+            str(root / "pkg/store/native/windows.c"),
+            "-o",
+            str(win_obj),
+        ],
+        check=True,
+    )
+    exe = work / f"{target}-tests.exe"
+    subprocess.run(
+        [str(root / "windows/link"), str(ir), str(exe), str(win_obj), "-ladvapi32"],
+        check=True,
+        cwd=root,
+    )
+    print("Built", exe, flush=True)
+
+
+for suite in sys.argv[1:] or ["store", "session"]:
+    build_suite(suite)

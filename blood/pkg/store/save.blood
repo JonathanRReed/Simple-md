@@ -39,9 +39,19 @@ pub struct Notice {
     pub lost_attributes: Vec<str> = []
 }
 
+priv fn is_sep(b: u8) -> bool { b == '/' || (std.os.target_os() == 2u8 && b == '\\') }
+
+priv fn abs_path(path: str) -> bool {
+    if path.starts_with("/") { return true }
+    if std.os.target_os() != 2u8 || path.len() < 3 { return false }
+    let c = path.byte(0)
+    let drive = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+    drive && path.byte(1) == ':' && is_sep(path.byte(2))
+}
+
 priv fn folder(path: str) -> str {
     let i = path.len()
-    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    while i > 0 && !is_sep(path.byte(i - 1)) { i -= 1 }
     if i == 0 { "." } else if i == 1 { "/" } else { path[0..i - 1].clone() }
 }
 
@@ -128,8 +138,14 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { D
     Disk.remove_version(old,base.id) catch { _ => fail .Conflict(old.clone()) }
 }
 
+priv fn same_path(a: str, b: str) -> bool {
+    if a == b { return true }
+    if std.os.target_os() != 2u8 { return false }
+    a.replace("\\", "/") == b.replace("\\", "/")
+}
+
 priv fn unchanged(now: File, base: File) -> bool {
-    now.resolved == base.resolved && now.id == base.id && now.bytes == base.bytes
+    same_path(now.resolved, base.resolved) && now.id == base.id && now.bytes == base.bytes
 }
 
 priv fn same_payload(now: File, data: Vec<u8>, expected: Identity) -> bool {
@@ -203,7 +219,7 @@ pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem 
 pub fn move_unless_stopped(base: File, target: str, stop: Option<view Stop>) -> File needs { Disk } fails { Problem } {
     if base.id.links != 1 || base.id.writable == 0 { fail .ReadOnly }
     if !unchanged(open(base.path)?, base) { fail .Conflict(base.path.clone()) }
-    if base.path != base.resolved { fail .Unsupported }
+    if !same_path(base.path, base.resolved) { fail .Unsupported }
     if cancelled(stop) { fail .Cancelled }
     Disk.publish(base.path, target, .Exclusive)?
     Disk.sync(folder(target)) catch { _ => fail .Conflict(target.clone()) }
@@ -220,7 +236,7 @@ pub fn move_unless_stopped(base: File, target: str, stop: Option<view Stop>) -> 
 /// Reuse a sibling image. For a selected image elsewhere, publish a copy
 /// under an unused name using the same exclusive creation as Save As.
 pub fn import_image(document: str, path: str) -> str needs { Disk } fails { Problem } {
-    if document.is_empty() || !path.starts_with("/") { fail .InvalidPath }
+    if document.is_empty() || !abs_path(path) { fail .InvalidPath }
     let src = open(path)?
     let dir = folder(document)
     let base = folder(src.resolved)

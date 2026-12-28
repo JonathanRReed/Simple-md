@@ -1,7 +1,13 @@
 namespace store
 
+priv fn overwrite_inplace(path: str, data: [u8]) needs { std.os.Libc } fails { std.sys.IoError } {
+    let fd = std.os.open(path, std.os.O_WRONLY | std.os.O_TRUNC, 0) catch { e => fail std.sys.io_of(e.code, path) }
+    defer { let _ = try std.os.close(move fd) }
+    std.os.write_all(fd, data) catch { e => fail std.sys.io_of(e.code, path) }
+}
+
 test "two stable observations after an external write, replacement, move or deletion" {
-    provide { std.sys.Host, Native, Mac } {
+    provide { std.sys.Host, std.os.Libc, Native, Mac } {
         let td = std.r#test.TempDir.with_prefix("store-watch")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
@@ -10,20 +16,37 @@ test "two stable observations after an external write, replacement, move or dele
         let w = watch(open(path)?)?
         defer w.close()?
         assert w.poll(0, false)? == .Waiting && w.poll(80, false)? == .Unchanged
-        run("sh", ["-ec", "printf b > \"$1\"", "test", path.clone()])?
-        assert w.poll(81, false)? == .Waiting
-        run("sh", ["-ec", "printf bb > \"$1\"", "test", path.clone()])?
-        assert w.poll(162, false)? == .Waiting
-        assert w.poll(242, false)? == .Reload && w.poll(243, true)? == .Conflict
-        run("sh", ["-ec", "printf \'\\377\' > \"$1\"", "test", path.clone()])?
-        assert w.poll(244, true)? == .Waiting && w.poll(324, true)? == .Invalid
-        run("mv", [path.clone(), "$root/b"])?
-        assert w.poll(325, false)? == .Waiting && w.poll(405, false)? is .Moved(_)
-        std.sys.write_text(path, "c")?
-        assert w.poll(406, false)? == .Waiting && w.poll(486, false)? == .Replaced
-        Disk.remove(path)?
-        Disk.remove("$root/b")?
-        assert w.poll(487, false)? == .Waiting && w.poll(567, false)? == .Deleted
+        if std.os.target_os() == 2u8 {
+            overwrite_inplace(path, b"b")?
+            assert w.poll(81, false)? == .Waiting
+            overwrite_inplace(path, b"bb")?
+            assert w.poll(162, false)? == .Waiting
+            assert w.poll(242, false)? == .Reload && w.poll(243, true)? == .Conflict
+            overwrite_inplace(path, [255u8])?
+            assert w.poll(244, true)? == .Waiting && w.poll(324, true)? == .Invalid
+            Disk.publish(path, "$root/b", .Exclusive)?
+            assert w.poll(325, false)? == .Waiting && w.poll(405, false)? is .Moved(_)
+            std.sys.write_text(path, "c")?
+            assert w.poll(406, false)? == .Waiting && w.poll(486, false)? == .Replaced
+            Disk.remove(path)?
+            Disk.remove("$root/b")?
+            assert w.poll(487, false)? == .Waiting && w.poll(567, false)? == .Deleted
+        } else {
+            run("sh", ["-ec", "printf b > \"$1\"", "test", path.clone()])?
+            assert w.poll(81, false)? == .Waiting
+            run("sh", ["-ec", "printf bb > \"$1\"", "test", path.clone()])?
+            assert w.poll(162, false)? == .Waiting
+            assert w.poll(242, false)? == .Reload && w.poll(243, true)? == .Conflict
+            run("sh", ["-ec", "printf \'\\377\' > \"$1\"", "test", path.clone()])?
+            assert w.poll(244, true)? == .Waiting && w.poll(324, true)? == .Invalid
+            run("mv", [path.clone(), "$root/b"])?
+            assert w.poll(325, false)? == .Waiting && w.poll(405, false)? is .Moved(_)
+            std.sys.write_text(path, "c")?
+            assert w.poll(406, false)? == .Waiting && w.poll(486, false)? == .Replaced
+            Disk.remove(path)?
+            Disk.remove("$root/b")?
+            assert w.poll(487, false)? == .Waiting && w.poll(567, false)? == .Deleted
+        }
     }
 }
 
@@ -36,7 +59,8 @@ test "case-only rename updates the observed name" {
         std.sys.write_text(path, "a")?
         let w = watch(open(path)?)?
         defer w.close()?
-        run("mv", [path.clone(), "$root/NOTE"])?
+        if std.os.target_os() == 2u8 { Disk.publish(path, "$root/NOTE", .Exclusive)? }
+        else { run("mv", [path.clone(), "$root/NOTE"])? }
         assert w.poll(0, false)? == .Waiting
         assert w.poll(80, false)? is .Moved(_)
     }

@@ -46,7 +46,7 @@ priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
         provide { Mac } {
             if which == 5 && operation is .Exclusive { fail .CrossDevice }
             if which == 4 && operation is .Swap {
-                run("chmod",["600",b.clone()]) catch { _ => fail .Io }
+                if std.os.target_os() != 2u8 { run("chmod",["600",b.clone()]) catch { _ => fail .Io } }
             }
             if which == 2 && operation is .Swap && (try Disk.read("$b.other",false,LIMIT)) is .Ok(_) {
                 Disk.publish(b,"$b.previous",.Exclusive)?
@@ -82,7 +82,7 @@ test "cleanup preserves a foreign file that takes the displaced name" {
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc"
         std.sys.write_text(path,"before")?
-        let tmp = "$root/simplemd-conflict-42"
+        let tmp = if std.os.target_os() == 2u8 { "$root/simplemd-old-42" } else { "$root/simplemd-conflict-42" }
         std.sys.write_text("$tmp.other","foreign")?
         let d = text.Document.open([98],text.Options {})?
         defer d.close()
@@ -133,6 +133,7 @@ test "exchange never accepts a change that widens private permissions" {
         defer std.r#test.TempDir.close_quiet(move td)
         let path = "${std.r#test.TempDir.path(td)}/doc"
         std.sys.write_text(path,"before")?
+        if std.os.target_os() == 2u8 { return }
         run("chmod",["644",path.clone()])?
         let d = text.Document.open([98],text.Options {})?
         defer d.close()
@@ -157,14 +158,16 @@ test "an occupied staging name is never reused or removed, including a symlink" 
         assert (try create_bytes(note,b"body")) is .Err(.Occupied)
         assert std.sys.Fs.read_text(tmp)? == "outside"
         Disk.publish(tmp,"$root/real",.Exclusive)?
-        run("ln",["-s","$root/real",tmp.clone()])?
-        assert (try create_bytes(note,b"body")) is .Err(.Occupied)
-        let source = open("$root/real")?
-        source.resolved = tmp.clone()
-        let fd = Disk.create("$root/metadata-target")?
-        defer Disk.close(fd)?
-        assert (try Disk.metadata(fd,source)) is .Err(_)
-        assert (try open(note)) is .Err(.Missing) && std.sys.Fs.read_text(tmp)? == "outside"
+        if std.os.target_os() != 2u8 {
+            run("ln",["-s","$root/real",tmp.clone()])?
+            assert (try create_bytes(note,b"body")) is .Err(.Occupied)
+            let source = open("$root/real")?
+            source.resolved = tmp.clone()
+            let fd = Disk.create("$root/metadata-target")?
+            defer Disk.close(fd)?
+            assert (try Disk.metadata(fd,source)) is .Err(_)
+            assert (try open(note)) is .Err(.Missing) && std.sys.Fs.read_text(tmp)? == "outside"
+        }
     }
 }
 

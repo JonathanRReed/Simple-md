@@ -75,7 +75,8 @@ fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
         // Only the capitals changed. The old name still opens this very file.
-        if !same || base.path != base.resolved || file.resolved.lower() != base.resolved.lower() { fail .ReadOnly }
+        let same_sep = std.os.target_os() == 2u8 && base.path.replace("\\", "/") == base.resolved.replace("\\", "/")
+        if !same || (base.path != base.resolved && !same_sep) || file.resolved.lower() != base.resolved.lower() { fail .ReadOnly }
         file.path = file.resolved.clone()
     }
     if file.id.links != base.id.links { fail .ReadOnly }
@@ -239,7 +240,8 @@ pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.
 /// Only direct, singly linked files can follow an external rename.
 pub fn Session.tracked(s: Session) -> Option<store.Identity> {
     let .Some(f) = s.base else { return .None }
-    if f.path != f.resolved || f.id.links != 1 { return .None }
+    let same_sep = std.os.target_os() == 2u8 && f.path.replace("\\", "/") == f.resolved.replace("\\", "/")
+    if (f.path != f.resolved && !same_sep) || f.id.links != 1 { return .None }
     .Some(f.id.clone())
 }
 

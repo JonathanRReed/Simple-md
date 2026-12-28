@@ -6,7 +6,8 @@
 #include <errno.h>
 #include <stdio.h>
 static int ack;
-int proof_run(void) {
+int proof_run(const char *root, size_t len) {
+    (void)root; (void)len;
     int p[2], status;
     if (pipe(p)) abort();
     pid_t pid = fork();

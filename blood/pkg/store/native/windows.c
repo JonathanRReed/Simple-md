@@ -1,0 +1,1130 @@
+#define WIN32_LEAN_AND_MEAN
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <bcrypt.h>
+#include <aclapi.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <wchar.h>
+#include <wctype.h>
+
+typedef struct {
+    uint64_t device, inode, size;
+    int64_t modified, changed, created;
+    uint64_t mode, links, writable;
+} Identity;
+
+// High byte-range offset for mandatory LockFileEx journal locks (beyond the 512 MiB draft cap)
+// so ReadFile on real journal bytes (0..512 MiB) is never blocked by another handle's lock.
+#define SMD_LOCK_OFFSET 0x40000000UL
+
+static int win_error(DWORD e) {
+    switch (e) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+        case ERROR_INVALID_DRIVE:
+        case ERROR_BAD_NETPATH:
+            return -1;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_WRITE_PROTECT:
+        case ERROR_CURRENT_DIRECTORY:
+            return -2;
+        case ERROR_DISK_FULL:
+        case ERROR_HANDLE_DISK_FULL:
+            return -3;
+        case ERROR_FILE_EXISTS:
+        case ERROR_ALREADY_EXISTS:
+            return -4;
+        case ERROR_NOT_SUPPORTED:
+        case ERROR_CALL_NOT_IMPLEMENTED:
+        case ERROR_INVALID_FUNCTION:
+            return -5;
+        case ERROR_SHARING_VIOLATION:
+        case ERROR_LOCK_VIOLATION:
+        case ERROR_BUSY:
+        case ERROR_CANT_RESOLVE_FILENAME:
+            return -6;
+        case ERROR_DIRECTORY:
+        case ERROR_CANT_ACCESS_FILE:
+            return -7;
+        case ERROR_INVALID_NAME:
+        case ERROR_FILENAME_EXCED_RANGE:
+        case ERROR_BAD_PATHNAME:
+            return -8;
+        case ERROR_NOT_SAME_DEVICE:
+            return -10;
+        default:
+            return -9;
+    }
+}
+
+typedef struct {
+    HANDLE h;
+    uint64_t device, inode;
+    int is_reader;
+    int removed;
+    int keep_drive;
+} HandleSlot;
+
+static SRWLOCK slot_lock = SRWLOCK_INIT;
+static HandleSlot *slots;
+static size_t slot_cap;
+
+static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, int keep_drive) {
+    AcquireSRWLockExclusive(&slot_lock);
+    for (size_t i = 1; i < slot_cap; i++) {
+        if (!slots[i].h || slots[i].h == INVALID_HANDLE_VALUE) {
+            slots[i] = (HandleSlot){h, device, inode, is_reader, 0, keep_drive};
+            ReleaseSRWLockExclusive(&slot_lock);
+            return (int)i;
+        }
+    }
+    size_t next = slot_cap ? slot_cap * 2 : 64;
+    HandleSlot *grown = (HandleSlot *)realloc(slots, next * sizeof(HandleSlot));
+    if (!grown) {
+        ReleaseSRWLockExclusive(&slot_lock);
+        return -9;
+    }
+    memset(grown + slot_cap, 0, (next - slot_cap) * sizeof(HandleSlot));
+    size_t idx = slot_cap ? slot_cap : 1;
+    slots = grown;
+    slot_cap = next;
+    slots[idx] = (HandleSlot){h, device, inode, is_reader, 0, keep_drive};
+    ReleaseSRWLockExclusive(&slot_lock);
+    return (int)idx;
+}
+
+static void slot_mark_removed(uint64_t device, uint64_t inode) {
+    AcquireSRWLockExclusive(&slot_lock);
+    for (size_t i = 1; i < slot_cap; i++) {
+        if (slots[i].h && slots[i].h != INVALID_HANDLE_VALUE &&
+            slots[i].device == device && slots[i].inode == inode) {
+            slots[i].removed = 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&slot_lock);
+}
+
+static HANDLE slot_get(int fd) {
+    if (fd <= 0) return INVALID_HANDLE_VALUE;
+    AcquireSRWLockShared(&slot_lock);
+    HANDLE h = (size_t)fd < slot_cap && slots[fd].h ? slots[fd].h : INVALID_HANDLE_VALUE;
+    ReleaseSRWLockShared(&slot_lock);
+    return h;
+}
+
+static HANDLE slot_take(int fd) {
+    if (fd <= 0) return INVALID_HANDLE_VALUE;
+    AcquireSRWLockExclusive(&slot_lock);
+    HANDLE h = INVALID_HANDLE_VALUE;
+    if ((size_t)fd < slot_cap && slots[fd].h) {
+        h = slots[fd].h;
+        slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0};
+    }
+    ReleaseSRWLockExclusive(&slot_lock);
+    return h;
+}
+
+static uint64_t ft_u64(FILETIME t) {
+    return ((uint64_t)t.dwHighDateTime << 32) | (uint64_t)t.dwLowDateTime;
+}
+
+static int same(Identity a, Identity b) {
+    return a.device == b.device && (a.inode == b.inode || !a.size) && a.size == b.size &&
+        a.modified == b.modified && a.changed == b.changed && a.links == b.links && a.mode == b.mode;
+}
+
+static int has_dot_segments(const wchar_t *p) {
+    const wchar_t *q = p;
+    while (*q) {
+        if (q[0] == L'\\' && q[1] == L'.') {
+            if (q[2] == 0 || q[2] == L'\\' || (q[2] == L'.' && (q[3] == 0 || q[3] == L'\\')))
+                return 1;
+        }
+        q++;
+    }
+    return 0;
+}
+
+// Convert UTF-8 path (slash path on current drive, drive-letter path, or relative)
+// into a Win32 wide path, using the \\?\ extended prefix for long paths (> 240 chars).
+static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int require_abs) {
+    if (!n || n >= 32760 || memchr(s, 0, n)) return 0;
+    wchar_t raw[32768];
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, (int)n, raw, 32767);
+    if (wlen <= 0 || wlen >= 32767) return 0;
+    raw[wlen] = 0;
+    int has_drive = wlen >= 3 && iswalpha(raw[0]) && raw[1] == L':' && (raw[2] == L'/' || raw[2] == L'\\');
+    for (int i = 0; i < wlen; i++) {
+        wchar_t c = raw[i];
+        if (c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') return 0;
+        if (c == L':' && !(has_drive && i == 1)) return 0;
+    }
+    if (wlen >= 2 && (raw[0] == L'/' || raw[0] == L'\\') && (raw[1] == L'/' || raw[1] == L'\\')) return 0;
+    if (require_abs && raw[0] != L'/' && !has_drive) return 0;
+    for (int i = 0; i < wlen; i++) {
+        if (raw[i] == L'/') raw[i] = L'\\';
+    }
+    wchar_t cwd[32768];
+    DWORD cwd_len = GetCurrentDirectoryW(32768, cwd);
+    if (cwd_len < 3 || cwd_len >= 32768 || cwd[1] != L':') return 0;
+
+    wchar_t full[32768];
+    size_t flen = 0;
+    if (has_drive && !has_dot_segments(raw + 2)) {
+        if ((size_t)wlen + 8 >= cap) return 0;
+        memcpy(full, raw, ((size_t)wlen + 1) * sizeof(wchar_t));
+        flen = (size_t)wlen;
+    } else if (raw[0] == L'\\' && !has_dot_segments(raw)) {
+        if ((size_t)wlen + 8 >= cap) return 0;
+        full[0] = cwd[0];
+        full[1] = L':';
+        memcpy(full + 2, raw, ((size_t)wlen + 1) * sizeof(wchar_t));
+        flen = (size_t)wlen + 2;
+    } else {
+        DWORD got = GetFullPathNameW(raw, 32760, full, NULL);
+        if (!got || got >= 32760) return 0;
+        flen = got;
+    }
+    // Strip trailing backslash except on drive root "X:\"
+    while (flen > 3 && full[flen - 1] == L'\\') full[--flen] = 0;
+    if (flen >= 240) {
+        if (flen + 5 > cap) return 0;
+        memcpy(out, L"\\\\?\\", 4 * sizeof(wchar_t));
+        memcpy(out + 4, full, (flen + 1) * sizeof(wchar_t));
+    } else {
+        if (flen + 1 > cap) return 0;
+        memcpy(out, full, (flen + 1) * sizeof(wchar_t));
+    }
+    return 1;
+}
+
+static size_t handle_final_wide_path(HANDLE h, wchar_t *out, size_t cap) {
+    if (cap < 10) return 0;
+    DWORD n = GetFinalPathNameByHandleW(h, out, (DWORD)cap, FILE_NAME_NORMALIZED);
+    if (n > 7 && n < cap && out[0] == L'\\' && out[1] == L'\\' && out[2] == L'?' && out[3] == L'\\' &&
+        out[5] == L':' && out[6] == L'\\') {
+        out[n] = 0;
+        return (size_t)n;
+    }
+    // Fallback for long paths (> 260 chars) where Wine's GetFinalPathNameByHandleW returns ERROR_MORE_DATA.
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!GetFileInformationByHandle(h, &fi)) return 0;
+    union {
+        FILE_NAME_INFO info;
+        char raw[65536];
+    } fni;
+    if (!GetFileInformationByHandleEx(h, FileNameInfo, &fni, sizeof fni)) return 0;
+    size_t chars = fni.info.FileNameLength / sizeof(wchar_t);
+    if (!chars || fni.info.FileName[0] != L'\\' || 6 + chars >= cap) return 0;
+
+    wchar_t drive = 0;
+    wchar_t cwd[32768];
+    DWORD cwd_len = GetCurrentDirectoryW(32768, cwd);
+    if (cwd_len >= 3 && cwd[1] == L':') {
+        wchar_t root[4] = {cwd[0], L':', L'\\', 0};
+        DWORD serial = 0;
+        if (GetVolumeInformationW(root, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == fi.dwVolumeSerialNumber)
+            drive = cwd[0];
+    }
+    if (!drive) {
+        DWORD serial = 0;
+        if (GetVolumeInformationW(L"C:\\", NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == fi.dwVolumeSerialNumber)
+            drive = L'C';
+    }
+    if (!drive) {
+        wchar_t drives[512];
+        DWORD dlen = GetLogicalDriveStringsW(512, drives);
+        for (const wchar_t *p = drives; dlen && p < drives + dlen && *p; p += wcslen(p) + 1) {
+            DWORD serial = 0;
+            if (GetVolumeInformationW(p, NULL, 0, &serial, NULL, NULL, NULL, 0) && serial == fi.dwVolumeSerialNumber) {
+                drive = p[0];
+                break;
+            }
+        }
+    }
+    if (!drive) return 0;
+    out[0] = L'\\'; out[1] = L'\\'; out[2] = L'?'; out[3] = L'\\';
+    out[4] = drive; out[5] = L':';
+    memcpy(out + 6, fni.info.FileName, chars * sizeof(wchar_t));
+    out[6 + chars] = 0;
+    return 6 + chars;
+}
+
+static int handle_to_utf8_path(HANDLE h, int keep_drive, char *out, size_t cap) {
+    wchar_t buf[32768];
+    size_t n = handle_final_wide_path(h, buf, 32768);
+    if (n <= 7 || n >= 32768)
+        return -8;
+    wchar_t cwd[32768];
+    DWORD cwd_len = GetCurrentDirectoryW(32768, cwd);
+    if (cwd_len < 3 || cwd_len >= 32768) return -7;
+    int same_drive = towupper(buf[4]) == towupper(cwd[0]);
+    if (!keep_drive && !same_drive) keep_drive = 1;
+    for (size_t i = 4; i < n; i++) {
+        if (buf[i] == L'\\') buf[i] = L'/';
+    }
+    const wchar_t *start = keep_drive ? (buf + 4) : (buf + 6);
+    int wcount = (int)(n - (keep_drive ? 4 : 6));
+    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, start, wcount, NULL, 0, NULL, NULL);
+    if (len <= 0 || (size_t)len >= cap) return -8;
+    int wrote = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, start, wcount, out, (int)cap - 1, NULL, NULL);
+    if (wrote <= 0) return -8;
+    out[wrote] = 0;
+    return 0;
+}
+
+static int identify_handle(HANDLE h, Identity *id, DWORD *attrs_out) {
+    BY_HANDLE_FILE_INFORMATION info;
+    memset(&info, 0, sizeof info);
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info))
+        return 0;
+    if (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+        return 0;
+    int64_t changed = 0;
+    FILE_BASIC_INFO basic;
+    if (GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof basic))
+        changed = (int64_t)basic.ChangeTime.QuadPart;
+    id->device = (uint64_t)info.dwVolumeSerialNumber;
+    id->inode = ((uint64_t)info.nFileIndexHigh << 32) | (uint64_t)info.nFileIndexLow;
+    id->size = ((uint64_t)info.nFileSizeHigh << 32) | (uint64_t)info.nFileSizeLow;
+    id->modified = (int64_t)ft_u64(info.ftLastWriteTime);
+    id->changed = changed;
+    id->created = (int64_t)ft_u64(info.ftCreationTime);
+    id->mode = (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0644;
+    id->links = (uint64_t)info.nNumberOfLinks;
+    id->writable = 0;
+    if (attrs_out) *attrs_out = info.dwFileAttributes;
+    return 1;
+}
+
+static int check_writable(const wchar_t *wpath, const char *resolved_utf8, DWORD attrs) {
+    if (attrs & FILE_ATTRIBUTE_READONLY) return 0;
+    HANDLE wh = CreateFileW(wpath, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    if (wh == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_ACCESS_DENIED || e == ERROR_WRITE_PROTECT) return 0;
+    } else {
+        CloseHandle(wh);
+    }
+    const char *slash = strrchr(resolved_utf8, '/');
+    if (slash) {
+        size_t plen = slash == resolved_utf8 ? 1 : (size_t)(slash - resolved_utf8);
+        wchar_t parent[32768];
+        if (to_wide_path(resolved_utf8, plen, parent, 32768, 0)) {
+            HANDLE dh = CreateFileW(parent, FILE_ADD_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+            if (dh == INVALID_HANDLE_VALUE) {
+                DWORD e = GetLastError();
+                if (e == ERROR_ACCESS_DENIED || e == ERROR_WRITE_PROTECT) return 0;
+            } else {
+                CloseHandle(dh);
+            }
+        }
+    }
+    return 1;
+}
+
+static int make_private_sd(SECURITY_DESCRIPTOR *sd, PACL *dacl_out) {
+    *dacl_out = NULL;
+    HANDLE tok = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 0;
+    DWORD needed = 0;
+    GetTokenInformation(tok, TokenUser, NULL, 0, &needed);
+    if (!needed) { CloseHandle(tok); return 0; }
+    TOKEN_USER *user = (TOKEN_USER *)malloc(needed);
+    if (!user || !GetTokenInformation(tok, TokenUser, user, needed, &needed)) {
+        free(user);
+        CloseHandle(tok);
+        return 0;
+    }
+    CloseHandle(tok);
+    EXPLICIT_ACCESSW ea;
+    memset(&ea, 0, sizeof ea);
+    ea.grfAccessPermissions = GENERIC_ALL;
+    ea.grfAccessMode = SET_ACCESS;
+    ea.grfInheritance = NO_INHERITANCE;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    ea.Trustee.ptstrName = (LPWSTR)user->User.Sid;
+    PACL dacl = NULL;
+    DWORD rc = SetEntriesInAclW(1, &ea, NULL, &dacl);
+    free(user);
+    if (rc != ERROR_SUCCESS || !dacl) return 0;
+    if (!InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorDacl(sd, TRUE, dacl, FALSE) ||
+        !SetSecurityDescriptorControl(sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) {
+        LocalFree(dacl);
+        return 0;
+    }
+    *dacl_out = dacl;
+    return 1;
+}
+
+static int lock_journal_handle(HANDLE h) {
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.Offset = SMD_LOCK_OFFSET;
+    return LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov) ? 0 : win_error(GetLastError());
+}
+
+int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0) || cap < 2) return -8;
+    DWORD flags = follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT;
+    // Open with FILE_READ_ATTRIBUTES so a long-lived tracking/watch handle never
+    // causes ERROR_SHARING_VIOLATION for external writers that open with share=0.
+    HANDLE h = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, flags, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_ACCESS_DENIED) {
+            DWORD a = GetFileAttributesW(wpath);
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+                return -7;
+        }
+        return win_error(e);
+    }
+    DWORD attrs = 0;
+    if (!identify_handle(h, id, &attrs)) {
+        CloseHandle(h);
+        return -7;
+    }
+    int keep_drive = n >= 2 && s[1] == ':';
+    int prc = handle_to_utf8_path(h, keep_drive, target, cap);
+    if (prc < 0) {
+        CloseHandle(h);
+        return prc;
+    }
+    id->writable = (uint64_t)check_writable(wpath, target, attrs);
+    int fd = slot_alloc(h, id->device, id->inode, 1, keep_drive);
+    if (fd < 0) {
+        CloseHandle(h);
+        return fd;
+    }
+    return fd;
+}
+
+int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, size_t len) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    HANDLE h = slot_get(fd);
+    if (h == INVALID_HANDLE_VALUE) return -9;
+    HANDLE rd = ReOpenFile(h, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+    if (rd == INVALID_HANDLE_VALUE) {
+        rd = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, 0, NULL);
+        if (rd == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+    }
+    Identity check;
+    if (!identify_handle(rd, &check, NULL) || !same(*id, check)) {
+        CloseHandle(rd);
+        return -6;
+    }
+    while (len) {
+        DWORD chunk = len > (1u << 20) ? (1u << 20) : (DWORD)len;
+        DWORD got = 0;
+        if (!ReadFile(rd, out, chunk, &got, NULL)) {
+            DWORD e = GetLastError();
+            CloseHandle(rd);
+            return win_error(e);
+        }
+        if (!got) { CloseHandle(rd); return -6; }
+        out += got;
+        len -= got;
+    }
+    Identity a, b;
+    int ok_rd = identify_handle(rd, &a, NULL) && same(*id, a);
+    CloseHandle(rd);
+    if (!ok_rd || !identify_handle(h, &a, NULL) || !same(*id, a)) return -6;
+    HANDLE named = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, 0, NULL);
+    if (named == INVALID_HANDLE_VALUE) return -6;
+    int ok = identify_handle(named, &b, NULL) && same(*id, b);
+    CloseHandle(named);
+    return ok ? 0 : -6;
+}
+
+int smd_close(int fd) {
+    HANDLE h = slot_take(fd);
+    if (h == INVALID_HANDLE_VALUE) return -9;
+    return CloseHandle(h) ? 0 : win_error(GetLastError());
+}
+
+uint64_t smd_nonce(void) {
+    uint64_t v = 0;
+    if (BCryptGenRandom(NULL, (PUCHAR)&v, sizeof v, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) abort();
+    return v;
+}
+
+int smd_create(const char *s, size_t n) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    SECURITY_DESCRIPTOR sd;
+    PACL dacl = NULL;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
+    if (make_private_sd(&sd, &dacl)) sa.lpSecurityDescriptor = &sd;
+    HANDLE h = CreateFileW(wpath,
+                           GENERIC_READ | GENERIC_WRITE | WRITE_DAC | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           sa.lpSecurityDescriptor ? &sa : NULL,
+                           CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                           NULL);
+    DWORD create_err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (dacl) LocalFree(dacl);
+    if (h == INVALID_HANDLE_VALUE) return win_error(create_err);
+    int lrc = lock_journal_handle(h);
+    if (lrc < 0) {
+        CloseHandle(h);
+        DeleteFileW(wpath);
+        return lrc;
+    }
+    int fd = slot_alloc(h, 0, 0, 0, 0);
+    if (fd < 0) {
+        CloseHandle(h);
+        DeleteFileW(wpath);
+        return fd;
+    }
+    return fd;
+}
+
+int smd_write(int fd, const char *data, size_t len) {
+    HANDLE h = slot_get(fd);
+    if (h == INVALID_HANDLE_VALUE) return -9;
+    while (len) {
+        DWORD chunk = len > (1u << 20) ? (1u << 20) : (DWORD)len;
+        DWORD wrote = 0;
+        if (!WriteFile(h, data, chunk, &wrote, NULL)) return win_error(GetLastError());
+        if (!wrote) return -9;
+        data += wrote;
+        len -= wrote;
+    }
+    return 0;
+}
+
+int smd_flush(int fd) {
+    HANDLE h = slot_get(fd);
+    if (h == INVALID_HANDLE_VALUE) return -9;
+    return FlushFileBuffers(h) ? 0 : win_error(GetLastError());
+}
+
+enum { SMD_OWNER = 1, SMD_GROUP = 2, SMD_MODE = 4, SMD_ACL = 8, SMD_BIRTH = 16, SMD_ATTR_LIST = 32 };
+
+static int copy_stream(const wchar_t *src_path, const wchar_t *dst_path, const wchar_t *stream) {
+    size_t slen = wcslen(src_path), dlen = wcslen(dst_path), nlen = wcslen(stream);
+    if (slen + nlen + 1 >= 32768 || dlen + nlen + 1 >= 32768) return 0;
+    wchar_t sp[32768], dp[32768];
+    memcpy(sp, src_path, slen * sizeof(wchar_t));
+    memcpy(sp + slen, stream, (nlen + 1) * sizeof(wchar_t));
+    memcpy(dp, dst_path, dlen * sizeof(wchar_t));
+    memcpy(dp + dlen, stream, (nlen + 1) * sizeof(wchar_t));
+    HANDLE in = CreateFileW(sp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    if (in == INVALID_HANDLE_VALUE) return 0;
+    HANDLE out = CreateFileW(dp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) { CloseHandle(in); return 0; }
+    char buf[65536];
+    uint64_t total = 0;
+    int ok = 1;
+    for (;;) {
+        DWORD got = 0;
+        if (!ReadFile(in, buf, sizeof buf, &got, NULL)) { ok = 0; break; }
+        if (!got) break;
+        total += got;
+        if (total > 64ULL * 1024 * 1024) { ok = 0; break; }
+        DWORD off = 0;
+        while (off < got) {
+            DWORD wrote = 0;
+            if (!WriteFile(out, buf + off, got - off, &wrote, NULL) || !wrote) { ok = 0; break; }
+            off += wrote;
+        }
+        if (!ok) break;
+    }
+    if (ok && !FlushFileBuffers(out)) ok = 0;
+    CloseHandle(out);
+    CloseHandle(in);
+    return ok;
+}
+
+static int copy_streams(const wchar_t *src_path, HANDLE dst_h, char *names, size_t cap) {
+    wchar_t dst_path[32768];
+    size_t dlen = handle_final_wide_path(dst_h, dst_path, 32768);
+    if (!dlen || dlen >= 32768) { names[0] = 0; return SMD_ATTR_LIST; }
+    WIN32_FIND_STREAM_DATA fdata;
+    HANDLE find = FindFirstStreamW(src_path, FindStreamInfoStandard, &fdata, 0);
+    if (find == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        names[0] = 0;
+        if (e == ERROR_HANDLE_EOF) return 0;
+        return SMD_ATTR_LIST;
+    }
+    size_t used = 0;
+    do {
+        if (!wcscmp(fdata.cStreamName, L"::$DATA")) continue;
+        if (!copy_stream(src_path, dst_path, fdata.cStreamName)) {
+            int ulen = WideCharToMultiByte(CP_UTF8, 0, fdata.cStreamName, -1, NULL, 0, NULL, NULL);
+            if (ulen > 0 && used + (size_t)ulen < cap) {
+                WideCharToMultiByte(CP_UTF8, 0, fdata.cStreamName, -1, names + used, (int)(cap - used), NULL, NULL);
+                used += (size_t)ulen;
+            }
+        }
+    } while (FindNextStreamW(find, &fdata));
+    FindClose(find);
+    if (used < cap) names[used] = 0;
+    return 0;
+}
+
+int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0) || !cap) return -8;
+    HANDLE dst_h = slot_get(fd);
+    if (dst_h == INVALID_HANDLE_VALUE) return -9;
+    HANDLE src = CreateFileW(wpath, GENERIC_READ | READ_CONTROL,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (src == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_ACCESS_DENIED) {
+            DWORD a = GetFileAttributesW(wpath);
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY))
+                return -7;
+        }
+        return win_error(e);
+    }
+    int rc = -6;
+    Identity st;
+    DWORD src_attrs = 0;
+    BY_HANDLE_FILE_INFORMATION src_info, dst_info;
+    if (!GetFileInformationByHandle(src, &src_info)) goto done;
+    if (src_info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) { rc = -7; goto done; }
+    if (!identify_handle(src, &st, &src_attrs)) { rc = -7; goto done; }
+    if (src_attrs & FILE_ATTRIBUTE_READONLY) { rc = -2; goto done; }
+    if (!same(*expected, st)) goto done;
+
+    names[0] = 0;
+    rc = copy_streams(wpath, dst_h, names, cap);
+
+    // Copy creation time and verify it actually persisted on this volume.
+    if (!SetFileTime(dst_h, &src_info.ftCreationTime, NULL, NULL) ||
+        !GetFileInformationByHandle(dst_h, &dst_info) ||
+        ft_u64(dst_info.ftCreationTime) != ft_u64(src_info.ftCreationTime)) {
+        rc |= SMD_BIRTH;
+    }
+
+    // Copy ordinary file attributes (hidden/system/archive/not-content-indexed).
+    DWORD keep_mask = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+    DWORD want_attrs = src_attrs & keep_mask;
+    if (want_attrs) {
+        FILE_BASIC_INFO bi;
+        memset(&bi, 0, sizeof bi);
+        bi.FileAttributes = want_attrs;
+        if (!SetFileInformationByHandle(dst_h, FileBasicInfo, &bi, sizeof bi)) rc |= SMD_MODE;
+    }
+
+    // Copy DACL from source without widening permissions on failure.
+    PACL src_dacl = NULL;
+    PSECURITY_DESCRIPTOR src_sd = NULL;
+    DWORD sec_rc = GetSecurityInfo(src, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &src_dacl, NULL, &src_sd);
+    if (sec_rc == ERROR_SUCCESS && src_dacl) {
+        if (SetSecurityInfo(dst_h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                            NULL, NULL, src_dacl, NULL) != ERROR_SUCCESS) {
+            rc |= SMD_ACL;
+        }
+    } else if (sec_rc != ERROR_SUCCESS && sec_rc != ERROR_NOT_SUPPORTED && sec_rc != ERROR_CALL_NOT_IMPLEMENTED) {
+        rc |= SMD_ACL;
+    }
+    if (src_sd) LocalFree(src_sd);
+
+done:
+    CloseHandle(src);
+    return rc;
+}
+
+static int same_file_by_path(const wchar_t *a, const wchar_t *b) {
+    HANDLE ha = CreateFileW(a, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (ha == INVALID_HANDLE_VALUE) return 0;
+    HANDLE hb = CreateFileW(b, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (hb == INVALID_HANDLE_VALUE) { CloseHandle(ha); return 0; }
+    BY_HANDLE_FILE_INFORMATION ia, ib;
+    int eq = GetFileInformationByHandle(ha, &ia) && GetFileInformationByHandle(hb, &ib) &&
+             ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber &&
+             ia.nFileIndexHigh == ib.nFileIndexHigh && ia.nFileIndexLow == ib.nFileIndexLow &&
+             ia.nNumberOfLinks == 1 && ib.nNumberOfLinks == 1;
+    CloseHandle(hb);
+    CloseHandle(ha);
+    return eq;
+}
+
+// Windows has no atomic two-file exchange syscall (unlike macOS RENAME_SWAP and Linux RENAME_EXCHANGE).
+// Returning -5 (Unsupported) for op==1 makes shared store.save take its step_in() path using
+// exclusive MoveFileExW (without MOVEFILE_REPLACE_EXISTING), which never overwrites another writer.
+int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
+    wchar_t x[32768], y[32768];
+    if (!to_wide_path(a, an, x, 32768, 0) || !to_wide_path(b, bn, y, 32768, 0)) return -8;
+    if (op == 1) return -5;
+    if (op == 2) return CreateHardLinkW(y, x, NULL) ? 0 : win_error(GetLastError());
+    // Case-only rename on a case-insensitive volume: allow only when both paths are literally the same file.
+    if (!_wcsicmp(x, y) && wcscmp(x, y) && same_file_by_path(x, y)) {
+        if (!MoveFileExW(x, y, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return win_error(GetLastError());
+        HANDLE ch = CreateFileW(y, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        int changed = 0;
+        if (ch != INVALID_HANDLE_VALUE) {
+            wchar_t final_path[32768];
+            size_t fn = handle_final_wide_path(ch, final_path, 32768);
+            const wchar_t *fb = fn ? wcsrchr(final_path, L'\\') : NULL;
+            const wchar_t *yb = wcsrchr(y, L'\\');
+            if (fb && yb && !wcscmp(fb + 1, yb + 1)) changed = 1;
+            CloseHandle(ch);
+        }
+        if (changed) return 0;
+        const wchar_t *slash = wcsrchr(x, L'\\');
+        if (!slash) return -8;
+        size_t plen = (size_t)(slash - x + 1);
+        if (plen + 48 >= 32768) return -8;
+        wchar_t mid[32768];
+        memcpy(mid, x, plen * sizeof(wchar_t));
+        swprintf(mid + plen, 48, L".simplemd-case-%016llx", (unsigned long long)smd_nonce());
+        if (!MoveFileExW(x, mid, MOVEFILE_WRITE_THROUGH)) return win_error(GetLastError());
+        if (MoveFileExW(mid, y, MOVEFILE_WRITE_THROUGH)) return 0;
+        DWORD err = GetLastError();
+        MoveFileExW(mid, x, MOVEFILE_WRITE_THROUGH);
+        return win_error(err);
+    }
+    if (MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH)) return 0;
+    return win_error(GetLastError());
+}
+
+int smd_remove(const char *s, size_t n) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    uint64_t dev = 0, ino = 0;
+    int have_id = 0;
+    HANDLE pre = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (pre != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION fi;
+        if (GetFileInformationByHandle(pre, &fi) && fi.nNumberOfLinks == 1) {
+            dev = (uint64_t)fi.dwVolumeSerialNumber;
+            ino = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+            have_id = 1;
+        }
+        CloseHandle(pre);
+    }
+    if (!DeleteFileW(wpath)) return win_error(GetLastError());
+    // Under Wine 9, DeleteFileW on a file with an open handle defers POSIX unlink
+    // until handle close while leaving the name openable. Detach the name immediately
+    // into a hidden sibling and mark that sibling delete-on-close.
+    if (GetFileAttributesW(wpath) != INVALID_FILE_ATTRIBUTES) {
+        wchar_t *slash = wcsrchr(wpath, L'\\');
+        if (slash) {
+            size_t plen = (size_t)(slash - wpath + 1);
+            if (plen + 48 < 32768) {
+                wchar_t gone[32768];
+                memcpy(gone, wpath, plen * sizeof(wchar_t));
+                swprintf(gone + plen, 48, L".simplemd-rm-%016llx", (unsigned long long)smd_nonce());
+                if (MoveFileExW(wpath, gone, MOVEFILE_WRITE_THROUGH)) DeleteFileW(gone);
+            }
+        }
+    }
+    if (have_id) slot_mark_removed(dev, ino);
+    return 0;
+}
+
+int smd_sync(const char *s, size_t n) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    HANDLE h = CreateFileW(wpath, FILE_LIST_DIRECTORY | FILE_ADD_FILE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_ACCESS_DENIED) {
+            // Read-only verify that the directory exists.
+            DWORD a = GetFileAttributesW(wpath);
+            if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+        }
+        return win_error(e);
+    }
+    int rc = 0;
+    if (!FlushFileBuffers(h)) {
+        DWORD e = GetLastError();
+        // Windows denies non-admin FlushFileBuffers on directory handles; MoveFileExW(MOVEFILE_WRITE_THROUGH)
+        // flushes directory metadata updates to the NTFS journal.
+        if (e != ERROR_ACCESS_DENIED && e != ERROR_INVALID_FUNCTION && e != ERROR_INVALID_HANDLE)
+            rc = win_error(e);
+    }
+    CloseHandle(h);
+    return rc;
+}
+
+int smd_private(const char *s, size_t n) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 1)) return -8;
+    SECURITY_DESCRIPTOR sd;
+    PACL dacl = NULL;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
+    if (make_private_sd(&sd, &dacl)) sa.lpSecurityDescriptor = &sd;
+    BOOL created = CreateDirectoryW(wpath, sa.lpSecurityDescriptor ? &sa : NULL);
+    DWORD err = created ? 0 : GetLastError();
+    if (!created && err != ERROR_ALREADY_EXISTS) {
+        if (dacl) LocalFree(dacl);
+        return win_error(err);
+    }
+    DWORD attrs = GetFileAttributesW(wpath);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        if (dacl) LocalFree(dacl);
+        return -2;
+    }
+    if (!created && dacl) {
+        SetNamedSecurityInfoW(wpath, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                              NULL, NULL, dacl, NULL);
+    }
+    if (dacl) LocalFree(dacl);
+    return 0;
+}
+
+int smd_claim(const char *s, size_t n) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    HANDLE h = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+    int lrc = lock_journal_handle(h);
+    if (lrc < 0) {
+        CloseHandle(h);
+        return lrc;
+    }
+    Identity id;
+    if (!identify_handle(h, &id, NULL) || id.links != 1) {
+        CloseHandle(h);
+        return -2;
+    }
+    int fd = slot_alloc(h, id.device, id.inode, 0, 0);
+    if (fd < 0) {
+        CloseHandle(h);
+        return fd;
+    }
+    return fd;
+}
+
+static int is_removed_tombstone(HANDLE h) {
+    wchar_t buf[32768];
+    size_t n = handle_final_wide_path(h, buf, 32768);
+    if (!n || n >= 32768) return 0;
+    const wchar_t *slash = wcsrchr(buf, L'\\');
+    return slash && wcsncmp(slash + 1, L".simplemd-rm-", 13) == 0;
+}
+
+int smd_locate(int fd, char *out, size_t cap) {
+    if (fd <= 0 || cap < 2) return -9;
+    AcquireSRWLockShared(&slot_lock);
+    HANDLE h = (size_t)fd < slot_cap && slots[fd].h ? slots[fd].h : INVALID_HANDLE_VALUE;
+    int removed = (size_t)fd < slot_cap ? slots[fd].removed : 0;
+    int keep_drive = (size_t)fd < slot_cap ? slots[fd].keep_drive : 0;
+    uint64_t orig_dev = (size_t)fd < slot_cap ? slots[fd].device : 0;
+    uint64_t orig_ino = (size_t)fd < slot_cap ? slots[fd].inode : 0;
+    ReleaseSRWLockShared(&slot_lock);
+    if (h == INVALID_HANDLE_VALUE) return -9;
+    if (removed) return -1;
+    BY_HANDLE_FILE_INFORMATION info;
+    memset(&info, 0, sizeof info);
+    if (!GetFileInformationByHandle(h, &info)) return -9;
+    if (!info.nNumberOfLinks || is_removed_tombstone(h)) return -1;
+    FILE_STANDARD_INFO si;
+    if (GetFileInformationByHandleEx(h, FileStandardInfo, &si, sizeof si) && si.DeletePending) return -1;
+
+    uint64_t want_ino = orig_ino ? orig_ino : (((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow);
+    uint64_t want_dev = orig_dev ? orig_dev : (uint64_t)info.dwVolumeSerialNumber;
+
+    // Re-open by FileId via the volume root handle so renamed or moved files always
+    // report their live path even when an older handle's cached path is stale (e.g. under Wine).
+    HANDLE fresh = INVALID_HANDLE_VALUE;
+    wchar_t hint_buf[32768];
+    size_t hlen = handle_final_wide_path(h, hint_buf, 32768);
+    if (hlen >= 7 && hint_buf[5] == L':') {
+        wchar_t vol_root[4] = {hint_buf[4], L':', L'\\', 0};
+        HANDLE vh = CreateFileW(vol_root, FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (vh != INVALID_HANDLE_VALUE) {
+            FILE_ID_DESCRIPTOR fid;
+            memset(&fid, 0, sizeof fid);
+            fid.dwSize = sizeof fid;
+            fid.Type = FileIdType;
+            fid.FileId.LowPart = (DWORD)(want_ino & 0xFFFFFFFFULL);
+            fid.FileId.HighPart = (LONG)(want_ino >> 32);
+            fresh = OpenFileById(vh, &fid, FILE_READ_ATTRIBUTES,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, 0);
+            DWORD err = fresh == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            CloseHandle(vh);
+            if (fresh == INVALID_HANDLE_VALUE &&
+                (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND))
+                return -1;
+        }
+    }
+    HANDLE query_h = h;
+    if (fresh != INVALID_HANDLE_VALUE) {
+        if (is_removed_tombstone(fresh)) {
+            CloseHandle(fresh);
+            return -1;
+        }
+        query_h = fresh;
+    }
+    int rc = handle_to_utf8_path(query_h, keep_drive, out, cap);
+    if (fresh != INVALID_HANDLE_VALUE) CloseHandle(fresh);
+    if (rc < 0) return rc;
+    wchar_t wpath[32768];
+    if (!to_wide_path(out, strlen(out), wpath, 32768, 0)) return -1;
+    HANDLE check = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (check == INVALID_HANDLE_VALUE) return -1;
+    BY_HANDLE_FILE_INFORMATION ci;
+    memset(&ci, 0, sizeof ci);
+    int ok = GetFileInformationByHandle(check, &ci) &&
+             (uint64_t)ci.dwVolumeSerialNumber == want_dev &&
+             (((uint64_t)ci.nFileIndexHigh << 32) | ci.nFileIndexLow) == want_ino;
+    CloseHandle(check);
+    return ok ? 0 : -1;
+}
+
+int smd_elsewhere(const char *s, size_t n, const Identity *id) {
+    // First check any open reader handle (e.g. Disk.track / Watch) for exact nlink / DeletePending.
+    AcquireSRWLockShared(&slot_lock);
+    for (size_t i = 1; i < slot_cap; i++) {
+        if (slots[i].is_reader && slots[i].h && slots[i].h != INVALID_HANDLE_VALUE &&
+            slots[i].device == id->device && slots[i].inode == id->inode) {
+            BY_HANDLE_FILE_INFORMATION info;
+            memset(&info, 0, sizeof info);
+            if (GetFileInformationByHandle(slots[i].h, &info) &&
+                (((uint64_t)info.nFileIndexHigh << 32) | info.nFileIndexLow) == id->inode) {
+                FILE_STANDARD_INFO si;
+                int pending = GetFileInformationByHandleEx(slots[i].h, FileStandardInfo, &si, sizeof si) && si.DeletePending;
+                int gone = slots[i].removed || info.nNumberOfLinks == 0 || pending || is_removed_tombstone(slots[i].h);
+                ReleaseSRWLockShared(&slot_lock);
+                return gone ? 0 : 1;
+            }
+        }
+    }
+    ReleaseSRWLockShared(&slot_lock);
+
+    // Otherwise query the volume via OpenFileById using a directory handle hint (unprivileged on NTFS and Wine).
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return 1;
+    wchar_t *slash = wcsrchr(wpath, L'\\');
+    if (!slash) return 1;
+    if (slash > wpath + 2 && slash[-1] == L':') slash[1] = 0;
+    else *slash = 0;
+    HANDLE dh = CreateFileW(wpath, FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (dh == INVALID_HANDLE_VALUE) return 1;
+    BY_HANDLE_FILE_INFORMATION dinfo;
+    if (!GetFileInformationByHandle(dh, &dinfo) || (uint64_t)dinfo.dwVolumeSerialNumber != id->device) {
+        CloseHandle(dh);
+        return 1;
+    }
+    FILE_ID_DESCRIPTOR fid;
+    memset(&fid, 0, sizeof fid);
+    fid.dwSize = sizeof fid;
+    fid.Type = FileIdType;
+    fid.FileId.LowPart = (DWORD)(id->inode & 0xFFFFFFFFULL);
+    fid.FileId.HighPart = (LONG)(id->inode >> 32);
+    HANDLE h = OpenFileById(dh, &fid, FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, 0);
+    DWORD err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    CloseHandle(dh);
+    if (h == INVALID_HANDLE_VALUE) {
+        // ERROR_FILE_NOT_FOUND / ERROR_INVALID_PARAMETER: the file ID no longer exists on this volume.
+        // Any other error (e.g. ERROR_NOT_SUPPORTED / ERROR_ACCESS_DENIED): answer 1 safely.
+        return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_INVALID_PARAMETER) ? 0 : 1;
+    }
+    BY_HANDLE_FILE_INFORMATION fi;
+    FILE_STANDARD_INFO si;
+    int exists = 1;
+    if (GetFileInformationByHandle(h, &fi)) {
+        int pending = GetFileInformationByHandleEx(h, FileStandardInfo, &si, sizeof si) && si.DeletePending;
+        uint64_t f_ino = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+        exists = !pending && !is_removed_tombstone(h) && fi.nNumberOfLinks > 0 && f_ino == id->inode &&
+                 (int64_t)ft_u64(fi.ftCreationTime) == id->created;
+    }
+    CloseHandle(h);
+    return exists ? 1 : 0;
+}
+
+int smd_verify_name(int fd, const char *s, size_t n) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    HANDLE h = slot_get(fd);
+    if (h == INVALID_HANDLE_VALUE) return -9;
+    BY_HANDLE_FILE_INFORMATION held, named;
+    if (!GetFileInformationByHandle(h, &held)) return win_error(GetLastError());
+    FILE_STANDARD_INFO si;
+    if (GetFileInformationByHandleEx(h, FileStandardInfo, &si, sizeof si) && si.DeletePending) return -6;
+    HANDLE nh = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (nh == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+    BOOL ok = GetFileInformationByHandle(nh, &named);
+    CloseHandle(nh);
+    if (!ok) return -6;
+    return held.nNumberOfLinks == 1 &&
+           held.dwVolumeSerialNumber == named.dwVolumeSerialNumber &&
+           held.nFileIndexHigh == named.nFileIndexHigh &&
+           held.nFileIndexLow == named.nFileIndexLow ? 0 : -6;
+}
+
+int smd_remove_version(const char *s, size_t n, const Identity *expected) {
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    wchar_t *slash = wcsrchr(wpath, L'\\');
+    if (!slash) return -8;
+    size_t plen = (size_t)(slash - wpath + 1);
+    wchar_t tmp_dir[32768], tmp_old[32768];
+    SECURITY_DESCRIPTOR sd;
+    PACL dacl = NULL;
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
+    if (make_private_sd(&sd, &dacl)) sa.lpSecurityDescriptor = &sd;
+    int created = 0;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        uint64_t nonce = smd_nonce();
+        if (plen + 48 >= 32768) { if (dacl) LocalFree(dacl); return -8; }
+        memcpy(tmp_dir, wpath, plen * sizeof(wchar_t));
+        swprintf(tmp_dir + plen, 48, L".simplemd-%016llx", (unsigned long long)nonce);
+        if (CreateDirectoryW(tmp_dir, sa.lpSecurityDescriptor ? &sa : NULL)) { created = 1; break; }
+        if (GetLastError() != ERROR_ALREADY_EXISTS) {
+            DWORD e = GetLastError();
+            if (dacl) LocalFree(dacl);
+            return win_error(e);
+        }
+    }
+    if (dacl) LocalFree(dacl);
+    if (!created) return -4;
+    size_t dlen = wcslen(tmp_dir);
+    if (dlen + 5 >= 32768) { RemoveDirectoryW(tmp_dir); return -8; }
+    memcpy(tmp_old, tmp_dir, dlen * sizeof(wchar_t));
+    memcpy(tmp_old + dlen, L"\\old", 5 * sizeof(wchar_t));
+
+    int rc = 0;
+    if (!MoveFileExW(wpath, tmp_old, MOVEFILE_WRITE_THROUGH)) {
+        rc = win_error(GetLastError());
+    } else {
+        HANDLE h = CreateFileW(tmp_old, FILE_READ_ATTRIBUTES | DELETE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        Identity st;
+        int match = 0;
+        if (h != INVALID_HANDLE_VALUE) {
+            if (identify_handle(h, &st, NULL) &&
+                st.device == expected->device &&
+                (st.inode == expected->inode || !expected->size) &&
+                st.size == expected->size &&
+                st.modified == expected->modified &&
+                st.mode == expected->mode &&
+                st.links == expected->links) {
+                match = 1;
+            }
+            CloseHandle(h);
+        }
+        if (match) {
+            if (!DeleteFileW(tmp_old)) {
+                MoveFileExW(tmp_old, wpath, MOVEFILE_WRITE_THROUGH);
+                rc = -6;
+            }
+        } else {
+            MoveFileExW(tmp_old, wpath, MOVEFILE_WRITE_THROUGH);
+            rc = -6;
+        }
+    }
+    RemoveDirectoryW(tmp_dir);
+    return rc;
+}
+
+int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
+    wchar_t wdir[32768], lock_path[32768], pattern[32768];
+    if (!to_wide_path(s, n, wdir, 32768, 0)) return -8;
+    size_t dlen = wcslen(wdir);
+    if (dlen + 20 >= 32768) return -8;
+    memcpy(lock_path, wdir, dlen * sizeof(wchar_t));
+    memcpy(lock_path + dlen, L"\\.reserve.lock", 15 * sizeof(wchar_t));
+    HANDLE lh = CreateFileW(lock_path, GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
+    if (lh == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    if (!LockFileEx(lh, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ov)) {
+        DWORD e = GetLastError();
+        CloseHandle(lh);
+        return win_error(e);
+    }
+    BY_HANDLE_FILE_INFORMATION prior;
+    int have_prior = 0;
+    if (replacing >= 0) {
+        HANDLE rh = slot_get(replacing);
+        if (rh == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(rh, &prior)) {
+            CloseHandle(lh);
+            return -9;
+        }
+        have_prior = 1;
+    }
+    memcpy(pattern, wdir, dlen * sizeof(wchar_t));
+    memcpy(pattern + dlen, L"\\draft-*.smd", 13 * sizeof(wchar_t));
+    WIN32_FIND_DATAW fdata;
+    HANDLE find = FindFirstFileW(pattern, &fdata);
+    int status = 0;
+    unsigned count = 0;
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            if (fdata.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            size_t flen = wcslen(fdata.cFileName);
+            if (flen < 10 || wcsncmp(fdata.cFileName, L"draft-", 6) || wcscmp(fdata.cFileName + flen - 4, L".smd")) continue;
+            if (dlen + 1 + flen + 1 >= 32768) continue;
+            wchar_t fpath[32768];
+            memcpy(fpath, wdir, dlen * sizeof(wchar_t));
+            fpath[dlen] = L'\\';
+            memcpy(fpath + dlen + 1, fdata.cFileName, (flen + 1) * sizeof(wchar_t));
+            HANDLE fh = CreateFileW(fpath, FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            if (fh == INVALID_HANDLE_VALUE) {
+                DWORD e = GetLastError();
+                if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) continue;
+                status = win_error(e);
+                break;
+            }
+            BY_HANDLE_FILE_INFORMATION item;
+            BOOL ok = GetFileInformationByHandle(fh, &item);
+            CloseHandle(fh);
+            if (!ok) continue;
+            if (item.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            if (have_prior &&
+                item.dwVolumeSerialNumber == prior.dwVolumeSerialNumber &&
+                item.nFileIndexHigh == prior.nFileIndexHigh &&
+                item.nFileIndexLow == prior.nFileIndexLow) continue;
+            bytes += ((uint64_t)item.nFileSizeHigh << 32) | (uint64_t)item.nFileSizeLow;
+            if (++count > 64 || bytes > 536870912ULL) { status = -11; break; }
+        } while (FindNextFileW(find, &fdata));
+        FindClose(find);
+    } else {
+        DWORD e = GetLastError();
+        if (e != ERROR_FILE_NOT_FOUND) status = win_error(e);
+    }
+    if (status < 0) {
+        CloseHandle(lh);
+        return status;
+    }
+    int fd = slot_alloc(lh, 0, 0, 0, 0);
+    if (fd < 0) {
+        CloseHandle(lh);
+        return fd;
+    }
+    return fd;
+}

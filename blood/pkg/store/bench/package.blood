@@ -10,5 +10,6 @@ Package {
         symbols: ["proof_*"]
         macos: Link { c_sources: ["native/parent.c"] }
         linux: Link { c_sources: ["native/parent_linux.c"] }
+        windows: Link { c_sources: ["native/parent_windows.c"] }
     }
 }
