@@ -162,7 +162,7 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
             continue
         }
         if !literal && arg.starts_with("-") { return diagnostic("Unknown option: $arg",2) }
-        if !literal && arg.lower().starts_with("simplemd:") {
+        if !literal && (arg.lower().starts_with("simplemd:") || arg.lower().starts_with("simplemd-blood:")) {
             let opened=open_url(arg) ?? { return diagnostic("Invalid SimpleMD open URL",2) }
             launch.scheme=true
             launch.files.push(opened)

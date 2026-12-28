@@ -223,6 +223,7 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
+    if !d.office.scheme_requests.is_empty() { return true }
     if d.office.pin_probes>if d.office.blocked_pin.is_some() { 1u64 } else { 0u64 } { return true }
     for p in d.panes { if p.waits() { return true } }
     false
@@ -820,6 +821,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             } else { reply.part=true }
             let _=d.panes[k].take(mut d.office,mut papers,move reply)
             return !d.panes[k].checking && !d.panes[k].ready && d.panes[k].open_problem==.Some(.Broken)
+        }
+        "open-scheme" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.open_scheme(b,n.to_u64())
         }
         "commit-source" => {
             let e:view Editor=d.panes[k].editor

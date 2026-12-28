@@ -6,6 +6,8 @@ pub struct Desk { pub panes: Vec<Pane>, pub office: Office }
 
 /// What all windows share.
 pub struct Office {
+    scheme_requests:Vec<(u64,Opening)>=[]
+    link_warning_until:u64=0
     home:str=""
     login:Login=Login {}
     last_host:u64=0
@@ -668,6 +670,8 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 if o.tag==1 { d.office.associations.request(t,false) }
                 else { d.office.associations.ask(t) }
             }
+            27 => d.open_scheme(path,ui.WindowHost.now_ns()/1_000_000)
+            28 => d.scheme_reply(o.host,path,papers,jobs)
             26 => if d.office.associations.native {
                 d.office.login.observe(Mac.login_item(0))
             }

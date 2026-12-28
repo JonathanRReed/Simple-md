@@ -150,7 +150,10 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
 
 static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
     (void)me; (void)what; (void)app;
-    for (NSURL *u in urls) if (u.isFileURL) add(2, 0, 0, u.path);
+    for (NSURL *u in urls) {
+        if (u.isFileURL) add(2,0,0,u.path);
+        else if ([u.scheme.lowercaseString isEqual:@"simplemd-blood"]) add(27,0,0,u.absoluteString);
+    }
 }
 
 static BOOL reopen(id me, SEL what, NSApplication *app, BOOL seen) {

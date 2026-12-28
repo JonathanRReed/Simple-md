@@ -9,6 +9,7 @@ info=plistlib.loads((contents/"Info.plist").read_bytes())
 assert info["CFBundleIdentifier"]=="com.jonathanrreed.simplemd-blood"
 assert (contents/"Resources"/info["CFBundleIconFile"]).read_bytes()==Path("../resources/icon0.icns").read_bytes()
 assert info["LSApplicationCategoryType"]=="public.app-category.productivity"
+assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"]==["simplemd-blood"]
 docs=info["CFBundleDocumentTypes"]
 assert set(docs[0]["LSItemContentTypes"])=={"net.daringfireball.markdown","public.markdown","com.jonathanreed.simplemd.mdx","com.fluxmarkdown.mdx"}
 assert set(docs[1]["CFBundleTypeExtensions"])=={"mdown","mkd"}

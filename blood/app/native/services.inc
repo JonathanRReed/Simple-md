@@ -72,6 +72,26 @@ void sm_association(uint32_t change,uint64_t ticket) {
     }
 }
 
+// The scheme must name a readable regular document. Resolve aliases before
+// the Markdown extension check in Blood. Leave opening to the ordinary worker.
+void sm_scheme_target(const uint8_t *path,size_t length,uint64_t ticket) {
+    @autoreleasepool {
+        NSString *input=text_of(path,length);
+        static dispatch_queue_t checks;
+        static dispatch_once_t once;
+        dispatch_once(&once,^{ checks=dispatch_queue_create("SimpleMD.links",DISPATCH_QUEUE_SERIAL); });
+        dispatch_async(checks,^{
+            @autoreleasepool {
+                char resolved[PATH_MAX];
+                struct stat st;
+                BOOL valid=input.isAbsolutePath && realpath(input.fileSystemRepresentation,resolved) &&
+                    !stat(resolved,&st) && S_ISREG(st.st_mode) && !access(resolved,R_OK);
+                add(28,0,ticket,valid ? [NSString stringWithUTF8String:resolved] : nil);
+            }
+        });
+    }
+}
+
 // Copy regular files only, through fixed names below the supplied home. No cache walk.
 uint64_t sm_old_profile(const uint8_t *home,size_t n,uint32_t which,uint8_t *out,size_t cap) {
     @autoreleasepool {
