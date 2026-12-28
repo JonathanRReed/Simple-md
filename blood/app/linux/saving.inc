@@ -1,0 +1,384 @@
+// Linux file watching (inotify), shutdown guard, and GTK saving/conflict dialogs.
+#include <sys/inotify.h>
+#include <pthread.h>
+
+typedef struct {
+    int32_t id;
+    int fd;
+    int file_wd;
+    int dir_wd;
+    char *path;
+    char *dir;
+    char *leaf;
+} WatchEntry;
+
+static GMutex watch_lock;
+static GHashTable *watches;
+static int watch_ifd = -1;
+static int watch_pipe[2] = {-1, -1};
+static pthread_t watch_tid;
+static bool watch_started;
+
+static bool wd_still_used(int wd, int32_t skip_id) {
+    if (wd < 0 || !watches) return false;
+    GHashTableIter it;
+    gpointer k, v;
+    g_hash_table_iter_init(&it, watches);
+    while (g_hash_table_iter_next(&it, &k, &v)) {
+        WatchEntry *e = v;
+        if (e->id == skip_id) continue;
+        if (e->file_wd == wd || e->dir_wd == wd) return true;
+    }
+    return false;
+}
+
+static void release_watch_entry(WatchEntry *e) {
+    if (!e) return;
+    if (watch_ifd >= 0) {
+        if (e->file_wd >= 0 && !wd_still_used(e->file_wd, e->id)) inotify_rm_watch(watch_ifd, e->file_wd);
+        if (e->dir_wd >= 0 && !wd_still_used(e->dir_wd, e->id)) inotify_rm_watch(watch_ifd, e->dir_wd);
+    }
+    if (e->fd >= 0) close(e->fd);
+    g_free(e->path);
+    g_free(e->dir);
+    g_free(e->leaf);
+    g_free(e);
+}
+
+static void *watch_loop(void *unused) {
+    (void)unused;
+    char buf[8192] __attribute__((aligned(__alignof__(struct inotify_event))));
+    for (;;) {
+        struct pollfd fds[2] = {
+            {.fd = watch_ifd, .events = POLLIN},
+            {.fd = watch_pipe[0], .events = POLLIN},
+        };
+        int r = poll(fds, 2, -1);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (fds[1].revents & POLLIN) {
+            char drain[64];
+            ssize_t ignored = read(watch_pipe[0], drain, sizeof drain);
+            (void)ignored;
+        }
+        if (!(fds[0].revents & POLLIN)) continue;
+        for (;;) {
+            ssize_t len = read(watch_ifd, buf, sizeof buf);
+            if (len < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (!len) break;
+            g_mutex_lock(&watch_lock);
+            for (char *p = buf; p < buf + len;) {
+                struct inotify_event *ev = (struct inotify_event *)p;
+                GHashTableIter it;
+                gpointer k, v;
+                g_hash_table_iter_init(&it, watches);
+                while (g_hash_table_iter_next(&it, &k, &v)) {
+                    WatchEntry *e = v;
+                    bool hit = false;
+                    if (ev->mask & IN_Q_OVERFLOW) {
+                        hit = true;
+                    } else if (ev->wd == e->file_wd) {
+                        if (ev->mask & IN_IGNORED) e->file_wd = -1;
+                        hit = true;
+                    } else if (ev->wd == e->dir_wd) {
+                        if (ev->mask & IN_IGNORED) e->dir_wd = -1;
+                        if (!ev->len || !strcmp(ev->name, e->leaf) ||
+                            (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
+                            hit = true;
+                    }
+                    if (hit) post(5, e->id, 0, NULL);
+                }
+                p += sizeof(*ev) + ev->len;
+            }
+            g_mutex_unlock(&watch_lock);
+        }
+    }
+    return NULL;
+}
+
+static bool ensure_watcher(void) {
+    if (watch_started) return watch_ifd >= 0;
+    watch_started = true;
+    watches = g_hash_table_new(NULL, NULL);
+    watch_ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (watch_ifd < 0) return false;
+    if (pipe2(watch_pipe, O_NONBLOCK | O_CLOEXEC)) {
+        close(watch_ifd);
+        watch_ifd = -1;
+        return false;
+    }
+    if (pthread_create(&watch_tid, NULL, watch_loop, NULL)) {
+        close(watch_ifd);
+        close(watch_pipe[0]);
+        close(watch_pipe[1]);
+        watch_ifd = -1;
+        return false;
+    }
+    pthread_detach(watch_tid);
+    return true;
+}
+
+void sm_unwatch(int32_t id) {
+    g_mutex_lock(&watch_lock);
+    if (watches) {
+        WatchEntry *old = g_hash_table_lookup(watches, GINT_TO_POINTER(id));
+        if (old) {
+            g_hash_table_remove(watches, GINT_TO_POINTER(id));
+            release_watch_entry(old);
+        }
+    }
+    g_mutex_unlock(&watch_lock);
+}
+
+void sm_watch(int32_t id, const uint8_t *path, size_t n) {
+    if (!n || n >= PATH_MAX || memchr(path, 0, n)) return;
+    g_autofree char *p = g_strndup((const char *)path, n);
+    g_autofree char *dir = g_path_get_dirname(p);
+    g_autofree char *leaf = g_path_get_basename(p);
+    g_mutex_lock(&watch_lock);
+    if (!ensure_watcher()) {
+        g_mutex_unlock(&watch_lock);
+        return;
+    }
+    struct stat named;
+    int fd = -1;
+    if (!lstat(p, &named) && S_ISREG(named.st_mode))
+        fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW);
+    WatchEntry *prev = g_hash_table_lookup(watches, GINT_TO_POINTER(id));
+    // A read can finish after a rename. Keep the old descriptor until we can
+    // either follow that inode or watch a replacement at its name.
+    if (fd < 0 && id > 0 && prev && prev->fd >= 0 && prev->path && !strcmp(prev->path, p)) {
+        g_mutex_unlock(&watch_lock);
+        return;
+    }
+    int file_wd = inotify_add_watch(watch_ifd, p,
+                                    IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+    int dir_wd = inotify_add_watch(watch_ifd, dir,
+                                   IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
+                                   IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+    if (prev) {
+        g_hash_table_remove(watches, GINT_TO_POINTER(id));
+        release_watch_entry(prev);
+    }
+    WatchEntry *entry = g_new0(WatchEntry, 1);
+    entry->id = id;
+    entry->fd = fd;
+    entry->file_wd = file_wd;
+    entry->dir_wd = dir_wd;
+    entry->path = g_strdup(p);
+    entry->dir = g_strdup(dir);
+    entry->leaf = g_strdup(leaf);
+    g_hash_table_insert(watches, GINT_TO_POINTER(id), entry);
+    g_mutex_unlock(&watch_lock);
+}
+
+// The old name must be gone and both the descriptor and new name must
+// refer to the exact inode the reader opened. Never follow a backup to Trash.
+uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
+    if (!n || n >= PATH_MAX || memchr(old, 0, n)) return 0;
+    uint64_t result = 0;
+    g_mutex_lock(&watch_lock);
+    WatchEntry *e = watches ? g_hash_table_lookup(watches, GINT_TO_POINTER(id)) : NULL;
+    if (e && e->fd >= 0 && e->path && strlen(e->path) == n && !memcmp(e->path, old, n)) {
+        struct stat st;
+        if (lstat(e->path, &st) && errno == ENOENT &&
+            !fstat(e->fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+            (uint64_t)st.st_dev == dev && (uint64_t)st.st_ino == ino) {
+            char link[64], resolved[PATH_MAX];
+            snprintf(link, sizeof link, "/proc/self/fd/%d", e->fd);
+            ssize_t len = readlink(link, resolved, sizeof resolved - 1);
+            if (len > 0 && (size_t)len <= cap) {
+                resolved[len] = 0;
+                const char *slash = strrchr(resolved, '/');
+                if (!lstat(resolved, &st) && S_ISREG(st.st_mode) &&
+                    (uint64_t)st.st_dev == dev && (uint64_t)st.st_ino == ino &&
+                    !strstr(resolved, "/.Trash") && !strstr(resolved, "/.Trashes") &&
+                    !strstr(resolved, "/Trash/") && (!slash || slash[1] != '.')) {
+                    memcpy(out, resolved, (size_t)len);
+                    result = (uint64_t)len;
+                }
+            }
+        }
+    }
+    g_mutex_unlock(&watch_lock);
+    return result;
+}
+
+int32_t sm_config_watch(const uint8_t *path, size_t n) {
+    sm_unwatch(-1);
+    if (!n || n >= PATH_MAX || path[0] != '/' || memchr(path, 0, n)) return -1;
+    g_autofree char *file = g_strndup((const char *)path, n);
+    g_autofree char *dir = g_path_get_dirname(file);
+    struct stat st;
+    if (!lstat(dir, &st) && !S_ISDIR(st.st_mode)) return -1;
+    int found = !lstat(file, &st);
+    if (found ? (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size >= 1000000) : errno != ENOENT) return -1;
+    sm_watch(-1, path, n);
+    g_mutex_lock(&watch_lock);
+    WatchEntry *e = watches ? g_hash_table_lookup(watches, GINT_TO_POINTER(-1)) : NULL;
+    bool ok = e && e->dir_wd >= 0 && (!found || e->file_wd >= 0);
+    g_mutex_unlock(&watch_lock);
+    return found | (ok ? 0 : 2);
+}
+
+static void *leave_thread(void *arg) {
+    unsigned seconds = (unsigned)(uintptr_t)arg;
+    sleep(seconds);
+    _exit(0);
+    return NULL;
+}
+
+void sm_leave_after(uint32_t seconds) {
+    pthread_t t;
+    if (!pthread_create(&t, NULL, leave_thread, (void *)(uintptr_t)seconds))
+        pthread_detach(t);
+}
+
+uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) {
+    if (!dialogs()) return 0;
+    g_autofree char *p = g_strndup((const char *)path, n);
+    g_autofree char *base = g_path_get_basename(p);
+    GtkWidget *alert = gtk_message_dialog_new(
+        NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Replace \"%s\"?", base);
+    gtk_message_dialog_format_secondary_text(
+        GTK_MESSAGE_DIALOG(alert),
+        "The file now contains %llu bytes. This will replace its contents.",
+        (unsigned long long)bytes);
+    gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", GTK_RESPONSE_CANCEL, "Replace", GTK_RESPONSE_ACCEPT, NULL);
+    int res = gtk_dialog_run(GTK_DIALOG(alert));
+    gtk_widget_destroy(alert);
+    return res == GTK_RESPONSE_ACCEPT;
+}
+
+uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
+    if (!dialogs()) return 0;
+    g_autofree char *folder = n ? g_strndup((const char *)root, n) : NULL;
+    g_autofree char *leaf = m ? g_strndup((const char *)name, m) : g_strdup("Untitled.md");
+    GtkFileChooserNative *dialog = gtk_file_chooser_native_new(
+        "Save", NULL, GTK_FILE_CHOOSER_ACTION_SAVE, "Save", "Cancel");
+    GtkFileChooser *picker = GTK_FILE_CHOOSER(dialog);
+    gtk_file_chooser_set_local_only(picker, TRUE);
+    gtk_file_chooser_set_do_overwrite_confirmation(picker, TRUE);
+    if (folder && *folder) gtk_file_chooser_set_current_folder(picker, folder);
+    gtk_file_chooser_set_current_name(picker, leaf);
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "Markdown");
+    gtk_file_filter_add_pattern(filter, "*.md");
+    gtk_file_filter_add_pattern(filter, "*.markdown");
+    gtk_file_filter_add_pattern(filter, "*.mdx");
+    gtk_file_chooser_add_filter(picker, filter);
+    g_autofree char *file = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT
+                                ? gtk_file_chooser_get_filename(picker)
+                                : NULL;
+    g_object_unref(dialog);
+    if (!file) return 0;
+    size_t len = strlen(file);
+    if (!len || len > cap) return 0;
+    memcpy(out, file, len);
+    struct stat st;
+    bool existing = !lstat(file, &st);
+    return len + (existing ? cap : 0);
+}
+
+uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
+    if (!dialogs()) return 0;
+    g_autofree char *p = n ? g_strndup((const char *)path, n) : NULL;
+    g_autofree char *name = p ? g_path_get_basename(p) : g_strdup("Untitled");
+    GtkWidget *alert;
+    if (revert) {
+        alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+                                       "Revert \"%s\" to the version on disk?", name);
+        gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Revert", 2, NULL);
+    } else {
+        alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+                                       "Save changes to \"%s\"?", name);
+        if (p) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s", p);
+        gtk_dialog_add_buttons(GTK_DIALOG(alert), "Don't Save", 2, "Cancel", 0, "Save", 1, NULL);
+        gtk_dialog_set_default_response(GTK_DIALOG(alert), 1);
+    }
+    int res = gtk_dialog_run(GTK_DIALOG(alert));
+    gtk_widget_destroy(alert);
+    return (res == 1 || res == 2) ? (uint32_t)res : 0;
+}
+
+uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t missing) {
+    if (!dialogs()) return 0;
+    g_autofree char *p = n ? g_strndup((const char *)path, n) : NULL;
+    g_autofree char *name = p ? g_path_get_basename(p) : g_strdup("Untitled");
+    g_autofree char *msg = g_strndup((const char *)reason, m);
+    GtkWidget *alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+                                              "Could not save \"%s\"", name);
+    if (p) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s\n%s", msg, p);
+    else gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s", msg);
+    if (missing) gtk_dialog_add_button(GTK_DIALOG(alert), "Discard Changes", 3);
+    gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Save As…", 2,
+                           missing ? "Recreate File" : "Retry", 1, NULL);
+    int res = gtk_dialog_run(GTK_DIALOG(alert));
+    gtk_widget_destroy(alert);
+    return (res >= 1 && res <= 3) ? (uint32_t)res : 0;
+}
+
+static GtkWidget *compare_pane(const char *heading, const char *text, const uint64_t *ranges, size_t count) {
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *lbl = gtk_label_new(heading);
+    gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(box), lbl, FALSE, FALSE, 0);
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_size_request(scroll, 320, 260);
+    GtkWidget *view = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(view), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(view), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+    gtk_text_buffer_set_text(buf, text, -1);
+    GtkTextTag *mark = gtk_text_buffer_create_tag(buf, "diff", "background", "#f5e3a1", NULL);
+    // Ranges from Blood are UTF-16 code-unit offsets (same as Mac NSTextView).
+    size_t u16 = 0;
+    GtkTextIter iter;
+    gtk_text_buffer_get_start_iter(buf, &iter);
+    for (size_t i = 0; i + 1 < count; i += 2) {
+        GtkTextIter start = iter;
+        while (u16 < ranges[i] && !gtk_text_iter_is_end(&start)) {
+            u16 += gtk_text_iter_get_char(&start) > 0xffff ? 2 : 1;
+            gtk_text_iter_forward_char(&start);
+        }
+        GtkTextIter end = start;
+        size_t u16_end = u16;
+        while (u16_end < ranges[i + 1] && !gtk_text_iter_is_end(&end)) {
+            u16_end += gtk_text_iter_get_char(&end) > 0xffff ? 2 : 1;
+            gtk_text_iter_forward_char(&end);
+        }
+        gtk_text_buffer_apply_tag(buf, mark, &start, &end);
+        iter = end;
+        u16 = u16_end;
+    }
+    gtk_container_add(GTK_CONTAINER(scroll), view);
+    gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);
+    return box;
+}
+
+int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
+                   const uint64_t *left, size_t l, const uint64_t *right, size_t r) {
+    (void)host;
+    if (!dialogs()) return 0;
+    g_autofree char *a = g_strndup((const char *)draft, n);
+    g_autofree char *b = g_strndup((const char *)file, m);
+    GtkWidget *dialog = gtk_dialog_new_with_buttons(
+        "The file changed on disk while you were editing.", NULL, GTK_DIALOG_MODAL,
+        "Save As…", 53, "Cancel", 0, "Use Disk Version", 61, "Save My Version", 60, NULL);
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_container_set_border_width(GTK_CONTAINER(row), 12);
+    gtk_box_pack_start(GTK_BOX(row), compare_pane("Your version", a, left, l), TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(row), compare_pane("On disk", b, right, r), TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(area), row, TRUE, TRUE, 0);
+    gtk_widget_show_all(dialog);
+    int res = gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+    return (res == 53 || res == 60 || res == 61) ? res : 0;
+}
