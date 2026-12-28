@@ -31,7 +31,8 @@ priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64,
     let h: f32 = 180.0
     if room.charts.get_view(path) is .Some(c) {
         if c.error != "" {
-            return lay_code(mut out, p, c.error, true, true, x, y, width, key, room, t, mut maths)
+            let bottom=lay_code(mut out,p,"Diagram",true,true,x,y,width,key,room,t,mut maths)
+            return diagram_error(mut out,c.error,p.diagram_open,x,bottom,width,key,t)
         }
         let scale = std.num.max(11.0 / c.smallest, std.num.min(t.zoom, width / c.w))
         w = c.w * scale
@@ -44,4 +45,29 @@ priv fn lay_chart(mut out: Laid, p: Piece, x: f32, y: f32, width: f32, key: u64,
     }
     out.pics.push(Pic { path, alt: src, x: x + std.num.max(0.0, (width - w) / 2.0), y, w, h, area, at: p.from })
     y + h
+}
+
+/// Error text is separate from the copyable diagram. Give it the whole
+/// column and wrap it instead of squeezing it beside the code controls.
+priv fn diagram_error(mut out: Laid,error: str,open: bool,x: f32,y: f32,width: f32,key: u64,t: Theme) -> f32 needs { Shaper } {
+    let size=13.0*t.zoom
+    let ink=solid(t.muted,OPAQUE)
+    let style=Style { face:1,size,line:size*1.5,weight:500,ink,bits:0,tabular:false,track:0.0 }
+    let top=y+size*0.5
+    let h=style.line
+    out.icons.push(Icon { name:if open { ICON_OPEN } else { ICON_CLOSED },x,y:top+h*0.5-size*0.3,size:size*0.6,rgba:ink })
+    let _=put_label(mut out,"Details",style,x+size,top+size*1.1,0,false)
+    out.hits.push(Hit { x,y:top,w:width,h,what:.Fold { at:key },area:0 })
+    let bottom=top+h
+    if !open { return bottom }
+    let lines: Vec<Line>=[]
+    let font=face_of(style,0)
+    let id=Shaper.shape(error,[Run { to:error.len().to_u32(),font:font.id,rgba:ink }],std.num.max(1.0,width-size),0.0,0,mut lines)
+    if id==0 { return bottom }
+    out.texts.push(id)
+    for i in 0..lines.len() {
+        out.labels.push(Label { text:id,line:i.to_u32(),x:x+size,base:bottom+size*1.1,width:lines[i].width,size,area:0,quiet:false })
+        bottom+=h
+    }
+    bottom
 }

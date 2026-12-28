@@ -53,7 +53,10 @@ pub fn Theme.measures(t: Theme, width: f32) -> Measures {
 priv struct Box { from: u64, filled: bool }
 
 pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Measures) -> Survey {
-    let out = Survey { starts: [], refs: [], notes: [], marks: [] }
+    // On a full read most paragraphs have a blank line between them.
+    // Cap the initial allocation for large tables and fenced files.
+    let guess=if from==0 && to==now.len() { std.num.min(now.line_count()/2,32768u64) } else { 0u64 }
+    let out = Survey { starts: Vec.with_capacity<Start>(guess), refs: [], notes: [], marks: [] }
     let boxes: Vec<Box> = []
     // The end of a block that ends right at `from` isn't one of ours.
     let leaf: Option<u64> = .None
@@ -240,7 +243,7 @@ priv fn guess_height(kind: u32, value: u32, bytes: u64, lines: u64, m: Measures,
 
 /// Entries of the stretch `from..to` that has these starts, and what comes before the first one.
 priv fn entries_of(starts: [Start], from: u64, to: u64) -> Vec<Entry> {
-    let out: Vec<Entry> = []
+    let out=Vec.with_capacity<Entry>(starts.len()+1)
     if starts.is_empty() || starts[0].at > from {
         let end = if starts.is_empty() { to } else { starts[0].at }
         out.push(Entry { len: end - from, height: 0.0, kind: START })

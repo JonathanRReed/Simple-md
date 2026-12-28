@@ -1,6 +1,6 @@
 namespace app
 
-const USAGE: str = "Usage: simplemd-blood [--wait] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE|-\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --install-command [FOLDER]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+const USAGE: str = "Usage: simplemd-blood [--wait] [--new-window] [--background] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE|-\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --install-command [FOLDER]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
 
 struct Opening {
     ticket: i32 = 0
@@ -12,6 +12,9 @@ struct Opening {
 }
 
 struct Launch {
+    background:bool=false
+    new_window:bool=false
+    scheme:bool=false
     files: Vec<Opening> = []
     stdin_name: str = ""
     content: str = ""
@@ -129,6 +132,8 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
         let arg = args[i].clone()
         i += 1
         if !literal && arg == "--" { literal = true; continue }
+        if !literal && arg=="--new-window" { launch.new_window=true; continue }
+        if !literal && arg=="--background" { launch.background=true; continue }
         if !literal && arg=="--wait" {
             if launch.wait { return diagnostic("Repeated --wait option",2) }
             launch.wait=true
@@ -159,6 +164,7 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
         if !literal && arg.starts_with("-") { return diagnostic("Unknown option: $arg",2) }
         if !literal && arg.lower().starts_with("simplemd:") {
             let opened=open_url(arg) ?? { return diagnostic("Invalid SimpleMD open URL",2) }
+            launch.scheme=true
             launch.files.push(opened)
             continue
         }
@@ -189,6 +195,7 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
         launch.content = bytes.to_str() catch { _ => return diagnostic("Stdin must be UTF-8",1) }
         return 0
     }
+    if (launch.background || launch.new_window) && launch.files.is_empty() && !named && !launch.wait { return 0 }
     if named || launch.files.is_empty() { return diagnostic("Expected a file or stdin (-)",2) }
     let files = std.mem.take(mut launch.files)
     for file in files {
@@ -236,6 +243,22 @@ fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) needs { 
         d.office.feed.host=d.panes[k].host
     }
     Mac.title(d.panes[k].host,launch.stdin_name,"")
+}
+
+fn Launch.window_intent(l:Launch) -> u32 {
+    if l.scheme || !l.files.is_empty() || l.stdin_name!="" || (l.background && !l.new_window) { return 0 }
+    if l.new_window { 2 } else { 1 }
+}
+
+fn Desk.reopen(mut d:Desk,new_window:bool) needs { ui.WindowHost,Mac,page.Shaper } {
+    if new_window || d.panes.is_empty() {
+        let _=d.open_window(0)
+        return
+    }
+    let latest=0u64
+    let host=0u64
+    for p in d.panes { if p.selected && !p.closing && p.used>=latest { host=p.host; latest=p.used } }
+    if host!=0 && !d.office.headless { Mac.front(host) }
 }
 
 fn install_command(args:[str],here:str) -> u8 needs { Mac,std.sys.Stdio } {

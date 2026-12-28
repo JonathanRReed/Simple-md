@@ -1,0 +1,41 @@
+namespace app
+
+// Callers supply the old text. No profile, cache or preference file is opened.
+fn legacy_config(source:str) -> str {
+    if source.len()>=1_000_000 { return "" }
+    let data=std.bytes.of_str(source)
+    let root=std.json.Cursor.new(data)
+    let check=root
+    if (try check.kind()) is .Ok(.Object) {
+        if (try check.skip_value()) is .Err(_) || !check.at_end() { return "" }
+    } else { return "" }
+    let out=""
+    for (name,key) in [("theme","appearance"),("themeLight","theme-light"),("themeDark","theme-dark"),
+        ("mode","mode"),("readingStyle","reading-style"),("readingFontFamily","reading-font-family"),
+        ("writingFontFamily","writing-font-family"),("codeFontFamily","code-font-family"),
+        ("imageFolder","image-folder"),("openIn","open-in"),("uiMotion","ui-motion"),("tabStyle","tab-style")] {
+        let value=root.opt_str(name) ?? .None
+        if value is .Some(raw) {
+            let line="$key = ${std.json.encode(raw)}\n"
+            if parse_config(line).problems==0 { out.push(line) }
+        }
+    }
+    for (name,key) in [("readingFontSize","reading-font-size"),("contentWidth","content-width"),
+        ("writingFontSize","writing-font-size"),("writingContentWidth","writing-content-width"),
+        ("codeFontSize","code-font-size"),("codeContentWidth","code-content-width"),
+        ("sidebarWidth","sidebar-width"),("outlineRailLevels","outline-rail-levels")] {
+        let value=root.opt_u64(name) ?? .None
+        if value is .Some(n) {
+            let line="$key = $n\n"
+            if parse_config(line).problems==0 { out.push(line) }
+        }
+    }
+    if (root.opt_str("typeface") ?? .None) is .Some(face) {
+        if face=="sans" || face=="serif" { out.push(if face=="sans" { "reading-font-family = system-ui\n" } else { "reading-font-family = charter\n" }) }
+    }
+    if (root.opt_str("width") ?? .None) is .Some(width) {
+        let n=match width { "narrow" => 54u64,"normal" => 58,"wide" => 100,_ => 0 }
+        if n!=0 { out.push("content-width = $n\n") }
+    }
+    out
+}

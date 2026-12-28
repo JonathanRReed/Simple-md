@@ -3,11 +3,14 @@
 namespace app
 
 struct Split {
+    other_title:str=""
+    other_edited:bool=false
     web_action: str = ""
     pending: u64 = 0
     id: u64 = 0
     revision: u64 = 0
     right: Vec<page.Page> = []
+    switched: bool = false
     focused: bool = false
     stacked: bool = false
     vertical: u32 = 50
@@ -22,14 +25,18 @@ fn Split.clear(mut s: Split) needs { page.Shaper } {
     for r in mut s.right { r.forget_all() }
     s.right.clear()
     s.web_action=""
+    s.other_title=""
+    s.other_edited=false
     s.id = 0
     s.pending = 0
+    s.switched=false
     s.focused = false
     s.adjust=false
     s.dragging=false
 }
 
 fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>, stacked: bool) needs { ui.WindowHost, page.Shaper } {
+    d.panes[k].tab_changed=true
     if d.panes[k].split.id != 0 {
         if d.panes[k].split.stacked != stacked {
             d.panes[k].split.stacked = stacked
@@ -78,6 +85,12 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
             d.panes[k].split.clear()
             d.panes[k].fit(papers)
             continue
+        }
+        let title=reader_title(d.panes[other])
+        if d.panes[k].split.other_title!=title || d.panes[k].split.other_edited!=d.panes[other].editor.edited {
+            d.panes[k].split.other_title=title
+            d.panes[k].split.other_edited=d.panes[other].editor.edited
+            d.panes[k].dirty=true
         }
         let rev = d.panes[other].revision
         if d.panes[k].split.right.is_empty() || rev != d.panes[k].split.revision {
@@ -157,6 +170,8 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
     p.page.held_knob = .None
     if p.split.focused { p.swap_reader() }
     p.split.focused = right
+    p.split.switched=true
+    p.tab_changed=true
     p.drag = .Nothing
     p.dirty = true
 }
@@ -218,4 +233,55 @@ fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent,
         if p.split.vertical!=ratio { p.split.vertical=ratio; p.fit(papers) }
     } else if p.split.ratio!=ratio { p.split.ratio=ratio; p.fit(papers) }
     true
+}
+
+fn reader_title(p:Pane) -> str {
+    if p.path!="" { name_of(p.path) } else if p.stdin_name!="" { p.stdin_name.clone() } else { "Untitled" }
+}
+
+fn Pane.title_bounds(p:Pane,right:bool) -> page.Rect {
+    let x=if right { p.second_x() } else { 0.0 }
+    let y=p.bar_height()-28.0+if right { p.second_y() } else { 0.0 }
+    box(x,y,if right { p.w-x } else { p.column() },28.0)
+}
+
+fn Pane.reader_titles(mut p:Pane) needs { page.Shaper } {
+    let left=reader_title(p)
+    for right in [false,true] {
+        let r=p.title_bounds(right)
+        let active=right==p.split.focused
+        let edited=if right { p.split.other_edited } else { p.editor.edited }
+        let title=if right { p.split.other_title.clone() } else { left.clone() }
+        let ink=page.solid(if active { p.theme.ink } else { p.theme.muted },255)
+        let fill=page.solid(if active { p.theme.select } else { frame_color(p.theme) },255)
+        p.stage.quad(plain(r,r,fill,0,0.0),true)
+        let space=if edited { 60.0 } else { 0.0 }
+        let weight=if active { 600u32 } else { 400u32 }
+        let short=p.stage.fitted(title,std.num.max(0.0,r.w-28.0-space),12.0,weight,ink)
+        let _=p.stage.say(short,r.x+14.0,r.y+18.0,12.0,weight,ink,r,true)
+        if edited { let _=p.stage.say("Edited",r.x+r.w-50.0,r.y+18.0,12.0,400,ink,r,true) }
+    }
+}
+
+fn Desk.replace_reader(mut d:Desk,closing:u64) needs { Mac,ui.WindowHost,page.Shaper } {
+    let host=d.panes[closing].host
+    let owner=d.pane_of(0,host) ?? { return }
+    let peer=d.panes[owner].split.id
+    if peer==0 || (closing!=owner && d.panes[closing].id!=peer) { return }
+    for j in d.tab_indices(host) {
+        if j==owner || d.panes[j].id==peer || !d.panes[j].ready || d.panes[j].part ||
+            d.panes[j].editor.client!=0 || d.panes[j].closing || d.panes[j].split.id!=0 { continue }
+        if closing==owner {
+            let split=std.mem.replace(mut d.panes[owner].split,Split {})
+            d.panes[j].split=move split
+            d.panes[j].split.focused=false
+            d.panes[j].needs_fit=true
+            d.select_tab(j)
+        } else {
+            d.panes[owner].split.clear()
+            d.panes[owner].split.id=d.panes[j].id
+            d.panes[owner].dirty=true
+        }
+        return
+    }
 }

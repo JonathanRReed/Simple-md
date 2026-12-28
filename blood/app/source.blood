@@ -9,6 +9,11 @@ fn Pane.preview_width(p: Pane) -> f32 {
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    p.editor.layout_revision=s.rev()
+    let cursor=s.place.selection
+    p.editor.matched=if !p.editor.live && cursor.head==cursor.anchor && p.editor.marked.at==ui.MAC_NONE {
+        matching_brackets(s.text(),cursor.head)
+    } else { .None }
     if !p.editor.split { p.preview_pick=false }
     // Git opens these extensionless messages as plain, wrapped text.
     let path: view str=p.path
@@ -165,6 +170,14 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 let b = r.caret(hit.to)
                 p.stage.quad(plain(box(left+std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,page.solid(page.mix(0xff9600,p.theme.back,12),255),0,2.0),false)
             }
+            if p.editor.matched is .Some(pair) {
+                for pos in [pair.from,pair.to] {
+                    if pos<r.from || pos>=r.to { continue }
+                    let a=r.caret(pos)
+                    let b=r.caret(pos+1)
+                    p.stage.quad(plain(box(left+std.num.min(a,b),base+3.0,std.f32.abs(b-a),1.5),clip,page.solid(p.theme.link,255),0,0.0),false)
+                }
+            }
             for miss in p.editor.errors {
                 if miss.to <= r.from || miss.from >= r.to { continue }
                 let a = r.caret(miss.from)
@@ -181,7 +194,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                     (std.num.min(hi, r.to) - r.origin).to_u32(), mut spans)
                 for k in 0..(spans.len()/2) {
                     let x = spans[k*2]
-                    p.stage.quad(plain(box(left+r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.theme.select, 255), 0, 0.0), false)
+                    p.stage.quad(plain(box(left+r.x + x, y, spans[k*2+1]-x, pitch), clip, page.solid(p.editor.selection_ink, 255), 0, 0.0), false)
                 }
             }
             p.stage.words(page.Words { text: r.id, line: r.line, x: left+r.x, base, clip }, false)
@@ -193,13 +206,28 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
             if right<r.from { continue }
             let a = r.caret(std.num.max(left,r.from))
             let b = r.caret(std.num.min(right,r.to))
-            let color = if extra.anchor==extra.head { p.theme.link } else { p.theme.select }
+            let color = if extra.anchor==extra.head { p.theme.link } else { p.editor.selection_ink }
             p.stage.quad(plain(box(p.left()+std.num.min(a,b),y,std.num.max(1.0,std.f32.abs(b-a)),pitch),clip,page.solid(color,255),0,0.0),false)
         }
-        if caret == .Some(i) && lo == hi && p.editor.visible {
+        if p.editor.drop_at is .Some(target) && p.editor.source.row(target)==.Some(i) {
+            let x=left+std.f32.round(r.caret(target)*p.scale)/p.scale
+            p.stage.quad(plain(box(x-1.0,y,2.0,pitch),clip,page.solid(p.theme.link,255),0,0.0),true)
+        }
+        if p.editor.drop_at.is_none() && caret == .Some(i) && lo == hi && p.editor.visible {
             let x = left+std.f32.round(r.caret(sel.head) * p.scale) / p.scale
             p.stage.quad(plain(box(x, y + 1.0, 2.0/p.scale, pitch - 2.0), clip, page.solid(p.theme.link, 255), 0, 0.0), true)
         }
     }
     let _ = all
+}
+
+fn Pane.drop_cursor(mut p:Pane,x:f32,y:f32) needs { page.Shaper } {
+    let local=x-p.left()
+    let offset=y-p.down()
+    let at:Option<u64>=.None
+    if p.editor.client!=0 && !p.editor.live && !p.editor.search && p.editor.marked.at==ui.MAC_NONE &&
+        !p.locked && local>=0.0 && local<p.source_width() && offset>=0.0 && offset<p.room()-24.0 {
+        at=.Some(p.editor.source.hit(local,offset))
+    }
+    if p.editor.drop_at!=at { p.editor.drop_at=at; p.dirty=true }
 }

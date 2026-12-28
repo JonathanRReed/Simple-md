@@ -1,5 +1,13 @@
 namespace app
 
+struct Recount { revision:u64=0,due:u64=0 }
+
+// Only pause automatic recounts. A change to the query starts its scan at once.
+fn Recount.ready(mut r:Recount,revision:u64,now:u64) -> bool {
+    if r.due==0 || revision!=r.revision { r.revision=revision; r.due=now+150 }
+    now>=r.due
+}
+
 fn find_seed(selected: str) -> str needs { Mac } {
     if selected!="" && !selected.contains("\n") && !selected.contains("\r") &&
         ui.edit_utf16(selected,0,selected.len(),selected.len())<=200 { return selected.clone() }
@@ -12,6 +20,7 @@ fn Pane.end_search(mut p: Pane) needs { Mac } {
     Mac.search(p.host,0)
     p.editor.near.clear()
     p.editor.search = false
+    p.editor.recount=Recount {}
     p.editor.scanning = false
     p.editor.matches.clear()
     p.page.search()
@@ -44,6 +53,7 @@ fn Pane.find_source(mut p: Pane, mut s: session.Session, tag: i32, now: u64)
     if !p.editor.search { return }
     if tag==76 || p.editor.search_rev!=s.rev() || Mac.search_ready(p.host)==0 {
         let began = std.perf.now_ns()
+        p.editor.recount=Recount {}
         p.editor.search_rev=s.rev()
         p.editor.matches.clear()
         p.page.search()

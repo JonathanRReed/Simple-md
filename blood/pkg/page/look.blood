@@ -84,6 +84,7 @@ pub enum Part {
 /// A stretch of the text that is laid out in one way.
 pub struct Piece {
     imported: bool = false
+    diagram_open: bool = false
     pub symbol: str = ""
     pub card: u64 = 0
     key: u64 = 0
@@ -93,6 +94,7 @@ pub struct Piece {
     pub align: u8 = 0
     /// Levels of lists and quotes in raw HTML around it.
     pub indent: u32 = 0
+    pub list_start: u64 = 0
     pub mark: str = ""
 }
 

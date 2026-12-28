@@ -52,6 +52,8 @@ priv struct Reader {
     gap_len: u64
     keep: bool
     picture: bool = false
+    picture_align: u8 = 0
+    image_align: u8 = 0
     writing: bool = false
     clipboard: bool = false
     sources: Vec<PictureSource>
@@ -257,6 +259,10 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
                 if d[at]>='a' && d[at]<='z' {
                     let (tag,_) = read_tag(d)
+                    if tag.name=="details" && !tag.close && facts.components.summary(t.from) is .Some(_) {
+                        r.out.add("Details",t.from,d.len(),Look { to:0,bits:BOLD })
+                        return
+                    }
                     if tag.close && (tag.name=="br" || tag.name=="img" || tag.name=="source") { return }
                     if tag.name=="p" || tag.name=="div" || tag.name=="summary" || tag.name=="li" || tag.name=="section" {
                         if !tag.close && !ends_open(r) { break_line(mut r,t.from,d.len()) }
@@ -277,15 +283,25 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             }
             if kind==markdown.MDX_TAG && (d.starts_with("</") || d==std.bytes.of_str("<>")) { return }
             fill_gap(mut r,"x")
-            if kind==markdown.MDX_EXPRESSION && d.len()>2 && d.len()<=160 {
+            if kind==markdown.MDX_EXPRESSION && d.len()>2 && d.len()<=8194 {
                 let key=std.text.from_utf8_lossy(d[1..d.len()-1]).trim()
-                if facts.components.values.get_view(key) is .Some(value) {
+                let mapped=key.contains(".map") || key.contains(". map")
+                let value: Option<str>=if mapped { mapped_text(facts.components.values,std.bytes.of_str(key)) }
+                    else if key.starts_with(":") { .None } else { facts.components.values.lookup(key) }
+                if value is .Some(words) {
                     let at=r.out.here()
                     let look=look_now(r)
                     r.out.map.push(Stretch { at,from:t.from,len:d.len().to_u32(),same:false })
-                    r.out.text.push_str(value)
+                    r.out.text.push_str(words)
                     r.out.dress(look)
                     if facts.components.compact { r.out.expressions.push(Expression { at,to:r.out.here(),source:std.text.from_utf8_lossy(d) }) }
+                    return
+                }
+                if mapped {
+                    let at=r.out.here()
+                    r.out.add("Generated list",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED })
+                    if facts.components.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
+                    else { r.out.tags.push(std.text.from_utf8_lossy(d)) }
                     return
                 }
             }
@@ -445,12 +461,15 @@ priv fn inline_tag(mut r: Reader, t: Tag, from: u64, len: u64) -> bool {
     }
     if t.name == "img" {
         if alt_open(r) { return true }
+        r.image_align=align_of(t)
+        if r.image_align==0 { r.image_align=r.picture_align }
         let thing = picture_of(t, std.mem.take(mut r.sources))
         put_item(mut r, thing, from, len)
         return true
     }
     if t.name == "picture" {
         r.picture = !t.close
+        r.picture_align=if t.close { 0u8 } else { align_of(t) }
         r.sources.clear()
         return true
     }
@@ -558,8 +577,15 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         }
     }
     let done = false
+    let until: u64=0
     tree.tokens(from, to) { t =>
-        if done || t.from >= to && t.kind < 128 { return }
+        if done || t.from<until || t.from >= to && t.kind < 128 { return }
+        if tree.options.mdx && t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR &&
+            facts.components.multiline.get_view(t.from) is .Some(full) && full.from>=from && full.to<=to {
+            until=full.to
+            inline_token(mut r,full.to_owned(),src[full.from-from..full.to-from],facts)
+            return
+        }
         if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {
             if t.from > from { done = true }
             return
@@ -584,14 +610,14 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     let to_here = r.out.here()
     if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
     let formula = is_formula(r.out, 0, to_here)
-    r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else { facts.regions.align_at(from) } })
+    r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else if to_here==3 && r.image_align!=0 { r.image_align } else { facts.regions.align_at(from) } })
     if tree.options.mdx && facts.components.captions.get_view(from) is .Some(label) {
         if label.icon is .Some(icon) && icon.from>=from && icon.to<=to {
             r.out.pieces[0].symbol=symbol(std.text.from_utf8_lossy(src[icon.from-from..icon.to-from]))
         }
     }
-    if tree.options.mdx && facts.components.summary(from) {
-        r.out.pieces[0].part = .Summary { fold:from,open:facts.flipped.contains(from) }
+    if tree.options.mdx && facts.components.summary(from) is .Some(fold) {
+        r.out.pieces[0].part = .Summary { fold:fold.start,open:fold.initially_open!=facts.flipped.contains(fold.start) }
     }
     let Reader { out, .. } = r
     out
@@ -839,8 +865,28 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     if f.start!=t.from || f.body!=t.to { return false }
     let label = c.captions.get_view(t.from) ?? { return false }
     let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
-    if !d.starts_with("<Card ") && !d.starts_with("<LinkCard ") && !pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0 { return false }
+    let unknown=!pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
     let at = r.out.here()
+    if label.excerpt!="" {
+        r.out.add(label.excerpt,t.from,d.len(),Look { to:0,bits:CODE })
+        return true
+    }
+    if !label.choices.is_empty() {
+        for choice in label.choices {
+            if r.out.here()>at { r.out.add("   ",t.from,0,Look { to:0,bits:0 }) }
+            let link=begin_link(mut r)
+            r.out.add(choice.label,t.from,0,Look { to:0,bits:CAPTION,link })
+            end_link(mut r,link,choice.href.clone(),"")
+        }
+        return true
+    }
+    if unknown {
+        let end: u64=1
+        while end<d.len() && d[end]>32 && d[end]!='/' && d[end]!='>' { end+=1 }
+        r.out.add(d[1..end],t.from+1,end-1,Look { to:0,bits:CAPTION | MUTED })
+        if label.hint!="" && label.title is .None { r.out.add(" · ${label.hint}",t.from+end,0,Look { to:0,bits:CAPTION | MUTED }) }
+        if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,Look { to:0,bits:CAPTION | MUTED }) }
+    }
     if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
     if label.extra && c.compact && !f.grid { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
     if label.field!="" {
@@ -893,7 +939,12 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
             if bits==0 && f.card { break_line(mut r,start,0) }
             else { r.out.add(" ",start,0,Look { to:0,bits:0 }) }
         }
-        r.out.add(d[start-t.from..stop-t.from],start,stop-start,Look { to:0,bits,link })
+        let raw=d[start-t.from..stop-t.from]
+        if start>t.from && raw.len()>=2 && raw[0]=='{' && raw[raw.len()-1]=='}' && d[start-t.from-1]!=34 && d[start-t.from-1]!=39 {
+            let value=property_text(c.values,std.text.from_utf8_lossy(raw[1..raw.len()-1]))
+            if value!="" { r.out.add(value,start,stop-start,Look { to:0,bits,link }) }
+            else { r.out.add("Expression",start,stop-start,Look { to:0,bits:CAPTION | MUTED }) }
+        } else { r.out.add(raw,start,stop-start,Look { to:0,bits,link }) }
     }
     if label.image!="" {
         if !ends_open(r) { break_line(mut r,t.to-1,0) }
@@ -901,7 +952,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         return true
     }
     if r.out.here()>at && !pill && !f.fold && !f.grid && (f.group==0 || f.panel>0) {
-        if (f.card || f.panel>0 || label.number>0 || r.out.alert>0) && f.body<f.end { break_line(mut r,t.to-1,1) }
+        if (f.card || f.panel>0 || label.number>0 || r.out.alert>0 || (unknown && label.description is .Some(_))) && f.body<f.end { break_line(mut r,t.to-1,1) }
         else { r.out.add(" ",t.to-1,1,Look { to:0,bits:0 }) }
     }
     true

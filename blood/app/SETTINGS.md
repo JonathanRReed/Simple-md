@@ -1,6 +1,6 @@
 # Settings and local links
 
-Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private absolute directory. Otherwise Blood uses `~/.config/simplemd-blood/config`. The separate state file stores zoom, window position, sidebar width, pins and recent files with their last open times.
+Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private absolute directory. An absolute `XDG_CONFIG_HOME` puts the config at `$XDG_CONFIG_HOME/simplemd-blood/config`. Otherwise Blood uses `~/.config/simplemd-blood/config`. The separate state file stores zoom, window position, sidebar width, pins and recent files with their last open times.
 
 | Key | Values |
 | --- | --- |
@@ -17,7 +17,9 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | code-content-width | 40 to 200 characters. The default is 100. |
 | outline-rail | true or false. The default is true. |
 | outline-rail-levels | 1 to 6. The default is 3. |
-| ui-motion | subtle or off. Reduce Motion also disables the Document Info fade. |
+| ui-motion | subtle or off. Reduce Motion turns off transitions in either case. |
+| menu-bar-icon | Show in menu bar. Defaults to false. Click to hide or reveal the document. Right-click for commands. |
+| launch-at-login | Defaults to false. The test build records requests in a disposable profile and leaves Mac login items alone. |
 | reading-font-size | 10 to 40 whole pixels |
 | reading-line-height | 1 to 2.5, rounded to hundredths |
 | show-document-info | true or false. The default is false. |
@@ -33,9 +35,11 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | folder-files, autosave | true or false, yes or no, on or off |
 | open-quickly-scope | `repo` searches the project. `everywhere` adds open folders and Spotlight. The picker remembers changes for the window. |
 
-Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. Use More to choose separate writing and code fonts. Settings lists installed text families and keeps a quoted name if the family is missing. Quote other names in the config, for example `writing-font-family = "New York"`. Unknown unquoted names produce a warning.
+Editorial starts with Charter at 19 px, a line height of 1.68 and a width of 58 characters. GitHub keeps its fixed typography. Switching back restores the saved choices. The command palette offers Charter and System plus widths of 48, 58 and 100 characters. The Text section in Settings has separate writing and code controls. Settings lists installed text families and keeps a quoted name if the family is missing. Quote other names in the config, for example `writing-font-family = "New York"`. Unknown unquoted names produce a warning.
 
 Live Preview uses the writing settings. Source and Side by Side use the code family at 85 percent of the writing size and the writing line height.
+
+Command+N and Command+T each create a new tab. Use New Window in File or the Dock for a separate window. In a split, click a filename to focus that side. Drag a saved tab into the pinned group to pin it, or back into the other tabs to unpin it.
 
 Control+F6 focuses the tab bar. Use Left, Right, Home or End to move and Return or Space to activate a tab. Escape cancels. Command+Shift+F6 switches back to the last active tab in the window.
 
@@ -73,4 +77,12 @@ Astro paths try Markdown and MDX collections, pages and index files. Public imag
 
 Run config and links with app/alone test -k. Run window proofs with tools/proofs APP preferences.py project-links settings.py links nearby picker typography in the Mac queue. The frame proof checks the palette, sidebar, accessibility labels and Document Info.
 
-Fractional font sizes, Vim and login launch remain open. Blood deliberately skips the old app's default remote image fetch and updater.
+The config accepts fractional sizes and widths and rounds them for layout. Launch with `--background` to keep the app hidden until a document opens. This build has no updater. It leaves remote pictures off by default.
+
+## Vim
+
+Turn on Vim Mode while editing. The bottom of the window shows the mode. Press `i` to type and Escape to return to Normal. Select characters with `v`, lines with `V` or a rectangle with Control+V or Control+Q. Press `o` to swap ends and `gv` to restore the last selection before another edit.
+
+To record a macro, press `qa`, enter the commands, then press `q` in Normal mode. Use `@a` to play it and `@@` to repeat it. Recordings stop at 1,024 keys. They stay with the document.
+
+For example, `:%s/shore/pier/g` replaces every match in the document. `:g/blue/s/sea/bay/g` limits replacements to lines that contain `blue`. The prompt accepts a subset of Vim commands. It cannot run a shell command.

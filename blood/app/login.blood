@@ -1,0 +1,45 @@
+namespace app
+
+const LOGIN_ITEM:i32=311
+
+// Only the disposable host has a registration provider in this build.
+// Keep the answer separate from the requested preference, including refusal.
+struct Login {
+    available:bool=false
+    registered:bool=false
+    refused:bool=false
+    requested:Option<bool> = .None
+    calls:Vec<bool>=[]
+}
+
+fn Login.request(mut l:Login,wanted:bool) -> bool {
+    if !l.available { return false }
+    l.requested=.Some(wanted)
+    if l.registered==wanted { return true }
+    l.calls.push(wanted)
+    if l.refused { return false }
+    l.registered=wanted
+    true
+}
+
+fn Login.status(l:Login) -> u32 {
+    if !l.available { 0 } else if l.registered { 2 } else { 1 }
+}
+
+fn Desk.login_change(mut d:Desk,wanted:bool) needs { Mac,ui.WindowHost } {
+    if d.office.login.request(wanted) {
+        d.office.settings.prefs.login=wanted
+    } else {
+        d.background_notice("Could not change Launch at Login.")
+    }
+}
+
+fn Desk.background_notice(mut d:Desk,words:str) needs { Mac,ui.WindowHost } {
+    let host=if d.office.headless { d.office.test_front } else { Mac.key() }
+    if host==0 { host=d.office.last_host }
+    let i=d.pane_of(0,host) ?? { return }
+    if d.office.headless {
+        if d.office.hidden_host==host { return }
+    } else if !d.office.testing && Mac.visible(host)==0 { return }
+    d.panes[i].tell(words)
+}

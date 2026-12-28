@@ -1,0 +1,204 @@
+namespace app
+
+struct ExRange { first:u64,last:u64,action:str }
+
+priv fn ex_address(s:str,here:u64,last:u64) -> Option<u64> {
+    if s=="." { return .Some(here) }
+    if s=="$$" { return .Some(last) }
+    let n=std.num.parse_u64(s) ?? { return .None }
+    if n==0 || n>last+1 { return .None }
+    .Some(n-1)
+}
+
+fn ex_range(raw:str,here:u64,last:u64) -> Option<ExRange> {
+    let s=raw.trim()
+    let first=here
+    let end=here
+    let i=0u64
+    if s.starts_with("%") {
+        i=1
+        first=0
+        end=last
+    } else {
+        while i<s.len() && ((s.byte(i)>=48 && s.byte(i)<=57) || s.byte(i)==36 || s.byte(i)==46 || s.byte(i)==44) { i+=1 }
+        if i>0 {
+            let parts=s[0..i].clone().split(",")
+            if parts.len()>2 { return .None }
+            first=ex_address(parts[0],here,last) ?? { return .None }
+            end=ex_address(parts[parts.len()-1],here,last) ?? { return .None }
+            if first>end { return .None }
+        } else if s.starts_with("g/") || s.starts_with("v/") || s.starts_with("global/") || s.starts_with("vglobal/") {
+            first=0
+            end=last
+        } else if (s=="join" || s=="j") && here<last { end+=1 }
+    }
+    .Some(ExRange { first,last:end,action:s[i..s.len()].trim() })
+}
+
+// Freeze the matching lines before applying any changes. A substitution can
+// itself change whether a later part of the line matches the outer pattern.
+priv fn ex_pattern(c:text.Content,r:ExRange) -> Option<session.Plan> needs { Mac } {
+    let parts=r.action.split("/")
+    let selected:Vec<bool>=[]
+    if parts.len()>=5 && (parts[0]=="g" || parts[0]=="v" || parts[0]=="global" || parts[0]=="vglobal") {
+        let invert=parts[0].starts_with("v")
+        if parts[1]=="" || Mac.pattern(parts[1],1,150_000_000)==0 { return .None }
+        let hits=Vec.filled<u32>(8192,0)
+        for line in r.first..=r.last {
+            let span=c.line_span(line)
+            let count=Mac.pattern_ranges(c.bytes(span.from,span.to),mut hits).to_u64()
+            if count>hits.len() || count%2!=0 { return .None }
+            selected.push((count>0)!=invert)
+        }
+        parts=parts.slice(2,parts.len())
+        if parts[0]!="s" && parts[0]!="substitute" { return .None }
+    }
+    if parts.len()<3 || parts.len()>4 || parts[1]=="" { return .None }
+    let sub=parts[0]=="s" || parts[0]=="substitute"
+    let inverse=parts[0]=="v" || parts[0]=="vglobal"
+    let flags=if parts.len()==4 { parts[3].clone() } else { "" }
+    if !sub && !inverse && parts[0]!="g" && parts[0]!="global" { return .None }
+    if !sub && (parts.len()!=3 || (parts[2]!="d" && parts[2]!="delete")) { return .None }
+    if !(for name in ["","g","i","gi","ig"] { if name==flags { break true } } else { false }) { return .None }
+    if Mac.pattern(parts[1],if flags.contains("i") { 0 } else { 1 },150_000_000)==0 { return .None }
+    let ranges=Vec.filled<u32>(8192,0)
+    let plan=session.Plan {}
+    let added=0u64
+    for row in r.first..=r.last {
+        if !selected.is_empty() && !selected[row-r.first] { continue }
+        let span=c.line_span(row)
+        let n=Mac.pattern_ranges(c.bytes(span.from,span.to),mut ranges).to_u64()
+        if n>ranges.len() || n%2!=0 { return .None }
+        if sub {
+            for j in 0..(n/2) {
+                let a=span.from+ranges[2*j].to_u64()
+                let b=span.from+ranges[2*j+1].to_u64()
+                added+=parts[2].len()
+                if added>store.LIMIT || plan.changes.len()>=65536 { return .None }
+                plan.changes.push(text.Change { from:a,to:b,text:parts[2].clone() })
+                if !flags.contains("g") { break }
+            }
+        } else if (n>0)!=inverse {
+            let a=span.from
+            let b=if row+1<c.line_count() { c.line_start(row+1) } else { c.len() }
+            if row+1==c.line_count() && row>0 {
+                a=c.line_span(row-1).to
+                while !plan.changes.is_empty() && plan.changes[plan.changes.len()-1].to>a {
+                    let prior=plan.changes.pop() ?? { return .None }
+                    a=if prior.from>0 { c.line_span(c.point_at(prior.from).line-1).to } else { 0 }
+                }
+            }
+            if a<b { plan.changes.push(text.Change { from:a,to:b,text:"" }) }
+        }
+    }
+    if !plan.changes.is_empty() { plan.after=.Some(text.Selection.caret(plan.changes[0].from)) }
+    .Some(move plan)
+}
+
+fn Pane.ex_command(mut p:Pane,mut s:session.Session,raw:str,now:u64) needs { ui.WindowHost,ui.MacTextHost,page.Shaper,Mac } {
+    let here=s.text().point_at(s.place.selection.head).line
+    let last=s.text().line_count()-1
+    if last>0 && s.text().line_start(last)==s.text().len() { last-=1 }
+    let r=ex_range(raw,std.num.min(here,last),last) ?? { return p.tell("Invalid line range.") }
+    let action=r.action.clone()
+    let a=s.text().line_start(r.first)
+    let b=s.text().line_span(r.last).to
+    if action=="" { p.select(mut s,a,false); return }
+    if action=="undo" || action=="u" || action=="redo" { p.editor.commands.push(if action=="redo" { REDO } else { UNDO }); return }
+    if action=="noh" || action=="nohlsearch" { p.vim_highlights(s.text(),""); return }
+    if action=="startinsert" { let _=p.modal_step(s,"i"); return }
+    if action=="put" || action=="pu" || action=="delete" || action=="d" || action=="yank" || action=="y" {
+        let put=action.starts_with("p")
+        let yank=action.starts_with("y")
+        if r.last-r.first>=10000 { return p.tell("Select up to 10,000 lines.") }
+        p.select(mut s,if put { b } else { a },false)
+        if !put { p.editor.vim.keys="${r.last-r.first+1}${if yank { "y" } else { "d" }}" }
+        let result=p.modal_step(s,if put { "p" } else if yank { "y" } else { "d" })
+        p.apply_modal(mut s,result,now)
+        return
+    }
+    if action=="sort" || action=="sort!" || action=="join" || action=="j" {
+        let lines:Vec<str>=[]
+        for row in r.first..=r.last {
+            let value=line_value(s.text(),row)
+            lines.push(if action.starts_with("j") && row!=r.first { value.trim() } else { value.clone() })
+        }
+        if action.starts_with("sort") { lines.sort(); if action=="sort!" { lines.reverse() } }
+        let value=std.text.join(lines,if action.starts_with("j") { " " } else { s.text().file().ending().text() })
+        let _=p.execute_plan(mut s,single_edit(a,b,move value,a,a),now)
+        return
+    }
+    if action.starts_with("normal ") {
+        let keys=action[7..action.len()]
+        if keys.len()*(r.last-r.first+1)>2048 || keys.contains(":") { return p.tell("Invalid normal command.") }
+        let row=r.last
+        loop {
+            p.select(mut s,s.text().line_start(row),false)
+            p.play_keys(mut s,keys,now)
+            let result=p.modal_step(s,"Escape")
+            p.apply_modal(mut s,result,now)
+            if row==r.first { break }
+            row-=1
+        }
+        return
+    }
+    if action=="marks" || action.starts_with("delmarks ") || action=="delmarks!" {
+        let label=""
+        for i in 0..26u64 {
+            let name="abcdefghijklmnopqrstuvwxyz"[i..i+1]
+            let pos=p.editor.modal.marks[i]
+            if pos==std.u64.MAX { continue }
+            if action=="marks" {
+                let point=s.text().point_at(pos)
+                label.push("$name  ${point.line+1}:${point.column+1}    ")
+            } else if action=="delmarks!" || action[9..action.len()].contains(name) { p.editor.modal.marks[i]=std.u64.MAX }
+        }
+        if action=="marks" { p.tell(if label=="" { "No marks." } else { label.trim() }) }
+        return
+    }
+    let command=action.split(" ")
+    let name=command[0].clone()
+    if name=="nmap" || name=="vmap" || name=="nnoremap" || name=="vnoremap" || name=="imap" || name=="inoremap" || name=="iunmap" || name=="imapclear" ||
+        name=="nunmap" || name=="vunmap" || name=="nmapclear" || name=="vmapclear" {
+        let mode=name[0..1].clone()
+        if name.ends_with("clear") {
+            let keys=p.editor.modal.mappings.keys_view().to_vec()
+            for k in keys { if k.starts_with(mode) { let _=p.editor.modal.mappings.remove(k) } }
+            return
+        }
+        if command.len()>=2 && command[1]!="" && command[1].len()<=24 && (mode!="i" || command[1].len()==1) {
+            let lhs="$mode${command[1]}"
+            if name.ends_with("unmap") && command.len()==2 { let _=p.editor.modal.mappings.remove(lhs); return }
+            if !name.ends_with("unmap") && command.len()==3 {
+                p.editor.modal.mappings.insert(lhs,command[2].clone())
+                return
+            }
+        }
+        return p.tell("Expected a key and a command.")
+    }
+    if action.starts_with("set ") {
+        let option=action[4..action.len()].clone()
+        if option=="number" || option=="nonumber" { p.editor.source.numbers=option=="number"; return }
+        if option=="wrap" || option=="nowrap" { p.editor.source.wrap=option=="wrap"; return }
+        let parts=option.split("=")
+        if parts.len()==2 {
+            let n=std.num.parse_u64(parts[1]) ?? 0
+            if (parts[0]=="tw" || parts[0]=="textwidth") && n>0 && n<=10000 { p.editor.modal.width=n; return }
+            if (parts[0]=="sw" || parts[0]=="shiftwidth") && n>0 && n<=32 { p.editor.modal.shift=n; return }
+        }
+        return p.tell("Unknown option or invalid value.")
+    }
+    if action=="registers" || action=="reg" {
+        let label=""
+        for c in "abcdefghijklmnopqrstuvwxyz".chars() {
+            let name=""
+            name.push_char(std.text.Char(c))
+            let value=p.editor.vim.contents(name)
+            if value!="" { label.push("$name  ${value[0..value.floor_char_boundary(std.num.min(40u64,value.len()))].clone().replace("\n","↵")}    ") }
+        }
+        return p.tell(if label=="" { "No named registers." } else { label.trim() })
+    }
+    let plan=ex_pattern(s.text(),r) ?? { return p.tell("Invalid command or pattern.") }
+    if plan.changes.is_empty() { return p.tell("No matches.") }
+    let _=p.execute_plan(mut s,move plan,now)
+}

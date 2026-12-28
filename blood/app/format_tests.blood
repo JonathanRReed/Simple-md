@@ -72,3 +72,20 @@ test "task lists visit a linear number of syntax tokens and change each box once
         previous=reads
     }
 }
+
+test "Mac application commands own the writing and pane shortcuts, including hidden New" {
+    let commands=menu_book(true)
+    for (tag,key,mask) in [(NEW_DOCUMENT,"n",17u32),(NEW_TAB,"t",1),(SETTINGS,",",1),
+        (BACK,"[",1),(FORWARD,"]",1),(PREV_TAB,"{",3),(NEXT_TAB,"}",3),(SPLIT_READ,"\\",1),(STACK_READ,"|",3),
+        (BOLD,"b",1),(ITALIC,"i",1),(FIND,"f",1),(NEXT,"g",1),(PREVIOUS,"G",3),(REPLACE,"f",5),
+        (LIVE,"1",5),(SIDE,"2",5),(SOURCE,"3",5),(READ_MODE,"0",5),(PREV_CHANGE,"\u{F700}",5),(NEXT_CHANGE,"\u{F701}",5)] {
+        let found=0u64
+        for entry in commands.entries {
+            if entry.key==key && entry.keys==mask { assert entry.tag==tag; found+=1 }
+        }
+        assert found==1
+    }
+    let picker=Picker { kind:PALETTE }
+    picker.commands(true,MenuState {})
+    for item in picker.items { assert item.tag!=NEW_DOCUMENT }
+}

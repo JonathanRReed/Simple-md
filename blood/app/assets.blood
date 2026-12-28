@@ -48,7 +48,14 @@ fn asset_name(path: str, nonce: u64, ext: str) -> str {
 
 fn Pane.drop_image(mut p: Pane, path: str) {
     if p.editor.client==0 || !p.editor.authorized || p.locked || p.editor.marked.at!=ui.MAC_NONE { return }
-    if p.dropped_images.is_empty() { p.editor.commands.push(DROP_IMAGE) }
+    if p.dropped_images.is_empty() {
+        if p.editor.drop_at is .Some(at) {
+            p.editor.dropping=.Some((at,p.revision))
+            p.editor.drop_at=.None
+            p.dirty=true
+        }
+        p.editor.commands.push(DROP_IMAGE)
+    }
     p.dropped_images.push(path.clone())
 }
 

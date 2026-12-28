@@ -162,3 +162,28 @@ test "metadata boundaries after random edits agree with a new parse" {
         }
     }
 }
+
+test "ordinary letters never rescan a long metadata prefix and check only the edited line of an open one" {
+    for closed in [true,false] {
+        let end=if closed { "---\n" } else { "" }
+        let source="---\ntitle: Field notes\n${"item: sample\n".repeat(1200)}$end\n${"Paragraph words.\n\n".repeat(4000)}"
+        let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree=parse(source,Options.github())
+        defer tree.close()
+        let counts=FrontChecks {}
+        for _ in 0..20 {
+            let at=doc.text().len()-3
+            let delta=doc.replace(at,at,"x")?
+            let (next,changes)=tree.counted_edit(doc.text(),delta,mut counts)
+            std.mem.replace(mut tree,next).close()
+            assert changes.parts.len()==1 && changes.parts[0].old_blocks==1 && changes.parts[0].blocks==1
+        }
+        assert counts.scans==0 && counts.lines==if closed { 0u64 } else { 20u64 }
+        let delta=doc.replace(0,1,"x")?
+        let (next,_)=tree.counted_edit(doc.text(),delta,mut counts)
+        defer next.close()
+        assert counts.scans==1
+        assert check_same(next,doc.text().bytes(0,doc.text().len())).wrong==""
+    }
+}

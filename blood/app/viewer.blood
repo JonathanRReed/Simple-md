@@ -149,7 +149,7 @@ fn Pane.copy_chart(mut p:Pane,mut o:Office,jobs:std.sync.Channel<Job>,action:u64
     let path = p.picker.items[p.picker.selected].path.clone()
     p.picker.chart_request = 0
     p.picker.loading = false
-    if action==2 { return p.put_away(mut o,path[2..path.len()].clone()) }
+    if action==2 { return p.put_away(mut o,path[2..path.len()].clone(),"Source copied.") }
     let turn = ui.WindowHost.now_ns()
     if jobs.try_send(.ChartCopy { pane:p.id,turn,path,theme:p.theme.clone(),vector:action==0 }) is .Ok(_) {
         p.picker.chart_request = turn
@@ -162,11 +162,12 @@ fn Pane.finish_chart_copy(mut p:Pane,mut o:Office,x:Decoded,turn:u64) needs { Ma
     p.picker.loading = false
     p.picker.chart_request = 0
     if x.path!=p.picker.items[p.picker.selected].path || !p.selected || (!o.headless && Mac.key()!=p.host) { return }
-    if (x.svg=="" && x.pixels.is_empty()) ||
+    if (o.headless && o.deny_copy) || (x.svg=="" && x.pixels.is_empty()) ||
         (!o.headless && Mac.copy_chart(x.svg,x.pixels,x.w,x.h,if o.testing { 1 } else { 0 })==0) {
         p.tell("Could not copy the diagram.")
         return
     }
+    p.tell(if x.svg!="" { "SVG copied." } else { "Image copied." })
     o.copied = if x.svg!="" { x.svg.clone() } else { "PNG ${x.w} × ${x.h}" }
     p.dirty = true
 }

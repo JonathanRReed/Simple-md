@@ -15,12 +15,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
     for line in steps.lines() {
         if line.trim() == "" { continue }
         let (what, rest) = cut(line.trim(), ' ')
-        if what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
+        if what=="copy-feedback" || what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
             let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)
             let before=ui.WindowHost.now_ns()
             let ok=match what {
-                "first-live" | "first-picker" => d.play(mut at,mut papers,"menu",arg,jobs)
+                "copy-feedback" | "first-live" | "first-picker" => d.play(mut at,mut papers,"menu",arg,jobs)
                 "first-preview" => d.play(mut at,mut papers,"type","X",jobs)
                 "pending-image" => d.play(mut at,mut papers,"type",arg,jobs)
                 _ => d.play(mut at,mut papers,"type",rest,jobs)
@@ -32,6 +32,17 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             let after=std.hot.box_take<Desk>(id)
             let k=after.driver_pane()
             let shown=match what {
+                "copy-feedback" => {
+                    let due=after.panes[k].copied_until
+                    due>=before+1_400_000_000 && due<=ui.WindowHost.now_ns()+1_400_000_000
+                }
+                "recount-edit" => {
+                    let e:view Editor=after.panes[k].editor
+                    let i=paper_of(papers,after.panes[k].id) ?? { return 1 }
+                    let rev=papers[i].writing[0].rev()
+                    e.search && e.recount.revision==rev && e.search_rev!=rev && !e.scanning &&
+                        e.recount.due>=before/1_000_000+150 && e.recount.due<=ui.WindowHost.now_ns()/1_000_000+150
+                }
                 "first-live" => after.panes[k].first_live(expected)
                 "first-preview" => after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
                 "first-picker" => {
@@ -198,12 +209,22 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
-    if d.office.pin_probes!=0 { return true }
+    if d.office.pin_probes>if d.office.blocked_pin.is_some() { 1u64 } else { 0u64 } { return true }
     for p in d.panes { if p.waits() { return true } }
     false
 }
 
 fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, std.sys.Stdio } {
+    if what=="hidden-launch" { return d.office.headless && d.office.background && d.panes.is_empty() }
+    if what=="reopen" && d.office.headless {
+        d.reopen(rest=="new-window")
+        return !d.panes.is_empty()
+    }
+    if what=="host-count" && d.office.headless {
+        let total=0u64
+        for p in d.panes { if p.selected { total+=1 } }
+        return total==(std.num.parse_u64(rest) ?? std.u64.MAX)
+    }
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
     if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
     let k = d.driver_pane()
@@ -277,6 +298,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 d.event(mut papers, host, event(5, keys, at.x, at.y), jobs)
             }
         }
+        "hardware-key" => {
+            if !d.office.headless { return false }
+            let e=event(7,m.to_u32(),0.0,0.0)
+            e.a=0x2260
+            e.b=n.to_i32()
+            d.event(mut papers,host,e,jobs)
+        }
         "key" => {
             let e = event(7, m.to_u32(), 0.0, 0.0)
             e.a = n.to_i32()
@@ -289,17 +317,72 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 d.event(mut papers, host, e, jobs)
             }
         }
+        "context-service" => {
+            if !d.office.headless || (n!=19.0 && n!=310.0) { return false }
+            d.office.asked=(d.panes[k].id,"","",at.x,at.y)
+            d.command(papers,n.to_i32(),host,jobs)
+        }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
+        "private-html" => {
+            if !d.office.headless { return false }
+            d.office.private_html=rest.clone()
+            d.office.copied=""
+        }
         "private-paste" => {
+            d.office.private_html=""
             if !d.office.headless { return false }
             d.office.copied=rest.replace("␉","\t").replace("␊","\n").replace("␀","\0")
         }
-        "client-insert" => {
+        "context-mixed" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            if papers[i].writing.is_empty() || d.panes[k].stage.seen.shots.is_empty() { return false }
+            let sel=papers[i].writing[0].place.selection
+            let shot=d.panes[k].stage.seen.shots[0].at
+            Mac.popup()
+            d.panes[k].spelling_items(papers[i].writing[0],at.x,at.y)
+            selection_items(true,sel.anchor!=sel.head)
+            d.panes[k].media_items(mut d.office,rest,shot.x+shot.w/2.0,shot.y+shot.h/2.0)
+            return Mac.context_item(LEARN_WORD)!=0 && Mac.context_item(LOOK_UP)!=0 && Mac.context_item(COPY)!=0 &&
+                Mac.context_item(REVEAL_IMAGE)!=0 && Mac.context_item(IMAGE_ADDRESS)!=0 &&
+                Mac.context_item(COPY_LINK)==0 && Mac.context_item(FOLLOW_LINK)==0 && d.office.asked.1=="" && d.office.asked.2!=""
+        }
+        "spelling-pass" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            if papers[i].writing.is_empty() { return false }
+            let _=d.panes[k].check_spelling(papers[i].writing[0],100)
+            let _=d.panes[k].check_spelling(papers[i].writing[0],800)
+        }
+        "learned" => return d.office.headless && Mac.learned(rest)!=0
+        "spelling-choice" => {
+            if !d.office.headless || d.panes[k].editor.client==0 { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let s: view session.Session=papers[i].writing[0]
+            if n<0.0 || m<=n || m.to_u64()>s.text().len() { return false }
+            let span=text.Span { from:n.to_u64(),to:m.to_u64() }
+            let word=source_string(s.text(),span.from,span.to)
+            d.panes[k].spell_menu=.Some(SpellingMenu { rev:s.rev(),span,word,choices:[] })
+        }
+        "ime-mark" | "ime-commit" | "ime-cancel" => {
+            let id=d.panes[k].editor.client
+            if !d.office.headless || id==0 || d.office.guard=="" { return false }
+            let client=ui.MacClient.take(id)
+            let ok=if what=="ime-commit" { client.paste(rest) } else { client.preedit(if what=="ime-mark" { rest } else { "" }) }
+            ui.MacClient.put(id,move client)
+            return ok
+        }
+        "preedit-is" => return d.office.headless && d.panes[k].editor.preedit==rest
+        "client-insert" | "insert-and-click" => {
             // Text as the Mac's own text system hands it over.
             if !d.office.headless || d.panes[k].editor.client==0 { return false }
             let c=ui.MacClient.take(d.panes[k].editor.client)
-            let _=c.paste(rest.replace("␀","\0"))
+            let _=c.paste(rest.replace("␀","\0").replace("␊","\n"))
             ui.MacClient.put(d.panes[k].editor.client,move c)
+            if what=="insert-and-click" {
+                d.event(mut papers,host,event(4,0,at.x,at.y),jobs)
+                d.event(mut papers,host,event(5,0,at.x,at.y),jobs)
+            }
         }
         "visual-row" => {
             let i=paper_of(papers,d.panes[k].id) ?? { return false }
@@ -316,7 +399,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let row=s.rows[index]
             return row.line==n.to_u32() && head==if b=="end" { row.to-1 } else { row.from+m.to_u64() }
         }
-        "vim-mode" => return d.panes[k].editor.vim.status()==rest
+        "vim-mode" => return d.panes[k].editor.modal_status()==rest
         "source-drag" | "source-at" => {
             let source: view page.Source=d.panes[k].editor.source
             let row=source.row(n.to_u64()) ?? { return false }
@@ -407,9 +490,22 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             std.sys.Stdio.eprintln("Image link $source")
             return true
         }
+        "insert-filter" => return d.office.headless && Mac.insert_filter(rest)==1
+        "image-menu" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            Mac.popup()
+            d.panes[k].media_items(mut d.office,"",at.x,at.y)
+            return Mac.context_item(REVEAL_IMAGE)!=0 && d.office.asked.2==rest
+        }
         "image-board" | "image-panel" => {
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
             return Mac.test_image(rest,if what=="image-panel" { 1 } else { 0 })!=0
+        }
+        "drop-cursor" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            if rest=="cancel" { d.panes[k].drop_cursor(-1.0,-1.0); return d.panes[k].editor.drop_at.is_none() }
+            d.panes[k].drop_cursor(at.x,at.y)
+            return d.panes[k].editor.drop_at==.Some(n.to_u64())
         }
         "image-drop" => {
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
@@ -536,11 +632,37 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return folds.len()==1 && folds[0].from==n.to_u64() && folds[0].to==m.to_u64()
         }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
+        "missing-shape" => {
+            if !d.office.headless || d.office.guard=="" || !d.panes[k].editor.split { return false }
+            d.panes[k].editor.bad_preview_probe=rest=="on"
+            d.panes[k].dirty=true
+        }
+        "recount-complete" => {
+            let e:view Editor=d.panes[k].editor
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            return e.search && e.recount.due==0 && e.search_rev==papers[i].writing[0].rev()
+        }
+        "focused-reader" => {
+            let p: view Pane=d.panes[k]
+            if p.split.right.is_empty() || p.split.id==p.id { return false }
+            let i=d.pane_of(if p.split.focused { p.split.id } else { p.id },0) ?? { return false }
+            return d.panes[i].path==rest
+        }
         "split" => {
             let p: view Pane = d.panes[k]
             if rest == "closed" { return p.split.right.is_empty() }
             if p.split.right.is_empty() || p.page.width != p.column() { return false }
             return (p.page.offset() > 0.1) == (n != 0.0) && (p.split.right[0].offset() > 0.1) == (m != 0.0)
+        }
+        "grab-tab" | "over-tab" | "release-tab" => {
+            if d.panes[k].picker.kind!=TAB_LIST || !d.office.headless { return false }
+            let y=d.panes[k].top+SIDE_HEAD+n.to_f32()*ROW+if b=="after" { 24.0 } else { 8.0 }
+            let kind=if what=="grab-tab" { 4u32 } else if what=="over-tab" { 3u32 } else { 5u32 }
+            d.event(mut papers,host,event(kind,0,50.0,y),jobs)
+        }
+        "drag-edge" => {
+            let drag=d.panes[k].picker.tab_drag
+            return drag.target!=0 && drag.source!=drag.target && drag.after==(rest=="after")
         }
         "resize-tabs" | "drag-tabs" => {
             let x=d.panes[k].left()
@@ -642,6 +764,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.panes[k].dirty=true
         }
         "find-error" => return d.panes[k].find.problem == rest
+        "contrast-label" => {
+            if !d.office.headless { return false }
+            let p:view Pane=d.panes[k]
+            for line in p.stage.said {
+                if line.text==rest {
+                    std.sys.Stdio.eprintln("contrast ${line.rgba} ${p.theme.back} ${frame_color(p.theme)} ${p.theme.select} ${rail_ink(p.theme,false)} ${p.theme.family} ${p.theme.dark}")
+                    return true
+                }
+            }
+            return false
+        }
         "info-has" | "info-lacks" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return what=="info-has" } }
             return what=="info-lacks"
@@ -779,6 +912,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return if rest=="github" { p.page.theme.size==16.0 && p.page.theme.line==24.0 }
                 else { rest=="editorial" && p.page.theme.reading_face==5 }
         }
+        "selection-tint" => {
+            let p:view Pane=d.panes[k]
+            let expected=page.mix(0xc04012,p.theme.back,12)
+            if p.editor.client!=0 { return p.editor.selection_ink==expected && p.editor.last.anchor!=p.editor.last.head }
+            return p.page.chosen() is .Some(_) && p.page.theme.select==expected
+        }
+        "resolved-fonts" => {
+            let style:view page.Theme=d.panes[k].theme
+            return "${style.prose_name()}|${style.for_writing().prose_name()}|${style.code_name()}"==rest
+        }
         "reading-layout" => {
             let (line,width) = cut(b,' ')
             let height = std.num.parse_u64(line) ?? 0
@@ -901,6 +1044,114 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
         }
+        "handler" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.office.associations.clock=.Some(n.to_u64())
+            if b=="check" { d.office.associations.ask(n.to_u64()) }
+            else if b=="other" { d.office.associations.answer(.Other) }
+            else if b=="ours" { d.office.associations.answer(.ThisApp) }
+            else if b=="unknown" { d.office.associations.answer(.Unknown) }
+            else if b!="" { return false }
+        }
+        "handler-result" => {
+            if !d.office.headless || d.office.associations.registration_due==0 { return false }
+            let result=association_result(rest)
+            let handler=if result=="Invalid default app result." { Handler.Unknown }
+                else if rest.split(" ").contains("md=ok") { Handler.ThisApp } else { Handler.Other }
+            d.office.associations.answer(handler)
+            d.panes[k].tell(result)
+        }
+        "default-button" => return d.office.headless && Mac.default_action(n.to_u32())==1
+        "handler-calls" => return d.office.headless && std.text.join(d.office.associations.requests,"|")==rest
+        "offer" => {
+            if !d.office.headless { return false }
+            for button in d.panes[k].buttons {
+                if (button.act is .MakeDefault && rest=="set") || (button.act is .HideOffer && rest=="hide") {
+                    at.x=button.at.x+9.0
+                    at.y=button.at.y+9.0
+                    return true
+                }
+            }
+            return rest=="hidden" && d.panes[k].offer==.Hidden
+        }
+        "release-pin" => {
+            if !d.office.headless || d.office.pin_probes!=1 { return false }
+            let (held,index)=std.mem.take(mut d.office.blocked_pin) ?? { return false }
+            Mac.probe_pin(held,index,d.office.held_pin)
+            d.office.held_pin=""
+        }
+        "palette-order" => {
+            let g:view Picker=d.panes[k].picker
+            if g.kind!=PALETTE || g.rows.len()<=n.to_u64() { return false }
+            for j in 0..n.to_u64() { if g.items[g.rows[j]].host==0 { return false } }
+            let item:view Choice=g.items[g.rows[n.to_u64()]]
+            let count=0u64
+            for v in g.items { if v.tag==LOAD_PICTURES { count+=1 } }
+            return count==1 && item.tag==LOAD_PICTURES && item.hint=="This file" && item.title==b
+        }
+        "login-state" => {
+            if !d.office.headless { return false }
+            return d.office.login.registered==(n==1.0) && d.office.login.calls.len()==m.to_u64()
+        }
+        "login-refuse" => {
+            if !d.office.headless { return false }
+            d.office.login.refused=n!=0.0
+        }
+        "background-notice" => {
+            if !d.office.headless { return false }
+            d.office.hidden_host=if n==0.0 { host } else { 0 }
+            d.background_notice(b)
+        }
+        "native-menus" => {
+            if !d.office.headless { return false }
+            d.office.list_recent()
+        }
+        "native-row" => {
+            if !d.office.headless { return false }
+            let (slot,fields)=cut(b,' ')
+            let (tag,label)=cut(fields,' ')
+            let id=std.num.parse_i64(tag) ?? { return false }
+            let index=std.num.parse_u64(slot) ?? { return false }
+            return Mac.menu_proof(n.to_u32(),index.to_u32(),label,id.to_i32(),if id<0 { 0 } else { 1 })==1
+        }
+        "motion-time" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.panes[k].motion.clock=.Some(n.to_u64())
+            d.panes[k].motion.reduce=b=="reduce"
+            d.panes[k].dirty=true
+        }
+        "motion-track" => {
+            let p:view Pane=d.panes[k]
+            let clock=p.motion.clock ?? { return false }
+            if !d.office.headless { return false }
+            let g=match rest { "rail"=>p.motion.rail, "tab"=>p.motion.tab, "arrow"=>p.motion.arrow, _=>p.motion.color }
+            if !g.ready { return false }
+            if rest=="rail" || rest=="tab" {
+                let y=g.current+if rest=="tab" { 8.0 } else { 0.0 }
+                let h=if rest=="tab" { ROW-16.0 } else { 2.0 }
+                let present=for q in p.stage.quads {
+                    let r=std.simd.f32x4.to_array(q.rect)
+                    if r[1]==y && r[3]==h { break true }
+                } else { false }
+                if !present { return false }
+            }
+            if rest=="arrow" && g.current>0.0 && g.current<1.0 && p.stage.strokes.len()!=2 { return false }
+            if rest=="color" {
+                let color=page.solid(page.mix(p.theme.ink,p.theme.muted,((1.0-g.current)*100.0).to_u32()),255)
+                if !(for line in p.stage.said { if line.text=="Files" && line.rgba==color { break true } } else { false }) { return false }
+            }
+            std.sys.Stdio.eprintln("track $rest $clock ${g.current} ${g.target}")
+            return true
+        }
+        "motion-frame" => {
+            let p: view Pane=d.panes[k]
+            if !d.office.headless || p.motion.clock.is_none() { return false }
+            let opacity=match rest { "side" => p.motion.side.opacity, "split" => p.motion.split.opacity,
+                _ => if p.picker.kind==0 && p.motion.exit.is_none() { 0u32 } else { p.motion.panel.opacity } }
+            let faded=for run in p.stage.runs { if run.rgba[3].to_u32()==opacity { break true } } else { false }
+            std.sys.Stdio.eprintln("motion $rest ${p.motion.clock ?? 0} $opacity $faded")
+            return opacity==0 || faded
+        }
         "start-click" => {
             let point: Option<page.Rect> = .None
             for button in d.panes[k].buttons {
@@ -918,7 +1169,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "welcome-action" => {
             for button in d.panes[k].buttons {
-                if (rest=="open" && button.act is .Panel) || (rest=="new" && button.act is .New) {
+                if (rest=="quick" && button.act is .MoreRecent) || (rest=="open" && button.act is .Panel) || (rest=="new" && button.act is .New) {
                     at.x=button.at.x+button.at.w*0.5
                     at.y=button.at.y+button.at.h*0.5
                     return true

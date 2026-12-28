@@ -1,0 +1,47 @@
+namespace app
+
+test "legacy profile maps only explicit typography and drops retired fields" {
+    assert legacy_config("{}")==""
+    assert legacy_config("not json")==""
+    assert legacy_config("{\"width\":\"wide\"}extra")==""
+    let raw="{\"typeface\":\"sans\",\"width\":\"wide\",\"theme\":\"dark\",\"spacePreview\":true,\"peekPrompted\":true,\"shortcut\":42,\"cache\":\"none\"}"
+    let mapped=legacy_config(raw)
+    assert mapped=="appearance = \"dark\"\nreading-font-family = system-ui\ncontent-width = 100\n"
+    let p=parse_config(mapped).prefs
+    assert p.theme==2 && p.width==100 && p.face==1
+    assert parse_config(legacy_config("{\"typeface\":\"serif\",\"width\":\"narrow\"}")).prefs.width==54
+    assert legacy_config("{\"theme\":\"dark\\nvim=true\",\"width\":\"other\"}")==""
+}
+
+test "old typography changes only matching assignments and is idempotent" {
+    let source="# 66\r\n  content-width = 66 # comment\nwriting-font-family = system-ui\r\nwriting-font-size=17\nwriting-line-height = 1.65\nwriting-content-width=66\ncontent-width=62"
+    let changed=migrate_typography(source)
+    assert changed=="# 66\r\n  content-width = 58 # comment\nwriting-font-family = charter\r\nwriting-font-size=19\nwriting-line-height = 1.68\nwriting-content-width=58\ncontent-width=62"
+    assert migrate_typography(changed)==changed
+    assert migrate_typography("")==""
+}
+
+test "menu bar icon is opt in and uses one setting" {
+    let before=Preferences {}
+    assert !before.menu_bar
+    let next=before
+    next.select(22,1)
+    assert next.menu_bar
+    assert parse_config(patch_config("",before,next,false)).prefs==next
+    next.select(22,0)
+    assert next==before
+}
+
+test "notice duration uses UTF16 units, action minimum and ceiling" {
+    assert notice_ms("Short",false)==2200
+    assert notice_ms("Retry",true)==5000
+    assert notice_ms(padding(25,"🐈"),false)==3000
+    assert notice_ms(padding(210,"x"),true)==12000
+}
+
+test "recent names include only enough of the folder to tell duplicates apart" {
+    let items=[Recent { path:"/one/d/Plan.md",place:0,down:0.0 },Recent { path:"/two/d/Plan.md",place:0,down:0.0 }]
+    assert recent_title("/one/d/Plan.md",items)=="Plan.md · one/d"
+    assert recent_title("/two/d/Plan.md",items)=="Plan.md · two/d"
+    assert recent_title("/one/d/Memo.md",items)=="Memo.md"
+}
