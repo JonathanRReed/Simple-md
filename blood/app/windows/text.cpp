@@ -66,6 +66,7 @@ struct Text {
     vector<u32> bytes, ends, colors;
     vector<Line> lines;
     vector<float> bases, top, advances;
+    vector<float> slices;
     ~Text() {
         if (layout)
             layout->Release();
@@ -189,6 +190,8 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         return 0;
     if (how & 2)
         layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    else
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
     if (tab > 0)
         layout->SetIncrementalTabStop(tab);
     u32 from = 0;
@@ -248,18 +251,36 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         u32 end = pos + m.length - m.trailingWhitespaceLength;
         if (end > pos && FAILED(layout->HitTestTextPosition(end - 1, TRUE, &left, &top, &hit)))
             left = t->advances[end] - t->advances[pos];
-        Line line{t->bytes[pos], t->bytes[pos + m.length], 0, 0, left, 0, 0};
-        while (run < count && runs[run].to <= line.from) ++run;
-        for (u32 k = run; k < count; ++k) {
-            line.up = std::max(line.up, runs[k].box_up);
-            line.down = std::max(line.down, runs[k].box_down);
-            if (runs[k].to >= line.to) break;
+        // Some DirectWrite hosts report one over-wide row for an
+        // unbroken token. Break only between clusters, and use the same
+        // origin in drawing, hit testing, selection and export.
+        u32 next=pos+m.length;
+        for (u32 start=pos;start<next;) {
+            u32 stop=next;
+            float origin=t->advances[start]-t->advances[pos];
+            if (!(how&2) && width>0 && left-origin>width+0.5f && start<end) {
+                auto &a=t->advances;
+                auto it=std::upper_bound(a.begin()+start,a.begin()+end+1,a[start]+width);
+                if (it!=a.begin()+end+1) {
+                    auto first=std::lower_bound(a.begin()+start,it,*(it-1));
+                    stop=(first==a.begin()+start ? it : first)-a.begin();
+                }
+            }
+            float length=stop==next ? left-origin : t->advances[stop]-t->advances[start];
+            Line line{t->bytes[start], t->bytes[stop], 0, 0, length, 0, 0};
+            while (run < count && runs[run].to <= line.from) ++run;
+            for (u32 k = run; k < count; ++k) {
+                line.up = std::max(line.up, runs[k].box_up);
+                line.down = std::max(line.down, runs[k].box_down);
+                if (runs[k].to >= line.to) break;
+            }
+            if (t->lines.size() < cap) out[t->lines.size()] = line;
+            t->lines.push_back(line);
+            t->top.push_back(y);
+            t->bases.push_back(y+m.baseline);
+            t->slices.push_back(start==pos && stop==next ? -1.f : origin);
+            start=stop;
         }
-        if (t->lines.size() < cap)
-            out[t->lines.size()] = line;
-        t->lines.push_back(line);
-        t->top.push_back(y);
-        t->bases.push_back(y + m.baseline);
         y += m.height;
         pos += m.length;
     }
@@ -290,7 +311,7 @@ extern "C" float smt_caret(u32 id, u32 i, u32 at) {
     DWRITE_HIT_TEST_METRICS hit{};
     float x = 0, y;
     u32 offset = t->units(std::max(line.from, at));
-    if (FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
         return t->advances[offset] - t->advances[t->units(line.from)];
     return x;
 }
@@ -300,7 +321,7 @@ extern "C" u32 smt_at(u32 id, u32 i, float x) {
         return 0;
     BOOL trailing = FALSE, inside = FALSE;
     DWRITE_HIT_TEST_METRICS hit{};
-    if (FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
         !hit.length || u64(hit.textPosition) + hit.length >= t->bytes.size()) {
         auto &line = t->lines[i];
         u32 first = t->units(line.from), end = t->units(line.to);
@@ -328,7 +349,7 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
         return 0;
     DWRITE_HIT_TEST_METRICS hits[32];
     UINT32 count = 0;
-    if (FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
                                            &count)) || !count) {
         out[0] = smt_caret(id, i, from);
         out[1] = smt_caret(id, i, to);
@@ -448,6 +469,11 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
     HDC dc = r->bitmap->GetMemoryDC();
     int saved = SaveDC(dc);
     IntersectClipRect(dc, l * r->scale, top * r->scale, (l + w) * r->scale, (top + h) * r->scale);
+    if (t->slices[line]>=0) {
+        IntersectClipRect(dc,LONG(x*r->scale),LONG(top*r->scale),
+                          LONG((x+t->lines[line].width)*r->scale),LONG((top+h)*r->scale));
+        x-=t->slices[line];
+    }
     t->layout->Draw(nullptr, r, x, y - t->bases[line]);
     RestoreDC(dc, saved);
 }

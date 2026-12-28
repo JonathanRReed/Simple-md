@@ -85,6 +85,7 @@ static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
         s.events.push_back(e);
 }
 #include "access.inc"
+#include "tsf.inc"
 static int keycode(int key) {
     switch (key) {
     case VK_LEFT:
@@ -174,7 +175,11 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETOBJECT:
         if (LONG(lp) == -25) return accessible(s, host, wp, lp);
         break;
+    case WM_IME_STARTCOMPOSITION:
+        if (s.polling) position_editor(s,host);
+        break;
     case WM_IME_COMPOSITION:
+        if (services.store && services.store->host==host && services.store->marked) return 0;
         if (composition(hwnd, host, lp)) return 0;
         break;
     case WM_IME_ENDCOMPOSITION:
@@ -269,6 +274,9 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         event(s, 8, mods() & 2, 0, ch);
         return 0;
     }
+    case WM_RBUTTONDOWN:
+        event(s,4,1<<16,point(GET_X_LPARAM(lp)),point(GET_Y_LPARAM(lp)));
+        return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONUP:

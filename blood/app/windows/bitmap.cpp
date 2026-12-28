@@ -72,7 +72,11 @@ static vector<u8> load_image(const wstring &path, bool &blocked) {
     CloseHandle(h);
     return data;
 }
+#include <cmath>
+#include "ink.h"
+#include "svg.inc"
 struct Picture {
+    Drawing drawing;
     Apartment com;
     ComPtr<IWICImagingFactory> factory;
     ComPtr<IWICBitmapFrameDecode> frame;
@@ -84,7 +88,12 @@ struct Picture {
         if (!memcmp(data.data(), "\x89PNG\r\n\x1a\n", 8)) codec = &CLSID_WICPngDecoder;
         else if (!memcmp(data.data(), "\xff\xd8\xff", 3)) codec = &CLSID_WICJpegDecoder;
         else if (!memcmp(data.data(), "GIF8", 4)) codec = &CLSID_WICGifDecoder;
-        if (!codec) return false;
+        if (!codec) {
+            if (!drawing.parse(data)) return false;
+            w=drawing.width;
+            h=drawing.height;
+            return true;
+        }
         ComPtr<IWICBitmapDecoder> decoder;
         ComPtr<IStream> stream;
         stream.Attach(SHCreateMemStream(data.data(), data.size()));
@@ -98,6 +107,16 @@ struct Picture {
     bool pixels(u32 width, u32 height, u8 *out, size_t cap) {
         if (!width || !height || width > 16384 || height > 16384 ||
             u64(width) * height > 32000000 || cap < 4ULL * width * height) return false;
+        if (!drawing.ops.empty()) {
+            float sx=float(width)/w, sy=float(height)/h;
+            auto ops=drawing.ops;
+            for (auto &op:ops) {
+                op.x*=sx; op.y*=sy; op.w*=sx; op.h*=sy;
+                op.a*=sx; op.b*=sy;
+                op.line*=std::min(sx,sy);
+            }
+            return sm_chart(ops.data(),ops.size(),nullptr,0,width,height,1,out,cap);
+        }
         ComPtr<IWICBitmapScaler> scale;
         ComPtr<IWICFormatConverter> converter;
         IWICBitmapSource *source = frame.Get();
@@ -241,7 +260,7 @@ extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
         Picture image;
         vector<u8> data;
         if (!export_image(path,n,data) || !image.open(data)) return 0;
-        float scale = picture_scale(w,h,image.w,image.h,false);
+        float scale = picture_scale(w,h,image.w,image.h,!image.drawing.ops.empty());
         UINT width = std::max(1u, UINT(std::ceil(scale*image.w)));
         UINT height = std::max(1u, UINT(std::ceil(scale*image.h)));
         vector<u8> pixels(4ULL*width*height);

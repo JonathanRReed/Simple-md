@@ -116,6 +116,7 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
     return serial;
 }
 u64 blood_ui_close(u64 id) {
+    if (services.activeHost==id) services.detach();
     blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
     if (active == id)
         active = 0;
@@ -172,7 +173,10 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
         MsgWaitForMultipleObjectsEx(1, &bell, std::min<u64>(wait, INT_MAX), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG msg;
     s->polling = true;
+    if (GetFocus()==s->hwnd) services.focus(host);
+    position_editor(*s,host);
     for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+        if (services.filter(msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
         if (pending() || !s->events.empty())
@@ -273,7 +277,11 @@ void sm_front(u64 host) {
     if (s->hwnd)
         SetForegroundWindow(s->hwnd);
 }
-void sm_show_follow(u64 host) { sm_front(host); }
+void sm_show_follow(u64 host) {
+    auto s=surface(host);
+    if (offscreen) fprintf(stderr,"follow: show without activation\n");
+    else if (s && s->hwnd) ShowWindow(s->hwnd,SW_SHOWNOACTIVATE);
+}
 void sm_frame(u64 host, float *out, size_t n) {
     auto s = surface(host);
     RECT r;
@@ -410,7 +418,21 @@ u32 sm_context_item(int tag) {
             return item.enabled;
     return 0;
 }
-void sm_popup_show(u64, float, float) { unavailable("Context menu"); }
+void sm_popup_show(u64 host, float x, float y) {
+    auto s=surface(host);
+    if (!s || !s->hwnd || offscreen) return;
+    HMENU menu=CreatePopupMenu();
+    for (auto &item:popup.items) {
+        UINT flags=item.title.empty()?MF_SEPARATOR:MF_STRING;
+        if (!item.enabled || item.tag<=0) flags|=MF_GRAYED;
+        AppendMenuW(menu,flags,item.tag,item.title.c_str());
+    }
+    POINT point{LONG(x*s->scale),LONG(y*s->scale)};
+    ClientToScreen(s->hwnd,&point);
+    int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,s->hwnd,nullptr);
+    DestroyMenu(menu);
+    if (selected>0) post(1,selected,host);
+}
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
                     const u8 *, size_t, const u8 *, size_t, u32) {
     std::copy_n(values, std::min<size_t>(count, 24), preferences);

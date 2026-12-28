@@ -66,6 +66,7 @@ struct Range final : ITextRangeProvider {
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Move(TextUnit unit, int count, int *moved) override {
+        if (!count) { *moved=0; return S_OK; }
         bool collapsed = a == b;
         if (!collapsed) ExpandToEnclosingUnit(unit);
         a = b = step(a, unit, count, moved);
@@ -216,7 +217,11 @@ bool Range::stop(int i, TextUnit unit) {
     auto &s = doc->text;
     if (i <= 0 || i >= int(s.size())) return true;
     if (IS_LOW_SURROGATE(s[i]) || (s[i] == '\n' && s[i-1] == '\r')) return false;
-    if (unit == TextUnit_Character) return true;
+    if (unit == TextUnit_Character) {
+        WORD kind=0;
+        GetStringTypeW(CT_CTYPE3,&s[i],1,&kind);
+        return !(kind&C3_NONSPACING) && s[i]!=0x200d && s[i-1]!=0x200d && s[i]!=0xfe0f;
+    }
     if (unit == TextUnit_Word || unit == TextUnit_Format) return iswspace(s[i-1]) && !iswspace(s[i]);
     if (unit == TextUnit_Line || unit == TextUnit_Paragraph) return s[i-1] == '\n' || s[i-1] == '\r';
     return false;
@@ -256,7 +261,7 @@ HRESULT Range::FindText(BSTR word, BOOL back, BOOL fold, ITextRangeProvider **ou
     return S_OK;
 }
 HRESULT Range::Select() {
-    if (doc->request(5,a,b-a) != 1) return E_FAIL;
+    if (doc->request(8)!=INT64_MAX || doc->request(5,a,b-a) != 1) return E_FAIL;
     SetFocus(doc->hwnd);
     SetEvent(bell);
     return S_OK;
@@ -267,18 +272,24 @@ HRESULT Range::GetEnclosingElement(IRawElementProviderSimple **out) {
     return S_OK;
 }
 HRESULT Range::GetBoundingRectangles(SAFEARRAY **out) {
-    float box[4]{};
-    bool found = doc->request(13,a,b-a,box) != INT64_MAX;
-    *out = SafeArrayCreateVector(VT_R8,0,found ? 4 : 0);
-    if (!*out) return E_OUTOFMEMORY;
-    if (found) {
-        POINT origin{};
-        ClientToScreen(doc->hwnd, &origin);
-        for (LONG i = 0; i < 4; ++i) {
-            double value = box[i] * surface(doc->host)->scale + (i == 0 ? origin.x : i == 1 ? origin.y : 0);
-            SafeArrayPutElement(*out, &i, &value);
-        }
+    vector<double> boxes;
+    if (!doc->current()) return E_FAIL;
+    POINT origin{};
+    ClientToScreen(doc->hwnd,&origin);
+    float scale=surface(doc->host)->scale;
+    u64 start=std::max<u64>(a,doc->request(9)),end=std::min<u64>(b,doc->request(10));
+    while (start<=end && boxes.size()<16384) {
+        float box[4]{};
+        u64 next=doc->request(12,start,end-start,box);
+        if (next==INT64_MAX) break;
+        boxes.insert(boxes.end(), {origin.x+box[0]*scale,origin.y+box[1]*scale,box[2]*scale,box[3]*scale});
+        if (next>=end) break;
+        start=next>start ? next : start+1;
+        while (start<end && (doc->text[start]=='\r' || doc->text[start]=='\n')) ++start;
     }
+    *out=SafeArrayCreateVector(VT_R8,0,boxes.size());
+    if (!*out) return E_OUTOFMEMORY;
+    for (LONG i=0;i<LONG(boxes.size());++i) SafeArrayPutElement(*out,&i,&boxes[i]);
     return S_OK;
 }
 static LRESULT accessible(Surface &s, u64 host, WPARAM wp, LPARAM lp) {

@@ -260,6 +260,14 @@ pub fn mac_request(id: u64, op: u64, at: u64, len: u64, start: u64, size: u64, u
     else if op == 8 { result = c.mark.at }
     else if op == 14 { result = c.mark.len }
     else if op == 15 { c.stale = false }
+    // TSF moves the caret inside an active composition without committing it.
+    else if op == 18 && std.os.target_os()==2u8 {
+        let r=MacRange { at, len }
+        if c.mark.at!=MAC_NONE && at>=c.mark.at && len<=c.mark.len && at-c.mark.at<=c.mark.len-len && mac_valid(c,r) {
+            c.selection=r
+            result=1
+        }
+    }
     else if op == 16 || op == 17 {
         let pos = 0u64
         let line = 0u64

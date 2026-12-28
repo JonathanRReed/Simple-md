@@ -24,7 +24,7 @@ extern "C" u64 sm_spelling(const u8 *raw, size_t n, u64 *ranges, size_t cap) {
     if (!service || n > 1024 * 1024) return 0;
     auto words = wide(raw, n);
     ComPtr<IEnumSpellingError> errors;
-    if (FAILED(service->Check(words.c_str(), &errors))) return 0;
+    if (FAILED(service->Check(words.c_str(), &errors)) || !errors) return 0;
     size_t used = 0;
     while (used + 2 <= cap) {
         ComPtr<ISpellingError> error;
@@ -35,11 +35,11 @@ extern "C" u64 sm_spelling(const u8 *raw, size_t n, u64 *ranges, size_t cap) {
         ranges[used++] = start;
         ranges[used++] = start + length;
     }
-    return used;
+    return used / 2;
 }
 extern "C" u64 sm_guesses(const u8 *raw, size_t n, u8 *out, size_t cap) {
     ComPtr<IEnumString> list;
-    if (!checker() || FAILED(checker()->Suggest(wide(raw, n).c_str(), &list))) return 0;
+    if (!checker() || FAILED(checker()->Suggest(wide(raw, n).c_str(), &list)) || !list) return 0;
     string result;
     LPWSTR word;
     while (list->Next(1, &word, nullptr) == S_OK) {
