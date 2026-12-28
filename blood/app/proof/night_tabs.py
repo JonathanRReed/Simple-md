@@ -22,4 +22,7 @@ cases.append(("drag",["One","Two","Three"],["open {1}","open {2}","menu 108","me
     "choices drag-0.md|drag-1.md|drag-2.md","selected-control drag-2.md"]))
 cases.append(("banner",["One","![Boat](https://127.0.0.1:9/boat.png)"],["open {1}","reader-idle","info-has Load pictures",
     "menu 36","palette-order 2 Load pictures","key 27 0"]))
+for tag in (3,309):
+    cases.append((f"new{tag}",["Existing"],[f"menu {tag}","carets 0,0","host-count 1","type Start",
+        "source-bytes Start","menu 108","source-bytes Existing","menu 109","source-bytes Start","menu 54","source-bytes"]))
 prove(cases)
