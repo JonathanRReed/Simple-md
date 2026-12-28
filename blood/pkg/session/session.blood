@@ -117,6 +117,7 @@ priv fn connect(move doc: text.Document, move base: Option<store.File>, reading:
     io.source.store(doc.source(), .Release)
     io.written.store(doc.rev(), .Release)
     io.durable.store(doc.rev(), .Release)
+    if base is .Some(f) { io.track_file(f) }
     let tree = if base is .Some(f) {
         let skip: u64 = if doc.text().file().bom { 3 } else { 0 }
         markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.for_path(path))

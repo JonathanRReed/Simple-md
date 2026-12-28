@@ -113,8 +113,16 @@ pub fn Workers.accept(w: Workers, move reply: Reply) needs { store.Disk } fails 
         }
         park(w, move j)?
     }
-    if move file is .Some(r) { assert w.done.try_send(move r) is .Ok(_) }
-    if move sample is .Some(r) { assert w.samples.try_send(move r) is .Ok(_) }
+    if move file is .Some(r) {
+        if r.error is .None && r.duplicate == "" {
+            if r.base is .Some(f) { w.track_file(f) }
+        }
+        assert w.done.try_send(move r) is .Ok(_)
+    }
+    if move sample is .Some(r) {
+        if r.result is .Ok(c) { if !c.conflict { w.track_file(c.file) } }
+        assert w.samples.try_send(move r) is .Ok(_)
+    }
 }
 
 pub fn Workers.dispatch(w: Workers, p: Pool, s: Session) needs { store.Disk } fails { store.Problem } {
