@@ -34,12 +34,13 @@ with tempfile.TemporaryDirectory() as work:
         return result.stderr
 
     steps = root / "steps"
-    steps.write_text(f"open {note}\nat Wind\nclick 2\nmenu 10\nsay\nmenu 52\nsay\n")
+    steps.write_text(f"open {note}\nat Wind\nclick 2\nmenu 10\nsay\nmenu 51\ntype Added \nmenu 52\nsay\n")
     result = run("--headless-drive", steps)
     assert (
         "file note.md ready true" in result and "chosen [Wind] copied [Wind]" in result
     )
-    assert "can't save yet" in result and note.read_bytes() == source
+    assert "can't save yet" not in result and note.read_bytes() == b"Added " + source
+    note.write_bytes(source)
     for mode in ["light", "dark"]:
         png = out / ("wine-" + mode + ".png")
         assert not png.exists(), png
@@ -74,4 +75,4 @@ with tempfile.TemporaryDirectory() as work:
         timeout=45,
     )
     assert status.returncode == 6 and existing.read_bytes() == b"leave this alone"
-    print("Headless selection, copy, save refusal and both pages passed.")
+    print("Headless selection, copy, save and both pages passed.")

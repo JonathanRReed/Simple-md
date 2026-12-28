@@ -1,16 +1,13 @@
 # SimpleMD Blood by platform
 
-**Copy edits before closing on Linux or Windows.** Both builds keep note
-edits in memory. Neither can save a note, recover a draft or watch a file.
-An image attachment, an export and changes to the preferences can write
-files. Undoing an image insertion leaves the attachment on disk.
-
-The Windows build has run **only under Wine 9 on Linux**. Both packages
-are unsigned. Unpacking them leaves the desktop settings alone.
-You can choose Launch at Login and the default app in General. The
-editor opens at 860 by 700 points unless the profile has a saved size.
-Try two notes called Plan.md. The tab strip puts the different folder
-first, so you can still tell the tabs apart in a narrow window.
+Linux and the Windows build (tested **only under Wine 9 on Linux**) now save
+notes, keep private recovery journals, watch open files and handle outside
+changes through the shared `store` and `session` packages. Both packages are
+unsigned. Unpacking them leaves desktop settings alone. You can choose
+Launch at Login, Autosave and the default app in Settings. The editor opens
+at 860 by 700 points unless the profile has a saved size. Try two notes
+called Plan.md. The tab strip puts the different folder first, so you can
+still tell the tabs apart in a narrow window.
 
 ## Mac
 
@@ -32,10 +29,16 @@ desktop checks.
 The [Ubuntu x86-64 package](linux/APP.md) opens Markdown and MDX in Read,
 Live Preview, Side by Side and Source. You can search a Git project, use
 a second terminal to wait on a tab, copy rich text and paste pictures.
-Settings covers appearance, typography, editor behavior, search, spelling
-and printing. Autosave stays disabled. The status icon needs a desktop
-that hosts GTK tray icons. Share asks the email portal to open a draft
-with the clean file attached.
+Settings covers appearance, typography, editor behavior, autosave, search,
+spelling and printing. Saving uses atomic staging, `fsync`,
+`renameat2(RENAME_EXCHANGE)` when supported (falling back to exclusive
+`RENAME_NOREPLACE` or `linkat` when a filesystem refuses exchange), private
+`0700`/`0600` journals with `flock`, `user.*` extended attributes, POSIX
+ACLs and `inotify` file watching. Linux kernels cannot restore file birth
+time (`btime`), so saves report `birth_time_lost` honestly whenever a
+volume records birth times. The status icon needs a desktop that hosts GTK
+tray icons. Share asks the email portal to open a draft with the clean file
+attached.
 
 GTK handles keyboard input and window focus. Pango and Cairo draw the
 page. The app loads Enchant on the first spelling check, Poppler on the
@@ -66,7 +69,17 @@ Under Wine the app sets a per-user Run entry and registers as a choice
 for Markdown files. Pick the default in the system settings. The PC checklist
 includes the remaining checks for notifications, startup and the recent list.
 In Wine the app opened notes through the Win32 picker, edited Unicode
-text, copied and pasted, changed tabs, scrolled and refused to save.
+text, saved notes, recovered drafts, watched files via
+`ReadDirectoryChangesW`, copied and pasted, changed tabs and scrolled.
+Windows has no atomic two-file exchange syscall and denies non-admin
+`FlushFileBuffers` on directory handles; the Windows store returns
+`Unsupported` for exchange so shared `store.save` takes its verified
+`step_in` path using exclusive moves (`MOVEFILE_WRITE_THROUGH`) and atomic
+hard-link publication for staging files, keeping both versions on disk if
+a crash or competing writer occurs. Alternate Data Streams are copied when
+supported and reported as unknown when the volume or Wine does not
+implement `FindFirstStreamW`. Real Windows 10 and 11 NTFS behavior still
+needs hands-on verification.
 A second terminal waited for the original tab. Interrupting a caller
 left the other waits intact. The app can show private recent-file labels
 and search a bounded part of a project.

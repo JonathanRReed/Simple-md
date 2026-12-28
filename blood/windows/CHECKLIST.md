@@ -1,11 +1,12 @@
 # First run on a Windows PC
 
-**Use disposable copies. Copy edits out before closing.** The app edits in
-memory and cannot save notes or recover a session. This unsigned x64 trial
-has run under Wine on Linux. Windows 10 and 11 still need separate runs.
+**Use disposable copies first.** Saving, draft recovery, autosave and file
+watching have been implemented and stress-tested **only under Wine 9 on
+Linux**. Real Windows 10 and 11 NTFS, antivirus scanners, sync folders and
+ACLs still need hands-on runs before trusting real documents.
 
 1. Extract the entire folder on a local drive. Open SimpleMD Blood.exe.
-   You should see a welcome page and a warning in the title that you cannot save.
+   You should see a welcome page.
 2. Press Ctrl+O and pick Ferry.md on the same drive. You should see
    "Wind and weather", a quote and "Last stop". Drop another Markdown file
    on the window. It should open alongside the first one.
@@ -13,8 +14,9 @@ has run under Wine on Linux. Windows 10 and 11 still need separate runs.
    to matching files and Enter should open your choice.
 4. Double-click a word and copy it into a blank document in another app.
    You should get the word. Try Source and type an accent and an emoji.
-   Undo should restore the previous text. Ctrl+S should warn you and leave
-   the original file unchanged.
+   Undo should restore the previous text. Press Ctrl+S on a disposable copy
+   and confirm the edited bytes reach disk, and try editing the same copy
+   outside the app to check file watching and conflict prompts.
 5. With Japanese and Chinese keyboards, compose a word, cancel it, then
    compose and confirm it. The candidate window should follow the caret.
    Each confirmed word should appear once. Check spelling with a language
@@ -37,7 +39,8 @@ has run under Wine on Linux. Windows 10 and 11 still need separate runs.
 10. In PowerShell in the extracted folder, run
     `& '.\SimpleMD Blood.exe' export Ferry.md --format png -o Ferry.png`.
     Wait for the PNG and open it. Run the same command again. The PNG
-    should stay unchanged. Copy any edits you want to keep before closing.
+    should stay unchanged. Check Autosave in Settings and verify recovery
+    after closing a disposable edited note or forcing the process to stop.
 
 Test `--wait` in two terminals with the same local note. Closing its tab
 should release both callers. In a project, try an ignored note and a tracked

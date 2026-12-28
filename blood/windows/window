@@ -85,7 +85,7 @@ for z in [2] if system_scale else [1, 2]:
             ).splitlines()[0]
             run("xdotool", "windowfocus", "--sync", wid)
             time.sleep(1)
-            assert "Night ferry" in title() and "Can't save" in title(), title()
+            assert "Night ferry" in title() and "Can't save" not in title(), title()
             geometry = run("xdotool", "getwindowgeometry", "--shell", wid)
             menu = int(re.search(r"HEIGHT=(\d+)", geometry)[1]) - 700 * z
             assert 0 < menu < 80, geometry
