@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run from blood on a Linux test machine. Only disposable inputs and profiles."""
+
 import concurrent.futures
 import os
 from pathlib import Path
@@ -36,24 +37,32 @@ vim_reference welcome window_state writing_bytes writing_edges writing_parity
 chart large printed run
 """.split()
 
+
 def run(name):
-    script = proof/(name+".py")
-    cmd = [sys.executable,"-B",script,exe] if script.exists() else ["sh",proof/name,exe]
-    with tempfile.TemporaryDirectory() as root, (logs/name).open("w") as log:
-        if name in ("night_pages","run"):
+    script = proof / (name + ".py")
+    cmd = [sys.executable, "-B", script, exe] if script.exists() else ["sh", proof / name, exe]
+    with tempfile.TemporaryDirectory() as root, (logs / name).open("w") as log:
+        if name in ("night_pages", "run"):
             cmd.append(root)
-        env = dict(os.environ, MAC_SLOT_HELD="linux", HOME=root, SIMPLEMD_BLOOD_HOME=root+"/home",
-                   SIMPLEMD_BLOOD_DRAW="cpu", TMPDIR=root)
+        env = dict(
+            os.environ,
+            MAC_SLOT_HELD="linux",
+            HOME=root,
+            SIMPLEMD_BLOOD_HOME=root + "/home",
+            SIMPLEMD_BLOOD_DRAW="cpu",
+            TMPDIR=root,
+        )
         try:
-            result = subprocess.run(cmd,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=360)
+            result = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=360)
             status = "FAIL" if result.returncode else "PASS"
         except subprocess.TimeoutExpired:
             status = "TIMEOUT"
-        print(status,name,flush=True)
+        print(status, name, flush=True)
         return status == "PASS"
 
-print("load",os.getloadavg(),flush=True)
+
+print("load", os.getloadavg(), flush=True)
 with concurrent.futures.ThreadPoolExecutor(2) as pool:
-    results = list(pool.map(run,sys.argv[2:] or names))
-print("passed",sum(results),"of",len(results),"load",os.getloadavg())
+    results = list(pool.map(run, sys.argv[2:] or names))
+print("passed", sum(results), "of", len(results), "load", os.getloadavg())
 sys.exit(not all(results))
