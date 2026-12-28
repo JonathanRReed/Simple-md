@@ -7,6 +7,8 @@ struct WinWatch {
     wstring dir;
     wstring leaf;
     HANDLE file_h = INVALID_HANDLE_VALUE;
+    u64 dev = 0;
+    u64 ino = 0;
     HANDLE dir_h = INVALID_HANDLE_VALUE;
     HANDLE stop_ev = nullptr;
     HANDLE thread = nullptr;
@@ -17,6 +19,10 @@ static std::map<int32_t, std::shared_ptr<WinWatch>> watches;
 
 static wstring to_win_abs(const u8 *raw, size_t n) {
     auto s = wide(raw, n);
+    if (s.size() >= 3 && iswalpha(s[0]) && s[1] == L':' && (s[2] == L'/' || s[2] == L'\\')) {
+        std::replace(s.begin(), s.end(), L'/', L'\\');
+        return s;
+    }
     if (!local(s)) return {};
     wchar_t cwd[32768];
     DWORD cn = GetCurrentDirectoryW(32768, cwd);
@@ -102,12 +108,16 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     HANDLE fh = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    u64 fdev = 0, fino = 0;
     if (fh != INVALID_HANDLE_VALUE) {
-        BY_HANDLE_FILE_INFORMATION info;
+        BY_HANDLE_FILE_INFORMATION info{};
         if (GetFileType(fh) != FILE_TYPE_DISK || !GetFileInformationByHandle(fh, &info) ||
             (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
             CloseHandle(fh);
             fh = INVALID_HANDLE_VALUE;
+        } else {
+            fdev = u64(info.dwVolumeSerialNumber);
+            fino = (u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
         }
     }
 
@@ -132,6 +142,8 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     w->dir = dir;
     w->leaf = leaf;
     w->file_h = fh;
+    w->dev = fdev;
+    w->ino = fino;
     w->dir_h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
@@ -157,12 +169,32 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
     if (w->file_h == INVALID_HANDLE_VALUE || _wcsicmp(w->path.c_str(), full.c_str())) return 0;
     DWORD attrs = GetFileAttributesW(full.c_str());
     if (attrs != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) return 0;
-    BY_HANDLE_FILE_INFORMATION info;
+    BY_HANDLE_FILE_INFORMATION info{};
     if (!GetFileInformationByHandle(w->file_h, &info) || info.nNumberOfLinks != 1 ||
-        u64(info.dwVolumeSerialNumber) != dev ||
+        w->dev != dev || w->ino != ino ||
         ((u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow) != ino)
         return 0;
-    auto real = final_path(w->file_h);
+    HANDLE query_h = w->file_h;
+    HANDLE fresh = INVALID_HANDLE_VALUE;
+    if (w->path.size() >= 3 && w->path[1] == L':') {
+        wchar_t vol_root[4] = {w->path[0], L':', L'\\', 0};
+        HANDLE vh = CreateFileW(vol_root, FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (vh != INVALID_HANDLE_VALUE) {
+            FILE_ID_DESCRIPTOR fid{};
+            fid.dwSize = sizeof fid;
+            fid.Type = FileIdType;
+            fid.FileId.LowPart = (DWORD)(ino & 0xFFFFFFFFULL);
+            fid.FileId.HighPart = (LONG)(ino >> 32);
+            fresh = OpenFileById(vh, &fid, FILE_READ_ATTRIBUTES,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, 0);
+            CloseHandle(vh);
+            if (fresh != INVALID_HANDLE_VALUE) query_h = fresh;
+        }
+    }
+    auto real = final_path(query_h);
+    if (fresh != INVALID_HANDLE_VALUE) CloseHandle(fresh);
     if (real.size() <= 3) return 0;
     wchar_t cwd[32768];
     DWORD cn = GetCurrentDirectoryW(32768, cwd);
