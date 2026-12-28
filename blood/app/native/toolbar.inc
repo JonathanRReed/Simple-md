@@ -1,4 +1,5 @@
 // Retain the OS focus ring, keyboard navigation and dismissal of native menus.
+__attribute__((visibility("hidden")))
 @interface SmModeCell : NSSegmentedCell
 @property BOOL highContrast;
 @end
@@ -14,6 +15,7 @@
 }
 @end
 
+__attribute__((visibility("hidden")))
 @interface SmModes : NSSegmentedControl
 @end
 @implementation SmModes
@@ -36,13 +38,24 @@
 }
 @end
 
-@interface SmToolbar : NSView
+static uint64_t menuRevision;
+typedef struct {
+    NSSize strip;
+    CGFloat width;
+    uint64_t revision;
+    uint32_t mode, writable, ready;
+} ToolbarState;
+
+__attribute__((visibility("hidden")))
+@interface SmToolbar : NSView {
+@public
+    ToolbarState last;
+}
 @property SmModes *modes;
 @property NSButton *folder;
 @property NSPopUpButton *compact,*reading,*layout;
 @property NSArray<NSNumber *> *commands;
-@property NSInteger selected;
-@property BOOL writable, hasTabs;
+@property BOOL hasTabs;
 @property CGFloat tabRoom;
 @end
 
@@ -129,13 +142,24 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
     @autoreleasepool {
         NSWindow *window=window_of(host);
         NSView *parent=titleStrip(window);
-        if (!parent || !find_item(NSApp.mainMenu,187)) return;
+        if (!parent) return;
         SmToolbar *bar=objc_getAssociatedObject(window,&toolbarKey);
+        SmTabs *tabs=tabsFor(window);
+        CGFloat width=NSWidth(window.contentView.bounds);
         if (!bar) {
+            if (!find_item(NSApp.mainMenu,187)) return;
             bar=[[SmToolbar alloc] initWithFrame:NSZeroRect];
             objc_setAssociatedObject(window,&toolbarKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [parent addSubview:bar];
+        } else if (!tabs.superview && !bar.hasTabs && bar.superview==parent) {
+            // Typing changes the page without changing the controls. A visible
+            // tab strip still needs room for its labels on each layout.
+            ToolbarState last=bar->last;
+            if (last.revision==menuRevision && last.ready==ready && last.writable==writable &&
+                last.mode==mode && bar.modes.selectedSegment==mode && last.width==width &&
+                NSEqualSizes(last.strip,parent.bounds.size)) return;
         }
+        bar->last=(ToolbarState){parent.bounds.size,width,menuRevision,mode,writable,ready};
         bar.hidden=!(ready&1);
         bar.folder.hidden=!(ready&4);
         SmModeCell *cell=(SmModeCell *)bar.modes.cell;
@@ -143,10 +167,9 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
             cell.highContrast=!!(ready&2);
             bar.modes.needsDisplay=YES;
         }
-        SmTabs *tabs=tabsFor(window);
         bar.hasTabs=tabs.superview!=nil;
         bar.tabRoom=NSMinX(tabs.frame)+tabs.leading+27+112*MIN(3,(CGFloat)tabs.count-tabs.pins);
-        [bar place:NSWidth(window.contentView.bounds)];
+        [bar place:width];
         // A keystroke repaints the page but usually leaves every control alone.
         if (bar.modes.selectedSegment!=mode) bar.modes.selectedSegment=mode;
         NSString *title=[bar.modes labelForSegment:mode];

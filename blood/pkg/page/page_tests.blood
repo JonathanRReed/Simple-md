@@ -49,6 +49,64 @@ fn new_page(tree: markdown.Tree, now: text.Content) -> Page needs { Shaper } {
     Page.open(move read, move theme, "/x", 560.0, 700.0, 2.0)
 }
 
+test "jumping to the end fills the screen backwards from the actual last line" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = ""
+        for _ in 0..100 { source.push("A cabin by the lake.\n\n") }
+        for _ in 0..12 { source.push("![leaf](540x640.png)\n\n") }
+        source.push("Last sailing.\n\n[ref]: boat.md\n")
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        while !p.settle(tree, doc.text()) {}
+        let before = p.made
+        p.scroll_to(p.most())
+        while !p.settle(tree, doc.text()) {}
+        let last = p.shown_from(p.index.count, true) ?? { assert false; return }
+        assert p.blocks[p.blocks.len()-1].i == last.i
+        assert std.f32.abs((p.most()-p.offset()).to_f32()) <= 0.26
+        assert p.made-before < 24
+        p.scroll_by(-42.0)
+        while !p.settle(tree, doc.text()) {}
+        assert std.f32.abs((p.most()-p.offset()-42.0).to_f32()) <= 0.51
+        p.forget_all()
+    }
+}
+
+test "the scroll indicator never reverses as tall pictures enter the page" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let source = ""
+        for _ in 0..32 { source.push("A cabin by the lake.\n\n![leaf](240x116.png)\n\n") }
+        let doc = text.Document.open(std.bytes.of_str(source), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        while !p.settle(tree, doc.text()) {}
+        for step in [42.0f32,-42.0f32] {
+            for _ in 0..300 {
+                let before = p.knob() ?? { assert false; return }
+                p.scroll_by(step)
+                while !p.settle(tree, doc.text()) {}
+                let after = p.knob() ?? { assert false; return }
+                assert (after.y-before.y)*step >= 0.0
+                if step>0.0 && p.offset()>=p.most()-0.26 { break }
+                if step<0.0 && p.offset()<=0.26 { break }
+            }
+            let knob = p.knob() ?? { assert false; return }
+            if step>0.0 { assert std.f32.abs(knob.y+knob.h+2.0-p.height)<0.1 }
+            else { assert std.f32.abs(knob.y-2.0)<0.1 }
+        }
+    }
+}
+
 test "scrolling down shows every block once and in order, and seen lines keep their distance" {
     let state = std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)

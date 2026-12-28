@@ -177,13 +177,14 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
         if fill {
             color = 0xff000000 | byte(encode(q.b)).to_u32() | (byte(encode(q.g)).to_u32()<<8) | (byte(encode(q.r)).to_u32()<<16)
         }
-        // A rounded or bordered box still has a large opaque interior.
-        // Use the same gamma table as the edge blend there.
-        let inside = q.kind==BOX && !fill && q.a==1.0
+        // The keyboard focus ring can cover the whole window. Leave the
+        // transparent center alone and blend only the edges and corners.
+        let hollow = q.kind==BOX && q.a==0.0 && q.b==0.0 && q.g==0.0 && q.r==0.0
+        let inside = q.kind==BOX && !fill && (q.a==1.0 || hollow)
         let inset = 1.0+q.edge+std.num.max(std.num.max(q.radius,q.tr),std.num.max(q.br,q.bl))
         let begin = std.num.max(left,edge(q.x+inset,width))
         let finish = std.num.min(right,edge(q.x+q.w-inset,width))
-        if inside {
+        if inside && !hollow {
             color = 0xff000000 | blend(q.b,0,0.0,linear,gamma).to_u32() | (blend(q.g,0,0.0,linear,gamma).to_u32()<<8) | (blend(q.r,0,0.0,linear,gamma).to_u32()<<16)
         }
         if q.kind==MASK {
@@ -209,7 +210,7 @@ priv fn band(mut dst: [u8], stride: u64, first: u64, width: u64, items: [Item], 
             let col = left
             while col<right {
                 if fast && col==begin {
-                    solid(mut dst,base+begin*4,base+finish*4,color)
+                    if !hollow { solid(mut dst,base+begin*4,base+finish*4,color) }
                     col=finish
                     continue
                 }

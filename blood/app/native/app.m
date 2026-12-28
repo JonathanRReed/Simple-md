@@ -18,6 +18,7 @@ bool ui_cpu_documents(void) {
 
 extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_document_menus(void);
+extern void blood_ui_document_shortcuts(bool (*)(NSMenu *, NSEvent *));
 extern void blood_ui_suspend_document(uint64_t, bool);
 extern void blood_ui_capture_document(uint64_t);
 extern NSView *blood_ui_editor_view(uint64_t host);
@@ -209,6 +210,26 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
     return urls.count > 0;
 }
 
+// AppKit can wait for a previous menu flash before dispatching a shortcut.
+// Route exact matches for Open, tab numbers and views to the same target.
+// Keep AppKit's menu order, layout fallbacks and responder-chain actions.
+static bool documentShortcut(NSMenu *menu, NSEvent *event) {
+    NSEventModifierFlags mods=event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+    NSString *key=event.charactersIgnoringModifiers;
+    if (key.length!=1) return false;
+    unichar c=[key characterAtIndex:0];
+    if (!(mods==NSEventModifierFlagCommand && (c=='o' || (c>='1' && c<='9'))) &&
+        !(mods==(NSEventModifierFlagCommand|NSEventModifierFlagOption) && c>='0' && c<='3')) return false;
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.keyEquivalentModifierMask!=mods || ![item.keyEquivalent isEqual:key]) continue;
+        if (item.target!=target || item.action!=@selector(pick:) || !item.enabled ||
+            (item.hidden && !item.allowsKeyEquivalentWhenHidden)) return false;
+        [target pick:item];
+        return true;
+    }
+    return false;
+}
+
 // Before the first window: files that Finder opens arrive while the app starts.
 void sm_start(uint32_t testing) {
     @autoreleasepool {
@@ -226,6 +247,7 @@ void sm_start(uint32_t testing) {
                 }];
         }
         target = [SmTarget new];
+        blood_ui_document_shortcuts(documentShortcut);
         if (desktopServices()) {
             [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
                 object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; add(26,0,0,nil); }];
@@ -491,7 +513,10 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
     return nil;
 }
 
+#include "toolbar.inc"
+
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
+    menuRevision++;
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
         if (tag == 194) i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
@@ -502,8 +527,6 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }
 }
-
-#include "toolbar.inc"
 
 // A menu at a point of a window, filled with `sm_item`.
 void sm_popup(void) {
