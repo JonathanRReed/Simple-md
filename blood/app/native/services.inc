@@ -140,3 +140,8 @@ void sm_change_recents(uint32_t action,const uint8_t *path,size_t n) {
         if (desktopServices()) changeRecents(NSDocumentController.sharedDocumentController,action,text_of(path,n));
     }
 }
+
+static BOOL usablePosition(NSRect window,NSRect visible) {
+    NSRect intersection=NSIntersectionRect(window,visible);
+    return NSWidth(intersection)>120 && NSHeight(intersection)>80;
+}

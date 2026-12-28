@@ -46,6 +46,8 @@ pub struct Office {
     pin_home: u64 = 0
 }
 
+priv const INITIAL_WIDTH:f32=860.0
+priv const INITIAL_HEIGHT:f32=700.0
 priv const IDLE: u64 = 86_400_000
 
 /// Redraws a window while AppKit drags its edge in a loop of its own.
@@ -92,7 +94,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
     }
     let f = d.office.settings.frame
     let known = f[2] > 200.0 && f[3] > 150.0
-    let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (900.0, 820.0) }
+    let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (INITIAL_WIDTH, INITIAL_HEIGHT) }
     let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing || background } }
     let id = d.office.next
     d.office.next += 1
@@ -172,7 +174,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         // startup must trigger another read after the window opens.
         let id = d.office.next
         let f = d.office.settings.frame
-        let w = if f[2] > 200.0 && f[3] > 150.0 { f[2] } else { 900.0 }
+        let w = if f[2] > 200.0 && f[3] > 150.0 { f[2] } else { INITIAL_WIDTH }
         let theme = d.theme()
         let m = theme.measures(std.num.max(w - theme.side * 2.0, 80.0))
         Mac.watch(id.to_i32(), path)

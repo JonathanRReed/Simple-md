@@ -62,6 +62,11 @@ static void add(uint32_t kind,int tag,uint64_t ticket,NSString *result) {
 @end
 int main(void) {
     @autoreleasepool {
+        NSRect display=NSMakeRect(-1440,0,1440,900);
+        assert(usablePosition(NSMakeRect(-1200,20,860,700),display));
+        assert(!usablePosition(NSMakeRect(100,20,860,700),display));
+        assert(!usablePosition(NSMakeRect(-120,30,860,700),display));
+        assert(!usablePosition(NSMakeRect(-1200,820,860,700),display));
         calls=[NSMutableArray new];
         Recorder *host=[Recorder new];
         host.recentDocumentURLs=[NSMutableArray new];

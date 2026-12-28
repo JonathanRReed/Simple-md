@@ -408,8 +408,7 @@ void sm_place(uint64_t host, const float *f, size_t n) {
         if (!w || n < 4) return;
         NSRect r = NSMakeRect(f[0], f[1], f[2], f[3]);
         for (NSScreen *s in NSScreen.screens) {
-            NSRect in = NSIntersectionRect(s.visibleFrame, r);
-            if (in.size.width > 120 && in.size.height > 80) { [w setFrame:r display:NO]; return; }
+            if (usablePosition(r,s.visibleFrame)) { [w setFrame:r display:NO]; return; }
         }
     }
 }
