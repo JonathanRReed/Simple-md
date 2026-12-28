@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Merge reruns by name. A partial rerun never erases an earlier failure."""
+import re
+import sys
+from pathlib import Path
+
+results = {}
+for summary in map(Path, sys.argv[1:]):
+    for line in summary.read_text().splitlines():
+        row = re.fullmatch(r"(PASS|FAIL|TIMEOUT) (\w+)", line)
+        if not row:
+            continue
+        status, name = row.groups()
+        reason = ""
+        if status != "PASS":
+            lines = (summary.parent / "linux-proofs" / name).read_text(errors="replace").splitlines()
+            for prefix in ("FAILED ", "subprocess.TimeoutExpired:", "AssertionError:", "FileNotFoundError:"):
+                reason = next((s.strip() for s in lines if s.startswith(prefix) and s != prefix), "")
+                if reason:
+                    break
+            reason = reason or next((s for s in reversed(lines) if s.strip()), "No diagnostic")
+            reason = re.sub(r"/tmp/[^ ']+", "fixture", reason).replace("|", " / ").replace("<", "&lt;")[:145]
+        results[name] = status, reason
+assert results
+print("# App proofs under Wine 9\n")
+print("Each row gives the last run of that script on the rented Linux machine. No Windows PC ran these checks.\n")
+print(sum(status == "PASS" for status, _ in results.values()), "of", len(results), "passed.\n")
+print("| Script | Wine | First failure or last diagnostic |\n| --- | --- | --- |")
+for name, (status, reason) in sorted(results.items()):
+    print(f"| `{name}` | {status} | {reason} |")

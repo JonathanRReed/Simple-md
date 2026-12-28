@@ -10,6 +10,8 @@ cases = [
          "menu 95", "folded 1", "open {1}", "menu 188", "folded 1", "mdx-range 10 18", "menu 54", "mdx-range 9 17"]),
     ("jump", [headings], ["menu 36", "type Eastgate", "choices Eastgate", "key 13 0", "at Last",
                           "menu 51", "menu 36", "type Harbor", "key 13 0", "carets 0,0"]),
+    ("locations", ["# 海\n\n[West](west.md)\n\n[East](east.md)"], ["menu 51", "menu 98", "link-state complete",
+        "choices west.md|east.md", "key 63233 0", "key 13 0", "carets 24,24"]),
     ("location", ["# Start\n\n[Missing](nowhere.md)"], ["menu 51", "menu 98", "choices nowhere.md",
                   "key 13 0", "carets 9,9"]),
     ("live", [para], ["size 500 640", "menu 51", "menu 58", "menu 59", "live-wrapped",

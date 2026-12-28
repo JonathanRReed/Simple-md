@@ -4,6 +4,7 @@
 struct Editor {
     u64 box;
     wstring text;
+    Request callback;
 };
 static std::map<u64, Editor> editors;
 static Editor *editor(u64 host) {
@@ -29,9 +30,7 @@ u64 blood_ui_editor_splice(u64 host, u64 at, u64 len, const void *bytes, u64 n) 
     e->text.replace(at, len, s);
     return 1;
 }
-using Request = u64 (*)(u64, u64, u64, u64, u64, u64, u64, const void *, size_t, const void *, size_t,
-                        float *, size_t);
-u64 blood_ui_editor_attach(u64 host, u64 box, const void *bytes, u64 n, Request) {
+u64 blood_ui_editor_attach(u64 host, u64 box, const void *bytes, u64 n, Request callback) {
     if (!box) {
         editors.erase(host);
         return 1;
@@ -41,7 +40,7 @@ u64 blood_ui_editor_attach(u64 host, u64 box, const void *bytes, u64 n, Request)
     auto text = wide(bytes, n);
     if (n && text.empty())
         return 0;
-    editors.emplace(host, Editor{box, std::move(text)});
+    editors.emplace(host, Editor{box, std::move(text), callback});
     return 1;
 }
 u64 blood_ui_editor_read(u64 host, u64 at, u64 len, void *out, u64 cap) {
@@ -94,4 +93,20 @@ void sm_resume(u64 host, u64 key, u64 box) {
     }
     editors.erase(key);
 }
+}
+
+extern "C" u64 editor_op(u64 host, u64 op, u64 at, u64 len, const wchar_t *value, size_t units, float *out) {
+    auto e = editor(host);
+    if (!e || !e->box || !e->callback) return INT64_MAX;
+    auto bytes = utf8(value, units);
+    if (units && bytes.empty()) return INT64_MAX;
+    return e->callback(e->box, op, at, len, units, 0, units, bytes.data(), bytes.size(), nullptr, 0, out, out ? 4 : 0);
+}
+const wstring *editor_text(u64 host) {
+    auto e = editor(host);
+    return e && e->box ? &e->text : nullptr;
+}
+u64 editor_document(u64 host) {
+    auto e = editor(host);
+    return e ? e->box : 0;
 }

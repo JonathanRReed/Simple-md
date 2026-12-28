@@ -58,6 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
     parts = folder/"parts.mdx"
     parts.write_text('import Part from "./part.mdx"\n\n<Part />\n')
     def see(file):
+        (root/"part.png").unlink(missing_ok=True)
         subprocess.run([sys.argv[1],"--headless-render",file,root/"part.png"],env=env,stdout=subprocess.DEVNULL,check=True,timeout=8)
         return (root/"part.png").read_bytes()
     imported = see(parts)

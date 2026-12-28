@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
     files.mkdir()
     home=root/"home"
     home.mkdir()
-    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+    env=dict(os.environ,HOME=str(root),SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
 
     def run(note,*actions,config=""):
         (home/"config").write_text(config)
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (files/"Stone.md").touch()
     (files/"Mirror").symlink_to(files/"123456")
     (files/"TargetAlias.md").symlink_to(files/"Note2.md")
-    run("Note2.md","menu 35","type Target","choices Target.md|Target.md","hints 123456|f","key 27 0",
+    run("Note2.md","menu 35","type Target","choices Target.md|Target.md","hints ~/notes/123456|~/notes/a/b/c/d/e/f","key 27 0",
         "menu 35","type River","choices River.md|Riverbed.md")
     for i in range(1,402): (files/f"Trail {i}.md").write_text(str(i))
     if "--before" in sys.argv:

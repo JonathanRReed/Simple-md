@@ -22,5 +22,7 @@ for mode in [51,59,84]:
 for tag, title, query, expected in [(36, "Search commands, files and headings", "Bold", "Bold"),
                                     (35, "Open Quickly", "focus35", "focus35-0.md")]:
     cases.append((f"focus{tag}", ["Keep"], ["menu 51", "writing-select 0 4", f"first-picker {tag} {title}",
-        "key 9 0", "key 9 2", "type "+query, "choices "+expected, "key 27 0", "carets 0,4", source("Keep")]))
+        "key 9 0", "type "+query, "choices "+expected, "menu 13", "key 9 2", "type "+query,
+        "choices "+expected, "key 27 0", "carets 0,4", source("Keep"),
+        "type Z", source("Z"), "menu 54", source("Keep")]))
 prove(cases)

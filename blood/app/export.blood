@@ -40,6 +40,9 @@ fn parse_export(args: [str], here: str, mut job: Export) -> str {
 }
 
 fn export_file(job: Export) -> u8 needs { std.sys.Env, Bell, Mac, store.Disk, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if std.os.target_os()==2u8 && Mac.existing_export(job.out)!=0 {
+        return diagnostic("${job.out} already exists. Choose a new name.",1)
+    }
     if !job.force && Mac.existing_export(job.out) != 0 {
         return diagnostic("${job.out} already exists. Use --force to replace it.",1)
     }
@@ -59,7 +62,7 @@ fn export_file(job: Export) -> u8 needs { std.sys.Env, Bell, Mac, store.Disk, ui
     if status != 0 { return diagnostic("Could not render ${job.file}",1) }
     match Mac.publish_export(job.file,job.out,stage,if job.force { 1 } else { 0 }) {
         0 => 0
-        2 => diagnostic("${job.out} already exists. Use --force to replace it.",1)
+        2 => diagnostic(if std.os.target_os()==2u8 { "${job.out} already exists. Choose a new name." } else { "${job.out} already exists. Use --force to replace it." },1)
         3 => diagnostic("Only a regular file can be replaced.",1)
         4 => diagnostic("Cannot replace the input file.",1)
         _ => diagnostic("Cannot write ${job.out}",1)

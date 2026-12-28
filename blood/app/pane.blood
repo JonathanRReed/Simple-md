@@ -136,6 +136,7 @@ pub struct Finder {
     resume: i32 = 0
     pub open: bool
     pub focus: bool
+    field: ui.TextField = ui.TextField {}
     pub query: str
     pub search: page.Search
     /// It goes to the nearest match when there is one.
@@ -365,7 +366,9 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         let _ = p.stage.say("Find", 26.0, y + 19.0, 13.0, 400, page.solid(p.theme.muted, 255), inner, true)
         0.0
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
-    if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
+    if p.find.focus && !p.find.field.selection.empty() {
+        p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.link,60),0,0.0),true)
+    } else if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
     if p.split.focused { p.swap_reader() }
     let pending=p.find.pattern && !p.find.search.done && p.find.pattern_work.show_pending(ui.WindowHost.now_ns())
     let count = if p.find.problem != "" { p.find.problem.clone() } else if pending { "Searching…" } else if p.ready { if query == "" { "" } else if p.page.matches.is_empty() { if p.find.search.done { "No matches" } else { "…" } } else { "${p.page.match_now + 1} of ${p.page.matches.len()}${if p.find.search.done { "" } else { "+" }}" } } else { "" }

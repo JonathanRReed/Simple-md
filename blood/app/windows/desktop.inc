@@ -12,18 +12,22 @@ struct Menu {
     vector<Item> items;
 };
 static vector<Menu> menus;
+static Menu popup;
 static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-static bool trace;
+static bool trace, timing;
 static u32 preferences[24];
 
-static void post(u32 kind, int tag, u64 id) {
+static void post(u32 kind, int tag, u64 id, string text = {}) {
+    std::lock_guard<std::recursive_mutex> guard(orders_lock);
     if (trace)
         fprintf(stderr, "order %u %d %llu\n", kind, tag, id);
-    orders.push_back({kind, tag, id, 0});
+    orders.push_back({{kind, tag, id, text.size()}, std::move(text)});
     SetEvent(bell);
 }
+#include <shlwapi.h>
+#include "shell.inc"
 static void command(u64 host, int tag) {
     if (tag > 0)
         post(1, tag, host);
@@ -71,11 +75,16 @@ static void settings(Surface &s) {
 }
 static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
     HostEvent e{kind, mods, a, b, blood_ui_now_ns()};
+    if (timing && (kind == 6 || kind == 8)) {
+        s.input = e.t_ns;
+        s.kind = kind;
+    }
     if (kind == 3 && !s.events.empty() && s.events.back().kind == 3)
         s.events.back() = e;
     else
         s.events.push_back(e);
 }
+#include "access.inc"
 static int keycode(int key) {
     switch (key) {
     case VK_LEFT:
@@ -120,6 +129,15 @@ static void paint(Surface &s, HDC dc) {
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), s.w, -s.h, 1, 32, BI_RGB};
     int rows = SetDIBitsToDevice(dc, 0, 0, s.w, s.h, 0, 0, 0, s.h, s.pixels.data(), &info, DIB_RGB_COLORS);
+    if (timing && rows == s.h && s.submitted) {
+        if (!s.painted) fprintf(stderr, "first frame\n");
+        if (s.input && s.submitted >= s.input) {
+            fprintf(stderr, "%s %llu\n", s.kind == 6 ? "wheel" : "typing", blood_ui_now_ns()-s.input);
+            s.input = 0;
+        }
+        s.painted = true;
+        fflush(stderr);
+    }
     if (trace && rows == s.h) {
         u64 hash = 0;
         for (size_t i = 0; i < s.pixels.size(); i += 4)
@@ -153,6 +171,23 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto &s = *ptr;
     auto point = [&](int x) { return int(x * 16 / s.scale); };
     switch (msg) {
+    case WM_GETOBJECT:
+        if (LONG(lp) == -25) return accessible(s, host, wp, lp);
+        break;
+    case WM_IME_COMPOSITION:
+        if (composition(hwnd, host, lp)) return 0;
+        break;
+    case WM_IME_ENDCOMPOSITION:
+        if (editor_op(host, 8, 0, 0, nullptr, 0, nullptr) != INT64_MAX)
+            editor_op(host, 3, INT64_MAX, 0, nullptr, 0, nullptr);
+        break;
+    case WM_DROPFILES:
+        dropped((HDROP)wp, host);
+        return 0;
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+        post(3, 0, host);
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
@@ -272,6 +307,7 @@ static bool create_window(Surface &s, u64 host) {
     cls.lpfnWndProc = procedure;
     cls.style = CS_DBLCLKS;
     cls.hInstance = GetModuleHandleW(nullptr);
+    cls.hIcon = LoadIconW(cls.hInstance, MAKEINTRESOURCEW(101));
     cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.lpszClassName = L"SimpleMDBlood";
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
@@ -283,6 +319,7 @@ static bool create_window(Surface &s, u64 host) {
                            cls.hInstance, (void *)host);
     if (!s.hwnd)
         return false;
+    DragAcceptFiles(s.hwnd, TRUE);
     update_menu(s);
     if (s.visible)
         ShowWindow(s.hwnd, SW_SHOW);

@@ -14,7 +14,9 @@ prove([
                       "drag-divider 5", "divider 20", "key 63234 0", "divider 20",
                       "key 63273 0", "divider 50", "key 27 0", "key 63235 0",
                       "carets 1,1", "divider 50", source(text)]),
+    ("reset", [text], ["size 900 640", "menu 84", "drag-divider 33", "divider 33",
+                       "to 297 300", "click 2", "divider 50", source(text)]),
     ("travel", [text], ["size 900 640", "menu 84", "to 805 310",
-                        "scroll -12000", "linked", "scroll -9500", "linked",
-                        "to 100 310", "scroll 500", "linked", source(text)]),
+                        "scroll -12000", "linked down", "scroll -9500", "linked down",
+                        "to 100 310", "scroll 500", "linked up", "scroll -800", "linked down", source(text)]),
 ])

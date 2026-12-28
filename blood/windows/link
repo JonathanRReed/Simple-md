@@ -21,7 +21,12 @@ printf '%s\0' "${files[@]}" | xargs -0 -P4 -n1 bash -ec '
 # GNU ld doesn't implement the /alternatename directives in the runtime.
 # Use the defaults Blood emits and the equivalent MinGW stack probe.
 prefix=x86_64-w64-mingw32
-"$prefix-windres" -J res -O coff "$ir/blood0.res" "$obj/manifest.o"
+if [[ ${SIMPLEMD_APP_RESOURCES:-} == 1 ]]; then
+    windows/resources "$obj"
+    "$prefix-windres" -I "$obj" -J rc -O coff windows/app.rc "$obj/manifest.o"
+else
+    "$prefix-windres" -J res -O coff "$ir/blood0.res" "$obj/manifest.o"
+fi
 "$prefix-gcc" -x c -c -o "$obj/environ.o" - <<'C'
 #include <stdlib.h>
 char ***__p__environ(void) { return &_environ; }

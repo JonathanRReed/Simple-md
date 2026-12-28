@@ -3,6 +3,7 @@
 #define _Alignof alignof
 #include "../../pkg/ui/ui_host_abi.h"
 #include <deque>
+#include <mutex>
 #include <cstdio>
 
 struct Surface {
@@ -13,6 +14,11 @@ struct Surface {
     HWND hwnd = nullptr;
     float minw = 0, minh = 0;
     u32 high = 0;
+    wstring labels;
+    u64 focus = 0;
+    bool polling = false, painted = false;
+    u64 input = 0, submitted = 0;
+    u32 kind = 0;
     std::deque<HostEvent> events;
     vector<std::pair<u64, wstring>> tabs;
     u64 selected = 0;
@@ -28,15 +34,22 @@ struct Order {
     int tag;
     u64 host, len;
 };
-static std::deque<Order> orders;
+static std::deque<std::pair<Order, string>> orders;
+static std::recursive_mutex orders_lock;
+static bool pending() {
+    std::lock_guard<std::recursive_mutex> guard(orders_lock);
+    return !orders.empty();
+}
 extern "C" void unavailable(const char *);
 #include "desktop.inc"
+#include "folders.inc"
 extern "C" {
 void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
 void sm_start(u32 testing) {
+    timing = getenv("SIMPLEMD_WINE_TIMING") != nullptr;
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
     offscreen = testing == 2;
-    fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
+    if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
 }
 void sm_wake() { SetEvent(bell); }
 void sm_pump(double seconds) {
@@ -44,10 +57,29 @@ void sm_pump(double seconds) {
         Sleep(seconds * 1000);
 }
 u64 sm_key() { return active; }
-u32 sm_take(Order *out, u8 *, u64) {
+static void request_default() { post(23, 1, 0); }
+#include "../shared/default.inc"
+static string next_open;
+void sm_test_open(const u8 *a, size_t n, const u8 *b, size_t m) {
+    if (!offscreen || !n)
+        return;
+    post(2, 0, 0, string((const char *)a, n));
+    if (m)
+        next_open.assign((const char *)b, m);
+}
+u32 sm_take(Order *out, u8 *text, u64 cap) {
+    std::lock_guard<std::recursive_mutex> guard(orders_lock);
     if (orders.empty())
         return 0;
-    *out = orders.front();
+    *out = orders.front().first;
+    if (out->len && out->len <= cap)
+        memcpy(text, orders.front().second.data(), out->len);
+    else
+        out->len = 0;
+    if (out->kind == 2 && !next_open.empty()) {
+        post(2, 0, 0, std::move(next_open));
+        next_open.clear();
+    }
     orders.pop_front();
     return 1;
 }
@@ -83,7 +115,6 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
     active = serial;
     return serial;
 }
-u64 blood_ui_editor_attach(u64, u64, const void *, u64, void *);
 u64 blood_ui_close(u64 id) {
     blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
     if (active == id)
@@ -115,6 +146,7 @@ u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
 }
 void present(u64 host) {
     auto s = surface(host);
+    if (timing && s) s->submitted = blood_ui_now_ns();
     if (s && s->hwnd)
         InvalidateRect(s->hwnd, nullptr, FALSE);
 }
@@ -136,15 +168,17 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
         update_menu(*s);
         s->menu_dirty = false;
     }
-    if (wait && s->events.empty() && orders.empty())
+    if (wait && s->events.empty() && !pending())
         MsgWaitForMultipleObjectsEx(1, &bell, std::min<u64>(wait, INT_MAX), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG msg;
+    s->polling = true;
     for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
-        if (!orders.empty() || !s->events.empty())
+        if (pending() || !s->events.empty())
             break;
     }
+    s->polling = false;
     u64 n = 0;
     while (n < cap && !s->events.empty()) {
         out[n++] = s->events.front();
@@ -152,7 +186,11 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
     }
     return n;
 }
-u64 blood_ui_set_theme(u64 host, u64 light) { return surface(host) != nullptr; }
+u64 blood_ui_set_theme(u64 host, u64 light) {
+    auto s = surface(host);
+    if (s && s->hwnd) title_theme(s->hwnd, !light);
+    return s != nullptr;
+}
 u64 blood_ui_set_min_size(u64 host, float w, float h) {
     auto s = surface(host);
     if (!s)
@@ -256,7 +294,7 @@ void sm_title(u64 host, const u8 *title, size_t n, const u8 *, size_t) {
     if (s && s->hwnd)
         SetWindowTextW(s->hwnd, (wide(title, n) + L" | SimpleMD Blood | Can't save yet").c_str());
 }
-void sm_open_panel() { unavailable("File picker"); }
+
 void sm_attach(u64 host) {}
 u32 sm_rich(const u8 *text, size_t n, const u8 *article, size_t len, u32 testing) {
     if (testing || !blood_ui_clipboard_write(active, text, n))
@@ -337,12 +375,12 @@ void sm_menu(const u8 *title, size_t n, int, u32) {
 }
 void sm_menu_again(const u8 *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int tag, const u8 *title, size_t n, const u8 *key, size_t m, u32 mods) {
-    if (building < 0)
+    if (building == -1)
         return;
     for (auto &[id, s] : windows)
         s.menu_dirty = true;
     auto code = wide(key, m);
-    menus[building].items.push_back(
+    (building == -2 ? popup : menus[building]).items.push_back(
         {tag, code.empty() ? 0 : towlower(code[0]), mods, wide(title, n), !(mods & 32), false});
 }
 void sm_state(int tag, u32 enabled, u32 on) {
@@ -362,7 +400,16 @@ void sm_state(int tag, u32 enabled, u32 on) {
         }
 }
 void sm_recent(const u8 *, size_t, int) {}
-void sm_popup() { building = -1; }
+void sm_popup() {
+    building = -2;
+    popup.items.clear();
+}
+u32 sm_context_item(int tag) {
+    for (auto &item : popup.items)
+        if (item.tag == tag)
+            return item.enabled;
+    return 0;
+}
 void sm_popup_show(u64, float, float) { unavailable("Context menu"); }
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
                     const u8 *, size_t, const u8 *, size_t, u32) {
@@ -371,4 +418,27 @@ void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size
     if (open && s && s->hwnd)
         settings(*s);
 }
+}
+
+static string find_text;
+extern "C" u32 sm_find_write(const u8 *data, size_t n) {
+    if (!n || n > 3 * 65536)
+        return 0;
+    auto value = wide(data, n);
+    if (value.empty() || value.size() > 65536)
+        return 0;
+    find_text.assign((const char *)data, n);
+    return 1;
+}
+extern "C" u64 sm_find_read(u8 *out, size_t cap) { return copy_bytes(find_text, out, cap); }
+extern "C" void sm_probe_pin(u64 host, int index, const u8 *data, size_t n) {
+    auto file = wide(data, n);
+    HANDLE h = local(file) ? CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                         FILE_FLAG_OPEN_REPARSE_POINT, nullptr) : INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION a;
+    bool ok = h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, &a) &&
+              !(a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+              !a.nFileSizeHigh && a.nFileSizeLow <= 64 * 1024 * 1024;
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    post(16, index, host, ok ? string((const char *)data, n) : "");
 }

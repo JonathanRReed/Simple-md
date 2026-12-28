@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""Create the folded page icon at the sizes used by Explorer."""
+from pathlib import Path
+import sys
+from PIL import Image, ImageDraw
+
+page = Image.new("RGBA", (256,256))
+draw = ImageDraw.Draw(page)
+draw.rounded_rectangle((4,4,251,251),59,fill="#203950")
+draw.rounded_rectangle((51,32,205,224),16,fill="#fffaf0")
+draw.polygon([(151,32),(205,32),(205,86)],fill="#203950")
+draw.polygon([(151,32),(205,86),(151,86)],fill="#8cc6d7")
+draw.line([(77,172),(77,104),(110,142),(142,104),(142,172)],fill="#203950",width=14,joint="curve")
+draw.line([(172,105),(172,158)],fill="#bd4930",width=13)
+draw.polygon([(151,151),(193,151),(172,177)],fill="#bd4930")
+page.save(Path(sys.argv[1])/"simplemd.ico", sizes=[(n,n) for n in (16,24,32,48,64,128,256)])

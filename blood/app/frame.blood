@@ -178,7 +178,7 @@ fn side_width(w: f32, wanted: f32, tabs: bool = false) -> f32 {
     std.f32.floor(std.num.min(w*0.44,std.num.clamp(wanted,if tabs { 140.0 } else { 172.0 },420.0)))
 }
 
-fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: bool, query: str) needs { page.Shaper } {
+fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: bool, query: str, selected: bool) needs { page.Shaper } {
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
     let files = kind==SIBLINGS
@@ -200,7 +200,8 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     s.quad(plain(field,r,page.solid(t.back,255),if focus { page.solid(t.link,255) } else { 0 },CORNER),true)
     s.symbol("magnifyingglass",field.x+INSET,field.y+10.0,CAPTION,muted,field,ICON,true)
     let prompt = if files { "Filter files" } else if kind==TAB_LIST { "Filter tabs" } else { "Filter headings" }
-    let _ = s.say(if query=="" { prompt } else { query.clone() },field.x+28.0,field.y+21.0,CAPTION,400,if query=="" { muted } else { ink },field,true)
+    let w = s.say(if query=="" { prompt } else { query.clone() },field.x+28.0,field.y+21.0,CAPTION,400,if query=="" { muted } else { ink },field,true)
+    if focus && selected { s.quad(plain(box(field.x+28.0,field.y+7.0,w,18.0),field,page.solid(t.link,60),0,0.0),true) }
 }
 
 fn reading_bar(offset: f64,most: f64,x: f32,y: f32,width: f32) -> Option<page.Rect> {

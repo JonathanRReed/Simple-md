@@ -1,0 +1,41 @@
+#!/bin/bash
+# Same generated files, timeout and assertions as the Linux runner, under private Xvfb.
+set -euo pipefail
+inventory() {
+    {
+        sed -n '/^names = """/,/^""".split()/p' linux/app-proofs | sed '1d;$d'
+        cat <<'NAMES'
+cli_export export_details github_writing github_articles image_budget
+daily_static daily_formulas daily_mdx mdx_writing daily_web fault_panel_matrix
+night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch
+night_motion night_navigation night_offer night_quick night_screen night_side night_source
+night_spelling night_tabs night_tracks night_vim night_vim_keys
+NAMES
+    } | tr ' ' '\n' | awk 'NF && $1 != "printed" && !seen[$1]++'
+}
+if [[ ${1:-} == --list ]]; then inventory; exit; fi
+if [[ $# == 1 ]]; then mapfile -t tests < <(inventory); set -- "$1" "${tests[@]}"; fi
+export WINEPREFIX=${WINEPREFIX:?set a private test prefix} WINEDEBUG=-all
+: "${DISPLAY:?run through xvfb-run}"
+export SIMPLEMD_WINE_CLI=1 WINE_APP="$(realpath "$1")"
+shift
+mkdir -p build/wine-bin
+export SIMPLEMD_LIVE_PICTURES="$(mktemp -d "$PWD/build/wine-live.XXXXXXXX")"
+cat >build/wine-bin/app <<'SH'
+#!/bin/sh
+exec wine "$WINE_APP" "$@"
+SH
+if ! command -v magick >/dev/null; then
+    cat >build/wine-bin/magick <<'SH'
+#!/bin/sh
+if [ "$1" = compare ]; then shift; exec compare "$@"; fi
+exec convert "$@"
+SH
+    chmod +x build/wine-bin/magick
+fi
+chmod +x build/wine-bin/app
+export PATH="$PWD/build/wine-bin:/usr/bin:$PATH"
+mkdir -p "$WINEPREFIX"
+wineserver -p15 || [[ $? == 2 ]]
+wineboot -i
+/usr/bin/python3 -B linux/app-proofs build/wine-bin/app "$@"

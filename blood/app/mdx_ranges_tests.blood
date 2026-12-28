@@ -12,6 +12,8 @@ test "MDX editing gates the extension, preserves complete outer ranges and skips
         for span in r.ranges { names.push(span.name.clone()) }
         assert names==["","Outer","Inner","span"]
         assert r.ranges[0].start==0 && r.ranges[0].end==sample.len()
+        assert sample[r.ranges[2].start..r.ranges[2].end]=="<Inner />"
+        assert sample[r.ranges[3].start..r.ranges[3].end]=="<span>hi</span>"
         assert sample[r.ranges[1].start..r.ranges[1].end]=="<Outer>\n\n<Inner />\n\nText <span>hi</span>.\n\n</Outer>"
     }
     let raw="---\ntitle: \"<Fake /> {broken\"\n---\n\n`<Inline /> {broken`\n\n````mdx\nimport A from \"a\"\n```\n<A />\n````\n\n~~~mdx\n<Other />\n{broken\n~~~\n\n<Real />"
@@ -30,6 +32,13 @@ test "MDX names, attributes and module statements have exact byte spans" {
     let spans: Vec<str>=[]
     for r in ranges.ranges { assert r.kind=="esm"; spans.push(plain[r.start..r.end].clone()) }
     assert spans==["import {\n  A, B\n} from \"module\";","export const x = { value: 1 };"]
+    let statement="export const x = {\n  title: 'Lake'\n};"
+    let multi="Before\n\n$statement\n\nAfter"
+    let parsed=markdown.parse(multi,markdown.Options.for_path("post.mdx"))
+    defer parsed.close()
+    let mapped=parsed.mdx_ranges(multi)
+    assert mapped.problem=="" && mapped.ranges.len()==1 && mapped.ranges[0].kind=="esm"
+    assert multi[mapped.ranges[0].start..mapped.ranges[0].end]==statement
     let jsx="<UI.Card className=\"wide\" aria-label=\"x\" value={{a: \">\"}} {...props} />"
     let tree=markdown.parse(jsx,markdown.Options.for_path("a.mdx"))
     defer tree.close()

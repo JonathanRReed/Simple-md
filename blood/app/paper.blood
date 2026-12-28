@@ -239,15 +239,17 @@ priv fn Output.export_once(mut job: Output, mut p: Pane, o: Office, tree: markdo
     let len=Mac.prepare_drag(job.title,if tag==HTML { 1 } else { 0 },mut buf)
     if len==0 { return "Could not prepare an export file." }
     let drag=std.text.from_utf8_lossy(buf.view_of()[0..len])
-    store.create_bytes(drag,bytes) catch {
-        e => { Mac.drop_export(drag); return session.reason(e) }
+    if std.os.target_os()!=2u8 {
+        create_output(drag,bytes) catch {
+            e => { Mac.drop_export(drag); return session.reason(e) }
+        }
     }
     let dir=if job.path=="" { "" } else { folder_of(job.path) }
     let n=Mac.export_panel(dir,drag,mut buf)
     if n==0 { return "" }
     let path=std.text.from_utf8_lossy(buf.view_of()[0..n])
     if !allowed(o,path) { return "Choose a file in the editing folder." }
-    store.create_bytes(path,bytes) catch {
+    create_output(path,bytes) catch {
         store.Problem.Occupied => return "File already exists. Choose a new name."
         e => return session.reason(e)
     }
@@ -274,6 +276,16 @@ fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8
         make_pdf(tree,doc.text(),folder_of(file),export_size(),name_of(file),p.facts.includes())
     }
     if data.is_empty() { return 3 }
-    store.create_bytes(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }
+    create_output(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }
     0
+}
+
+// Linux and Windows exports have their own exclusive writer. The note store has no disk writer there.
+priv fn create_output(path: str, bytes: [u8]) needs { Mac, store.Disk } fails { store.Problem } {
+    if persistent_files() { return store.create_bytes(path,bytes)? }
+    match Mac.create_output(path,bytes) {
+        0 => {}
+        2 => fail .Occupied
+        _ => fail .Io
+    }
 }

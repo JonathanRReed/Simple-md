@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+x86_64-w64-mingw32-g++ -std=c++17 -Wall -Werror -static windows/provider.cpp app/windows/paths.cpp app/windows/bitmap.cpp \
+    -o build/provider.exe -lcrypt32 -lwindowscodecs -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -lole32 -luuid -lshlwapi -lgdi32
+WINEDEBUG=-all wine build/provider.exe

@@ -3,10 +3,47 @@
 #include <dwrite.h>
 #include <cmath>
 #include <memory>
+#include <atomic>
 
 struct Run {
     u32 to, font, rgba;
     float shift, track, lead, trail, box_w, box_up, box_down;
+};
+// The page paints the picture itself. DirectWrite must still reserve
+// its width and baseline, otherwise a tall picture starts above its band.
+struct Inline final : IDWriteInlineObject {
+    DWRITE_INLINE_OBJECT_METRICS metrics;
+    std::atomic<ULONG> refs{1};
+    explicit Inline(const Run &r) : metrics{r.box_w, r.box_up+r.box_down, r.box_up, FALSE} {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
+        *out = nullptr;
+        if (id != IID_IUnknown && id != __uuidof(IDWriteInlineObject)) return E_NOINTERFACE;
+        *out = this;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --refs;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS *out) override {
+        *out = metrics;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS *out) override {
+        *out = {};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION *before,
+                                                  DWRITE_BREAK_CONDITION *after) override {
+        *before = *after = DWRITE_BREAK_CONDITION_CAN_BREAK;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, float, float, BOOL, BOOL, IUnknown *) override {
+        return S_OK;
+    }
 };
 struct Line {
     u32 from, to, flags;
@@ -55,17 +92,51 @@ extern "C" void smt_connect() {
     factory->CreateRenderingParams(&params);
     factory->GetGdiInterop(&interop);
 }
+static bool installed(const wstring &family) {
+    static IDWriteFontCollection *fonts;
+    if (!fonts && (!factory || FAILED(factory->GetSystemFontCollection(&fonts))))
+        return false;
+    UINT32 index;
+    BOOL found;
+    return SUCCEEDED(fonts->FindFamilyName(family.c_str(), &index, &found)) && found;
+}
+extern "C" u32 sm_has_family(const u8 *name, size_t n) {
+    smt_connect();
+    auto face = wide(name, n);
+    if (face == L"system-ui" || face == L"ui-serif" || face == L"sans-serif" ||
+        face == L"serif" || face == L"ui-monospace")
+        return 1;
+    const char *list = getenv("SIMPLEMD_BLOOD_TEST_FAMILIES");
+    if (list && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && !face.empty())
+        return (L"|" + wide(list, strlen(list)) + L"|").find(L"|" + face + L"|") != wstring::npos;
+    return installed(face);
+}
+
+static wstring choose(std::initializer_list<const wchar_t *> names) {
+    for (auto name : names)
+        if (installed(name))
+            return name;
+    return L"Arial";
+}
+static wstring resolve(const wstring &name) {
+    if (name == L"mono" || name == L"ui-monospace" || name == L"SF Mono" || name == L"Menlo" || name == L"Monaco") {
+        static auto mono = choose({L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New"});
+        return mono;
+    }
+    if (name == L"serif" || name == L"ui-serif" || name == L"Charter" || name == L"New York" || name == L"Iowan Old Style") {
+        static auto serif = choose({L"Sitka Text", L"Constantia", L"Georgia", L"DejaVu Serif", L"Times New Roman"});
+        return serif;
+    }
+    if (name != L"sans" && name != L"sans-serif" && name != L"system-ui" && installed(name))
+        return name;
+    static auto sans = choose({L"Segoe UI Variable", L"Segoe UI", L"DejaVu Sans", L"Arial"});
+    return sans;
+}
 extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags, Font *out) {
     smt_connect();
     if (!factory)
         return 0;
-    wstring family = wide(name, n);
-    if (family.find(L"mono") != wstring::npos)
-        family = L"DejaVu Sans Mono";
-    else if (family == L"serif" || family == L"ui-serif" || family == L"New York" || family == L"Charter")
-        family = L"DejaVu Serif";
-    else if (family == L"sans" || family == L"sans-serif" || family == L"system-ui")
-        family = L"DejaVu Sans";
+    auto family = resolve(wide(name, n));
     auto style = flags & 1 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
     auto bold = DWRITE_FONT_WEIGHT(weight);
     for (auto &f : faces)
@@ -134,6 +205,11 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         layout->SetFontSize(f.size, range);
         layout->SetFontWeight(f.weight, range);
         layout->SetFontStyle(f.style, range);
+        if (r.box_w > 0) {
+            auto box = new Inline(r);
+            layout->SetInlineObject(box, range);
+            box->Release();
+        }
         t->ends.push_back(end);
         t->colors.push_back(r.rgba);
         from = end;
@@ -163,7 +239,7 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
     if (t->advances.size() != s.size() + 1)
         return 0;
     float y = 0;
-    u32 pos = 0;
+    u32 pos = 0, run = 0;
     for (auto &m : metrics) {
         if (!m.length || pos + m.length > s.size())
             break;
@@ -173,6 +249,12 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         if (end > pos && FAILED(layout->HitTestTextPosition(end - 1, TRUE, &left, &top, &hit)))
             left = t->advances[end] - t->advances[pos];
         Line line{t->bytes[pos], t->bytes[pos + m.length], 0, 0, left, 0, 0};
+        while (run < count && runs[run].to <= line.from) ++run;
+        for (u32 k = run; k < count; ++k) {
+            line.up = std::max(line.up, runs[k].box_up);
+            line.down = std::max(line.down, runs[k].box_down);
+            if (runs[k].to >= line.to) break;
+        }
         if (t->lines.size() < cap)
             out[t->lines.size()] = line;
         t->lines.push_back(line);
@@ -205,10 +287,10 @@ extern "C" float smt_caret(u32 id, u32 i, u32 at) {
     auto &line = t->lines[i];
     if (at >= line.to)
         return line.width;
-    DWRITE_HIT_TEST_METRICS hit;
+    DWRITE_HIT_TEST_METRICS hit{};
     float x = 0, y;
     u32 offset = t->units(std::max(line.from, at));
-    if (FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)))
+    if (FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
         return t->advances[offset] - t->advances[t->units(line.from)];
     return x;
 }
@@ -216,9 +298,10 @@ extern "C" u32 smt_at(u32 id, u32 i, float x) {
     auto t = lookup(id);
     if (!t || i >= t->lines.size())
         return 0;
-    BOOL trailing, inside;
+    BOOL trailing = FALSE, inside = FALSE;
     DWRITE_HIT_TEST_METRICS hit{};
-    if (FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit))) {
+    if (FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
+        !hit.length || u64(hit.textPosition) + hit.length >= t->bytes.size()) {
         auto &line = t->lines[i];
         u32 first = t->units(line.from), end = t->units(line.to);
         const auto &a = t->advances;
@@ -246,7 +329,7 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
     DWRITE_HIT_TEST_METRICS hits[32];
     UINT32 count = 0;
     if (FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
-                                           &count))) {
+                                           &count)) || !count) {
         out[0] = smt_caret(id, i, from);
         out[1] = smt_caret(id, i, to);
         return 2;
@@ -325,15 +408,26 @@ struct Renderer final : IDWriteTextRenderer {
     }
     HRESULT STDMETHODCALLTYPE DrawInlineObject(void *, float, float, IDWriteInlineObject *, BOOL, BOOL,
                                                IUnknown *) override {
-        return E_NOTIMPL;
+        return S_OK;
     }
 };
+// All drawing is serialized on the UI thread. Keep one spare surface;
+// a nested print or headless render gets its own target while this is busy.
+struct Spare {
+    IDWriteBitmapRenderTarget *bitmap = nullptr;
+    int w = 0, h = 0;
+    ~Spare() { if (bitmap) bitmap->Release(); }
+};
+static Spare spare;
 extern "C" void *begin_text(int w, int h, float scale, void *pixels) {
     if (!interop || !params)
         return nullptr;
     auto r = new Renderer();
     r->scale = scale;
-    if (FAILED(interop->CreateBitmapRenderTarget(nullptr, w, h, &r->bitmap))) {
+    if (spare.bitmap && spare.w == w && spare.h == h) {
+        r->bitmap = spare.bitmap;
+        spare.bitmap = nullptr;
+    } else if (FAILED(interop->CreateBitmapRenderTarget(nullptr, w, h, &r->bitmap))) {
         delete r;
         return nullptr;
     }
@@ -367,7 +461,10 @@ extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
     GetDIBits(dc, (HBITMAP)GetCurrentObject(dc, OBJ_BITMAP), 0, h, pixels, &info, DIB_RGB_COLORS);
     for (size_t i = 3; i < 4ULL * w * h; i += 4)
         pixels[i] = 255;
-    r->bitmap->Release();
+    if (spare.bitmap) spare.bitmap->Release();
+    spare.bitmap = r->bitmap;
+    spare.w = w;
+    spare.h = h;
     delete r;
 }
 
@@ -392,4 +489,17 @@ extern "C" u64 smt_word(const u8 *p, u64 n, u32 at) {
     } else if (IS_HIGH_SURROGATE(word[a]))
         b++;
     return (u64(utf8(word.data(), a).size()) << 32) | utf8(word.data(), b).size();
+}
+
+extern "C" HDC paper_dc(void *context, float scale) {
+    auto renderer = static_cast<Renderer *>(context);
+    renderer->scale = scale;
+    return renderer->bitmap->GetMemoryDC();
+}
+
+extern "C" float paper_offset(u32 id, u32 line, u32 byte) {
+    auto text = lookup(id);
+    if (!text || line >= text->lines.size()) return 0;
+    const auto &row = text->lines[line];
+    return smt_caret(id,line,row.from + std::min(byte, row.to-row.from));
 }

@@ -23,9 +23,9 @@ static bool identify(HANDLE h, Identity *id) {
            int64_t(stamp(info.ftLastWriteTime)),
            0,
            int64_t(stamp(info.ftCreationTime)),
-           0444,
+           u64((info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0644),
            info.nNumberOfLinks,
-           0};
+           u64(!(info.dwFileAttributes & FILE_ATTRIBUTE_READONLY))};
     return true;
 }
 static HANDLE reader(const char *p, size_t n) {
@@ -73,13 +73,26 @@ int smd_reader(const char *p, size_t n, int follow, Identity *id, char *out, siz
         CloseHandle(h);
         return -7;
     }
+    // The display name can be an alias. Resolve the opened handle so
+    // image insertion and local-link checks use its actual directory.
+    auto real = final_path(h);
+    wchar_t current[32768];
+    auto cwd = GetCurrentDirectoryW(32768, current);
+    if (real.size() < 4 || cwd < 3 || cwd >= 32768 || towupper(real[0]) != towupper(current[0])) {
+        CloseHandle(h);
+        return -7;
+    }
+    auto resolved = utf8(real.data()+2, real.size()-2);
+    if (resolved.empty() || resolved.size() >= cap) {
+        CloseHandle(h);
+        return -8;
+    }
     int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
     if (fd < 0) {
         CloseHandle(h);
         return -9;
     }
-    memcpy(out, p, n);
-    out[n] = 0;
+    memcpy(out, resolved.c_str(), resolved.size()+1);
     return fd;
 }
 int smd_load(int fd, const char *p, size_t n, const Identity *id, char *out, size_t len) {
@@ -141,7 +154,7 @@ u64 sm_cwd(u8 *out, size_t cap) {
     DWORD n = GetCurrentDirectoryW(32768, path);
     if (n < 3 || n >= 32768 || path[1] != ':')
         return 0;
-    auto s = utf8(path + 2, n - 2);
+    auto s = utf8(path, n);
     std::replace(s.begin(), s.end(), '\\', '/');
     if (s.size() > cap)
         return 0;

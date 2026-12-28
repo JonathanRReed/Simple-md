@@ -10,6 +10,7 @@ exe=Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),PATH="/usr/bin:/bin")
+    linux=sys.platform=="linux"
     tool="simplemd-blood"
     def install(*args,code=0,binary=exe):
         p=subprocess.run([binary,"--install-command",*args],cwd=root,env=env,text=True,capture_output=True,timeout=5)
@@ -21,7 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert install()==f'{local/tool}\nexport PATH="$HOME/.local/bin:$PATH"\n'
     for folder in [usr,brew]:
         folder.mkdir(parents=True)
-        assert install().strip()==str(folder/tool)
+        assert install(*([folder] if linux else [])).strip()==str(folder/tool)
+        if linux: assert install().splitlines()[0]==str(local/tool)
         assert (folder/tool).resolve()==exe
     folder=root/"custom bin"
     dest=folder/tool
@@ -33,13 +35,13 @@ with tempfile.TemporaryDirectory() as tmp:
     dest.symlink_to("other")
     assert "already" in install(folder,code=1) and os.readlink(dest)=="other"
     dest.unlink()
-    dest.symlink_to(root/"Old/SimpleMD Blood.app/Contents/MacOS/simplemd-blood")
+    dest.symlink_to(root/("Old/simplemd-blood/bin/simplemd-blood" if linux else "Old/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"))
     install(folder)
     assert dest.resolve()==exe
-    relocated=root/"AppTranslocation"/tool
+    relocated=root/(".mount_simplemd" if linux else "AppTranslocation")/tool
     relocated.parent.mkdir()
     shutil.copy2(exe,relocated)
-    assert "Applications" in install(root/"bad",code=1,binary=relocated) and not (root/"bad").exists()
+    assert ("unpack" if linux else "Applications") in install(root/"bad",code=1,binary=relocated) and not (root/"bad").exists()
     print("Install order, PATH, spaces, repeat, old link, unrelated entries and relocation passed")
     steps=root/"steps"
     steps.write_text("source-bytes Literal")

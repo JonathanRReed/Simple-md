@@ -7,7 +7,7 @@ import sys
 assert os.environ.get("MAC_SLOT_HELD")
 here = Path(__file__).resolve().parent
 source = here / "live.md"
-out = here.parents[1] / "pkg/page/pictures/live"
+out = Path(os.environ.get("SIMPLEMD_LIVE_PICTURES", here.parents[1] / "pkg/page/pictures/live"))
 out.mkdir(exist_ok=True)
 cases = dict(heading="from the", bold="higher", link="trail map", table="2 km",
              code="swift", math="x^2", list="water bottle")

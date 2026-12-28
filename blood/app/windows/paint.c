@@ -1,7 +1,8 @@
 // Keep Clang's packed vector types on the C side of the host ABI.
-#include "../../pkg/ui/ui_host_abi.h"
+#include <ui_host_abi.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../shared/photos.inc"
 
 extern uint8_t *frame(uint64_t, int *, int *, float *);
 extern void present(uint64_t);
@@ -46,7 +47,7 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
     if (!pixels)
         return 0;
     size_t size = 4ULL * width * height;
-    PaintItem *list = calloc(qn + sn + ni * 2 + 1, sizeof(PaintItem));
+    PaintItem *list = calloc(qn + sn + np + ni * 2 + 1, sizeof(PaintItem));
     if (!list)
         return 0;
     for (int over = 0; over < 2; over++) {
@@ -104,8 +105,29 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
             v.cy = (v.y + v.ey) / 2;
             list[n++] = v;
         }
+        for (unsigned i = 0; i < np; i++) {
+            ImageInst q = images[i];
+            if (!!(q.flags & 4) != over || q.image >= 4096) continue;
+            Photo p = photos[q.image];
+            if (!p.w) continue;
+            PaintItem v = item(2, q.rect, q.clip, q.tint, z);
+            v.pitch = 4 * p.w;
+            v.offset = p.offset;
+            v.sx = p.w / v.w;
+            v.sy = p.h / v.h;
+            v.cx = p.w;
+            v.cy = p.h;
+            if ((q.flags & 32) && (q.flags >> 16) < cn) {
+                ClipRect c = clips[q.flags >> 16];
+                v.radius = c.radii[0] * z;
+                v.tr = c.radii[1] * z;
+                v.br = c.radii[2] * z;
+                v.bl = c.radii[3] * z;
+            }
+            list[n++] = v;
+        }
         if (n)
-            sm_paint(pixels, size, width * 4, width, 0, list, n, NULL, 0, size / 4);
+            sm_paint(pixels, size, width * 4, width, 0, list, n, bank, bank_len, size / 4);
         void *layer = NULL;
         for (unsigned i = 0; i < rn; i++) {
             TextRun r = runs[i];
@@ -128,14 +150,3 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
     return 1;
 }
 uint64_t blood_ui_capabilities(void) { return 0; }
-uint64_t blood_ui_image(uint64_t host, uint64_t id, const uint8_t *rgba, uint64_t len, uint64_t w,
-                        uint64_t h) {
-    return 0;
-}
-uint64_t blood_ui_image_release(uint64_t host, uint64_t id) { return 0; }
-uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes_ptr, uint64_t nodes_len,
-                              const uint64_t *removed_ptr, uint64_t removed_len,
-                              const uint8_t *text_bytes_ptr, uint64_t text_bytes_len, uint64_t focus_id,
-                              uint64_t focus_changed) {
-    return 0;
-}

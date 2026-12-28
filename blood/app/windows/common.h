@@ -34,3 +34,39 @@ inline string utf8(const wchar_t *p, size_t n) {
         WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, p, n, s.data(), count, nullptr, nullptr);
     return s;
 }
+
+inline u64 copy_bytes(const string &s, u8 *out, u64 cap) {
+    if (s.empty() || s.size() > cap)
+        return 0;
+    memcpy(out, s.data(), s.size());
+    return s.size();
+}
+inline bool local(const wstring &s) {
+    return s.size() > 1 && s.size() <= 32767 && s[0] == '/' && s[1] != '/' &&
+           s.find_first_of(L"\\:*?\"<>|") == wstring::npos && s.find(L'\0') == wstring::npos;
+}
+inline wstring final_path(HANDLE h) {
+    vector<wchar_t> path(32768);
+    DWORD n = GetFinalPathNameByHandleW(h, path.data(), path.size(), FILE_NAME_NORMALIZED);
+    if (n <= 7 || n >= path.size() || path[5] != ':' || path[6] != '\\')
+        return {};
+    std::replace(path.begin(), path.begin() + n, L'\\', L'/');
+    return wstring(path.data() + 4, n - 4);
+}
+inline wstring directory(const wstring &s) {
+    if (!local(s))
+        return {};
+    HANDLE h = CreateFileW(s.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return {};
+    BY_HANDLE_FILE_INFORMATION info;
+    bool ok = GetFileInformationByHandle(h, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+    auto dir = ok ? final_path(h) : wstring{};
+    CloseHandle(h);
+    return dir;
+}
+
+using Request = u64 (*)(u64, u64, u64, u64, u64, u64, u64, const void *, size_t, const void *, size_t,
+                        float *, size_t);
+extern "C" u64 blood_ui_editor_attach(u64, u64, const void *, u64, Request);

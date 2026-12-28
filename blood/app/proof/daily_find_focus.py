@@ -20,7 +20,10 @@ with tempfile.TemporaryDirectory() as tmp:
         if not omit:
             actions += ["cmd z"]
         actions += ["field-value one", "editor-value one two three", "cmd-shift Z", "field-value two",
-                    "invoke 62", "editor-value one two three", "field-value two", "menu 79", "cmd q", "quit?"]
+                    "menu-check 62 0 0 0 Bold", "cmd b", "menu 62", "editor-value one two three",
+                    "field-value two", "menu 13", "menu 10", "table-board two", "menu 57", "field-value",
+                    "menu 12", "field-value two", "editor-value one two three", "menu 79",
+                    "menu-check 62 1 0 0 Bold", "cmd q", "quit?"]
         steps.write_text("\n".join(actions))
         run = subprocess.run([sys.argv[1], "--window-drive", steps],env=env,timeout=18,capture_output=True,text=True)
         if "active 1" in run.stderr:

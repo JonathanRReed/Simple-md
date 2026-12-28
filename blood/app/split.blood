@@ -201,19 +201,23 @@ fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, 
     s.page(mut photos,scale,down)
     s.seen = move left
     let edge = if focused { r.theme.link } else { r.theme.rule }
-    let rule = if stacked { box(0.0,down,r.width,1.0) } else { box(split,down,1.0,r.height) }
+    let rule = if stacked { box(0.0,down-29.0,r.width,1.0) } else { box(split,down,1.0,r.height) }
     s.quad(plain(rule,all,page.solid(edge,255),0,0.0),true)
+}
+
+fn Pane.on_divider(p: Pane, x: f32, y: f32) -> bool {
+    y>=p.down() && if p.split.stacked { std.f32.abs(y-p.down()-p.second_y()+28.0)<=4.0 } else { std.f32.abs(x-p.column())<=4.0 }
 }
 
 fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent, x: f32, y: f32) -> bool needs { page.Shaper } {
     if p.split.right.is_empty() { return false }
     let stack=p.split.stacked
     let ratio=if stack { p.split.vertical } else { p.split.ratio }
-    let pos=if stack { y-p.down() } else { x }
-    let edge=if stack { p.room() } else { p.column() }
+    // The strip with the lower title sits between the two readers.
+    let pos=if stack { y-p.down()+28.0 } else { x }
     let length=if stack { p.total_room() } else { p.w }
     if ev.kind==4 {
-        p.split.adjust = std.f32.abs(pos-edge)<=4.0 && y>=p.down() && (ev.mods>>16)&3==0
+        p.split.adjust = p.on_divider(x,y) && (ev.mods>>16)&3==0
         if !p.split.adjust { return false }
         p.split.dragging=true
         if ev.mods>>18>=2 { ratio=50 }

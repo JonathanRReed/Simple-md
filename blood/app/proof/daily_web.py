@@ -73,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
 
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
-    subprocess.run(["openssl","req","-new","-x509","-nodes","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-keyout","key","-out","cert","-days","1","-subj","/CN=127.0.0.1"],cwd=root,check=True,capture_output=True)
+    subprocess.run(["openssl","req","-new","-x509","-nodes","-newkey","ec","-pkeyopt","ec_paramgen_curve:prime256v1","-keyout","key","-out","cert","-days","1","-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1"],cwd=root,check=True,capture_output=True)
     server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(root/"cert",root/"key")
@@ -135,8 +135,25 @@ int main(void) {
     assert(!onLink((struct sockaddr *)&b,&iface));
 }
 """)
-        subprocess.run(["clang","-fobjc-arc","-I",build.parent/"app/native",probe,"-framework","Foundation",
-                        "-framework","ImageIO","-framework","Security","-o",root/"peers"],check=True)
+        if sys.platform == "linux":
+            code = probe.read_text().split("int main(void)",1)[1]
+            probe = root/"peers.c"
+            probe.write_text("""#define _GNU_SOURCE
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
+static int offscreen;
+static void sm_wake(void) {}
+#include "web.inc"
+int main(void)""" + code.replace(".sin_len=sizeof me,", "").replace(".sin6_len=sizeof a,", "").replace("onLink(", "on_link("))
+            flags = subprocess.check_output(["pkg-config","--cflags","--libs","gdk-pixbuf-2.0"],text=True).split()
+            subprocess.run(["clang","-I",build.parent/"app/linux",probe,*flags,"-lcurl","-o",root/"peers"],check=True)
+        else:
+            subprocess.run(["clang","-fobjc-arc","-I",build.parent/"app/native",probe,"-framework","Foundation",
+                            "-framework","ImageIO","-framework","Security","-o",root/"peers"],check=True)
         subprocess.run([root/"peers"],check=True)
         run("exact",["/exact","/big","/inert"],"menu 295\nweb-idle\nweb-states 141\nreader-idle\nweb-output loaded")
         run("svg_only",["/inert"],"menu 295\nweb-idle\nreader-idle\nweb-image\nweb-output loaded")

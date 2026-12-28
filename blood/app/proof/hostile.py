@@ -39,13 +39,15 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         more = "at unsafe\nclick\n" if name == "link" else ""
         if name == "html": more = "menu 13\nmenu 10\n"
         (d/"steps").write_text(f"open {src}\n{more}say\nshot {d/name}.png\n")
-        run = subprocess.run(["/usr/bin/time","-l",exe,"--headless-drive",d/"steps"],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(d/"home")),capture_output=True,text=True,timeout=15)
+        timing = ["-f", "%M maximum resident set size\n%e real"] if sys.platform == "linux" else ["-l"]
+        run = subprocess.run(["/usr/bin/time",*timing,exe,"--headless-drive",d/"steps"],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(d/"home")),capture_output=True,text=True,timeout=15)
         log = run.stderr
         (Path(__file__).resolve().parents[2]/"build"/f"{name}.log").write_text(log)
         if run.returncode or "ready true" not in log: raise RuntimeError(log[:800])
         if name == "link": assert "This kind of link isn't opened" in log, log[:500]
         if name == "html": assert re.search(r"copied \[\s*Safe\]", log), log[:500]
         rss = int(re.search(r"(\d+)\s+maximum resident set size",log)[1])
+        if sys.platform == "linux": rss *= 1024
         seconds = float(re.search(r"([0-9.]+) real",log)[1])
         print(name, seconds, rss,flush=True)
         assert rss < 1_500_000_000 and seconds < 15

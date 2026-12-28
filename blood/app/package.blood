@@ -17,10 +17,11 @@ Package {
     ]
     ffi: Ffi {
         symbols: ["sm_*"]
+        windows: Link { c_sources: ["windows/paint.c", "windows/unsupported.c"] }
         linux: Link {
             c_sources: ["linux/app.c", "linux/read.c"]
-            c_flags: ["-std=gnu17", "-Wall", "-Wextra", "-Werror", "-I/usr/include/pango-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/cairo", "-Wno-unused-parameter", "-I/usr/include/gdk-pixbuf-2.0"]
-            libs: ["gio-2.0", "icui18n", "icuuc", "pangocairo-1.0", "pango-1.0", "cairo", "gobject-2.0", "glib-2.0"]
+            c_flags: ["-std=gnu17", "-Wall", "-Wextra", "-Werror", "-I/usr/include/pango-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/cairo", "-Wno-unused-parameter", "-I/usr/include/gdk-pixbuf-2.0", "-I/usr/include/gtk-3.0", "-I/usr/include/atk-1.0", "-I/usr/include/poppler/glib", "-I/usr/include/poppler"]
+            libs: ["curl", "gtk-3", "poppler-glib", "gdk-3", "gdk_pixbuf-2.0", "enchant-2", "gio-2.0", "icui18n", "icuuc", "pangocairo-1.0", "pango-1.0", "cairo", "gobject-2.0", "glib-2.0"]
         }
         macos: Link {
             c_sources: ["native/app.m", "native/chart.m"]

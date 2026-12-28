@@ -465,3 +465,44 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
     }
     return 0;
 }
+
+uint32_t sm_context_item(int32_t tag) {
+    if (!popup.items) return 0;
+    for (unsigned i = 0; i < popup.items->len; ++i) {
+        Item *item = &g_array_index(popup.items, Item, i);
+        if (item->tag == tag) return item->enabled;
+    }
+    return 0;
+}
+void sm_test_open(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
+    if (!offscreen || !n) return;
+    g_autofree char *first = g_strndup((char *)a, n);
+    post(2, 0, 0, first);
+    if (m) {
+        g_autofree char *next = g_strndup((char *)b, m);
+        post(2, 0, 0, next);
+    }
+}
+static unsigned default_state;
+void sm_default_button(uint32_t state) { default_state = state; }
+uint32_t sm_default_action(uint32_t action) {
+    if (!offscreen) return 0;
+    if (action != 4) return action == default_state;
+    if (default_state != 2) return 0;
+    post(23, 1, 0, NULL);
+    return 1;
+}
+void sml_drop(uint64_t host,const char *path,int tag,int x,int y) {
+    if (tag==2) {
+        char pos[24];
+        snprintf(pos,sizeof pos,"%d",y*16);
+        post(20,x*16,host,pos);
+    }
+    post(8,tag,host,path);
+}
+uint32_t sm_login_launch(void) { return 0; }
+void sm_status_menu(uint32_t enabled, uint32_t mode, uint32_t theme, uint32_t login) {}
+void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
+uint32_t sm_menu_proof(uint32_t which, uint32_t index, const uint8_t *title, size_t n, int32_t tag, uint32_t enabled) {
+    return 0; // No Dock or macOS status menu here.
+}

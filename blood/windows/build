@@ -8,9 +8,9 @@ for file in app/windows/*.c app/windows/*.cpp; do
     obj="$exe.obj/${file##*/}.o"
     objects+=("$obj")
     if [[ $file == *.c ]]; then
-        clang-18 --target=x86_64-w64-windows-gnu -std=gnu17 -Wall -Werror -c "$file" -o "$obj"
+        clang-18 --target=x86_64-w64-windows-gnu -std=gnu17 -Ipkg/ui -Wall -Werror -c "$file" -o "$obj"
     else
         x86_64-w64-mingw32-g++ -std=c++17 -Wall -Werror -c "$file" -o "$obj"
     fi
 done
-"$(dirname "$0")/link" "$ir" "$exe" "${objects[@]}" -ldwrite -lole32 -lwindowscodecs -lshlwapi -lgdi32 -luuid
+SIMPLEMD_APP_RESOURCES=1 "$(dirname "$0")/link" "$ir" "$exe" "${objects[@]}" -mwindows -lgdiplus -lcrypt32 -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -ldwrite -lole32 -lwindowscodecs -lshlwapi -lgdi32 -luuid

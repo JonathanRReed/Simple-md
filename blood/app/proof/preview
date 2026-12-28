@@ -49,7 +49,7 @@ build/preview-check "$fixtures" >"$fixtures/log" 2>&1 || { cat "$fixtures/log"; 
 if grep -q KeepThisNamePrivate "$fixtures/log"; then echo "Provider logged the filename" >&2; exit 1; fi
 cat "$fixtures/log"
 python3 - <<'PY'
-from PIL import Image
+from PIL import Image, ImageChops
 for i in range(6):
     for dark in ("true","false"):
         image = Image.open(f"build/pictures/card-{i}-{dark}.png").convert("L")
@@ -60,8 +60,21 @@ for i in range(6):
         for rect in [(66,140,700,258),(66,250,700,656)]:
             low, high = image.crop(rect).getextrema()
             assert high-low > 80, ("missing title or excerpt",i,dark,rect)
+        if i == 3:
+            plain = Image.open(f"build/pictures/plain-{dark}.png").convert("L")
+            difference = ImageChops.difference(image, plain)
+            assert not difference.crop((70,80,700,260)).getbbox()
+            assert difference.crop((85,300,680,665)).getbbox(), ("missing code style",dark)
         page = Image.open(f"build/pictures/preview-{i}-{dark}.png").convert("RGB")
         assert page.size == (1320,880)
+        if i == 0:
+            # Field notes has four single lines. Measure between ink edges at 2x.
+            ink = page.convert("L").point(lambda x: 255 if (x>125)==(dark=="true") else 0)
+            rows = [y for y in range(ink.height) if ink.crop((0,y,ink.width,y+1)).getbbox()]
+            gaps = [(b-a-1)/2 for a,b in zip(rows,rows[1:]) if b-a>16]
+            assert len(gaps)==3 and 38 < rows[0]/2 < 55, (dark,rows[:1],gaps)
+            assert 45 <= gaps[1] <= 65 and gaps[1] > 2*max(gaps[0],gaps[2]), (dark,gaps)
+            print("Heading gaps in points", dark, gaps)
         if i == 5:
             r,g,b = page.getpixel((120,190))
             assert b-r > 40, ("missing raster",r,g,b)

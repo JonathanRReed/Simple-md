@@ -1,0 +1,40 @@
+# First run on a Windows PC
+
+**Use disposable copies. Copy edits out before closing.** The app edits in
+memory and cannot save notes or recover a session. This unsigned x64 trial
+has run under Wine on Linux. Windows 10 and 11 still need separate runs.
+
+1. Extract the entire folder on a local drive. Open SimpleMD Blood.exe.
+   You should see a welcome page and a warning in the title that you cannot save.
+2. Press Ctrl+O and pick Ferry.md on the same drive. You should see
+   "Wind and weather", a quote and "Last stop". Drop another Markdown file
+   on the window. It should open alongside the first one.
+3. Try Ctrl+Shift+O. Type part of the second name. The list should narrow
+   to matching files and Enter should open your choice.
+4. Double-click a word and copy it into a blank document in another app.
+   You should get the word. Try Source and type an accent and an emoji.
+   Undo should restore the previous text. Ctrl+S should warn you and leave
+   the original file unchanged.
+5. With Japanese and Chinese keyboards, compose a word, cancel it, then
+   compose and confirm it. The candidate window should follow the caret.
+   Each confirmed word should appear once. Check spelling with a language
+   that has a dictionary installed.
+6. Paste a small PNG into Source in a disposable folder. Expect a local
+   image link and a new image in assets. Undo should remove the link.
+   Copy formatted text into a rich text editor and check the formatting.
+7. Try Narrator in Read and Source. Check the title, current word,
+   selection and a focused task. Check again after changing tabs.
+8. Drag the window between displays at different scales. Click a word
+   near the end of a line. The hit should stay on that word. Check dark
+   mode and a contrast theme, including the title bar and selected text.
+9. Export HTML and PDF under new names. Check the quote and page breaks.
+   Try Print and cancel the dialog. If a printer is available, print a
+   disposable page and compare it with the PDF.
+10. In PowerShell in the extracted folder, run
+    `& '.\SimpleMD Blood.exe' export Ferry.md --format png -o Ferry.png`.
+    Wait for the PNG and open it. Run the same command again. The PNG
+    should stay unchanged. Copy any edits you want to keep before closing.
+
+For a one-time association, use Open with, Choose another app and browse
+to the executable. Choose Just once or leave Always unchecked for .md,
+.mdx, .markdown, .mdown and .mkd. This package registers nothing.

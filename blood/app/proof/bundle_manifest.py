@@ -13,15 +13,17 @@ assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"]==["simplemd-blood"]
 docs=info["CFBundleDocumentTypes"]
 assert set(docs[0]["LSItemContentTypes"])=={"net.daringfireball.markdown","public.markdown","com.jonathanreed.simplemd.mdx","com.fluxmarkdown.mdx"}
 assert set(docs[1]["CFBundleTypeExtensions"])=={"mdown","mkd"}
+# The old app stays the default for Markdown. This one is only offered beside it.
+assert "UTExportedTypeDeclarations" not in info
 for doc in docs:
-    assert doc["CFBundleTypeRole"]=="Editor" and doc["LSHandlerRank"]=="Default"
+    assert doc["CFBundleTypeRole"]=="Editor" and doc["LSHandlerRank"]=="Alternate"
     assert "CFBundleTypeIconFile" not in doc
-for name,identifier,ext,mime in [
-    ("Imported","net.daringfireball.markdown",["md","markdown","mdown","mkd"],"text/markdown"),
-    ("Exported","com.jonathanreed.simplemd.mdx",["mdx"],"text/mdx")]:
-    item,=info[f"UT{name}TypeDeclarations"]
-    assert item["UTTypeIdentifier"]==identifier and item["UTTypeConformsTo"]==["public.plain-text"]
-    assert item["UTTypeTagSpecification"]=={"public.mime-type":mime,"public.filename-extension":ext}
+types={item["UTTypeIdentifier"]:item for item in info["UTImportedTypeDeclarations"]}
+assert len(types)==2
+for identifier,ext,mime in [("net.daringfireball.markdown",["md","markdown","mdown","mkd"],"text/markdown"),
+    ("com.jonathanreed.simplemd.mdx",["mdx"],"text/mdx")]:
+    assert types[identifier]["UTTypeConformsTo"]==["public.plain-text"]
+    assert types[identifier]["UTTypeTagSpecification"]=={"public.mime-type":mime,"public.filename-extension":ext}
 for plugin in ["BloodPreview","BloodThumbnail"]:
     folder=contents/"PlugIns"/(plugin+".appex")/"Contents"
     value=plistlib.loads((folder/"Info.plist").read_bytes())
