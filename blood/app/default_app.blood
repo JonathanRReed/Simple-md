@@ -12,6 +12,7 @@ struct Associations {
     requests:Vec<str>=[]
     check_at:u64=0
     deadline:u64=0
+    registration_due:u64=0
     clock:Option<u64>=.None
 }
 
@@ -30,10 +31,15 @@ fn Associations.request(mut a:Associations,now:u64,dismissed:bool) {
     if a.clock.is_none() || a.offer(dismissed)!=.Available || a.deadline!=0 { return }
     a.requests.push("register .md .markdown .mdown .mkd .mdx 10000")
     a.check_at=now+2500
-    a.deadline=now+10000
+    a.registration_due=now+10000
 }
 
 fn Associations.advance(mut a:Associations,now:u64) {
+    if a.registration_due!=0 && now>=a.registration_due {
+        a.md=.Unknown
+        a.registration_due=0
+        a.check_at=0
+    }
     if a.check_at!=0 && now>=a.check_at {
         a.check_at=0
         a.ask(now)
@@ -43,6 +49,7 @@ fn Associations.advance(mut a:Associations,now:u64) {
 
 fn Associations.answer(mut a:Associations,handler:Handler) {
     a.md=handler
+    a.registration_due=0
     a.deadline=0
     a.check_at=0
 }

@@ -32,3 +32,15 @@ test "a location or scheme is never swallowed by a second window request" {
     assert (Launch { new_window:true,files:[Opening { path:"/tmp/Note.md" }] }).window_intent()==0
     assert (Launch { background:true }).window_intent()==0
 }
+
+test "a pending registration and its query have separate deadlines" {
+    let a=Associations { clock:.Some(0),md:.Other }
+    a.request(100,false)
+    assert a.registration_due==10100 && a.check_at==2600
+    a.advance(2600)
+    assert a.registration_due==10100 && a.deadline==7600
+    a.advance(7600)
+    assert a.offer(false)==.Hidden && a.registration_due==10100
+    a.advance(10100)
+    assert a.registration_due==0
+}

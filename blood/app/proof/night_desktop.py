@@ -30,6 +30,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "native-row 1 0 2 New Window","native-row 1 2 0 Plan.md · one/draft","native-row 1 3 0 Plan.md · two/draft",
         "native-row 2 0 97 Settings…","native-row 2 2 3 New File","native-row 2 3 1 Open…",
         "native-row 3 2 8 Source","native-row 4 1 0 Light","native-row 2 8 7 Quit SimpleMD Blood",
+        "native-row 5 0 0 SimpleMD Blood Jonathan Ray Reed MIT License",
+        "native-row 6 7 0 hide","native-row 6 5 0 show","native-row 6 3 0 show","native-row 6 0 0 show",
         "menu 6","native-row 0 0 -1 No Recent Files","native-row 0 2 -1 Clear Menu"],
         "menu-bar-icon=true\nmode=source\nappearance=light\n",state)
     drive("hidden",["--background"],["hidden-launch","reopen","welcome-action new"])

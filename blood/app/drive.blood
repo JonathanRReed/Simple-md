@@ -1028,6 +1028,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             else if b=="unknown" { d.office.associations.answer(.Unknown) }
             else if b!="" { return false }
         }
+        "handler-result" => {
+            if !d.office.headless || d.office.associations.registration_due==0 { return false }
+            let result=association_result(rest)
+            let handler=if result=="Invalid default app result." { Handler.Unknown }
+                else if rest.split(" ").contains("md=ok") { Handler.ThisApp } else { Handler.Other }
+            d.office.associations.answer(handler)
+            d.panes[k].tell(result)
+        }
         "handler-calls" => return d.office.headless && std.text.join(d.office.associations.requests,"|")==rest
         "offer" => {
             if !d.office.headless { return false }

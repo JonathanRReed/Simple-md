@@ -22,4 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
     state=(root/"profile/state").read_text()
     assert "hide-default-offer = true" in state
     run("handler 0 other","offer hidden","handler-calls")
+    env["SIMPLEMD_BLOOD_HOME"]=str(root/"results")
+    run("handler 0 other","offer set","click","handler-result md=ok mdx=refused mkd=unregistered",
+        "notice-is SimpleMD Blood now opens .md. macOS declined .mdx. macOS does not recognize .mkd.","offer hidden",
+        "handler 1 other","offer set","click","handler-result bad","notice-is Invalid default app result.","offer hidden")
     print("Offer, disabled pending click, recheck, dismissal and restart passed")

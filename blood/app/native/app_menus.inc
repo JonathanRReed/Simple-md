@@ -24,6 +24,14 @@ static void statusChoices(NSString *title, NSArray<NSString *> *names, NSInteger
     }
 }
 
+static NSDictionary *aboutText(void) {
+    return @{NSAboutPanelOptionApplicationName:@"SimpleMD Blood",@"Copyright":@"Jonathan Ray Reed\nMIT License"};
+}
+
+static BOOL hideOnClick(BOOL document,BOOL visible,BOOL active) {
+    return document && visible && active;
+}
+
 @implementation SmTarget (AppMenus)
 - (void)selectPreference:(NSMenuItem *)sender {
     add(9,(int32_t)sender.tag,[sender.representedObject unsignedLongLongValue],nil);
@@ -35,7 +43,7 @@ static void statusChoices(NSString *title, NSArray<NSString *> *names, NSInteger
         return;
     }
     NSWindow *w=current();
-    if (host_of(w) && w.visible && NSApp.active) { [w orderOut:nil]; return; }
+    if (hideOnClick(host_of(w)!=0,w.visible,NSApp.active)) { [w orderOut:nil]; return; }
     for (NSWindow *candidate in NSApp.orderedWindows) if (host_of(candidate)) { w=candidate; break; }
     if (!host_of(w)) for (NSWindow *candidate in NSApp.windows) if (host_of(candidate)) { w=candidate; break; }
     if (!host_of(w)) { add(1,2,0,nil); return; }
@@ -44,10 +52,7 @@ static void statusChoices(NSString *title, NSArray<NSString *> *names, NSInteger
 }
 - (void)about:(id)sender {
     (void)sender;
-    [NSApp orderFrontStandardAboutPanelWithOptions:@{
-        NSAboutPanelOptionApplicationName:@"SimpleMD Blood",
-        @"Copyright":@"Jonathan Ray Reed\nMIT License"
-    }];
+    if (!privateFind) [NSApp orderFrontStandardAboutPanelWithOptions:aboutText()];
 }
 @end
 
@@ -137,6 +142,15 @@ void sm_announce(uint64_t host,const uint8_t *words,size_t length,uint32_t urgen
 uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t length,int32_t tag,uint32_t enabled) {
     @autoreleasepool {
         if (!privateFind || statusItem) return 0;
+        if (which==5) {
+            NSDictionary *info=aboutText();
+            NSString *words=[NSString stringWithFormat:@"%@ %@",info[NSAboutPanelOptionApplicationName],info[@"Copyright"]];
+            return [[words stringByReplacingOccurrencesOfString:@"\n" withString:@" "] isEqual:text_of(title,length)];
+        }
+        if (which==6) {
+            BOOL hide=hideOnClick(!!(index&1),!!(index&2),!!(index&4));
+            return [text_of(title,length) isEqual:hide ? @"hide" : @"show"];
+        }
         NSMenu *list=which==0 ? recent : which==1 ? dockMenu : statusMenu;
         if (which==3 || which==4) list=[list itemWithTitle:which==3 ? @"Editing Mode" : @"Appearance"].submenu;
         if (!length) return !list;
