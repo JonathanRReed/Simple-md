@@ -30,6 +30,7 @@ fi
 "$prefix-gcc" -x c -c -o "$obj/environ.o" - <<'C'
 #include <stdlib.h>
 char ***__p__environ(void) { return &_environ; }
+int _fltused = 0x9875;
 C
 names=(-Wl,-Xlink=-alternatename:__chkstk=___chkstk_ms)
 for hook in blood_restore_abnormal_exit blood_restore_abnormal_exit_async; do
