@@ -174,6 +174,11 @@ uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t
         if (enabled==2) {
             if (which<2 || which>4 || !item.enabled || item.tag!=tag || ![item.title isEqual:text_of(title,length)]) return 0;
             if (which==2 && ![@[@1,@3,@311] containsObject:@(tag)]) return 0;
+            // Detached NSMenu still routes its action through NSApplication.
+            if (!NSApp) {
+                [NSApplication sharedApplication];
+                [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+            }
             [list performActionForItemAtIndex:index];
             return 1;
         }

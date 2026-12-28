@@ -30,7 +30,11 @@ def build():
 #include <libproc.h>
 #include <sys/resource.h>
 void sm_receipt(uint32_t kind,const uint8_t *path,size_t n,uint64_t size,uint64_t work) {
-    if (kind==3) {
+    if (kind==6) {
+        // The headless host can have no NSApplication and thus no blocking pump.
+        uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (size>now) usleep((useconds_t)((size-now)/1000));
+    } else if (kind==3) {
         struct rusage_info_v2 usage={0};
         if (proc_pid_rusage(getpid(),RUSAGE_INFO_V2,(rusage_info_t *)&usage)) abort();
         fprintf(stderr,"usage %d %llu %llu %llu %llu\n",getpid(),clock_gettime_nsec_np(CLOCK_UPTIME_RAW),
@@ -63,7 +67,13 @@ priv fn Pane.first_live(''')
                 Mac.receipt(if p.part { 2 } else { 1 },p.path,p.page.len,p.page.made)
             }''')
         patch("drive.blood",'        if what=="reader-idle" {','''        if what=="sample" {
-            for _ in 0..6 { Mac.receipt(3,"",0,0); Mac.pump(0.08) }
+            for _ in 0..6 {
+                let until=ui.WindowHost.now_ns()+80_000_000
+                Mac.receipt(3,"",0,0)
+                let _=round(id,mut papers,jobs,news,io,0)
+                Mac.pump(0.08)
+                Mac.receipt(6,"",until,0)
+            }
             continue
         }
         if what=="reader-idle" {''')
@@ -142,7 +152,7 @@ def measure():
     print("20 MB p95 ms",percentile(large),flush=True)
     assert under(large,200)
     _,_,_,_,usage=run(["reader-idle","sample",*[f"open {n}" for n in notes[1:]],"reader-idle","sample"],[notes[0]])
-    assert len(usage)==12
+    assert len(usage)==12 and usage[5][1]-usage[0][1]>=390_000_000 and usage[-1][1]-usage[6][1]>=390_000_000
     one,five=[footprint([(r[0],r[4]) for r in group]) for group in (usage[:6],usage[6:])]
     print("footprint bytes",one,five,"idle CPU s and wakeups/s",idle(usage[0][:4],usage[5][:4]),flush=True)
     assert 0<one<200_000_000 and (five-one)/4<25_000_000
