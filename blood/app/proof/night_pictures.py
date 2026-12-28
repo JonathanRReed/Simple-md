@@ -9,7 +9,8 @@ from PIL import Image
 assert os.environ["MAC_SLOT_HELD"]
 out=Path(__file__).resolve().parents[2]/"build"/"pictures"
 out.mkdir(exist_ok=True, parents=True)
-for side,binary in zip(("before","after"),sys.argv[1:],strict=True):
+assert len(sys.argv)==3
+for side,binary in zip(("before","after"),sys.argv[1:]):
     for theme in ("light","dark"):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()

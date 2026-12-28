@@ -11,11 +11,11 @@ test "Vim addresses reject reversed ranges and missing rows" {
 test "Vim blocks use graphemes and clamp at short lines" {
     let doc=text.Document.open(std.bytes.of_str("a猫c\r\nx\r\nd🎈f"),text.Options {})?
     defer doc.close()
-    let rows=block_ranges(doc.text(),text.Selection { anchor:1,head:10 })
+    let rows=block_ranges(doc.text(),text.Selection { anchor:1,head:11 })
     assert rows.len()==3
     assert rows[0].anchor==1 && rows[0].head==4
-    assert rows[1].anchor==7 && rows[1].head==7
-    assert rows[2].anchor==10 && rows[2].head==14
+    assert rows[1].anchor==8 && rows[1].head==8
+    assert rows[2].anchor==11 && rows[2].head==15
 }
 
 test "Vim formatting keeps paragraph breaks and case outside ASCII" {

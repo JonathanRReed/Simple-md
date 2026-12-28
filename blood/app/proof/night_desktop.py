@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
     drive("hidden",["--background"],["hidden-launch","reopen","welcome-action new"])
     drive("visible",["--background",note],["at North","source-bytes North␠coast"])
     drive("new",["--new-window"],["welcome-action new","click","carets 0,0"])
-    drive("context",[note],["read-select 0 5","context-service 19","clipboard-is lookup North",
+    drive("context",[],[f"open {note}","in-read","at North","read-select 0 5","context-service 19","clipboard-is lookup North",
         "context-service 310",f"clipboard-is share {note}","menu 51","writing-select 0 5",
         "context-service 19","clipboard-is lookup North","type F","context-service 310",
         "clipboard-is lookup North","menu 54","context-service 310",f"clipboard-is share {note}"])

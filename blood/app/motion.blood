@@ -15,8 +15,9 @@ fn Fade.tick(mut f:Fade,now:u64,enabled:bool) -> bool {
     if !enabled || elapsed>=f.duration { f=Fade {}; return true }
     let t=elapsed.to_f32()/f.duration.to_f32()
     let eased=1.0-(1.0-t)*(1.0-t)*(1.0-t)
+    let last=f.opacity
     f.opacity=if f.leaving { (255.0*(1.0-eased)).to_u32() } else { 128+(127.0*eased).to_u32() }
-    true
+    f.opacity!=last
 }
 
 struct Motion {
