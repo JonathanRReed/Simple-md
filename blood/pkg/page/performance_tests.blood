@@ -88,3 +88,41 @@ test "reordering and emptying lists and changing cross block syntax match a fres
         }
     }
 }
+
+test "nested Markdown and MDX fences retain colors through an intervening plain layout" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for (name,raw) in [("test.md","> ```js\n> const pier = 42\n> ```\n"),
+                           ("test.mdx","<Panel>\n\n```js\nconst pier = 42\n```\n\n</Panel>")] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path(name))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let plain="```text\nconst pier = 42\n```"
+            let other=text.Document.open(std.bytes.of_str(plain),text.Options {})?
+            defer other.close()
+            let parsed=markdown.parse(plain,markdown.Options.github())
+            defer parsed.close()
+            let q=new_page(parsed,other.text())
+            defer q.forget_all()
+            for _ in 0..2 {
+                while !q.settle(parsed,other.text()) {}
+                assert q.blocks[0].laid.shown.look_at(0).ink==0
+                while !p.settle(tree,doc.text()) {}
+                let found=false
+                for block in p.blocks {
+                    let shown:view Shown=block.laid.shown
+                    if shown.plain(0,shown.here())!="const pier = 42" { continue }
+                    assert shown.look_at(0).ink!=0 && shown.look_at(shown.here()-1).ink!=0
+                    found=true
+                }
+                assert found
+                p.forget_all()
+                q.forget_all()
+            }
+        }
+    }
+}

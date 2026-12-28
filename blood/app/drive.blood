@@ -1325,6 +1325,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let r=d.panes[k].rail.button
             d.event(mut papers,host,event(4,1<<18,r.x+3.0,r.y+3.0),jobs)
         }
+        "count-state" => {
+            let p:view Pane=d.panes[k]
+            if rest=="empty" { return p.count_range.0==p.count_range.1 && !p.selected_count.started() }
+            if rest=="deferred" { return p.count_due>ui.WindowHost.now_ns() && !p.selected_count.started() }
+            if rest=="typing" { return p.count_due>ui.WindowHost.now_ns() && !p.summary.started() && p.count_range==(0u64,0u64) }
+            return p.selected_count.done && p.selected_count.words==n.to_u64()
+        }
         "quick-pending" => {
             if !d.office.headless || d.panes[k].picker.kind!=QUICK { return false }
             for c in rest.chars() {

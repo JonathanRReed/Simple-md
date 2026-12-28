@@ -28,3 +28,23 @@ test "reload holds the driver between dispatch and the worker reply" {
         assert !p.waits()
     }
 }
+
+test "a thousand separate small edits survive undo and redo with the app defaults" {
+    let doc=text.Document.open(std.bytes.of_str("Coast"),text.Options {})?
+    defer doc.close()
+    for i in 0..1000u64 {
+        let at=doc.text().len()
+        let _=doc.replace(at,at,if i%2==0 { "a" } else { "b" })?
+        doc.end_step()
+    }
+    for i in 0..1000u64 {
+        assert doc.undo().is_some()
+        assert doc.text().len()==1004-i
+    }
+    assert !doc.can_undo() && source_string(doc.text(),0,5)=="Coast"
+    for i in 0..1000u64 {
+        assert doc.redo().is_some()
+        assert doc.text().len()==6+i
+    }
+    assert !doc.can_redo() && source_string(doc.text(),5,1005)=="ab".repeat(500)
+}
