@@ -5,6 +5,7 @@ const LOGIN_ITEM:i32=311
 // Registration can be pending even after the system accepts the request.
 // Keep the answer separate from the requested preference, including refusal.
 struct Login {
+    failed:bool=false
     approval:bool=false
     available:bool=false
     registered:bool=false
@@ -18,6 +19,7 @@ fn Login.request(mut l:Login,wanted:bool) -> bool {
     l.requested=.Some(wanted)
     if l.registered==wanted { return true }
     l.calls.push(wanted)
+    l.failed=l.refused
     if l.refused { return false }
     l.registered=wanted
     true
@@ -30,7 +32,9 @@ fn Login.observe(mut l:Login,status:u32) {
 }
 
 fn Login.status(l:Login) -> u32 {
-    if !l.available { 0 } else if l.approval { 3 } else if l.registered { 2 } else { 1 }
+    if !l.available { return 0 }
+    let state=if l.approval { 3u32 } else if l.registered { 2 } else { 1 }
+    if l.failed { state+8 } else { state }
 }
 
 fn Desk.login_change(mut d:Desk,wanted:bool) needs { Mac,ui.WindowHost } {
@@ -39,9 +43,11 @@ fn Desk.login_change(mut d:Desk,wanted:bool) needs { Mac,ui.WindowHost } {
         let result=Mac.login_item(if wanted { 2 } else { 1 })
         d.office.login.observe(result%8)
         d.office.login.requested=.Some(wanted)
+        d.office.login.failed=false
         if d.office.login.approval && wanted {
             d.background_notice("Approve SimpleMD Blood in System Settings under Login Items.")
         } else if result>=8 || !d.office.login.available || d.office.login.registered!=wanted || d.office.login.approval {
+            d.office.login.failed=true
             d.background_notice("Could not change Launch at Login.")
             return
         }

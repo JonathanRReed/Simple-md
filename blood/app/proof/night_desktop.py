@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "native-row 2 0 97 Settings…","native-row 2 2 3 New File","native-row 2 3 1 Open…",
         "native-row 3 2 8 Source","native-row 4 1 0 Light","native-row 2 8 311 Launch at Login","native-row 2 9 7 Quit SimpleMD Blood",
         "login-state 0 0","menu 311","login-state 1 1","login-refuse 1","menu 311","login-state 1 2",
-        "notice-is Could not change Launch at Login.","menu 25","native-row 4 2 0 Dark","login-state 1 2","login-refuse 0","menu 311","login-state 0 3",
+        "notice-is Could not change Launch at Login.","native-row 2 8 311 Launch at Login (Change Failed)","menu 25","native-row 4 2 0 Dark","login-state 1 2","login-refuse 0","menu 311","login-state 0 3",
         "background-notice 1 First","notice-is First","background-notice 0 Second","notice-is First",
         "native-row 5 0 0 SimpleMD Blood Jonathan Ray Reed MIT License",
         "native-row 6 7 0 hide","native-row 6 5 0 show","native-row 6 3 0 show","native-row 6 0 0 show",

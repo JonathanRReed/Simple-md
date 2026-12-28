@@ -548,7 +548,11 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
                             continue
                         }
                     }
-                    if d.panes[k].take(mut d.office, mut papers, move n) { d.office.list_recent() }
+                    let opening= !d.panes[k].ready || d.panes[k].part
+                    if d.panes[k].take(mut d.office, mut papers, move n) {
+                        if opening && d.office.associations.native { Mac.change_recents(1,d.panes[k].path) }
+                        d.office.list_recent()
+                    }
                 } else { n.close() }
             }
             .Err(_) => break
@@ -674,6 +678,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             28 => d.scheme_reply(o.host,path,papers,jobs)
             26 => if d.office.associations.native {
                 d.office.login.observe(Mac.login_item(0))
+                d.office.list_recent()
             }
             24 => if o.host!=0 && o.host==d.office.associations.deadline {
                 let md=if o.tag==2 { Handler.ThisApp } else if o.tag==1 { Handler.Other } else { Handler.Unknown }

@@ -89,8 +89,10 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
         statusChoices(@"Appearance",@[@"System",@"Light",@"Dark"],0,theme);
         [statusMenu addItem:NSMenuItem.separatorItem];
         if (login) {
-            NSMenuItem *start=appItem(statusMenu,login==3 ? @"Launch at Login (Needs Approval)" : @"Launch at Login",311);
-            start.state=login==2 ? NSControlStateValueOn : login==3 ? NSControlStateValueMixed : NSControlStateValueOff;
+            NSString *title=login>=8 ? @"Launch at Login (Change Failed)" :
+                login==3 ? @"Launch at Login (Needs Approval)" : @"Launch at Login";
+            NSMenuItem *start=appItem(statusMenu,title,311);
+            start.state=login%8==2 ? NSControlStateValueOn : login%8==3 ? NSControlStateValueMixed : NSControlStateValueOff;
         }
         appItem(statusMenu,@"Quit SimpleMD Blood",7);
     }
@@ -104,11 +106,17 @@ void sm_recent(const uint8_t *paths,size_t n,const uint8_t *labels,size_t count,
         dockMenu=[NSMenu new];
         appItem(dockMenu,@"New Window",2);
         NSUInteger i=0;
-        for (NSString *p in [text_of(paths,n) componentsSeparatedByString:@"\n"]) {
-            if (!p.length || i>=titles.count) continue;
+        NSArray<NSString *> *known=[text_of(paths,n) componentsSeparatedByString:@"\n"];
+        NSArray<NSString *> *files=desktopServices() ?
+            [NSDocumentController.sharedDocumentController.recentDocumentURLs valueForKey:@"path"] : known;
+        for (NSString *p in files) {
+            if (i>=12) break;
+            if (!p.isAbsolutePath) continue;
+            NSUInteger at=[known indexOfObject:p];
+            NSString *title=at<titles.count ? titles[at] : p.lastPathComponent;
             if (!i) [dockMenu addItem:NSMenuItem.separatorItem];
             for (NSMenu *parent in @[recent,dockMenu]) {
-                NSMenuItem *item=appItem(parent,titles[i],0);
+                NSMenuItem *item=appItem(parent,title,0);
                 item.representedObject=p;
                 item.toolTip=p.stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath;
             }

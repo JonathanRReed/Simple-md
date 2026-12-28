@@ -153,6 +153,7 @@ pub extern service Mac {
     fn default_button(status:u32) = "sm_default_button"
     fn default_action(action:u32) -> u32 = "sm_default_action"
     fn status_menu(enabled:u32,mode:u32,theme:u32,login:u32) = "sm_status_menu"
+    fn change_recents(action:u32,path:[u8]) = "sm_change_recents"
     fn recent(paths: [u8], labels: [u8], clear: i32) = "sm_recent"
     fn popup() = "sm_popup"
     fn popup_show(host: u64, x: f32, y: f32) = "sm_popup_show"

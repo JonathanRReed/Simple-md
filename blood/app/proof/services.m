@@ -19,8 +19,15 @@ static void add(uint32_t kind,int tag,uint64_t ticket,NSString *result) {
 @property BOOL refuse;
 @property NSString *identifier;
 @property NSURL *owner;
+@property NSMutableArray<NSURL *> *recentDocumentURLs;
 @end
 @implementation Recorder
+- (void)noteNewRecentDocumentURL:(NSURL *)url {
+    assert(url.isFileURL && [url.path hasPrefix:@"/Generated/"]);
+    [_recentDocumentURLs removeObject:url];
+    [_recentDocumentURLs insertObject:url atIndex:0];
+}
+- (void)clearRecentDocuments:(id)sender { assert(!sender); [_recentDocumentURLs removeAllObjects]; }
 - (id)copyWithZone:(NSZone *)zone { (void)zone; return self; }
 - (BOOL)registerAndReturnError:(NSError **)error {
     assert(error); [calls addObject:@"register"];
@@ -57,6 +64,18 @@ int main(void) {
     @autoreleasepool {
         calls=[NSMutableArray new];
         Recorder *host=[Recorder new];
+        host.recentDocumentURLs=[NSMutableArray new];
+        for (NSString *name in @[@"A",@"B",@"C",@"B"]) {
+            changeRecents((id)host,1,[NSString stringWithFormat:@"/Generated/%@.md",name]);
+        }
+        assert(([[host.recentDocumentURLs valueForKey:@"lastPathComponent"] isEqual:@[@"B.md",@"C.md",@"A.md"]]));
+        changeRecents((id)host,2,@"/Generated/C.md");
+        assert(([[host.recentDocumentURLs valueForKey:@"lastPathComponent"] isEqual:@[@"B.md",@"A.md"]]));
+        [host.recentDocumentURLs removeLastObject];
+        changeRecents((id)host,2,@"/Generated/A.md");
+        assert(([[host.recentDocumentURLs valueForKey:@"lastPathComponent"] isEqual:@[@"B.md"]]));
+        changeRecents((id)host,3,@"");
+        assert(!host.recentDocumentURLs.count);
         SMAppService *login=(id)host;
         assert(loginItem(login,0)==1 && calls.count==0);
         assert(loginItem(login,2)==3);

@@ -119,3 +119,24 @@ uint64_t sm_old_profile(const uint8_t *home,size_t n,uint32_t which,uint8_t *out
         return used<cap ? used : 0;
     }
 }
+
+// NSDocumentController has a clear operation but no single-item removal.
+// Only rebuild on an explicit removal, preserving the OS order and omissions.
+static void changeRecents(NSDocumentController *controller,uint32_t action,NSString *path) {
+    if (action==1 && path.isAbsolutePath) {
+        [controller noteNewRecentDocumentURL:[NSURL fileURLWithPath:path isDirectory:NO]];
+    } else if (action==2 && path.isAbsolutePath) {
+        NSArray<NSURL *> *before=[controller.recentDocumentURLs copy];
+        if (![[before valueForKey:@"path"] containsObject:path]) return;
+        [controller clearRecentDocuments:nil];
+        for (NSURL *url in before.reverseObjectEnumerator) {
+            if (![url.path isEqual:path]) [controller noteNewRecentDocumentURL:url];
+        }
+    } else if (action==3) [controller clearRecentDocuments:nil];
+}
+
+void sm_change_recents(uint32_t action,const uint8_t *path,size_t n) {
+    @autoreleasepool {
+        if (desktopServices()) changeRecents(NSDocumentController.sharedDocumentController,action,text_of(path,n));
+    }
+}
