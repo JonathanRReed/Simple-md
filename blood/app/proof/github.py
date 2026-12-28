@@ -11,6 +11,7 @@ exe = Path(sys.argv[1]).resolve()
 def render(source, theme):
     note.write_text(source)
     image = root/"render.png"
+    image.unlink(missing_ok=True)  # The renderer only creates new files.
     subprocess.run([exe, "--headless-render", note, image, "--theme", theme, "--height", "340"],
                    check=True, stderr=subprocess.PIPE, timeout=8)
     return image.read_bytes()

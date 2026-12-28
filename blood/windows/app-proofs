@@ -20,6 +20,7 @@ export WINEPREFIX=${WINEPREFIX:?set a private test prefix} WINEDEBUG=-all
 export SIMPLEMD_WINE_CLI=1 WINE_APP="$(realpath "$1")"
 shift
 mkdir -p build/wine-bin
+export SIMPLEMD_LIVE_PICTURES="$(mktemp -d "$PWD/build/wine-live.XXXXXXXX")"
 cat >build/wine-bin/app <<'SH'
 #!/bin/sh
 exec wine "$WINE_APP" "$@"
