@@ -2,9 +2,10 @@ namespace app
 
 const LOGIN_ITEM:i32=311
 
-// Only the disposable host has a registration provider in this build.
+// Registration can be pending even after the system accepts the request.
 // Keep the answer separate from the requested preference, including refusal.
 struct Login {
+    approval:bool=false
     available:bool=false
     registered:bool=false
     refused:bool=false
@@ -22,12 +23,30 @@ fn Login.request(mut l:Login,wanted:bool) -> bool {
     true
 }
 
+fn Login.observe(mut l:Login,status:u32) {
+    l.available=status!=0
+    l.registered=status==2
+    l.approval=status==3
+}
+
 fn Login.status(l:Login) -> u32 {
-    if !l.available { 0 } else if l.registered { 2 } else { 1 }
+    if !l.available { 0 } else if l.approval { 3 } else if l.registered { 2 } else { 1 }
 }
 
 fn Desk.login_change(mut d:Desk,wanted:bool) needs { Mac,ui.WindowHost } {
-    if d.office.login.request(wanted) {
+    if !d.office.headless && !d.office.testing {
+        if !d.office.login.available { return }
+        let result=Mac.login_item(if wanted { 2 } else { 1 })
+        d.office.login.observe(result%8)
+        d.office.login.requested=.Some(wanted)
+        if d.office.login.approval && wanted {
+            d.background_notice("Approve SimpleMD Blood in System Settings under Login Items.")
+        } else if result>=8 || !d.office.login.available || d.office.login.registered!=wanted || d.office.login.approval {
+            d.background_notice("Could not change Launch at Login.")
+            return
+        }
+        d.office.settings.prefs.login=wanted
+    } else if d.office.login.request(wanted) {
         d.office.settings.prefs.login=wanted
     } else {
         d.background_notice("Could not change Launch at Login.")
@@ -35,6 +54,7 @@ fn Desk.login_change(mut d:Desk,wanted:bool) needs { Mac,ui.WindowHost } {
 }
 
 fn Desk.background_notice(mut d:Desk,words:str) needs { Mac,ui.WindowHost } {
+    if d.office.associations.native { Mac.service_notice(words) }
     let host=if d.office.headless { d.office.test_front } else { Mac.key() }
     if host==0 { host=d.office.last_host }
     let i=d.pane_of(0,host) ?? { return }

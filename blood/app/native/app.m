@@ -134,7 +134,7 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
 - (void)pick:(NSMenuItem *)sender {
     NSWindow *w=current();
     if (NSApp.modalWindow || w.attachedSheet) return;
-    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7] containsObject:@(sender.tag)]) return;
+    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7,@311] containsObject:@(sender.tag)]) return;
     if (host_of(w) && [(id<NSTextInputClient>)blood_ui_editor_view(host_of(w)) hasMarkedText]) return;
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
@@ -145,6 +145,7 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
 }
 @end
 
+#include "services.inc"
 #include "app_menus.inc"
 
 static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
@@ -216,6 +217,10 @@ void sm_start(uint32_t testing) {
                 }];
         }
         target = [SmTarget new];
+        if (desktopServices()) {
+            [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
+                object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; add(26,0,0,nil); }];
+        }
         listenForWindows();
         Class c = objc_getClass("UiAppDelegate");
         class_replaceMethod(c,@selector(applicationDockMenu:),(IMP)dockForApp,"@@:@");

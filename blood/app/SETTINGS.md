@@ -19,7 +19,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 | outline-rail-levels | 1 to 6. The default is 3. |
 | ui-motion | subtle or off. Reduce Motion turns off transitions in either case. |
 | menu-bar-icon | Show in menu bar. Defaults to false. Click to hide or reveal the document. Right-click for commands. |
-| launch-at-login | Defaults to false. The test build records requests in a disposable profile and leaves Mac login items alone. |
+| launch-at-login | Change this to true while the app is running or choose Launch at Login from the menu bar. macOS can require approval in System Settings. The default is false. |
 | reading-font-size | 10 to 40 whole pixels |
 | reading-line-height | 1 to 2.5, rounded to hundredths |
 | show-document-info | true or false. The default is false. |

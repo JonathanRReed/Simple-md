@@ -102,6 +102,8 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .LoadPictures => p.web.action.clone()
                 .New => "New"
                 .MakeDefault => "Open .md files with SimpleMD Blood"
+                .ImportSettings => p.import_offer.clone()
+                .SkipImport => "Skip"
                 .HideOffer => "Hide"
                 .MoreRecent => "Open Quickly…"
                 .Panel => "Open"

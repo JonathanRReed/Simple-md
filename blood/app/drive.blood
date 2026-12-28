@@ -1063,6 +1063,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "default-button" => return d.office.headless && Mac.default_action(n.to_u32())==1
         "handler-calls" => return d.office.headless && std.text.join(d.office.associations.requests,"|")==rest
+        "import" => {
+            if !d.office.headless { return false }
+            if rest=="hidden" { return d.panes[k].import_offer=="" }
+            for button in d.panes[k].buttons {
+                if (button.act is .ImportSettings && rest=="accept") || (button.act is .SkipImport && rest=="skip") {
+                    at.x=button.at.x+9.0
+                    at.y=button.at.y+9.0
+                    return true
+                }
+            }
+            return false
+        }
         "offer" => {
             if !d.office.headless { return false }
             for button in d.panes[k].buttons {

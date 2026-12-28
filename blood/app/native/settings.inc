@@ -44,12 +44,11 @@ static NSButton *defaultButton;
 @implementation SmTarget (Associations)
 - (void)requestDefault:(id)sender {
     (void)sender;
-    if (privateFind) add(23,1,0,nil);
+    add(23,1,0,nil);
 }
 @end
 
 void sm_default_button(uint32_t status) {
-    if (!defaultButton && !status) return;
     @autoreleasepool {
         if (!defaultButton) defaultButton=[NSButton buttonWithTitle:@"" target:target action:@selector(requestDefault:)];
         if (defaultButton.tag==status && defaultButton.title.length) return;
@@ -71,7 +70,7 @@ uint32_t sm_default_action(uint32_t action) {
 @implementation SmSettingsWindow
 - (void)becomeKeyWindow {
     [super becomeKeyWindow];
-    if (privateFind) add(23,0,0,nil);
+    add(23,0,0,nil);
 }
 - (void)cancelOperation:(id)sender { [self performClose:sender]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
@@ -391,6 +390,15 @@ static NSImage *swatch(const uint32_t *colors) {
         [accent setFill]; NSRectFill(NSMakeRect(3,5,8,2));
         return YES;
     }];
+}
+
+void sm_service_notice(const uint8_t *message,size_t length) {
+    @autoreleasepool {
+        if (!preferences.window.isKeyWindow) return;
+        preferences.notice.stringValue=text_of(message,length);
+        preferences.notice.hidden=NO;
+        [preferences fitControls];
+    }
 }
 
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,

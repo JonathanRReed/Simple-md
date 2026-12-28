@@ -1,6 +1,6 @@
 namespace app
 
-// Callers supply the old text. No profile, cache or preference file is opened.
+// Translate only the old preferences the new reader understands.
 fn legacy_config(source:str) -> str {
     if source.len()>=1_000_000 { return "" }
     let data=std.bytes.of_str(source)
@@ -38,4 +38,42 @@ fn legacy_config(source:str) -> str {
         if n!=0 { out.push("content-width = $n\n") }
     }
     out
+}
+
+struct OldProfile {
+    prefs: Preferences = Preferences {}
+    paths: Vec<str> = []
+}
+
+fn old_profile(home:str) -> Option<OldProfile> needs { Mac } {
+    let bytes=Vec.filled<u8>(1_000_000,0)
+    let n=Mac.old_profile(home,0,mut bytes)
+    let config=std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? ""
+    let m=Mac.old_profile(home,1,mut bytes)
+    let json=std.text.from_utf8_slice(bytes.view_of()[0..m]) ?? ""
+    let source=legacy_config(json)
+    source.push(config)
+    let old=OldProfile { prefs:parse_config(source).prefs }
+    // An imported preference cannot grant a login item or allow network access.
+    old.prefs.login=false
+    old.prefs.remote=false
+    if (try std.json.decode_value_bytes(std.bytes.of_str(json),16)) is .Ok(obj) {
+        if obj is .Object { keys,values } {
+            for i in 0..keys.len() {
+                if keys[i]!="recents" { continue }
+                if values[i] is .List { items } {
+                    for j in 0..items.len() {
+                        let path=items.get(j).as_str() ?? { continue }
+                        if !path.starts_with("/") || path.contains("\u{0}") || path.contains("\n") ||
+                            path.contains("\r") || path.trim()!=path || !path_fits(path) || old.paths.contains(path) { continue }
+                        old.paths.push(path)
+                        if old.paths.len()==12 { break }
+                    }
+                }
+                break
+            }
+        }
+    }
+    if source.trim()=="" && old.paths.is_empty() { return .None }
+    .Some(move old)
 }

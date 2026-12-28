@@ -498,11 +498,13 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     for i in 0..hosts.len() {
         let n = ui.poll_live(hosts[i], if i == 0 { wait } else { 0 }, mut evs, Mac.live(), box_id)
         let d = std.hot.box_take<Desk>(box_id)
+        if d.office.associations.native { d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000) }
         for j in 0..n { d.event(mut papers, hosts[i], evs[j], jobs) }
         std.hot.box_put<Desk>(box_id, move d)
     }
     let d = std.hot.box_take<Desk>(box_id)
     if !d.office.headless && Mac.key()!=0 { d.office.last_host=Mac.key() }
+    if d.office.associations.native { d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000) }
     d.take_orders(mut papers, jobs)
     d.remember_tabs()
     d.apply_settings(papers)
@@ -662,6 +664,19 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 if o.tag==1 { d.office.associations.request(t,false) }
                 else { d.office.associations.ask(t) }
             }
+            26 => if d.office.associations.native {
+                d.office.login.observe(Mac.login_item(0))
+            }
+            24 => if o.host!=0 && o.host==d.office.associations.deadline {
+                let md=if o.tag==2 { Handler.ThisApp } else if o.tag==1 { Handler.Other } else { Handler.Unknown }
+                if d.office.associations.registration_due==0 { d.office.associations.answer(md) }
+                else { d.office.associations.deadline=0 }
+            }
+            25 => if o.host!=0 && o.host==d.office.associations.registration_due {
+                d.background_notice(association_result(path))
+                d.office.associations.answer(.Unknown)
+                d.office.associations.ask(ui.WindowHost.now_ns()/1_000_000)
+            }
             ORDER_REOPEN => d.reopen(o.tag==2)
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0 && d.panes[k].picker.deadline == 0 {
@@ -688,13 +703,37 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
     let reduce=Mac.reduce_motion()!=0
-    if d.office.associations.clock is .Some(t) { d.office.associations.advance(t) }
+    if d.office.associations.native { d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000) }
+    if d.office.associations.clock is .Some(t) {
+        if d.office.associations.native && d.office.associations.registration_due!=0 && t>=d.office.associations.registration_due {
+            d.background_notice("macOS has not confirmed the default app.")
+        }
+        d.office.associations.advance(t)
+    }
     let home=for p in d.panes { if p.selected && !p.ready && p.path=="" && !p.editor.active { break true } } else { false }
     if home && !d.office.associations.welcome && !d.office.settings.dismissed && d.office.associations.clock is .Some(t) {
         d.office.associations.ask(t)
     }
     d.office.associations.welcome=home
+    if d.office.associations.native {
+        let a:view Associations=d.office.associations
+        if !a.requests.is_empty() {
+            for request in a.requests {
+                if request.starts_with("register ") && a.registration_due!=0 { Mac.association(1,a.registration_due) }
+                else if a.deadline!=0 { Mac.association(0,a.deadline) }
+            }
+        }
+        for due in [a.deadline,a.check_at,a.registration_due] {
+            if due!=0 { wait=std.num.min(wait,due.saturating_sub(ui.WindowHost.now_ns()/1_000_000)) }
+        }
+        d.office.associations.requests.clear()
+    }
     let offer=d.office.associations.offer(d.office.settings.dismissed)
+    let import_offer=if d.office.settings.old is .Some(old) {
+        if d.office.settings.fresh && d.office.settings.prefs==(Preferences {}) {
+            if old.paths.is_empty() || !recent.is_empty() { "Import SimpleMD settings" } else { "Import SimpleMD settings and recents" }
+        } else if recent.is_empty() && !old.paths.is_empty() { "Import SimpleMD recents" } else { "" }
+    } else { "" }
     for p in mut d.panes {
         if p.checking && !p.ready && p.path!="" && p.open_problem is .None {
             let now=ui.WindowHost.now_ns()
@@ -721,6 +760,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
+        if p.import_offer!=import_offer { p.import_offer=import_offer.clone(); p.dirty=true }
         if p.offer!=offer { p.offer=offer; p.dirty=true }
         if p.selected && p.animate(now/1_000_000,animate_chrome(d.office.settings.prefs,reduce && p.motion.clock.is_none())) {
             wait=std.num.min(wait,16)

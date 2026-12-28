@@ -88,9 +88,10 @@ void sm_status_menu(uint32_t enabled,uint32_t mode,uint32_t theme,uint32_t login
         statusChoices(@"Editing Mode",@[@"Live Preview",@"Side by Side",@"Source"],8,mode);
         statusChoices(@"Appearance",@[@"System",@"Light",@"Dark"],0,theme);
         [statusMenu addItem:NSMenuItem.separatorItem];
-        NSMenuItem *start=appItem(statusMenu,@"Launch at Login",311);
-        start.enabled=login!=0;
-        start.state=login==2 ? NSControlStateValueOn : NSControlStateValueOff;
+        if (login) {
+            NSMenuItem *start=appItem(statusMenu,login==3 ? @"Launch at Login (Needs Approval)" : @"Launch at Login",311);
+            start.state=login==2 ? NSControlStateValueOn : login==3 ? NSControlStateValueMixed : NSControlStateValueOff;
+        }
         appItem(statusMenu,@"Quit SimpleMD Blood",7);
     }
 }

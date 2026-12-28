@@ -1,13 +1,13 @@
 namespace app
 
-// Association changes are unavailable in the test bundle. The driver supplies
-// a handler answer and inspects requests without calling Launch Services.
+// The private host advances the same deadlines by hand.
 @derive(Copy,Eq)
 enum Handler { Unknown, Other, ThisApp }
 @derive(Copy,Eq)
 enum Offer { Hidden, Available, Pending }
 
 struct Associations {
+    native:bool=false
     welcome:bool=false
     md:Handler=.Unknown
     requests:Vec<str>=[]
@@ -19,7 +19,7 @@ struct Associations {
 
 fn Associations.offer(a:Associations,dismissed:bool) -> Offer {
     if dismissed || a.md!=.Other { return .Hidden }
-    if a.check_at!=0 { .Pending } else { .Available }
+    if a.registration_due!=0 { .Pending } else { .Available }
 }
 
 fn Associations.ask(mut a:Associations,now:u64) {
@@ -29,7 +29,7 @@ fn Associations.ask(mut a:Associations,now:u64) {
 }
 
 fn Associations.request(mut a:Associations,now:u64,dismissed:bool) {
-    if a.clock.is_none() || a.offer(dismissed)!=.Available || a.deadline!=0 { return }
+    if a.registration_due!=0 || a.clock.is_none() || a.offer(dismissed)!=.Available || a.deadline!=0 { return }
     a.requests.push("register .md .markdown .mdown .mkd .mdx 10000")
     a.check_at=now+2500
     a.registration_due=now+10000
@@ -45,7 +45,10 @@ fn Associations.advance(mut a:Associations,now:u64) {
         a.check_at=0
         a.ask(now)
     }
-    if a.deadline!=0 && now>=a.deadline { a.md=.Unknown; a.deadline=0 }
+    if a.deadline!=0 && now>=a.deadline {
+        if !a.native || a.registration_due==0 { a.md=.Unknown }
+        a.deadline=0
+    }
 }
 
 fn Associations.answer(mut a:Associations,handler:Handler) {
