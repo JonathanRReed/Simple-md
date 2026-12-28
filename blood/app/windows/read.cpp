@@ -23,9 +23,9 @@ static bool identify(HANDLE h, Identity *id) {
            int64_t(stamp(info.ftLastWriteTime)),
            0,
            int64_t(stamp(info.ftCreationTime)),
-           0444,
+           u64((info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0644),
            info.nNumberOfLinks,
-           0};
+           u64(!(info.dwFileAttributes & FILE_ATTRIBUTE_READONLY))};
     return true;
 }
 static HANDLE reader(const char *p, size_t n) {

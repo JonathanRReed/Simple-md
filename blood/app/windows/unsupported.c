@@ -145,13 +145,6 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
     return 0;
 }
 uint32_t sm_launch(void) { return 0; }
-int32_t sm_stdin_chunk(uint8_t *out, size_t cap) { return -2; }
-int64_t sm_local_target(const uint8_t *base, size_t n, const uint8_t *path, size_t m, uint8_t *out,
-                        size_t cap) {
-    return -2;
-}
-uint32_t sm_context_target(const uint8_t *root, size_t n, const uint8_t *relative, size_t m) { return 0; }
-uint32_t sm_allowed(const uint8_t *root, size_t n, const uint8_t *name, size_t m) { return 0; }
 uint64_t smt_crossings(unsigned id, unsigned i, unsigned from, unsigned to, float top, float bottom,
                        float *out, uint64_t cap) {
     return 0;
@@ -177,18 +170,12 @@ uint32_t sm_chart(const Ink *ops, size_t n, const uint8_t *text, size_t len, uin
                   float scale, uint8_t *out, size_t cap) {
     return 0;
 }
-void sm_probe_pin(uint64_t host, int32_t index, const uint8_t *raw, size_t n) {}
 uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) { return 0; }
 void sm_siblings(uint64_t host, int32_t turn, int32_t direction, const uint8_t *path, size_t n) {}
 void sm_nearby(uint64_t host, int32_t turn, uint32_t everywhere, const uint8_t *path, size_t n) {}
-uint64_t sm_file_url(const uint8_t *path, size_t n, uint8_t *out, size_t cap) { return 0; }
-uint64_t sm_relative(const uint8_t *path, size_t n, uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_find_write(const uint8_t *data, size_t n) { return 0; }
-uint64_t sm_find_read(uint8_t *out, size_t cap) { return 0; }
 uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaining_ns) { return 0; }
 uint32_t sm_pattern_ranges(const uint8_t *s, size_t n, uint32_t *out, size_t cap) { return UINT32_MAX - 2; }
 uint64_t smt_picture_root(const uint8_t *folder, uint64_t n, uint8_t *out, uint64_t cap) { return 0; }
-uint64_t smt_real_folder(const uint8_t *folder, uint64_t len, uint8_t *out, uint64_t cap) { return 0; }
 uint32_t smt_picture_size(const uint8_t *path, uint64_t n, float *out) { return 0; }
 uint32_t smt_picture_pixels(const uint8_t *path, uint64_t n, uint32_t w, uint32_t h, uint8_t *out,
                             uint64_t cap) {

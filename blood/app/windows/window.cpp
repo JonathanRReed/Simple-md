@@ -36,7 +36,7 @@ void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Wind
 void sm_start(u32 testing) {
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
     offscreen = testing == 2;
-    fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
+    if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
 }
 void sm_wake() { SetEvent(bell); }
 void sm_pump(double seconds) {
@@ -398,4 +398,24 @@ void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size
     if (open && s && s->hwnd)
         settings(*s);
 }
+}
+
+static string find_text;
+extern "C" u32 sm_find_write(const u8 *data, size_t n) {
+    if (!n || n > 3 * 65536)
+        return 0;
+    auto value = wide(data, n);
+    if (value.empty() || value.size() > 65536)
+        return 0;
+    find_text.assign((const char *)data, n);
+    return 1;
+}
+extern "C" u64 sm_find_read(u8 *out, size_t cap) { return copy_bytes(find_text, out, cap); }
+extern "C" void sm_probe_pin(u64 host, int index, const u8 *data, size_t n) {
+    auto file = wide(data, n);
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    bool ok = local(file) && GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a) &&
+              !(a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+              !a.nFileSizeHigh && a.nFileSizeLow <= 64 * 1024 * 1024;
+    post(16, index, host, ok ? string((const char *)data, n) : "");
 }
