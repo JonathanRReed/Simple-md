@@ -36,8 +36,8 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
 }
 #include "assets.inc"
 #include "paper.inc"
+#include "services.inc"
 uint32_t sm_prefer(uint64_t host) { return 1; }
-void sm_picker(uint64_t host, uint32_t open) {}
 
 #include "web.inc"
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
@@ -54,11 +54,6 @@ uint32_t sm_accent(void) { return offscreen && getenv("SIMPLEMD_BLOOD_TEST_ACCEN
 uint32_t sm_dark(void) { return 0; }
 void sm_capture(uint64_t host) {}
 
-uint32_t sm_open_link(const uint8_t *url, size_t n) {
-    unavailable("Open link");
-    return 0;
-}
-void sm_reveal(const uint8_t *path, size_t n) { unavailable("Show in folder"); }
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) { unavailable("Dictionary"); }
 void sm_unwatch(int32_t id) {}
 void sm_leave_after(uint32_t seconds) {}
@@ -67,6 +62,10 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
 }
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {}
 void sm_pump(double seconds) {
+    if (!offscreen) {
+        while (g_main_context_iteration(NULL,FALSE)) {}
+        seconds=MIN(seconds,.05);
+    }
     if (seconds > 0) usleep(seconds * 1000000);
 }
 void sm_test_copy(const uint8_t *s, size_t n) {}
@@ -76,10 +75,6 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
 uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) { return 0; }
 uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
     saving();
-    return 0;
-}
-uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
-    unavailable("This dialog");
     return 0;
 }
 uint32_t sm_launch(void) {

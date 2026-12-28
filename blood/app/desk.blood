@@ -824,7 +824,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
             if !p.ready { p.now = Mac.seconds() }
             p.draw(recent, if moving { 7 } else { 6 } | off | sync)
-            if !d.office.headless && (p.editor.client == 0 || p.left()>0.0 || !p.voices.is_empty()) { p.publish_voices() }
+            if !d.office.headless && (p.editor.client == 0 || p.left()>0.0 || !p.voices.is_empty() || (std.os.target_os()==0u8 && p.picker.kind!=0)) { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {
                 if page.is_chart(w.path) {

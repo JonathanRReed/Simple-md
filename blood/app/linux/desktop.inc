@@ -492,11 +492,15 @@ uint32_t sm_default_action(uint32_t action) {
     post(23, 1, 0, NULL);
     return 1;
 }
-void sm_share(uint64_t host, const uint8_t *path, size_t n, float x, float y) { unavailable("Sharing"); }
-uint32_t sm_window_request(uint32_t action) { return 0; }
-void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}
+void sml_drop(uint64_t host,const char *path,int tag,int x,int y) {
+    if (tag==2) {
+        char pos[24];
+        snprintf(pos,sizeof pos,"%d",y*16);
+        post(20,x*16,host,pos);
+    }
+    post(8,tag,host,path);
+}
 uint32_t sm_login_launch(void) { return 0; }
-void sm_background(uint32_t hidden) {}
 void sm_status_menu(uint32_t enabled, uint32_t mode, uint32_t theme, uint32_t login) {}
 void sm_toolbar(uint64_t host, uint32_t mode, uint32_t writable, uint32_t ready) {}
 uint32_t sm_menu_proof(uint32_t which, uint32_t index, const uint8_t *title, size_t n, int32_t tag, uint32_t enabled) {
