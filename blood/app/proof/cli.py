@@ -59,10 +59,10 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     for name in ["first.md", "last.md", "-", "--flag", "a#b", "a:2", "COMMIT_EDITMSG", "a.xyz"]:
         (root/name).write_text("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50)
     for name in ["-", "--flag", "COMMIT_EDITMSG", "a.xyz", "a#b", "a:2"]:
-        log = check("--", name, drive="say\nmode-place")
+        log = check("--", name, drive="say\nmode-place"+("\nlayout-options 1 0" if name=="COMMIT_EDITMSG" else ""))
         assert f"file {name} ready true" in log and "mode-place" in log, log
     for name in ["first.md:3", "first.md:3:9", "a:2:3"]:
-        log = check("--", name, drive="say\nmode-place")
+        log = check("--", name, drive="say\nmode-place\nlayout-options 1 0")
         assert " 2 0 7" in log or " 2 7 7" in log, log
     assert "mode-place" in check("first.md:4294967295",drive="mode-place")
     for name in ["first.md#one-1","a#b#one-1"]:
