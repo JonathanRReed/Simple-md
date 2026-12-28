@@ -13,9 +13,11 @@ static NSWindow *current(void) { return nil; }
 static uint64_t host_of(NSWindow *w) { assert(!w); return 1; }
 static NSMenuItem *find_item(NSMenu *m,int tag) { (void)m;(void)tag;return nil; }
 static NSString *text_of(const uint8_t *raw,size_t n) { (void)raw;(void)n;return @""; }
-static int received;
+static int received, activations, closes, lastClosed;
 static void add(int kind,int tag,uint64_t host,NSString *text) {
     (void)host;
+    if (kind==10) activations++;
+    if (kind==11) { closes++; lastClosed=tag; }
     if (kind==21 || kind==22) { assert(tag==1 && [text isEqual:@"2"]); received=kind; }
 }
 #include "../native/tabs.inc"
@@ -23,6 +25,7 @@ static void add(int kind,int tag,uint64_t host,NSString *text) {
 @property NSPoint locationInWindow;
 @property CGFloat scrollingDeltaX,scrollingDeltaY;
 @property BOOL hasPreciseScrollingDeltas;
+@property NSInteger buttonNumber;
 @property NSEventModifierFlags modifierFlags;
 @end
 @implementation Mouse
@@ -85,6 +88,36 @@ static NSData *paint(Detached *bar) {
     return [NSData dataWithBytes:image.bitmapData length:image.bytesPerRow*image.pixelsHigh];
 }
 
+// The inactive strip sends exactly one close request, even for a pin.
+// The desk decides whether that request can close the document.
+static void middleClick(Detached *bar, Mouse *mouse) {
+    bar.selected=2;
+    bar.pins=1;
+    bar.tabs[0].pinned=YES;
+    mouse.buttonNumber=2;
+    for (NSUInteger i=0;i<2;i++) {
+        activations=closes=0;
+        mouse.locationInWindow=NSMakePoint(NSMidX([bar tabRect:i]),14);
+        [bar otherMouseDown:(id)mouse];
+        assert(!activations && closes==1 && lastClosed==(int)bar.tabs[i].number && bar.selected==2);
+    }
+    mouse.buttonNumber=0;
+    bar.pins=0;
+    bar.tabs[0].pinned=NO;
+    bar.selected=0;
+}
+
+static void insideSlot(NSData *blank, NSData *painted, NSRect slot) {
+    const uint32_t *a=blank.bytes,*b=painted.bytes;
+    NSUInteger changed=0;
+    for (NSUInteger i=0;i<760*56;i++) {
+        if (a[i]==b[i]) continue;
+        assert(NSPointInRect(NSMakePoint((i%760+0.5)/2,(i/760+0.5)/2),slot));
+        changed++;
+    }
+    assert(changed>12);
+}
+
 static void targets(Detached *bar, Mouse *mouse) {
     for (int i=0;i<4;i++) {
         bar.highContrast=i>=2;
@@ -92,6 +125,18 @@ static void targets(Detached *bar, Mouse *mouse) {
         bar.paper=i%2 ? NSColor.blackColor : NSColor.whiteColor;
         [bar mouseExited:(id)mouse];
         NSData *rest=paint(bar);
+        NSRect slot=[bar actionSlot:0];
+        assert(NSEqualRects(slot,NSMakeRect(3,5,18,18)));
+        bar.tabs[0].edited=YES;
+        NSData *dot=paint(bar);
+        insideSlot(rest,dot,slot);
+        mouse.locationInWindow=NSMakePoint(40,14);
+        [bar mouseMoved:(id)mouse];
+        NSData *close=paint(bar);
+        insideSlot(rest,close,slot);
+        assert(![dot isEqual:close]);
+        bar.tabs[0].edited=NO;
+        assert([close isEqual:paint(bar)]);
         mouse.locationInWindow=NSMakePoint(365,14);
         [bar mouseMoved:(id)mouse];
         assert(![rest isEqual:paint(bar)]);
@@ -147,6 +192,7 @@ int main(void) {
             [bar mouseUp:(id)mouse];
             assert(!bar.dragging && !bar.pressed && received==(action==0 ? 0 : action==1 ? 21 : 22));
         }
+        middleClick(bar,mouse);
         targets(bar,mouse);
         captions(bar);
         puts("Dominant axis, Control, exact midpoint, Escape and release passed.");

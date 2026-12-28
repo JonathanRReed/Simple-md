@@ -476,6 +476,12 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
             if row < picker.rows.len() {
+                if picker.kind==TAB_LIST && ev.kind==4 && (ev.mods>>16)&3==2 {
+                    let target=picker.items[picker.rows[row]].host
+                    d.panes[k].picker=move picker
+                    if d.pane_of(target,0) is .Some(j) { d.close_tab(j) }
+                    return
+                }
                 if picker.selected!=row { d.panes[k].dirty=true }
                 picker.selected=row
                 picker.scope_focus=false
