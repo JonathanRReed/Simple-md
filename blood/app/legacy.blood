@@ -45,6 +45,13 @@ struct OldProfile {
     paths: Vec<str> = []
 }
 
+// The ports start with autosave disabled even on a fresh profile.
+fn Settings.can_import(s:Settings) -> bool {
+    let defaults=Preferences {}
+    if !persistent_files() { defaults.autosave=false }
+    s.fresh && s.prefs==defaults
+}
+
 fn old_profile(home:str) -> Option<OldProfile> needs { Mac } {
     let bytes=Vec.filled<u8>(1_000_000,0)
     let n=Mac.old_profile(home,0,mut bytes)
@@ -55,6 +62,7 @@ fn old_profile(home:str) -> Option<OldProfile> needs { Mac } {
     source.push(config)
     let old=OldProfile { prefs:parse_config(source).prefs }
     // An imported preference cannot grant a login item or allow network access.
+    if !persistent_files() { old.prefs.autosave=false }
     old.prefs.login=false
     old.prefs.remote=false
     if (try std.json.decode_value_bytes(std.bytes.of_str(json),16)) is .Ok(obj) {

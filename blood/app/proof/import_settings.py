@@ -13,6 +13,8 @@ with tempfile.TemporaryDirectory() as tmp:
     home=Path(tmp).resolve()/"import-proof"
     config=home/".config/simplemd/config"
     settings=home/"Library/Application Support/SimpleMD/settings.json"
+    if sys.platform=="linux":
+        settings=home/("SimpleMD/settings.json" if os.getenv("SIMPLEMD_WINE_CLI") else ".config/SimpleMD/settings.json")
     for file in (config,settings):
         file.parent.mkdir(parents=True)
         (file.parent/"cache").write_text("leave alone")

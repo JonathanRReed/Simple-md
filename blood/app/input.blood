@@ -691,7 +691,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             .ImportSettings => {
                 if std.mem.take(mut o.settings.old) is .Some(old) {
                     o.settings.imported=true
-                    if o.settings.fresh && o.settings.prefs==(Preferences {}) { o.settings.prefs=old.prefs }
+                    if o.settings.can_import() { o.settings.prefs=old.prefs }
                     if o.settings.recent.is_empty() {
                         for path in old.paths { o.settings.recent.push(Recent { path:path.clone(),place:0,down:0.0 }) }
                         o.list_recent()

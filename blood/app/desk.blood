@@ -688,7 +688,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 else { d.office.associations.deadline=0 }
             }
             25 => if o.host!=0 && o.host==d.office.associations.registration_due {
-                d.background_notice(association_result(path))
+                let message=association_result(path)
+                if std.os.target_os()==2u8 && o.tag==1 {
+                    d.background_notice("Choose SimpleMD Blood in Default apps.")
+                } else if std.os.target_os()==1u8 { d.background_notice(message) }
+                else { d.background_notice(message.replace("macOS","The desktop")) }
                 d.office.associations.answer(.Unknown)
                 d.office.associations.ask(ui.WindowHost.now_ns()/1_000_000)
             }
@@ -745,7 +749,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     }
     let offer=d.office.associations.offer(d.office.settings.dismissed)
     let import_offer=if d.office.settings.old is .Some(old) {
-        if d.office.settings.fresh && d.office.settings.prefs==(Preferences {}) {
+        if d.office.settings.can_import() {
             if old.paths.is_empty() || !recent.is_empty() { "Import SimpleMD settings" } else { "Import SimpleMD settings and recents" }
         } else if recent.is_empty() && !old.paths.is_empty() { "Import SimpleMD recents" } else { "" }
     } else { "" }
