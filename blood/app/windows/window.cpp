@@ -444,7 +444,9 @@ void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear)
 }
 // The desk also sends this update before the settings menu first opens.
 void sm_status_menu(u32,u32 mode,u32 theme,u32 login) {
-    if (login_state!=login) {
+    static u32 handler;
+    if (login_state!=login || handler!=default_state) {
+        handler=default_state;
         login_state=login;
         auto s=surface(active);
         if (s && s->settings) InvalidateRect(s->hwnd,nullptr,FALSE);
@@ -493,9 +495,7 @@ void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size
     for (auto &name:font_names) { name.clear(); std::getline(fonts,name); }
     auto s=surface(active);
     if (!s || !s->hwnd) return;
-    BOOL animate=TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
-    s->sheet.motion=animate?motion:0;
+    s->sheet.motion=sm_reduce_motion()?0:motion;
     if (open) {
         s->settings=true;
         s->sheet.section=section<4?section:0;

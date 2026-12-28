@@ -52,6 +52,19 @@ extern "C" u32 sm_increase_contrast() {
     if (offscreen && getenv("SIMPLEMD_BLOOD_TEST_CONTRAST")) return 1;
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof settings, &settings, 0) && (settings.dwFlags & HCF_HIGHCONTRASTON);
 }
+static int reduced=-1;
+extern "C" u32 sm_reduce_motion() {
+    if (offscreen) {
+        auto test=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
+        return test && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && !strcmp(test,"1");
+    }
+    if (reduced<0) {
+        BOOL animate=TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
+        reduced=!animate;
+    }
+    return reduced;
+}
 extern "C" u32 sm_dark() {
     DWORD light = 1, size = sizeof light;
     if (sm_increase_contrast()) return GetRValue(GetSysColor(COLOR_WINDOW)) < 128;

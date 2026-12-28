@@ -23,15 +23,15 @@ with tempfile.TemporaryDirectory() as tmp:
         (profile/"state").write_text("window = 0 0 860 450\n")
         steps = root / "steps"
         actions = [*(f"open {file}" for file in files), "menu 194", "sidebar 180",
-                   f"shot {root}/normal.png", "resize-tabs 300", f"shot {root}/wide.png",
-                   "resize-tabs 180", "menu 39", "notice-is Tab pinned", f"shot {root}/pin.png"]
+                   f"shot {profile}/normal.png", "resize-tabs 300", f"shot {profile}/wide.png",
+                   "resize-tabs 180", "menu 39", "notice-is Tab pinned", f"shot {profile}/pin.png"]
         steps.write_text("\n".join(actions))
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
         result = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env, timeout=18,
                                 capture_output=True, text=True)
         assert result.returncode == 0, result.stderr[-500:]
         def image(name):
-            frame = Image.open(root/(name+".png")).convert("RGB")
+            frame = Image.open(profile/(name+".png")).convert("RGB")
             assert frame.size == (1720,900)
             return frame
         title = (32,160,231,224)

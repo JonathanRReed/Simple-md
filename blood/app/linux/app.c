@@ -48,7 +48,16 @@ void sm_start(uint32_t testing) {
 }
 uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAST") != NULL; }
 uint32_t sm_always_scroll(void) { return 0; }
-uint32_t sm_reduce_motion(void) { return 0; }
+uint32_t sm_reduce_motion(void) {
+    if (offscreen) {
+        const char *test=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
+        return test && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && !strcmp(test,"1");
+    }
+    gboolean enabled=TRUE;
+    GtkSettings *settings=gtk_settings_get_default();
+    if (settings) g_object_get(settings,"gtk-enable-animations",&enabled,NULL);
+    return !enabled;
+}
 uint64_t sm_seconds(void) { return time(NULL); }
 uint32_t sm_accent(void) { return offscreen && getenv("SIMPLEMD_BLOOD_TEST_ACCENT") ? 0xc04012 : 0x2468ce; }
 uint32_t sm_dark(void) { return 0; }

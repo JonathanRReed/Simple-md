@@ -26,7 +26,6 @@ void sm_picker(uint64_t host, uint32_t open) {}
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
 uint32_t sm_always_scroll(void) { return 0; }
-uint32_t sm_reduce_motion(void) { return 0; }
 uint64_t sm_seconds(void) { return time(NULL); }
 uint32_t sm_accent(void) { return getenv("SIMPLEMD_BLOOD_TEST_ACCENT") && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") ? 0xc04012 : 0x2468ce; }
 void sm_capture(uint64_t host) {}

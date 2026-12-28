@@ -229,10 +229,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         g_free(fonts[i]);
         fonts[i]=i<g_strv_length(parts)?g_strdup(parts[i]):NULL;
     }
-    gboolean motion=TRUE;
-    GtkSettings *desktop=gtk_settings_get_default();
-    if (desktop) g_object_get(desktop,"gtk-enable-animations",&motion,NULL);
-    c->sheet.motion=motion?motion_ms:0;
+    c->sheet.motion=sm_reduce_motion()?0:motion_ms;
     if (open) {
         c->settings=true;
         c->sheet.section=section<4?section:0;

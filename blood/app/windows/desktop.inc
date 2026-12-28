@@ -168,6 +168,8 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         dropped((HDROP)wp, host);
         return 0;
     case WM_SETTINGCHANGE:
+        reduced=-1;
+        [[fallthrough]];
     case WM_THEMECHANGED:
         post(3, 0, host);
         break;

@@ -725,7 +725,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     if d.office.associations.native { d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000) }
     if d.office.associations.clock is .Some(t) {
         if d.office.associations.native && d.office.associations.registration_due!=0 && t>=d.office.associations.registration_due {
-            d.background_notice("macOS has not confirmed the default app.")
+            d.background_notice(if std.os.target_os()==1u8 { "macOS has not confirmed the default app." } else { "The desktop has not confirmed the default app." })
         }
         d.office.associations.advance(t)
     }
