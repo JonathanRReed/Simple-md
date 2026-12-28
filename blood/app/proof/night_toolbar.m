@@ -7,6 +7,8 @@
 
 @interface SmTabs : NSView
 - (void)reveal;
+@property NSInteger count,pins;
+@property (readonly) CGFloat leading;
 @end
 static NSWindow *window_of(uint64_t host) { (void)host; return nil; }
 static uint64_t host_of(NSWindow *window) { assert(!window); return 1; }
@@ -126,6 +128,18 @@ int main(int argc,const char *argv[]) {
         choose(bar.layout,92);
         choose(bar.layout,193);
         bar.hasTabs=YES;
+        // One or two tabs leave the four modes one click away in a normal window.
+        for (NSNumber *n in @[@1,@2,@3]) {
+            bar.tabRoom=90+27+112*n.doubleValue;
+            for (NSNumber *w in @[@740,@860,@1440]) {
+                [parent setFrameSize:NSMakeSize(w.doubleValue,34)];
+                [bar place:w.doubleValue];
+                BOOL open=NSMinX(bar.frame)-8>=bar.tabRoom;
+                assert(bar.modes.hidden || open);
+                if (w.intValue==1440 || (w.intValue==860 && n.intValue<3)) assert(!bar.modes.hidden);
+                if (w.intValue==860 && n.intValue==3) assert(bar.modes.hidden);
+            }
+        }
         for (NSNumber *n in @[@420,@514,@550,@740,@860,@1440,@740]) {
             CGFloat width=n.doubleValue;
             [parent setFrameSize:NSMakeSize(width,34)];

@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "".join(chr(0x1f300+i) for i in range(250)),
         "A warm start with a few letters.",
     ]
-    steps = ["menu 24"]
+    steps = ["size 900 820", "menu 24"]
     for i, note in enumerate(notes):
         src = root/f"{i}.md"
         src.write_text(note)

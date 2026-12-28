@@ -43,6 +43,7 @@
 @property NSArray<NSNumber *> *commands;
 @property NSInteger selected;
 @property BOOL writable, hasTabs;
+@property CGFloat tabRoom;
 @end
 
 @implementation SmToolbar
@@ -96,9 +97,10 @@
     return self;
 }
 - (void)place:(CGFloat)width {
-    // Reserve room for the selected tab and its neighbours before expanding
-    // the four mode names. The menus still contain the same commands.
-    BOOL compact=width<=679 || (self.hasTabs && width<1000);
+    // One click changes the mode as long as the open tabs, up to three, keep
+    // a readable name. Then the four modes fold into a menu with the same commands.
+    CGFloat others=4+42+4+62+(_folder.hidden ? 0 : 30)+16;
+    BOOL compact=width<=679 || (self.hasTabs && width<self.tabRoom+NSWidth(_modes.frame)+others);
     BOOL icons=self.hasTabs && width<550;
     if (icons!=(_compact.imagePosition==NSImageOnly)) {
         for (NSPopUpButton *button in @[_compact,_layout]) {
@@ -143,6 +145,7 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
         }
         SmTabs *tabs=tabsFor(window);
         bar.hasTabs=tabs.superview!=nil;
+        bar.tabRoom=NSMinX(tabs.frame)+tabs.leading+27+112*MIN(3,(CGFloat)tabs.count-tabs.pins);
         [bar place:NSWidth(window.contentView.bounds)];
         // A keystroke repaints the page but usually leaves every control alone.
         if (bar.modes.selectedSegment!=mode) bar.modes.selectedSegment=mode;
