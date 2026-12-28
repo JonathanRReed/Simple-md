@@ -1,6 +1,9 @@
 /// What `native/app.m` does with AppKit.
 namespace app
 
+/// Only the Mac host has a durable file service.
+fn persistent_files() -> bool { std.os.target_os()==1u8 }
+
 /// Something the user or the system wants: see `SmOrder` in `app.m`.
 @repr(C) @derive(Copy)
 pub struct Order {

@@ -182,9 +182,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind==4 && !d.panes[k].split.right.is_empty() {
         for right in [false,true] {
             let bounds=d.panes[k].title_bounds(right)
-            // The divider runs along the bottom of the second title.
-            if right && d.panes[k].stacked() && ev.b.to_f32()/16.0>=bounds.y+bounds.h-4.0 { continue }
-            if bounds.holds(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0) {
+            let (x,y)=(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)
+            if bounds.holds(x,y) && !d.panes[k].on_divider(x,y) {
                 d.panes[k].focus_reader(right)
                 return
             }
@@ -490,7 +489,7 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         5 => if (ev.mods >> 16) & 3 == 0 { p.released(mut o, papers, x, y, jobs) }
         6 => if ev.mods & 8==0 || p.mouse.0>=22.0 || !p.has_rail() { p.wheel(x, y) }
         7 => p.key(papers, ev.a, ev.mods)
-        8 => if ev.mods & 1 == 0 && ev.b >= 32 && ev.b != 127 && !(ev.b >= 0xF700 && ev.b < 0xF800) { p.typed(ev.b.to_u32()) }
+        8 => if ev.mods & 1 == 0 && ev.b >= 32 && ev.b != 127 && !(ev.b >= 0xF700 && ev.b < 0xF800) { p.typed(ev) }
         _ => ()
     }
 }
@@ -512,15 +511,15 @@ fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     p.dirty = true
 }
 
-fn Pane.typed(mut p: Pane, c: u32) {
+fn Pane.typed(mut p: Pane, ev: ui.engine.HostEvent) {
     if p.outline.focus {
-        p.outline.query.push_char(std.text.Char(c))
+        filter_key(mut p.outline.field,mut p.outline.query,ev)
         p.outline.filter()
         p.dirty = true
         return
     }
     if !p.find.focus { return }
-    p.find.query.push_char(std.text.Char(c))
+    filter_key(mut p.find.field,mut p.find.query,ev)
     p.look_for()
 }
 
@@ -958,10 +957,7 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
             return
         }
         if key == 127 {
-            let q = p.outline.query.clone()
-            let at = q.len().saturating_sub(1)
-            while at > 0 && !q.is_char_boundary(at) { at -= 1 }
-            p.outline.query = q[0..at].clone()
+            filter_key(mut p.outline.field,mut p.outline.query,ui.engine.HostEvent { kind:7,a:127,b:0,mods:0,t_ns:0 })
             p.outline.filter()
             p.dirty = true
         }
@@ -974,14 +970,8 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
     if p.find.focus {
         if key == 13 { return p.step(papers, mods & 2 == 0) }
         if key == 127 {
-            let q = p.find.query.clone()
-            let at = q.len()
-            if at > 0 {
-                at -= 1
-                while at > 0 && !q.is_char_boundary(at) { at -= 1 }
-                p.find.query = q[0..at].clone()
-                p.look_for()
-            }
+            filter_key(mut p.find.field,mut p.find.query,ui.engine.HostEvent { kind:7,a:127,b:0,mods:0,t_ns:0 })
+            p.look_for()
         }
         return
     }
@@ -1023,16 +1013,12 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
-        if std.os.target_os()==0u8 && !d.panes[k].locked && (tag==SAVE || tag==SAVE_AS || tag==DUPLICATE || tag==MOVE || tag==RECREATE || tag==KEEP) {
-            d.panes[k].tell("Saving isn't available on Linux yet")
+        if !persistent_files() && !d.panes[k].locked && (tag==SAVE || tag==SAVE_AS || tag==DUPLICATE || tag==MOVE || tag==RECREATE || tag==KEEP) {
+            d.panes[k].tell("This version can't save yet. Copy your changes before closing.")
             return
         }
         if d.panes[k].editor.marked.at!=ui.MAC_NONE && tag!=QUIT { return }
-        if d.panes[k].editor.search && (tag==UNDO || tag==REDO || (tag>=BOLD && tag<=FORMAT_TABLE) ||
-            (tag>=ROW_ABOVE && tag<=DUPLICATE_LINE) || tag==COMMENT || tag==COMPLETE_LINK) {
-            let action=if tag==UNDO { -1i32 } else if tag==REDO { 1i32 } else { 0i32 }
-            if Mac.field_action(host,action)!=0 { return }
-        }
+        if d.panel_command(k,papers,tag) { return }
         if d.panes[k].tab_focus!=0 {
             d.panes[k].tab_focus=0
             Mac.tab_focus(host,0)
@@ -1434,14 +1420,6 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         COPY | COPY_SOURCE => return p.copy_reader(mut o,papers[i].syntax(),now,tag)
         COPY_LINK => copy = o.asked.1.clone()
         ALL => { if !p.part { p.page.pick_all() } }
-        PASTE => {
-            if p.find.focus {
-                let buf = Vec.filled<u8>(2048, 0)
-                let n = if o.testing || o.headless { 0 } else { ui.WindowHost.clipboard_read(p.host, mut buf) }
-                p.find.query.push(first_line(std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n, 2048)])))
-                p.look_for()
-            }
-        }
         INFO => {
             p.info = !p.info
             p.info_opacity = 255
@@ -1460,7 +1438,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
                 now.point_at(p.page.source_of(r.0)).line!=now.point_at(p.page.source_of(r.1).saturating_sub(1)).line
             } else { false }
             let seed=find_seed(if multi { "" } else { selected.clone() })
-            if seed!="" && seed!=p.find.query { p.find.query=seed; p.find.closed_reader=0 }
+            if seed!="" && seed!=p.find.query { p.find.field.set(seed); p.find.query=seed; p.find.closed_reader=0 }
             if !p.find.open {
                 // The text stays where it is; the bar comes over it.
                 p.page.height -= FIND_BAR
@@ -1486,7 +1464,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     if copy != "" { p.put_away(mut o, copy) }
 }
 
-priv fn first_line(s: str) -> str {
+fn first_line(s: str) -> str {
     for l in s.lines() { return l.clone() }
     ""
 }

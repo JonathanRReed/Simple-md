@@ -41,6 +41,10 @@ click
 picture-zoom 0
 key 49 0
 picture-zoom 100
+picture-pixels 160 80
+key 95 0
+picture-zoom 75
+key 49 0
 key 45 0
 picture-zoom 75
 key 45 0

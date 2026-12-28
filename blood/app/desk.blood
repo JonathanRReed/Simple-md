@@ -861,7 +861,12 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
     let k = d.pane_of(0, Mac.key()) ?? { return out }
-    d.menu_for(k)
+    let state=d.menu_for(k)
+    let panel=d.panes[k].panel_focus()
+    state.panel=panel!=0 || (d.panes[k].editor.search && Mac.field_action(d.panes[k].host,0)!=0)
+    state.field=state.panel && panel!=PICTURE && panel!=FOCUS_TABS && !d.panes[k].picker.scope_focus
+    state.diagram=panel==PICTURE && d.panes[k].picker.diagram_open()
+    state
 }
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {

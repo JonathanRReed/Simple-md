@@ -22,9 +22,11 @@ with tempfile.TemporaryDirectory() as tmp:
             steps.write_text(f"""open {note}
 size 500 640
 menu 51
+{"info-has" if numbers == "true" else "info-lacks"} 1
 shot {profile}/source.png
 menu 59
 live-wrapped
+info-lacks 1
 shot {profile}/live.png
 """)
             subprocess.run([sys.argv[1], "--headless-drive", steps], check=True, timeout=12,

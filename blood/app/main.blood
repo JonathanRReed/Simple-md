@@ -161,8 +161,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let second_log = fork { try io.journal() }
         let saver = fork { try io.save_files() }
         let other = fork { try io.save_files() }
-        // Linux editing sessions are volatile. There are no drafts to reopen.
-        if std.os.target_os() != 0u8 && d.office.logs != "" { d.reopen_draft() }
+        if persistent_files() && d.office.logs != "" { d.reopen_draft() }
         if !hidden && d.panes.is_empty() {
             let home=d.open_window(0)
             if home!=0 && launch.files.is_empty() && launch.stdin_name=="" && !d.office.settings.pins.is_empty() {

@@ -30,6 +30,12 @@ import QuickLookUI
                     page.draw(with:.mediaBox, to:context)
                 }
                 let size = CGSize(width:384,height:384)
+                if i == 3 {
+                    let plain = ThumbnailCard(title:card.title,lines:card.lines.map {
+                        ThumbnailCard.Line(text:$0.text,isCode:false)
+                    },badge:card.badge)
+                    try picture("plain-\(dark)",size:size) { plain.draw(in:$0,size:size,dark:dark) }
+                }
                 try picture("card-\(i)-\(dark)", size:size) { card.draw(in:$0,size:size,dark:dark) }
             }
             _ = try BloodPreview.reply(url)
@@ -101,8 +107,11 @@ import QuickLookUI
         try literal.write(to:file)
         let failed = try BloodPreview.render(file,dark:false) { _,_,_,_ in throw CocoaError(.fileReadUnknown) }
         precondition(failed.type == .utf8PlainText && failed.data == literal)
+        let exact = try BloodPreview.render(file,dark:false) { _,_,_,_ in Data(count:8388608) }
+        precondition(exact.type == .pdf && exact.data.count == 8388608)
         let large = try BloodPreview.render(file,dark:false) { _,_,_,_ in Data(count:8388609) }
         precondition(large.data == literal)
+        precondition(large.type == .utf8PlainText)
         let now = DispatchTime.now()
         let timeout = try BloodPreview.render(file,dark:false) { _,_,_,deadline in
             let budget = deadline.uptimeNanoseconds - now.uptimeNanoseconds
@@ -126,6 +135,7 @@ import QuickLookUI
             try data.write(to:file)
             precondition(pictures.image(path) != nil, ext)
         }
+        precondition(pictures.image(file) == nil)
         precondition(pictures.image(path,now:deadline - .milliseconds(100)) == nil)
         precondition(pictures.image(path,now:deadline - .milliseconds(101)) != nil)
         precondition(pictures.image(URL(string:"paint.dat#gh-dark-mode-only")!) == nil)
@@ -157,6 +167,10 @@ import QuickLookUI
         let card = ThumbnailCard.parse(text,filename:"test.MDX")
         precondition(card.title == "Map" && card.badge == "MDX" && card.lines.map(\.text) == ["Hill","    code"])
         precondition(card.lines.map(\.isCode) == [false,true])
+        let headings = ThumbnailCard.parse("#\n## North\n\n# South",filename:"note.md")
+        precondition(headings.title == "North")
+        let setext = ThumbnailCard.parse("West\n---\n\n# East",filename:"note.md")
+        precondition(setext.title == "West")
         let title = String(repeating:"x",count:1024)
         let notes = ThumbnailCard.parse(title+"\n===\n"+String(repeating:"\(title)\n",count:30),filename:"note.md")
         precondition(notes.title.count == 180 && notes.badge == "MD")

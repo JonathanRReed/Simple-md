@@ -40,6 +40,12 @@ final class Pages {
         begin()
     }
 
+    // Read separates sections by 1.8 times the heading size. The preceding
+    // paragraph or image has already left its usual 14 points below it.
+    func beforeHeading(size: CGFloat) {
+        if y < Self.size.height - margin { y -= size * 1.8 - 14 }
+    }
+
     func flush(_ block: NSMutableAttributedString) throws {
         if block.length == 0 { return }
         let setter = CTFramesetterCreateWithAttributedString(block)

@@ -158,7 +158,7 @@ void sm_item(""")
             edit.append(skip(EDITS[what]))
     line = "    if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }"
     patch("input.blood", line, "".join(event)+line)
-    line = "        if d.panes[k].editor.search && (tag==UNDO"
+    line = "        if d.panel_command(k,papers,tag)"
     patch("input.blood", line, "".join(command)+line)
     line = "    if tag==FIND_SELECTED {"
     patch("typing.blood", line, "".join(edit)+line)

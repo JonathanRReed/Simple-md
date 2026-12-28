@@ -1,0 +1,374 @@
+#include "common.h"
+#define _Static_assert static_assert
+#define _Alignof alignof
+#include "../../pkg/ui/ui_host_abi.h"
+#include <deque>
+#include <cstdio>
+
+struct Surface {
+    int w, h;
+    float scale;
+    vector<u8> pixels;
+    bool visible = false, zen = false, menu_dirty = false, sidebar = false;
+    HWND hwnd = nullptr;
+    float minw = 0, minh = 0;
+    u32 high = 0;
+    std::deque<HostEvent> events;
+    vector<std::pair<u64, wstring>> tabs;
+    u64 selected = 0;
+};
+static std::map<u64, Surface> windows;
+static Surface *surface(u64 id) {
+    auto it = windows.find(id);
+    return it == windows.end() ? nullptr : &it->second;
+}
+static u64 active;
+struct Order {
+    u32 kind;
+    int tag;
+    u64 host, len;
+};
+static std::deque<Order> orders;
+extern "C" void unavailable(const char *);
+#include "desktop.inc"
+extern "C" {
+void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
+void sm_start(u32 testing) {
+    trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
+    offscreen = testing == 2;
+    fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
+}
+void sm_wake() { SetEvent(bell); }
+void sm_pump(double seconds) {
+    if (seconds > 0)
+        Sleep(seconds * 1000);
+}
+u64 sm_key() { return active; }
+u32 sm_take(Order *out, u8 *, u64) {
+    if (orders.empty())
+        return 0;
+    *out = orders.front();
+    orders.pop_front();
+    return 1;
+}
+u64 blood_ui_now_ns() {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return (t.QuadPart / f.QuadPart) * 1000000000ULL + (t.QuadPart % f.QuadPart) * 1000000000ULL / f.QuadPart;
+}
+u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
+    bool headless = kind & UI_WINDOW_HEADLESS_DAEMON;
+    float z = kind & UI_WINDOW_SCALE_1X ? 1 : 2;
+    if (!headless) {
+        HDC dc = GetDC(nullptr);
+        z = GetDeviceCaps(dc, LOGPIXELSX) / 96.f;
+        ReleaseDC(nullptr, dc);
+        const char *scale = getenv("SIMPLEMD_BLOOD_SCALE");
+        if (scale && (!strcmp(scale, "1") || !strcmp(scale, "2")))
+            z = scale[0] - '0';
+    }
+    if (!w || !h || w > 16384 / z || h > 16384 / z || w * h * z * z > 64000000)
+        return 0;
+    static u64 serial;
+    auto &s = windows[++serial];
+    s.w = w * z;
+    s.h = h * z;
+    s.scale = z;
+    s.visible = !(kind & UI_WINDOW_START_HIDDEN);
+    if (!headless && !create_window(s, serial)) {
+        windows.erase(serial);
+        return 0;
+    }
+    active = serial;
+    return serial;
+}
+u64 blood_ui_editor_attach(u64, u64, const void *, u64, void *);
+u64 blood_ui_close(u64 id) {
+    blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
+    if (active == id)
+        active = 0;
+    if (auto s = surface(id); s && s->hwnd)
+        DestroyWindow(s->hwnd);
+    return windows.erase(id);
+}
+u8 *frame(u64 id, int *w, int *h, float *scale) {
+    auto s = surface(id);
+    if (!s)
+        return nullptr;
+    *w = s->w;
+    *h = s->h;
+    *scale = s->scale;
+    s->pixels.resize(4ULL * s->w * s->h);
+    return s->pixels.data();
+}
+u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
+    auto s = surface(id);
+    if (!s)
+        return 0;
+    if (!cap)
+        return (u64(s->w) << 32) | s->h;
+    if (s->pixels.empty() || s->pixels.size() > cap)
+        return 0;
+    memcpy(out, s->pixels.data(), s->pixels.size());
+    return s->pixels.size();
+}
+void present(u64 host) {
+    auto s = surface(host);
+    if (s && s->hwnd)
+        InvalidateRect(s->hwnd, nullptr, FALSE);
+}
+u64 blood_ui_set_visible(u64 id, u64 visible) {
+    auto s = surface(id);
+    if (!s)
+        return 0;
+    if (s->hwnd)
+        ShowWindow(s->hwnd, visible ? SW_SHOW : SW_HIDE);
+    s->visible = visible;
+    return 1;
+}
+u32 sm_visible(u64 host) { return surface(host) && surface(host)->visible; }
+u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventFn, u64) {
+    auto s = surface(host);
+    if (!s || !s->hwnd)
+        return 0;
+    if (s->menu_dirty) {
+        update_menu(*s);
+        s->menu_dirty = false;
+    }
+    if (wait && s->events.empty() && orders.empty())
+        MsgWaitForMultipleObjectsEx(1, &bell, std::min<u64>(wait, INT_MAX), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    MSG msg;
+    for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        if (!orders.empty() || !s->events.empty())
+            break;
+    }
+    u64 n = 0;
+    while (n < cap && !s->events.empty()) {
+        out[n++] = s->events.front();
+        s->events.pop_front();
+    }
+    return n;
+}
+u64 blood_ui_set_theme(u64 host, u64 light) { return surface(host) != nullptr; }
+u64 blood_ui_set_min_size(u64 host, float w, float h) {
+    auto s = surface(host);
+    if (!s)
+        return 0;
+    s->minw = w;
+    s->minh = h;
+    return 1;
+}
+u64 blood_ui_set_cursor(u64 host, u32 kind) {
+    if (!surface(host) || !surface(host)->hwnd)
+        return 0;
+    SetCursor(LoadCursorW(nullptr, kind == 1   ? IDC_HAND
+                                   : kind == 2 ? IDC_IBEAM
+                                   : kind == 3 ? IDC_SIZEWE
+                                               : IDC_ARROW));
+    return 1;
+}
+u64 blood_ui_clipboard_read(u64 host, u8 *out, u64 cap) {
+    static string snapshot;
+    auto s = surface(host);
+    if (!s || !s->hwnd)
+        return 0;
+    if (!cap || snapshot.empty()) {
+        snapshot.clear();
+        if (!OpenClipboard(s->hwnd))
+            return 0;
+        HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+        if (handle) {
+            size_t limit = GlobalSize(handle) / sizeof(wchar_t);
+            auto p = (wchar_t *)GlobalLock(handle);
+            if (p) {
+                size_t len = wcsnlen(p, limit);
+                if (len < limit)
+                    snapshot = utf8(p, len);
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+    }
+    if (!cap)
+        return snapshot.size();
+    auto bytes = std::move(snapshot);
+    snapshot.clear();
+    if (cap < bytes.size())
+        return 0;
+    memcpy(out, bytes.data(), bytes.size());
+    return bytes.size();
+}
+u64 blood_ui_clipboard_write(u64 host, const u8 *data, u64 n) {
+    auto s = surface(host);
+    auto value = wide(data, n);
+    if (!s || !s->hwnd || value.empty() || value.find(L'\0') != wstring::npos)
+        return 0;
+    size_t size = (1 + value.size()) * sizeof(wchar_t);
+    HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (!handle)
+        return 0;
+    void *dest = GlobalLock(handle);
+    if (!dest) {
+        GlobalFree(handle);
+        return 0;
+    }
+    memcpy(dest, value.c_str(), size);
+    GlobalUnlock(handle);
+    bool ok = false;
+    if (OpenClipboard(s->hwnd)) {
+        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, handle);
+        CloseClipboard();
+    }
+    if (!ok)
+        GlobalFree(handle);
+    return ok;
+}
+void sm_front(u64 host) {
+    auto s = surface(host);
+    if (!s)
+        return;
+    active = host;
+    blood_ui_set_visible(host, 1);
+    if (s->hwnd)
+        SetForegroundWindow(s->hwnd);
+}
+void sm_show_follow(u64 host) { sm_front(host); }
+void sm_frame(u64 host, float *out, size_t n) {
+    auto s = surface(host);
+    RECT r;
+    if (s && s->hwnd && n >= 4 && GetWindowRect(s->hwnd, &r)) {
+        out[0] = r.left / s->scale;
+        out[1] = r.top / s->scale;
+        out[2] = s->w / s->scale;
+        out[3] = s->h / s->scale;
+    }
+}
+void sm_place(u64 host, const float *p, size_t n) {
+    auto s = surface(host);
+    if (s && s->hwnd && n >= 4)
+        SetWindowPos(s->hwnd, nullptr, p[0] * s->scale, p[1] * s->scale, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+}
+void sm_title(u64 host, const u8 *title, size_t n, const u8 *, size_t) {
+    auto s = surface(host);
+    if (s && s->hwnd)
+        SetWindowTextW(s->hwnd, (wide(title, n) + L" | SimpleMD Blood | Can't save yet").c_str());
+}
+void sm_open_panel() { unavailable("File picker"); }
+void sm_attach(u64 host) {}
+u32 sm_rich(const u8 *text, size_t n, const u8 *article, size_t len, u32 testing) {
+    if (testing || !blood_ui_clipboard_write(active, text, n))
+        return 0;
+    // CF_HTML offsets count bytes from the beginning of the header.
+    auto s = surface(active);
+    if (!s || !len || len > 16000000)
+        return 1;
+    const string start = "<html><body><!--StartFragment-->", end = "<!--EndFragment--></body></html>";
+    const char *fields =
+        "Version:1.0\r\nStartHTML:%010u\r\nEndHTML:%010u\r\nStartFragment:%010u\r\nEndFragment:%010u\r\n";
+    char header[160];
+    unsigned h = snprintf(header, sizeof header, fields, 0u, 0u, 0u, 0u);
+    unsigned a = h + start.size(), b = a + len;
+    snprintf(header, sizeof header, fields, h, unsigned(b + end.size()), a, b);
+    auto bytes = header + start + string((const char *)article, len) + end;
+    UINT format = RegisterClipboardFormatW(L"HTML Format");
+    if (!format || !OpenClipboard(s->hwnd))
+        return 1;
+    if (GetClipboardOwner() == s->hwnd) {
+        auto handle = GlobalAlloc(GMEM_MOVEABLE, bytes.size() + 1);
+        if (handle) {
+            auto p = GlobalLock(handle);
+            if (p) {
+                memcpy(p, bytes.c_str(), bytes.size() + 1);
+                GlobalUnlock(handle);
+            }
+            if (!p || !SetClipboardData(format, handle))
+                GlobalFree(handle);
+        }
+    }
+    CloseClipboard();
+    return 1;
+}
+void sm_zen(u64 host, u32 enabled) {
+    if (auto s = surface(host))
+        s->zen = enabled;
+}
+float sm_top(u64 host) {
+    auto s = surface(host);
+    return s && s->hwnd && !s->zen && !s->sidebar && s->tabs.size() > 1 ? 32 : 0;
+}
+void sm_tabs(u64 host, u64 count, u64 selected, u32, u32, u32 sidebar) {
+    if (auto s = surface(host)) {
+        s->selected = selected;
+        s->sidebar = sidebar;
+        s->tabs.clear();
+    }
+}
+void sm_tab(u64 host, u64 id, const u8 *path, size_t n, u32, const u8 *name, size_t len) {
+    auto s = surface(host);
+    if (!s || !s->hwnd)
+        return;
+    auto title = len ? wide(name, len) : wide(path, n);
+    title = title.substr(title.find_last_of(L"/\\") + 1);
+    if (trace)
+        fprintf(stderr, "tab %llu %llu\n", id, s->selected);
+    s->tabs.emplace_back(id, title.empty() ? L"Untitled" : title);
+    present(host);
+}
+void sm_tab_focus(u64, u64) {}
+void sm_select_tab(u64 host, u64 id) {
+    if (auto s = surface(host))
+        s->selected = id;
+    present(host);
+}
+void sm_menu(const u8 *title, size_t n, int, u32) {
+    if (offscreen)
+        return;
+    auto label = wide(title, n);
+    for (size_t i = 0; i < menus.size(); i++)
+        if (menus[i].label == label) {
+            building = i;
+            return;
+        }
+    building = menus.size();
+    menus.push_back({label, {}});
+}
+void sm_menu_again(const u8 *title, size_t n) { sm_menu(title, n, 0, 0); }
+void sm_item(int tag, const u8 *title, size_t n, const u8 *key, size_t m, u32 mods) {
+    if (building < 0)
+        return;
+    for (auto &[id, s] : windows)
+        s.menu_dirty = true;
+    auto code = wide(key, m);
+    menus[building].items.push_back(
+        {tag, code.empty() ? 0 : towlower(code[0]), mods, wide(title, n), !(mods & 32), false});
+}
+void sm_state(int tag, u32 enabled, u32 on) {
+    if (tag <= 0)
+        return;
+    for (auto &section : menus)
+        for (auto &item : section.items)
+            if (item.tag == tag) {
+                item.enabled = enabled;
+                item.checked = on;
+            }
+    for (auto &[id, s] : windows)
+        if (s.hwnd) {
+            auto bar = GetMenu(s.hwnd);
+            EnableMenuItem(bar, tag, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_GRAYED));
+            CheckMenuItem(bar, tag, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
+        }
+}
+void sm_recent(const u8 *, size_t, int) {}
+void sm_popup() { building = -1; }
+void sm_popup_show(u64, float, float) { unavailable("Context menu"); }
+void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
+                    const u8 *, size_t, const u8 *, size_t, u32) {
+    std::copy_n(values, std::min<size_t>(count, 24), preferences);
+    auto s = surface(active);
+    if (open && s && s->hwnd)
+        settings(*s);
+}
+}

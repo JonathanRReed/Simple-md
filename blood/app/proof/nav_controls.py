@@ -5,6 +5,8 @@ gap = "Water.\n\n"*60
 note = "# North\n\n"+gap+"## East\n\n"+gap+"### South\n\n"+gap
 tasks = "- [x] A\n- [ ] B\n- [ ] C\n"
 prove([
+    ("threshold", ["###### North\n\n"+gap], ["size 900 640", "menu 21", "menu 21", "reader-idle",
+        "scroll -48", "info-lacks North", "scroll -1", "info-has North", "path-click", "outline-is 1", "menu 22"]),
     ("rail", [note], ["size 900 640", "rail-at 1", "hover-is H2 · East", "to 200 200", "hover-is",
                       "rail-at 1", "click", "at East", "scroll -120", "info-has North › East",
                       "rail-at 2", "click", "scroll -120", "info-has East › South", "path-click", "outline-is 1"]),
