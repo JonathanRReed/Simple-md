@@ -74,6 +74,10 @@ static void *watch_loop(void *unused) {
             g_mutex_lock(&watch_lock);
             for (char *p = buf; p < buf + len;) {
                 struct inotify_event *ev = (struct inotify_event *)p;
+                if (ev->mask == IN_IGNORED) {
+                    p += sizeof(*ev) + ev->len;
+                    continue;
+                }
                 GHashTableIter it;
                 gpointer k, v;
                 g_hash_table_iter_init(&it, watches);
@@ -161,10 +165,6 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     int dir_wd = inotify_add_watch(watch_ifd, dir,
                                    IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
                                    IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
-    if (prev) {
-        g_hash_table_remove(watches, GINT_TO_POINTER(id));
-        release_watch_entry(prev);
-    }
     WatchEntry *entry = g_new0(WatchEntry, 1);
     entry->id = id;
     entry->fd = fd;
@@ -174,6 +174,17 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     entry->dir = g_strdup(dir);
     entry->leaf = g_strdup(leaf);
     g_hash_table_insert(watches, GINT_TO_POINTER(id), entry);
+    if (prev) {
+        if (prev->file_wd >= 0 && prev->file_wd != file_wd && prev->file_wd != dir_wd && !wd_still_used(prev->file_wd, id))
+            inotify_rm_watch(watch_ifd, prev->file_wd);
+        if (prev->dir_wd >= 0 && prev->dir_wd != file_wd && prev->dir_wd != dir_wd && !wd_still_used(prev->dir_wd, id))
+            inotify_rm_watch(watch_ifd, prev->dir_wd);
+        if (prev->fd >= 0) close(prev->fd);
+        g_free(prev->path);
+        g_free(prev->dir);
+        g_free(prev->leaf);
+        g_free(prev);
+    }
     g_mutex_unlock(&watch_lock);
 }
 
