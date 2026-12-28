@@ -56,6 +56,7 @@ struct Config {
     prefs: Preferences = Preferences {}
     problems: u64 = 0
     first: str = ""
+    issues: Vec<str> = []
 }
 
 priv const LIGHT_NAMES: [str;4] = ["editorial-light","github-light","solarized-light","contrast-light"]
@@ -329,13 +330,13 @@ fn parse_config(source: str) -> Config {
             if key == "theme-dark" { has_dark = true }
         } else {
             c.problems += 1
-            if c.first == "" {
-                c.first = "Line $number: $issue"
-                if issue.starts_with("Unknown setting:") {
-                    let near = suggest_key(key)
-                    if near!="" { c.first.push(" Did you mean $near?") }
-                }
+            let entry = "Line $number: $issue"
+            if issue.starts_with("Unknown setting:") {
+                let near = suggest_key(key)
+                if near!="" { entry.push(" Did you mean $near?") }
             }
+            if c.first == "" { c.first = entry.clone() }
+            c.issues.push(entry)
         }
     }
     c

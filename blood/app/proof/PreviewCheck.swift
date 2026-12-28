@@ -10,6 +10,7 @@ import QuickLookUI
         try images(folder)
         try cards(file)
         try document(file)
+        try themeContrast(file)
         for (i, sample) in samples.enumerated() {
             let url = folder.appendingPathComponent(sample.0)
             try Data(sample.1.utf8).write(to: url)
@@ -81,6 +82,59 @@ import QuickLookUI
         let pages = PDFDocument(data:many.data)!
         precondition(pages.pageCount > 1 && pages.string!.contains("Entry 120."))
         print("Static links, nested text, repeated headings and pagination passed")
+    }
+
+    static func luminance(_ hex: UInt32) -> Double {
+        let channels = [Double((hex >> 16) & 255) / 255.0, Double((hex >> 8) & 255) / 255.0, Double(hex & 255) / 255.0]
+        let lin = channels.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    }
+
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        let l1 = luminance(a), l2 = luminance(b)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    static func themeContrast(_ file: URL) throws {
+        // Verify Editorial default theme AA contrast on both page and code surfaces,
+        // and verify rendered PDFs actually draw the theme paper, code surface and link ink.
+        let note = "Read the [guide](https://example.invalid/guide) first.\n\n```sh\necho \"hello\"\n```\n"
+        try Data(note.utf8).write(to: file)
+        for dark in [false, true] {
+            let c = Pages.themeColors(dark: dark)
+            precondition(c.paper == (dark ? 0x181614 : 0xf9f6f0))
+            precondition(c.ink == (dark ? 0xede7dc : 0x1d1b18))
+            precondition(c.link == (dark ? 0x82b4da : 0x26557d))
+            precondition(c.codeBack == (dark ? 0x201d1a : 0xf2ede4))
+            precondition(contrast(c.ink, c.paper) >= 4.5)
+            precondition(contrast(c.link, c.paper) >= 4.5)
+            precondition(contrast(c.ink, c.codeBack) >= 4.5)
+            precondition(contrast(c.link, c.codeBack) >= 4.5)
+            let result = try BloodPreview.render(file, dark: dark)
+            let page = PDFDocument(data: result.data)!.page(at: 0)!
+            let w = Int(Pages.size.width), h = Int(Pages.size.height)
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            page.draw(with: .mediaBox, to: ctx)
+            func close(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ hex: UInt32, _ tol: Int) -> Bool {
+                abs(Int(r) - Int((hex >> 16) & 255)) <= tol &&
+                abs(Int(g) - Int((hex >> 8) & 255)) <= tol &&
+                abs(Int(b) - Int(hex & 255)) <= tol
+            }
+            var paperPx = 0, codePx = 0, linkPx = 0
+            for idx in stride(from: 0, to: buf.count, by: 4) {
+                let r = buf[idx], g = buf[idx + 1], b = buf[idx + 2]
+                if close(r, g, b, c.paper, 3) { paperPx += 1 }
+                else if close(r, g, b, c.codeBack, 4) { codePx += 1 }
+                else if (dark ? Int(b) - Int(r) >= 40 : Int(b) - Int(r) >= 30) { linkPx += 1 }
+            }
+            precondition(paperPx > 100000, "missing paper background \(dark)")
+            precondition(codePx > 5000, "missing code surface \(dark)")
+            precondition(linkPx > 20, "missing link tint \(dark)")
+        }
+        print("Quick Look default themes, code surfaces, link tint and AA contrast passed")
     }
 
     static func limits(_ file: URL) throws {

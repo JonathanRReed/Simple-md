@@ -191,3 +191,30 @@ test "config normalizes the image folder without allowing parent paths" {
         assert c.problems==1 && c.prefs.assets.path()=="assets"
     }
 }
+
+test "config reports every invalid line with its line number and keeps one paper schema key" {
+    let source = "autosave = maybe\nreading-font-size = 0\nreading-line-height = Infinity\ntheme-light = github-dark\nreading-font-family = \"bad\\nfont\"\nmissing delimiter\nmode = \"unclosed\n"
+    let c = parse_config(source)
+    assert c.problems == 7 && c.issues.len() == 7 && c.prefs == Preferences {}
+    for i in 0u64..7 {
+        assert c.issues[i].starts_with("Line ${i + 1}: ")
+    }
+    let paper_keys = 0u64
+    let has_paper = false
+    let has_image_folder = false
+    let has_remote_images = false
+    let image_keys = 0u64
+    // FMT-112 & CFG-86: verify the complete 40-key inventory has unique names, one paper key, and image-folder.
+    assert KEYS.len() == 40
+    for i in 0..KEYS.len() {
+        let key = KEYS[i]
+        if key.contains("paper") { paper_keys += 1 }
+        if key == "paper-size" { has_paper = true }
+        if key.contains("image") { image_keys += 1 }
+        if key == "image-folder" { has_image_folder = true }
+        if key == "remote-images" { has_remote_images = true }
+        for j in 0..i { assert KEYS[i] != KEYS[j] }
+    }
+    assert paper_keys == 1 && has_paper
+    assert image_keys == 2 && has_image_folder && has_remote_images
+}
