@@ -25,6 +25,8 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
             base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
             for name,commands in {
                 "welcome":[],
+                "copied":[f"open {notes[0]}","menu 11"],
+                "failed":[f"open {notes[0]}","menu 51","writing-select 0 5","deny-copy","menu 57"],
                 "offer":["handler 10 other"] if side=="after" else [],
                 "pending":["handler 10 other","offer set","click"] if side=="after" else [],
                 "block":base+["key 118 8","type jj3l"],

@@ -294,8 +294,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 value.push(s.text().file().ending().text())
                 value.push(source_string(s.text(),std.num.min(other.anchor,other.head),std.num.max(other.anchor,other.head)))
             }
-            p.put_away(mut o, value)
-            if tag == CUT { p.commit(mut s, "", .Other, now) }
+            if value=="" { return }
+            if !p.write_copy(mut o,value) { return p.tell("Could not write to the clipboard.") }
+            if tag==COPY_SOURCE { p.tell("Markdown copied.") }
+            if tag==CUT { p.commit(mut s,"",.Other,now) }
         }
         DROP_IMAGE => {
             let paths=std.mem.take(mut p.dropped_images)

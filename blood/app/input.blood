@@ -721,6 +721,7 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
                     p.tell("Could not write to the clipboard.")
                     return
                 }
+                p.tell("Code copied.")
                 p.page.copied(.Some(at))
                 p.copied_until = ui.WindowHost.now_ns() + 1_400_000_000
                 return
@@ -737,9 +738,10 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
     if copy != "" { p.put_away(mut o, copy) }
 }
 
-fn Pane.put_away(p: Pane, mut o: Office, s: str) needs { ui.WindowHost, Mac } {
+fn Pane.put_away(mut p: Pane, mut o: Office, s: str, success:str="") needs { ui.WindowHost, Mac } {
     if s == "" { return }
-    let _ = p.write_copy(mut o,s)
+    if !p.write_copy(mut o,s) { return p.tell("Could not write to the clipboard.") }
+    if success!="" { p.tell(success) }
 }
 
 fn Pane.write_copy(p: Pane, mut o: Office, s: str) -> bool needs { ui.WindowHost, Mac } {
@@ -1097,7 +1099,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
                 let fragment=heading_fragment(o.headings[index].anchor)
                 let link=if tag==PROJECT_HEADING { project_heading(d.panes[k].path,fragment) } else { fragment.clone() }
                 if link=="" { return d.panes[k].tell("No heading link is available.") }
-                d.panes[k].put_away(mut d.office,link)
+                d.panes[k].put_away(mut d.office,link,"Heading link copied.")
             } else { d.panes[k].tell("Choose a heading in the outline.") }
             return
         }
@@ -1308,7 +1310,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             page.heading_section(papers[i].syntax(),papers[i].content(),at) ?? { return p.tell("Choose the heading again.") }
         } else { page.section(papers[i].syntax(),papers[i].content(),at) }
         if source == "" { return p.tell("No Markdown section at this position.") }
-        if !p.write_copy(mut o,source) { p.tell("Could not write to the clipboard.") }
+        p.put_away(mut o,source,"Section copied.")
         return
     }
     if tag == WRAP_CODE || tag == COPY_CODE {
@@ -1328,7 +1330,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         if !p.ready || p.part || p.editor.client != 0 { return }
         let i = paper_of(papers,p.id) ?? { return }
         let data = p.page.table_tsv(papers[i].syntax(),papers[i].content())
-        if data != "" { p.put_away(mut o,data) }
+        if data != "" { p.put_away(mut o,data,"Table copied.") }
         return
     }
     if tag == NEXT_CHANGE || tag == PREV_CHANGE {
