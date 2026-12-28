@@ -62,7 +62,7 @@ with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
     for action,key,mods in [("hide:","h",cmd), ("hideOtherApplications:","h",cmd|option),
                             ("toggleFullScreen:","f",cmd|control), ("performMiniaturize:","m",cmd)]:
         assert (action,key,mods) in bindings, action
-    for action in ("unhideAllApplications:", "orderFrontStandardAboutPanel:", "performZoom:", "arrangeInFront:"):
+    for action in ("unhideAllApplications:", "about:", "performZoom:", "arrangeInFront:"):
         assert any(a==action for a,_,_ in bindings), action
     assert labels[56]=="Source Line Numbers" and labels[58]=="Wrap Source Lines"
     assert labels[193]=="Top and Bottom Panes" and labels[194]=="Show Tab Sidebar"

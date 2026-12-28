@@ -142,11 +142,16 @@ uint32_t sm_field_action(uint64_t host, int32_t action) {
             if (!field.selectedRange.length) break;
             NSPasteboard *board = testBoard ?: NSPasteboard.generalPasteboard;
             [board clearContents];
-            if ([field writeSelectionToPasteboard:board type:NSPasteboardTypeString] && action == 57)
+            NSString *selection = [field.string substringWithRange:field.selectedRange];
+            if ([board setString:selection forType:NSPasteboardTypeString] && action == 57)
                 [field delete:nil];
             break;
         }
-        case 12: [field readSelectionFromPasteboard:testBoard ?: NSPasteboard.generalPasteboard]; break;
+        case 12: {
+            NSString *value = [testBoard ?: NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+            if (value) [field insertText:value replacementRange:field.selectedRange];
+            break;
+        }
     }
     return 1;
 }

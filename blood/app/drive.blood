@@ -44,7 +44,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                         e.recount.due>=before/1_000_000+150 && e.recount.due<=ui.WindowHost.now_ns()/1_000_000+150
                 }
                 "first-live" => after.panes[k].first_live(expected)
-                "first-preview" => after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                "first-preview" => {
+                    let elapsed=ui.WindowHost.now_ns()-before
+                    let ceiling=if after.panes[k].path.lower().ends_with(".mdx") { 200_000_000u64 } else { 110_000_000u64 }
+                    std.sys.Stdio.eprintln("Split first frame $elapsed ns")
+                    elapsed<=ceiling && after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                }
                 "first-picker" => {
                     let p: view Pane=after.panes[k]
                     let found=false
@@ -63,6 +68,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             }
             std.hot.box_put<Desk>(id,move after)
             if !shown { std.sys.Stdio.eprintln("First frame failed $line"); return 1 }
+            continue
+        }
+        if what=="input-equals" {
+            let d=std.hot.box_take<Desk>(id)
+            let guard=d.office.guard.clone()
+            let k=d.driver_pane()
+            let allowed=d.office.headless && guard.ends_with("/session-proof") && d.panes[k].stdin_name!=""
+            let pane=d.panes[k].id
+            std.hot.box_put<Desk>(id,move d)
+            if !allowed { return 1 }
+            let n=std.num.parse_u64(rest) ?? { return 1 }
+            let i=paper_of(papers,pane) ?? { return 1 }
+            let bytes=std.sys.Fs.read_regular_bounded("$guard/stdin",10485760) ?? { return 1 }
+            if bytes.len()<n || !same_file(papers[i].content(),bytes.view_of()[0..n]) { return 1 }
             continue
         }
         if what=="web-idle" {
@@ -209,6 +228,7 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
+    if !d.office.scheme_requests.is_empty() { return true }
     if d.office.pin_probes>if d.office.blocked_pin.is_some() { 1u64 } else { 0u64 } { return true }
     for p in d.panes { if p.waits() { return true } }
     false
@@ -329,6 +349,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let e = event(7, m.to_u32(), 0.0, 0.0)
             e.a = n.to_i32()
             d.event(mut papers, host, e, jobs)
+        }
+        "type-before-block" => {
+            // Queue the first command before the editor has parsed the input.
+            // The normal edit turn must apply that input before reading the tree.
+            if !d.office.headless || d.office.guard=="" || d.panes[k].editor.client==0 { return false }
+            let rev=d.panes[k].revision
+            let client=ui.MacClient.take(d.panes[k].editor.client)
+            let accepted=client.paste(b.replace("␠"," "))
+            let pending=!client.pending.is_empty()
+            ui.MacClient.put(d.panes[k].editor.client,move client)
+            if !accepted || !pending || d.panes[k].revision!=rev || (a!="148" && a!="67") { return false }
+            d.command(papers,n.to_i32(),host,jobs)
         }
         "type" => {
             for c in rest.chars() {
@@ -519,6 +551,20 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return true
         }
         "insert-filter" => return d.office.headless && Mac.insert_filter(rest)==1
+        "memory-picture-menu" => {
+            // Simulate a decoded texture without a file or web address.
+            if !d.office.headless || d.office.guard=="" || d.panes[k].stage.seen.shots.is_empty() { return false }
+            let name="unaddressed"
+            d.panes[k].photos.put(host,name,1,1,[0u8,0,0,255])
+            let original=d.panes[k].stage.seen.shots[0].path.clone()
+            d.panes[k].stage.seen.shots[0].path=name.clone()
+            Mac.popup()
+            d.panes[k].media_items(mut d.office,"https://example.invalid/guide",at.x,at.y)
+            d.panes[k].stage.seen.shots[0].path=original
+            return Mac.context_item(FOLLOW_LINK)!=0 && Mac.context_item(COPY_LINK)!=0 &&
+                Mac.context_item(IMAGE_ADDRESS)==0 && Mac.context_item(REVEAL_IMAGE)==0 &&
+                Mac.context_item(VIEW_IMAGE)!=0 && d.office.asked.2==name
+        }
         "image-menu" => {
             if !d.office.headless || d.office.guard=="" { return false }
             Mac.popup()
@@ -807,6 +853,43 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return what=="info-lacks"
         }
         "review" => return d.panes[k].locked==(n!=0.0)
+        "update-check" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let (kind,expected)=cut(b,' ')
+            let u=d.office.settings.update
+            if kind!="development" { u.packaged=true; u.signed=true; u.metadata=true }
+            let started=u.check(n.to_u64(),kind=="manual",d.office.settings.prefs.automatic_updates)
+            d.office.settings.update=u
+            return (expected=="start" && started) || (expected=="skip" && !started)
+        }
+        "stalled-read" | "invalid-read" => {
+            if !d.office.headless || d.panes[k].ready || d.panes[k].path!="" || d.office.guard=="" { return false }
+            d.panes[k].begin_read(d.office.settings,"${d.office.guard}/Late.md")
+            let turn=d.panes[k].turn
+            let reply=news(d.panes[k].id,turn,d.panes[k].path)
+            if what=="stalled-read" {
+                let start=100u64
+                assert d.panes[k].opening_tick(start)==15000
+                assert d.panes[k].opening_tick(start+14_999_999_999)==1 && d.panes[k].open_problem is .None
+                assert d.panes[k].opening_tick(start+15_000_000_000)==15000 && d.panes[k].open_problem==.Some(.Busy)
+                assert d.panes[k].opening_tick(start+29_999_999_999)==1 && d.panes[k].checking
+                let _=d.panes[k].opening_tick(start+30_000_000_000)
+                assert !d.panes[k].checking && d.panes[k].turn!=turn
+                reply.problem=.Some(.Missing)
+            } else { reply.part=true }
+            let _=d.panes[k].take(mut d.office,mut papers,move reply)
+            return !d.panes[k].checking && !d.panes[k].ready && d.panes[k].open_problem==.Some(.Broken)
+        }
+        "open-scheme" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.open_scheme(b,n.to_u64())
+        }
+        "commit-source" => {
+            let e:view Editor=d.panes[k].editor
+            return e.client!=0 && !e.live && !e.split && e.source.plain_message
+        }
+        "chunk-limit" => return d.office.feed.largest==32768
+        "stdin-location" => return d.panes[k].path=="" && d.panes[k].page.room.folder==""
         "feed-limits" => {
             let f: view Feed=d.office.feed
             return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000
@@ -1001,6 +1084,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane=d.panes[k]
             return p.editor.split && p.editor.divider==n.to_u32() && p.page.width+p.source_width()==p.w
         }
+        "spelling-visible" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            let e:view Editor=d.panes[k].editor
+            let wanted: Vec<u64>=[]
+            for row in e.source.rows {
+                if row.y+e.source.pitch>0.0 && row.y<e.source.height && row.to-row.from==10 {
+                    wanted.push(row.from)
+                }
+            }
+            if wanted.is_empty() || wanted.len()!=e.errors.len() { return false }
+            for j in 0..wanted.len() {
+                if e.errors[j].from!=wanted[j] || e.errors[j].to!=wanted[j]+10 { return false }
+            }
+            return true
+        }
         "spelling-range" => {
             let e: view Editor=d.panes[k].editor
             return e.spelling && e.errors.len()==1 && e.errors[0].from==n.to_u64() && e.errors[0].to==m.to_u64()
@@ -1100,6 +1198,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "default-button" => return d.office.headless && Mac.default_action(n.to_u32())==1
         "handler-calls" => return d.office.headless && std.text.join(d.office.associations.requests,"|")==rest
+        "import" => {
+            if !d.office.headless { return false }
+            if rest=="hidden" { return d.panes[k].import_offer=="" }
+            for button in d.panes[k].buttons {
+                if (button.act is .ImportSettings && rest=="accept") || (button.act is .SkipImport && rest=="skip") {
+                    at.x=button.at.x+9.0
+                    at.y=button.at.y+9.0
+                    return true
+                }
+            }
+            return false
+        }
         "offer" => {
             if !d.office.headless { return false }
             for button in d.panes[k].buttons {
@@ -1143,13 +1253,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless { return false }
             d.office.list_recent()
         }
-        "native-row" => {
+        "native-row" | "native-pick" => {
             if !d.office.headless { return false }
             let (slot,fields)=cut(b,' ')
             let (tag,label)=cut(fields,' ')
             let id=std.num.parse_i64(tag) ?? { return false }
             let index=std.num.parse_u64(slot) ?? { return false }
-            return Mac.menu_proof(n.to_u32(),index.to_u32(),label,id.to_i32(),if id<0 { 0 } else { 1 })==1
+            return Mac.menu_proof(n.to_u32(),index.to_u32(),label,id.to_i32(),if what=="native-pick" { 2 } else if id<0 { 0 } else { 1 })==1
         }
         "motion-time" => {
             if !d.office.headless || d.office.guard=="" { return false }
@@ -1238,6 +1348,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             std.sync.Channel.close(held)
             std.sync.Channel.release(move held)
             let .Ok(.Links { pane,turn,.. })=work else { return false }
+            if rest=="stall" {
+                let left=d.panes[k].picker.deadline.saturating_sub(ui.WindowHost.now_ns())
+                return left>2_490_000_000 && left<=2_500_000_000 && d.panes[k].picker.loading
+            }
             if rest=="switch" {
                 if d.panes.len()<2 || k==0 { return false }
                 d.select_tab(0)
@@ -1297,6 +1411,49 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "path-click" => {
             let r=d.panes[k].rail.button
             d.event(mut papers,host,event(4,1<<18,r.x+3.0,r.y+3.0),jobs)
+        }
+        "count-state" => {
+            let p:view Pane=d.panes[k]
+            if rest=="empty" { return p.count_range.0==p.count_range.1 && !p.selected_count.started() }
+            if rest=="deferred" { return p.count_due>ui.WindowHost.now_ns() && !p.selected_count.started() }
+            if rest=="typing" { return p.count_due>ui.WindowHost.now_ns() && !p.summary.started() && p.count_range==(0u64,0u64) }
+            return p.selected_count.done && p.selected_count.words==n.to_u64()
+        }
+        "folder-button" => return d.panes[k].folder_button==(rest=="shown")
+        "quick-pending" => {
+            if !d.office.headless || d.panes[k].picker.kind!=QUICK { return false }
+            for c in rest.chars() {
+                let e=event(8,0,0.0,0.0)
+                e.b=c.to_u64().to_i32()
+                d.event(mut papers,host,e,jobs)
+            }
+            if !d.panes[k].picker.loading { return false }
+            d.panes[k].draw(d.office.settings.recent,ui.PRESENT_OFFSCREEN | 6)
+            for line in d.panes[k].stage.said { if line.text=="Searching…" { return true } }
+            return false
+        }
+        "rail-scrub" => {
+            let y=d.panes[k].down()+d.panes[k].room()*0.25
+            d.event(mut papers,host,event(4,1<<18,10.0,y),jobs)
+            d.event(mut papers,host,event(3,0,10.0,y+3.0),jobs)
+            if !(d.panes[k].drag is .RailDrag { moved:false,.. }) || d.panes[k].page.offset()!=0.0 { return false }
+            d.event(mut papers,host,event(3,0,10.0,y+3.25),jobs)
+            if !(d.panes[k].drag is .RailDrag { moved:true,.. }) || d.panes[k].page.offset()<=0.0 { return false }
+            d.event(mut papers,host,event(5,0,10.0,y+3.25),jobs)
+        }
+        "rail-hold" => {
+            d.event(mut papers,host,event(4,1<<18,at.x,at.y),jobs)
+            d.event(mut papers,host,event(3,0,at.x+90.0,at.y+6.0),jobs)
+        }
+        "rail-threshold" => {
+            let start=d.panes[k].down()+d.panes[k].room()*0.6
+            let before=d.panes[k].page.offset()
+            d.event(mut papers,host,event(4,1<<18,10.0,start),jobs)
+            d.event(mut papers,host,event(3,0,10.0,start+3.0),jobs)
+            if d.panes[k].page.offset()!=before || !(d.panes[k].drag is .RailDrag { moved:false,.. }) { return false }
+            d.event(mut papers,host,event(3,0,10.0,start+4.0),jobs)
+            if !(d.panes[k].drag is .RailDrag { moved:true,.. }) { return false }
+            d.event(mut papers,host,event(5,0,10.0,start+4.0),jobs)
         }
         "rail-drag" => {
             let top=d.panes[k].down()
@@ -1413,6 +1570,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 if names != "" { names.push("|") }
                 names.push(if what=="hints" { p.items[i].hint.clone() } else { p.items[i].title.clone() })
             }
+            if names!=rest { std.sys.Stdio.eprintln("Received $what $names") }
             return names == rest
         }
         "hidden-conflict" => {

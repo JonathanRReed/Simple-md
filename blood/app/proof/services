@@ -1,0 +1,8 @@
+#!/bin/sh
+# Use only inert receivers for Launch Services and login items.
+set -eu
+: "${MAC_SLOT_HELD:?run in mac-slot}"
+mkdir -p build
+xcrun clang -std=c23 -fobjc-arc -Wall -Wextra -Werror -framework AppKit \
+    -framework UniformTypeIdentifiers -framework ServiceManagement app/proof/services.m -o build/recorder
+build/recorder

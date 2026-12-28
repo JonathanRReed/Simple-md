@@ -37,7 +37,9 @@ fn local_url(arg: str) -> Option<str> {
 
 fn open_url(arg: str) -> Option<Opening> {
     let (prefix,query)=cut(arg,'?')
-    if (prefix.lower()!="simplemd://open" && prefix.lower()!="simplemd://open/") || arg.contains("#") { return .None }
+    let scheme=prefix.lower()
+    if (scheme!="simplemd://open" && scheme!="simplemd://open/" && scheme!="simplemd-blood://open" &&
+        scheme!="simplemd-blood://open/") || arg.contains("#") { return .None }
     let target=Opening { path:"" }
     for part in query.split("&") {
         let (name,raw)=cut(part,'=')
@@ -59,4 +61,47 @@ fn open_url(arg: str) -> Option<Opening> {
         } else { return .None }
     }
     if target.path=="" { .None } else { .Some(target) }
+}
+
+fn Desk.refuse_scheme(mut d:Desk,now:u64) needs { Mac,ui.WindowHost,page.Shaper } {
+    if now<d.office.link_warning_until { return }
+    if d.panes.is_empty() { let _=d.open_window(0) }
+    let message="This link needs a readable Markdown file."
+    d.background_notice(message)
+    d.office.link_warning_until=now+notice_ms(message,false)+10_000
+}
+
+fn Desk.open_scheme(mut d:Desk,url:str,now:u64) needs { Mac,ui.WindowHost,page.Shaper } {
+    let target=open_url(url) ?? { return d.refuse_scheme(now) }
+    if d.office.scheme_requests.len()>=16 || ((d.office.headless || d.office.testing) &&
+        (d.office.guard=="" || Mac.allowed(d.office.guard,target.path)==0)) { return d.refuse_scheme(now) }
+    let ticket=d.office.next
+    d.office.next+=1
+    d.office.scheme_requests.push((ticket,target.clone()))
+    Mac.scheme_target(target.path,ticket)
+}
+
+fn Desk.scheme_reply(mut d:Desk,ticket:u64,file:str,papers:Vec<Paper>,jobs:std.sync.Channel<Job>) needs { Mac,ui.WindowHost,page.Shaper } {
+    for i in 0..d.office.scheme_requests.len() {
+        if d.office.scheme_requests[i].0!=ticket { continue }
+        let (_,target)=d.office.scheme_requests.remove(i) ?? { return }
+        if d.office.quitting { return }
+        if !file.starts_with("/") || !markdown_path(file) || file.contains("\n") || file.contains("\r") ||
+            ((d.office.headless || d.office.testing) && Mac.allowed(d.office.guard,file)==0) {
+            return d.refuse_scheme(ui.WindowHost.now_ns()/1_000_000)
+        }
+        d.open_file(file,0,jobs)
+        for p in mut d.panes {
+            if p.path!=file { continue }
+            if target.slug!="" { p.anchor=target.slug.clone() }
+            if target.line==0 { return }
+            if p.ready && !p.part && paper_of(papers,p.id) is .Some(j) {
+                let c=papers[j].content()
+                p.editor.at=.Some(c.line_start(std.num.min(target.line,c.line_count())-1))
+                p.editor.commands.push(SOURCE)
+            } else { p.launch_line=target.line }
+            return
+        }
+        return
+    }
 }

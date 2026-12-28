@@ -65,6 +65,7 @@ def inline():
 
 
 def blocks():
+    yield "«one ``` and ````\r\ntwo»", ["menu 66","menu 66"], "«one ``` and ````\r\ntwo»"
     yield "«one ``` and ````\r\ntwo»", 66, "`````«»\r\none ``` and ````\r\ntwo\r\n`````"
     yield "«> one\ntwo»", 66, "«> one\ntwo»"
     yield "«- item»", 66, "```«»\n- item\n```"

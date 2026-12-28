@@ -71,6 +71,9 @@ rm -f "$tmp/ready.png"
     exit 1
 ) &
 writer=$!
+# Double click in the first run selects text in a read-only window.
+# Enable new editors only in this generated directory for New and New Tab.
+export SIMPLEMD_BLOOD_EDIT_ONLY="$tmp"
 run reopen <<STEPS
 state
 recent first.md
@@ -82,18 +85,24 @@ state
 drop $tmp/second.md
 state
 cmd n
+tabs count 3
+carets 0,0
 state
 cmd t
+tabs count 4
+carets 0,0
 state
 cmd q
 quit?
 STEPS
+unset SIMPLEMD_BLOOD_EDIT_ONLY
 wait "$writer"
 test "$(grep '^frame' "$out/open.log" | tail -1)" = "$(grep '^frame' "$out/reopen.log" | head -1)"
 awk '/words \[\] place/ {if (++n==1) {a=$6; y=$7} else if (n==2) ok=(a>8 && $6==a+8 && y==$7)} END {exit !ok}' "$out/reopen.log"
 grep -q 'windows 2 file second.md ready true' "$out/reopen.log"
 grep -q 'windows 4 file ' "$out/reopen.log"
-test "$(grep -c 'tabs 2' "$out/reopen.log")" = 2
+# New and New Tab both add one blank document to this window.
+test "$(awk '/^frame/ {print $(NF-2)}' "$out/reopen.log" | tail -3 | paste -sd, -)" = 2,3,4
 run files <<STEPS
 finder $tmp/first.md
 state

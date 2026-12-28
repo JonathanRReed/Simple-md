@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "replace-one some", "menu 79", "editor-value some word b", "cmd z", "editor-value a word b"]
     repeated = root/"Repeated.md"
     repeated.write_text("one one one")
-    actions += [f"open {repeated}", "menu 51", "menu 71", "literal one", "matches 3 matches",
+    actions += [f"open {repeated}", "menu 51", "cmd-option f", "literal one", "matches 3 matches",
                 "menu 80", "carets 4,7", "replace-one two", "menu 79", "editor-value one two one",
                 "cmd z", "editor-value one one one"]
     folded = root/"Sections.md"

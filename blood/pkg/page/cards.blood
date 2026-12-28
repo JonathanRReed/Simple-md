@@ -27,7 +27,7 @@ fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<Card
                 if node.kind==leaf.kind && node.from==leaf.from { last=false }
             }
         }
-        let child = read_block(tree,now,p.facts,leaf,part.at,part.to,last,p.rules,p.colors)
+        let child = read_block(tree,now,p.facts,leaf,part.at,part.to,last,p.rules,p.colors,false,part.plain)
         if child.pieces.is_empty() { continue }
         let indent: u32 = 0
         let mark = ""

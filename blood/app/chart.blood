@@ -102,6 +102,26 @@ fn draw_chart(path: str, t: page.Theme, vector: bool) -> Decoded needs { Brush }
     let size = page.Chart { caption,w: s.width, h: s.height, error: d.error.clone() }
     for l in s.labels { size.smallest = std.num.min(size.smallest, l.font.size_pt) }
     if size.error == "" {
+        if d.description!="" || d.title!="" {
+            size.description=if d.title=="" { d.description.clone() } else if d.description=="" { "${size.caption}. $src" } else { "${size.caption}. ${d.description}" }
+        }
+        // Use only literal labels at their declared source sites. Generated
+        // numbers and formatting do not get spurious selection targets.
+        if !vector {
+            for i in 0..std.num.min(d.labels.len(),s.labels.len()) {
+                let site=d.labels[i]
+                let l=s.labels[i]
+                if site.end>src.len() || site.start>=site.end || l.text.is_empty() { continue }
+                let offset=std.bytes.find(src,site.start,site.end,l.text)
+                if offset>=site.end { continue }
+                let from=offset.to_u32()
+                let box=page.Rect { x:l.x,y:l.y,w:l.w,h:l.h }
+                if d.vertical_label==.Some(i) {
+                    box=page.Rect { x:l.x+(l.w-l.h)/2.0,y:l.y+(l.h-l.w)/2.0,w:l.h,h:l.w }
+                }
+                size.labels.push(page.ChartLabel { box,from,to:from+l.text.len().to_u32() })
+            }
+        }
         let scale = std.num.min(2.0, 4096.0 / std.num.max(s.width, s.height))
         if s.width <= 0.0 || s.height <= 0.0 || scale < 0.5 || s.width * s.height * scale * scale > 8_000_000.0 {
             size.error = "Diagram exceeds the drawing limit"

@@ -134,7 +134,7 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
 - (void)pick:(NSMenuItem *)sender {
     NSWindow *w=current();
     if (NSApp.modalWindow || w.attachedSheet) return;
-    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7] containsObject:@(sender.tag)]) return;
+    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7,@311] containsObject:@(sender.tag)]) return;
     if (host_of(w) && [(id<NSTextInputClient>)blood_ui_editor_view(host_of(w)) hasMarkedText]) return;
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
@@ -145,11 +145,15 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
 }
 @end
 
+#include "services.inc"
 #include "app_menus.inc"
 
 static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
     (void)me; (void)what; (void)app;
-    for (NSURL *u in urls) if (u.isFileURL) add(2, 0, 0, u.path);
+    for (NSURL *u in urls) {
+        if (u.isFileURL) add(2,0,0,u.path);
+        else if ([u.scheme.lowercaseString isEqual:@"simplemd-blood"]) add(27,0,0,u.absoluteString);
+    }
 }
 
 static BOOL reopen(id me, SEL what, NSApplication *app, BOOL seen) {
@@ -216,6 +220,10 @@ void sm_start(uint32_t testing) {
                 }];
         }
         target = [SmTarget new];
+        if (desktopServices()) {
+            [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification
+                object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; add(26,0,0,nil); }];
+        }
         listenForWindows();
         Class c = objc_getClass("UiAppDelegate");
         class_replaceMethod(c,@selector(applicationDockMenu:),(IMP)dockForApp,"@@:@");
@@ -230,7 +238,11 @@ uint32_t sm_increase_contrast(void) {
 }
 
 uint32_t sm_always_scroll(void) { return NSScroller.preferredScrollerStyle==NSScrollerStyleLegacy; }
-uint32_t sm_reduce_motion(void) { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+uint32_t sm_reduce_motion(void) {
+    const char *setting=getenv("SIMPLEMD_BLOOD_TEST_REDUCE");
+    if (privateFind && setting && getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) return !strcmp(setting,"1");
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
 
 uint64_t sm_seconds(void) { return (uint64_t)time(NULL); }
 
@@ -400,8 +412,7 @@ void sm_place(uint64_t host, const float *f, size_t n) {
         if (!w || n < 4) return;
         NSRect r = NSMakeRect(f[0], f[1], f[2], f[3]);
         for (NSScreen *s in NSScreen.screens) {
-            NSRect in = NSIntersectionRect(s.visibleFrame, r);
-            if (in.size.width > 120 && in.size.height > 80) { [w setFrame:r display:NO]; return; }
+            if (usablePosition(r,s.visibleFrame)) { [w setFrame:r display:NO]; return; }
         }
     }
 }
@@ -515,6 +526,10 @@ void sm_popup_show(uint64_t host, float x, float y) {
     }
 }
 
+static void openSelection(NSArray<NSURL *> *urls) {
+    for (NSURL *url in urls) if (url.isFileURL) add(2,0,0,url.path);
+}
+
 void sm_open_panel(void) {
     @autoreleasepool {
         if (testBoard) {
@@ -522,10 +537,22 @@ void sm_open_panel(void) {
             panelPath = nil;
             return;
         }
+        if (privateFind) {
+            NSDictionary *env=NSProcessInfo.processInfo.environment;
+            NSString *root=env[@"SIMPLEMD_BLOOD_EDIT_ONLY"];
+            if (![root.lastPathComponent isEqual:@"session-proof"]) return;
+            NSMutableArray *files=[NSMutableArray new];
+            for (NSString *name in [env[@"SIMPLEMD_BLOOD_TEST_PANEL"] componentsSeparatedByString:@"\n"]) {
+                if (!name.length || ![name.lastPathComponent isEqual:name] || [name hasPrefix:@"."]) continue;
+                [files addObject:[NSURL fileURLWithPath:[root stringByAppendingPathComponent:name]]];
+            }
+            openSelection(files);
+            return;
+        }
         NSOpenPanel *p = NSOpenPanel.openPanel;
         p.allowsMultipleSelection = YES;
         [p beginWithCompletionHandler:^(NSModalResponse r) {
-            if (r == NSModalResponseOK) for (NSURL *u in p.URLs) if (u.isFileURL) add(2, 0, 0, u.path);
+            if (r == NSModalResponseOK) openSelection(p.URLs);
         }];
     }
 }
@@ -541,7 +568,11 @@ uint32_t sm_open_link(const uint8_t *url, size_t n) {
 }
 
 void sm_reveal(const uint8_t *path, size_t n) {
-    @autoreleasepool { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:text_of(path, n)]]]; }
+    @autoreleasepool {
+        NSArray *urls=@[[NSURL fileURLWithPath:text_of(path,n)]];
+        if (privateFind) { fprintf(stderr,"reveal: %s\n",[urls.firstObject path].UTF8String); return; }
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
+    }
 }
 
 uint64_t sm_file_url(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
@@ -703,6 +734,29 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
         }
         NSView *v = blood_ui_editor_view(host);
         NSString *step = text_of(a, n), *value = text_of(b, m);
+        if ([step isEqual:@"mode-contrast"]) {
+            SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+            SmModeCell *cell=(SmModeCell *)bar.modes.cell;
+            return cell && cell.highContrast && !bar.modes.hidden && bar.modes.selectedSegment==value.integerValue;
+        }
+        if ([step isEqual:@"mode-key"] || [step isEqual:@"mode-focus"]) {
+            SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
+            SmModes *modes=bar.modes;
+            if (!modes || modes.hidden || bar.hidden) return 0;
+            if ([step isEqual:@"mode-focus"])
+                return w.firstResponder==modes && modes.selectedSegment==value.integerValue;
+            if (![w makeFirstResponder:modes]) return 0;
+            [modes keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0
+                windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:value.intValue]];
+            return 1;
+        }
+        if ([step isEqual:@"ax-choice"] || [step isEqual:@"ax-task"]) {
+            id<NSAccessibility> focus=[v accessibilityFocusedUIElement];
+            if (!focus || !focus.accessibilityFocused) return 0;
+            if ([step isEqual:@"ax-choice"]) return [focus.accessibilityRole isEqual:NSAccessibilityRowRole] &&
+                focus.accessibilitySelected && [focus.accessibilityLabel isEqual:value];
+            return [focus.accessibilityRole isEqual:NSAccessibilityCheckBoxRole] && [focus.accessibilityTitle isEqual:value];
+        }
         if ([step isEqual:@"toolbar"]) {
             SmToolbar *bar=objc_getAssociatedObject(w,&toolbarKey);
             NSInteger width=value.integerValue;

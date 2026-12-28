@@ -1,0 +1,33 @@
+namespace app
+
+test "manual and scheduled checks both require the release, signature and metadata" {
+    for flags in 0..8u64 {
+        for manual in [true,false] {
+            let u=Update { packaged:flags&1!=0,signed:flags&2!=0,metadata:flags&4!=0 }
+            assert u.check(100,manual,true)==(flags==7)
+            if flags!=7 { assert u.stage==.Idle && u.previous==0 }
+        }
+    }
+}
+
+test "the daily update gate, check deadline and default Later decision use separate clocks" {
+    let u=Update { packaged:true,signed:true,metadata:true,previous:100 }
+    assert !u.check(99,false,true) && !u.check(86499,false,true) && !u.check(86500,false,false)
+    assert u.check(86500,false,true)
+    assert !u.check(86501,true,true)
+    u.expire(86559)
+    assert u.busy()
+    u.expire(86560)
+    assert u.stage==.Failed && u.check(86561,true,false)
+    assert u.label(86561)=="Checking…" && u.label(86562)=="Checking for updates…"
+    assert !u.prepare(86563,true)
+    u.stage=.Downloading
+    assert u.busy() && !u.check(86564,true,true) && !u.prepare(86564,true)
+    u.stage=.Ready
+    assert !u.prepare(86565) && u.stage==.Ready
+    assert u.prepare(86566,true) && u.busy() && !u.check(86567,true,true)
+    u.expire(86625)
+    assert u.busy()
+    u.expire(86626)
+    assert u.stage==.Failed && !u.busy()
+}

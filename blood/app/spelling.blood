@@ -2,21 +2,25 @@ namespace app
 
 fn Pane.check_spelling(mut p: Pane, s: session.Session, now: u64) -> u64 needs { Mac } {
     if !p.editor.spelling || p.editor.marked.at != ui.MAC_NONE || p.editor.source.rows.is_empty() { return 86_400_000 }
-    let top = p.editor.source.top
-    let end = p.editor.source.rows[p.editor.source.rows.len()-1].to
-    if s.rev() != p.editor.spell_rev || top != p.editor.spell_top || end != p.editor.spell_end {
+    let spans=visible_prose_rows(p.editor.source)
+    if s.rev() != p.editor.spell_rev || spans!=p.editor.spell_rows {
         p.editor.errors.clear()
         p.editor.spell_rev = s.rev()
-        p.editor.spell_top = top
-        p.editor.spell_end = end
+        p.editor.spell_rows = move spans
         p.editor.spell_at = now + 650
     }
     if p.editor.spell_at == 0 { return 86_400_000 }
     if now < p.editor.spell_at { return p.editor.spell_at-now }
     p.editor.spell_at = 0
-    if top >= end || end-top > 32768 { return 86_400_000 }
     let positions = Vec.filled<u64>(512,0)
-    for r in spelling_ranges(s.tree(),s.text(),top,end) {
+    let left=32768u64
+    let prose: Vec<text.Span>=[]
+    for span in p.editor.spell_rows {
+        if span.to-span.from>left { break }
+        left-=span.to-span.from
+        for r in spelling_ranges(s.tree(),s.text(),span.from,span.to) { prose.push(r) }
+    }
+    for r in prose {
         let buf = positions.items.slice_mut(0,positions.len())
         let n = Mac.spelling(s.text().bytes(r.from,r.to),mut buf)
         let base = s.text().utf16_at(r.from)
@@ -28,6 +32,22 @@ fn Pane.check_spelling(mut p: Pane, s: session.Session, now: u64) -> u64 needs {
     }
     p.dirty = true
     86_400_000
+}
+
+// Layout keeps extra rows for scrolling. Never send those or folded text
+// to the spelling service. Merge adjacent rows so words can span wraps.
+fn visible_prose_rows(source: page.Source) -> Vec<text.Span> {
+    let spans: Vec<text.Span>=[]
+    let previous=0u64
+    for row in source.rows {
+        if row.y>=source.height { break }
+        if row.y+source.pitch<=0.0 { continue }
+        if spans.is_empty() || row.number>previous+1 {
+            spans.push(text.Span { from:row.from,to:row.to })
+        } else { spans[spans.len()-1].to=row.to }
+        previous=row.number
+    }
+    move spans
 }
 
 // The native reply belongs to one revision. Its range must still end at

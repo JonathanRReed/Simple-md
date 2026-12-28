@@ -44,14 +44,22 @@ static NSButton *defaultButton;
 @implementation SmTarget (Associations)
 - (void)requestDefault:(id)sender {
     (void)sender;
-    if (privateFind) add(23,1,0,nil);
+    add(23,1,0,nil);
 }
 @end
+
+static NSButton *registrationButton(void) {
+    if (!defaultButton) {
+        defaultButton=[NSButton buttonWithTitle:@"" target:target action:@selector(requestDefault:)];
+        defaultButton.hidden=YES;
+    }
+    return defaultButton;
+}
 
 void sm_default_button(uint32_t status) {
     if (!defaultButton && !status) return;
     @autoreleasepool {
-        if (!defaultButton) defaultButton=[NSButton buttonWithTitle:@"" target:target action:@selector(requestDefault:)];
+        registrationButton();
         if (defaultButton.tag==status && defaultButton.title.length) return;
         defaultButton.tag=status;
         defaultButton.hidden=status==0;
@@ -71,7 +79,7 @@ uint32_t sm_default_action(uint32_t action) {
 @implementation SmSettingsWindow
 - (void)becomeKeyWindow {
     [super becomeKeyWindow];
-    if (privateFind) add(23,0,0,nil);
+    add(23,0,0,nil);
 }
 - (void)cancelOperation:(id)sender { [self performClose:sender]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
@@ -371,7 +379,7 @@ static SmPreferences *preferences;
     _more = extra;
     extra.hidden = YES;
     [_groups[0] addArrangedSubview:extra];
-    if (defaultButton) [_groups[0] addArrangedSubview:defaultButton];
+    [_groups[0] addArrangedSubview:registrationButton()];
     [_config.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
     NSView *space=[NSView new];
     [space setContentHuggingPriority:NSLayoutPriorityDefaultLow-1 forOrientation:NSLayoutConstraintOrientationVertical];
@@ -391,6 +399,15 @@ static NSImage *swatch(const uint32_t *colors) {
         [accent setFill]; NSRectFill(NSMakeRect(3,5,8,2));
         return YES;
     }];
+}
+
+void sm_service_notice(const uint8_t *message,size_t length) {
+    @autoreleasepool {
+        if (!preferences.window.isKeyWindow) return;
+        preferences.notice.stringValue=text_of(message,length);
+        preferences.notice.hidden=NO;
+        [preferences fitControls];
+    }
 }
 
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,

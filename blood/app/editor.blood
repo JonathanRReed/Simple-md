@@ -30,8 +30,7 @@ struct Editor {
     spelling: bool = true
     errors: Vec<text.Span> = []
     spell_at: u64 = 0
-    spell_top: u64 = 0
-    spell_end: u64 = 0
+    spell_rows: Vec<text.Span> = []
     spell_rev: u64 = 0
     stop_blink: u64 = 0
     search: bool = false

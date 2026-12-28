@@ -1,0 +1,55 @@
+namespace app
+
+// Release builds supply the verified package and metadata. No transport or
+// installer is shipped here, so the app leaves both actions out of the menu.
+@derive(Copy,Eq)
+enum UpdateStage { Idle, Checking, Current, Offline, Failed, Downloading, Ready, Preparing }
+
+@derive(Copy,Eq)
+struct Update {
+    packaged:bool=false
+    signed:bool=false
+    metadata:bool=false
+    stage:UpdateStage=.Idle
+    manual:bool=false
+    started:u64=0
+    previous:u64=0
+}
+
+fn Update.busy(u:Update) -> bool {
+    u.stage==.Checking || u.stage==.Downloading || u.stage==.Preparing
+}
+
+fn Update.check(mut u:Update,now:u64,manual:bool,automatic:bool) -> bool {
+    if !u.packaged || !u.signed || !u.metadata || u.busy() || u.stage==.Ready { return false }
+    if !manual && (!automatic || (u.previous!=0 && now.saturating_sub(u.previous)<86_400)) { return false }
+    u.started=now
+    u.previous=now
+    u.manual=manual
+    u.stage=.Checking
+    true
+}
+
+fn Update.expire(mut u:Update,now:u64) {
+    if (u.stage==.Checking || u.stage==.Preparing) && now.saturating_sub(u.started)>=60 { u.stage=.Failed }
+}
+
+fn Update.label(u:Update,now:u64) -> str {
+    match u.stage {
+        .Idle => "Check for Updates…"
+        .Checking => if u.manual && now.saturating_sub(u.started)>=1 { "Checking for updates…" } else { "Checking…" }
+        .Current => "Up to Date"
+        .Offline => "You're offline."
+        .Failed => "Could not update SimpleMD Blood."
+        .Downloading => "Downloading…"
+        .Ready => "Ready to Install"
+        .Preparing => "Preparing to Restart…"
+    }
+}
+
+fn Update.prepare(mut u:Update,now:u64,confirmed:bool=false) -> bool {
+    if u.stage!=.Ready || !confirmed { return false }
+    u.stage=.Preparing
+    u.started=now
+    true
+}

@@ -21,8 +21,12 @@ with tempfile.TemporaryDirectory() as tmp:
     note.write_text(raw)
     word=root/"word.md"
     word.write_text("Harbor")
+    drop=root/"drop.md"
+    drop.write_text("Harbor")
+    text=root/"port.txt"
+    text.write_text("Passenger")
     linked=root/"linked.md"
-    linked.write_text("[![Hill](Moon%20hill.png)](peer.md)")
+    linked.write_text("[![Hill](Moon%20hill.png)](peer.md)\n\n[Guide](port.txt)")
     steps=root/"steps"
     steps.write_text("\n".join([
         f"open {note}", "reader-idle", "at Local", "right 18", "table-board peer.md",
@@ -38,10 +42,14 @@ with tempfile.TemporaryDirectory() as tmp:
         "right 13", "carets 0,"+str(len(raw)), "right 10", "popup-check 57 1 Cut","popup-check 10 1 Copy",
         "table-board "+raw.replace("\n",";"),f"open {linked}", "reader-idle", "inside-image",
         "right 18","table-board peer.md","popup-check 202 1 View Image","popup-check 200 1 Copy Image Address",
-        "cmd q","quit?"]))
+        "inside-image", "right 198", f"shown {peer}", "at Across",
+        f"open {linked}",f"shown {linked}","at Guide","right 198",f"shown {text}","at Passenger",
+        f"open {drop}","menu 51","carets 0,0",f"drop {picture}","editor-value ![](Moon%20hill.png)Harbor",
+        "cmd z","editor-value Harbor","cmd q","quit?"]))
     result=subprocess.run([sys.argv[1],"--window-drive",steps],env=dict(os.environ,
         SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
         timeout=24,capture_output=True,text=True)
     if result.returncode: sys.exit(result.stderr)
     assert note.read_text()==raw and peer.read_text()=="# Across"
+    assert word.read_text()==drop.read_text()=="Harbor" and text.read_text()=="Passenger"
 print("Read, editor, local image and link menus passed")

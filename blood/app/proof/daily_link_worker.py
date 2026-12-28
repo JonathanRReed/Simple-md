@@ -20,6 +20,10 @@ with tempfile.TemporaryDirectory() as tmp:
         run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"profile"),
             SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=12,capture_output=True,text=True)
         assert not run.returncode,(actions,run.stderr[-400:])
+    from time import monotonic
+    started=monotonic()
+    check(note,"link-worker stall","notice-is Link check timed out.")
+    assert 2.49 <= monotonic()-started < 4.9
     check(damaged,"link-state disabled")
     check(peer,"menu 98","link-state complete","picker-label No broken local links")
     check(note,"link-worker closed","notice-is Link check failed. The worker is unavailable.")

@@ -128,13 +128,12 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     }
     if hi<lo { problem(mut d,a.header,"expected a task")
         return }
-    let spacing = calendar_step(cal,hi-lo)
-    let ticks = ((hi-lo)/spacing).to_f32()
-    let tick_width = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
-    let span = if ticks<=9.0 { std.num.max(820.0,ticks*tick_width) } else { 820.0 }
+    // The grid already suppresses dates that would touch. Keep the
+    // chart near reading width and let short labels sit beside the bar.
+    let span = std.num.max(420.0,590.0-gutter)
     // A small increase in plot width can keep a short task name on its
     // bar. Bound it so a tiny milestone cannot stretch the whole chart.
-    let limit = span*1.16
+    let limit = span+28.0
     let pos: u64 = 0
     for task in tasks {
         if task.role!="task" { continue }

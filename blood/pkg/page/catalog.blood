@@ -1,0 +1,76 @@
+namespace page
+
+// Only literal, complete records. A call, spread, missing name or unrecognized
+// field keeps the original component visible instead of inventing a partial row.
+fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
+    let label=c.captions.get_view(at) ?? { return .None }
+    if label.records=="" { return .None }
+    let i=c.last_start(at)
+    if i==0 || c.frames[i-1].after!=at+trimmed(src).len() || c.frames[i-1].body!=c.frames[i-1].after { return .None }
+    let key=label.records
+    let local: Map<str,str>=Map.new()
+    if key.starts_with("[") {
+        read_data(mut local,"items",std.bytes.of_str(key))
+        return record_table(local,"items",at,c.frames[i-1].after)
+    }
+    if key.starts_with(":") || key.contains("(") { return .None }
+    record_table(c.values,key,at,c.frames[i-1].after)
+}
+
+priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<Shown> {
+    let count=std.num.parse_u64(values.lookup(":$key") ?? "") ?? { return .None }
+    if count==0 || count>128 { return .None }
+    let fields: Vec<str>=[]
+    let titles: Vec<str>=[]
+    let known=0u64
+    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("default","Default"),
+        ("defaultValue","Default value"),("description","Description"),("href","Link")] {
+        let present=0u64
+        for n in 0..count {
+            if values.contains("$key.$n.$field") { present+=1 }
+        }
+        if field=="name" && present!=count { return .None }
+        if present==0 { continue }
+        known+=present
+        fields.push(field.clone())
+        titles.push(title.clone())
+    }
+    let all=0u64
+    values.for_each { k,_ => if k.starts_with("$key.") || k.starts_with(":$key.") { all+=1 } }
+    if all!=known { return .None }
+    let out=Shown.new()
+    let cells: Vec<Cell>=[]
+    for row in 0..=count {
+        for col in 0..fields.len() {
+            let value=if row==0 { titles[col].clone() } else { values.lookup("$key.${row-1}.${fields[col]}") ?? "" }
+            if value.len()>4096 || (col==0 && value.trim()=="") { return .None }
+            let from=out.here()
+            out.text.push_str(value)
+            cells.push(Cell { from,to:out.here(),align:0,head:row==0,source:at })
+            out.text.push_byte('\t')
+        }
+        out.text.push_byte('\n')
+        if out.here()>65536 { return .None }
+    }
+    out.dress(Look { to:0,bits:0 })
+    out.map.push(Stretch { at:0,from:at,len:(end-at).to_u32(),same:false })
+    out.pieces.push(Piece { from:0,to:out.here(),part:.Table { columns:fields.len().to_u32(),cells,first:true,last:true } })
+    .Some(move out)
+}
+
+fn snippet_file(path: str) -> bool {
+    for ext in [".ts",".tsx",".js",".jsx",".css",".py",".swift",".rs",".go",".sh",".html",".txt"] {
+        if path.ends_with(ext) { return true }
+    }
+    false
+}
+
+pub fn Include.snippet(mut item: Include,raw: [u8]) {
+    let out=Shown.new()
+    out.add(raw,0,0,Look { to:0,bits:0 })
+    let parts=item.file.split(".")
+    let language=parts[parts.len()-1].clone()
+    out.pieces.push(Piece { imported:true,part:.Code { filename:item.file.clone(),language,first:true,last:true },from:0,to:out.here() })
+    out.map.clear()
+    item.preview=.Some(move out)
+}

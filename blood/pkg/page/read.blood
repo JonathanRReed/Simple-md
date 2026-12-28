@@ -531,16 +531,17 @@ priv fn finish(mut r: Reader) {
 }
 
 /// The parts of the entry `from..to`. `leaf` is the block it is a slice of, with its kind, value and start.
-pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false) -> Shown {
+pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false, plain_code:bool=false) -> Shown {
     let src = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
+        if catalog(facts.components,from,src) is .Some(table) { return table }
         if included(facts,from) is .Some(child) { return child }
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
         markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, writing)
-        markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors)
+        markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors, plain_code)
         markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
         markdown.HTML => read_html(tree, src, facts, from, to)
         markdown.FRONT => read_front(tree, src, facts, leaf, from, to, last)
@@ -630,7 +631,7 @@ priv fn is_formula(s: Shown, from: u32, to: u32) -> bool {
     false
 }
 
-priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme) -> Shown {
+priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, plain_code:bool) -> Shown {
     let out = Shown.new()
     let info = ""
     // The name of the language stands in the first line, also for a later slice.
@@ -654,7 +655,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         } else if t.kind >= markdown.TAB1 && t.kind <= markdown.TAB3 { out.add("   "[0..(t.kind - markdown.TAB1 + 1).to_u64()], t.from, t.to - t.from, Look { to: 0, bits: 0 }) }
     }
     if last && out.text.len() > 0 && out.text.view_of()[out.text.len() - 1] == '\n' { out.text.truncate(out.text.len() - 1) }
-    out.looks = color_code(now, out.text, language, leaf, from, rules, colors)
+    out.looks = color_code(now, out.text, if plain_code { "" } else { language.clone() }, leaf, from, rules, colors)
     let here = out.here()
     let diagram = language.lower() == "mermaid"
     if diagram && leaf.from == from && last { out.pieces.push(Piece { part: .Diagram { language: language.clone() }, from: 0, to: here }) } else if info.trim().lower() == "math" && leaf.from == from && last {

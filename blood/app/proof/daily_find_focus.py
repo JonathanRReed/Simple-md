@@ -22,7 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
         actions += ["field-value one", "editor-value one two three", "cmd-shift Z", "field-value two",
                     "menu-check 62 0 0 0 Bold", "cmd b", "menu 62", "editor-value one two three",
                     "field-value two", "menu 13", "menu 10", "table-board two", "menu 57", "field-value",
-                    "menu 12", "field-value two", "editor-value one two three", "menu 79",
+                    "menu 12", "field-value two", "menu 13", "menu 57", "field-value", "menu-check 162 1 0 0 Paste as Plain Text", "invoke 162", "field-value two",
+                    "editor-value one two three", "menu 79",
                     "menu-check 62 1 0 0 Bold", "cmd q", "quit?"]
         steps.write_text("\n".join(actions))
         run = subprocess.run([sys.argv[1], "--window-drive", steps],env=env,timeout=18,capture_output=True,text=True)

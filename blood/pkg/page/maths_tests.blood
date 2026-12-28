@@ -1,0 +1,60 @@
+namespace page
+
+test "math.units use roman letters, thin spaces and powers without changing stored text" {
+    for raw in ["\\qty{9.81}{\\metre\\per\\second\\squared}","\\SI{32}{ft/s}","\\unit{\\kilo\\gram}","\\si{\\micro\\second}"] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert formula_document("\\qty{3}{\\unknown}",19.0,0.43) is .None
+    assert formula_document("\\metre",19.0,0.43) is .None
+}
+
+test "math.find each formula as a selectable object in page order" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let raw="test $\\text{Test}+x$ test\n\n```math\n\\text{test}\n```"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let q=Search.new("test",false)
+        p.search_on(tree,doc.text(),mut q,4096)
+        assert p.matches.len()==4
+        assert p.matches[1].from==5 && p.matches[1].to==20
+        assert p.matches[2].from==21 && p.matches[3].from>22
+        let voice=false
+        for v in p.voices() { if v.label.contains("\\text{Test}") { voice=true } }
+        assert voice
+    }
+}
+
+test "math.static exports keep the TeX structure and escape every text node" {
+    for (raw,tag) in [("\\frac{x}{y}","<mfrac>"),("\\sqrt{x}","<msqrt>"),("\\hat{x}","<mover>"),
+                      ("\\begin{cases}1&x>0\\\\0&x<0\\end{cases}","<mtable>"),
+                      ("\\begin{aligned}x&=1\\\\y&=2\\end{aligned}","<mtr>"),
+                      ("\\textcolor{red}{\\cancel{x}}","updiagonalstrike"),
+                      ("\\qty{12}{m/s}","<mspace"),("\\sum_{i=1}^n i","<munderover>")] {
+        let html=mathml(raw,true)
+        assert html.contains(tag) && html.ends_with("</math>")
+    }
+    let text=mathml("\\text{<script>}",false)
+    assert text.contains("&lt;script&gt;") && !text.contains("<script")
+    assert mathml("\\href{bad}{x}",false)==""
+}
+
+test "math.TeX spaces the binary sign and relation on both sides but keeps unary minus tight" {
+    let options=math.tex.LayoutOptions.inline(18.0)
+    let a=math.tex.typeset("a",options)?
+    let b=math.tex.typeset("b",options)?
+    for (op,gap) in [("-",8.0f32),("=",10.0f32)] {
+        let mark=math.tex.typeset(op,options)?
+        let row=math.tex.typeset("a${op}b",options)?
+        assert std.f32.abs(row.width-a.width-b.width-mark.width-gap)<0.01
+    }
+    let minus=math.tex.typeset("-",options)?
+    let negative=math.tex.typeset("-b",options)?
+    assert std.f32.abs(negative.width-minus.width-b.width)<0.01
+}

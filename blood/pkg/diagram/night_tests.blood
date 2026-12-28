@@ -1,0 +1,98 @@
+namespace diagram
+
+test "diagram.sankey reads CSV labels without splitting names or accepting stray quotes" {
+    let d=example("sankey-beta\nEast,\"Pier, \"\"north\"\"\",7\n\"Pier, \"\"north\"\"\",West,7")
+    assert d.error=="" && d.scene.labels.len()==3
+    assert d.items[0].target=="Pier, \"north\"" && d.items[0].target==d.items[1].id
+    for bad in ["A,\"Dock,1","A,\"Dock\"tail,1","A,B,2,3"] {
+        assert example("sankey-beta\n$bad").line==2
+    }
+}
+
+test "diagram.class fan leaves a lane for each multiplicity" {
+    let raw="classDiagram\n"
+    for i in 0..5 { raw.push("Shelf \"1\" o-- \"*\" Book$i : holds\nBook$i : +String title\n") }
+    for theme in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let style=theme.clone()
+        style.font_pt=16.0
+        let d=render(raw,style,mermaid.HeadlessMeasure {})
+        assert d.error=="" && d.scene.edges.len()==5
+        assert (d.scene.labels.filter { l => l.text=="1" || l.text=="*" }).len()==10
+    }
+}
+
+test "diagram.kanban wraps the long card alone and preserves the title for copying" {
+    let name="Return the borrowed book before taking the morning bus"
+    let raw="kanban\n  Queue\n    a[$name]\n    Read\n    Lock\n  Ready\n    Send\n  Later\n    File"
+    let d=example(raw)
+    assert d.error=="" && d.items[1].text==name && d.scene.width<=700.0
+    let labels=d.scene.labels
+    let n=labels.len()
+    assert n>d.items.len() && labels[n-5].text=="Lock"
+    assert labels[n-5].y-labels[n-6].y<50.0
+}
+
+test "diagram.timeline stacks long chronologies unless the author specified LR" {
+    let rows="\nSpring : Bird migration : Coastal survey\nSummer : Forest recovery\nFall : Count the local population again\nWinter : Write up results"
+    let d=example("timeline$rows")
+    let wide=example("timeline LR$rows")
+    assert d.error=="" && wide.error=="" && d.items.len()==9
+    assert d.scene.width<700.0 && wide.scene.width>700.0
+    assert d.scene.labels[1].y+d.scene.labels[1].h<d.scene.labels[2].y
+}
+
+test "diagram.journey keeps every score and participant in a narrow plot" {
+    let d=example("journey\nsection Visit\n${"Take the next tour: 3: Sam, Ann\n".repeat(10)}")
+    assert d.error=="" && d.scene.width<=700.0 && d.items.len()==10
+    assert (d.scene.labels.filter { l => l.text=="Sam, Ann" }).len()==10
+    assert d.scene.labels[6].y<d.scene.labels[8].y
+}
+
+test "diagram.packet sizes a single word by occupied bits and still fits long ticks" {
+    let a=example("packet\n0-7: \"Code\"")
+    let b=example("packet\n0-31: \"Code\"")
+    assert a.error=="" && b.error=="" && a.scene.width<b.scene.width && b.scene.width<700.0
+    assert a.scene.labels[1].text=="7" && b.scene.labels[1].text=="31"
+}
+
+test "diagram.gantt leaves room for the date axis inside the page" {
+    let d=example("gantt\nBuild :a, 2026-05-11, 10d\nShip :after a, 1d")
+    assert d.error=="" && d.scene.width<700.0 && d.scene.labels.len()>2
+}
+
+test "diagram.quadrant dense points share a compact key with no leader lines through text" {
+    let raw="quadrantChart\n"
+    for i in 0..15 { raw.push("Desk $i: [0.${2+i%5}, 0.${2+i/5}]\n") }
+    let d=example(raw)
+    assert d.error=="" && d.scene.height<720.0 && d.scene.strokes.len()==2
+    assert d.items.len()==15 && d.scene.labels.len()==30
+    assert d.scene.labels[29].text=="15  Desk 14"
+}
+
+test "diagram.flowchart wraps wide fork labels without rotating the diagram" {
+    let raw="flowchart TB\n"
+    for i in 0..7 { raw.push("P --> U$i[Transfer at platform $i] --> Q\n") }
+    let d=example(raw)
+    assert d.error=="" && d.scene.width<1000.0 && d.scene.nodes.len()==9
+    assert d.scene.nodes[1].lines.len()>1 && d.scene.nodes[0].rect.y<d.scene.nodes[1].rect.y
+}
+
+test "diagram.git vertical single lane uses one line per untagged commit" {
+    let d=example("gitGraph TB:\n${"commit\n".repeat(14)}")
+    assert d.error=="" && d.scene.nodes.len()==14 && d.scene.height<800.0
+    assert d.scene.labels[0].y+d.scene.labels[0].h<d.scene.labels[1].y
+}
+
+test "diagram.architecture compresses a long single row while preserving text and ports" {
+    let raw="architecture-beta\n"
+    for i in 0..8 { raw.push("service n$i(server)[Press $i]\n") }
+    for i in 0..7 { raw.push("n$i:R --> L:n${i+1}\n") }
+    let d=example(raw)
+    assert d.error=="" && d.scene.nodes.len()==8 && d.scene.edges.len()==7
+    assert d.scene.width<890.0
+}
+
+test "diagram.quadrant rejects a bad row after a valid point" {
+    let d=example("quadrantChart\nEarly: [0.3,0.5]\nLate")
+    assert d.line==3 && d.error.contains("label")
+}

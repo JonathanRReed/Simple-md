@@ -15,6 +15,21 @@
 | Work per typed letter, p95 | at most 0.47 ms, 5 MB file | 1.2 to 1.5 ms, 100,000 characters | 600 letters, not the same file |
 | App size | 3.7 MB | 274 MB | |
 
+## December 27
+
+Same method, load 8 to 13. The start used a build with timing marks (7d6239be and later work), the memory the app of 016e2bac.
+
+| | Blood | 0.5.0 | |
+| --- | ---: | ---: | --- |
+| Launch to readable, small file | 159 ms (139 to 267) | 474 ms (402 to 836) | 10 pairs |
+| Launch to readable, 5 MB file | 178 ms | 515 ms | 3 pairs |
+| Memory, small file, 4 s after opening | 54 MiB, peak 169 while opening | 191 MiB | 2 and 10 runs |
+| Memory, 5 MB file | 68 MiB, peak 183 | 698 MiB | 2 and 3 runs |
+| Memory with `SIMPLEMD_BLOOD_DRAW=cpu` | 45 MiB small, 59 for 5 MB, no higher peak | | 2 runs each |
+| App size | 6.0 MB | 274 MB | |
+
+Blood's memory was read from the app without marks, at its own window driver, not in the paired runs.
+
 Correction: "ten files" means opened, without switching through them. After every one of ten native tabs has been shown, Blood needs 168 to 178 MiB ([how](../../pkg/paint/NUMBERS.md#ten-native-tabs)). The old app has not been measured that way.
 
 Medians. Memory is the footprint macOS charges, all processes together, 2 to 6 s after the first readable page.

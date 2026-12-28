@@ -14,6 +14,7 @@
 @property uint64_t focus;
 @property NSPoint start;
 @property BOOL dragging, after, highContrast;
+@property id escapeMonitor;
 @property NSUInteger dropIndex;
 @property NSColor *paper, *ink;
 @property NSTrackingArea *tracking;
@@ -154,11 +155,26 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
     NSUInteger i = [self index:[self convertPoint:e.locationInWindow fromView:nil]];
     if (e.buttonNumber==2 && i<self.count) add(11,(int32_t)self.tabs[i].number,0,nil);
 }
+- (void)endDrag {
+    if (_escapeMonitor) [NSEvent removeMonitor:_escapeMonitor];
+    _escapeMonitor=nil;
+    self.dragging=NO;
+    self.pressed=0;
+    self.needsDisplay=YES;
+}
+- (void)viewWillMoveToWindow:(NSWindow *)next {
+    if (!next) [self endDrag];
+    [super viewWillMoveToWindow:next];
+}
+- (BOOL)cancelDrag:(NSEvent *)key {
+    if (!self.dragging || key.keyCode!=53 || key.window!=self.window) return NO;
+    [self endDrag];
+    return YES;
+}
 - (void)mouseDown:(NSEvent *)e {
+    [self endDrag];
     self.start = [self convertPoint:e.locationInWindow fromView:nil];
     NSUInteger i = [self index:self.start];
-    self.pressed = 0;
-    self.dragging = NO;
     if (i==self.count) { add(1,3,host_of(self.window),nil); return; }
     if (i>=self.count) return;
     int32_t doc = (int32_t)self.tabs[i].number;
@@ -169,31 +185,39 @@ static NSString *shortName(SmTabs *bar, SmTab *tab) {
 - (void)mouseDragged:(NSEvent *)e {
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
     if (!self.pressed || hypot(p.x-self.start.x,p.y-self.start.y)<5) return;
+    if (!self.dragging && self.window) {
+        __weak SmTabs *strip=self;
+        self.escapeMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *key) {
+            return [strip cancelDrag:key] ? nil : key;
+        }];
+    }
     self.dragging=YES;
     self.dropIndex=[self index:p];
     if (self.dropIndex<self.count) self.after=p.x>=NSMidX([self tabRect:self.dropIndex]);
     self.needsDisplay=YES;
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (!self.pressed || !self.dragging) return;
-    self.dragging = NO;
+    NSUInteger pressed=self.pressed;
+    BOOL dropping=pressed && self.dragging;
+    [self endDrag];
+    if (!dropping) return;
     NSPoint p = [self.window convertPointToScreen:e.locationInWindow];
     self.needsDisplay=YES;
     NSPoint local=[self convertPoint:e.locationInWindow fromView:nil];
     if (NSPointInRect(local,self.bounds)) {
         NSUInteger i=[self index:local];
-        if (i<self.tabs.count && self.tabs[i].number!=self.pressed)
-            add(local.x>=NSMidX([self tabRect:i]) ? 22 : 21,(int32_t)self.pressed,host_of(self.window),@(self.tabs[i].number).stringValue);
+        if (i<self.tabs.count && self.tabs[i].number!=pressed)
+            add(local.x>=NSMidX([self tabRect:i]) ? 22 : 21,(int32_t)pressed,host_of(self.window),@(self.tabs[i].number).stringValue);
         return;
     }
     for (NSWindow *w in NSApp.orderedWindows) {
         if (w==self.window || !host_of(w) || !NSPointInRect(p,w.frame)) continue;
         SmTabs *bar = tabsFor(w);
         NSUInteger i = [bar index:[bar convertPoint:[w convertPointFromScreen:p] fromView:nil]];
-        add(12,(int32_t)self.pressed,host_of(w),i<bar.count ? @(bar.tabs[i].number).stringValue : nil);
+        add(12,(int32_t)pressed,host_of(w),i<bar.count ? @(bar.tabs[i].number).stringValue : nil);
         return;
     }
-    add(12,(int32_t)self.pressed,0,nil);
+    add(12,(int32_t)pressed,0,nil);
 }
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;

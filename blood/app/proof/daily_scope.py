@@ -23,8 +23,9 @@ with tempfile.TemporaryDirectory() as tmp:
     env=dict(os.environ,SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_HOME=str(home),
         SIMPLEMD_BLOOD_TEST_SPOTLIGHT="".join(str(p)+"\n" for p in paths),SIMPLEMD_BLOOD_DRAW="cpu")
 
-    def check(config,*actions):
+    def check(config,*actions,frame=""):
         (home/"state").unlink(missing_ok=True)
+        if frame: (home/"state").write_text(f"window = 0 0 {frame}\n")
         (home/"config").write_text(config)
         steps.write_text("\n".join([f"open {coast}","menu 35","type Coast",*actions]))
         run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=10)
@@ -37,7 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
           "menu 35","type Coast",two,"key 9 0","key 127 0","picker-query Coas",
           "key 9 0","type t","picker-query Coast","key 63233 0","key 13 0","source-bytes West")
     check("",one,"key 27 0","menu 37","type Coast","menu 35","picker-query Coast",one)
-    check("open-quickly-scope = everywhere\n",two,"to 374 214","key 13 0","source-bytes West")
+    check("open-quickly-scope = everywhere\n",two,"to 374 214","key 13 0","source-bytes West",frame="900 820")
+    check("open-quickly-scope = everywhere\n",two,"to 354 198","key 13 0","source-bytes West")
     check("open-quickly-scope = everywhere\n",two,"picker-row West coast.md","click","source-bytes West")
     check("open-quickly-scope = everywhere\n",two,"key 9 0","key 13 0",one)
     print("Session scope, config default, deduplication, exclusions and keyboard transfer passed")

@@ -322,7 +322,8 @@ fn service_group(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool {
         centers[i] = b.rects[child].center()
     }
     let dense = g.groups.len()>3 && g.nodes.len()>6
-    let gap_x: f32 = if dense { 26.0 } else { 52.0 }
+    let single=for row in rows { if row!=rows[0] { break false } } else { true }
+    let gap_x: f32 = if n>=6 && single { 22.0 } else if dense { 26.0 } else { 52.0 }
     let gap_y = gap_x
     for edge in b.local[id] {
         let label = b.tracks[edge.id].label

@@ -6,6 +6,8 @@ priv struct EvenLine { from: u32, to: u32, starts: Vec<u32>, xs: Vec<f32> }
 
 pub struct EvenState {
     priv sizes: Vec<f32>
+    capture: bool = false
+    styles: Map<u32,Vec<Run>> = Map.new()
     priv texts: Vec<Vec<EvenLine>>
     /// Texts that were not dropped yet.
     pub live: u64
@@ -27,6 +29,7 @@ pub layer Even(state: std.sync.Shared<std.sync.Mutex<EvenState>>): Shaper {
         if text.is_empty() || runs.is_empty() { return 0 }
         std.sync.Shared.with_mutex(state) { mut s =>
             let kept = even_lines(text, runs, s.sizes, width, how & KEEP_LINES != 0, mut lines)
+            if s.capture { s.styles.insert(s.texts.len().to_u32(),runs.to_vec()) }
             s.texts.push(kept)
             s.live += 1
             s.texts.len().to_u32() - 1
