@@ -59,6 +59,12 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
     p.items.push(Choice { title:name_of(path),hint,host,path:path.clone() })
 }
 
+// Translate only displayed shortcut labels, never a path or note.
+fn shortcut_label(key: str) -> str {
+    if std.os.target_os()!=0u8 { return key.clone() }
+    key.replace("⌘","Ctrl+").replace("⌥","Alt+").replace("⇧","Shift+").replace("⌃","Ctrl+")
+}
+
 fn MenuEntry.hint(e: MenuEntry) -> str {
     if e.key == "" { return "" }
     let out = ""
@@ -583,7 +589,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let (name_query,parent_query)=if p.kind==QUICK { quick_terms(item.title,p.query) } else { (p.query.clone(),"") }
         s.result_title(title,name_query,weight,ink,box(x,y,right-x-hint,ROW))
         if hint == 0.0 { y += 32.0; continue }
-        let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else { item.hint.clone() }
+        let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else if p.kind==PALETTE && item.tag!=0 { shortcut_label(item.hint) } else { item.hint.clone() }
         let width = s.measure_hint(detail,muted)
         s.result_title(detail,parent_query,400,muted,box(right-std.num.min(hint,width),y,hint,ROW),12.0)
         y += 32.0

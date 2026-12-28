@@ -7,15 +7,16 @@
 typedef struct { uint32_t kind; int32_t tag; uint64_t host,len; } SmOrder;
 #include "folders.inc"
 typedef struct Ink Ink;
-static void unavailable(const char *what) { fprintf(stderr,"%s isn't available on Linux yet\n",what); }
+static int offscreen;
+static void unavailable(const char *what);
 static void saving(void) { unavailable("Saving"); }
 
 uint64_t sm_cwd(uint8_t *out, size_t cap) { return getcwd((char *)out,cap) ? strlen((char *)out) : 0; }
 uint32_t sm_existing_export(const uint8_t *path, size_t n) { return 0; }
-uint64_t sm_stage_export(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) { unavailable("Stage export"); return 0; }
+uint64_t sm_stage_export(const uint8_t *dir, size_t n, uint8_t *out, size_t cap) { unavailable("Export"); return 0; }
 void sm_drop_export(const uint8_t *stage, size_t n) {  }
 uint32_t sm_publish_export(const uint8_t *input, size_t a, const uint8_t *out, size_t b, const uint8_t *stage, size_t c, uint32_t force) { return 0; }
-uint32_t sm_install_cli(const uint8_t *raw,size_t n) { unavailable("Install cli"); return 0; }
+uint32_t sm_install_cli(const uint8_t *raw,size_t n) { unavailable("Command installation"); return 1; }
 int32_t sm_wait_ticket(const uint8_t *path,size_t n) { return -1; }
 void sm_wait_closed(int32_t ticket) {  }
 void sm_stream_done(uint32_t failed) {  }
@@ -30,16 +31,14 @@ uint64_t sm_prepare_drag(const uint8_t *title,size_t n,uint32_t html,uint8_t *ou
 uint32_t sm_output_proof(void) { return 0; }
 uint32_t sm_progress(uint32_t action) { return 0; }
 uint32_t sm_retry_export(const uint8_t *reason, size_t n) { return 0; }
-uint64_t sm_export_panel(const uint8_t *root,size_t n,const uint8_t *prepared,size_t m,uint8_t *out,size_t cap) { return 0; }
-uint32_t sm_rich(const uint8_t *s,size_t n,const uint8_t *a,size_t m,uint32_t testing) { return 0; }
+uint64_t sm_export_panel(const uint8_t *root,size_t n,const uint8_t *prepared,size_t m,uint8_t *out,size_t cap) { unavailable("Export"); return 0; }
 uint32_t sm_copy_chart(const uint8_t *svg,size_t n,const uint8_t *rgba,size_t len, uint32_t w,uint32_t h,uint32_t testing) { unavailable("Copy chart"); return 0; }
-void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length, const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config, size_t pathLen, uint32_t section) { if(open) unavailable("Settings"); }
 uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) { saving(); return 0; }
 uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t missing) { saving(); return 0; }
 uint64_t sm_language(const uint8_t *raw, size_t n, uint8_t *out, size_t cap) { return 0; }
 uint32_t sm_image_budget(uint32_t reset) { return 0; }
 uint64_t sm_region(uint8_t *out, size_t cap) { return 0; }
-uint32_t sm_begin_pdf(float width, float height, const uint8_t *title, size_t n) { unavailable("Begin pdf"); return 0; }
+uint32_t sm_begin_pdf(float width, float height, const uint8_t *title, size_t n) { unavailable("PDF export"); return 0; }
 void sm_sheet(void) {  }
 void sm_band(float y, float top, float scale) {  }
 void sm_heading(const uint8_t *name, size_t n, const uint8_t *anchor, size_t m, float y) {  }
@@ -57,53 +56,24 @@ uint32_t sm_print(const uint8_t *data, size_t n) { unavailable("Print"); return 
 uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) { return 0; }
 void sm_png_bytes(uint8_t *out, size_t cap) {  }
 uint32_t sm_prefer(uint64_t host) { return 1; }
-void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, uint32_t ink, uint32_t sidebar) {  }
-void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint32_t flags, const uint8_t *label, size_t length) {  }
-void sm_tab_focus(uint64_t host, uint64_t number) {  }
-void sm_select_tab(uint64_t host, uint64_t number) {  }
 uint32_t sm_test_image(const uint8_t *path,size_t n,uint32_t panel) { return 0; }
 uint64_t sm_board_image(uint8_t *out,size_t cap) { return 0; }
-uint32_t sm_asset(const uint8_t *root,size_t n,const uint8_t *relative,size_t len,const uint8_t *bytes,size_t size) { unavailable("Asset"); return 0; }
+uint32_t sm_asset(const uint8_t *root,size_t n,const uint8_t *relative,size_t len,const uint8_t *bytes,size_t size) { unavailable("Image insertion"); return 0; }
 void sm_picker(uint64_t host, uint32_t open) {  }
 void sm_cancel_nearby(uint64_t host) {  }
-uint64_t sm_picture_start(const uint8_t *raw,size_t n) { unavailable("Picture start"); return 0; }
+uint64_t sm_picture_start(const uint8_t *raw,size_t n) { unavailable("Online pictures"); return 0; }
 uint32_t sm_picture_state(uint64_t token,uint32_t remove) { return 0; }
-uint32_t sm_field_action(uint64_t host, int32_t action) { return 0; }
-void sm_find_seed(uint64_t host, const uint8_t *data, size_t n) {  }
-void sm_find_count(uint64_t host, uint64_t at, uint64_t len) {  }
-void sm_search(uint64_t host, uint32_t open) {  }
-uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) { return 0; }
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
-uint32_t sm_search_chunk(uint64_t host, const uint8_t *data, size_t n, uint32_t last) { return 0; }
-uint64_t sm_matches(uint64_t host, uint64_t offset, uint64_t *positions, size_t cap) { return 0; }
-uint32_t sm_search_ready(uint64_t host) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
-uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap) { return 0; }
-void sm_wake(void) {  }
-void sm_start(uint32_t testing) { orders=g_async_queue_new(); }
+void sm_start(uint32_t testing) { orders=g_async_queue_new(); offscreen=testing==2; }
 uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAST")!=NULL; }
 uint32_t sm_always_scroll(void) { return 0; }
 uint32_t sm_reduce_motion(void) { return 0; }
 uint64_t sm_seconds(void) { return time(NULL); }
 uint32_t sm_accent(void) { return 0x2468ce; }
 uint32_t sm_dark(void) { return 0; }
-void sm_attach(uint64_t host) {  }
-void sm_show_follow(uint64_t host) {  }
-void sm_front(uint64_t host) {  }
-uint32_t sm_visible(uint64_t host) { return 0; }
 void sm_capture(uint64_t host) {  }
-void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path, size_t m) {  }
-void sm_zen(uint64_t host, uint32_t enabled) {  }
-float sm_top(uint64_t host) { return 0; }
-void sm_frame(uint64_t host, float *f, size_t n) {  }
-void sm_place(uint64_t host, const float *f, size_t n) {  }
-void sm_menu(const uint8_t *title, size_t n, int32_t at, uint32_t under) {  }
-void sm_menu_again(const uint8_t *title, size_t n) {  }
-void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {  }
-void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {  }
-void sm_recent(const uint8_t *paths, size_t n, int32_t clear) {  }
-void sm_popup(void) {  }
-void sm_popup_show(uint64_t host, float x, float y) {  }
+
 void sm_open_panel(void) { unavailable("Open dialog"); }
 uint32_t sm_open_link(const uint8_t *url, size_t n) { unavailable("Open link"); return 0; }
 void sm_reveal(const uint8_t *path, size_t n) { unavailable("Show in folder"); }
@@ -117,7 +87,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {  }
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) { return 0; }
 uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) { return 0; }
 uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) { saving(); return 0; }
-uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) { unavailable("Edit prompt"); return 0; }
+uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) { unavailable("This dialog"); return 0; }
 uint64_t sm_table_html(uint8_t *out, size_t cap) { return 0; }
 uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap) { unavailable("Image path"); return 0; }
 uint32_t sm_launch(void) {
@@ -147,3 +117,5 @@ int32_t sm_stdin_chunk(uint8_t *out,size_t cap) {
     return n ? (int32_t)n : -1;
 }
 #include "chart.inc"
+
+#include "desktop.inc"

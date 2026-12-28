@@ -89,8 +89,9 @@ fn Pane.start_action(mut p: Pane, r: page.Rect, label: str, key: str, symbol: st
     p.stage.quad(plain(r,r,page.solid(fill,255),0,CORNER),false)
     p.stage.symbol(symbol,r.x+PANEL,r.y+PANEL,FIELD,page.solid(p.theme.link,255),r,ICON,false)
     let _ = p.stage.say(label,r.x+36.0,r.y+25.0,LABEL,500,ink,r,false)
-    let width = p.stage.measure_hint(key,muted)
-    let _ = p.stage.say(key,r.x+r.w-PANEL-width,r.y+24.0,CAPTION,400,muted,r,false)
+    let shortcut=shortcut_label(key)
+    let width = p.stage.measure_hint(shortcut,muted)
+    let _ = p.stage.say(shortcut,r.x+r.w-PANEL-width,r.y+24.0,CAPTION,400,muted,r,false)
     p.buttons.push(Press { at:r,act })
 }
 

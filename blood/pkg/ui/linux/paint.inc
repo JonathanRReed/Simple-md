@@ -43,17 +43,42 @@ static void clip_to(cairo_t *cr,blood_f32x4 r) {
 static void icon(cairo_t *cr,IconRun r,const uint8_t *names,size_t len) {
     if((uint64_t)r.byte_off+r.byte_len>len) return;
     char *name=g_strndup((char*)names+r.byte_off,r.byte_len);
-    const char *mark=strstr(name,"checkmark")?"✓":strstr(name,"right")?"›":strstr(name,"left")?"‹":
-        strstr(name,"down")?"⌄":strstr(name,"up")?"⌃":strstr(name,"xmark")?"×":strstr(name,"plus")?"+":strstr(name,"info")?"ⓘ":"•";
     cairo_save(cr);
     clip_to(cr,r.clip);
     cairo_set_source_rgba(cr,r.rgba[0]/255.,r.rgba[1]/255.,r.rgba[2]/255.,r.rgba[3]/255.);
-    cairo_select_font_face(cr,"DejaVu Sans",0,0);
-    cairo_set_font_size(cr,r.rect[3]);
-    cairo_text_extents_t b;
-    cairo_text_extents(cr,mark,&b);
-    cairo_move_to(cr,r.rect[0]+(r.rect[2]-b.width)/2-b.x_bearing,r.rect[1]+(r.rect[3]-b.height)/2-b.y_bearing);
-    cairo_show_text(cr,mark);
+    cairo_translate(cr,r.rect[0],r.rect[1]);
+    cairo_scale(cr,r.rect[2]/16.,r.rect[3]/16.);
+    cairo_set_line_width(cr,1.6);
+    cairo_set_line_cap(cr,CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr,CAIRO_LINE_JOIN_ROUND);
+    if(!strcmp(name,"magnifyingglass")) {
+        cairo_arc(cr,6.6,6.6,5,0,2*M_PI);
+        cairo_move_to(cr,10.3,10.3);cairo_line_to(cr,14.4,14.4);
+    } else if(!strcmp(name,"folder")) {
+        cairo_move_to(cr,1,3);cairo_line_to(cr,6,3);cairo_line_to(cr,8,5);
+        cairo_line_to(cr,15,5);cairo_line_to(cr,15,13);cairo_line_to(cr,1,13);cairo_close_path(cr);
+    } else if(!strcmp(name,"doc.text") || !strcmp(name,"square.and.pencil")) {
+        cairo_rectangle(cr,3,1,10,14);
+        for(int y=5;y<12;y+=3) {cairo_move_to(cr,5.5,y);cairo_line_to(cr,10.5,y);}
+    } else if(strstr(name,"chevron") || strstr(name,"arrowtriangle")) {
+        cairo_translate(cr,8,8);
+        if(strstr(name,"down")) cairo_rotate(cr,M_PI_2);
+        if(strstr(name,"up")) cairo_rotate(cr,-M_PI_2);
+        if(strstr(name,"left")) cairo_rotate(cr,M_PI);
+        cairo_move_to(cr,-2.5,-5);cairo_line_to(cr,2.5,0);cairo_line_to(cr,-2.5,5);
+        if(strstr(name,"arrowtriangle")) cairo_fill(cr);
+    } else {
+        const char *mark=!strcmp(name,"checkmark")?"✓":!strcmp(name,"number")?"#":
+            !strcmp(name,"textformat")?"Aa":!strcmp(name,"xmark")?"×":
+            !strcmp(name,"command")?"›":strstr(name,"exclamation")?"!":"ⓘ";
+        cairo_select_font_face(cr,"DejaVu Sans",0,0);
+        cairo_set_font_size(cr,!strcmp(mark,"Aa")?12:16);
+        cairo_text_extents_t b;
+        cairo_text_extents(cr,mark,&b);
+        cairo_move_to(cr,(16-b.width)/2-b.x_bearing,(16-b.height)/2-b.y_bearing);
+        cairo_show_text(cr,mark);
+    }
+    cairo_stroke(cr);
     cairo_restore(cr); g_free(name);
 }
 uint64_t blood_ui_present_frame(uint64_t host,const QuadInst *quads,uint64_t qn,const TriInst *tris,uint64_t tn,
@@ -64,7 +89,7 @@ uint64_t blood_ui_present_frame(uint64_t host,const QuadInst *quads,uint64_t qn,
     if(!s) return 0;
     unsigned z=s->z;
     size_t size=4ULL*s->w*s->h;
-    if(!s->pixels) s->pixels=g_try_malloc0(size);
+    if(!s->pixels) s->pixels=allocate(&s->x,s->w,s->h);
     if(!s->pixels) return 0;
     PaintItem *list=g_new(PaintItem,qn+sn+np+1);
     cairo_surface_t *img=cairo_image_surface_create_for_data(s->pixels,CAIRO_FORMAT_ARGB32,s->w,s->h,4*s->w);
@@ -116,5 +141,6 @@ uint64_t blood_ui_present_frame(uint64_t host,const QuadInst *quads,uint64_t qn,
         }
     }
     cairo_destroy(cr); cairo_surface_destroy(img); g_free(list);
+    if(s->x.win) present(s);
     return 1;
 }
