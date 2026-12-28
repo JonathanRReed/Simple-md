@@ -71,7 +71,8 @@ fn old_profile(home:str) -> Option<OldProfile> needs { Mac } {
                 if keys[i]!="recents" { continue }
                 if values[i] is .List { items } {
                     for j in 0..items.len() {
-                        let path=items.get(j).as_str() ?? { continue }
+                        let raw=items.get(j).as_str() ?? { continue }
+                        let path=external_path(host_directory(),raw)
                         if !path.starts_with("/") || path.contains("\u{0}") || path.contains("\n") ||
                             path.contains("\r") || path.trim()!=path || !path_fits(path) || old.paths.contains(path) { continue }
                         old.paths.push(path)

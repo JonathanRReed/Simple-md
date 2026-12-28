@@ -121,7 +121,10 @@ extern "C" u64 sm_relative(const u8 *path, size_t n, u8 *out, size_t cap) {
 }
 extern "C" u64 sm_file_url(const u8 *data, size_t n, u8 *out, size_t cap) {
     if (!local(wide(data,n))) return 0;
-    string url = "file://";
+    wchar_t cwd[32768];
+    auto len = GetCurrentDirectoryW(32768,cwd);
+    if (len<3 || len>=32768 || cwd[1]!=L':') return 0;
+    string url = "file:///" + utf8(cwd,2);
     static const char digits[] = "0123456789ABCDEF";
     for (size_t i = 0; i < n; ++i) {
         int c = data[i];

@@ -9,3 +9,12 @@ test "Windows arguments cannot switch volumes or become network paths" {
     assert absolute_path("C:/Docs","\\\\server\\work")==""
     assert absolute_path("/tmp","a\\b.md")=="/tmp/a\\b.md"
 }
+
+test "Windows URLs and imported paths stay absolute on the current drive" {
+    assert external_path("D:/Docs","D:\\Trip.md")=="/Trip.md"
+    assert external_path("D:/Docs","notes\\Trip.md")==""
+    assert external_path("D:/Docs","//host/Trip.md")==""
+    assert local_url("file:///D:/North%20Pier.md","D:/Docs")==.Some("/North Pier.md")
+    assert local_url("file:///C:/Trip.md","D:/Docs").is_none()
+    assert local_url("file:///C:/Trip.md","/tmp")==.Some("/C:/Trip.md")
+}

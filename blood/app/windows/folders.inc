@@ -86,8 +86,12 @@ struct Walk {
         do {
             if (!left || cancelled) break;
             --left;
-            if (*f.cFileName == '.' || (f.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
-                                                            FILE_ATTRIBUTE_REPARSE_POINT))) continue;
+            if (*f.cFileName == '.' || (f.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+            // Folder Files includes note aliases. Never descend into junctions
+            // or include aliases in a project-wide search.
+            if ((f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                (direction == INT_MIN || (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+                 f.dwReserved0 != IO_REPARSE_TAG_SYMLINK)) continue;
             wstring name = f.cFileName, file = dir + L"/" + name;
             if (name.find_first_of(L"\r\n") != wstring::npos || file.size() > 2700) continue;
             auto ext = PathFindExtensionW(name.c_str());

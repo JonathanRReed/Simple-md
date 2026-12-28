@@ -68,6 +68,9 @@ extern "C" u64 sm_language(const u8 *raw, size_t n, u8 *out, size_t cap) {
     if (ext != wstring::npos) value.resize(ext);
     if (value.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-") != wstring::npos)
         return 0;
+    // GetLocaleInfoEx can echo an unassigned language such as "zz".
+    auto language = value.substr(0,value.find(L'-'));
+    if (language.empty() || !IsValidLocaleName(language.c_str())) return 0;
     wchar_t name[LOCALE_NAME_MAX_LENGTH];
     int count = GetLocaleInfoEx(value.c_str(), LOCALE_SNAME, name, LOCALE_NAME_MAX_LENGTH);
     if (count < 2) return 0;

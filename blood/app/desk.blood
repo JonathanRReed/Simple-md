@@ -980,7 +980,14 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
     if tag == COPY_PATH || tag == RELATIVE_PATH {
         let path = d.panes[k].path.clone()
         if path == "" { return true }
-        if tag == COPY_PATH { d.panes[k].put_away(mut d.office,path) }
+        if tag == COPY_PATH {
+            let here=host_directory()
+            if here.len()>=3 && here.byte(1)==58 && here.byte(2)==47 && path.starts_with("/") {
+                path=path.replace("/","\\")
+                path="${here[0..2]}$path"
+            }
+            d.panes[k].put_away(mut d.office,path)
+        }
         else {
             let bytes = Vec.filled<u8>(4096,0)
             let n = Mac.relative(path,mut bytes)
