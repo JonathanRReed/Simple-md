@@ -210,9 +210,16 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             }
         }
     }
+    if (ev.kind==4 || ev.kind==6) && d.panes[k].rail.focus is .Some(_) {
+        d.panes[k].rail.focus=.None
+        d.panes[k].hover=""
+        d.panes[k].dirty=true
+    }
     if ev.kind==4 && d.panes[k].reader_focus { d.panes[k].reader_focus=false; d.panes[k].dirty=true }
     if ev.kind==7 && ev.a==27 && d.panes[k].drag is .RailDrag { .. } {
         d.panes[k].drag=.Nothing
+        d.panes[k].hover=""
+        d.panes[k].dirty=true
         return
     }
     if d.panes[k].tab_focus!=0 && d.tab_key(k,ev) { return }
@@ -704,6 +711,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if !p.ready { return }
     let at = y - down
     if x>=0.0 && x<22.0 && !p.split.routing && p.has_rail() {
+        p.rail_hover(papers,x,y)
         p.drag=.RailDrag { start:y,moved:false }
         return
     }
@@ -794,6 +802,7 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     p.drag = .Nothing
     p.dirty = true
     if was is .RailDrag { start,moved } {
+        p.hover=""
         if moved { p.scrub(y-p.down()) }
         else if p.rail_hit(start-p.down()) is .Some(target) && paper_of(papers,p.id) is .Some(i) {
             p.pause_tail()
@@ -978,7 +987,8 @@ fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.Win
         return
     }
     if p.ready && !p.find.focus && !p.find.open && (mods==0 || mods==2) && paper_of(papers,p.reader_id()) is .Some(i) {
-        if p.page.reader_control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
+        if p.rail.focus is .None && p.page.reader_control(papers[i].syntax(),papers[i].content(),key,mods==2) { p.dirty=true; return }
+        if p.rail_key(papers[i],key,mods==2 || key==25) { return }
     }
     if key == 27 { return p.close_find() }
     if p.find.focus {

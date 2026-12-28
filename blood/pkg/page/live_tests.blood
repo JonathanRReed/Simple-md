@@ -53,6 +53,15 @@ test "Live keeps math outside code, metadata, link addresses and JSX" {
                     if item.thing is .Formula { source,.. } { formulas.push(source.clone()) }
                 }
             }
+            // The test shaper has no math font. Every laid out formula has
+            // a Copy Source control, unlike literal dollars in excluded text.
+            let widgets: Vec<str>=[]
+            for block in p.blocks {
+                for hit in block.laid.hits {
+                    if hit.what is .CopyMath { at } { widgets.push(p.formula_source(at)) }
+                }
+            }
+            assert widgets==formulas
             if raw.contains("x^2") { assert formulas==["x^2"] } else { assert formulas.is_empty() }
         }
     }

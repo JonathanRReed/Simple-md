@@ -230,6 +230,7 @@ fn rail_y(at: u64,length: u64,room: f32) -> f32 {
 }
 
 struct Rail {
+    focus: Option<u64> = .None
     heading: u64 = std.u64.MAX
     version: u64 = 0
     path: str = ""
@@ -246,6 +247,7 @@ struct Rail {
 fn Rail.update(mut r: Rail,headings: [(u64,u32)],revision: u64,depth: u32,room: f32) {
     let capacity=std.num.clamp((room-24.0)/16.0,2.0,120.0).to_u64()
     if r.capacity==capacity && r.revision==revision && r.depth==depth { return }
+    r.focus=.None
     r.capacity=capacity
     r.revision=revision
     r.depth=depth
@@ -321,5 +323,8 @@ fn Pane.draw_rail(mut p: Pane,all: page.Rect) {
         let w=16.0-level.to_f32()*1.8
         let mark=box(left+8.0,y,w,if on { 2.0 } else { 1.0 })
         p.stage.quad(plain(mark,all,ink,0,0.5),true)
+        if p.rail.focus==.Some(at) {
+            p.stage.quad(plain(box(left+5.0,y-5.0,20.0,12.0),all,0,page.solid(p.theme.link,255),4.0),true)
+        }
     }
 }
