@@ -7,12 +7,17 @@ obj="$exe.obj"
 mkdir -p "$obj"
 export obj
 grep -qx 'target: x86_64-pc-windows-msvc' "$ir/MANIFEST.txt"
-printf '%s\n' "$ir"/*.ll | xargs -P4 -n1 bash -ec '
+# Only link shards from this emission. Reusing an output directory can
+# otherwise pick up stale objects and hide a missing entry point.
+files=()
+while read -r file rest; do
+    [[ $file =~ ^[0-9]{4}-[a-zA-Z0-9_]+[.]ll$ ]] && files+=("$ir/$file")
+done < "$ir/MANIFEST.txt"
+[[ ${#files[@]} -gt 0 ]]
+printf '%s\0' "${files[@]}" | xargs -0 -P4 -n1 bash -ec '
     grep -q "^target triple = \"x86_64-pc-windows-msvc\"" "$0"
     dest="$obj/${0##*/}.o"
-    if [[ ! -e $dest || $0 -nt $dest ]]; then
-        clang-18 -Wno-override-module --target=x86_64-pc-windows-msvc -O1 -c "$0" -o "$dest"
-    fi'
+    clang-18 -Wno-override-module --target=x86_64-pc-windows-msvc -O1 -c "$0" -o "$dest"'
 # GNU ld doesn't implement the /alternatename directives in the runtime.
 # Use the defaults Blood emits and the equivalent MinGW stack probe.
 prefix=x86_64-w64-mingw32
@@ -26,7 +31,7 @@ for hook in blood_restore_abnormal_exit blood_restore_abnormal_exit_async; do
     names+=(--defsym "$hook=__blood_default_$hook")
 done
 objects=()
-for file in "$ir"/*.ll; do objects+=("$obj/${file##*/}.o"); done
+for file in "${files[@]}"; do objects+=("$obj/${file##*/}.o"); done
 "$prefix-g++" -static -o "$exe" "${objects[@]}" "$obj"/{manifest,environ}.o "$@" \
     -Wl,--stack,8388608 -Wl,"$(IFS=,;echo "${names[*]}")" -lsynchronization -lbcrypt -lws2_32
 file "$exe"

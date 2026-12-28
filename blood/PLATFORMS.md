@@ -16,7 +16,7 @@ script converts the resource with windres and uses Blood's own defaults for
 It maps `__chkstk` to MinGW's `___chkstk_ms` and supplies `__p__environ`
 from the CRT's environment. The stack reserve is 8 MiB. The linker warns
 about the unused MSVC directives. The probe printed `Hello from Blood`
-once at load 0.11, 0.05, 0.01 on the final link.
+once at load 0.38, 0.36, 0.19 on the final link.
 
 Run from blood on the Mac. Copy the IR, resource and manifest to Linux
 with the link script. The Linux packages are clang-18, gcc-mingw-w64-x86-64-posix,
@@ -28,6 +28,53 @@ g++-mingw-w64-x86-64-posix, wine64, wine, xvfb and xauth.
 windows/link build/hello /tmp/probe.exe
 WINEDEBUG=-all xvfb-run -a wine /tmp/probe.exe
 ```
+
+### Shared packages in Wine
+
+On December 27, the Mac and Wine exercised the same 346 tests. Each
+runner reported 347 passes. The frozen MDX test returns immediately when
+`MDX_SAMPLE` is absent. Neither run had its 72 external files. The code
+scanner has its own executable and counts separately.
+
+| Package | Mac | Wine |
+| --- | ---: | ---: |
+| Text | 29 | 29 |
+| Markdown, including five suites with 1,403 examples | 51 | 51 |
+| Page, excluding the external sample | 119 | 119 |
+| Diagram | 142 | 142 |
+| Paint | 5 | 5 |
+| Code samples | 73 | 73 |
+
+The Mac used the native test runner. Blood only offers the target flag on
+`build`, so `windows/emit-tests` turns copies of the test bodies into
+functions with a main per package. It moves the host services to main,
+keeps each assertion, makes a failed optional lookup an assertion failure
+and runs seeds 0 through 7. Code uses the existing benchmark with its
+sample checks enabled in both runs. I discarded the timings.
+
+Run these in the Mac queue from blood. The first three test commands
+reported 29, 5 and 313 passes. Run the code benchmark in a build copy of
+`pkg/code` so the sample output stays there.
+
+```sh
+export BLOOD_NO_VERDICT_CACHE=1
+(cd pkg/text && ../../bloodw test --engine native ./*_tests.blood)
+./bloodw test --engine native pkg/markdown/bench/examples_tests.blood
+app/alone test --engine native --timeout 150 pkg/{markdown,page,diagram,paint}/*_tests.blood
+mkdir -p build/mac-code
+rsync -a --exclude build pkg/code/ build/mac-code/
+(cd build/mac-code && mkdir -p build && ../../bloodw build codebench.main --release --opt 3 -o build/bench && samples=(samples/*) && build/bench "${samples[@]##*/}")
+windows/emit-tests
+```
+
+Copy `build/windows-tests` and the Windows scripts to Linux. Keep the
+checkout layout for `pkg/text`, `../app/test/fixtures/bytes`,
+`pkg/markdown/examples`, `pkg/page/examples` and `pkg/code/samples`.
+Run `xvfb-run -a windows/test-wine` from blood. The final Wine run
+started at load 0.38, 0.36, 0.19 and ended at 1.24, 0.61, 0.28.
+The Mac run started at 15.69, 18.63, 17.24 and ended at 19.14, 20.47,
+18.28. One run per host with the final scripts. The Mac also built and
+rendered the comparison pages during the package run.
 
 ## Linux x86-64
 

@@ -1,0 +1,27 @@
+#!/bin/bash
+# Run under xvfb-run in the Linux copy with the same checkout-relative fixtures.
+set -euo pipefail
+: "${DISPLAY:?use xvfb-run}"
+export WINEDEBUG=-all
+here=$(cd "$(dirname "$0")" && pwd)
+ir=$(cd "${1:-build/windows-tests}" && pwd)
+root=$(pwd)
+bin=$(mktemp -d)
+trap 'rm -rf "$bin"' EXIT
+uptime
+for package in text markdown mdbench page diagram paint codebench; do
+    "$here/link" "$ir/$package" "$bin/$package.exe"
+    if [[ $package == codebench ]]; then
+        cp -R pkg/code/samples "$bin/"
+        (cd "$bin"
+         mkdir build
+         samples=(samples/*)
+         WINE_PROOF=1 wine ./codebench.exe "${samples[@]##*/}" >times
+         echo "code passed ${#samples[@]} samples")
+    else
+        dir=$root
+        if [[ $package == text ]]; then dir=$root/pkg/text; fi
+        (cd "$dir" && wine "$bin/$package.exe")
+    fi
+done
+uptime
