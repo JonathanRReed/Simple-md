@@ -149,6 +149,7 @@ test "alert titles and MDX ink use the tested palette in both reading styles" {
                         let ink=solid(mix(colors.ink,accents[i],35),OPAQUE)
                         let fill=solid(mix(accents[i],colors.back,8),OPAQUE)
                         assert l.icons.len()==1 && l.icons[0].rgba==ink
+                        assert l.icons[0].name==i.to_u32()+1 && l.labels.len()==1
                         let found=false
                         for m in l.marks { if m.fill==fill { found=true } }
                         assert found

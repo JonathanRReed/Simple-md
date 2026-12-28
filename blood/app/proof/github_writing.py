@@ -22,6 +22,7 @@ def article(raw, suffix="md"):
 
 
 cases = [
+    ("details", "<details open>\n<summary>Start</summary>\n\n**Pier** and *river*\n\n</details>"),
     ("strike", "~one~ ~~two~~ ~**bold**~ ~mismatch~~ ~~~literal~~~"),
     ("math", r"$$\mathbf{x} = 1.$$ :eqlabel:`eq_x`" + "\n\nThe value $$x^2$$ is inline."),
     ("currency", r"$\sqrt{\$4} = 2$ and \$4."),
@@ -45,6 +46,7 @@ for first, rest in [("> ","> "),("- > ","  > "),("- ","  ")]:
 
 def check(key, html):
     expected = {
+        "details": ["Start", "<strong>Pier</strong> and <em>river</em>"],
         "strike": ["<s>one</s> <s>two</s> <s><strong>bold</strong></s> ~mismatch~~ ~~~literal~~~"],
         "math": [r"<p>$$\mathbf{x} = 1.$$ :eqlabel:", '>x^2</code> is inline.'],
         "currency": [r'<code class="math-inline">\sqrt{\$4} = 2</code> and $4.'],
