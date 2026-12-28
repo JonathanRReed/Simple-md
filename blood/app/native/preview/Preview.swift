@@ -47,9 +47,11 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
     // Literal UTF-8 has no markup to escape, even when the note begins with a tag.
     static func fallback(_ source: PreviewSource) -> Result {
         let limit = 192 * 1024
-        let clipped = source.truncated || source.text.utf8.count > limit
+        let notice = source.invalidUtf8 ? "Invalid UTF-8 bytes appear as replacement characters.\n\n" : ""
+        let clipped = source.truncated || source.text.utf8.count + notice.utf8.count > limit
         let suffix = clipped ? "\n\n… (truncated)" : ""
-        var bytes = Data(source.text.utf8.prefix(limit - suffix.utf8.count))
+        var bytes = Data(notice.utf8)
+        bytes.append(contentsOf:source.text.utf8.prefix(limit - bytes.count - suffix.utf8.count))
         while String(data: bytes, encoding: .utf8) == nil { bytes.removeLast() }
         bytes.append(contentsOf: suffix.utf8)
         return Result(type: .utf8PlainText, data: bytes)
