@@ -59,3 +59,12 @@ test "diagram.gantt leaves room for the date axis inside the page" {
     let d=example("gantt\nBuild :a, 2026-05-11, 10d\nShip :after a, 1d")
     assert d.error=="" && d.scene.width<700.0 && d.scene.labels.len()>2
 }
+
+test "diagram.quadrant dense points share a compact key with no leader lines through text" {
+    let raw="quadrantChart\n"
+    for i in 0..15 { raw.push("Desk $i: [0.${2+i%5}, 0.${2+i/5}]\n") }
+    let d=example(raw)
+    assert d.error=="" && d.scene.height<720.0 && d.scene.strokes.len()==2
+    assert d.items.len()==15 && d.scene.labels.len()==30
+    assert d.scene.labels[29].text=="15  Desk 14"
+}
