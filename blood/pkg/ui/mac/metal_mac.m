@@ -7005,7 +7005,7 @@ bool ui_metal_save_png(UiMetal *m, const char *path) {
         size_t total = bpr * (size_t)h;
         uint8_t *px = malloc(total);
         if (!px) return false;
-        if (!m->device) memcpy(px,pixels,total);
+        if (!m->device) read_page(px,total);
         else [m->offscreen_tex getBytes:px bytesPerRow:bpr fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
 
         // Metal writes linear-premultiplied texels into BGRA8Unorm_sRGB (srgb(C_lin * a), a).
@@ -7157,7 +7157,7 @@ uint64_t ui_metal_read_pixels(UiMetal *m, uint8_t *dst, uint64_t dst_cap) {
         }
         size_t size=(size_t)offscreen.w*offscreen.h*4;
         if (!pixels || !dst || dst_cap<size) return 0;
-        memcpy(dst,pixels,size);
+        read_page(dst,size);
         return size;
     }
     uint32_t def_w, def_h;

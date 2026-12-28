@@ -284,11 +284,16 @@ pub fn draw_area(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Ite
     let gamma = [0u8; 4097]
     for i in 0..256 { linear[i] = decode(i.to_f32()/255.0) }
     for i in 0..4097 { gamma[i] = byte(encode(i.to_f32()/4096.0)) }
-    if area<1_500_000 {
+    // During a fast scroll the exposed part of a large photo is often
+    // shorter than one eighth of the page. Share that strip across workers.
+    let photo = area>=131072 && (for q in items {
+        if q.kind==PICTURE && q.w>=256.0 && q.h>=128.0 { break true }
+    } else { false })
+    if !photo && area<1_500_000 {
         band(mut dst,stride,first,width,items,bank,linear,gamma)
         return
     }
-    let rows = std.num.max(64u64,(dst.len()/stride+7)/8)
+    let rows = if photo { 64u64 } else { std.num.max(64u64,(dst.len()/stride+7)/8) }
     std.tasks.par_for_chunks_mut(mut dst,rows*stride) { n, mut chunk =>
         band(mut chunk,stride,first+n*rows,width,items,bank,linear,gamma)
     }

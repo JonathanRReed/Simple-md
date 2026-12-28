@@ -64,6 +64,15 @@ static unsigned count,capacity;
 static int pw,ph;
 static Painted offscreen;
 static uint8_t *pixels;
+static int offscreen_start;
+
+// Keep the same row order as a window while scrolling. Only the reader
+// of a finished picture needs row zero at the beginning of its copy.
+static void read_page(uint8_t *dst,size_t size) {
+    size_t skip=(size_t)offscreen_start*offscreen.w*4;
+    memcpy(dst,pixels+skip,size-skip);
+    if (skip) memcpy(dst+size-skip,pixels,skip);
+}
 
 static void close_paint(void) {
     drop_spares();
@@ -74,6 +83,12 @@ static void close_paint(void) {
     free(offscreen.items); offscreen=(Painted){0};
     free(pixels); pixels=NULL;
     plain=nil;
+}
+
+static IOSurfaceRef page_storage(size_t stride) {
+    return IOSurfaceCreate((__bridge CFDictionaryRef)@{
+        (id)kIOSurfaceWidth:@(pw),(id)kIOSurfaceHeight:@(ph),(id)kIOSurfaceBytesPerRow:@(stride),
+        (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')});
 }
 
 static IOSurfaceRef new_surface(size_t stride) {
@@ -89,10 +104,9 @@ static IOSurfaceRef new_surface(size_t stride) {
         }
     });
     if (!profile) return NULL;
-    return IOSurfaceCreate((__bridge CFDictionaryRef)@{
-        (id)kIOSurfaceColorSpace:profile,
-        (id)kIOSurfaceWidth:@(pw),(id)kIOSurfaceHeight:@(ph),(id)kIOSurfaceBytesPerRow:@(stride),
-        (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')});
+    IOSurfaceRef surface=page_storage(stride);
+    if (surface) IOSurfaceSetValue(surface,kIOSurfaceColorSpace,(__bridge CFTypeRef)profile);
+    return surface;
 }
 
 static PageBuffer *acquire_buffer(UiPageBuffers *pool,size_t stride) {
@@ -146,8 +160,7 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
         d=(Damage){.n=1,.rect={{0,0,next.w,next.h}}};
         area=(size_t)next.w*next.h;
     }
-    // Logical row zero can wrap inside the buffer. Offscreen exports still
-    // need contiguous memory, so those move rows instead.
+    // Without a row origin, the caller needs a contiguous frame.
     int origin=0;
     if (start) {
         if (area!=(size_t)next.w*next.h) origin=(*start-d.dy+next.h)%next.h;
@@ -235,7 +248,7 @@ static bool present_page(bool capture,float scale) {
             uint8_t *more=realloc(pixels,(size_t)pw*ph*4);
             if (!more) return false;
             pixels=more;
-            repaint(pixels,pw*4,&offscreen,next,NULL);
+            repaint(pixels,pw*4,&offscreen,next,&offscreen_start);
         }
         return true;
     }
