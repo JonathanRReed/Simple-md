@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 from PIL import Image
@@ -14,15 +15,13 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
     for theme in ("light","dark"):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
-            profile=root/"profile"
-            profile.mkdir()
-            (profile/"config").write_text(f"appearance={theme}\nautosave=false\n")
-            notes=[root/name for name in ("Harbor.md","Coast.md","Walk.md","Ferry.md","Routes.md","Dates.md")]
+            notes=[root/"Harbor"/name for name in ("Harbor.md","Coast.md","Walk.md","Ferry.md","Routes.md","Dates.md")]
+            notes[0].parent.mkdir()
             for note in notes:
                 note.write_text("North shore\nSouth ferry\nGreat lakes\n\nTake the last boat.")
             notes[-1].write_text("".join(f"## Landing {i}\n\n"+"Walk to the water.\n\n"*5 for i in range(30)))
             state="window = 0 0 720 554\n"+"".join(f"recent = 0 0 {file}\n" for file in notes)
-            env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+            env=dict(os.environ,SIMPLEMD_BLOOD_DRAW="cpu")
             base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
             for name,commands in {
                 "rail":[f"open {notes[-1]}","reader-idle","rail-view start"],
@@ -47,14 +46,23 @@ for side,binary in zip(("before","after"),sys.argv[1:]):
                 "stacked":[f"open {notes[0]}",f"open {notes[1]}","menu 193"],
                 "split":[f"open {notes[0]}","menu 84"],
             }.items():
+                # The driver stores its edit state under the allowed root.
+                # Each picture needs both a new root and a new profile.
+                case=root/name/"session-proof"
+                case.mkdir(parents=True)
+                shutil.copytree(notes[0].parent,case/"Harbor")
+                profile=case/"profile"
+                profile.mkdir()
+                env.update(SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(case))
+                (profile/"config").write_text(f"appearance={theme}\nautosave=false\n")
+                commands=[command.replace(str(root/"Harbor"),str(case/"Harbor")) for command in commands]
                 if name=="fallback":
                     (profile/"config").write_text(f'appearance={theme}\nautosave=false\nreading-font-family="Missing Ferry Font"\n')
-                (profile/"state").write_text(state)
+                (profile/"state").write_text(state.replace(str(root/"Harbor"),str(case/"Harbor")))
                 path=out/f"{name}-{theme}-{side}.png"
-                steps=root/"steps"
+                steps=case/"steps"
                 steps.write_text("\n".join(["size 720 554",*commands,"reader-idle",f"shot {path}"]))
                 run=subprocess.run([binary,"--headless-drive",steps],env=env,capture_output=True,timeout=12)
                 assert not run.returncode,(path,run.stderr[-500:])
                 assert Image.open(path).size==(1440,1108),(path,Image.open(path).size)
-                (profile/"config").write_text(f"appearance={theme}\nautosave=false\n")
 print("Matched 2x pictures in",out)

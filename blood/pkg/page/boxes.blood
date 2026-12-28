@@ -77,6 +77,9 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
                 let alone = to - from == 3
                 let slot = if part>0.0 { part*width } else if own_w>0.0 { own_w } else { width }
                 let selected = picture_choice(sources,address,t.dark,width,slot)
+                // Static output has no remote loader. A remote source must
+                // not mask the local img fallback, which still goes through picture_box.
+                if room.printing && room.web.is_empty() && is_far(selected) && !is_far(address) { selected=address.clone() }
                 boxes.push(picture_box(mut out, i.at, selected, if alt=="" { title } else { alt }, own_w, own_h, part, width, alone, s, room, t))
             }
             .Formula { source, display } => {

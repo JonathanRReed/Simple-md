@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
         steps.write_text("\n".join([f"open {note}",f"menu {mode}","writing-select 0 0",
             "source-at 6","drop-cursor 6","carets 0,0","drop-cursor cancel","carets 0,0",source(raw),
             "drop-cursor 6",f"image-drop {image}",source(raw.replace("猫 ","猫 ![](Sky.png)")),"menu 54",source(raw),
-            f"writing-select {end} {end}","type {","key 13 0",source(raw+"{\r\n    \r\n}"),"menu 54",source(raw+"{}"),
+            f"writing-select {end} {end}","type {","key 13 0",source(raw+"{\r\n    \r\n  }"),"menu 54",source(raw+"{}"),
             "menu 54",source(raw),"writing-select 0 0","key 63235 8","carets 1,1","key 63234 10","carets 1,0",source(raw)]))
         run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),
             SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
