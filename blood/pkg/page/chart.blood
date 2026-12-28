@@ -67,8 +67,7 @@ priv fn diagram_error(mut out: Laid,error: str,open: bool,x: f32,y: f32,width: f
     let top=y+size*0.5
     let h=style.line
     out.icons.push(Icon { name:if open { ICON_OPEN } else { ICON_CLOSED },x,y:top+h*0.5-size*0.3,size:size*0.6,rgba:ink })
-    let line=error.split(":")[0]
-    let hint=if line.starts_with("Line ") && line.len()<16 { "$line · Details" } else { "Cannot draw · Details" }
+    let hint=diagram_summary(error)
     let _=put_label(mut out,hint,style,x+size,top+size*1.1,0,false)
     out.hits.push(Hit { x,y:top,w:width,h,what:.Fold { at:key },area:0 })
     let bottom=top+h
@@ -83,4 +82,10 @@ priv fn diagram_error(mut out: Laid,error: str,open: bool,x: f32,y: f32,width: f
         bottom+=h
     }
     bottom
+}
+
+fn diagram_summary(error:str) -> str {
+    let line=error.split(":")[0]
+    if line.starts_with("Line ") && line.len()<16 { "Error on ${line.lower()}" }
+    else { "Cannot draw diagram" }
 }

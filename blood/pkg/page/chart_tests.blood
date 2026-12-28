@@ -71,6 +71,8 @@ test "diagram details expose the failing line and close without changing source 
         defer p.forget_all()
         p.room.width=270.0
         let message="Line 2: expected an endpoint after the arrow in this diagram"
+        assert diagram_summary(message)=="Error on line 2"
+        assert diagram_summary("Diagram exceeds the drawing limit")=="Cannot draw diagram"
         p.received("L:$code",Chart { w:0.0,h:0.0,error:message.clone() })
         let initial: f32=0.0
         for i in 0..3 {
