@@ -82,3 +82,12 @@ test "diagram.git vertical single lane uses one line per untagged commit" {
     assert d.error=="" && d.scene.nodes.len()==14 && d.scene.height<800.0
     assert d.scene.labels[0].y+d.scene.labels[0].h<d.scene.labels[1].y
 }
+
+test "diagram.architecture compresses a long single row while preserving text and ports" {
+    let raw="architecture-beta\n"
+    for i in 0..8 { raw.push("service n$i(server)[Press $i]\n") }
+    for i in 0..7 { raw.push("n$i:R --> L:n${i+1}\n") }
+    let d=example(raw)
+    assert d.error=="" && d.scene.nodes.len()==8 && d.scene.edges.len()==7
+    assert d.scene.width<890.0
+}
