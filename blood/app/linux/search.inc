@@ -7,6 +7,11 @@ void sm_search(uint64_t host, uint32_t open) {
     c->all = true;
     c->replace = false;
     if (!open) {
+        g_string_truncate(c->query, 0);
+        g_string_truncate(c->replacement, 0);
+        c->regex = c->exact = false;
+        c->issue = NULL;
+        c->match = 0;
         g_string_truncate(c->source, 0);
         g_array_set_size(c->hits, 0);
         c->ready = false;
