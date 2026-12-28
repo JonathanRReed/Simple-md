@@ -10,9 +10,9 @@ small="$root/cache/alone/$(printf %s "$here" | shasum | cut -c1-12)"
 app="$here/../build/SimpleMD Blood.app"
 rm -f "$small/simplemd-blood"
 if [ -n "$MAC_SLOT_HELD" ]; then
-    "$here/alone" build app.main --release -o simplemd-blood
+    "$here/alone" build app.main --release --opt s -o simplemd-blood
 else
-    "$here/alone" light build app.main --release -o simplemd-blood
+    "$here/alone" light build app.main --release --opt s -o simplemd-blood
 fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
