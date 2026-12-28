@@ -2496,6 +2496,22 @@ void blood_ui_document_menus(void) {
     build_native_menus(g_app_delegate, title);
 }
 
+// A stationary page needs no refresh callbacks. Document windows wait
+// until the first animated frame before asking AppKit for a display link.
+static void prepare_display_link(MacShell *s) {
+    if (@available(macOS 14.0, *)) {
+        if (![s->window respondsToSelector:@selector(displayLinkWithTarget:selector:)]) return;
+        CADisplayLink *dl = [s->window displayLinkWithTarget:s->delegate selector:@selector(onDisplayLink:)];
+        if (!dl) return;
+        dl.paused = YES;
+        if ([dl respondsToSelector:@selector(setPreferredFrameRateRange:)]) {
+            dl.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
+        }
+        [dl addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        s->display_link = dl;
+    }
+}
+
 static void ensure_app_initialized(NSString *title) {
     if (g_app_inited) return;
     [NSApplication sharedApplication];
@@ -2778,21 +2794,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t ti
         else ui_metal_set_icon_ready_cb(s->metal, on_icon_ready, s);
         if (!document_mode) ui_metal_set_shader_ready_cb(s->metal, on_shader_ready, s);
 
-        if (@available(macOS 14.0, *)) {
-            if ([win respondsToSelector:@selector(displayLinkWithTarget:selector:)]) {
-                CADisplayLink *dl = [win displayLinkWithTarget:del selector:@selector(onDisplayLink:)];
-                if (dl) {
-                    dl.paused = YES;
-                    // 120 Hz on a ProMotion display: 80 as the floor keeps a slow frame from settling the
-                    // whole window into 60, and 120 as the ceiling and the preferred rate.
-                    if ([dl respondsToSelector:@selector(setPreferredFrameRateRange:)]) {
-                        dl.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
-                    }
-                    [dl addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
-                    s->display_link = dl;
-                }
-            }
-        }
+        if (!document_mode) prepare_display_link(s);
     }
     if (!start_hidden) blood_ui_set_visible(handle, 1);
     return handle;
@@ -3730,6 +3732,8 @@ uint64_t blood_ui_present_frame(
 
     if (document_mode) {
         if (s->suspended && !offscreen_only) return 0;
+        if (any_active && !offscreen_only && on_main && !s->headless && !s->display_link)
+            prepare_display_link(s);
         ui_metal_bind(s->metal, (__bridge void *)s->metal_view.layer, s->w_pt, s->h_pt, s->scale * s->ui_scale);
     }
     if (!offscreen_only) set_display_link_active(s, any_active);

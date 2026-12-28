@@ -122,21 +122,25 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
             bar.modes.needsDisplay=YES;
         }
         [bar place:NSWidth(window.contentView.bounds)];
-        bar.modes.selectedSegment=mode;
-        bar.compact.itemArray.firstObject.title=[bar.modes labelForSegment:mode];
+        // A keystroke repaints the page but usually leaves every control alone.
+        if (bar.modes.selectedSegment!=mode) bar.modes.selectedSegment=mode;
+        NSString *title=[bar.modes labelForSegment:mode];
+        if (![bar.compact.itemArray.firstObject.title isEqual:title]) bar.compact.itemArray.firstObject.title=title;
         for (NSInteger i=0;i<4;i++) {
-            [bar.modes setEnabled:writable || !i forSegment:i];
+            BOOL enabled=writable || !i;
+            if ([bar.modes isEnabledForSegment:i]!=enabled) [bar.modes setEnabled:enabled forSegment:i];
             NSMenuItem *item=[bar.compact itemAtIndex:i+1];
-            item.enabled=writable || !i;
-            item.state=i==mode ? NSControlStateValueOn : NSControlStateValueOff;
+            if (item.enabled!=enabled) item.enabled=enabled;
+            NSControlStateValue state=i==mode ? NSControlStateValueOn : NSControlStateValueOff;
+            if (item.state!=state) item.state=state;
         }
         for (NSPopUpButton *button in @[bar.layout,bar.reading]) {
             for (NSMenuItem *item in button.itemArray) {
                 if (!item.tag) continue;
                 NSMenuItem *base=find_item(NSApp.mainMenu,(int32_t)item.tag);
-                item.enabled=base.enabled;
-                item.title=base.title;
-                item.state=base.state;
+                if (item.enabled!=base.enabled) item.enabled=base.enabled;
+                if (![item.title isEqual:base.title]) item.title=base.title;
+                if (item.state!=base.state) item.state=base.state;
             }
         }
         SmTabs *tabs=tabsFor(window);

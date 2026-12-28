@@ -34,7 +34,7 @@ void sm_stamp(unsigned n) {
         set_display_link_active(s, any_active);
         if (getenv("LINK_PROOF")) fprintf(stderr,"tick %d %d %d\n",any_active,s->display_link!=nil,s->link_running);
     }''')
-    patch("../pkg/ui/mac/paint.inc", "    pool->shown=b;", r'''    pool->shown=b;
+    patch("../pkg/ui/mac/paint.inc", "pool->shown=b;", r'''    pool->shown=b;
     if (getenv("LINK_PROOF")) {
         CFTypeRef info=IOSurfaceCopyValue(b->surface,kIOSurfaceColorSpace);
         CGColorSpaceRef space=info ? CGColorSpaceCreateWithPropertyList(info) : NULL;
