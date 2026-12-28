@@ -1,5 +1,34 @@
 # What a Blood port needs
 
+## Windows x86-64 under Wine
+
+I used one large Tesser box with Ubuntu 24.04, Clang 18, mingw-w64 and
+Wine 9 under Xvfb. I checked the [LLVM](https://llvm.org/docs/DeveloperPolicy.html),
+[mingw-w64](https://www.mingw-w64.org/support/) and
+[GCC runtime](https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html)
+terms first. I didn't install the Microsoft SDK or accept Microsoft terms.
+Nothing here ran on Windows.
+
+Blood 0.0.23 emitted the Windows runtime with the program. GNU ld rejected
+the raw manifest resource and ignored the MSVC alternate names. The link
+script converts the resource with windres and uses Blood's own defaults for
+`blood_restore_abnormal_exit` and `blood_restore_abnormal_exit_async`.
+It maps `__chkstk` to MinGW's `___chkstk_ms` and supplies `__p__environ`
+from the CRT's environment. The stack reserve is 8 MiB. The linker warns
+about the unused MSVC directives. The probe printed `Hello from Blood`
+once at load 0.11, 0.05, 0.01 on the final link.
+
+Run from blood on the Mac. Copy the IR, resource and manifest to Linux
+with the link script. The Linux packages are clang-18, gcc-mingw-w64-x86-64-posix,
+g++-mingw-w64-x86-64-posix, wine64, wine, xvfb and xauth.
+
+```sh
+(cd windows/hello && ../../tools/light ../../bloodw build hello.main --target x86_64-pc-windows-msvc --emit ir -o ../../build/hello)
+# Linux
+windows/link build/hello /tmp/probe.exe
+WINEDEBUG=-all xvfb-run -a wine /tmp/probe.exe
+```
+
 ## Linux x86-64
 
 The [full app](linux/APP.md) now builds and runs on X11. You can read,
@@ -9,8 +38,7 @@ The results below describe the earlier reader experiment.
 ## Earlier Linux reader experiment
 
 A small Linux reader draws a fixed Markdown note and scrolls it in an X11
-window. The full app failed to link in that run. Windows has only the earlier
-object files and the source review below.
+window. The full app failed to link in that run. See the separate Wine results above.
 
 On December 27, 2026 I ran the code in `990f637b` on one large Tesser
 machine with Ubuntu 24.04.5, four x86-64 CPUs, 16 GB and Clang 18.
