@@ -198,8 +198,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             if e.to_subgraph is .None { fan[e.to.index()]+=1 }
         }
     }
-    let wrap=Vec.filled(if flow { n } else { 0 },232.0f32)
-    if flow {
+    let forks=flow && (for degree in fan { if degree>=4 { break true } } else { false })
+    let wrap=Vec.filled(if forks { n } else { 0 },232.0f32)
+    if forks {
         // On wide forks give the captions a share of the column, keeping
         // each word intact. Chains retain the ordinary width.
         for e in g.edges {
@@ -217,7 +218,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     for node in g.nodes {
         let er = d.kind=="erDiagram"
         let limit: f32 = if deployment { 246.0 } else if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
-        if flow { limit=wrap[node.id.index()] }
+        if forks { limit=wrap[node.id.index()] }
         let t = measured_lines(node.label,m,st.font_pt,limit,g.state)
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
