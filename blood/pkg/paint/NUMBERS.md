@@ -1,5 +1,110 @@
 # Drawing the page on the processor
 
+## Mac typing and opening, December 28
+
+I alternated packaged releases of 700add64 and 7b352dd6 on the M4 Pro,
+reversing the order on each pass. Both used the CPU, generated files,
+new profiles and an inactive window. The clock stops after the frame
+submission, transaction flush and completion check. It excludes display
+latency. The local report and drivers are in
+`pictures/speed-1` under the SimpleMD Blood project folder.
+
+### Posted keys
+
+Each size had three pairs of 40 letters in Source at 900 points and 2x.
+I kept the December 27 text, zoom and 60 rows, checked every caret and
+compared the saved bytes. Load ranged from 4.99 to 5.94.
+Each cell is the pooled median / p95 in ms.
+
+| File | Base | Candidate |
+| --- | ---: | ---: |
+| 1 KiB | 0.765 / 3.220 | 0.594 / 2.432 |
+| 10 KiB | 0.784 / 1.472 | 0.689 / 0.932 |
+| 1 MiB | 0.887 / 2.924 | 0.704 / 2.496 |
+| 10 MiB | 0.947 / 8.458 | 0.787 / 7.031 |
+
+The 10 KiB case met 2 ms. The 10 MiB case missed the previous day's
+1.42 ms on both builds. In two traces at that size, fetching a single
+event took over 10 ms roughly 2.1 seconds after launch. At 10 KiB
+the first key needed a full paint and the second often waited over
+6 ms for AppKit. On the candidate the worst 10 MiB key took 16.52 ms,
+up from 15.26. Shift selection p95 on 10 KiB rose from 0.967 to 1.631 ms.
+
+I dropped two attempts to save menu searches. Keeping references to menu
+items improved 10 KiB p95 from 1.65 to 1.43 ms but hurt 1 KiB and 10 MiB.
+Updating two menus when opened won only two of four pairs by median.
+Skipping the entire toolbar update when the controls and space are
+unchanged won seven of seven pairs against the previous build by median.
+Its 10 KiB p95 went from 3.65 to 1.54 ms at load 4.86 to 8.23.
+A visible tab strip still gets its full layout.
+
+### Packaged launch
+
+I started the clock before spawning the packaged executable with a
+1,300 byte cabin note. In 30 alternating rounds at load 10.53 to 11.71,
+the median / p95 in ms went from 138.23 / 166.17 to 137.82 / 162.94.
+Bare AppKit drew one sentence in 91.24 / 105.29. The candidate won
+13 of 30 pairs. It missed both 120 and 140 ms. The earlier headless
+time to a readable page measures a different path.
+
+In one 138.10 ms candidate launch the shared application took 67.37,
+window creation 31.81 and the first transaction flush 12.96 ms.
+Reading and parsing took 0.16 and 0.08 ms during AppKit startup.
+The menus took 6.12 ms after the first frame. I dropped an early
+background Charter lookup. In 24 packaged rounds at load 5.18 to 7.54
+it raised p95 from 172.49 to 211.34 ms.
+
+The median opening peak through menu setup was 27.806 MiB before and
+27.814 after. At rest after four seconds it was 32.47 and 32.28 MiB
+in three pairs at load 8.04 to 10.53. A separate idle interval showed
+zero redraws on each. I did not measure energy.
+
+### Open, switch and resize
+
+I sent Command-O with a private panel result, Command and a tab number,
+then Command-Option and the four view numbers. Each size had four opens,
+40 tab changes and 12 changes into each view. The first switch into Live
+includes editor creation. Load ranged from 5.91 to 9.91. Times are
+median / p95 in ms. At four or twelve samples p95 is the maximum.
+
+| Action | 10 KiB base | 10 KiB candidate | 1 MiB base | 1 MiB candidate |
+| --- | ---: | ---: | ---: | ---: |
+| Second file | 24.80 / 51.78 | 17.89 / 19.48 | 25.76 / 54.54 | 19.92 / 28.59 |
+| Tab | 29.75 / 31.84 | 1.75 / 3.47 | 29.51 / 31.32 | 1.87 / 2.57 |
+| Read | 13.08 / 14.80 | 8.61 / 10.16 | 14.60 / 21.58 | 8.26 / 12.57 |
+| Live Preview | 35.26 / 70.04 | 8.52 / 36.46 | 35.27 / 177.67 | 7.96 / 48.96 |
+| Side by Side | 34.74 / 36.26 | 8.66 / 10.26 | 35.67 / 42.97 | 9.10 / 14.90 |
+| Source | 7.86 / 8.77 | 8.04 / 8.87 | 8.05 / 12.59 | 7.99 / 15.78 |
+
+The candidate dispatches exact shortcut matches to the same menu target
+without waiting for a menu flash. Only tab switches stayed under 8.3 ms.
+I also stopped blending the transparent center of the reading focus ring.
+Giving the mode selector a separate layer helped some 10 KiB cases but
+increased Read p95 on 1 MiB from 9.78 to 11.75 ms, so I dropped it.
+
+On 34 sections with local pictures and tables, three passes at 120 Hz
+included any wait for the previous frame. Load was 5.15 to 5.70 for
+scrolling and 7.88 to 7.96 for resizing. Values are median / p95 / max in ms.
+
+| Action | Base | Candidate | Over 8.3 ms before / after |
+| --- | ---: | ---: | ---: |
+| 1,074 wheel steps | 2.49 / 2.98 / 18.96 | 2.44 / 2.90 / 13.57 | 4 / 3 |
+| 360 indicator drags | 2.60 / 3.37 / 4.61 | 2.62 / 3.45 / 6.53 | 0 / 0 |
+| 360 resizes | 7.73 / 11.89 / 15.27 | 4.03 / 6.38 / 16.79 | 119 / 7 |
+
+The window draws an already queued live resize before polling for more
+events. The wheel moved the page 42 points at a time to the last partial
+step. Neither indicator reversed on the candidate, down from 16 reversals
+per pass. End now fills the view backward from the last visible block
+when estimates for pictures or tables fall short.
+
+After timing, bddb5e7f made the toolbar classes and callback private
+to the Mac binary. The release package fell from 6,614,727 bytes on
+700add64 to 6,614,439. Both instrumented candidates had identical
+machine instructions. The foreground guard declined the timing repeat
+twice. In the final headless run, 14 pairs matched the original 2x
+pixels. Only the two indicator strips changed in the scroll comparison.
+
 ## Mac drawing, December 27
 
 The Mac document app now draws on the CPU by default. Set
