@@ -97,7 +97,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if t == SMALL_TEXT && (state.github || state.size <= 10) { continue }
         if t == BIG_TEXT && (state.github || state.size >= 40) { continue }
         if t == LOAD_PICTURES {
-            if state.web { p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t }) }
+            if state.web && !(for item in p.items { if item.tag==LOAD_PICTURES { break true } } else { false }) { p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t }) }
             continue
         }
         if t == PICTURE && !state.reader && !state.preview { continue }
@@ -273,6 +273,9 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
             else { picker.file(tab.path,tab.id) }
         }
         for pane in d.panes { if pane.host!=d.panes[k].host { picker.file(pane.path,pane.id) } }
+        if d.panes[k].web.action!="" {
+            picker.items.push(Choice { title:d.panes[k].web.action.clone(),hint:"This file",tag:LOAD_PICTURES })
+        }
         for r in d.office.settings.recent { picker.file(r.path,0) }
         let state=d.menu_for(k)
         if state.editing && paper_of(papers,d.panes[k].id) is .Some(i) {
@@ -502,7 +505,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
             if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
-        else if item.tag != 0 { d.command(papers, item.tag, host, jobs) }
+        else if item.tag != 0 {
+            if item.tag==LOAD_PICTURES && (picker.revision!=d.panes[k].revision || item.title!=d.panes[k].web.action) { return }
+            d.command(papers, item.tag, host, jobs)
+        }
         else if picker.kind == QUICK && ev.mods & 1 != 0 && d.panes[k].ready && d.panes[k].editor.client == 0 {
             let source = d.panes[k].id
             if item.host == source { d.panes[k].focus_reader(false); return }

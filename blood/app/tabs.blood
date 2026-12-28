@@ -507,10 +507,24 @@ fn Desk.finish_pin_launch(mut d: Desk) needs { Mac,ui.WindowHost,page.Shaper } {
 
 fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
     let items:Vec<Choice>=[]
-    for j in d.tab_indices(host) {
+    let group=d.tab_indices(host)
+    let paths:Vec<Recent>=[]
+    let counts:Map<str,u64>=Map.new()
+    for j in group {
+        let path=d.panes[j].path.clone()
+        if path=="" { continue }
+        let name=name_of(path)
+        let count=counts.get(name) ?? 0
+        counts.insert(name,count+1)
+        paths.push(Recent { path,place:0,down:0.0 })
+    }
+    for j in group {
         let tab:view Pane=d.panes[j]
         let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
-        let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { name_of(folder_of(tab.path)) }
+        let duplicate=(counts.get(title) ?? 0)>1
+        let folder=if duplicate { recent_folder(tab.path,paths) } else { name_of(folder_of(tab.path)) }
+        let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { folder.clone() }
+        if duplicate && (tab.editor.edited || tab.pinned) { title="$folder · $title" }
         items.push(Choice { title,hint,host:tab.id,path:tab.path.clone(),pinned:tab.pinned,edited:tab.editor.edited })
     }
     items

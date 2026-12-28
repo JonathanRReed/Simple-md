@@ -20,4 +20,6 @@ cases.append(("drag",["One","Two","Three"],["open {1}","open {2}","menu 108","me
     "grab-tab 2","over-tab 0 before","drag-edge before","release-tab 0 before","choices drag-2.md|drag-0.md|drag-1.md",
     "selected-control drag-2.md, Pinned","grab-tab 0","over-tab 2 after","drag-edge after","release-tab 2 after",
     "choices drag-0.md|drag-1.md|drag-2.md","selected-control drag-2.md"]))
+cases.append(("banner",["One","![Boat](https://127.0.0.1:9/boat.png)"],["open {1}","reader-idle","info-has Load pictures",
+    "menu 36","palette-order 2 Load pictures","key 27 0"]))
 prove(cases)
