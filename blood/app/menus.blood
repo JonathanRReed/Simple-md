@@ -450,7 +450,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         Mac.state(tag,if writing { 1 } else { 0 },0)
     }
     Mac.state(TASK,if writing || (!now.panel && now.reader && now.writable) { 1 } else { 0 },0)
-    for tag in ROW_ABOVE..=PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
+    for tag in ROW_ABOVE..PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
+    Mac.state(PLAIN_PASTE,if writing || now.field { 1 } else { 0 },0)
     for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
     for tag in [UNDO_SELECTION,REDO_SELECTION] { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
     Mac.state(COMPLETE_LINK,if writing { 1 } else { 0 },0)
