@@ -142,6 +142,11 @@ uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t
         if (!length) return !list;
         if (index>=list.numberOfItems) return 0;
         NSMenuItem *item=[list itemAtIndex:index];
+        if (item.target!=target || item.action!=(which<3 ? @selector(pick:) : @selector(selectPreference:))) return 0;
+        if (which<2 && tag==0) {
+            NSString *path=item.representedObject;
+            if (!path.isAbsolutePath || ![item.toolTip isEqual:path.stringByDeletingLastPathComponent.stringByAbbreviatingWithTildeInPath]) return 0;
+        }
         return [item.title isEqual:text_of(title,length)] && item.enabled==(BOOL)enabled &&
             (tag<0 || item.tag==tag) && (which<3 || item.state==NSControlStateValueOn);
     }
