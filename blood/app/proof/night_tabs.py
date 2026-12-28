@@ -25,4 +25,9 @@ cases.append(("banner",["One","![Boat](https://127.0.0.1:9/boat.png)"],["open {1
 for tag in (3,309):
     cases.append((f"new{tag}",["Existing"],[f"menu {tag}","carets 0,0","host-count 1","type Start",
         "source-bytes Start","menu 108","source-bytes Existing","menu 109","source-bytes Start","menu 54","source-bytes"]))
+cases.append(("physical",["First","Second"],["open {1}","hardware-key 33 3","source-bytes First",
+    "hardware-key 30 3","source-bytes Second","hardware-key 20 5","writing-select 0 3","hardware-key 8 5","clipboard-is Sec",
+    "ime-mark に","preedit-is に","hardware-key 33 3","menu 108","preedit-is に","source-bytes Second","ime-cancel","preedit-is",
+    "menu 36","type Bold","ime-mark 中","key 27 0","key 13 0","key 9 0","type x","choices Bold","ime-cancel",
+    "key 27 0","carets 0,3","source-bytes Second"]))
 prove(cases)

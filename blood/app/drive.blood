@@ -280,6 +280,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 d.event(mut papers, host, event(5, keys, at.x, at.y), jobs)
             }
         }
+        "hardware-key" => {
+            if !d.office.headless { return false }
+            let e=event(7,m.to_u32(),0.0,0.0)
+            e.a=0x2260
+            e.b=n.to_i32()
+            d.event(mut papers,host,e,jobs)
+        }
         "key" => {
             let e = event(7, m.to_u32(), 0.0, 0.0)
             e.a = n.to_i32()

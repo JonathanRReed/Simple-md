@@ -175,6 +175,10 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
     if (ev.kind==7 || ev.kind==8) && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
+    if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
+        let tag=physical_command(ev.b,ev.mods)
+        if tag!=0 { return d.command(papers,tag,host,jobs) }
+    }
     if d.panes[k].picker.kind==TAB_LIST && d.drag_sidebar(k,ev) { return }
     if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
     if ev.kind==4 && !d.panes[k].split.right.is_empty() {
