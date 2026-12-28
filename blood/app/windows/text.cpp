@@ -1,5 +1,6 @@
 // DirectWrite uses UTF-16 offsets. Page positions are UTF-8 byte offsets.
 #include "common.h"
+#include "frame.h"
 #include <dwrite.h>
 #include <cmath>
 #include <memory>
@@ -524,7 +525,7 @@ extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
         return;
     if (r->direct) {
         GdiFlush();
-        for (size_t i=3;i<4ULL*w*h;i+=4) pixels[i]=255;
+        make_opaque(pixels,size_t(w)*h);
         delete r;
         return;
     }
@@ -532,8 +533,7 @@ extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
     GetDIBits(dc, (HBITMAP)GetCurrentObject(dc, OBJ_BITMAP), 0, h, pixels, &info, DIB_RGB_COLORS);
-    for (size_t i = 3; i < 4ULL * w * h; i += 4)
-        pixels[i] = 255;
+    make_opaque(pixels,size_t(w)*h);
     if (spare.bitmap) spare.bitmap->Release();
     spare.bitmap = r->bitmap;
     spare.w = w;

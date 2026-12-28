@@ -2,6 +2,16 @@
 #include "window.cpp"
 #include <cassert>
 int main() {
+#ifndef BEFORE
+    for (size_t offset=0;offset<16;offset++) for (size_t n=0;n<=129;n++) {
+        vector<u8> bytes(16+offset+4*n);
+        for (size_t i=0;i<bytes.size();i++) bytes[i]=u8(i*37);
+        auto expected=bytes;
+        for (size_t i=0;i<n;i++) expected[offset+4*i+3]=255;
+        make_opaque(bytes.data()+offset,n);
+        assert(bytes==expected);
+    }
+#endif
     Surface &s=windows[1];
     s.scale=2;
     for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
