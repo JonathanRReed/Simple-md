@@ -50,6 +50,8 @@ pub struct Page {
     priv colors: code.Theme
     /// Blocks laid out so far, for tests and measurements.
     pub made: u64
+    /// Blocks read and highlighted so far, for tests and measurements.
+    pub reads: u64 = 0
     pub picked: Option<(u64, u64)>
     pub marks: Vec<Match> = []
     pub mark_index: Option<u64> = .None
@@ -211,6 +213,7 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     p.facts.components.compact = tree.options.mdx && !p.room.printing
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)
+    p.reads += 1
     let shown = p.read(tree, now, f, a.me.leaf)
     if !p.facts.flipped.is_empty() && p.room.charts.len()>0 {
         for piece in mut shown.pieces {
@@ -454,18 +457,40 @@ pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, 
 pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move theme: Theme, width: f32, height: f32) needs { Shaper } {
     let (place, down) = p.reading()
     if !theme.writing { p.room.editing=.None }
-    let same = theme.writing == p.theme.writing && theme.dark == p.theme.dark && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size &&
+    let same_metrics = theme.writing == p.theme.writing && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size &&
         theme.custom==p.theme.custom && theme.custom_code==p.theme.custom_code && theme.code_face==p.theme.code_face && theme.code_size==p.theme.code_size &&
         theme.code_line==p.theme.code_line && theme.code_measure==p.theme.code_measure &&
-        theme.line == p.theme.line && theme.reading_face == p.theme.reading_face && theme.family == p.theme.family
+        theme.line == p.theme.line && theme.reading_face == p.theme.reading_face
+    let same_palette = theme.dark == p.theme.dark && theme.family == p.theme.family
     let old = p.room.width
     let was = p.theme.size
     p.theme = theme
     p.width = width
     p.height = height
     p.fit()
-    if same && p.room.width == old { return }
+    if same_metrics && same_palette && p.room.width == old { return }
     p.colors = p.theme.syntax()
+    if same_metrics && p.room.width == old {
+        // Only the palette changed: recolor mounted blocks from their semantic tokens
+        // without parsing or highlighting again.
+        p.tables.forget()
+        let blocks = std.mem.take(mut p.blocks)
+        for b in move blocks {
+            b.laid.drop()
+            let Block { i, place: at, from, laid, around, knows } = b
+            let Laid { shown, .. } = laid
+            p.made += 1
+            let new = lay_block(shown, around, p.facts, p.room, p.theme, mut p.tables, mut p.maths)
+            p.index.measured(i, new.height)
+            p.blocks.push(Block { i, place: at, from, laid: new, around, knows })
+        }
+        for b in p.blocks {
+            if place < b.place || place >= b.place + p.block_len(b) { continue }
+            p.first = b.i
+            p.into = b.top_of(place) - down
+        }
+        return
+    }
     let by = p.theme.size / was
     p.index.guess_again(by * by * old / p.room.width)
     p.again(tree, now, place, down)

@@ -142,7 +142,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         let b0 = std.num.clamp(src.place_of(pair.body),a,r.to)
         let end = std.num.clamp(src.place_of(pair.close),b0,r.to)
         if at>=pair.body && at<=pair.close && b0<end {
-            let tag = Look { to:0,bits:CAPTION,ink:t.link }
+            let tag = Look { to:0,bits:CAPTION,ink:t.link,role:8 }
             l.hidden.push((r.text,r.line))
             copy_shown(mut l.shown,src,r.from,a)
             l.shown.add(c.bytes(pair.start,pair.body),pair.start,pair.body-pair.start,tag)
@@ -262,7 +262,7 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         }
         let raw = if accessory { c.bytes(f.from, f.to) } else { c.bytes(left, right) }
         let look = src.look_at(a)
-        l.shown.add(raw, if accessory { f.from } else { left }, raw.len(), Look { to: 0, bits: if accessory { MUTED } else { look.bits }, ink: t.link })
+        l.shown.add(raw, if accessory { f.from } else { left }, raw.len(), Look { to: 0, bits: if accessory { MUTED } else { look.bits }, ink: t.link, role: 8 })
         if !accessory { copy_shown(mut l.shown, src, end, r.to) }
     }
     let style = live_style(t, level, mono)

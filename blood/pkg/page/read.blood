@@ -712,18 +712,18 @@ priv fn color_code(now: text.Content, d: std.bytes.Bytes, language: str, leaf: m
             let a = std.num.max(t.start.to_u32(), at)
             let b = std.num.min(t.end.to_u32(), size)
             if b <= a { continue }
-            if a > at { push_look(mut all, a, 0) }
-            push_look(mut all, b, colors.color(t.role))
+            if a > at { push_look(mut all, a, 0, 0) }
+            push_look(mut all, b, colors.color(t.role), code.palette(t.role) + 1)
             at = b
         }
     }
-    push_look(mut all, size, 0)
+    push_look(mut all, size, 0, 0)
     all
 }
 
-priv fn push_look(mut all: Vec<Look>, to: u32, ink: u32) {
+priv fn push_look(mut all: Vec<Look>, to: u32, ink: u32, role: u8) {
     let n = all.len()
-    if n > 0 && (all[n - 1].ink == ink || all[n - 1].to >= to) { all[n - 1].to = std.num.max(all[n - 1].to, to) } else { all.push(Look { to, bits: CODE, ink }) }
+    if n > 0 && ((all[n - 1].ink == ink && all[n - 1].role == role) || all[n - 1].to >= to) { all[n - 1].to = std.num.max(all[n - 1].to, to) } else { all.push(Look { to, bits: CODE, ink, role }) }
 }
 
 priv fn each_line(d: [u8], f: |[u8], u64| -> ()) {

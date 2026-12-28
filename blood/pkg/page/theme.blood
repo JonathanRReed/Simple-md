@@ -63,6 +63,19 @@ fn Theme.syntax(t: Theme) -> code.Theme {
     code.Theme { foreground: t.ink, keyword: t.keyword, string: t.string_ink, number: t.number, comment: t.comment, name: t.name, parameter: t.type_ink, link: t.link }
 }
 
+fn Theme.role_color(t: Theme, role: u8) -> u32 {
+    match role {
+        2 => t.keyword
+        3 => t.string_ink
+        4 => t.number
+        5 => t.comment
+        6 => t.name
+        7 => t.type_ink
+        8 => t.link
+        _ => t.ink
+    }
+}
+
 @derive(Copy)
 pub struct Appearance {
     pub family: u32 = 0
