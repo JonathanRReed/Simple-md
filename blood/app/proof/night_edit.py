@@ -16,4 +16,10 @@ cases.append(("tasks",[raw],["menu 59","at-task 1","writing-select 0 0","insert-
 for mode in (51,59):
     cases.append((f"learn{mode}",["A qzzwrd now"],[f"menu {mode}","spelling-choice 2 8","menu 203",
         "learned qzzwrd",source("A qzzwrd now")]))
+for mode in (51,84):
+    for j, key in enumerate(["type ","client-insert "]):
+        cases.append((f"paired{mode}-{j}",["End"],[f"menu {mode}","writing-select 3 3",
+            key+"(",source("End()"),"carets 4,4",key+"x",key+")",source("End(x)"),"carets 6,6",
+            key+"[",source("End(x)[]"),"key 127 0",source("End(x)"),key+"<",key+"b",key+">",source("End(x)<b>")]))
+    cases.append((f"literal{mode}",["[abc]"],[f"menu {mode}","writing-select 4 4","type ]",source("[abc]]")]))
 prove(cases)

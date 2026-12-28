@@ -10,6 +10,10 @@ fn Pane.preview_width(p: Pane) -> f32 {
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
     p.editor.layout_revision=s.rev()
+    let cursor=s.place.selection
+    p.editor.matched=if !p.editor.live && cursor.head==cursor.anchor && p.editor.marked.at==ui.MAC_NONE {
+        matching_brackets(s.text(),cursor.head)
+    } else { .None }
     if !p.editor.split { p.preview_pick=false }
     // Git opens these extensionless messages as plain, wrapped text.
     let path: view str=p.path
@@ -165,6 +169,14 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
                 let a = r.caret(hit.from)
                 let b = r.caret(hit.to)
                 p.stage.quad(plain(box(left+std.num.min(a,b),y,std.f32.abs(b-a),pitch),clip,page.solid(page.mix(0xff9600,p.theme.back,12),255),0,2.0),false)
+            }
+            if p.editor.matched is .Some(pair) {
+                for pos in [pair.from,pair.to] {
+                    if pos<r.from || pos>=r.to { continue }
+                    let a=r.caret(pos)
+                    let b=r.caret(pos+1)
+                    p.stage.quad(plain(box(left+std.num.min(a,b),base+3.0,std.f32.abs(b-a),1.5),clip,page.solid(p.theme.link,255),0,0.0),false)
+                }
             }
             for miss in p.editor.errors {
                 if miss.to <= r.from || miss.from >= r.to { continue }

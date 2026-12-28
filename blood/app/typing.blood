@@ -17,6 +17,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.previous_ranges.clear()
     p.later_ranges.clear()
     p.editor.others.clear()
+    p.editor.remap_pairs(u.delta,s.text())
     p.editor.vim.changed(u.delta)
     if p.editor.vim.enabled { p.editor.modal.changed(u.delta) }
     p.divider_focus=false
@@ -71,6 +72,17 @@ fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind,
     if !p.editor.others.is_empty() {
         p.edit_many(mut s,0,value,now)
         return
+    }
+    if kind==.Typing {
+        let (close,skip)=p.editor.pair_input(s,value)
+        let at=s.place.selection.head
+        if skip { return p.select(mut s,at+1,false) }
+        if close!="" {
+            let rev=s.rev()
+            let _=p.execute_plan(mut s,single_edit(at,at,"$value$close",at+1,at+1),now)
+            if rev!=s.rev() { p.editor.remember_pair(at,close) }
+            return
+        }
     }
     if s.tree().options.mdx && p.editor.marked.at==ui.MAC_NONE {
         let sel = s.place.selection
@@ -384,6 +396,15 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
             0xF700 => 0xF72C
             _ => 0
         }
+        if key==0xF702 || key==0xF703 {
+            let right=key==0xF703
+            let dest=adjacent(s.text(),head,right,true)
+            s.tree().tokens(if right { head } else { dest },if right { dest } else { head }) { token =>
+                if right && token.to>head { dest=std.num.min(dest,token.to) }
+                if !right && token.from<head { dest=std.num.max(dest,token.from) }
+            }
+            return p.select(mut s,dest,shift)
+        }
         if movement!=0 { return p.press_key(mut s,movement,mods & 2,now) }
         if key==97 || key==101 {
             if !p.editor.others.is_empty() { return p.move_many(mut s,if key==97 { 0xF702 } else { 0xF703 },1 | (mods & 2),now) }
@@ -445,6 +466,13 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
         if key==13 || key==9 || key==32 {
             let value=if key==13 { s.text().file().ending().text() } else if key==9 { "\t" } else { " " }
             return p.edit_many(mut s,0,value,now)
+        }
+    }
+    if key==127 && mods&15==0 && sel.anchor==head {
+        let paired=for pair in p.editor.pairs { if pair.right==head && pair.left+1==head { break true } } else { false }
+        if paired {
+            let _=p.execute_plan(mut s,single_edit(head-1,head+1,"",head-1,head-1),now)
+            return
         }
     }
     if del && sel.anchor != head { p.commit(mut s, "", .Deleting, now); return }
@@ -610,6 +638,27 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             p.editor.extra.drop(change.value,change.range.len)
             p.editor.recovery.push(change.value.clone())
             continue
+        }
+        if single && a==b && a==s.place.selection.head {
+            let (close,skip)=p.editor.pair_input(s,change.value)
+            if skip {
+                let sel=text.Selection.caret(a+1)
+                let next=client_range(s.text(),sel)
+                assert c.external(ui.MacRange { at:change.range.at,len:1 },"",next,0)
+                s.place.selection=sel
+                continue
+            }
+            if close!="" {
+                let edit=text.Change { from:a,to:a,text:"${change.value}$close" }
+                let update=s.apply(.Edit { changes:[move edit],kind:.Other,after:.Some(text.Selection.caret(a+1)) },now) catch { _ => .None }
+                if update is .Some(u) {
+                    let next=client_range(s.text(),s.place.selection)
+                    assert c.external(ui.MacRange { at:change.range.at,len:1 },"${change.value}$close",next,0)
+                    p.updated(s,u)
+                    p.editor.remember_pair(a,close)
+                    continue
+                }
+            }
         }
         if assist {
             let plan = mdx_plan(p.page,s.tree(),s.text(),a,b,change.value)

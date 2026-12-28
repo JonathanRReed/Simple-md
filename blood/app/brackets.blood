@@ -1,0 +1,63 @@
+namespace app
+
+// A closing delimiter can be skipped only when we inserted it ourselves.
+// Keep this separate from matching, which also sees brackets read from disk.
+@derive(Copy)
+struct AutoPair { left:u64,right:u64,close:u8 }
+
+fn Editor.remap_pairs(mut e:Editor,delta:text.Delta,c:text.Content) {
+    if e.pairs.is_empty() { return }
+    let pairs=std.mem.take(mut e.pairs)
+    for pair in pairs {
+        let a=delta.map(pair.left,.After)
+        let b=delta.map(pair.right,.After)
+        if a>=b || b>=c.len() || delta.map(pair.left+1,.Before)!=a+1 || delta.map(pair.right+1,.Before)!=b+1 { continue }
+        if c.bytes(a,a+1)[0]==(if pair.close==41 { 40u8 } else { pair.close-2 }) && c.bytes(b,b+1)[0]==pair.close { e.pairs.push(AutoPair { left:a,right:b,close:pair.close }) }
+    }
+}
+
+fn Editor.pair_input(e:Editor,s:session.Session,value:str) -> (str,bool) {
+    let at=s.place.selection.head
+    if e.live || e.vim.enabled || e.search || !e.others.is_empty() || s.tree().options.mdx ||
+        at!=s.place.selection.anchor || e.marked.at!=ui.MAC_NONE || value.len()!=1 { return ("",false) }
+    for pair in e.pairs { if pair.right==at && pair.close==value.byte(0) { return ("",true) } }
+    let close=match value { "(" => ")", "[" => "]", "{" => "}", _ => return ("",false) }
+    if at>0 && s.text().bytes(at-1,at)[0]==92 { return ("",false) }
+    if at<s.text().len() {
+        let b=s.text().bytes(at,at+1)[0]
+        if b>32 && b!=41 && b!=93 && b!=125 && b!=44 && b!=59 { return ("",false) }
+    }
+    (close,false)
+}
+
+fn Editor.remember_pair(mut e:Editor,at:u64,close:str) {
+    if e.pairs.len()>=128 { e.pairs.drop_front(1) }
+    e.pairs.push(AutoPair { left:at,right:at+1,close:close.byte(0) })
+}
+
+fn matching_brackets(c:text.Content,head:u64) -> Option<text.Span> {
+    let chars=std.bytes.of_str("()[]{}")
+    if c.len()==0 || head>c.len() { return .None }
+    let at=head
+    let kind=if head<c.len() { std.bytes.find_byte(chars,0,6,c.bytes(at,at+1)[0]) } else { 6u64 }
+    if kind==6 {
+        if head==0 { return .None }
+        at=head-1
+        kind=std.bytes.find_byte(chars,0,6,c.bytes(at,head)[0])
+    }
+    if kind==6 { return .None }
+    let forward=kind%2==0
+    let start=if forward { at } else { at.saturating_sub(8192) }
+    let end=if forward { std.num.min(c.len(),at+8193) } else { at+1 }
+    let bytes=c.bytes(start,end)
+    let depth=0u64
+    for i in 0..bytes.len() {
+        let k=if forward { i } else { bytes.len()-1-i }
+        if bytes[k]==chars[kind] { depth+=1 }
+        if bytes[k]==chars[kind^1] && depth>0 {
+            depth-=1
+            if depth==0 { return .Some(text.Span { from:std.num.min(at,start+k),to:std.num.max(at,start+k) }) }
+        }
+    }
+    .None
+}
