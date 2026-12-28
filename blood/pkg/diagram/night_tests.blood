@@ -12,7 +12,8 @@ test "diagram.sankey reads CSV labels without splitting names or accepting stray
 test "diagram.class fan leaves a lane for each multiplicity" {
     let raw="classDiagram\n"
     for i in 0..5 { raw.push("Shelf \"1\" o-- \"*\" Book$i : holds\nBook$i : +String title\n") }
-    for style in [mermaid.Style.light(),mermaid.Style.dark()] {
+    for theme in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let style=theme.clone()
         style.font_pt=16.0
         let d=render(raw,style,mermaid.HeadlessMeasure {})
         assert d.error=="" && d.scene.edges.len()==5
