@@ -2,6 +2,20 @@
 #include "../app/linux/app.c"
 #include <assert.h>
 void sm_wake(void) {}
+static unsigned notices;
+void __wrap_g_dbus_connection_call(GDBusConnection *bus,const char *destination,const char *path,
+        const char *interface,const char *method,GVariant *args,const GVariantType *reply,GDBusCallFlags flags,
+        int timeout,GCancellable *cancel,GAsyncReadyCallback callback,gpointer data) {
+    assert(bus && !strcmp(destination,"org.freedesktop.Notifications"));
+    assert(!strcmp(path,"/org/freedesktop/Notifications") && !strcmp(interface,destination));
+    assert(!strcmp(method,"Notify") && g_variant_is_of_type(args,G_VARIANT_TYPE("(susssasa{sv}i)")));
+    const char *title,*message;
+    g_variant_get_child(args,3,"&s",&title);
+    g_variant_get_child(args,4,"&s",&message);
+    assert(!strcmp(title,APP_NAME) && !strcmp(message,"Hello"));
+    notices++;
+    g_variant_unref(args);
+}
 int main(void) {
     char dir[]="/tmp/simplemd-services-XXXXXX";
     assert(mkdtemp(dir));
@@ -12,6 +26,8 @@ int main(void) {
     g_unsetenv("SIMPLEMD_BLOOD_EDIT_ONLY");
     g_unsetenv("SIMPLEMD_BLOOD_HOME");
     sm_start(0);
+    sm_service_notice((const uint8_t *)"Hello",5);
+    assert(notices==1);
     assert(sm_login_item(0)==1 && sm_login_item(2)==2 && sm_login_item(0)==2);
     assert(sm_login_item(1)==1 && !g_file_test("autostart/" DESKTOP_ID,G_FILE_TEST_EXISTS));
     sm_association(1,42);
@@ -35,10 +51,11 @@ int main(void) {
     assert(g_bookmark_file_has_application(list,"file:///tmp/Four.md","Other",NULL));
     assert(!g_bookmark_file_has_application(list,"file:///tmp/Four.md",APP_NAME,NULL));
     g_setenv("SIMPLEMD_BLOOD_HOME",dir,TRUE);
-    assert(!sm_login_item(2));
+    sm_service_notice((const uint8_t *)"Hello",5);
+    assert(notices==1 && !sm_login_item(2));
     sm_change_recents(1,a,sizeof a-1);
     assert(g_bookmark_file_load_from_file(list,file,NULL) && g_bookmark_file_get_size(list)==1);
-    puts("Login, Markdown default, shared recent list and private profile passed");
+    puts("Login, Markdown default, shared recent list, notice and private profile passed");
     char *args[]={"rm","-r",dir,NULL};
     return !g_spawn_sync("/",args,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL,NULL,NULL);
 }

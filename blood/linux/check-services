@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
 mkdir -p build
-clang -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections linux/services.c -o build/services \
+clang -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=g_dbus_connection_call linux/services.c -o build/services \
     $(pkg-config --cflags --libs gtk+-3.0 poppler-glib) -lm -licui18n -licuuc
-build/services
+dbus-run-session -- build/services
