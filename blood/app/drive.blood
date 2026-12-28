@@ -521,6 +521,20 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return true
         }
         "insert-filter" => return d.office.headless && Mac.insert_filter(rest)==1
+        "memory-picture-menu" => {
+            // Simulate a decoded texture without a file or web address.
+            if !d.office.headless || d.office.guard=="" || d.panes[k].stage.seen.shots.is_empty() { return false }
+            let name="unaddressed"
+            d.panes[k].photos.put(host,name,1,1,[0u8,0,0,255])
+            let original=d.panes[k].stage.seen.shots[0].path.clone()
+            d.panes[k].stage.seen.shots[0].path=name.clone()
+            Mac.popup()
+            d.panes[k].media_items(mut d.office,"https://example.invalid/guide",at.x,at.y)
+            d.panes[k].stage.seen.shots[0].path=original
+            return Mac.context_item(FOLLOW_LINK)!=0 && Mac.context_item(COPY_LINK)!=0 &&
+                Mac.context_item(IMAGE_ADDRESS)==0 && Mac.context_item(REVEAL_IMAGE)==0 &&
+                Mac.context_item(VIEW_IMAGE)!=0 && d.office.asked.2==name
+        }
         "image-menu" => {
             if !d.office.headless || d.office.guard=="" { return false }
             Mac.popup()

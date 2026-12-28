@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
     note=root/"Picture.md"
     note.write_text("![Sky](Sky.png)")
     steps=root/"steps"
-    steps.write_text("\n".join([f"open {note}","in-read",source("![Sky](Sky.png)"),"reader-idle","inside-image",f"image-menu {image}","menu 201",f"clipboard-is reveal {image}"]))
+    steps.write_text("\n".join([f"open {note}","in-read",source("![Sky](Sky.png)"),"reader-idle","inside-image","memory-picture-menu",f"image-menu {image}","menu 201",f"clipboard-is reveal {image}"]))
     run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),
         SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
     assert not run.returncode,run.stderr[-400:]
