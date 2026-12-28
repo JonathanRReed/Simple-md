@@ -620,7 +620,8 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let active=if p.kind==TAB_LIST { id!=0 && item.host==id } else { p.docked && current==item.path }
         let focus=i==p.selected && p.focus && !p.scope_focus
         let pressed=p.tab_drag.source!=0 && p.tab_drag.source==item.host
-        s.row_state(t,row,r,active || (!p.docked && focus),focus,p.hot_y==y,pressed)
+        // The tab sidebar draws its moving focus outline after all the rows.
+        s.row_state(t,row,r,active || (!p.docked && focus),focus && p.kind!=TAB_LIST,p.hot_y==y,pressed)
         let right = r.x+r.w-18.0
         let hint = if p.kind == SIBLINGS || item.hint=="" || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }

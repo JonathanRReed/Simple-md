@@ -49,10 +49,19 @@ with tempfile.TemporaryDirectory() as tmp:
             # The folder already has a heading. Sunday crossing.md fits at either width.
             name = (34,290,316,350)
             check(image("key").crop(name).tobytes()==image("wide").crop(name).tobytes(), "clipped filename")
+            # The open file also appears below the folder heading, after an icon.
+            folder_name = (60,560,342,624)
+            check(frame.crop(folder_name).tobytes()==image("wide").crop(folder_name).tobytes(), "clipped folder name")
+            icon = (24, 16, 56, 48)
+            def mark(y):
+                x,top,right,bottom = icon
+                return frame.crop((x,2*y+top,right,2*y+bottom)).tobytes()
+            check(mark(216)==mark(248) and mark(280)!=mark(248), "no distinct open file mark")
             # Sample just inside the left edge, clear of all text.
             check(len({frame.getpixel((26, 2*y)) for y in (96,128,160,182)}) >= 3, "ambiguous rows")
             check(frame.getpixel((26,192)) != frame.getpixel((26,320)), "focus looks selected")
             check(frame.getpixel((16,192)) != frame.getpixel((8,192)), "missing focus ring")
+            check(len(set(frame.crop((346,160,356,224)).getdata()))==1, "extra bar beside focus ring")
             for a, b, y in [("key","over",112), ("key","folder",216), ("down","up",80),
                             ("palette","command",155), ("files","file",112), ("outline","heading",144)]:
                 changed = ImageChops.difference(image(a),image(b)).getbbox()
