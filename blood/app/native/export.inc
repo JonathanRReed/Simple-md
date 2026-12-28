@@ -153,15 +153,17 @@ uint32_t sm_progress(uint32_t action) {
 
 uint32_t sm_retry_export(const uint8_t *reason, size_t n) {
     @autoreleasepool {
-        if (sm_output_proof()) {
-            static unsigned retries;
-            fprintf(stderr,"export error: %s\n",text_of(reason,n).UTF8String);
-            return !strcmp(getenv("SIMPLEMD_BLOOD_OUTPUT_TEST"),"retry") && retries++==0;
-        }
         NSAlert *alert = [NSAlert new];
         alert.messageText = text_of(reason,n);
         [alert addButtonWithTitle:@"Try Again"].keyEquivalent = @"\r";
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+        if (sm_output_proof()) {
+            static unsigned retries;
+            fprintf(stderr,"export error: %s\n",alert.messageText.UTF8String);
+            for (NSButton *button in alert.buttons)
+                fprintf(stderr,"export key: %s %u\n",button.title.UTF8String,[button.keyEquivalent characterAtIndex:0]);
+            return !strcmp(getenv("SIMPLEMD_BLOOD_OUTPUT_TEST"),"retry") && retries++==0;
+        }
         if (testBoard) {
             fprintf(stderr,"export error: %s / %s / %s\n",alert.messageText.UTF8String,
                 alert.buttons.firstObject.title.UTF8String,alert.buttons.lastObject.title.UTF8String);

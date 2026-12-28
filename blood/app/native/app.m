@@ -546,7 +546,11 @@ uint32_t sm_open_link(const uint8_t *url, size_t n) {
 }
 
 void sm_reveal(const uint8_t *path, size_t n) {
-    @autoreleasepool { [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:text_of(path, n)]]]; }
+    @autoreleasepool {
+        NSArray *urls=@[[NSURL fileURLWithPath:text_of(path,n)]];
+        if (privateFind) { fprintf(stderr,"reveal: %s\n",[urls.firstObject path].UTF8String); return; }
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:urls];
+    }
 }
 
 uint64_t sm_file_url(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {

@@ -242,7 +242,7 @@ priv fn Output.export_once(mut job: Output, mut p: Pane, o: Office, tree: markdo
     store.create_bytes(drag,bytes) catch {
         e => { Mac.drop_export(drag); return session.reason(e) }
     }
-    let dir=if job.path=="" { o.guard.clone() } else { folder_of(job.path) }
+    let dir=if job.path=="" { "" } else { folder_of(job.path) }
     let n=Mac.export_panel(dir,drag,mut buf)
     if n==0 { return "" }
     let path=std.text.from_utf8_lossy(buf.view_of()[0..n])
@@ -251,7 +251,7 @@ priv fn Output.export_once(mut job: Output, mut p: Pane, o: Office, tree: markdo
         store.Problem.Occupied => return "File already exists. Choose a new name."
         e => return session.reason(e)
     }
-    if !o.testing && !o.headless { Mac.reveal(path) }
+    Mac.reveal(path)
     p.tell("Exported")
     ""
 }
