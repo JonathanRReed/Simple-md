@@ -1,6 +1,17 @@
 /// The native menu acts on the pane that supplied its selection.
 namespace app
 
+const SHARE_FILE:i32=310
+
+fn Pane.can_share(p:Pane) -> bool {
+    p.ready && !p.part && !p.missing && p.path.starts_with("/") && (!p.editor.active ||
+        (!p.editor.edited && p.editor.marked.at==ui.MAC_NONE && p.editor.recovery.is_empty()))
+}
+
+fn Pane.share_item(p:Pane) needs { Mac } {
+    if p.can_share() { Mac.item(SHARE_FILE,"Share…","",0) }
+}
+
 const FOLLOW_LINK: i32 = 199
 const IMAGE_ADDRESS: i32 = 200
 const REVEAL_IMAGE: i32 = 201
@@ -25,6 +36,7 @@ fn Pane.editor_menu(mut p: Pane,mut o: Office,papers: Vec<Paper>,x: f32,y: f32) 
     Mac.popup()
     p.spelling_items(papers[i].writing[0],x,y)
     selection_items(!p.locked,sel.head!=sel.anchor)
+    p.share_item()
     o.asked=(p.id,"","",x,y)
     Mac.popup_show(p.host,x,y)
 }
@@ -40,6 +52,14 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
             if o.testing || o.headless { o.copied="reveal $file" }
             else { Mac.reveal(file) }
         }
+        return
+    }
+    if tag==SHARE_FILE {
+        if !p.can_share() { return }
+        let i=paper_of(papers,id) ?? { return }
+        if !papers[i].writing.is_empty() && !papers[i].writing[0].saved() { return }
+        if o.testing || o.headless { o.copied="share ${p.path}" }
+        else { Mac.share(p.host,p.path,x,y) }
         return
     }
     if tag==LOOK_UP {

@@ -121,6 +121,10 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     return w && !w.attachedSheet && (w.styleMask & NSWindowStyleMaskClosable);
 }
 - (void)pick:(NSMenuItem *)sender {
+    NSWindow *w=current();
+    if (NSApp.modalWindow || w.attachedSheet) return;
+    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7] containsObject:@(sender.tag)]) return;
+    if (host_of(w) && [(id<NSTextInputClient>)blood_ui_editor_view(host_of(w)) hasMarkedText]) return;
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
 }
@@ -129,6 +133,8 @@ static NSString *text_of(const uint8_t *s, size_t n) {
     add(3, 0, 0, nil);
 }
 @end
+
+#include "app_menus.inc"
 
 static void open_urls(id me, SEL what, NSApplication *app, NSArray<NSURL *> *urls) {
     (void)me; (void)what; (void)app;
@@ -186,6 +192,7 @@ void sm_start(uint32_t testing) {
         }
         target = [SmTarget new];
         Class c = objc_getClass("UiAppDelegate");
+        class_replaceMethod(c,@selector(applicationDockMenu:),(IMP)dockForApp,"@@:@");
         class_addMethod(c, @selector(application:openURLs:), (IMP)open_urls, "v@:@@");
         class_replaceMethod(c, @selector(applicationShouldHandleReopen:hasVisibleWindows:), (IMP)reopen, "c@:@c");
     }
@@ -407,7 +414,7 @@ void sm_menu_again(const uint8_t *title, size_t n) {
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     @autoreleasepool {
         if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }
-        SEL own = tag == -1 ? @selector(orderFrontStandardAboutPanel:) : tag == -4 ? @selector(toggleFullScreen:) :
+        SEL own = tag == -1 ? @selector(about:) : tag == -4 ? @selector(toggleFullScreen:) :
             tag == -5 ? @selector(arrangeInFront:) : @selector(pick:);
         NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:text_of(title, n) action:own keyEquivalent:text_of(key, m)];
         i.keyEquivalentModifierMask = (keys & 1 ? NSEventModifierFlagCommand : 0) | (keys & 2 ? NSEventModifierFlagShift : 0) |
@@ -415,7 +422,7 @@ void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, si
         if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
         if (keys & 32) i.enabled = NO;
         i.tag = tag;
-        i.target = tag == -5 ? NSApp : tag >= 0 ? target : nil;
+        i.target = tag == -5 ? NSApp : (tag >= 0 || tag == -1) ? target : nil;
         // The shell sends Quit only to open windows. Keep it available after the last close.
         if (own == @selector(pick:) && [i.keyEquivalent isEqual:@"q"]) {
             for (NSMenuItem *old in menu.itemArray) if ([old.keyEquivalent isEqual:@"q"]) [menu removeItem:old];
@@ -445,25 +452,7 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     }
 }
 
-// The recent files, one path in a line.
-void sm_recent(const uint8_t *paths, size_t n, int32_t clear) {
-    @autoreleasepool {
-        [recent removeAllItems];
-        for (NSString *p in [text_of(paths, n) componentsSeparatedByString:@"\n"]) {
-            if (!p.length) continue;
-            NSMenuItem *i = [recent addItemWithTitle:p.lastPathComponent action:@selector(pick:) keyEquivalent:@""];
-            i.target = target;
-            i.representedObject = p;
-            i.toolTip = p.stringByAbbreviatingWithTildeInPath;
-        }
-        BOOL some = recent.numberOfItems > 0;
-        if (some) [recent addItem:NSMenuItem.separatorItem];
-        NSMenuItem *c = [recent addItemWithTitle:@"Clear Menu" action:@selector(pick:) keyEquivalent:@""];
-        c.target = target;
-        c.tag = clear;
-        c.enabled = some;
-    }
-}
+#include "toolbar.inc"
 
 // A menu at a point of a window, filled with `sm_item`.
 void sm_popup(void) {

@@ -96,6 +96,7 @@ pub struct Pane {
     note: NotePopup = NotePopup {}
     pub hover: str
     pub toast: str
+    announce:bool=false
     pub toast_until: u64
     pub copied_until: u64
     /// When to look at the file again, 0 for never.
@@ -244,11 +245,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.top > 0.0 {
         let strip = box(0.0,0.0,p.w,if p.find.open { down } else { p.top })
         p.stage.quad(plain(strip,strip,page.solid(frame_color(p.theme),255),0,0.0),true)
-        if p.single && p.path != "" {
-            let title = p.stage.fitted(name_of(p.path),p.w-168.0,CAPTION,400,ink)
+        let right=if !p.ready { 84.0 } else if p.w<=514.0 { 196.0 } else if p.w<=679.0 { 242.0 } else { 426.0 }
+        if p.single && p.path != "" && p.w>right+144.0 {
+            let title = p.stage.fitted(name_of(p.path),p.w-right-96.0,CAPTION,400,ink)
             let width = p.stage.measure_hint(title,ink)
-            let x = std.num.max(84.0,std.f32.floor((p.w-width)*0.5))
-            let _ = p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(x,0.0,p.w-x-84.0,p.top),true)
+            let x = std.num.max(84.0,std.f32.floor((p.w-right+84.0-width)*0.5))
+            let _ = p.stage.say(title,x,std.f32.floor(p.top*0.5)+4.0,CAPTION,400,ink,box(x,0.0,p.w-x-right,p.top),true)
         }
     }
     if p.ready && p.editor.client==0 {

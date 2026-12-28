@@ -4,9 +4,15 @@ namespace app
 priv const OUTLINE_SECTION: i32 = 100
 priv const SECOND: u64 = 1_000_000_000
 
+fn notice_ms(words:str,action:bool) -> u64 {
+    let units=ui.edit_utf16(words,0,words.len(),words.len()).to_u64()
+    std.num.clamp(units*60,if action { 5000u64 } else { 2200u64 },12000u64)
+}
+
 pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
     p.toast = words.clone()
-    p.toast_until = ui.WindowHost.now_ns() + SECOND * 5 / 2
+    p.announce=true
+    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,false)*1_000_000
     p.dirty = true
 }
 
@@ -168,6 +174,7 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
+    if ev.kind==7 && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
     if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
     if ev.kind==4 && (d.panes[k].web.action!="" || d.panes[k].split.web_action!="") {
         for button in d.panes[k].buttons {
@@ -711,7 +718,7 @@ fn Pane.do_deed(mut p: Pane, mut o: Office, papers: Vec<Paper>, what: page.Deed)
                     return
                 }
                 p.page.copied(.Some(at))
-                p.copied_until = ui.WindowHost.now_ns() + SECOND * 3 / 2
+                p.copied_until = ui.WindowHost.now_ns() + 1_400_000_000
                 return
             }
             .Sort { col } => {
@@ -873,6 +880,7 @@ fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHo
     let link = if p.page.under(x, y - down) is .Link { url, .. } { url.clone() } else { "" }
     Mac.popup()
     selection_items(false,p.page.chosen() is .Some(_))
+    p.share_item()
     Mac.item(COPY_SOURCE, "Copy as Markdown", "", 0)
     Mac.item(COPY_RICH,"Copy as rich text","",0)
     Mac.item(COPY_HTML,"Copy as HTML","",0)
@@ -1004,6 +1012,7 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
+        if d.panes[k].editor.marked.at!=ui.MAC_NONE && tag!=QUIT { return }
         if d.panes[k].editor.search && (tag==UNDO || tag==REDO || (tag>=BOLD && tag<=FORMAT_TABLE) ||
             (tag>=ROW_ABOVE && tag<=DUPLICATE_LINE) || tag==COMMENT || tag==COMPLETE_LINK) {
             let action=if tag==UNDO { -1i32 } else if tag==REDO { 1i32 } else { 0i32 }
@@ -1194,7 +1203,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             }
             return
         }
-        NEW_TAB => {
+        NEW_TAB | NEW_DOCUMENT => {
             let id = d.open_window(host)
             if d.office.logs != "" {
                 if d.pane_of(id, 0) is .Some(i) { d.panes[i].editor.commands.push(SOURCE) }
@@ -1272,7 +1281,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.dirty=true
         return
     }
-    if tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
+    if tag==SHARE_FILE || tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
         return p.context_action(mut o,papers,tag,jobs)
     }
     if tag==TASK && p.editor.client==0 {

@@ -186,6 +186,8 @@ fn Desk.waits(d: Desk) -> bool {
 }
 
 fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, std.sys.Stdio } {
+    if what=="hidden-launch" { return d.office.headless && d.office.background && d.panes.is_empty() }
+    if what=="reopen" && d.office.headless && d.panes.is_empty() { return d.open_window(0)!=0 }
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
     if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
     let k = d.driver_pane()
@@ -907,6 +909,18 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let anchor = p.page.source_of(p.page.reading().0)
             let expected = p.editor.source.top
             return p.page.index.holding(anchor).i == p.page.index.holding(expected).i
+        }
+        "native-menus" => {
+            if !d.office.headless { return false }
+            d.office.list_recent()
+        }
+        "native-row" => {
+            if !d.office.headless { return false }
+            let (slot,fields)=cut(b,' ')
+            let (tag,label)=cut(fields,' ')
+            let id=std.num.parse_i64(tag) ?? { return false }
+            let index=std.num.parse_u64(slot) ?? { return false }
+            return Mac.menu_proof(n.to_u32(),index.to_u32(),label,id.to_i32(),if id<0 { 0 } else { 1 })==1
         }
         "motion-time" => {
             if !d.office.headless || d.office.guard=="" { return false }

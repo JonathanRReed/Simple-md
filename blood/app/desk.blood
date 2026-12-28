@@ -6,6 +6,7 @@ pub struct Desk { pub panes: Vec<Pane>, pub office: Office }
 
 /// What all windows share.
 pub struct Office {
+    background:bool=false
     pub settings: Settings
     pub dark: bool
     pub next: u64
@@ -75,6 +76,10 @@ fn Desk.theme(d: Desk) -> page.Theme needs { page.Shaper, Mac } {
 
 /// Opens a window, beside the tabs of another one if `beside` isn't 0. It gives its number.
 pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, Mac, page.Shaper } {
+    if d.office.background {
+        d.office.background=false
+        if !d.office.headless && !d.office.testing { Mac.background(0) }
+    }
     let f = d.office.settings.frame
     let known = f[2] > 200.0 && f[3] > 150.0
     let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (900.0, 820.0) }
@@ -112,8 +117,15 @@ pub fn Desk.open_window(mut d: Desk, beside: u64) -> u64 needs { ui.WindowHost, 
 
 fn Office.list_recent(o: Office) needs { Mac } {
     let paths = ""
-    for i in 0..std.num.min(12,o.settings.recent.len()) { paths.push("${o.settings.recent[i].path}\n") }
-    if !o.headless && o.menu.theme != 9 { Mac.recent(paths, CLEAR_RECENT) }
+    let labels=""
+    let items: view Vec<Recent>=o.settings.recent
+    for i in 0..std.num.min(12,items.len()) {
+        let path=items[i].path.clone()
+        if path.contains("\n") || path.contains("\r") { continue }
+        paths.push("$path\n")
+        labels.push("${recent_title(path,items.view_of())}\n")
+    }
+    if o.headless || o.menu.theme != 9 { Mac.recent(paths,labels,CLEAR_RECENT) }
 }
 
 /// Which window has a number or a host.
@@ -747,6 +759,16 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
         let returning = visible && p.suspended
         p.suspended = !visible
+        if p.announce {
+            p.announce=false
+            if visible && !d.office.headless && !d.office.testing && p.toast!="" {
+                Mac.announce(p.host,p.toast,0)
+            }
+        }
+        if visible && !d.office.headless && (returning || p.dirty || p.needs_fit) {
+            let mode=if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
+            Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },if p.ready { 1 } else { 0 })
+        }
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
@@ -785,8 +807,10 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
     let first = d.office.menu.theme == 9 && !d.office.headless && !d.panes.is_empty()
     if first { build_menus(d.office.logs != "") }
     if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
-    d.office.menu = state
+    if !d.office.background { d.office.menu = state }
     if first { d.office.list_recent() }
+    let prefs=d.office.settings.prefs
+    Mac.status_menu(if prefs.menu_bar { 1 } else { 0 },prefs.mode,prefs.theme)
 }
 
 fn Desk.state(d: Desk) -> MenuState needs { Mac } {

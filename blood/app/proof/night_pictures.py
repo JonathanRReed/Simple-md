@@ -1,0 +1,41 @@
+"""Take the same 2x frames in two builds. No windows or personal files."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from PIL import Image
+
+assert os.environ["MAC_SLOT_HELD"]
+out=Path(__file__).resolve().parents[2]/"build"/"pictures"
+out.mkdir(exist_ok=True, parents=True)
+for side,binary in zip(("before","after"),sys.argv[1:],strict=True):
+    for theme in ("light","dark"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            profile=root/"profile"
+            profile.mkdir()
+            (profile/"config").write_text(f"appearance={theme}\nautosave=false\n")
+            notes=[root/name for name in ("Harbor.md","Coast.md","Walk.md","Ferry.md","Routes.md","Dates.md")]
+            for note in notes:
+                note.write_text("North shore\nSouth ferry\nGreat lakes\n\nTake the last boat.")
+            (profile/"state").write_text("".join(f"recent = 0 0 {file}\n" for file in notes))
+            env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
+            base=[f"open {notes[0]}","menu 51","menu 167","writing-select 0 0"]
+            for name,commands in {
+                "welcome":[],
+                "block":base+["key 118 8","type jj3l"],
+                "command":base+["type :%s/shore/pier/g"],
+                "macro":base+["type qa"],
+                "palette":[f"open {notes[0]}","menu 36","type New"],
+                "sidebar":[f"open {notes[0]}","menu 194"],
+                "split":[f"open {notes[0]}","menu 84"],
+            }.items():
+                path=out/f"{name}-{theme}-{side}.png"
+                steps=root/"steps"
+                steps.write_text("\n".join(["size 720 554",*commands,"reader-idle",f"shot {path}"]))
+                run=subprocess.run([binary,"--headless-drive",steps],env=env,capture_output=True,timeout=12)
+                assert not run.returncode,(path,run.stderr[-500:])
+                assert Image.open(path).size==(1440,1108),(path,Image.open(path).size)
+                (profile/"config").write_text(f"appearance={theme}\nautosave=false\n")
+print("Matched 2x pictures in",out)
