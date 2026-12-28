@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
         steps.write_text("\n".join([f"open {note}", *commands]))
         result = subprocess.run([exe, "--headless-drive", steps], env=dict(env,SIMPLEMD_BLOOD_OUTPUT_TEST=clock),
                                 capture_output=True, timeout=12, text=True)
-        assert not result.returncode, result.stderr[-1000:]
+        assert not result.returncode, (commands,result.stderr[-1000:])
         return result.stderr
 
     for tag, message in [(45,"Preparing to print"), (46,"Preparing export"), (47,"Preparing export")]:
@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
     print("Progress, deadlines, filters, completed copies and print dispatch passed",flush=True)
 
     for tag in [45,46,47]:
+        note = root/f"Revision-{tag}.md"
+        note.write_text("# Ferry\n\nOriginal text.\n\nMore text.\n")
         ext = "pdf" if tag==46 else "html"
         taken = root/("result1."+ext)
         taken.write_text("winner")
@@ -67,6 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
         taken.unlink()
     print("Queued revision survived an edit, a new document, occupied output and retry")
 
+    note = root/"North.md"
     home = root/"profile"
     home.mkdir(exist_ok=True)
     (home/"config").write_text("remote-images = true\n")
