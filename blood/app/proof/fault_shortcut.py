@@ -17,7 +17,11 @@ with tempfile.TemporaryDirectory() as tmp:
     note.write_text(raw)
     steps = root/"steps"
     actions = [f"open {note}", "menu 51", "cmd a", "carets 0,4", "cmd P", "type Bold", "choices Bold",
-               "cmd b", source(raw), "key 27 0", "cmd q", "quit?"]
+               "menu-check 62 0 0 0 Bold", "menu-check 99 0 0 0 Toggle Comment",
+               "menu-check 67 0 0 0 Toggle Task", "menu-check 57 1 0 0 Cut",
+               "cmd b", source(raw), "choices Bold", "cmd a", "cmd x", "picker-query",
+               "cmd z", "picker-query Bold", "key 27 0", "menu-check 62 1 0 0 Bold",
+               "carets 0,4", source(raw), "cmd q", "quit?"]
     steps.write_text("\n".join(actions))
     result = subprocess.run([sys.argv[1], "--window-drive", steps], capture_output=True, text=True, timeout=15,
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root)))

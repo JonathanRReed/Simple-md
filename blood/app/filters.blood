@@ -1,0 +1,96 @@
+namespace app
+
+// An unfocused sidebar can stay visible while the document is being edited.
+fn Pane.panel_focus(p: Pane) -> i32 {
+    if p.picker.kind!=0 && (!p.picker.docked || p.picker.focus) { return p.picker.kind }
+    if p.outline.focus { return OUTLINE }
+    if p.find.focus { return FIND }
+    if p.tab_focus!=0 { return FOCUS_TABS }
+    0
+}
+
+fn field_command(tag: i32) -> bool {
+    tag==CUT || tag==COPY || tag==PASTE || tag==ALL || tag==UNDO || tag==REDO
+}
+
+fn document_edit(tag: i32) -> bool {
+    (tag>=BOLD && tag<=FORMAT_TABLE) || (tag>=ROW_ABOVE && tag<=COMPLETE_LINK) ||
+    tag==COMMENT || tag==PASTE_MARKDOWN || tag==INSERT_IMAGE || tag==UNDO_SELECTION ||
+    tag==REDO_SELECTION || tag==168 || (tag>=LEARN_WORD && tag<=LAST_GUESS)
+}
+
+// The filter owns its selection and undo history. A new seed replaces both.
+fn filter_key(mut field: ui.TextField, mut query: str, ev: ui.engine.HostEvent) {
+    if field.value!=query { field.set(query) }
+    let _=field.key(ev)
+    query=field.value.clone()
+}
+
+fn filter_command(mut field: ui.TextField, mut query: str, tag: i32, paste: str, kind: i32) {
+    if field.value!=query { field.set(query) }
+    if tag==ALL { field.select_all() }
+    if tag==CUT { let _=field.cut() }
+    if tag==UNDO || tag==REDO {
+        let _=field.key(ui.engine.HostEvent { kind:7,a:122,b:0,mods:if tag==UNDO { 1 } else { 3 },t_ns:0 })
+    }
+    if tag==PASTE {
+        let value=""
+        let kept=if field.selection.empty() { query.len() } else { 0u64 }
+        let units=0u64
+        if field.selection.empty() {
+            for c in query.chars() { units+=if c.to_u64()>65535 { 2 } else { 1 } }
+        }
+        for c in paste.chars() {
+            if c.to_u64()<32 || c.to_u64()==127 { continue }
+            units+=if c.to_u64()>65535 { 2 } else { 1 }
+            if kind==QUICK || kind==PALETTE {
+                if units>256 { break }
+            } else if kind!=FIND && kind!=OUTLINE && kept+value.len()>=256 { break }
+            value.push_char(c)
+        }
+        let _=field.paste(value)
+    }
+    query=field.value.clone()
+}
+
+fn Desk.panel_command(mut d: Desk, k: u64, papers: Vec<Paper>, tag: i32) -> bool needs { Mac, ui.WindowHost } {
+    if !field_command(tag) && !document_edit(tag) { return false }
+    let kind=d.panes[k].panel_focus()
+    let host=d.panes[k].host
+    if kind==0 { return d.panes[k].editor.search && Mac.field_action(host,tag)!=0 }
+    if kind==PICTURE { return tag!=COPY || !d.panes[k].picker.diagram_open() }
+    if kind==FOCUS_TABS || d.panes[k].picker.scope_focus || !field_command(tag) { return true }
+
+    if tag==CUT || tag==COPY {
+        let p: view Pane=d.panes[k]
+        let value=if kind==FIND { p.find.field.selected() } else if kind==OUTLINE { p.outline.field.selected() }
+            else { p.picker.field.selected() }
+        if value=="" || !p.write_copy(mut d.office,value) || tag==COPY { return true }
+    }
+    let paste=""
+    if tag==PASTE {
+        if d.office.testing || d.office.headless { paste=first_line(d.office.copied) }
+        else {
+            let buf=Vec.filled<u8>(2048,0)
+            let n=ui.WindowHost.clipboard_read(host,mut buf)
+            paste=first_line(std.text.from_utf8_lossy(buf.view_of()[0..std.num.min(n,2048)]))
+        }
+    }
+    d.panes[k].dirty=true
+    if kind==FIND {
+        filter_command(mut d.panes[k].find.field,mut d.panes[k].find.query,tag,paste,kind)
+        if tag!=ALL { d.panes[k].look_for() }
+    } else if kind==OUTLINE {
+        filter_command(mut d.panes[k].outline.field,mut d.panes[k].outline.query,tag,paste,kind)
+        if tag!=ALL { d.panes[k].outline.filter() }
+    } else {
+        let picker=std.mem.replace(mut d.panes[k].picker,Picker {})
+        filter_command(mut picker.field,mut picker.query,tag,paste,kind)
+        if tag!=ALL {
+            picker.filter()
+            d.scan_picker(k,papers,mut picker)
+        }
+        d.panes[k].picker=move picker
+    }
+    true
+}
