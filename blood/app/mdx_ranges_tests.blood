@@ -173,3 +173,52 @@ test "the synthetic Astro post retains every byte and its component children" {
         assert kinds.get(kind)?
     }
 }
+
+test "simultaneous MDX replacements use new byte and UTF16 coordinates" {
+    let before="First\n\n<Outer>\n\n<Small />\n\n</Outer>\n\n<Last />"
+    let after="North 🌙\n\n<Outer>\n\n<MuchLonger />\n\n</Outer>\n\n<X />"
+    let options=markdown.Options.for_path("Trip.mdx")
+    let start=before.find("Small")?
+    let end=before.find("Last")?
+    let doc=text.Document.open(std.bytes.of_str(before),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(before,options)
+    defer tree.close()
+    let delta=doc.edit([text.Change { from:0,to:5,text:"North 🌙" },
+        text.Change { from:start,to:start+5,text:"MuchLonger" },
+        text.Change { from:end,to:end+4,text:"X" }],[],text.Context {})?
+    let (next,_)=tree.edited(doc.text(),delta)
+    defer next.close()
+    assert source_string(doc.text(),0,doc.text().len())==after
+    let fresh=markdown.parse(after,options)
+    defer fresh.close()
+    let result=next.mdx_ranges(after)
+    assert result==fresh.mdx_ranges(after) && result.problem=="" && result.ranges.len()==3
+    let outer=result.ranges[0]
+    let inner=result.ranges[1]
+    assert outer.start<inner.start && inner.end<outer.end
+    assert inner.start==after.find("<MuchLonger")? && after[inner.start..inner.end]=="<MuchLonger />"
+    let last=result.ranges[2]
+    assert last.end==after.len() && doc.text().utf16_at(last.start)==after.find("<X />")?-2
+}
+
+test "an unclosed opening delimiter never creates metadata" {
+    for newline in ["\n","\r\n","\r"] {
+        for file in ["a.md","a.mdx"] {
+            for close in ["","--","---- unfinished"] {
+                let raw="---${newline}title: Draft${newline}$close${newline}# Wharf"
+                let tree=markdown.parse(raw,markdown.Options.for_path(file))
+                defer tree.close()
+                let front=false
+                tree.tokens(0,tree.len) { t => if t.kind==markdown.FRONT || t.kind==markdown.FRONT_END { front=true } }
+                assert !front
+            }
+            let valid="---${newline}title: Draft${newline}---${newline}# Wharf"
+            let tree=markdown.parse(valid,markdown.Options.for_path(file))
+            defer tree.close()
+            let count=0u64
+            tree.tokens(0,tree.len) { t => if t.kind==markdown.FRONT { count+=1 } }
+            assert count==1
+        }
+    }
+}
