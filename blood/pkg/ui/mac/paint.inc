@@ -77,7 +77,20 @@ static void close_paint(void) {
 }
 
 static IOSurfaceRef new_surface(size_t stride) {
+    // Pictures and paint both end in sRGB. Give the compositor the same
+    // source profile as the Metal layer when moving to a wide-gamut screen.
+    static id profile;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (space) {
+            profile=CFBridgingRelease(CGColorSpaceCopyPropertyList(space));
+            CGColorSpaceRelease(space);
+        }
+    });
+    if (!profile) return NULL;
     return IOSurfaceCreate((__bridge CFDictionaryRef)@{
+        (id)kIOSurfaceColorSpace:profile,
         (id)kIOSurfaceWidth:@(pw),(id)kIOSurfaceHeight:@(ph),(id)kIOSurfaceBytesPerRow:@(stride),
         (id)kIOSurfaceBytesPerElement:@4,(id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')});
 }

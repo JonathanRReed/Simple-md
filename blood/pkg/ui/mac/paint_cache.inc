@@ -8,11 +8,8 @@ __attribute__((weak)) void sm_paint(void *rows,size_t size,uint64_t stride,uint6
     abort();
 }
 
-// The one place that decides. Metal until tabs and resizing pass with the CPU too.
-bool ui_cpu_documents(void) {
-    const char *choice=getenv("SIMPLEMD_BLOOD_DRAW");
-    return choice && !strcmp(choice,"cpu");
-}
+// Only the document app overrides this alongside sm_paint.
+__attribute__((weak)) bool ui_cpu_documents(void) { return false; }
 
 enum { SYMBOLS=ATLAS_SIZE*ATLAS_SIZE + 4*COLOR_ATLAS_SIZE*COLOR_ATLAS_SIZE,
        LARGE=SYMBOLS+1024*1024, PHOTOS=LARGE+LARGE_GLYPH_BYTES };

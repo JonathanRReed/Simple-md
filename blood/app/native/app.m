@@ -10,6 +10,12 @@
 #include <pthread.h>
 #include <sys/stat.h>
 
+// The shared Mac host also serves clients that do not link the rasterizer.
+bool ui_cpu_documents(void) {
+    const char *choice = getenv("SIMPLEMD_BLOOD_DRAW");
+    return !choice || strcmp(choice, "metal") != 0;
+}
+
 extern void blood_ui_prepare_documents(bool);
 extern void blood_ui_document_menus(void);
 extern void blood_ui_suspend_document(uint64_t, bool);
