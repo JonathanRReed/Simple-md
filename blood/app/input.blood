@@ -993,8 +993,8 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if d.pane_of(0, host) is .Some(k) {
-        if std.os.target_os()==0u8 && !d.panes[k].locked && (tag==SAVE || tag==SAVE_AS || tag==DUPLICATE || tag==MOVE || tag==RECREATE || tag==KEEP) {
-            d.panes[k].tell("Saving isn't available on Linux yet")
+        if !persistent_files() && !d.panes[k].locked && (tag==SAVE || tag==SAVE_AS || tag==DUPLICATE || tag==MOVE || tag==RECREATE || tag==KEEP) {
+            d.panes[k].tell("This version can't save yet. Copy your changes before closing.")
             return
         }
         if d.panes[k].editor.search && (tag==UNDO || tag==REDO || (tag>=BOLD && tag<=FORMAT_TABLE) ||

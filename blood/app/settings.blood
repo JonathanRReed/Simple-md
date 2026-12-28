@@ -244,7 +244,7 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     s.issue = "Cannot read the config. Check its size, type and permissions."
     let changed = s.prefs != s.applied
     defer {
-        if std.os.target_os()==0u8 { s.applied.autosave=false }
+        if !persistent_files() { s.applied.autosave=false }
         s.prefs = s.applied
     }
     if status < 0 { return }

@@ -76,6 +76,38 @@ The Mac run started at 15.69, 18.63, 17.24 and ended at 19.14, 20.47,
 18.28. One run per host with the final scripts. The Mac also built and
 rendered the comparison pages during the package run.
 
+### The app in Wine
+
+The entry is `app.main`. Blood 0.0.23 drops the exported CPU painter
+when it emits IR without a native caller. As in the earlier object check,
+`windows/emit-app` adds a one-pixel call to `paint_rows` in the build
+copy, then restores that copy. The Windows build executes that call at
+startup. The ordinary app and Mac builds have no probe.
+
+Run from blood on the Mac, then copy `build/windows-app`, `windows`,
+`app/windows` and the host ABI headers under `pkg/ui` to the Linux box.
+Use the same toolchain as the console probe, plus python3-pil and
+fonts-dejavu-core. I used a private Wine prefix on the disposable box.
+
+```sh
+~/.local/bin/mac-slot run --project Simple-md-Blood --gb 4 --limit 180 -- windows/emit-app
+# Linux
+windows/build
+xvfb-run -a /usr/bin/python3 windows/headless build/simplemd.exe build/wine-pages
+```
+
+The final headless build ran once at load 1.24, 0.61, 0.28 to 1.76,
+0.77, 0.34. The driver opened a generated note, double-clicked "Wind",
+copied the selection and asked to save. The app said it couldn't save.
+The note kept its original bytes. The renderer made light and dark
+1800 by 1640 PNGs and refused to replace an existing PNG.
+
+The file service opens a local file for reading, checks its identity and
+reads through that handle. It accepts relative and slash paths on the
+current drive. The editing session uses memory only. Settings have their
+own files in the test profile. Only the Mac host enables document saves,
+autosave and reopening drafts. I didn't test recovery, crashes or NTFS.
+
 ## Linux x86-64
 
 The [full app](linux/APP.md) now builds and runs on X11. You can read,

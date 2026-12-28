@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Use a generated note and a disposable Wine profile under xvfb-run."""
+
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+exe = Path(sys.argv[1]).resolve()
+out = Path(sys.argv[2]).resolve()
+out.mkdir(parents=True, exist_ok=True)
+source = Path(__file__).with_name("note.md").read_bytes()
+assert sys.platform == "linux" and os.environ.get("DISPLAY")
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    note = root / "note.md"
+    note.write_bytes(source)
+    profile = root / "profile"
+    profile.mkdir()
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), WINEDEBUG="-all")
+
+    def run(*args):
+        result = subprocess.run(
+            ["wine", exe, *args],
+            cwd=root,
+            env=env,
+            timeout=45,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stderr, end="")
+        result.check_returncode()
+        return result.stderr
+
+    steps = root / "steps"
+    steps.write_text(f"open {note}\nat Wind\nclick 2\nmenu 10\nsay\nmenu 52\nsay\n")
+    result = run("--headless-drive", steps)
+    assert (
+        "file note.md ready true" in result and "chosen [Wind] copied [Wind]" in result
+    )
+    assert "can't save yet" in result and note.read_bytes() == source
+    for mode in ["light", "dark"]:
+        png = out / ("wine-" + mode + ".png")
+        assert not png.exists(), png
+        run(
+            "--headless-render",
+            note,
+            png,
+            "--width",
+            "900",
+            "--height",
+            "820",
+            "--theme",
+            mode,
+        )
+        from PIL import Image, ImageChops
+
+        image = Image.open(png).convert("RGB")
+        assert image.size == (1800, 1640)
+        bg = image.getpixel((0, 0))
+        assert (bg[0] > 128) == (mode == "light")
+        diff = ImageChops.difference(image, Image.new("RGB", image.size, bg)).convert(
+            "L"
+        )
+        for band in [(0, 155), (180, 430), (440, 680)]:
+            assert sum(diff.crop((0, band[0], 1800, band[1])).histogram()[40:]) > 500
+    existing = root / "existing.png"
+    existing.write_bytes(b"leave this alone")
+    status = subprocess.run(
+        ["wine", exe, "--headless-render", note, existing],
+        cwd=root,
+        env=env,
+        timeout=45,
+    )
+    assert status.returncode == 6 and existing.read_bytes() == b"leave this alone"
+    print("Headless selection, copy, save refusal and both pages passed.")
