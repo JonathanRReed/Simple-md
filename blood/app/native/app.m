@@ -80,6 +80,7 @@ static void add(uint32_t kind, int32_t tag, uint64_t host, NSString *text) {
     sm_wake();
 }
 
+static NSString *testNextOpen;
 uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
     @autoreleasepool {
         pthread_mutex_lock(&lock);
@@ -88,6 +89,10 @@ uint32_t sm_take(SmOrder *out, uint8_t *text, size_t cap) {
         pthread_mutex_unlock(&lock);
         if (!i) return 0;
         *out = i->order;
+        if (privateFind && out->kind==2 && testNextOpen) {
+            add(2,0,0,testNextOpen);
+            testNextOpen=nil;
+        }
         const char *s = i->text.UTF8String;
         size_t n = s ? strlen(s) : 0;
         if (n <= cap) { if (n) memcpy(text, s, n); out->len = n; }
@@ -105,6 +110,12 @@ static uint64_t host_of(NSWindow *w) {
 
 static NSString *text_of(const uint8_t *s, size_t n) {
     return [[NSString alloc] initWithBytes:s ?: (const uint8_t *)"" length:n encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) {
+    if (!privateFind || !n) return;
+    testNextOpen=m ? text_of(second,m) : nil;
+    add(2,0,0,text_of(first,n));
 }
 
 @implementation SmTarget

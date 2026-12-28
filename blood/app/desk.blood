@@ -7,6 +7,8 @@ pub struct Desk { pub panes: Vec<Pane>, pub office: Office }
 /// What all windows share.
 pub struct Office {
     associations:Associations=Associations {}
+    held_pin:str=""
+    blocked_pin:Option<(u64,i32)>=.None
     background:bool=false
     pub settings: Settings
     pub dark: bool
@@ -552,7 +554,13 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 }
             }
             ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
-            ORDER_OPEN => d.open_file(path, o.host, jobs)
+            ORDER_OPEN => {
+                if native_text_path(path) { d.open_file(path,o.host,jobs) }
+                else if !path.is_empty() {
+                    let owner=d.pane_of(0,o.host) ?? d.panes.len().saturating_sub(1)
+                    if owner<d.panes.len() { d.panes[owner].tell("Cannot open ${name_of(path)} as text.") }
+                }
+            }
             16 => {
                 d.office.pin_probes=d.office.pin_probes.saturating_sub(1)
                 if path!="" && !d.office.quitting { d.add_pin(o.host,path) }
@@ -623,7 +631,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     let name = name_of(path)
                     let dot: u64 = 0
                     for j in 0..name.len() { if name.byte(j)==46 { dot = j } }
-                    if dot==0 || markdown_path(name) || name.lower().ends_with(".txt") {
+                    if native_text_path(path) {
                         d.open_file(path,o.host,jobs)
                     } else { d.panes[k].tell("Cannot open ${name[dot..name.len()]} files.") }
                 }

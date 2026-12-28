@@ -191,7 +191,7 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
-    if d.office.pin_probes!=0 { return true }
+    if d.office.pin_probes>if d.office.blocked_pin.is_some() { 1u64 } else { 0u64 } { return true }
     for p in d.panes { if p.waits() { return true } }
     false
 }
@@ -1011,6 +1011,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 }
             }
             return rest=="hidden" && d.panes[k].offer==.Hidden
+        }
+        "release-pin" => {
+            if !d.office.headless || d.office.pin_probes!=1 { return false }
+            let (held,index)=std.mem.take(mut d.office.blocked_pin) ?? { return false }
+            Mac.probe_pin(held,index,d.office.held_pin)
+            d.office.held_pin=""
         }
         "native-menus" => {
             if !d.office.headless { return false }

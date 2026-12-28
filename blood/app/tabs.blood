@@ -440,6 +440,7 @@ fn Desk.probe_pins(mut d: Desk) needs { Mac } {
         if path.len()>8192 || (d.office.guard!="" && Mac.allowed(d.office.guard,path)==0) { continue }
         if for p in d.panes { if p.path==path { break true } } else { false } { continue }
         d.office.pin_probes+=1
+        if d.office.headless && path==d.office.held_pin { d.office.blocked_pin=.Some((host,i.to_i32())); continue }
         Mac.probe_pin(host,i.to_i32(),path)
     }
 }
@@ -509,4 +510,15 @@ fn Picker.update_tabs(mut p:Picker,move items:Vec<Choice>,active:u64) {
     p.items=move items
     p.filter()
     for i in 0..p.rows.len() { if p.items[p.rows[i]].host==keep { p.selected=i; break } }
+}
+
+// A native request is distinct from an explicit command-line editor job,
+// which may name arbitrary text, such as a version control message.
+fn native_text_path(path:str) -> bool {
+    if path=="" || path.contains("\n") || path.contains("\r") { return false }
+    let name=name_of(path)
+    if name=="" { return false }
+    if markdown_path(name) || name.lower().ends_with(".txt") { return true }
+    for i in 1..name.len() { if name.byte(i)==46 { return false } }
+    true
 }

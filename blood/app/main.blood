@@ -114,6 +114,14 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         // documents opened by the user and explicit panel destinations.
         if guard.starts_with("/") && guard != "/" {
             d.office.guard = guard.clone()
+            if d.office.headless {
+                let first=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_OPEN") ?? ""
+                let during=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_DURING_OPEN") ?? ""
+                if first!="" && Mac.allowed(guard,first)!=0 && (during=="" || Mac.allowed(guard,during)!=0) {
+                    Mac.test_open(first,during)
+                }
+                d.office.held_pin=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOLD_PIN") ?? ""
+            }
             d.office.logs = "$guard/.drafts"
         } else if steps is .None && guard == "" {
             d.office.logs = d.office.settings.journal_dir()
