@@ -159,3 +159,52 @@ test "alert titles and MDX ink use the tested palette in both reading styles" {
         }
     }
 }
+
+test "nav.markers and code controls paint with the AA palette in every theme" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    std.sync.Shared.with_mutex(state) { mut s => s.capture=true }
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="North shore.\n\n```swift\nlet n = 42\n```"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        for family in 0u32..4 {
+            for dark in [false,true] {
+                let t=Theme.styled(dark,1.0,Appearance { family })
+                let colors=palette(family,dark)
+                let read=read_document(tree,doc.text(),t.measures(900.0))
+                let p=Page.open(move read,t,"/",900.0,800.0,2.0)
+                defer p.forget_all()
+                while !p.settle(tree,doc.text()) {}
+                p.marks=[Match { from:0,to:5 },Match { from:6,to:6 }]
+                let fence:view Laid=p.blocks[1].laid
+                p.mouse=.Some((p.left+20.0,p.blocks[0].laid.height-p.into+fence.top+10.0))
+                let picture=Picture.new()
+                p.paint(mut picture)
+                let added=false
+                let deleted=false
+                let buttons=0u64
+                for q in picture.quads {
+                    if q.at.w==3.0 && q.fill==solid(colors.link,OPAQUE) { added=true }
+                    if q.fill==solid(mix(colors.ink,colors.code_back,4),OPAQUE) { buttons+=1 }
+                }
+                for q in picture.over {
+                    if q.at.w==11.0 && q.at.h==3.0 && q.fill==solid(colors.keyword,OPAQUE) { deleted=true }
+                }
+                assert added && deleted && buttons==2 && fence.labels.len()==3
+                for label in fence.labels {
+                    let seen=false
+                    for run in picture.words { if run.text==label.text { seen=true } }
+                    assert seen
+                    std.sync.Shared.with_mutex(state) { mut s =>
+                        let .Some(runs)=s.styles.get_view(label.text) else { assert false; return }
+                        assert !runs.is_empty()
+                        for i in 0..runs.len() { assert runs[i].rgba==solid(colors.muted,OPAQUE) }
+                    }
+                }
+            }
+        }
+    }
+}

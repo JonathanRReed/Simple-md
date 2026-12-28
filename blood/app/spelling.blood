@@ -76,7 +76,7 @@ fn Pane.spelling_items(mut p: Pane,s: session.Session,x: f32,y: f32) needs { Mac
     if !p.editor.spelling || p.locked || p.editor.spell_rev!=s.rev() || !p.editor.others.is_empty() { return }
     let local=x-p.left()
     if p.editor.split && local>=p.source_width() { return }
-    let at=if p.editor.live {
+    let at=if p.editor.render_live() {
         p.editor.preview.hit(local,y-p.down()) ?? {
             let r=p.page.piece_at(local,y-p.down(),.Letter) ?? { return }
             p.page.source_of(r.0)

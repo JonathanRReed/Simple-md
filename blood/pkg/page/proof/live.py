@@ -26,4 +26,4 @@ with tempfile.TemporaryDirectory(dir=Path("build").resolve()) as tmp:
         check("Harbor."+suffix,body,"live-wrapped\ntype x\nlive-wrapped\nmenu 54\nlive-wrapped")
     check("Nested.mdx","<Box>"*129+"child"+"</Box>"*129,
           "drawn-block Nested MDX shown as source")
-    print("Live stayed on above 250,000 characters through typing and undo. Excess depth showed a diagnostic.")
+    print("Live stayed selected and wrapped above 250,000 characters through typing and undo. Excess depth showed a diagnostic.")

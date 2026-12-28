@@ -1,0 +1,14 @@
+namespace app
+
+test "split preview deadlines use the previous cost rounded up and bounded by file type" {
+    for mdx in [false,true] {
+        let cap=if mdx { 200u64 } else { 110u64 }
+        assert preview_delay(mdx,.None)==cap
+        assert preview_delay(mdx,.Some(0))==30
+        assert preview_delay(mdx,.Some(7500000))==30
+        assert preview_delay(mdx,.Some(7500001))==31
+        assert preview_delay(mdx,.Some(10125000))==41
+        assert preview_delay(mdx,.Some(30000000))==if mdx { 120u64 } else { 110u64 }
+        assert preview_delay(mdx,.Some(std.u64.MAX))==cap
+    }
+}

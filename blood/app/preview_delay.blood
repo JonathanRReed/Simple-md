@@ -1,0 +1,40 @@
+namespace app
+
+// Hold one frame and its shaped text while a batch of edits is pending.
+// Only the current source index accepts mouse input.
+struct PreviewDelay {
+    due: u64 = 0
+    cost_ns: Option<u64> = .None
+    blocks: Vec<page.Block> = []
+    picture: page.Picture = page.Picture.new()
+}
+
+fn preview_delay(mdx: bool, cost_ns: Option<u64>) -> u64 {
+    let ceiling=if mdx { 200u64 } else { 110u64 }
+    let .Some(cost)=cost_ns else { return ceiling }
+    // ceil(4 * cost / 1 ms), clamped before addition to avoid overflow.
+    std.num.max(30u64,(std.num.min(cost,ceiling*250000)+249999)/250000)
+}
+
+fn PreviewDelay.release(mut pending: PreviewDelay) needs { page.Shaper } {
+    for block in pending.blocks { block.laid.drop() }
+    pending.blocks.clear()
+    pending.picture.clear()
+    pending.due=0
+}
+
+fn Pane.hold_preview(mut p: Pane) needs { page.Shaper } {
+    if !p.editor.delay.blocks.is_empty() { return }
+    p.page.paint(mut p.editor.delay.picture)
+    p.editor.delay.blocks=std.mem.take(mut p.page.blocks)
+}
+
+fn Pane.refresh_preview(mut p: Pane,tree:markdown.Tree,c:text.Content) needs { page.Shaper } {
+    let start=std.perf.now_ns()
+    p.editor.delay.release()
+    let place=p.page.display_place(p.editor.source.top)
+    p.page.go(tree,c,place,if place==0 { p.theme.top } else { 8.0 })
+    while !p.page.settle(tree,c) {}
+    p.editor.delay.cost_ns=.Some(std.perf.now_ns()-start)
+    p.dirty=true
+}

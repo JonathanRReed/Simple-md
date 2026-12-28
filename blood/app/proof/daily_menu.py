@@ -36,7 +36,9 @@ with tempfile.TemporaryDirectory() as tmp:
         "invoke 39", "menu-check 39 1 0 1 Unpin Tab", "invoke 39", "menu-check 39 1 0 0 Pin Tab",
         "menu 59", *check(1,1,0), "menu 84", *check(1,1,1), "menu 51", *check(1,1,1),
         "menu 50", "menu 44", "menu-check 44 1 0 1 Unlock Tab", *check(0,0,1),
-        "menu 44", "cmd q", "quit?"]))
+        "menu-check 312 1 0 0 View Source", "invoke 312", "menu-check 312 1 0 1 View Source",
+        *check(0,0,1), "invoke 95", "folded 1", "invoke 96", "folded 0",
+        "invoke 187", "menu 44", "menu-check 312 0 1 0 View Source", "cmd q", "quit?"]))
     result = subprocess.run([sys.argv[1],"--window-drive",steps],env=dict(os.environ,
         SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
         capture_output=True,text=True,timeout=18)

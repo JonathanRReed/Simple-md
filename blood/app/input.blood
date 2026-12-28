@@ -105,7 +105,7 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
                 p.dirty = true
             } else { more = true }
         }
-        if !p.dirty && p.page.prepare(paper.syntax(), paper.content(), true) { more = true }
+        if !p.dirty && p.editor.delay.due==0 && p.page.prepare(paper.syntax(), paper.content(), true) { more = true }
     }
     let _ = down
     more
@@ -125,6 +125,13 @@ priv fn anchor_in(paper: Paper, name: str) -> Option<u64> {
 pub fn Pane.frame(mut p: Pane, papers: Vec<Paper>, at: Option<u64>) -> bool needs { page.Shaper } {
     let i = at ?? { return false }
     if p.editor.client != 0 { return true }
+    if p.source_view is .Some(viewer) {
+        if p.locked && p.ready && viewer.revision==p.revision {
+            p.editor.source.layout(papers[i].syntax(),papers[i].content(),p.theme,p.column(),p.room()-24.0,viewer.head,false)
+            return true
+        }
+        p.close_source_view()
+    }
     if p.ready && p.page.theme.writing { p.fit(papers) }
     if p.stacked() { p.page.height=p.room() }
     p.right_frame(papers)
@@ -363,7 +370,16 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         d.panes[k].dirty = true
         if ev.kind==7 { return }
     }
+    if d.panes[k].source_view.is_some() && ev.kind>=3 && ev.kind<=8 {
+        if ev.kind==4 && ev.b.to_f32()/16.0>=d.panes[k].h-FOOTER { d.panes[k].close_source_view() }
+        else { return d.panes[k].source_view_event(ev) }
+    }
     if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
+        if d.panes[k].editor.delay.due!=0 && (ev.kind==4 || ev.kind==6) {
+            if paper_of(papers,d.panes[k].id) is .Some(i) {
+                d.panes[k].refresh_preview(papers[i].syntax(),papers[i].content())
+            }
+        }
         if d.panes[k].editor.split && d.panes[k].editor.marked.at==ui.MAC_NONE && !d.panes[k].editor.search &&
             d.panes[k].preview_image_key(ev) { return }
         if ev.kind==3 {
@@ -373,7 +389,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             let hover=""
             let x=d.panes[k].mouse.0-if d.panes[k].editor.split { d.panes[k].source_width() } else { 0.0 }
             let y=d.panes[k].mouse.1-d.panes[k].down()
-            if (d.panes[k].editor.split || d.panes[k].editor.live) && x>=0.0 && y>=0.0 &&
+            if (d.panes[k].editor.split || d.panes[k].editor.render_live()) && x>=0.0 && y>=0.0 &&
                 d.panes[k].page.under(x,y) is .Link { url,note,.. } && note==0 {
                 hover=destination(d.panes[k].page.room.folder,url)
             }
@@ -392,7 +408,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
                 return d.open_link_tab(k,host,jobs)
             }
         }
-        if ev.kind==4 && ev.mods & 13!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.live &&
+        if ev.kind==4 && ev.mods & 13!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.render_live() &&
             !d.panes[k].editor.search && d.panes[k].editor.marked.at==ui.MAC_NONE {
             let x=ev.a.to_f32()/16.0
             let y=ev.b.to_f32()/16.0
@@ -516,12 +532,23 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
             if button == 1 || ev.mods & 8 != 0 { p.ask_menu(mut o, x, y) } else if button == 0 { p.pressed(mut o, papers, x, y, ev.mods & 2 != 0, std.num.max(ev.mods >> 18, 1), jobs) }
         }
         5 => if (ev.mods >> 16) & 3 == 0 { p.released(mut o, papers, x, y, jobs) }
-        6 => if ev.mods & 8==0 || p.mouse.0>=22.0 || !p.has_rail() { p.wheel(x, y) }
+        6 => {
+            if p.mouse.0>=0.0 && p.mouse.0<22.0 && p.has_rail() {
+                if ev.mods & 8!=0 { return }
+                let distance=if ui.engine.wheel_precise(ev.mods) { y }
+                    else { y/wheel_step()*if ev.mods & WHEEL_PAGE!=0 { p.room() } else { 24.0 } }
+                p.wheel(0.0,distance)
+            } else { p.wheel(x,y) }
+        }
         7 => p.key(papers, ev.a, ev.mods)
         8 => if ev.mods & 1 == 0 && ev.b >= 32 && ev.b != 127 && !(ev.b >= 0xF700 && ev.b < 0xF800) { p.typed(ev) }
         _ => ()
     }
 }
+
+// Native hosts send discrete ticks as point deltas, even for a page wheel.
+const WHEEL_PAGE: u32 = 0x00800000
+fn wheel_step() -> f32 { if std.os.target_os()==1u8 { 40.0 } else { 88.0 } }
 
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     // What was under the mouse has moved away.
@@ -1101,6 +1128,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].editor.commands.push(tag)
             return
         }
+        if d.panes[k].inspect_source(papers,tag) { return }
         if tag==READ_MODE {
             if d.panes[k].editor.client!=0 { d.command(papers,EDIT,host,jobs) }
             return

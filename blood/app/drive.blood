@@ -46,6 +46,38 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
+        if what=="preview-edit" {
+            let d=std.hot.box_take<Desk>(id)
+            let k=d.driver_pane()
+            let p:view Pane=d.panes[k]
+            let ceiling=if p.path.lower().ends_with(".mdx") { 200u64 } else { 110u64 }
+            let cost=p.editor.delay.cost_ns
+            let ms=if cost is .Some(n) { std.num.clamp((4*n+999999)/1_000_000,30u64,ceiling) } else { ceiling }
+            if (rest=="initial")!=cost.is_none() { return 1 }
+            let start=std.perf.now_ns()
+            let ok=d.play(mut at,mut papers,"type","X",jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            let _=round(id,mut papers,jobs,news,io,0)
+            let after=std.hot.box_take<Desk>(id)
+            let pane:view Pane=after.panes[k]
+            let pending:view PreviewDelay=pane.editor.delay
+            let due=pending.due
+            let held= !pending.picture.words.is_empty() && !pending.blocks.is_empty() &&
+                !pane.stage.seen.words.is_empty() && pane.stage.seen.words[0].text==pending.picture.words[0].text
+            let scheduled=due>=start+ms*1_000_000 && due<=std.perf.now_ns()+ms*1_000_000
+            std.hot.box_put<Desk>(id,move after)
+            if !held || !scheduled { std.sys.Stdio.eprintln("Preview frame $held, deadline $scheduled, delay $ms ms"); return 1 }
+            if rest!="burst" {
+                settle(id,mut papers,jobs,news,io)
+                let done=std.hot.box_take<Desk>(id)
+                let delay:view PreviewDelay=done.panes[k].editor.delay
+                let ready=delay.due==0 && delay.blocks.is_empty() && delay.cost_ns.is_some() && std.perf.now_ns()>=due
+                std.hot.box_put<Desk>(id,move done)
+                if !ready { return 1 }
+            }
+            continue
+        }
         if what=="copy-feedback" || what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
             let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)
@@ -254,7 +286,7 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 // A reload clears the timer when it starts. The old page stays ready
 // until the worker replies, so readiness alone cannot settle a drive.
 fn Pane.waits(p: Pane) -> bool {
-    p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
+    (p.selected && p.editor.delay.due!=0) || p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
         p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "")
 }
 
@@ -285,7 +317,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
     match what {
         "open" => d.open_file(joined("/", rest), host, jobs)
         "size" => d.event(mut papers, host, event(2, 0, n.to_f32(), m.to_f32()), jobs)
-        "scroll" => d.event(mut papers, host, event(6, 0, 0.0, n.to_f32()), jobs)
+        "scroll" => d.event(mut papers, host, event(6, ui.engine.WHEEL_PRECISE, 0.0, n.to_f32()), jobs)
         "to" => {
             at.x = n.to_f32()
             at.y = m.to_f32()
@@ -527,7 +559,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
-        "at-task" | "task-count" => {
+        "at-task" | "no-task" | "task-count" => {
             let p: view Pane=d.panes[k]
             let top= -p.page.into
             let count=0u64
@@ -537,7 +569,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                     if !mark.task { continue }
                     let y=top+mark.y+mark.h/2.0
                     if y<0.0 || y>=p.room() { continue }
-                    if what=="at-task" && count==n.to_u64() {
+                    if what!="task-count" && count==n.to_u64() {
+                        if what=="no-task" { return false }
                         at.x=p.left()+p.page.left+mark.x+mark.w/2.0
                         at.y=p.down()+y
                         return true
@@ -546,7 +579,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 }
                 top+=block.laid.height
             }
-            return what=="task-count" && count==n.to_u64()
+            return what=="no-task" || (what=="task-count" && count==n.to_u64())
         }
         "drawn-block" | "no-block" => {
             let p: view Pane=d.panes[k]
@@ -738,6 +771,23 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "fold-lines" => {
             let folds: view Vec<text.Span>=d.panes[k].editor.source.folds
             return folds.len()==1 && folds[0].from==n.to_u64() && folds[0].to==m.to_u64()
+        }
+        "inspected-lines" => {
+            let p:view Pane=d.panes[k]
+            if !p.locked || p.editor.client!=0 || p.source_view.is_none() { return false }
+            let shown=""
+            for row in p.editor.source.rows {
+                if row.id==0 || row.line!=0 { continue }
+                for run in p.stage.runs {
+                    if run.byte_off==row.id && run.byte_len==row.line {
+                        if shown!="" { shown.push(",") }
+                        shown.push("${row.number}")
+                        break
+                    }
+                }
+            }
+            if shown!=rest { std.sys.Stdio.eprintln("Visible source lines $shown"); return false }
+            return true
         }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
         "missing-shape" => {
@@ -1177,9 +1227,25 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let caret: view page.Live=p.editor.preview
             return p.editor.live && caret.found && std.f32.abs(caret.y+p.down()-(at.y-4.0))<=6.0
         }
-        "live-wrapped" => {
+        "live-wrapped" | "live-plain" | "live-rendered" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }
+            if p.editor.large_live {
+                if what=="live-rendered" || p.editor.preview.found || p.editor.source.horizontal!=0.0 { return false }
+                // Source rows are submitted directly to the stage, not through the reader.
+                let wrapped=false
+                for row in p.editor.source.rows {
+                    if row.caret(row.to)>p.source_width() { return false }
+                    if row.line>0 && row.id!=0 {
+                        for run in p.stage.runs {
+                            if run.byte_off==row.id && run.byte_len==row.line { wrapped=true }
+                        }
+                    }
+                }
+                return wrapped
+            }
+            if what=="live-plain" { return false }
+            if what=="live-rendered" { return p.editor.preview.found && !p.stage.seen.words.is_empty() }
             for b in p.page.blocks {
                 if b.laid.rows.len()>1 {
                     for row in b.laid.rows { if row.width>p.page.width { return false } }
@@ -1187,6 +1253,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 }
             }
             return false
+        }
+        "rail-wheel" => {
+            let p: view Pane=d.panes[k]
+            if !p.has_rail() || p.mouse.0<0.0 || p.mouse.0>=22.0 { return false }
+            let before=p.page.offset()
+            let viewport=p.room()
+            let (mods,delta,expected)=match rest {
+                "line" => (0u32,-wheel_step()*2.0,48.0f32)
+                "page" => (WHEEL_PAGE,-wheel_step(),viewport)
+                "precise" => (ui.engine.WHEEL_PRECISE,wheel_step(),-wheel_step())
+                "control" => (8u32,-wheel_step(),0.0f32)
+                _ => return false
+            }
+            d.event(mut papers,host,event(6,mods,0.0,delta),jobs)
+            return std.f64.abs(d.panes[k].page.offset()-before-expected.to_f64())<0.1
         }
         "rail-control" => d.event(mut papers,host,event(6,8,0.0,n.to_f32()),jobs)
         "rail-cancel" => {
