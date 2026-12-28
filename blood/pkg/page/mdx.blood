@@ -14,11 +14,19 @@ struct Component {
     grid: bool
     card: bool
     fold: bool
+    summary_at: u64 = 0
+    html_details: bool = false
+    initially_open: bool = false
     steps: u32 = 0
 }
 
 struct Caption {
     title: Option<text.Span> = .None
+    choices: Vec<Choice> = []
+    file: str = ""
+    hint: str = ""
+    excerpt: str = ""
+    initially_open: bool = false
     icon: Option<text.Span> = .None
     href: str = ""
     extra: bool = false
@@ -43,6 +51,8 @@ struct Components {
     by_start: Map<u64,u64> = Map.new()
     includes: Vec<Include> = []
     values: Map<str,str> = Map.new()
+    declarations_end: u64 = 0
+    multiline: Map<u64,markdown.Token> = Map.new()
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
@@ -83,52 +93,85 @@ priv fn literal(d: [u8],a: u64,end: u64) -> Option<text.Span> {
     .Some(text.Span { from:i+1,to })
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>) -> u32 {
+fn property_text(values: Map<str,str>,raw: str) -> str {
+    let key=raw.trim()
+    if key.starts_with(":") { return "" }
+    if values.get_view(key) is .Some(value) { return value.to_owned() }
+    if key=="true" || key=="false" { return key.clone() }
+    scalar(key,false)
+}
+
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
     let key = ""
-    let field = r.name=="ParamField" || r.name=="ResponseField"
+    let api=r.name=="APIMethod"
+    let field = api || r.name=="ParamField" || r.name=="ResponseField"
     let name = ""
     let kind = ""
     let required = false
     for mark in r.syntax {
+        let span=text.Span { from:mark.start,to:mark.end }
+        let value=""
         if mark.kind=="expression" {
             c.extra=true
-            let value = std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim().clone()
+            let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
+            if key=="set:html" && r.name=="Fragment" && raw.len()<=16384 && raw.starts_with("\"") {
+                let code: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
+                if code is .Some(html) && html.starts_with("<pre") && html.ends_with("</pre>") {
+                    let shown=clipboard_html(html)
+                    // Only the text survives. Links, images, attributes and
+                    // interactive controls in a fragment have no authority.
+                    if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
+                }
+            }
+            if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
+            if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(raw)) }
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
-                if pictures.get_view(value) is .Some(file) { c.image=file.to_owned() }
+                if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
             }
-            // Keep an expression as literal, source-mapped text. Never
-            // evaluate it to obtain a card title.
-            if key=="title" && (r.name=="Card" || r.name=="LinkCard") {
-                c.title=.Some(text.Span { from:mark.start,to:mark.end })
+            // Never turn a bound name into a link or picture path.
+            if key=="href" || key=="src" || key=="icon" { key=""; continue }
+            value=property_text(values,raw)
+        } else if mark.kind=="attribute" {
+            key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
+            if key=="required" { required=true }
+            if key=="open" && r.name=="details" {
+                let j=mark.end
+                while j<r.end && d[j]<=32 { j+=1 }
+                c.initially_open=j==r.end || d[j]!='=' || literal(d,mark.end,r.end) is .Some(_)
             }
-            if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(value)) }
-            if key=="cols" { c.columns=column_count(value) }
-            if key=="required" { required=value=="true" }
-            key=""
-        }
-        if mark.kind!="attribute" { continue }
-        key = std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
-        if key=="required" { required=true }
-        let span = literal(d,mark.end,r.end) ?? { c.extra = true; continue }
-        let value = std.text.from_utf8_lossy(d[span.from..span.to])
+            span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
+            value=std.text.from_utf8_lossy(d[span.from..span.to])
+            if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
+                c.choices.push(Choice { label:"Installation",href:value.clone() })
+            }
+            if (key=="name" && r.name=="Include") || (key=="path" && r.name=="CodeSnippets") {
+                let path=if value.starts_with("./") { value[2..value.len()].clone() } else { value.clone() }
+                if !path.starts_with(".") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) { c.file=path }
+            }
+            if key=="name" || key=="packageName" || key=="component" || key=="part" {
+                if c.hint!="" { c.hint.push(" · ") }
+                c.hint.push(value)
+            }
+        } else { continue }
+        let tab_value=key=="value" && c.tab=="" && (r.name=="Tab" || r.name=="TabItem" || r.name=="Tabs.Tab" || r.name=="TabPanel" || r.name=="TabsContent" || r.name=="TabsTrigger")
         if field {
             if key=="name" || key=="path" || key=="query" || key=="header" || key=="body" || key=="cookie" { name=value.clone() }
-            if key=="type" { kind=value.clone() }
+            if key=="type" || (api && key=="method") { kind=value.clone() }
             if key=="required" { required=value=="true" }
         }
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" { c.description=.Some(span) }
         if key=="name" && (r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File") { c.title=.Some(span) }
         if key=="icon" { c.icon = .Some(span); c.extra=true }
-        else if key=="href" && (r.name=="Card" || r.name=="LinkCard") { c.href = std.text.from_utf8_lossy(d[span.from..span.to]) }
-        else if key=="title" || key=="label" || key=="caption" || (key=="value" && c.tab=="") { c.title = .Some(span) }
+        else if key=="href" && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
+        else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
         else { c.extra = true }
-        if key=="title" || key=="label" || (key=="value" && c.tab=="") {
-            c.tab = std.text.from_utf8_lossy(d[span.from..span.to])
+        if key=="title" || key=="label" || tab_value {
+            c.tab = value.clone()
         }
         if key=="type" && (r.name=="Callout" || r.name=="Admonition" || r.name=="Aside") {
-            color = match std.text.from_utf8_lossy(d[span.from..span.to]).lower() {
+            color = match value.lower() {
                 "tip" | "success" => 2
                 "important" => 3
                 "warning" | "warn" => 4
@@ -137,12 +180,14 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
         }
         if r.name=="Image" || r.name=="Frame" || r.name=="img" {
-            if key=="src" { c.image = std.text.from_utf8_lossy(d[span.from..span.to]) }
-            if key=="alt" { c.alt = std.text.from_utf8_lossy(d[span.from..span.to]) }
+            if key=="src" { c.image = value.clone() }
+            if key=="alt" { c.alt = value.clone() }
         }
+        key=""
     }
     if field {
-        c.field=if name=="" { "Field" } else { name }
+        c.field=if api { "$kind $name".trim().clone() } else if name=="" { "Field" } else { name }
+        if api { kind="" }
         c.kind=move kind
         c.required=required
     }
@@ -173,6 +218,15 @@ priv fn tab_items(d: [u8]) -> Vec<str> {
     labels
 }
 
+// Line prefixes can split one expression or opening tag into several
+// tokens. Keep the scanner's original bounds for those tokens only.
+priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,kind: u32) {
+    if to<=from || to-from>65536 { return }
+    if std.bytes.find_byte(d,from,to,10)<to || std.bytes.find_byte(d,from,to,13)<to {
+        c.multiline.insert(from,markdown.Token { kind,from,to,value:0 })
+    }
+}
+
 /// Store parents by index. Finding an enclosing component needs one
 /// binary search and a walk up the nesting chain.
 fn components(tree: markdown.Tree,now: text.Content) -> Components {
@@ -194,6 +248,10 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     }
     let parent: u64 = 0
     for r in spans.ranges {
+        if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
+            out.remember_lines(source,r.start,r.end,if r.kind=="mdx-comment" { markdown.MDX_COMMENT } else { markdown.MDX_EXPRESSION })
+            continue
+        }
         let fence = r.kind=="fence"
         let directive = r.kind=="aside"
         if directive && r.syntax.len()!=3 { continue }
@@ -202,10 +260,11 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
         let label = Caption {}
-        let color = caption(mut label,r,source,out.pictures)
-        if out.files.get_view(r.name) is .Some(path) && source[r.end-2]=='/' && out.includes.len()<32 {
+        let color = caption(mut label,r,source,out.pictures,out.values)
+        let imported=out.files.lookup(r.name) ?? label.file.clone()
+        if imported!="" && source[r.end-2]=='/' && out.includes.len()<32 {
             out.by_start.insert(r.start,out.includes.len())
-            out.includes.push(Include { at:r.start,file:path.to_owned() })
+            out.includes.push(Include { at:r.start,file:imported })
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
@@ -223,6 +282,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.directives.insert(end,r.end)
         }
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
+        if !directive && !fence { out.remember_lines(source,r.start,body,markdown.MDX_TAG) }
         let trigger=r.name=="TabsTrigger" && parent>0 && out.frames[parent-1].parent>0
         if trigger && label.tab!="" && end>body && end-body<=128 {
             let tabs=out.frames[out.frames[parent-1].parent-1].group
@@ -237,7 +297,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
-        if r.name=="summary" && parent>0 && out.frames[parent-1].fold {
+        if r.name=="summary" && parent>0 && out.frames[parent-1].html_details && out.frames[parent-1].summary_at==0 {
+            out.frames[parent-1].summary_at=r.start
+            out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
@@ -261,20 +323,21 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
-        let card = (r.name=="Card" || r.name=="LinkCard") && (end<r.end || source[r.end-2]=='/')
+        let card = (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File" || r.name=="FileTree" || r.name=="Files"
         let framed = file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
-            if directive || (fold && r.name!="details") || (group>0 && panel==0) || grid { out.cuts.push(body) }
+            if directive || fold || (group>0 && panel==0) || grid { out.cuts.push(body) }
             if end<r.end && !card { out.cuts.push(end) }
         }
-        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.image!="" {
+        let initially_open=label.initially_open
+        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" {
             out.captions.insert(r.start,move label)
         }
-        out.frames.push(Component { start:r.start,end,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
+        out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
         parent = out.frames.len()
     }
     // A grid is one selectable block. Give interactive cards their own
@@ -325,10 +388,20 @@ fn Components.last_start(c: Components,at: u64) -> u64 {
     lo
 }
 
-fn Components.summary(c: Components,at: u64) -> bool {
-    if c.expand { return false }
-    let i = c.last_start(at)
-    i>0 && c.frames[i-1].start==at && c.frames[i-1].fold
+pub fn Facts.html_details(f: Facts,at: u64) -> bool {
+    let c: view Components=f.components
+    let i=c.last_start(at)
+    i>0 && c.frames[i-1].start==at && c.frames[i-1].html_details
+}
+
+fn Components.summary(c: Components,at: u64) -> Option<Component> {
+    if c.expand { return .None }
+    let i=c.last_start(at)
+    if i==0 || c.frames[i-1].start!=at { return .None }
+    let f=c.frames[i-1]
+    if f.fold && f.summary_at==0 { return .Some(f) }
+    if f.parent>0 && c.frames[f.parent-1].summary_at==at { return .Some(c.frames[f.parent-1]) }
+    .None
 }
 
 fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> {
@@ -338,7 +411,7 @@ fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> 
         let f = c.frames[i-1]
         if at<f.end && c.silent.get_view(f.start) is .Some(_) { return .Some(f.start) }
         if !c.expand && f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel.to_u64() { return .Some(f.start) }
-        if !c.expand && f.fold && at>f.start && at<f.end && !flipped.contains(f.start) { return .Some(f.start) }
+        if !c.expand && f.fold && at>f.start && at!=f.summary_at && at<f.end && flipped.contains(f.start)==f.initially_open { return .Some(f.start) }
         i = f.parent
     }
     .None
@@ -401,7 +474,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
         return .Some(move out)
     }
-    if info.expand || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
+    if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
     let esm = false
     let only = true
     tree.tokens(from,to) { t =>
@@ -413,6 +486,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if !esm || !only { return .None }
     let out = Shown.new()
     let open = facts.flipped.contains(from)
+    if info.expand { out.tags.push(std.text.from_utf8_lossy(src)) }
     if src.starts_with("export default function ") {
         let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content" }
         out.add("$title  ·  Preview unavailable",from,0,Look { to:0,bits:MUTED })

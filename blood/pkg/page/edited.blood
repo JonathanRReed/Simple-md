@@ -65,6 +65,13 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
         let reading = read_document(tree,now,p.theme.measures(p.room.width))
         p.forget_all()
         p.index = reading.index
+        // Moving a tag does not change the imported content. Never reuse
+        // it for a different path or a different JSON binding.
+        if !reading.facts.components.includes.is_empty() {
+            let items=std.mem.take(mut p.facts.components.includes)
+            for item in mut items { item.at=delta.map(item.at,.After) }
+            reading.facts.fill(items)
+        }
         p.facts = reading.facts
         p.moved = reading.moved
         p.len = now.len()
@@ -175,14 +182,15 @@ fn Page.check_neighbors(mut p: Page, tree: markdown.Tree, now: text.Content) nee
 
 /// The ordinary incremental path is sufficient for prose-only MDX.
 priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,changes: markdown.Changes) -> bool {
-    if !c.frames.is_empty() || c.problem!="" { return true }
+    if !c.frames.is_empty() || c.multiline.len()>0 || c.problem!="" { return true }
     let found = false
     for part in changes.parts {
+        if part.old.from<c.declarations_end { return true }
         now.read(part.now.from,part.now.to) { bytes =>
             if std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() { found=true }
         }
         tree.tokens(part.now.from,part.now.to) { t =>
-            if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_ERROR { found = true }
+            if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_ESM || t.kind==markdown.MDX_EXPRESSION || t.kind==markdown.MDX_COMMENT || t.kind==markdown.MDX_ERROR { found = true }
         }
     }
     found

@@ -1,0 +1,148 @@
+namespace page
+
+test "MDX literal templates require a complete array and a plain field for every row" {
+    let values: Map<str,str>=Map.new()
+    read_data(mut values,"cities","[{name: 'Paris', id: 1}, {name: '東京', id: 2},]")
+    assert mapped_text(values,"cities.map((city) => (<li key={city.id}>{city.name} ({city.id})</li>))")==.Some("• Paris (1)\n• 東京 (2)")
+    assert mapped_text(values,"cities.map(x => <Card title={x.name} description={x.id} />)")==.Some("Paris  1\n東京  2")
+    read_data(mut values,"colors","['blue', 'green']")
+    assert mapped_text(values,"colors.map(c => <Badge>{c}</Badge>)")==.Some("blue\ngreen")
+    assert mapped_text(values,"['Sea','Sky'].map((x) => <li>{x}</li>)")==.Some("• Sea\n• Sky")
+    read_data(mut values,"local","{places: ['Leeds','Hull']}")
+    assert mapped_text(values,"local.places.map(x => x)")==.Some("Leeds\nHull")
+    for code in ["cities.map(x => run(x))","cities.map(x => <li>{x.name()}</li>)","cities.map(x => <li>{x.extra}</li>)",
+        "cities.map(x => <li key={run()}>{x.id}</li>)","cities.map(x => <li>{x.name}</li>).join('')",
+        "cities.map(x => <li>{x.name}</p>)","cities.map(x => <li>{other}</li>)"] {
+        assert mapped_text(values,code) is .None
+    }
+    for bad in ["['one',run()]","['one', ...others]","['one'] + names","[{id:1,id:2}]","[{name:'abc' + fn()}]"] {
+        read_data(mut values,"other",std.bytes.of_str(bad))
+        assert !values.contains(":other") && !values.contains("other.0") && !values.contains("other.0.id")
+    }
+}
+
+test "MDX data stays text and a changed import cannot accept another binding" {
+    let source="import Trip from './trip.json'\n\n# {Trip.title}\n\n<Card title={Trip.place.city} />"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let facts=Facts.new()
+    facts.components=components(tree,doc.text())
+    let items=facts.includes()
+    assert items.len()==1
+    items[0].json("{title:'unquoted'}")
+    facts.fill(items)
+    assert facts.components.values.len()==0
+    items[0].json("{\"title\":\"A <b>walk</b>\",\"place\":{\"city\":\"Paris\"}}")
+    items[0].binding="Other"
+    facts.fill(items)
+    assert facts.components.values.len()==0
+    items[0].binding="Trip"
+    facts.fill(items)
+    assert facts.components.values.lookup("Trip.title")==.Some("A <b>walk</b>")
+    assert facts.components.values.lookup("Trip.place.city")==.Some("Paris")
+}
+
+test "MDX static attributes and array items survive adjacent tags and CRLF" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for eol in ["\n","\r\n"] {
+            let source="export const topic = 'Winter'\nexport const walks = [\n  {name:'Hill'},\n  {name:'Lake'},\n]\n\n<Tabs><Tab title={topic}>First</Tab><Tab label={'Next'}>Second</Tab></Tabs>\n\n<ParamField name={'size'} type={'string'} required={true}>Room</ParamField>\n\n{walks.map((w) => (\n  <li key={w.name}>{w.name}</li>\n))}\n\n{load().map(x => <li>{x}</li>)}\n\n<Custom title={topic}>**Words**</Custom>".replace("\n",eol)
+            let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let panels: view Vec<Panel>=p.facts.components.rows[0].panels
+            assert panels[0].label=="Winter" && panels[1].label=="Next"
+            let words=p.plain(tree,doc.text(),0,tree.len)
+            assert words.contains("size  string  required") && words.contains("Room")
+            assert p.facts.components.values.contains(":walks")
+            assert words.contains("• Hill") && words.contains("• Lake")
+            assert !words.contains("w.name") && !words.contains("</li>")
+            assert words.contains("Generated list") && !words.contains("load()")
+            assert words.contains("Custom Winter Words") && !words.contains("<Custom")
+            assert p.source(tree,doc.text(),0,tree.len)==source
+        }
+    }
+}
+
+test "MDX editing a literal declaration refreshes its uses without any JSX tags" {
+    let source="export const names = ['Ruth']\n\n{names.map(n => <li>{n}</li>)}"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let start=source.find("Ruth")?
+        let delta=doc.replace(start,start+4,"June")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        let words=p.plain(next,doc.text(),0,next.len)
+        assert words.contains("• June") && !words.contains("Ruth")
+    }
+}
+
+test "MDX static methods, language links and file components carry their own data" {
+    let source="<APIMethod path='/trips' method='POST'>Add a walk.</APIMethod>\n\n<RuleLanguageLinks languages={[{label:'English',href:'/en'},{label:'Deutsch',href:'/de'}]} />\n\n<Include name='guide.mdx' />\n\n<CodeSnippets path='examples/run.md' />\n\n<Include name='../outside.mdx' />\n\n<Include name={call()} />"
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let imports=p.facts.includes()
+        assert imports.len()==2 && imports[0].file=="guide.mdx" && imports[1].file=="examples/run.md"
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("POST /trips") && words.contains("Add a walk.")
+        assert words.contains("English") && words.contains("Deutsch")
+        assert !words.contains("RuleLanguageLinks")
+        while !p.settle(tree,doc.text()) {}
+        let targets: Vec<str>=[]
+        for block in p.blocks { for link in block.laid.shown.links { targets.push(link.url.clone()) } }
+        assert targets==["/en","/de"]
+        assert language_choices("[{label:'bad',href:'javascript:run()'}]").is_empty()
+        assert fence_filename("json app.json")=="app.json"
+    }
+}
+
+test "MDX static open details keep their summary across blank lines and ignore expression attributes" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for gap in ["","\n\n","\r\n  "] {
+            for attr in ["open","open={run()}",""] {
+                let raw="<details className='fake' $attr>$gap<summary>Title</summary>$gap**child**$gap</details>"
+                let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+                defer doc.close()
+                let tree=markdown.parse(raw,markdown.Options.for_path("x.mdx"))
+                defer tree.close()
+                let p=new_page(tree,doc.text())
+                defer p.forget_all()
+                for pass in 0..2 {
+                    let open=(attr=="open")!=(pass==1)
+                    let words=p.plain(tree,doc.text(),0,tree.len)
+                    assert words.contains("Title") && words.contains("child")==open && !words.contains("fake")
+                    while !p.settle(tree,doc.text()) {}
+                    let found=false
+                    for voice in p.voices() {
+                        if voice.label.trim()=="Title" && voice.pressed==.Some(open) { found=true }
+                    }
+                    assert found
+                    p.fold(tree,doc.text(),0)
+                }
+            }
+        }
+    }
+}

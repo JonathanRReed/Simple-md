@@ -175,7 +175,7 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
             markdown.LIST => out.push(if f.value & 2 == 2 { "</ol>" } else { "</ul>" })
             markdown.ITEM => out.push("</li>")
             markdown.QUOTE => out.push("</blockquote>")
-            markdown.MDX_TAG => out.push("</aside>")
+            markdown.MDX_TAG => out.push(if facts.html_details(f.from) { "</details>" } else { "</aside>" })
             markdown.FOOTNOTE => {
                 let count: u64 = 0
                 if f.number > 0 && f.number <= facts.order.len() {
@@ -210,7 +210,8 @@ priv fn containers(mut out: str, before: [page.Frame], after: [page.Frame], fact
                 }
             }
             markdown.QUOTE => out.push("<blockquote>")
-            markdown.MDX_TAG => out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">")
+            markdown.MDX_TAG => if facts.html_details(f.from) { out.push("<details open=\"\">") }
+                else { out.push("<aside style=\"border-left:3px solid #986128;padding-left:1em\">") }
             markdown.FOOTNOTE => {
                 if !sibling_notes { out.push("<section aria-label=\"Footnotes\"><ol>") }
                 out.push("<li id=\"note:${f.number}\">")

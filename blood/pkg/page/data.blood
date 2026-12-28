@@ -1,0 +1,218 @@
+namespace page
+
+// A literal has no operators or calls. Store only the leaf text and the
+// lengths of arrays. Reject the whole declaration on an unfamiliar token.
+priv struct DataReader {
+    i: u64 = 0
+    leaves: Map<str,str> = Map.new()
+    count: u64 = 0
+}
+
+priv fn space(d: [u8],mut i: u64) {
+    while i<d.len() && (d[i]==32 || d[i]==9 || d[i]==10 || d[i]==13) { i+=1 }
+}
+
+priv fn take_byte(d: [u8],mut i: u64,b: u8) -> bool {
+    space(d,mut i)
+    if i==d.len() || d[i]!=b { return false }
+    i+=1
+    true
+}
+
+priv fn word(d: [u8],mut i: u64) -> str {
+    space(d,mut i)
+    let start=i
+    while i<d.len() {
+        let b=d[i]
+        if b!='_' && b!='$' && (b<'a' || b>'z') && (b<'A' || b>'Z') && (i==start || b<'0' || b>'9') { break }
+        i+=1
+    }
+    std.text.from_utf8_lossy(d[start..i])
+}
+
+priv fn quoted_data(d: [u8],mut i: u64) -> Option<str> {
+    let a=i
+    let q=d[a]
+    i+=1
+    while i<d.len() {
+        let b=d[i]
+        i+=1
+        if b==q {
+            if i-a>4098 { return .None }
+            if q==39 { return .Some(std.text.from_utf8_lossy(d[a+1..i-1])) }
+            return try std.json.decode_bytes<str>(d[a..i])
+        }
+        if b<32 { return .None }
+        if b==92 {
+            if q==39 || i==d.len() { return .None }
+            i+=1
+        }
+    }
+    .None
+}
+
+priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool {
+    space(d,mut r.i)
+    if r.i>=d.len() || depth>8 || path.len()>192 || r.count>=1024 { return false }
+    r.count+=1
+    let b=d[r.i]
+    if b=='{' || b=='[' {
+        let array=b=='['
+        let close=if array { 93u8 } else { 125u8 }
+        let n: u64=0
+        let seen: Set<str>=Set.new()
+        r.i+=1
+        while !take_byte(d,mut r.i,close) {
+            if r.i>=d.len() || n>=256 { return false }
+            let key="$n"
+            if !array {
+                if d[r.i]==34 || d[r.i]==39 {
+                    key=quoted_data(d,mut r.i) ?? { return false }
+                } else { key=word(d,mut r.i) }
+                if key=="" || key.contains(".") || key.contains(":") || !seen.insert(key.clone()) || !take_byte(d,mut r.i,58) { return false }
+            }
+            if !r.read(d,"$path.$key",depth+1) { return false }
+            n+=1
+            if take_byte(d,mut r.i,close) { break }
+            if !take_byte(d,mut r.i,44) { return false }
+        }
+        if array { r.leaves.insert(":$path","$n") }
+        return true
+    }
+    let value=""
+    if b==34 || b==39 {
+        value=quoted_data(d,mut r.i) ?? { return false }
+    } else {
+        let a=r.i
+        while r.i<d.len() && d[r.i]>32 && d[r.i]!=',' && d[r.i]!='}' && d[r.i]!=']' { r.i+=1 }
+        value=std.text.from_utf8_lossy(d[a..r.i])
+        if value!="true" && value!="false" && value!="null" && scalar(value,false)=="" { return false }
+    }
+    r.leaves.insert(path.clone(),move value)
+    true
+}
+
+fn read_data(mut values: Map<str,str>,name: str,d: [u8]) {
+    let r=DataReader {}
+    if !r.read(d,name,0) { return }
+    space(d,mut r.i)
+    if r.i!=d.len() { return }
+    r.leaves.for_each { k,v => values.insert(k.clone(),v.clone()) }
+}
+
+// Recognize a single text template, never a callback body. A field is
+// either the array item or a direct property. Insert its value as text.
+priv struct Slot { text: str = "", field: str = "", literal: bool = false }
+
+priv fn field_slot(d: [u8],mut i: u64,item: str) -> Option<Slot> {
+    if word(d,mut i)!=item { return .None }
+    let field=""
+    if take_byte(d,mut i,46) {
+        let key=word(d,mut i)
+        if key=="" { return .None }
+        field=".$key"
+    }
+    .Some(Slot { field })
+}
+
+priv fn template(d: [u8],mut i: u64,item: str,mut slots: Vec<Slot>) -> bool {
+    if !take_byte(d,mut i,60) {
+        slots.push(field_slot(d,mut i,item) ?? { return false })
+        return true
+    }
+    let name=word(d,mut i)
+    if name!="li" && name!="p" && name!="span" && name!="Badge" && name!="Card" { return false }
+    if name=="li" { slots.push(Slot { text:"• ",literal:true }) }
+    while !take_byte(d,mut i,62) {
+        if take_byte(d,mut i,47) { return name=="Card" && !slots.is_empty() && take_byte(d,mut i,62) }
+        let key=word(d,mut i)
+        if key!="key" && !(name=="Card" && (key=="title" || key=="description")) { return false }
+        if !take_byte(d,mut i,61) || !take_byte(d,mut i,123) { return false }
+        let slot=field_slot(d,mut i,item) ?? { return false }
+        if !take_byte(d,mut i,125) { return false }
+        if key!="key" {
+            if !slots.is_empty() { slots.push(Slot { text:"  ",literal:true }) }
+            slots.push(move slot)
+        }
+    }
+    if name=="Card" && !slots.is_empty() { slots.push(Slot { text:"  ",literal:true }) }
+    while i<d.len() && d[i]!='<' && slots.len()<32 {
+        if d[i]=='{' {
+            i+=1
+            slots.push(field_slot(d,mut i,item) ?? { return false })
+            if !take_byte(d,mut i,125) { return false }
+        } else {
+            let a=i
+            while i<d.len() && d[i]!='{' && d[i]!='<' { i+=1 }
+            slots.push(Slot { text:std.text.from_utf8_lossy(d[a..i]),literal:true })
+        }
+    }
+    take_byte(d,mut i,60) && take_byte(d,mut i,47) && word(d,mut i)==name && take_byte(d,mut i,62)
+}
+
+fn mapped_text(values: Map<str,str>,d: [u8]) -> Option<str> {
+    if d.is_empty() || d.len()>8192 { return .None }
+    if d[0]=='[' {
+        let r=DataReader {}
+        if !r.read(d,"items",0) { return .None }
+        return map_rows(r.leaves,d,r.i,"items")
+    }
+    let i: u64=0
+    let name=word(d,mut i)
+    while !values.contains(":$name") {
+        if !take_byte(d,mut i,46) { return .None }
+        let field=word(d,mut i)
+        if field=="" { return .None }
+        name.push(".$field")
+        if name.len()>192 { return .None }
+    }
+    map_rows(values,d,i,name)
+}
+
+priv fn map_rows(values: Map<str,str>,d: [u8],start: u64,name: str) -> Option<str> {
+    let i=start
+    if !take_byte(d,mut i,46) || word(d,mut i)!="map" || !take_byte(d,mut i,40) { return .None }
+    let length=values.get_view(":$name") ?? { return .None }
+    let n=std.num.parse_u64(length) catch { _ => { return .None } }
+    let grouped=take_byte(d,mut i,40)
+    let item=word(d,mut i)
+    if item=="" || (grouped && !take_byte(d,mut i,41)) || !take_byte(d,mut i,61) || !take_byte(d,mut i,62) { return .None }
+    let wrapped=take_byte(d,mut i,40)
+    let slots: Vec<Slot>=[]
+    if !template(d,mut i,item,mut slots) || (wrapped && !take_byte(d,mut i,41)) || !take_byte(d,mut i,41) { return .None }
+    space(d,mut i)
+    if i!=d.len() || slots.len()>32 { return .None }
+    let result=""
+    for j in 0..n {
+        if j>0 { result.push("\n") }
+        for slot in slots {
+            if slot.literal { result.push(slot.text) }
+            else {
+                let value=values.get_view("$name.$j${slot.field}") ?? { return .None }
+                result.push(value)
+            }
+            if result.len()>16384 { return .None }
+        }
+    }
+    .Some(move result)
+}
+
+struct Choice { label: str, href: str }
+
+/// A language picker often carries every destination in a literal array.
+/// Read those pairs together or keep the original component caption.
+fn language_choices(raw: str) -> Vec<Choice> {
+    if raw.len()>16384 { return [] }
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"links",std.bytes.of_str(raw))
+    let n=std.num.parse_u64(fields.get(":links") ?? { return [] }) ?? { return [] }
+    if n>32 { return [] }
+    let choices: Vec<Choice>=[]
+    for i in 0..n {
+        let label=fields.get("links.$i.label") ?? { return [] }
+        let href=fields.get("links.$i.href") ?? { return [] }
+        if label=="" || href=="" || href.contains(":") || href.starts_with("//") || href.contains("\\") { return [] }
+        choices.push(Choice { label,href })
+    }
+    choices
+}
