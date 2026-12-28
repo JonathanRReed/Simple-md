@@ -37,6 +37,10 @@ static BOOL textFamily(NSString *name) {
         [self performClose:nil];
         return YES;
     }
+    if (event.modifierFlags & NSEventModifierFlagCommand) {
+        NSString *letter=event.charactersIgnoringModifiers.lowercaseString;
+        if (![@[@"n",@"t",@",",@"q",@"h"] containsObject:letter]) return YES;
+    }
     return [super performKeyEquivalent:event];
 }
 @end
@@ -119,20 +123,9 @@ static SmPreferences *preferences;
         name=((NSPopUpButton *)sender).titleOfSelectedItem;
         if ([name isEqual:@"System"]) name=@"system-ui";
     }
-    add(9,sender.tag==20 ? 21 : (int32_t)sender.tag,(uint64_t)settingValue(sender),name);
+    add(9,sender.tag>=20 ? (int32_t)sender.tag+1 : (int32_t)sender.tag,(uint64_t)settingValue(sender),name);
 }
 - (void)fitControls {
-    NSScrollView *scroll = _window.contentView.subviews.firstObject;
-    [_window.contentView layoutSubtreeIfNeeded];
-    CGFloat height = ceil([scroll.documentView fittingSize].height);
-    NSScreen *screen = _window.screen ?: NSScreen.mainScreen;
-    NSRect frame = _window.frame;
-    CGFloat top = NSMaxY(frame);
-    CGFloat chrome = NSHeight(frame) - NSHeight(_window.contentView.bounds);
-    _window.contentMaxSize = NSMakeSize(CGFLOAT_MAX,height);
-    frame.size.height = MIN(height + chrome, NSHeight(screen.visibleFrame));
-    frame.origin.y = MAX(NSMinY(screen.visibleFrame), top - NSHeight(frame));
-    [_window setFrame:[_window constrainFrameRect:frame toScreen:screen] display:YES];
     [_window.contentView layoutSubtreeIfNeeded];
 }
 // Core Text can enumerate without touching AppKit controls. Complete
@@ -189,7 +182,7 @@ static SmPreferences *preferences;
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    _window.contentMinSize = NSMakeSize(540,230);
+    _window.contentMinSize = NSMakeSize(440,480);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
@@ -198,7 +191,7 @@ static SmPreferences *preferences;
     NSArray *labels = @[@"Appearance",@"Light theme",@"Dark theme",@"Reading style",@"Size",
         @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
         @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
-        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font",@"Always load remote pictures"];
+        @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font",@"Always load remote pictures",@"Show in menu bar"];
     NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
     NSMutableArray *prose=[@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"] mutableCopy];
     NSMutableArray *code=[@[@"ui-monospace",@"Menlo",@"Monaco",@"Courier New",@"Courier"] mutableCopy];
@@ -227,6 +220,7 @@ static SmPreferences *preferences;
     body.translatesAutoresizingMaskIntoConstraints = NO;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
+    [body.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentView.heightAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
     _sections = [[SmSections alloc] initWithFrame:NSZeroRect];
     _sections.segmentCount = 4;
@@ -236,7 +230,7 @@ static SmPreferences *preferences;
     NSMutableArray *groups = [NSMutableArray new];
     for (NSString *name in @[@"General",@"Appearance",@"Text",@"Editing"]) {
         [_sections setLabel:name forSegment:groups.count];
-        [_sections setWidth:110 forSegment:groups.count];
+        [_sections setWidth:96 forSegment:groups.count];
         NSStackView *group = [NSStackView stackViewWithViews:@[]];
         group.orientation = NSUserInterfaceLayoutOrientationVertical;
         group.spacing = 6;
@@ -247,23 +241,23 @@ static SmPreferences *preferences;
     [body addArrangedSubview:_sections];
     [body setCustomSpacing:16 afterView:_sections];
     _notice = [NSTextField wrappingLabelWithString:@""];
-    [_notice.widthAnchor constraintEqualToConstant:472].active = YES;
+    [_notice.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
     [body addArrangedSubview:_notice];
     _groups = groups;
     for (NSStackView *group in _groups) [body addArrangedSubview:group];
-    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0};
-    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9,@20]) {
+    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0,0};
+    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@19,@6,@7,@17,@13,@14,@16,@9,@21,@20]) {
         NSInteger i=key.integerValue;
         NSStackView *group = _groups[section[i]];
         NSControl *field;
         NSTextField *label = [NSTextField labelWithString:labels[i]];
         NSStackView *row = [NSStackView stackViewWithViews:@[label,[NSView new]]];
-        [row.widthAnchor constraintEqualToConstant:472].active = YES;
+        [row.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
         [row.heightAnchor constraintEqualToConstant:i==1 || i==2 ? 38 : 29].active = YES;
         if (i<=3 || i==8 || i==13) {
             field = [NSSegmentedControl segmentedControlWithLabels:choices[key] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
             field.controlSize=NSControlSizeSmall;
-            [field.widthAnchor constraintEqualToConstant:346].active = YES;
+            [field.widthAnchor constraintEqualToAnchor:row.widthAnchor multiplier:0.70].active = YES;
         } else if (i==4 || i==11 || i==12) {
             NSStepper *step = [NSStepper new];
             step.maxValue = i==4 ? 30 : i==11 ? 150 : 120;
@@ -306,7 +300,7 @@ static SmPreferences *preferences;
     _config = [NSTextField wrappingLabelWithString:@""];
     _config.selectable = YES;
     _config.lineBreakMode = NSLineBreakByCharWrapping;
-    [_config.widthAnchor constraintEqualToConstant:472].active = YES;
+    [_config.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
     _openConfig = [NSButton buttonWithTitle:@"Open Config File" target:self action:@selector(configAction:)];
     _revealConfig = [NSButton buttonWithTitle:@"Reveal in Finder" target:self action:@selector(configAction:)];
     _openConfig.tag = 0;
@@ -317,6 +311,9 @@ static SmPreferences *preferences;
     _more = extra;
     extra.hidden = YES;
     [_groups[0] addArrangedSubview:extra];
+    NSView *space=[NSView new];
+    [space setContentHuggingPriority:NSLayoutPriorityDefaultLow-1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [body addArrangedSubview:space];
     _window.initialFirstResponder=_sections;
     if (!holdFonts) [self loadFonts];
     return self;

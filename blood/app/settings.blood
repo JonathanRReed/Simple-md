@@ -321,7 +321,7 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote)],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
+        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar)],page.swatches(),s.issue,names,"${s.dir}/config",s.section)
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
@@ -345,6 +345,7 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         15 => p.autosave = n == 1
         17 => p.keep_info = n == 1
         21 => p.remote = n == 1
+        22 => p.menu_bar = n == 1
         16 => p.everywhere = n == 1
         _ => ()
     }

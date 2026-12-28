@@ -28,6 +28,7 @@ struct Preferences {
     keep_info: bool = false
     rail: bool = true
     levels: u32 = 3
+    menu_bar: bool = false
     motion: bool = true
     folders: bool = true
     folder_closed: bool = false
@@ -62,7 +63,7 @@ priv const MODES: [str;3] = ["live","split","source"]
 priv const PAPER_SIZES: [str;3] = ["auto","a4","letter"]
 priv const FONTS: [str;5] = ["charter","system-ui","georgia","times new roman","helvetica"]
 priv const MONO: [str;5] = ["ui-monospace","menlo","monaco","courier new","courier"]
-priv const KEYS: [str;37] = ["folder-files-collapsed","image-folder","remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
+priv const KEYS: [str;38] = ["menu-bar-icon","folder-files-collapsed","image-folder","remote-images","appearance","theme-light","theme-dark","reading-style","reading-font-size","source-wrap","source-line-numbers","spellcheck","mode","paper-size",
     "reading-font-family","reading-line-height","content-width","open-in","folder-files","autosave","open-quickly-scope","preview-divider","vim","show-document-info","outline-rail","outline-rail-levels","ui-motion",
     "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
     "code-font-family","code-font-size","code-line-height","code-content-width","tab-style","sidebar-width","sidebar-collapsed"]
@@ -194,6 +195,7 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             if level<1 || level>6 { return "Expected an outline level between 1 and 6." }
             p.levels=level.to_u32()
         }
+        "menu-bar-icon" => p.menu_bar=flag(v) ?? { return "Expected true or false for $key." }
         "ui-motion" => {
             if v!="off" && v!="subtle" { return "Expected subtle or off." }
             p.motion=v=="subtle"
@@ -260,6 +262,7 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "open-in" => if p.window { "window" } else { "tab" }
         "outline-rail" => "${p.rail}"
         "outline-rail-levels" => "${p.levels}"
+        "menu-bar-icon" => "${p.menu_bar}"
         "ui-motion" => if p.motion { "subtle" } else { "off" }
         "show-document-info" => "${p.keep_info}"
         "tab-style" => if p.tab_side { "sidebar" } else { "top" }
@@ -400,4 +403,34 @@ fn Preferences.choose_font(mut p: Preferences,field: i32,name: str,custom: bool)
     else if field==19 { p.code_face=index ?? 0; p.code_font=font }
     else { return false }
     true
+}
+
+// Patch only the old default assignments. Keep comments, invalid or custom
+// values, mixed line endings and the absence of a final newline.
+fn migrate_typography(source:str) -> str {
+    if source.len()>=1_000_000 { return source.clone() }
+    let data=std.bytes.of_str(source)
+    let out=""
+    let start=0u64
+    while start<source.len() {
+        let end=std.bytes.find_byte(data,start,source.len(),10)
+        let line=source[start..end]
+        let (key,a,b)=assignment(line)
+        let raw=line[a..b]
+        let old=match key {
+            "content-width" | "writing-content-width" => decimal(raw)==.Some(66.0)
+            "writing-font-size" => decimal(raw)==.Some(17.0)
+            "writing-line-height" => decimal(raw)==.Some(1.65)
+            "writing-font-family" => raw=="system-ui" || raw=="\"system-ui\""
+            _ => false
+        }
+        if old {
+            out.push(line[0..a])
+            out.push((Preferences {}).value(key))
+            out.push(line[b..line.len()])
+        } else { out.push(line) }
+        if end<source.len() { out.push("\n") }
+        start=end+1
+    }
+    out
 }
