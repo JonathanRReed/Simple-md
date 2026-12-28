@@ -16,6 +16,11 @@ Package {
         symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*"]
         // Common C sources would root desktop callbacks even in a zero-import WebAssembly build.
         common: Link { include_dirs: ["."] }
+        linux: Link {
+            c_sources: ["linux/window.c"]
+            c_flags: ["-std=gnu17", "-Wall", "-Wextra", "-Werror", "-I/usr/include/pango-1.0", "-I/usr/include/glib-2.0", "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include", "-I/usr/include/harfbuzz", "-I/usr/include/freetype2", "-I/usr/include/cairo", "-Wno-unused-parameter", "-I/usr/include/gdk-pixbuf-2.0"]
+            libs: ["X11", "Xext", "pangocairo-1.0", "pango-1.0", "cairo", "gobject-2.0", "glib-2.0"]
+        }
         macos: Link {
             c_sources: ["linux/wayland_stubs.c", "mac/shell_mac.m", "mac/metal_mac.m", "mac/a11y_mac.m"]
             include_dirs: ["mac"]
