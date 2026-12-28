@@ -1,0 +1,16 @@
+#!/bin/sh
+# Keep the Linux package and native links out of the Mac workspace.
+set -eu
+cd "$(dirname "$0")/.."
+[ "$(uname -sm)" = "Linux x86_64" ]
+root=$PWD
+stage=$root/build/linux
+mkdir -p "$stage/pkg"
+for p in text markdown code page paint; do
+    rsync -a --delete --exclude build --exclude bench --exclude workspace.blood --exclude package.lock "pkg/$p/" "$stage/pkg/$p/"
+done
+rsync -a --delete linux/ "$stage/linux/"
+cp pkg/page/alone.lock "$stage/package.lock"
+cd "$stage"
+echo 'Workspace { members: ["pkg/*", "linux"] }' > workspace.blood
+exec "$root/bloodw" build reader.main -o reader

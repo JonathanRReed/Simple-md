@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run under Linux only. Capture the test window on a private virtual screen.
+set -eu
+cd "$(dirname "$0")/.."
+./linux/build-reader
+cd build/linux
+for mode in light dark; do
+    set --
+    if [ "$mode" = dark ]; then set -- --dark; fi
+    ./reader "$@"
+    mv note.png "$mode.png"
+    ./reader "$@" --down
+    mv note.png "$mode-down.png"
+    xvfb-run -a -s '-screen 0 1280x832x24 -nolisten tcp' /usr/bin/python3 linux/window.py "$mode"
+done

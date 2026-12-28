@@ -1,0 +1,124 @@
+/// A fixed note. No document access, editor or disk adapter.
+namespace reader
+
+priv extern service Host {
+    fn start() = "sml_start"
+    fn finish() = "sml_finish"
+    fn font(family: [u8], size: f32, weight: u32, flags: u32, mut out: page.Font) = "sml_font"
+    fn shape(text: [u8], runs: [page.Run], width: f32, how: u32, mut out: [page.Line]) -> u64 = "sml_shape"
+    fn drop(id: u32) = "sml_drop"
+    fn caret(id: u32, line: u32, at: u32) -> f32 = "sml_caret"
+    fn begin(width: u32, height: u32) = "sml_begin"
+    fn words(id: u32, line: u32, x: f32, base: f32, left: f32, top: f32, w: f32, h: f32) = "sml_words"
+    fn end(mut ink: [u8]) = "sml_end"
+    fn present(pixels: [u8], width: u32, height: u32, window: u32) -> i32 = "sml_present"
+}
+
+priv layer Fonts: page.Shaper needs { Host } {
+    fn font(family: str, size: f32, weight: u32, flags: u32) -> page.Font {
+        let out = page.Font {}
+        Host.font(family,size,weight,flags,mut out)
+        out
+    }
+    fn shape(text: [u8], runs: [page.Run], width: f32, _tab: f32, how: u32, mut lines: Vec<page.Line>) -> u32 {
+        if text.is_empty() || runs.is_empty() { return 0 }
+        let buf = Vec.filled<page.Line>(text.len()+1,page.Line {})
+        let result = Host.shape(text,runs,width,how,mut buf)
+        for i in 0..(result & 0xffffffff) { lines.push(buf[i]) }
+        (result >> 32).to_u32()
+    }
+    fn drop(id: u32) { Host.drop(id) }
+    fn caret(id: u32, line: u32, at: u32) -> f32 { Host.caret(id,line,at) }
+    fn spans(id: u32, line: u32, from: u32, to: u32, mut out: Vec<f32>) {
+        out.push(Host.caret(id,line,from))
+        out.push(Host.caret(id,line,to))
+    }
+    // The proof has no selection, formulas, pictures or local links.
+    fn at(_id: u32, _line: u32, _x: f32) -> u32 { 0 }
+    fn crossings(_id: u32, _line: u32, _from: u32, _to: u32, _top: f32, _bottom: f32, mut _out: Vec<f32>) {}
+    fn glyphs(_list: [page.Glyph]) -> u32 { 0 }
+    fn math(_size: f32) -> u32 { 0 }
+    fn font_file(_font: u32) -> Vec<u8> { [] }
+    fn glyph_boxes(_font: u32, _from: u32, _count: u32) -> Vec<f32> { [] }
+    fn word(_text: [u8], at: u32) -> (u32,u32) { (at,at) }
+    fn real_folder(_folder: str) -> str { "" }
+    fn picture_root(_folder: str) -> (str,bool) { ("",false) }
+    fn picture(_path: str) -> page.Size { page.Size {} }
+}
+
+priv fn channel(rgba: u32, shift: u32) -> f32 {
+    let v = ((rgba >> shift) & 255).to_f32()/255.0
+    let a = (rgba & 255).to_f32()/255.0
+    if v <= 0.04045 { a*v/12.92 } else { a*std.f32.pow((v+0.055)/1.055,2.4) }
+}
+
+priv fn box(q: page.Quad) -> paint.Item {
+    let c = q.clip
+    paint.Item {
+        x: q.at.x*2.0, y: q.at.y*2.0, w: q.at.w*2.0, h: q.at.h*2.0
+        left: c.x*2.0, top: c.y*2.0, right: (c.x+c.w)*2.0, bottom: (c.y+c.h)*2.0
+        radius: q.radii[0]*2.0, tr: q.radii[1]*2.0, br: q.radii[2]*2.0, bl: q.radii[3]*2.0
+        r: channel(q.fill,24), g: channel(q.fill,16), b: channel(q.fill,8), a: (q.fill&255).to_f32()/255.0
+        edge: q.line*2.0, er: channel(q.edge,24), eg: channel(q.edge,16), eb: channel(q.edge,8), ea: (q.edge&255).to_f32()/255.0
+    }
+}
+
+priv fn frame(p: page.Page, window: u32) -> i32 needs { Host, page.Shaper, std.tasks.Tasks } {
+    let pic = page.Picture.new()
+    p.paint(mut pic)
+    let w = p.width*2.0
+    let h = p.height*2.0
+    let ink = Vec.filled<u8>(w.to_u64()*h.to_u64()*4,0)
+    let pixels = Vec.filled<u8>(ink.len(),0)
+    let rect = page.Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
+    let items: Vec<paint.Item> = [box(page.Quad { at: rect, clip: rect, fill: (p.theme.back << 8)|255, edge: 0, line: 0.0, radii: [0.0;4] })]
+    for q in pic.quads { items.push(box(q)) }
+    Host.begin(w.to_u32(),h.to_u32())
+    for t in pic.words {
+        let c = t.clip
+        Host.words(t.text,t.line,t.x,t.base,c.x,c.y,c.w,c.h)
+    }
+    Host.end(mut ink)
+    items.push(paint.Item { kind: paint.PICTURE, x: 0.0, y: 0.0, w, h, pitch: w.to_u32()*4 })
+    for q in pic.over { items.push(box(q)) }
+    paint.draw(mut pixels,w.to_u64()*4,w.to_u64(),0,items,ink)
+    Host.present(pixels,w.to_u32(),h.to_u32(),window)
+}
+
+pub fn main() -> u8 fails { text.Refused } {
+    provide { std.sys.Host, Host, Fonts, std.tasks.PoolTasks } {
+        let source = std.text.join([
+            "# Along the creek"
+            "We left the bikes at the footbridge. The water was low enough to see the flat stones all the way across."
+            "## The old mill"
+            "At the bend, **two kingfishers** took turns diving off the same branch. We sat on the bank for a while."
+            "> Take the lower trail while the water is low."
+            "## On the way back"
+            "The café was still open. We shared a slice of lemon cake and marked the turn on the map."
+            "Next time, bring the *small binoculars* and a pencil.\n"
+        ],"\n\n")
+        let doc = text.Document.open(std.bytes.of_str(source),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(source,markdown.Options.github())
+        defer tree.close()
+        Host.start()
+        defer Host.finish()
+        let args = std.os.args()
+        let window = if args.contains("--window") { 1u32 } else { 0u32 }
+        let theme = page.Theme.make(args.contains("--dark"),1.0)
+        let read = page.read_document(tree,doc.text(),theme.measures(592.0))
+        let p = page.Page.open(move read,move theme,"",640.0,416.0,2.0)
+        defer p.forget_all()
+        p.show_scroll = true
+        // Measure the rest of this short note so the thumb starts at its final size.
+        while !p.settle(tree,doc.text()) {}
+        while p.prepare(tree,doc.text(),true) {}
+        if args.contains("--down") { p.scroll_by(176.0) }
+        loop {
+            while !p.settle(tree,doc.text()) {}
+            let by = frame(p,window)
+            if by == 0 { return 0 }
+            p.scroll_by(by.to_f32())
+        }
+    }
+}
