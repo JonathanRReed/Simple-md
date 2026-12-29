@@ -80,5 +80,13 @@ int main(void) {
     assert(smt_at(id,0,0)==0 && smt_at(id,0,l[0].width)==8);
     assert(smt_at(id,0,smt_caret(id,0,7)+.1f)==7);
     smt_drop(id);
+    // A column narrower than one glyph must not turn its insets into
+    // source-less rows of their own.
+    r[0].to=1;
+    for (unsigned width=1;width<=30;width++) {
+        key=smt_shape((const uint8_t*)"A",1,r,1,(float)width,0,0,l,4);
+        assert((unsigned)key==1 && l[0].from==0 && l[0].to==1);
+        smt_drop(key>>32);
+    }
     puts("Outer advances, caret, hit, link spans and wrapped chips passed");
 }

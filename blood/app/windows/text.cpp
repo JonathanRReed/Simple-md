@@ -257,6 +257,19 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
     t->advances.push_back(advance);
     if (t->advances.size() != s.size() + 1)
         return 0;
+    // The emergency wrapper uses cluster starts as candidate breaks.
+    // Merge each spacer with its neighbor there, leaving actual caret
+    // advances untouched even if a single cell overflows the column.
+    vector<float> breaks;
+    if (pad.bytes && !(how & 2)) {
+        breaks = t->advances;
+        for (u32 k=0; k<count; ++k) {
+            if (!runs[k].lead && !runs[k].trail) continue;
+            u32 end=t->units(runs[k].to);
+            if (runs[k].lead && end) breaks[end]=breaks[end-1];
+            if (runs[k].trail && end>=2) breaks[end-1]=breaks[end-2];
+        }
+    }
     float y = 0;
     u32 pos = 0, run = 0;
     for (auto &m : metrics) {
@@ -275,7 +288,7 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
             u32 stop=next;
             float origin=t->advances[start]-t->advances[pos];
             if (!(how&2) && width>0 && left-origin>width+0.5f && start<end) {
-                auto &a=t->advances;
+                const auto &a=breaks.empty() ? t->advances : breaks;
                 auto it=std::upper_bound(a.begin()+start,a.begin()+end+1,a[start]+width);
                 if (it!=a.begin()+end+1) {
                     auto first=std::lower_bound(a.begin()+start,it,*(it-1));
