@@ -51,3 +51,13 @@ test "MDX named fences distinguish example labels from highlighter options" {
         assert fence_filename(meta)==""
     }
 }
+
+test "MDX extensionless site partials request only a Markdown file" {
+    let raw="<Include src='_partials/setup/begin' />\n\n<Include src='_partials/../escape' />\n\n<Include src='_partials/state.ts' />\n\n<Include src={pick()} />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==1 && c.includes[0].file=="/_partials/setup/begin.mdx"
+}

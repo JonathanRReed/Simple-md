@@ -258,6 +258,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if (r.name=="Include" && (key=="name" || key=="path" || key=="src")) ||
                 (snippet && (key=="path" || key=="src" || key=="file")) {
                 let path=if value.starts_with("./") { value[2..value.len()].clone() } else { value.clone() }
+                // An extensionless site partial has the same scope and
+                // project requirement as an explicit site-root MDX import.
+                if r.name=="Include" && key=="src" && path.starts_with("_partials/") &&
+                    !path.ends_with("/") && !path.contains(".") && relative_asset(path) {
+                    c.file="/$path.mdx"
+                }
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
