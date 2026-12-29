@@ -525,7 +525,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         else if tag == KEEP || tag == ACCEPT {
             if s.checking || p.editor.marked.at != ui.MAC_NONE { continue }
             let .Some(f) = s.incoming else { continue }
-            if (tag == KEEP && !p.editor.authorized) || !allowed(o,f.path) || !allowed(o,f.resolved) || f.id.links != 1 { p.tell("Use Save As to choose a destination."); continue }
+            if !allowed(o,f.path) || !allowed(o,f.resolved) || f.id.links != 1 { p.tell("Use Save As to choose a destination."); continue }
+            // The answer names this file, also for a recovered note that was not opened again.
+            // choose() refuses when the file is no longer the one in the question.
+            if tag == KEEP { p.editor.authorized = true }
             let old = s.snapshot()
             defer old.close()
             let u = s.choose(tag == ACCEPT, now) catch { e => {
