@@ -428,7 +428,13 @@ def main():
         git_head_compare_toggle_reasons_and_move_reset,
     ]
     for fn in tests:
-        with tempfile.TemporaryDirectory(prefix=f"sm-watch-words-git-{fn.__name__}-") as d:
+        td_kwargs = {"prefix": f"sm-watch-words-git-{fn.__name__}-"}
+        if fn is git_head_compare_toggle_reasons_and_move_reset:
+            # Ensure outside.md is truly outside any enclosing Git worktree even when TMPDIR is in build/tmp.
+            cur = Path(tempfile.gettempdir()).resolve()
+            if any((p / ".git").exists() for p in (cur, *cur.parents)):
+                td_kwargs["dir"] = "/tmp"
+        with tempfile.TemporaryDirectory(**td_kwargs) as d:
             fn(Path(d).resolve())
             print(f"ok: {fn.__name__}")
 
