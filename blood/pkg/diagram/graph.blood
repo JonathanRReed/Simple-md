@@ -232,6 +232,21 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
                     break }
             }
         }
+        if !er && words.len()>=4 && s.contains("\"") && !s.starts_with("class ") {
+            // A multiplicity may include a role and a count in one pair of quotes.
+            let joined: Vec<str> = []
+            let open = false
+            for word in words {
+                if open {
+                    joined[joined.len()-1].push(" $word")
+                    if word.ends_with("\"") { open = false }
+                } else {
+                    joined.push(word.clone())
+                    open = word.starts_with("\"") && !word.ends_with("\"")
+                }
+            }
+            words = move joined
+        }
         if words.is_empty() { continue }
         let rel = words.len()>=3 && (words[1].contains("-") || words[1].contains("..") || (words.len()>=4 && words[1].starts_with("\"")))
         if rel {

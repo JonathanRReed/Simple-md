@@ -265,8 +265,13 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     // title, above every child, with the same inset as the lower lane.
     let top = h && v<node.center().y && (lanes[slot]==1 || (!g.icons.is_empty() && node.y<r.center().y))
     let lane = if top {
-        let edge = r.bottom()
-        for child in b.children[parent] { edge = std.num.min(edge,b.rects[child].y) }
+        // Use the gap above this row when it reaches the boundary.
+        // The top of the whole group may lie behind another rank.
+        let edge = node.y
+        for child in b.children[parent] {
+            let other = b.rects[child]
+            if other.bottom()>=node.y-10.0 && other.y<edge { edge = other.y }
+        }
         edge-10.0
     } else if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
     let reach: f32 = if !h && sign<0.0 && !g.icons.is_empty() {

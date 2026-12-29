@@ -13,3 +13,9 @@ test "diagram.round two durations and clamped scores" {
     assert(flow.error.is_empty() && flow.scene.edges.len()==1)
     assert(flow.scene.edges[0].head_from==.Normal && flow.scene.edges[0].head_to==.Normal)
 }
+
+test "diagram.class roles with spaces bind to the following entity" {
+    let d = example("classDiagram\nWorker \"1\" *--> \"main queue 1\" Queue")
+    assert(d.error.is_empty() && d.scene.nodes[1].key=="Queue")
+    assert((d.scene.labels.filter { l => l.text=="main queue 1" }).len()==1)
+}
