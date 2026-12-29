@@ -40,8 +40,7 @@ test "git baseline reads HEAD cleanly without writing state, supports literal na
         assert b_nohead == .Unavailable("This repository has no HEAD commit.")
 
         // WATCH-19, 48: spaces and shell metacharacters in literal path; no Git lock written.
-        let pwned = "$root/pwned"
-        let weird = "$repo/my note $$HOME $$(touch $pwned) ;echo.md"
+        let weird = "$repo/my note $$HOME $$(touch pwned-marker) ;echo.md"
         std.sys.write_text(weird, "committed v1\n")?
         git_exec(repo, ["add", "--", weird.clone()])?
         git_exec(repo, ["commit", "-q", "-m", "init"])?
@@ -49,7 +48,7 @@ test "git baseline reads HEAD cleanly without writing state, supports literal na
         std.sys.write_text(weird, "working tree v2\n")?
         let (b_weird, g1) = cache.read(weird)
         assert b_weird == .Available(std.bytes.of_str("committed v1\n")) && g1 == 1
-        assert (try open(pwned)) is .Err(.Missing)
+        assert (try open("$repo/pwned-marker")) is .Err(.Missing)
         assert (try open("$repo/.git/index.lock")) is .Err(.Missing)
 
         // WATCH-20, 58, 60: untracked file and file inside .git/ are refused with clear reasons.

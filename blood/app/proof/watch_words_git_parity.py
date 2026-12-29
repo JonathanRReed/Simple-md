@@ -78,6 +78,7 @@ def removal_popup_copy_restore_escape_and_lock(root):
     steps = (
         f"open {note}\n"
         "private-paste ready\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         # Toggle Show deleted on and off; source bytes must never change (WATCH-94).
@@ -94,6 +95,7 @@ def removal_popup_copy_restore_escape_and_lock(root):
         # Open removal popup and Copy removed text (WATCH-16).
         "open-removal 0\n"
         "removal-copy\n"
+        "say\n"
         "key 27 0\n"
         # Lock for review -> Restore must not be offered (WATCH-17).
         "menu 44\n"
@@ -139,6 +141,7 @@ def change_navigation_keys_and_offscreen_read_and_split(root):
         f"open {other}\n"
         f"open {note}\n"
         "private-paste ready\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         # Top change is visible, bottom change is offscreen below (WATCH-93).
@@ -149,9 +152,13 @@ def change_navigation_keys_and_offscreen_read_and_split(root):
         "offscreen-changes 0 1\n"
         # Cmd+Opt+Down (63233, mods=5) cycles and wraps; Cmd+Opt+Up (63232, mods=5) wraps back (WATCH-90, WATCH-92).
         "key 63233 5\n"
+        "say\n"
         "key 63233 5\n"
+        "say\n"
         "key 63233 5\n"
+        "say\n"
         "key 63232 5\n"
+        "say\n"
         # Verify split preview shows offscreen counts and jumps for the changed note (WATCH-93).
         "menu 108\n"
         "menu 92\n"
@@ -189,11 +196,13 @@ def watch_unrelated_streaming_and_unavailable(root):
         f"open {hidden}\n"
         f"open {visible}\n"
         "private-paste phase1\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         # Unrelated sibling write must produce zero changes on visible.md (WATCH-76).
         "git-state false 0 0 0 []\n"
         "private-paste phase2\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         "reader-idle\n"
@@ -205,9 +214,11 @@ def watch_unrelated_streaming_and_unavailable(root):
         "menu 109\n"
         # Move visible.md out of the way, write an unrelated sibling, then move visible.md back (WATCH-64, WATCH-75).
         "private-paste phase3\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         "private-paste phase4\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         "source-bytes Visible␠start.␊chunk-1␠chunk-2␠chunk-3␠chunk-4␊restored␊\n"
@@ -298,9 +309,11 @@ def git_head_compare_toggle_reasons_and_move_reset(root):
         "reader-idle\n"
         "git-state true 1 1 1 []\n"
         "private-paste commit-now\n"
+        "say\n"
         "wait-for-writer\n"
         "reader-idle\n"
         "reader-idle\n"
+        "say\n"
         "git-state true 0 0 0 []\n"
         # WATCH-89: Move resets git_compare to false.
         f"panel {moved}\n"
@@ -311,12 +324,12 @@ def git_head_compare_toggle_reasons_and_move_reset(root):
         f"open {untracked}\n"
         "menu 317\n"
         "reader-idle\n"
-        "git-state false 0 0 0 [This file is not tracked in Git HEAD.]\n"
+        "git-state false 0 0 0 [This file is untracked.]\n"
         # WATCH-20, WATCH-90: Outside-repo file disables comparison with reason.
         f"open {outside}\n"
         "menu 317\n"
         "reader-idle\n"
-        "git-state false 0 0 0 [This file is not inside a Git repository.]\n"
+        "git-state false 0 0 0 [This file is not in a Git repository.]\n"
         "menu 7\n"
     )
 
@@ -342,7 +355,7 @@ def main():
     ]
     for fn in tests:
         with tempfile.TemporaryDirectory(prefix=f"sm-watch-words-git-{fn.__name__}-") as d:
-            fn(Path(d))
+            fn(Path(d).resolve())
             print(f"ok: {fn.__name__}")
 
 
