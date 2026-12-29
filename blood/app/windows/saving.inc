@@ -217,7 +217,9 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
     if (real.size() <= 3 || !local(real)) return 0;
     auto pos = real.rfind(L'/');
     if (pos == wstring::npos || pos + 1 >= real.size() || real[pos + 1] == L'.') return 0;
-    if (real.find(L"/$Recycle.Bin") != wstring::npos || real.find(L"/.Trash") != wstring::npos) return 0;
+    wstring lowered = real;
+    for (auto &c : lowered) c = towlower(c);
+    if (lowered.find(L"/$recycle.bin") != wstring::npos || lowered.find(L"/.trash") != wstring::npos) return 0;
     auto real_utf8 = utf8(real.data(), real.size());
     auto check_path = to_win_abs((const u8 *)real_utf8.c_str(), real_utf8.size());
     HANDLE ch = CreateFileW(check_path.c_str(), FILE_READ_ATTRIBUTES,
