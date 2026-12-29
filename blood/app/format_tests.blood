@@ -75,8 +75,9 @@ test "task lists visit a linear number of syntax tokens and change each box once
 
 test "Mac application commands own the writing and pane shortcuts, including hidden New" {
     let commands=menu_book(true)
-    for (tag,key,mask) in [(NEW_DOCUMENT,"n",17u32),(NEW_TAB,"t",1),(SETTINGS,",",1),
+    for (tag,key,mask) in [(NEW_DOCUMENT,"n",17u32),(NEW_TAB,"t",1),(SETTINGS,",",1),(PRINT,"p",1),
         (BACK,"[",1),(FORWARD,"]",1),(PREV_TAB,"{",3),(NEXT_TAB,"}",3),(SPLIT_READ,"\\",1),(STACK_READ,"|",3),
+        (SMALL_TEXT,"-",5),(BIG_TEXT,"=",5),
         (BOLD,"b",1),(ITALIC,"i",1),(FIND,"f",1),(NEXT,"g",1),(PREVIOUS,"G",3),(REPLACE,"f",5),
         (LIVE,"1",5),(SIDE,"2",5),(SOURCE,"3",5),(READ_MODE,"0",5),(PREV_CHANGE,"\u{F700}",5),(NEXT_CHANGE,"\u{F701}",5)] {
         let found=0u64

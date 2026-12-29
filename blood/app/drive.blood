@@ -211,8 +211,12 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                 held_output=std.mem.take(mut d.panes[k].output_job)
                 sent && held_output is .Some(_)
             } else {
-                d.panes[k].output_job=std.mem.take(mut held_output)
-                d.panes[k].output_job is .Some(_)
+                if std.mem.take(mut held_output) is .Some(job) {
+                    if d.pane_of(job.pane,0) is .Some(owner) && !d.panes[owner].closing {
+                        d.panes[owner].output_job=.Some(move job)
+                    }
+                    true
+                } else { false }
             }
             std.hot.box_put<Desk>(id,move d)
             if !held { std.sys.Stdio.eprintln("FAILED ${line}"); return 1 }
@@ -1511,6 +1515,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.office.settings.reload=true
         }
         "notice-is" => return d.panes[k].toast==rest
+        "config-details" => return d.office.settings.details.replace("\n", " | ") == rest
         "stale-tasks" => {
             if !d.office.headless || d.panes[k].picker.kind!=TASKS { return false }
             d.panes[k].picker.revision=d.panes[k].revision+1

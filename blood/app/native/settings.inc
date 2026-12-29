@@ -150,6 +150,12 @@ static void refitGeneral(void) {
 - (void)configAction:(NSButton *)sender {
     NSString *path = _config.stringValue;
     if (testBoard) {
+        if (getenv("SIMPLEMD_BLOOD_TEST_OPEN_FAIL")) {
+            _notice.stringValue = @"Could not open the config file.";
+            _notice.hidden = NO;
+            [self fitControls];
+            return;
+        }
         fprintf(stderr,"config action %ld %s\n",(long)sender.tag,path.UTF8String);
         return;
     }
@@ -229,21 +235,27 @@ static void refitGeneral(void) {
         for (NSString *name in names) if (![known containsObject:name]) [menu addItemWithTitle:name];
     }
 }
+static const int64_t FONT_TIMEOUT_SEC = 15;
+static const NSUInteger FONT_BYTE_LIMIT = 16*1024*1024;
+static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byteLimit) {
+    NSMutableArray *names = [NSMutableArray array];
+    NSUInteger bytes = 0;
+    for (NSString *name in all) {
+        bytes += [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1;
+        if (bytes > byteLimit) { [names removeAllObjects]; break; }
+        if (textFamily(name)) [names addObject:name];
+    }
+    [names sortUsingSelector:@selector(localizedStandardCompare:)];
+    return names;
+}
 - (void)loadFonts {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,15*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,FONT_TIMEOUT_SEC*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         [self finishFonts:nil];
     });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         @autoreleasepool {
             NSArray *all = CFBridgingRelease(CTFontManagerCopyAvailableFontFamilyNames());
-            NSMutableArray *names = [NSMutableArray array];
-            NSUInteger bytes = 0;
-            for (NSString *name in all) {
-                bytes += [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]+1;
-                if (bytes>16*1024*1024) { [names removeAllObjects]; break; }
-                if (textFamily(name)) [names addObject:name];
-            }
-            [names sortUsingSelector:@selector(localizedStandardCompare:)];
+            NSArray *names = filterFonts(all, FONT_BYTE_LIMIT);
             dispatch_async(dispatch_get_main_queue(),^{ [self finishFonts:names]; });
         }
     });
@@ -303,6 +315,7 @@ static void refitGeneral(void) {
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
     _sections = [[SmSections alloc] initWithFrame:NSZeroRect];
+    _sections.accessibilityLabel = @"Settings sections";
     _sections.segmentCount = 4;
     _sections.trackingMode = NSSegmentSwitchTrackingSelectOne;
     _sections.target = self;
@@ -321,6 +334,7 @@ static void refitGeneral(void) {
     [body addArrangedSubview:_sections];
     [body setCustomSpacing:16 afterView:_sections];
     _notice = [NSTextField wrappingLabelWithString:@""];
+    _notice.accessibilityLabel = @"Settings notice";
     _notice.translatesAutoresizingMaskIntoConstraints=NO;
     [_window.contentView addSubview:_notice];
     [NSLayoutConstraint activateConstraints:@[
@@ -423,7 +437,7 @@ static NSImage *swatch(const uint32_t *colors) {
 
 void sm_service_notice(const uint8_t *message,size_t length) {
     @autoreleasepool {
-        if (!preferences.window.isKeyWindow) return;
+        if (!preferences || (!testBoard && !preferences.window.isKeyWindow)) return;
         preferences.notice.stringValue=text_of(message,length);
         preferences.notice.hidden=NO;
         [preferences fitControls];
@@ -436,7 +450,17 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         BOOL first=open && !preferences;
         if (first) preferences = [SmPreferences new];
         SmPreferences *p=preferences;
-        if (!p || count!=p.fields.count || length!=24) return;
+        if (!p) return;
+        if (count!=p.fields.count || length!=24) {
+            if (open) {
+                p.notice.stringValue=@"Couldn’t load settings. Close this window and open it again.";
+                p.notice.hidden=NO;
+                [p fitControls];
+                if (first) [p.window center];
+                if (!testBoard) [p.window makeKeyAndOrderFront:nil];
+            }
+            return;
+        }
         p.duration=motion_ms/1000.;
         if (open) {
             p.config.stringValue = text_of(config,pathLen);

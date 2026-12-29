@@ -9,7 +9,11 @@
 // the default is always relative to that profile, never the real home.
 uint32_t sm_install_cli(const uint8_t *raw, size_t n) {
     g_autofree char *binary = g_file_read_link("/proc/self/exe", NULL);
-    if (!binary || access(binary, X_OK))
+    const char *test_bin = getenv("SIMPLEMD_BLOOD_TEST_INSTALL_PATH");
+    if (getenv("SIMPLEMD_BLOOD_HOME") && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && test_bin && *test_bin) {
+        g_free(binary);
+        binary = g_strdup(test_bin);
+    } else if (!binary || access(binary, X_OK))
         return 1;
     if (strstr(binary, "/.mount_"))
         return 2;
@@ -157,8 +161,13 @@ static int spawn_reader(int pair[2], pid_t *pid) {
     posix_spawnattr_destroy(&attr);
     return error;
 }
+static const int CLI_CONNECT_MS = 15000;
 uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
     if (reader_child()) {
+        if (getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_TEST_STALL_READY")) {
+            usleep(600000);
+            _exit(1);
+        }
         reply = 3;
         fcntl(reply, F_SETFD, FD_CLOEXEC);
         if (stream) {
@@ -197,8 +206,13 @@ uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
         return 1;
     }
     struct pollfd poller = {pair[0], POLLIN, 0};
+    int timeout_ms = CLI_CONNECT_MS;
+    if (getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_TEST_CONNECT_MS")) {
+        int v = atoi(getenv("SIMPLEMD_BLOOD_TEST_CONNECT_MS"));
+        if (v > 0 && v < CLI_CONNECT_MS) timeout_ms = v;
+    }
     uint8_t status = 1;
-    if (poll(&poller, 1, 15000) > 0 && read(pair[0], &status, 1) == 1 && status == 2) {
+    if (poll(&poller, 1, timeout_ms) > 0 && read(pair[0], &status, 1) == 1 && status == 2) {
         if (read(pair[0], &status, 1) != 1) {
             int result;
             status = waitpid(pid, &result, 0) == pid && WIFEXITED(result) && !WEXITSTATUS(result) ? 0 : 1;

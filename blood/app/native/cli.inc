@@ -111,12 +111,18 @@ static NSString *commandFolder(NSString *profile) {
     return [(profile.length ? profile : NSHomeDirectory()) stringByAppendingPathComponent:@".local/bin"];
 }
 
+static BOOL blockedInstallPath(NSString *binary) {
+    return [binary hasPrefix:@"/Volumes/SimpleMD"] || [binary containsString:@"/AppTranslocation/"];
+}
+
 uint32_t sm_install_cli(const uint8_t *raw,size_t n) {
     @autoreleasepool {
-        NSString *binary=cliExecutable();
-        if (!binary) return 1;
-        if ([binary hasPrefix:@"/Volumes/SimpleMD"] || [binary containsString:@"/AppTranslocation/"]) return 2;
         NSDictionary *env=NSProcessInfo.processInfo.environment;
+        NSString *binary=cliExecutable();
+        if (env[@"SIMPLEMD_BLOOD_HOME"] && env[@"SIMPLEMD_BLOOD_EDIT_ONLY"] && env[@"SIMPLEMD_BLOOD_TEST_INSTALL_PATH"])
+            binary=env[@"SIMPLEMD_BLOOD_TEST_INSTALL_PATH"];
+        if (!binary) return 1;
+        if (blockedInstallPath(binary)) return 2;
         NSString *dir=n ? text_of(raw,n) : commandFolder(env[@"SIMPLEMD_BLOOD_HOME"]);
         if (!dir.isAbsolutePath || ![NSFileManager.defaultManager createDirectoryAtPath:dir
             withIntermediateDirectories:YES attributes:nil error:nil]) return 1;
@@ -245,9 +251,15 @@ void sm_stream_done(uint32_t failed) {
 
 static void stopCaller(int sig) { (void)sig; _exit(1); }
 
+static const int CLI_CONNECT_MS = 15000;
+
 // Return 2 in the reader and an exit code in the calling process.
 uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
     if (readerChild()) {
+        if (getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_TEST_STALL_READY")) {
+            usleep(600000);
+            _exit(1);
+        }
         replyFD=3;
         int yes=1;
         setsockopt(replyFD,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes);
@@ -296,8 +308,13 @@ uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
     close(pair[1]);
     if (error) { close(pair[0]); return 1; }
     struct pollfd p={.fd=pair[0],.events=POLLIN};
+    int timeoutMs = CLI_CONNECT_MS;
+    if (getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_TEST_CONNECT_MS")) {
+        int v = atoi(getenv("SIMPLEMD_BLOOD_TEST_CONNECT_MS"));
+        if (v > 0 && v < CLI_CONNECT_MS) timeoutMs = v;
+    }
     uint8_t status=1;
-    if (poll(&p,1,15000)>0 && read(pair[0],&status,1)==1 && status==2) {
+    if (poll(&p,1,timeoutMs)>0 && read(pair[0],&status,1)==1 && status==2) {
         if (read(pair[0],&status,1)!=1) {
             int result;
             status=waitpid(child,&result,0)==child && WIFEXITED(result) && !WEXITSTATUS(result) ? 0 : 1;

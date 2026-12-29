@@ -92,23 +92,25 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
         var pictures = Pictures(folder: url.deletingLastPathComponent(), dark: dark, deadline: deadline)
         let block = NSMutableAttributedString()
         var last: Int?
+        var lastCode = false
         for run in parsed.runs {
             guard DispatchTime.now() < deadline else { throw CocoaError(.fileReadTooLarge) }
             let intents = run.presentationIntent?.components ?? []
             let intent = intents.first
             if last != intent?.identity {
-                try pages.flush(block)
+                try pages.flush(block, codeBlock: lastCode)
                 if case .header(let level) = intent?.kind {
                     pages.beforeHeading(size: headingSize(level))
                 }
                 last = intent?.identity
+                if case .codeBlock = intent?.kind { lastCode = true } else { lastCode = false }
                 for part in intents {
                     if case .listItem = part.kind { pages.append("•  ", font: .systemFont(ofSize: 17), to: block) }
                 }
             }
             if let imageURL = run.imageURL, pictures.hidden(imageURL) { continue }
             if let imageURL = run.imageURL, let image = pictures.image(imageURL) {
-                try pages.flush(block)
+                try pages.flush(block, codeBlock: lastCode)
                 try pages.draw(image)
                 continue
             }
@@ -126,14 +128,15 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
             default: break
             }
             let words = String(parsed[run.range].characters)
+            let isLink = run.link != nil
             if inline.contains(.blockHTML) {
                 let text = visibleText(words).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !text.isEmpty { pages.append(text, font: font, to: block) }
-            } else { pages.append(words, font: font, to: block) }
+                if !text.isEmpty { pages.append(text, font: font, isLink: isLink, to: block) }
+            } else { pages.append(words, font: font, isLink: isLink, to: block) }
         }
         if source.truncated { pages.append("\n… (truncated)", font: .systemFont(ofSize: 15), to: block) }
         if parsed.characters.isEmpty && !source.text.isEmpty { throw CocoaError(.fileReadCorruptFile) }
-        try pages.flush(block)
+        try pages.flush(block, codeBlock: lastCode)
         return try pages.finish()
     }
 }

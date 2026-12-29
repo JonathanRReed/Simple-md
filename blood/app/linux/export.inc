@@ -232,6 +232,9 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
     if (late)
         answer = 2;
     else if (offscreen) {
+        const char *print_dest = getenv("SIMPLEMD_BLOOD_PRINT_PDF");
+        if (sm_output_proof() && print_dest && *print_dest)
+            g_file_set_contents(print_dest, (const char *)data, (gssize)n, NULL);
         for (int i = 0; i < pages; i++) {
             PopplerPage *page = printer.poppler_document_get_page(doc, i);
             g_autofree char *text = printer.poppler_page_get_text(page);

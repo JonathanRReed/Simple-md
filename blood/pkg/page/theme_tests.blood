@@ -208,3 +208,47 @@ test "nav.markers and code controls paint with the AA palette in every theme" {
         }
     }
 }
+
+test "palette switches recolor syntax tokens without parsing or highlighting again" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    std.sync.Shared.with_mutex(state) { mut s => s.capture=true }
+    provide { Even(state) } {
+        let raw="```js\n// keep tokens\nfunction greet(name) {\n  const count = 42;\n  return \"hello\";\n}\n```\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let t=Theme.styled(false,1.0,Appearance { family:0 })
+        let read=read_document(tree,doc.text(),t.measures(900.0))
+        let p=Page.open(move read,move t,"/",900.0,600.0,1.0)
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let reads_before=p.reads
+        assert reads_before==1 && p.blocks.len()==1
+        for dark in [false,true] {
+            for family in 0u32..4 {
+                if !dark && family==0 { continue }
+                let made_before=p.made
+                std.sync.Shared.with_mutex(state) { mut s => s.styles.clear() }
+                let next=Theme.styled(dark,1.0,Appearance { family })
+                let colors=palette(family,dark)
+                p.change(tree,doc.text(),move next,900.0,600.0)
+                assert p.settle(tree,doc.text())
+                assert p.reads==reads_before
+                assert p.made>made_before
+                let seen: Vec<u32>=[]
+                std.sync.Shared.with_mutex(state) { s =>
+                    for r in p.blocks[0].laid.rows {
+                        if s.styles.get_view(r.text) is .Some(runs) {
+                            for run in runs.view_of() { seen.push(run.rgba) }
+                        }
+                    }
+                }
+                for expected in [colors.keyword,colors.string_ink,colors.number,colors.comment,colors.name] {
+                    assert seen.contains(solid(expected,OPAQUE))
+                }
+            }
+        }
+    }
+}

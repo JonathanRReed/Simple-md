@@ -113,7 +113,7 @@ priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.S
                 let looks = color_code(c,data,lang,leaf,span.from,scanner,colors)
                 runs.clear()
                 for look in looks {
-                    let ink = if look.ink != 0 { look.ink } else { t.ink }
+                    let ink = if look.role != 0 { t.role_color(look.role) } else if look.ink != 0 { look.ink } else { t.ink }
                     runs.push(Run { to: look.to, font, rgba: solid(ink,255) })
                 }
             }

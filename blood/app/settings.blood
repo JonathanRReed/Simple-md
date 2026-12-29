@@ -20,6 +20,7 @@ pub struct Settings {
     prefs: Preferences = Preferences {}
     priv applied: Preferences = Preferences {}
     issue: str = ""
+    details: str = ""
     reported: str = ""
     priv exists: bool = false
     reload: bool = false
@@ -284,6 +285,7 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     s.reload = false
     s.retry = if path != entry || status < 0 || status >= 2 { 1 } else { 0 }
     s.issue = "Cannot read the config. Check its size, type and permissions."
+    s.details = ""
     let changed = s.prefs != s.applied
     defer {
         if !persistent_files() { s.applied.autosave=false }
@@ -298,6 +300,7 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
         source = value ?? { return }
     }
     s.issue = ""
+    s.details = ""
     if initial { s.fresh= !exists }
     if changed || (initial && !exists) {
         let patched = patch_config(source,s.applied,s.prefs,!exists)
@@ -313,8 +316,18 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     else if s.exists { s.issue = "Config missing. Using defaults." }
     let c = parse_config(source)
     s.applied = c.prefs
-    if c.problems == 1 { s.issue = "1 config problem. ${c.first}" }
-    if c.problems > 1 { s.issue = "${c.problems} config problems. ${c.first}" }
+    if c.problems == 1 {
+        s.issue = "1 config problem. ${c.first}"
+        s.details = s.issue.clone()
+    }
+    if c.problems > 1 {
+        s.issue = "${c.problems} config problems. ${c.first}"
+        let lines = "${c.problems} config problems. ${c.first}"
+        for i in 1..c.issues.len() {
+            lines.push("\n${c.issues[i]}")
+        }
+        s.details = lines
+    }
 }
 
 fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac, ui.WindowHost, page.Shaper } {
@@ -367,10 +380,11 @@ priv fn toggle(on: bool) -> u32 { if on { 1 } else { 0 } }
 fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let p = s.prefs
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
+    let shown_issue = if s.details != "" { s.details.clone() } else { s.issue.clone() }
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
         p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar),
-        p.writing_size-10,p.writing_height-100,p.writing_width-40,p.code_size-10,p.code_height-100,p.code_width-40,p.levels-1,toggle(p.tab_side)],page.swatches(),s.issue,names,"${s.dir}/config",s.section,
+        p.writing_size-10,p.writing_height-100,p.writing_width-40,p.code_size-10,p.code_height-100,p.code_width-40,p.levels-1,toggle(p.tab_side)],page.swatches(),shown_issue,names,"${s.dir}/config",s.section,
         if p.motion { MOVE_MS.to_u32() } else { 0 })
 }
 

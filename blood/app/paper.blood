@@ -164,6 +164,7 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
 // Capture the requested text at the menu action. The panel and a retry may
 // outlive this revision, or even a switch to another document in the pane.
 struct Output {
+    pane: u64 = 0
     tag: i32
     path: str
     title: str
@@ -179,7 +180,7 @@ fn Pane.request_output(mut p: Pane, o: Office, papers: Vec<Paper>, tag: i32) nee
     if o.headless && (o.guard=="" || Mac.output_proof()==0) { return }
     let i=paper_of(papers,p.id) ?? { return }
     let now=papers[i].content()
-    p.output_job=.Some(Output { tag, path:p.path.clone(), title:p.summary.title_of(name_of(p.path)),
+    p.output_job=.Some(Output { pane:p.id, tag, path:p.path.clone(), title:p.summary.title_of(name_of(p.path)),
         size:o.settings.prefs.paper, source:now.bytes(0,now.len()), imports:p.page.facts.includes(),
         web:p.page.room.web.clone(), remote:o.settings.prefs.remote })
 }
