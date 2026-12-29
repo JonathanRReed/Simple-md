@@ -28,3 +28,23 @@ test "MDX apostrophes in exported markup never fold the prose after it" {
     let whole=page_words("export const a = `it's\n\nhidden`\n\nexport const b = \"it's\" // don't\n\nKept words.",false)?
     assert whole.contains("Kept words") && !whole.contains("hidden")
 }
+
+test "MDX literal tables and code keep every written label" {
+    for expand in [false,true] {
+        let table=page_words("<ParametersTable name='Fares' title='Prices' description='Per day' type='Booking' parameters={[{name:'date',type:'string'}]} />",expand)?
+        for word in ["Fares","Prices","Per day","Booking","date"] { assert table.contains(word) }
+        let props=page_words("<PropertiesTable title='Stops' content={[{name:'city',type:'string'}]} />",expand)?
+        assert props.contains("Stops") && props.contains("city")
+        let computed=page_words("<PropertiesTable title={name()} content={[{name:'city',type:'string'}]} />\n\n<Code code='run()' title={name()} />",expand)?
+        assert computed.contains("Expression") && computed.contains("city") && !computed.contains("name()")
+    }
+    let raw="<Code code='run()' title='a.js' caption='Start here' />\n\nEnd"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let s=catalog(c,0,std.bytes.of_str("<Code code='run()' title='a.js' caption='Start here' />")) ?? { assert false; return }
+    let .Code { filename,.. }=s.pieces[0].part else { assert false; return }
+    assert filename=="a.js · Start here" && s.plain(0,s.here())=="run()"
+}

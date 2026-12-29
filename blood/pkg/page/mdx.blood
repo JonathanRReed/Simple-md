@@ -366,7 +366,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="addedVersion" && r.name=="ApiMeta" {
                 c.hint=value.clone()
             }
-            if key=="type" && r.name=="ParametersTable" { c.hint=value.clone() }
+            if key=="type" && r.name=="ParametersTable" {
+                if c.hint!="" { c.hint.push(" · ") }
+                c.hint.push(value)
+            }
             if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
                 c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
                 if c.title is .Some(_) { c.credits.push(" · $value") }

@@ -16,12 +16,22 @@ fn Shown.literal_runs(mut out: Shown,d: [u8],from: u64) {
     out.add(d[start..d.len()],from+start,d.len()-start,Look { to:0,bits:0 })
 }
 
+/// The words of an attribute of the tag at `at`. A computed one keeps a mark.
+priv fn written(c: Components,span: Option<text.Span>,at: u64,src: [u8]) -> str {
+    let s=span ?? { return "" }
+    if s.from<=at || s.to>at+src.len() { return "" }
+    let raw=std.text.from_utf8_lossy(src[s.from-at..s.to-at])
+    if src[s.from-at]!='{' || src[s.from-at-1]==34 || src[s.from-at-1]==39 { return raw }
+    let value=property_text(c.values,raw[1..raw.len()-1])
+    if value=="" { "Expression" } else { value }
+}
+
 // Only literal, complete records. A call, spread, missing name or unrecognized
 // field keeps the original component visible instead of inventing a partial row.
 fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
     let label=c.captions.get_view(at) ?? { return .None }
     let sample=label.preview=="Source" && label.excerpt!="" && label.file=="" &&
-        label.description is .None && label.hint=="" && (label.title is .None || label.tab!="")
+        label.description is .None && label.hint==""
     if label.records=="" && !sample { return .None }
     let i=c.last_start(at)
     if i==0 || c.frames[i-1].after!=at+trimmed(src).len() || c.frames[i-1].body!=c.frames[i-1].after { return .None }
@@ -30,13 +40,23 @@ fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
         // examples must leave their surrounding sentence intact.
         let out=Shown.new()
         out.add(label.excerpt,at,c.frames[i-1].after-at,Look { to:0,bits:0 })
-        out.pieces.push(Piece { from:0,to:out.here(),part:.Code { filename:label.tab.clone(),language:"",first:true,last:true } })
+        let filename=label.tab.clone()
+        let title=written(c,label.title,at,src)
+        if title!="" && title!=filename { filename=if filename=="" { title } else { "$filename · $title" } }
+        out.pieces.push(Piece { from:0,to:out.here(),part:.Code { filename,language:"",first:true,last:true } })
         return .Some(move out)
     }
     let key=label.records
     let local: Map<str,str>=Map.new()
     let models=src.starts_with("<ProviderModelsTable")
-    let heading=if src.starts_with("<ParametersTable") { label.hint.clone() } else { "" }
+    // The table takes the place of the whole tag, with every label on it.
+    let heading=label.hint.clone()
+    let title=written(c,label.title,at,src)
+    for text in [if title==label.tab { "" } else { label.tab.clone() },title,written(c,label.description,at,src)] {
+        if text=="" { continue }
+        if heading!="" { heading.push(" · ") }
+        heading.push(text)
+    }
     if key.starts_with("[") {
         read_data(mut local,"items",std.bytes.of_str(key))
         if src.starts_with("<PropertiesTable") && key.contains("properties") &&
