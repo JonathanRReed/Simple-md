@@ -739,7 +739,33 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
         return map
     } else { out.pieces.push(Piece { part: .Code { filename,language: if diagram { "Diagram exceeds the size limit" } else { rules.fence_label(language) }, first: leaf.from == from, last }, from: 0, to: here }) }
+    if tree.options.mdx && leaf.from==from && info.contains(" sandbox=") {
+        let begin=info.find(" sandbox=") ?? { return out }
+        let span=literal(std.bytes.of_str(info),begin+8,info.len()) ?? { return out }
+        let url=info[span.from..span.to]
+        if literal_site(url) {
+            let caption=Shown.new()
+            caption.add("Open interactive example",from,0,Look { to:0,bits:CAPTION,link:1 })
+            caption.links.push(Link { at:0,to:caption.here(),url:url.clone(),title:"" })
+            caption.pieces.push(Piece { from:0,to:caption.here(),part:.Text })
+            caption.append_leaf(move out,from,leaf.from,0,0,"")
+            return caption
+        }
+    }
     out
+}
+
+priv fn demo_url(c: Components) -> str {
+    for key in ["canonicalUrl","canonical","permalink","url"] {
+        if c.values.get_view("frontmatter.$key") is .Some(url) && literal_site(url) { return url.to_owned() }
+    }
+    if literal_site(c.page_url) { c.page_url.clone() } else { "" }
+}
+
+priv fn literal_site(url: str) -> bool {
+    if !url.starts_with("https://") || url.len()<=8 || !address_limit(url) || url.byte(8)==47 { return false }
+    for b in std.bytes.of_str(url) { if b<=32 || b==64 || b==92 || b==127 { return false } }
+    true
 }
 
 priv fn first_word(s: str) -> str {
@@ -968,14 +994,11 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
             if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
             if label.demo && f.body==f.end {
                 r.out.add(if label.preview=="Interactive example" { " unavailable offline" } else { " · live result unavailable" },t.from+end,0,quiet)
-                for key in ["canonicalUrl","canonical","permalink","url",""] {
-                    let url=if key=="" { c.page_url.clone() } else { c.values.lookup("frontmatter.$key") ?? "" }
-                    if !url.starts_with("https://") || url.len()<=8 || !address_limit(url) ||
-                        url.contains("@") || url.contains("\\") || url.contains(" ") || url.contains("\n") || url.contains("\r") { continue }
+                let address=demo_url(c)
+                if address!="" {
                     let link=begin_link(mut r)
                     r.out.add("  Open on site",t.from+end,0,Look { to:0,bits:CAPTION,link })
-                    end_link(mut r,link,url.clone(),"")
-                    break
+                    end_link(mut r,link,move address,"")
                 }
             }
         } else {

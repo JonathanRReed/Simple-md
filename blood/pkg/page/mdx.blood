@@ -224,7 +224,8 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             value=std.text.from_utf8_lossy(d[span.from..span.to])
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
             if key=="command" && (r.name=="PackageManagerCommand" || r.name=="Command") { c.excerpt=value.clone() }
-            if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" {
+            if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" ||
+                ((key=="github" || key=="twitter") && (r.name.starts_with("Profile") || r.name=="PostAuthor")) {
                 c.credits.push(" · $value")
             }
             if r.name=="MiddlewareInfo" && (key=="github" || key=="npm") && value.starts_with("https://") {
@@ -254,12 +255,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="default" || key=="defaultValue" { c.default_value=value.clone() }
         }
         if key=="cols" { c.columns=column_count(value) }
-        if key=="description" || key=="teaser" || key=="supportingText" { c.description=.Some(span) }
+        if key=="description" || key=="teaser" || key=="supportingText" || key=="manual" { c.description=.Some(span) }
         if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
         if key=="name" && file_node(r.name) { c.title=.Some(span) }
         if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
         if key=="icon" { c.icon = .Some(span); c.extra=true }
-        else if key=="href" && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
+        else if (key=="href" || key=="url") && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
         else { c.extra = true }
         if key=="title" || key=="label" || tab_value {
@@ -270,7 +271,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 "tip" | "success" => 2
                 "important" => 3
                 "warning" | "warn" => 4
-                "danger" | "caution" | "error" => 5
+                "danger" | "caution" | "error" | "alert" => 5
                 _ => 1
             }
         }
@@ -450,7 +451,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
-        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites" || r.name=="TypeText")
+        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites" || r.name=="TypeText" || r.name=="OnboardingContentWrapper")
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
@@ -641,6 +642,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
             t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }
     }
     if !esm || !only { return .None }
+    if stop<to && trimmed(src[stop-from..src.len()]).is_empty() { stop=to }
     let out = Shown.new()
     let open = facts.flipped.contains(from)
     if info.expand { out.tags.push(std.text.from_utf8_lossy(src[0..stop-from])) }

@@ -73,3 +73,35 @@ test "MDX project API comments match the owner and exact static or instance memb
         assert api_request(bad,0,1) is .None
     }
 }
+
+test "MDX project alert severity and literal fallback instructions survive wrappers" {
+    let raw="<Alert type='alert'>Wet floor.</Alert>\n\n<OnboardingContentWrapper><InstallWidget manual='Use the guide below.' /></OnboardingContentWrapper>"
+    let s=page_words(raw,false)?
+    assert s.contains("Caution") && s.contains("Wet floor.") && s.contains("Use the guide below.")
+    assert !s.contains("OnboardingContentWrapper")
+}
+
+test "MDX project sandbox metadata links a caption without changing the example text" {
+    let raw="```tsx copy sandbox=\"https://codesandbox.io/s/river\"\nrun()\n```\n\n```js sandbox=\"javascript:noop\"\nkeep()\n```"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let urls: Vec<str>=[]
+        let code: Vec<str>=[]
+        for b in p.blocks {
+            let shown:view Shown=b.laid.shown
+            for link in shown.links { urls.push(link.url.clone()) }
+            for piece in shown.pieces {
+                if piece.part is .Code { .. } { code.push(shown.plain(piece.from,piece.to)) }
+            }
+        }
+        assert urls==["https://codesandbox.io/s/river"] && code==["run()","keep()"]
+    }
+}
