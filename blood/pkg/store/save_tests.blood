@@ -515,3 +515,41 @@ test "accents, emoji, trailing dots or spaces, reserved names and case pairs" {
         }
     }
 }
+
+test "long paths beyond 1024 bytes open, save, watch and journal on Linux and Windows" {
+    if std.os.target_os() == 1u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-longpath")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let dir = root.clone()
+        let seg = ""
+        for _ in 0u64..90 { seg.push("a") }
+        for _ in 0u64..12 {
+            dir = "$dir/$seg"
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        let path = "$dir/note.md"
+        assert path.len() > 1050
+        let d = text.Document.open(std.bytes.of_str("deep"), text.Options {})?
+        defer d.close()
+        let s1 = d.snapshot()
+        defer s1.close()
+        create(path, s1)?
+        let base = open(path)?
+        assert base.resolved.len() > 1050 && base.bytes == std.bytes.of_str("deep")
+        let _ = d.replace(0, 4, "deeper")?
+        let s2 = d.snapshot()
+        defer s2.close()
+        let _ = save(base, s2)?
+        assert open(path)?.bytes == std.bytes.of_str("deeper")
+        let w = watch(open(path)?)?
+        w.close()?
+        let j = begin("$root/log", path, s2)?
+        let log = j.path.clone()
+        j.close()?
+        let draft = recover(log)?
+        defer draft.close()?
+        assert draft.path == path && draft.doc.text().bytes(0, 10) == std.bytes.of_str("deeper")
+    }
+}
