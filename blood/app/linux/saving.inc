@@ -74,16 +74,17 @@ static void *watch_loop(void *unused) {
             g_mutex_lock(&watch_lock);
             for (char *p = buf; p < buf + len;) {
                 struct inotify_event *ev = (struct inotify_event *)p;
-                if (ev->mask == IN_IGNORED) {
-                    p += sizeof(*ev) + ev->len;
-                    continue;
-                }
                 GHashTableIter it;
                 gpointer k, v;
                 g_hash_table_iter_init(&it, watches);
                 while (g_hash_table_iter_next(&it, &k, &v)) {
                     WatchEntry *e = v;
                     bool hit = false;
+                    if (ev->mask == IN_IGNORED) {
+                        if (ev->wd == e->file_wd) e->file_wd = -1;
+                        if (ev->wd == e->dir_wd) e->dir_wd = -1;
+                        continue;
+                    }
                     if (ev->mask & IN_Q_OVERFLOW) {
                         hit = true;
                     } else if (ev->wd == e->file_wd) {
