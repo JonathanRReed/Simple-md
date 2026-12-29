@@ -366,6 +366,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
 int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     char pathbuf[PATH_MAX];
     if (!path(pathbuf,s,n)) return -8;
+    if (bytes > 536870912ULL) return -11;
     int fd = open(pathbuf,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     if (fd < 0) return error();
     struct stat prior, item;
@@ -389,8 +390,9 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
         }
         if (!S_ISREG(item.st_mode)) continue;
         if (replacing >= 0 && item.st_dev == prior.st_dev && item.st_ino == prior.st_ino) continue;
+        if (item.st_size < 0 || (uint64_t)item.st_size > 536870912ULL - bytes) { status = -11; break; }
         bytes += (uint64_t)item.st_size;
-        if (++count > 64 || bytes > 536870912) { status = -11; break; }
+        if (++count > 64) { status = -11; break; }
     }
     closedir(dir);
     if (!status) return fd;
