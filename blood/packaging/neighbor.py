@@ -104,38 +104,38 @@ def cleanup_stack():
         stack.close()
 
 
+def mac_fixture(old, native, rank):
+    config = original_config()
+    assert config["appId"]==old_id
+    binary = old/"Contents/MacOS/SimpleMD"
+    binary.parent.mkdir(parents=True)
+    if native:
+        sp.run(["xcrun","clang","-arch","arm64","-x","c","-","-o",binary],
+               input=b"int main(void) { return 0; }",check=True,timeout=90)
+    else:
+        shutil.copy("/usr/bin/true",binary)
+    command = unix_command(old/"Contents/Resources/native/simplemd")
+    info = plistlib.loads(Path("app/Info.plist").read_bytes())
+    info.update(config["mac"]["extendInfo"])
+    info.update(CFBundleName="SimpleMD",CFBundleDisplayName="SimpleMD",CFBundleIdentifier=old_id,
+                CFBundleExecutable="SimpleMD",LSMinimumSystemVersion=config["mac"]["minimumSystemVersion"],
+                CFBundleURLTypes=[dict(CFBundleURLName=old_id,CFBundleURLSchemes=["simplemd"])])
+    info.pop("CFBundleIconFile")
+    for doc in info["CFBundleDocumentTypes"]:
+        doc["LSHandlerRank"]=rank
+    (old/"Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    output("codesign","--force","--sign","-",old)
+    output("codesign","--verify","--strict",old)
+    return binary,command,info
+
 @contextmanager
 def mac_neighbor(root,note):
     assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_OS"]=="macOS"
     register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
     apps = Path.home()/"Applications"
     apps.mkdir(exist_ok=True)
-    config = original_config()
-    assert config["appId"]==old_id
     probe = root/"handlers"
     sp.run(["xcrun","swiftc","packaging/handlers.swift","-o",probe],check=True,timeout=120)
-
-    def fixture(old, native, rank):
-        binary = old/"Contents/MacOS/SimpleMD"
-        binary.parent.mkdir(parents=True)
-        if native:
-            sp.run(["xcrun","clang","-arch","arm64","-x","c","-","-o",binary],
-                   input=b"int main(void) { return 0; }",check=True,timeout=90)
-        else:
-            shutil.copy("/usr/bin/true",binary)
-        command = unix_command(old/"Contents/Resources/native/simplemd")
-        info = plistlib.loads(Path("app/Info.plist").read_bytes())
-        info.update(config["mac"]["extendInfo"])
-        info.update(CFBundleName="SimpleMD",CFBundleDisplayName="SimpleMD",CFBundleIdentifier=old_id,
-                    CFBundleExecutable="SimpleMD",LSMinimumSystemVersion=config["mac"]["minimumSystemVersion"],
-                    CFBundleURLTypes=[dict(CFBundleURLName=old_id,CFBundleURLSchemes=["simplemd"])])
-        info.pop("CFBundleIconFile")
-        for doc in info["CFBundleDocumentTypes"]:
-            doc["LSHandlerRank"]=rank
-        (old/"Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        output("codesign","--force","--sign","-",old)
-        output("codesign","--verify","--strict",old)
-        return binary,command,info
 
     # Vary only the location, then the executable, then the file-handler rank.
     # Unregister each probe before testing the next one with the same bundle ID.
@@ -144,7 +144,7 @@ def mac_neighbor(root,note):
             with cleanup_stack() as trial:
                 tmp=trial.enter_context(tempfile.TemporaryDirectory(dir=parent,prefix="Candidate "))
                 old = Path(tmp)/"SimpleMD.app"
-                binary,_,_ = fixture(old,native,"Owner")
+                binary,_,_ = mac_fixture(old,native,"Owner")
                 print("Mac probe",parent,"native stub" if native else "copied true",
                       output("file","-b",binary),"rank=Owner",flush=True)
                 output(register,"-f",old)
@@ -157,7 +157,7 @@ def mac_neighbor(root,note):
         install=Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=apps,prefix="Install ")))
         old=install/"SimpleMD.app"
         app=install/"SimpleMD Blood.app"
-        binary,command,info=fixture(old,True,"Default")
+        binary,command,info=mac_fixture(old,True,"Default")
         print("Mac baseline",old,output("file","-b",binary),"rank=Default",flush=True)
         (root/"bin").mkdir()
         (root/"bin/simplemd").symlink_to(command)

@@ -45,7 +45,6 @@ def linux():
     shutil.unpack_archive(archive, root)
     app = root/"simplemd-blood"
     prefix = root/".local"
-    data = prefix/"share"
     command = prefix/"bin/simplemd-blood"
     for folder, path in [(app, app/"bin/simplemd-blood"), (prefix, command)]:
         if folder == prefix:
