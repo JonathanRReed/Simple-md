@@ -31,14 +31,31 @@ void sm_background(uint32_t hidden) {
     if (hidden && !offscreen)
         register_desktop();
 }
+static bool safe_external_uri(const uint8_t *url, size_t n) {
+    if (!url || !n || n > 8192) return false;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = url[i];
+        if (c <= 0x20 || c == 0x7f || c == '"' || c == '<' || c == '>' || c == '`' || c == '\\')
+            return false;
+    }
+    if (n > 8 && !g_ascii_strncasecmp((const char *)url, "https://", 8)) {
+        uint8_t h = url[8];
+        return h != '/' && h != '?' && h != '#' && h != '@' && h != ':';
+    }
+    if (n > 7 && !g_ascii_strncasecmp((const char *)url, "http://", 7)) {
+        uint8_t h = url[7];
+        return h != '/' && h != '?' && h != '#' && h != '@' && h != ':';
+    }
+    if (n > 7 && !g_ascii_strncasecmp((const char *)url, "mailto:", 7)) {
+        uint8_t h = url[7];
+        return h != '/' && h != '-';
+    }
+    return false;
+}
 uint32_t sm_open_link(const uint8_t *url, size_t n) {
-    if (offscreen || !n || memchr(url, 0, n))
+    if (offscreen || !safe_external_uri(url, n))
         return 0;
     g_autofree char *uri = g_strndup((char *)url, n);
-    const char *scheme = g_uri_peek_scheme(uri);
-    if (!scheme || (g_ascii_strcasecmp(scheme, "https") && g_ascii_strcasecmp(scheme, "http") &&
-                    g_ascii_strcasecmp(scheme, "mailto")))
-        return 0;
     return g_app_info_launch_default_for_uri(uri, NULL, NULL);
 }
 void sm_reveal(const uint8_t *path, size_t n) {

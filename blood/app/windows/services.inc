@@ -69,15 +69,38 @@ extern "C" void sm_association(u32 change,u64 ticket) {
     }
     post(25,0,ticket,"md=refused markdown=refused mdown=refused mkd=refused mdx=refused");
 }
+static bool safe_external_uri(const u8 *url, size_t n) {
+    if (!url || !n || n > 8192) return false;
+    for (size_t i = 0; i < n; i++) {
+        u8 c = url[i];
+        if (c <= 0x20 || c == 0x7f || c == '"' || c == '<' || c == '>' || c == '`' || c == '\\')
+            return false;
+    }
+    auto match_prefix = [&](const char *p) {
+        size_t plen = strlen(p);
+        if (n <= plen) return false;
+        for (size_t i = 0; i < plen; i++)
+            if (tolower(url[i]) != p[i]) return false;
+        return true;
+    };
+    if (match_prefix("https://")) {
+        u8 h = url[8];
+        return h != '/' && h != '?' && h != '#' && h != '@' && h != ':';
+    }
+    if (match_prefix("http://")) {
+        u8 h = url[7];
+        return h != '/' && h != '?' && h != '#' && h != '@' && h != ':';
+    }
+    if (match_prefix("mailto:")) {
+        u8 h = url[7];
+        return h != '/' && h != '-';
+    }
+    return false;
+}
 extern "C" u32 sm_open_link(const u8 *url, size_t n) {
-    if (offscreen || !n || memchr(url, 0, n)) return 0;
+    if (offscreen || !safe_external_uri(url, n)) return 0;
     auto uri = wide(url, n);
     if (uri.empty()) return 0;
-    auto colon = uri.find(L':');
-    if (colon == wstring::npos || colon == 0 || colon > 10) return 0;
-    wstring scheme = uri.substr(0, colon);
-    for (auto &c : scheme) c = towlower(c);
-    if (scheme != L"https" && scheme != L"http" && scheme != L"mailto") return 0;
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
     return (INT_PTR)ShellExecuteW(owner, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32 ? 1 : 0;
 }

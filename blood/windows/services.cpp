@@ -77,13 +77,21 @@ int main() {
     assert(sm_login_item(1)==1);
     sm_association(1,42);
     assert(chooser==1 && replies==1);
-    // Verify sm_open_link allows http/https/mailto and refuses file/javascript/bare paths.
+    // Verify sm_open_link allows valid http/https/mailto and refuses schemes, missing authority, backslashes, quotes, or control chars.
     assert(sm_open_link((const u8 *)"https://example.com/a", 21) == 1 && opened_url == L"https://example.com/a");
+    assert(sm_open_link((const u8 *)"http://example.com:8080/p?q=1#h", 31) == 1 && opened_url == L"http://example.com:8080/p?q=1#h");
     assert(sm_open_link((const u8 *)"mailto:a@example.com", 20) == 1 && opened_url == L"mailto:a@example.com");
     opened_url.clear();
     assert(sm_open_link((const u8 *)"file:///C:/Windows/win.ini", 26) == 0 && opened_url.empty());
     assert(sm_open_link((const u8 *)"javascript:alert(1)", 19) == 0 && opened_url.empty());
     assert(sm_open_link((const u8 *)"C:\\Windows\\notepad.exe", 22) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"http:calc.exe", 13) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"http:\\\\evil\\share\\a.exe", 23) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"https://", 8) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"https://example.com/\" --arg", 27) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"mailto:a@example.com\n", 21) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"mailto:", 7) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"ms-msdt:/id", 11) == 0 && opened_url.empty());
     for (auto ext:{L".md",L".markdown",L".mdown",L".mkd",L".mdx"}) {
         assert(read_value(L"Software\\SimpleMD Blood\\Capabilities\\FileAssociations",ext)==L"SimpleMDBlood.Markdown");
         assert(read_value(wstring(L"Software\\Classes\\")+ext+L"\\OpenWithProgids",L"SimpleMDBlood.Markdown").empty());

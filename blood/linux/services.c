@@ -55,6 +55,12 @@ int main(void) {
     assert(notices==1 && !sm_login_item(2));
     sm_change_recents(1,a,sizeof a-1);
     assert(g_bookmark_file_load_from_file(list,file,NULL) && g_bookmark_file_get_size(list)==1);
+    assert(sm_open_link((const uint8_t *)"file:///etc/passwd", 18) == 0);
+    assert(sm_open_link((const uint8_t *)"http:calc", 9) == 0);
+    assert(sm_open_link((const uint8_t *)"https://", 8) == 0);
+    assert(sm_open_link((const uint8_t *)"https://example.com/\" --x", 25) == 0);
+    assert(sm_open_link((const uint8_t *)"mailto:a@b.c\n", 13) == 0);
+    assert(sm_open_link((const uint8_t *)"mailto:", 7) == 0);
     puts("Login, Markdown default, shared recent list, notice and private profile passed");
     char *args[]={"rm","-r",dir,NULL};
     return !g_spawn_sync("/",args,NULL,G_SPAWN_SEARCH_PATH,NULL,NULL,NULL,NULL,NULL,NULL);
