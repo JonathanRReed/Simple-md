@@ -1,53 +1,5 @@
 namespace diagram
 
-// An EBNF sequence has one path. Unsupported choices, repetitions and
-// nested expressions stay in the document as source.
-fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
-    let pitch = st.font_pt*1.4+16.0
-    let y: f32 = 14.0
-    let seen: Set<str> = Set.new()
-    if a.rows.len()<2 || a.rows.len()>101 { problem(mut d,a.header,"expected 1 to 100 rules")
-        return }
-    for i in 1..a.rows.len() {
-        let r = a.rows[i]
-        let name = before(r.text,"=")
-        let expr = after(r.text,"=")
-        if !block_id(name) || !seen.insert(name.clone()) || !expr.ends_with(";") || expr.len()>1024 {
-            problem(mut d,r.at.line,"expected a named EBNF rule ending in a semicolon")
-            return
-        }
-        let w = seq_width(name,m,st.font_pt)
-        caption(mut d,m,r.at,name,20.0+w/2.0,y,st.text,true)
-        let x: f32 = 16.0
-        y+=pitch-8.0
-        let mid = y+pitch/2.0
-        box(mut d,x-3.0,mid-4.0,8.0,8.0,st.line,4.0)
-        for field in expr[0..expr.len()-1].clone().split(",") {
-            let token = field.trim()
-            let text = unquote(token)
-            let literal = token.starts_with("\"") && token.ends_with("\"")
-            if (!literal && !block_id(token)) || text.is_empty() || text.contains("\"") || text.contains("\\") {
-                problem(mut d,r.at.line,"expected a name or quoted terminal")
-                return
-            }
-            let width = seq_width(text,m,st.font_pt)+28.0
-            segment(mut d,x,mid,x+24.0,mid,st.line)
-            x+=24.0
-            let radius = if literal { pitch/2.0 } else { 3.0 }
-            box(mut d,x,y,width,pitch,st.node_border,radius)
-            box(mut d,x+1.0,y+1.0,width-2.0,pitch-2.0,st.node_fill,radius-1.0)
-            caption(mut d,m,r.at,text,x+width/2.0,y+8.0,st.text,false)
-            d.items.push(Item { at:r.at,role:if literal { "terminal" } else { "name" },id:name.clone(),text })
-            x+=width
-        }
-        segment(mut d,x,mid,x+26.0,mid,st.line)
-        ring(mut d,x+30.0,mid,4.0,st.line)
-        d.scene.width = std.num.max(d.scene.width,x+48.0)
-        y+=pitch+18.0
-    }
-    d.scene.height = y
-}
-
 fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let points: Map<str,mermaid.Pt> = Map.new()
     let title = ""
