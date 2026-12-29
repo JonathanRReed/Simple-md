@@ -239,6 +239,14 @@ fn save_name(guard: str, name: str) -> (str,bool) needs { Mac } {
     (std.text.from_utf8_lossy(out[0..n%4096]), n >= 4096)
 }
 
+// Linux gives every saved file a new creation time. Naming that after each save
+// would hide the notice that permissions or tags were lost.
+fn worth_telling(n: store.Notice) -> bool {
+    let known = n.clone()
+    if std.os.target_os()==0u8 { known.birth_time_lost = false }
+    known != (store.Notice {})
+}
+
 fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     if s.log_error == .Some(.DraftLimit) { return session.reason(.DraftLimit) }
     if s.log_error is .Some(_) { return "Recovery failed. Save your changes now." }
@@ -251,13 +259,15 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     if s.moved_unsynced { return "Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ⌘S to verify." }
     if s.failure is .Some(e) { return "${session.reason(e)}  ⌘S to retry." }
     if s.read_only() { return session.reason(.ReadOnly) }
-    if s.notice != (store.Notice {}) { return "Saved, but some permissions, tags or file details could not be copied." }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
         .Slow => "Still saving. Choose Stop Waiting or Save As in File."
         .Saving => "Saving…"
         .Editing => "Editing"
-        _ => if s.path.is_empty() { "Untitled" } else { "Saved" }
+        // The notice is about the last save, so newer unsaved words come first.
+        _ => if s.path.is_empty() { "Untitled" }
+            else if worth_telling(s.notice) { "Saved, but some permissions, tags or file details could not be copied." }
+            else { "Saved" }
     }
 }
 
@@ -618,7 +628,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
-    let words = if p.editor.client == 0 && p.editor.clean && !s.read_only() && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
+    let words = if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
         if p.editor.waiting && !s.only_checking(now) {

@@ -1,0 +1,41 @@
+namespace app
+
+fn after_a_lossy_save(mut s: session.Session, w: session.Workers) needs { store.Disk } fails { text.Refused } {
+    let _ = s.insert("mine ",.Typing,2)?
+    assert !status(s,w,3).starts_with("Saved")
+    while s.pending(w)>0 {}
+    assert status(s,w,3) == "Editing"
+    // A disk that never answers must be named, whatever the last save lost.
+    assert s.save(w,4,"")
+    assert status(s,w,5) == "Saving…"
+    assert status(s,w,60_000).starts_with("Still saving")
+}
+
+test "the status line says saved only while the text on screen is saved" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("status-line")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"base")?
+        let w = session.Workers.new()
+        defer w.close()?
+        let s = session.open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        s.notice = store.Notice { owner_lost:true }
+        assert status(s,w,1).starts_with("Saved, but")
+        scope {
+            let log = fork { w.drain()? }
+            let result = try after_a_lossy_save(mut s,w)
+            w.finish()
+            std.tasks.Task.join(move log)?
+            result?
+        }
+    }
+}
+
+test "a new creation time alone is no warning where no program can keep it" {
+    assert !worth_telling(store.Notice {})
+    assert worth_telling(store.Notice { birth_time_lost:true }) == (std.os.target_os() != 0u8)
+    assert worth_telling(store.Notice { birth_time_lost:true,mode_changed:true })
+}
