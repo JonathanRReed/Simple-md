@@ -204,3 +204,12 @@ test "MDX nested property tables keep children beside the owning record" {
     let unknown=page_words("<PropertiesTable content={[{name:'PARTIAL',properties:[{type:'Parent',parameters:[{name:'child',unknown:3}]}]}]} />",true)?
     assert unknown.contains("unavailable") && !unknown.contains("PARTIAL")
 }
+
+test "MDX icon labels identify the symbol and stay inside the enclosing link" {
+    let raw="<Icon name='rocket' label='Launch' />\n\n<Icon icon='home' aria-label='Go home' />\n\n<a href='https://example.org/more'><BiInfoCircle /></a>"
+    let s=page_words(raw,true)?
+    for word in ["rocket","Launch","home","Go home","Info"] { assert s.contains(word) }
+    assert !s.contains("unavailable")
+    let unresolved=page_words("<Icon name={findIcon()} label='Choose' />",true)?
+    assert unresolved.contains("Choose") && unresolved.contains("unavailable") && !unresolved.contains("findIcon")
+}

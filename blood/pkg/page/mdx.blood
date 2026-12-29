@@ -322,6 +322,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 }
             }
             if key=="aria-label" && (r.name=="video" || r.name=="audio" || r.name=="iframe") { c.description=.Some(span) }
+            if key=="aria-label" && r.name=="Icon" && c.title is .None { c.title=.Some(span) }
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
             if key=="command" && (r.name=="PackageManagerCommand" || r.name=="PackageManagerTabs" || r.name=="Command") { c.excerpt=value.clone() }
             if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" ||
@@ -566,10 +567,22 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         // A named icon is often the only content of a link. Pass its
         // literal name through the normal inline path so the link survives.
-        if r.name=="Icon" && source[r.end-2]=='/' && label.title is .None && label.description is .None {
+        if (r.name=="InfoIcon" || r.name=="InfoCircleIcon" || r.name=="BiInfoCircle" || r.name=="FiInfo") &&
+            source[r.end-2]=='/' && r.syntax.len()==1 {
+            out.replacements.insert(r.start,"Info")
+        }
+        if r.name=="Icon" && source[r.end-2]=='/' && label.description is .None {
             if label.icon is .Some(span) && span.to>span.from && span.to-span.from<=80 {
                 let name=std.text.from_utf8_lossy(source[span.from..span.to]).trim()
-                if name!="" && !name.starts_with("{") { out.replacements.insert(r.start,name.clone()) }
+                if name!="" && !name.starts_with("{") {
+                    if label.title is .Some(title) {
+                        let text=std.text.from_utf8_lossy(source[title.from..title.to]).trim()
+                        if text!="" && !text.starts_with("{") {
+                            let words=if title.from<span.from { "$text · $name" } else { "$name · $text" }
+                            out.replacements.insert(r.start,move words)
+                        }
+                    } else { out.replacements.insert(r.start,name.clone()) }
+                }
             }
         }
         if label.demo { out.has_demo=true }
