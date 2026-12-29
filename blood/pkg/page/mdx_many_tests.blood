@@ -97,3 +97,16 @@ test "MDX attribution retains a literal source link and rejects computed targets
     assert s.plain(s.links[0].at,s.links[0].to)=="https://example.org/guide"
     assert !s.plain(0,s.here()).contains("getURL") && !s.plain(0,s.here()).contains("javascript")
 }
+
+test "MDX imported callouts keep the alert once before every group" {
+    let raw="> [!WARNING]\n> Take care.\n>\n> Stop here.\n\nOther.\n\n> [!NOTE]\n> Continue."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("notice.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let out=read.excerpt(tree,doc.text(),"notice.mdx")
+    let s=out.plain(0,out.here())
+    assert s.contains("Warning\nTake care.\nStop here.") && s.contains("Note\nContinue.")
+    assert !s.contains("[!") && out.map.is_empty()
+}
