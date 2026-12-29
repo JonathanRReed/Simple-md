@@ -92,3 +92,29 @@ After.
     assert article.xpath(".//strong[text()='this child']") and "HIDE_" not in out.read_text()
     assert all(p.read_bytes() == data for p, data in original.items())
     print("Literal component text, children, demo source, type and JSON tables and inert fallbacks passed")
+
+    # The nearest package sits below the Git root. Its parent repository
+    # owns one examples directory, while the site has a second one.
+    docs = site / "apps/guide/content"
+    docs.mkdir(parents=True)
+    (docs.parent / "package.json").write_text("{}")
+    for path, label in (("apps/guide/examples/base/button.tsx", "Press me"),
+                        ("apps/compositions/src/examples/tip.tsx", "Try me")):
+        file = site / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(f'export default function Demo() {{ return <button>{label}</button> }}')
+    page = docs / "examples.mdx"
+    page.write_text("""<ComponentPreview styleName="base-blue" name="button" />
+
+<ExampleTabs name="tip" />
+
+<ExampleTabs name="../hidden" />
+""")
+    out = root / "examples.html"
+    subprocess.run([binary, "--headless-render", page, out, "--html"], env=env, timeout=15, check=True)
+    a = html.parse(str(out)).xpath("//article")[0]
+    assert not a.xpath(".//button")
+    examples = a.xpath(".//pre/code")
+    assert len(examples) == 2, a.text_content()[:300]
+    assert "Press me" in examples[0].text_content() and "Try me" in examples[1].text_content()
+    print("Both site and repository example directories passed")

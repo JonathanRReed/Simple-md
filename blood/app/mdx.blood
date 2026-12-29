@@ -108,25 +108,39 @@ fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
     if words!="" { p.tell(words) }
 }
 
-struct ImportBudget { left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
+struct ImportBudget { site: str = "", left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
 
 // Resolve explicit author paths first. A bare package.json is not a grant
 // to read siblings. Every file still goes through the bounded descriptor walk.
 priv fn fill_imports(mut items: Vec<page.Include>,folder: str,mut budget: ImportBudget) needs { Bell } {
     if folder=="" || folder=="/" || !page.absolute(folder) { return }
-    let project=project_for(folder)
+    let marker: [u8;1025]=[0;1025]
     let empty: Vec<u8>=[]
-    let trusted=project.astro || Bell.local_target(project.root,".git/HEAD",mut empty)==0 ||
-        Bell.local_target(project.root,".git",mut empty)==0
-    let prefix=if trusted && project.relative!="" { "${project.relative}/" } else { "" }
-    let root=if trusted { project.root.clone() } else { folder.clone() }
+    let root=folder.clone()
+    let site=""
+    let here=folder.clone()
+    for _ in 0..8 {
+        let n=Bell.project(here,mut marker)
+        if n<2 { break }
+        let candidate=std.text.from_utf8_lossy(marker[1..n])
+        if candidate=="/" || (candidate!=here && !here.starts_with("$candidate/")) { break }
+        if site=="" { site=candidate.clone() }
+        if marker[0]==1 || Bell.local_target(candidate,".git/HEAD",mut empty)==0 || Bell.local_target(candidate,".git",mut empty)==0 {
+            root=candidate.clone()
+            if root!=site { budget.site=site[root.len()+1..site.len()].clone(); budget.site.push("/") }
+            break
+        }
+        here=folder_of(candidate)
+        if here==candidate || here=="/" { break }
+    }
+    let prefix=if root==folder { "" } else { "${folder[root.len()+1..folder.len()]}/" }
     read_includes(mut items,root,prefix,mut budget)
 }
 
-priv fn import_paths(item: page.Include,prefix: str) -> Vec<str> {
+priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     let name=item.file
-    if item.area=="example" { return [name.clone(),"apps/compositions/src/$name"] }
-    if name.starts_with("@mdx/") { return ["src/mdx/${name[5..name.len()]}"] }
+    if item.area=="example" { return ["$site$name","apps/compositions/src/$name"] }
+    if name.starts_with("@mdx/") { return ["${site}src/mdx/${name[5..name.len()]}"] }
     if name.starts_with("@global/") && item.area=="includes" {
         let part=name[8..name.len()]
         return ["includes/$part","docs/includes/$part","docs/content/partials/$part"]
@@ -144,7 +158,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
         let file=""
         let n=0i64
         let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
-        for candidate in import_paths(item,prefix) {
+        for candidate in import_paths(item,prefix,budget.site) {
             if budget.count>=24 || budget.stack.contains(candidate) { break }
             budget.count+=1
             n=Bell.local_target(folder,candidate,mut buf)
