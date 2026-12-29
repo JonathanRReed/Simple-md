@@ -7,6 +7,7 @@ import plistlib
 import shutil
 import subprocess as sp
 import sys
+import tempfile
 import time
 
 old_id = "com.jonathanreed.simplemd"
