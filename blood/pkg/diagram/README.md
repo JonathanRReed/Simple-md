@@ -115,8 +115,8 @@ markers. Its calendar
 loop has a 50000-day work budget. Some point and relation label searches scan
 earlier labels and have quadratic worst cases within the caps.
 
-Journey accepts plain steps, optional people, section headings and integer
-scores from 1 to 5. Block grids default to automatic columns. Each nested grid
+Journey keeps each original integer score. It plots scores outside 1 to 5
+at the nearest endpoint and labels the adjustment beside the step. Block grids default to automatic columns. Each nested grid
 can set its own column count. Spaces and spans occupy grid slots.
 C4 accepts context, container, component, deployment and dynamic headers.
 It supports named boundaries, deployment nodes, dotted aliases, forward
@@ -142,15 +142,15 @@ the source. A family count alone says little about document coverage.
 | yaml | Indented plain mappings without aliases, tags or imports |
 | treeView-beta | Indented names, tree branches, descriptions and highlighted rows |
 | ishikawa, ishikawa-beta | An effect and its causes. When they share the same indentation, details can nest. |
-| info | The header alone identifies the local renderer |
+| info | The header and optional showInfo identify the local renderer |
 | usecase-beta | Actors, named use cases and plain associations |
 | agentflow-beta | Named steps, common shapes, groups and collapsed groups |
 | swimlane-beta | Nested subgraphs, shapes and chained links |
 | eventmodeling | Numbered tf frames, data blocks and rf references to earlier frames |
-| venn-beta | Two equal sets with display names and an optional named intersection |
+| venn-beta | Two or three equal sets, or two sized sets without an intersection |
 | cynefin-beta | Named domains, quoted items and a list of transitions |
 | wardley-beta | Anchors, components with coordinates and dependencies |
-| railroad-ebnf-beta, railroad-peg-beta | Sequences, grouped choices, optional paths and repetitions |
+| railroad-beta, railroad-ebnf-beta, railroad-peg-beta | Sequences, grouped choices, optional paths and repetitions |
 
 The [mapping tests](data_tests.blood) also cover unsupported headers and
 resource syntax. ZenUML, c4-beta and ABNF railroad
@@ -238,7 +238,7 @@ substitution and display scale need separate checks in the reader.
 | Quadrant | Axis and quadrant names, coordinates, point classes, inline radius, color, stroke width and stroke color | Label offsets and canvas configuration |
 | Radar | Axes, curves, maximum, ticks, circular graticule and visible legend | Other graticules, scale factors, curve tension, strokes, opacity, fonts, legend placement and margins |
 | Treemap | Nested group headings, totals and proportional areas. The canvas grows to fit small labels. | Extreme weight ratios, custom class colors, format strings and padding |
-| Sankey | Weighted flows to adjacent stages and optional totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
+| Sankey | Weighted flows, bypasses below intermediate stages and optional totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
 | Packet | Contiguous 32-bit rows, inclusive ranges, relative +N lengths and multiline field labels | Configurable bit order, row length, numbering, block colors and font settings |
 | Kanban | Column and card order, assigned names, tickets and priorities on cards | Priority colors, active ticket links, alternate card shapes and column width |
 | Tree view | Indentation, title, descriptions and highlight | Other classes, icon maps, icon overrides, line and label settings |
@@ -246,12 +246,12 @@ substitution and display scale need separate checks in the reader.
 | Info | Local renderer identification | Upstream runtime information does not describe this app. |
 | Use case | Actors, named cases and basic associations | Per-element colors, edge IDs, styles, animation and length |
 | Agent flow | Grouped steps, labels, decisions and directed connections | Other shapes, layout algorithms, curves, theme keys, connector metadata and animation |
-| Swimlane | Nested groups and chained steps | Full lane positioning, handoff decorations and styling |
+| Swimlane | Aligned bands, handoffs and chained steps | Complex nesting, handoff decorations and styling |
 | Event modeling | Numbered frames, data and references | Swimlane layout and custom frame styles |
-| Venn | Two equal sets and a labeled intersection | Custom set sizes, regions, styles and more sets |
+| Venn | Two or three equal sets and labeled overlaps. Two disjoint sets can specify sizes. | Weighted intersections and more than three sets |
 | Cynefin | Named domains, quoted items and a list of transitions | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
-| Wardley | Anchors, component positions and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
-| Railroad | EBNF and PEG sequences, grouped choices and loops | ABNF, ungrouped EBNF choices, escape sequences and custom symbols |
+| Wardley | Anchors, component positions, pipelines and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
+| Railroad | Named constructors, EBNF and PEG sequences, grouped choices and loops | ABNF, ungrouped EBNF choices, escape sequences and custom symbols |
 
 ## Content checks
 
@@ -412,3 +412,26 @@ fitted to a 720 by 480 panel. The [word check](words.py) counts occurrences
 Pele showed that Blood missed in paired drawings. It can flag line breaks,
 dates on different tick intervals and markup. Neither check establishes that
 a picture conveys the whole source.
+
+### Second round
+
+The previous final sample became development material. At `e5417e77` I froze
+[150 more examples](fourth/second4.tsv) in the same proportions and chose
+[20 pairs](fourth/pairs.txt) by seed before any renderer changes. On Linux,
+`70c959be` drew all 450 previous examples. In the new sample, run once,
+Blood drew 144 across 28 families and Pele drew 150 across 33. I preferred
+Pele in 14 of the 20 pairs after viewing both themes. Blood missed two
+titles and cut off a quoted point label at its colon.
+
+The original checker applies the nine-point fit rule only to Blood.
+I kept those scores and counted both ways on the same output.
+
+| New sample | Blood clean | Pele clean |
+| --- | ---: | ---: |
+| Original check | 109 | 72 |
+| Geometry alone | 140 | 72 |
+| Geometry and nine-point fit for both | 109 | 59 |
+
+Pele's fit estimate uses its SVG viewBox and text sizes, with a 16-point
+default. Both sides use the same 720 by 480 panel. The estimates do not
+measure the native reader.
