@@ -148,5 +148,45 @@ int main() {
         printf("PASS directory() resolves >260 char path\n");
     }
 
+    // 6. Same-directory symlink (dir\link.md -> dir\real.md) must record target_leaf and match it.
+    wstring sym_dir = wstring(root_w) + L"_samedir";
+    wstring real_f = sym_dir + L"\\real.md";
+    wstring link_f = sym_dir + L"\\link.md";
+    wstring tmp_f = sym_dir + L"\\real.tmp";
+    CreateDirectoryW(sym_dir.c_str(), nullptr);
+    HANDLE rf = CreateFileW(real_f.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (rf != INVALID_HANDLE_VALUE) {
+        WriteFile(rf, "v1", 2, &wrote, nullptr);
+        CloseHandle(rf);
+        if ((CreateSymbolicLinkW(link_f.c_str(), L"real.md", 0x2) || CreateSymbolicLinkW(link_f.c_str(), L"real.md", 0)) &&
+            GetFileAttributesW(link_f.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            string utf_link = utf8(drive_name(link_f).data(), drive_name(link_f).size());
+            InterlockedExchange(&posted_events, 0);
+            sm_watch(3, (const u8 *)utf_link.data(), utf_link.size());
+            Sleep(50);
+            HANDLE tf = CreateFileW(tmp_f.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (tf != INVALID_HANDLE_VALUE) {
+                WriteFile(tf, "v2", 2, &wrote, nullptr);
+                CloseHandle(tf);
+                MoveFileExW(tmp_f.c_str(), real_f.c_str(), MOVEFILE_REPLACE_EXISTING);
+            }
+            for (int i = 0; i < 40 && InterlockedCompareExchange(&posted_events, 0, 0) == 0; i++) Sleep(25);
+            LONG got_same = InterlockedCompareExchange(&posted_events, 0, 0);
+            sm_unwatch(3);
+            DeleteFileW(link_f.c_str());
+            if (got_same == 0) {
+                fprintf(stderr, "FAIL windows same-dir symlink atomic replace did not notify\n");
+                failed++;
+            } else {
+                printf("PASS windows same-dir symlink watch notified\n");
+            }
+        } else {
+            printf("SKIP windows same-dir symlink (CreateSymbolicLinkW err=%lu)\n", (unsigned long)GetLastError());
+        }
+        DeleteFileW(tmp_f.c_str());
+        DeleteFileW(real_f.c_str());
+    }
+    RemoveDirectoryW(sym_dir.c_str());
+
     return failed ? 1 : 0;
 }

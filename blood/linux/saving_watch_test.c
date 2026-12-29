@@ -97,5 +97,51 @@ int main(void) {
         return 1;
     }
     printf("PASS linux symlink target folder watch notified (%d events)\n", got_sym);
+
+    // Same-directory symlink (dir/link.md -> dir/real.md): atomic replace of real.md must notify!
+    char dir3[] = "/tmp/smd-sym-same-XXXXXX";
+    if (!mkdtemp(dir3)) return 1;
+    char same_target[PATH_MAX], same_tmp[PATH_MAX], same_link[PATH_MAX];
+    snprintf(same_target, sizeof same_target, "%s/real.md", dir3);
+    snprintf(same_tmp, sizeof same_tmp, "%s/real.tmp", dir3);
+    snprintf(same_link, sizeof same_link, "%s/link.md", dir3);
+    FILE *fs1 = fopen(same_target, "wb");
+    if (!fs1) return 1;
+    fwrite("s1", 1, 2, fs1);
+    fclose(fs1);
+    if (symlink(same_target, same_link) != 0) return 1;
+    __atomic_store_n(&posted_events, 0, __ATOMIC_RELAXED);
+    sm_watch(4, (const uint8_t *)same_link, strlen(same_link));
+    usleep(30000);
+    FILE *fs2 = fopen(same_tmp, "wb");
+    if (!fs2) return 1;
+    fwrite("s2", 1, 2, fs2);
+    fclose(fs2);
+    if (rename(same_tmp, same_target) != 0) return 1;
+    for (int i = 0; i < 40 && __atomic_load_n(&posted_events, __ATOMIC_RELAXED) == 0; i++) usleep(25000);
+    int got_same = __atomic_load_n(&posted_events, __ATOMIC_RELAXED);
+    if (got_same == 0) {
+        fprintf(stderr, "FAIL linux same-dir symlink atomic replace did not notify\n");
+        return 1;
+    }
+    // Second atomic replace (after file_wd got IN_IGNORED) must still notify via dir_wd + target_leaf.
+    usleep(80000);
+    __atomic_store_n(&posted_events, 0, __ATOMIC_RELAXED);
+    FILE *fs3 = fopen(same_tmp, "wb");
+    if (!fs3) return 1;
+    fwrite("s3", 1, 2, fs3);
+    fclose(fs3);
+    if (rename(same_tmp, same_target) != 0) return 1;
+    for (int i = 0; i < 40 && __atomic_load_n(&posted_events, __ATOMIC_RELAXED) == 0; i++) usleep(25000);
+    int got_same2 = __atomic_load_n(&posted_events, __ATOMIC_RELAXED);
+    sm_unwatch(4);
+    unlink(same_link);
+    unlink(same_target);
+    rmdir(dir3);
+    if (got_same2 == 0) {
+        fprintf(stderr, "FAIL linux same-dir symlink second atomic replace did not notify\n");
+        return 1;
+    }
+    printf("PASS linux same-dir symlink watch notified (%d + %d events)\n", got_same, got_same2);
     return 0;
 }

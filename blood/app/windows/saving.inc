@@ -135,7 +135,10 @@ static DWORD WINAPI watch_worker(void *param) {
             dir_armed = false;
             DWORD bytes = 0;
             if (!GetOverlappedResult(w->dir_h, &ov, &bytes, FALSE)) break;
-            if (notify_matches(buf, bytes, w->leaf)) post(5, w->id, 0);
+            if (notify_matches(buf, bytes, w->leaf) ||
+                (w->target_dir_h == INVALID_HANDLE_VALUE && !w->target_leaf.empty() &&
+                 notify_matches(buf, bytes, w->target_leaf)))
+                post(5, w->id, 0);
         } else if (hit == 2 && pov_ev) {
             parent_armed = false;
             DWORD bytes = 0;
@@ -272,12 +275,16 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
                 if (rsep != wstring::npos && rsep >= 2) {
                     wstring rdir = win_parent_dir(rfull, rsep);
                     wstring rleaf = rfull.substr(rsep + 1);
-                    if (!rdir.empty() && !rleaf.empty() && _wcsicmp(rdir.c_str(), dir.c_str()) != 0) {
-                        w->target_dir = rdir;
-                        w->target_leaf = rleaf;
-                        w->target_dir_h = CreateFileW(rdir.c_str(), FILE_LIST_DIRECTORY,
-                                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+                    if (!rdir.empty() && !rleaf.empty()) {
+                        if (_wcsicmp(rdir.c_str(), dir.c_str()) != 0) {
+                            w->target_dir = rdir;
+                            w->target_leaf = rleaf;
+                            w->target_dir_h = CreateFileW(rdir.c_str(), FILE_LIST_DIRECTORY,
+                                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+                        } else if (_wcsicmp(rleaf.c_str(), leaf.c_str()) != 0) {
+                            w->target_leaf = rleaf;
+                        }
                     }
                 }
             }

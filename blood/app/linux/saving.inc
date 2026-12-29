@@ -92,19 +92,24 @@ static void *watch_loop(void *unused) {
                     }
                     if (ev->mask & IN_Q_OVERFLOW) {
                         hit = true;
-                    } else if (ev->wd == e->file_wd) {
-                        if (ev->mask & IN_IGNORED) e->file_wd = -1;
-                        hit = true;
-                    } else if (ev->wd == e->dir_wd) {
-                        if (ev->mask & IN_IGNORED) e->dir_wd = -1;
-                        if (!ev->len || !strcmp(ev->name, e->leaf) ||
-                            (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
+                    } else {
+                        if (e->file_wd >= 0 && ev->wd == e->file_wd) {
+                            if (ev->mask & IN_IGNORED) e->file_wd = -1;
                             hit = true;
-                    } else if (e->target_dir_wd >= 0 && ev->wd == e->target_dir_wd) {
-                        if (ev->mask & IN_IGNORED) e->target_dir_wd = -1;
-                        if (!ev->len || (e->target_leaf && !strcmp(ev->name, e->target_leaf)) ||
-                            (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
-                            hit = true;
+                        }
+                        if (e->dir_wd >= 0 && ev->wd == e->dir_wd) {
+                            if (ev->mask & IN_IGNORED) e->dir_wd = -1;
+                            if (!ev->len || !strcmp(ev->name, e->leaf) ||
+                                (e->target_dir_wd < 0 && e->target_leaf && !strcmp(ev->name, e->target_leaf)) ||
+                                (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
+                                hit = true;
+                        }
+                        if (e->target_dir_wd >= 0 && ev->wd == e->target_dir_wd) {
+                            if (ev->mask & IN_IGNORED) e->target_dir_wd = -1;
+                            if (!ev->len || (e->target_leaf && !strcmp(ev->name, e->target_leaf)) ||
+                                (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
+                                hit = true;
+                        }
                     }
                     if (hit) post(5, e->id, 0, NULL);
                 }
@@ -182,11 +187,15 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     if (realpath(p, resolved)) {
         g_autofree char *rdir = g_path_get_dirname(resolved);
         g_autofree char *rleaf = g_path_get_basename(resolved);
-        if (rdir && rleaf && strcmp(rdir, dir) != 0) {
-            target_dir_wd = inotify_add_watch(watch_ifd, rdir,
-                                              IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
-                                              IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
-            if (target_dir_wd >= 0) target_leaf = g_strdup(rleaf);
+        if (rdir && rleaf) {
+            if (strcmp(rdir, dir) != 0) {
+                target_dir_wd = inotify_add_watch(watch_ifd, rdir,
+                                                  IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
+                                                  IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+                if (target_dir_wd >= 0) target_leaf = g_strdup(rleaf);
+            } else if (strcmp(rleaf, leaf) != 0) {
+                target_leaf = g_strdup(rleaf);
+            }
         }
     }
     WatchEntry *entry = g_new0(WatchEntry, 1);
