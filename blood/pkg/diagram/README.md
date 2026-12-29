@@ -91,8 +91,9 @@ record declaration and relation sites during parsing. The old word index
 is gone. Some ranges still identify a whole statement. Repeated members
 with identical text can share a site, and generated runs can use the header.
 `title` and `description` carry accessibility metadata. On error, inspect
-`line` and `error`. A syntax error can leave a prefix drawing. Show the source and error
-instead of rendering that prefix.
+`line` and `error`. Show the source and error together. The parser can retain
+nodes for diagnostics. A failed drawing has no paint operations and
+`diagram.svg` returns an empty string.
 
 The input cap is 262144 bytes, 8192 lines, 16384 bytes per line and 4096
 nonempty statement rows. Graphs allow 600 nodes and 1500 edges. The layout allows
@@ -125,7 +126,7 @@ Architecture supports junctions, mixed axes, captions between dashes,
 group endpoints, row and column hints within one group and local symbols.
 Unknown architecture icons get a local placeholder and their name. The renderer never loads an icon pack. Layered and Dagre architecture requests rank services by graph depth and retain the declared ports.
 Requirements support forward references, directions, class styles and
-properties. Radar accepts three to eight axes, up to four curves in axis
+properties. Radar accepts three to eight axes, up to 32 curves in axis
 order and a positive maximum. Treemap accepts quoted positive leaves
 with up to eight levels of named groups.
 
@@ -139,20 +140,20 @@ the source. A family count alone says little about document coverage.
 | --- | --- |
 | json | One object with one scalar property per line, up to 32768 bytes |
 | yaml | Indented plain mappings without aliases, tags or imports |
-| treeView-beta | Indented file and directory names with an optional title |
-| ishikawa, ishikawa-beta | An effect, causes and one level of details |
+| treeView-beta | Indented names, tree branches, descriptions and highlighted rows |
+| ishikawa, ishikawa-beta | An effect and its causes. When they share the same indentation, details can nest. |
 | info | The header alone identifies the local renderer |
 | usecase-beta | Actors, named use cases and plain associations |
-| agentflow-beta | Simple named steps with square labels and directed links |
-| swimlane-beta | Named subgraphs and plain steps with directed links |
-| eventmodeling | Numbered tf frames with a kind and an entity |
-| venn-beta | Two equal sets with quoted text and an optional intersection |
-| cynefin-beta | Named domains and quoted items |
+| agentflow-beta | Named steps, common shapes, groups and collapsed groups |
+| swimlane-beta | Nested subgraphs, shapes and chained links |
+| eventmodeling | Numbered tf frames, data blocks and rf references to earlier frames |
+| venn-beta | Two equal sets with display names and an optional named intersection |
+| cynefin-beta | Named domains, quoted items and a list of transitions |
 | wardley-beta | Anchors, components with coordinates and dependencies |
-| railroad-ebnf-beta | Named sequences of literals and references |
+| railroad-ebnf-beta, railroad-peg-beta | Sequences, grouped choices, optional paths and repetitions |
 
 The [mapping tests](data_tests.blood) also cover unsupported headers and
-resource syntax. ZenUML, c4-beta and non-EBNF railroad
+resource syntax. ZenUML, c4-beta and ABNF railroad
 grammars return an error with the source line.
 
 The page adapter maps literal label runs to source for selection and search.
@@ -237,20 +238,20 @@ substitution and display scale need separate checks in the reader.
 | Quadrant | Axis and quadrant names, coordinates, point classes, inline radius, color, stroke width and stroke color | Label offsets and canvas configuration |
 | Radar | Axes, curves, maximum, ticks, circular graticule and visible legend | Other graticules, scale factors, curve tension, strokes, opacity, fonts, legend placement and margins |
 | Treemap | Nested group headings, totals and proportional areas. The canvas grows to fit small labels. | Extreme weight ratios, custom class colors, format strings and padding |
-| Sankey | Weighted flows to adjacent stages and totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
+| Sankey | Weighted flows to adjacent stages and optional totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
 | Packet | Contiguous 32-bit rows, inclusive ranges, relative +N lengths and multiline field labels | Configurable bit order, row length, numbering, block colors and font settings |
 | Kanban | Column and card order, assigned names, tickets and priorities on cards | Priority colors, active ticket links, alternate card shapes and column width |
-| Tree view | Indentation and title | Highlight classes, icon maps, icon overrides, line and label settings |
-| Ishikawa | Effect, causes and one level of details | Deeper hierarchies, custom spacing and colors |
+| Tree view | Indentation, title, descriptions and highlight | Other classes, icon maps, icon overrides, line and label settings |
+| Ishikawa | Causes at the same indentation as the effect can have nested details | Custom spacing and colors |
 | Info | Local renderer identification | Upstream runtime information does not describe this app. |
 | Use case | Actors, named cases and basic associations | Per-element colors, edge IDs, styles, animation and length |
-| Agent flow | Simple steps, labels and directed connections | Specialized shapes, layout algorithms, curves, theme keys, connector metadata and animation |
-| Swimlane | Named groups and plain steps | Full lane positioning, handoff decorations and styling |
-| Event modeling | Numbered frames and entity labels | Swimlane layout and custom frame styles |
+| Agent flow | Grouped steps, labels, decisions and directed connections | Other shapes, layout algorithms, curves, theme keys, connector metadata and animation |
+| Swimlane | Nested groups and chained steps | Full lane positioning, handoff decorations and styling |
+| Event modeling | Numbered frames, data and references | Swimlane layout and custom frame styles |
 | Venn | Two equal sets and a labeled intersection | Custom set sizes, regions, styles and more sets |
-| Cynefin | Named domains and quoted items | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
+| Cynefin | Named domains, quoted items and a list of transitions | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
 | Wardley | Anchors, component positions and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
-| Railroad | Named EBNF sequences | PEG, ABNF, grouped choices, custom symbol styles and theme configuration |
+| Railroad | EBNF and PEG sequences, grouped choices and loops | ABNF, ungrouped EBNF choices, escape sequences and custom symbols |
 
 ## Content checks
 
@@ -386,3 +387,28 @@ done
 uv run --offline --python "$HOME/.local/bin/python3.12" --with shapely --with svg.path --with pillow python -B replay.py score open closed
 .run/native --damage .run/open-*.mmd .run/closed-*.mmd
 ```
+
+## Fourth public comparison
+
+I froze [the first sample](fourth/first.tsv), [development cases](fourth/develop.tsv)
+and [the final sample](fourth/last.tsv) at `1051c7a1`. Each row gives the split,
+family, project, repository license, pinned URL, zero-based block number and
+SHA-256 of the source bytes. For a standalone Mermaid file the block number is
+zero. The 450 hashes are distinct. Each sample has 150 cases across Pele's
+33 families. I reserved one place per family and allocated the other 117 in
+proportion to the mix in 437 distinct Markdown diagrams from public projects.
+The mix favors infrastructure and developer tools. The rarer families include
+examples from Mermaid's own test suites.
+
+| Sample | Blood drawn | Blood clean | Pele drawn | Pele clean | Blood word flags |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First, before changes | 132 | 77 | 150 | 68 | 7 |
+| First, after changes | 149 | 97 | 150 | 68 | 1 |
+| Final, once | 137 | 92 | 150 | 79 | 13 |
+
+The Linux probe at `9c666b98` drew 24 families in the final sample. Pele drew
+all 33. The [geometry check](geometry.py) counts text below nine points when
+fitted to a 720 by 480 panel. The [word check](words.py) counts occurrences
+Pele showed that Blood missed in paired drawings. It can flag line breaks,
+dates on different tick intervals and markup. Neither check establishes that
+a picture conveys the whole source.
