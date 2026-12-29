@@ -87,3 +87,44 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             os.chmod(ro_dir, 0o700)
     print("durable symlink/mode-preserving config write passed")
+
+    # Symlinked state file must never be clobbered or followed.
+    sym_home = root / "sym_state_home"
+    sym_home.mkdir()
+    victim = root / "victim_state.txt"
+    victim.write_text("keep-victim")
+    (sym_home / "state").symlink_to(victim)
+    steps.write_text(f"open {note}\nreader-idle\nmenu 7\nquit?\n")
+    rs = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
+                        env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(sym_home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
+                        timeout=10)
+    assert rs.returncode == 0, rs.stderr[-400:]
+    assert (sym_home / "state").is_symlink() and victim.read_text() == "keep-victim"
+
+    # Broken config containing NUL bytes must be refused without overwriting.
+    nul_home = root / "nul_cfg_home"
+    nul_home.mkdir()
+    nul_bytes = b"autosave = false\nreading-font-size = 19\x00\n"
+    (nul_home / "config").write_bytes(nul_bytes)
+    steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\n")
+    rn = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
+                        env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(nul_home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
+                        timeout=10)
+    assert rn.returncode == 0 and "Cannot read the config" in rn.stderr, rn.stderr[-400:]
+    assert (nul_home / "config").read_bytes() == nul_bytes
+
+    # Two concurrent processes updating different keys in config must preserve both updates.
+    conc_home = root / "conc_home"
+    conc_home.mkdir()
+    (conc_home / "config").write_text("autosave = false\nsource-wrap = true\nsource-line-numbers = false\n")
+    s_a = root / "steps_a"; s_a.write_text(f"open {note}\nreader-idle\nmenu 58\nreader-idle\nmenu 7\nquit?\n")
+    s_b = root / "steps_b"; s_b.write_text(f"open {note}\nreader-idle\nmenu 56\nreader-idle\nmenu 7\nquit?\n")
+    cenv = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(conc_home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
+    pa = subprocess.Popen([sys.argv[1], "--headless-drive", s_a], env=cenv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    pb = subprocess.Popen([sys.argv[1], "--headless-drive", s_b], env=cenv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    _, ea = pa.communicate(timeout=15)
+    _, eb = pb.communicate(timeout=15)
+    assert pa.returncode == 0 and pb.returncode == 0, (pa.returncode, pb.returncode, ea[-300:], eb[-300:])
+    final_cfg = (conc_home / "config").read_text()
+    assert "source-wrap = false" in final_cfg and "source-line-numbers = true" in final_cfg, final_cfg
+    print("state symlink guard, NUL config refusal, and two-process config lock passed")
