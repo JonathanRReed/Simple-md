@@ -416,3 +416,27 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         assert (try open("$repo/.git/index.lock")) is .Err(.Missing)
     }
 }
+
+test "git child that closes stdio before hanging still obeys timeout" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("git-closed-stdio")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let repo = "$root/repo"
+        std.sys.Fs.make_dir_all(repo)?
+        init_repo(repo)?
+        let note = "$repo/note.md"
+        std.sys.write_text(note, "v1\n")?
+        git_exec(repo, ["add", "note.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "v1"])?
+        let silent_hang = "$root/silent-hang.sh"
+        std.sys.write_text(silent_hang, "#!/bin/sh\nexec >&- 2>&-\nsleep 3\n")?
+        run("chmod", ["700", silent_hang.clone()])?
+        let started = std.perf.now_ns()
+        let res = read_git_head_with(git_realpath(note) ?? note, silent_hang, 200, MAX_GIT_BYTES)
+        let elapsed_ms = (std.perf.now_ns() - started) / 1_000_000
+        assert res == .Unavailable("Git did not respond within 2 seconds.")
+        assert elapsed_ms < 1500
+    }
+}

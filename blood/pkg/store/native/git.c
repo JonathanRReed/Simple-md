@@ -184,7 +184,9 @@ int64_t smd_git_run(
     }
     fcntl(exec_p[1], F_SETFD, FD_CLOEXEC);
     fcntl(out_p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(out_p[1], F_SETFD, FD_CLOEXEC);
     fcntl(err_p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(err_p[1], F_SETFD, FD_CLOEXEC);
     fcntl(exec_p[0], F_SETFD, FD_CLOEXEC);
 
     pid_t pid = fork();
@@ -289,12 +291,26 @@ int64_t smd_git_run(
 
     close(out_p[0]);
     close(err_p[0]);
+    int status = 0;
+    int reaped = 0;
+    if (!timed_out && !overflow) {
+        for (;;) {
+            pid_t w = waitpid(pid, &status, WNOHANG);
+            if (w == pid) { reaped = 1; break; }
+            if (w < 0 && errno != EINTR) { reaped = 1; break; }
+            int64_t rem = deadline - git_mono_ms();
+            if (rem <= 0) { timed_out = 1; break; }
+            struct timespec ts = { 0, (long)((rem < 5 ? rem : 5) * 1000000LL) };
+            nanosleep(&ts, NULL);
+        }
+    }
     if (timed_out || overflow) {
         kill(-pid, SIGKILL);
         kill(pid, SIGKILL);
     }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    if (!reaped) {
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    }
     free(args_copy);
     if (err_len_out) *err_len_out = (uint64_t)err_n;
     if (timed_out) return -6;

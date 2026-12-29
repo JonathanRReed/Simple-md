@@ -456,18 +456,16 @@ int64_t smd_git_run(
     InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
     if (attr_size > 0) {
         attr_list = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_size);
-        if (attr_list &&
-            InitializeProcThreadAttributeList(attr_list, 1, 0, &attr_size) &&
+        int init_ok = attr_list && InitializeProcThreadAttributeList(attr_list, 1, 0, &attr_size);
+        if (init_ok &&
             UpdateProcThreadAttribute(attr_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
                                       inherit_list, sizeof inherit_list, NULL, NULL)) {
             siex.lpAttributeList = attr_list;
             flags |= EXTENDED_STARTUPINFO_PRESENT;
         } else {
-            if (attr_list) {
-                DeleteProcThreadAttributeList(attr_list);
-                free(attr_list);
-                attr_list = NULL;
-            }
+            if (init_ok) DeleteProcThreadAttributeList(attr_list);
+            free(attr_list);
+            attr_list = NULL;
             siex.StartupInfo.cb = sizeof(STARTUPINFOW);
         }
     } else {
