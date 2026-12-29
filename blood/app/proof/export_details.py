@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
         output(kind,False)
     print("64 MiB unique image bytes with aliases and one byte over passed",flush=True)
 
-    advice=b"Choose a new name" if os.getenv("SIMPLEMD_WINE_CLI") else b"--force"
+    advice=b"Choose a new name" if (sys.platform=="win32" or os.getenv("SIMPLEMD_WINE_CLI")) else b"--force"
     dest=root/"race.html"
     args=[exe,"export",note,"--format","html","-o",dest]
     note.write_text("# Wait\n\n"+("Ferry crossing.\n\n"*2500))

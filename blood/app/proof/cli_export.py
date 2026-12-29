@@ -4,13 +4,16 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from fixtures import nonregular
 
 exe = Path(sys.argv[1]).resolve()
 
 
 def export(*args, code=0):
-    p = subprocess.run([exe, "export", *args], cwd=root, env=env, timeout=8,
-                       input=b"", capture_output=True, umask=0o077)
+    kw = dict(cwd=root, env=env, timeout=8, input=b"", capture_output=True)
+    if sys.platform != "win32":
+        kw["umask"] = 0o077
+    p = subprocess.run([exe, "export", *args], **kw)
     assert p.returncode == code and not p.stdout, (args, p)
     assert bool(p.stderr) == bool(code), p.stderr
     assert not list(root.glob(".simplemd.*"))
@@ -20,7 +23,7 @@ def export(*args, code=0):
 with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     root = Path(tmp)
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"unused"), PWD="/")
-    wine=bool(os.getenv("SIMPLEMD_WINE_CLI"))
+    wine=sys.platform=="win32" or bool(os.getenv("SIMPLEMD_WINE_CLI"))
     name = "literal.md#part%3A3" if wine else "literal.md#part:3"
     source = root/name
     original = b"# Sea turtle\n\n<script>alert(42)</script>\n"
@@ -51,11 +54,13 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     os.link(source,root/"alias")
     (root/"link").symlink_to("new file.html")
     (root/"broken").symlink_to("missing")
-    os.mkfifo(root/"fifo")
-    for dest in [name,"alias","link","broken","fifo",".","missing/out"]:
+    nonregular(root/"fifo")
+    bad_dests = [name,"alias","link","broken","fifo",".","missing/out"]
+    for dest in bad_dests:
         export(name,"--format=html","--output",dest,"--force",code=1)
         assert source.read_bytes() == original
-    assert (root/"link").is_symlink() and (root/"broken").is_symlink() and (root/"fifo").is_fifo()
+    assert (root/"link").is_symlink() and (root/"broken").is_symlink()
+    assert (root/"fifo").is_dir() if sys.platform=="win32" else (root/"fifo").is_fifo()
     output="ok.html" if wine else "ok"
     args = ["--format=html","--output",output]
     for bad in [["-"], [name,name], [name,"--format=html"], [name,"-o","x"],

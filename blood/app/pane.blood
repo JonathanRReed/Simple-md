@@ -337,12 +337,15 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
     if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
     else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
-    p.stage.opacity=255
     if p.picker.kind==TAB_LIST && p.picker.focus && !p.picker.rows.is_empty() && p.motion.tab.ready {
-        let x=p.left()-6.0
-        let line=box(x,p.motion.tab.current+8.0,2.0,ROW-16.0)
-        p.stage.quad(plain(line,all,page.solid(p.theme.link,255),0,1.0),true)
+        let r=p.picker.frame(p.w,p.h,p.top)
+        let row=box(r.x+INSET,p.motion.tab.current,r.w-2.0*INSET,ROW)
+        // Soften the stroke where it crosses letters between rows.
+        let travel=std.num.min((row.y-p.motion.tab.target).abs(),(row.y-p.motion.tab.from).abs())
+        p.stage.opacity=(p.stage.opacity.to_f32()*std.num.max(0.18,1.0-travel/12.0)).to_u32()
+        p.stage.row_state(p.theme,row,r,false,true,false)
     }
+    p.stage.opacity=255
     let drag=p.picker.tab_drag
     if p.picker.kind==TAB_LIST && drag.target!=0 && drag.target!=drag.source {
         p.stage.quad(plain(box(8.0,drag.edge-1.0,p.left()-16.0,2.0),all,page.solid(p.theme.link,255),0,1.0),true)

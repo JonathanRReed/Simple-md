@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as tmp:
     profile.mkdir()
     (profile/"config").write_text("autosave=false\nspellcheck=true\nremote-images=false\n")
     env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
-    if os.getenv("SIMPLEMD_WINE_CLI"):
+    if sys.platform=="win32" or os.getenv("SIMPLEMD_WINE_CLI"):
         words=root/"words.txt"
         words.write_text("a\nhere\nmoon\n")
         env["SIMPLEMD_BLOOD_WORDLIST"]=str(words)

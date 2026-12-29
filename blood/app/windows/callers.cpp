@@ -129,6 +129,9 @@ extern "C" u32 sm_cli_client(u32 stream,u32 partial) {
         if (partial) answer(1);
         return 2;
     }
+    // A GUI executable starts detached even when run from a terminal.
+    // Only the waiting client receives console interrupts, never its reader.
+    AttachConsole(ATTACH_PARENT_PROCESS);
     SetConsoleCtrlHandler(interrupt,TRUE);
     u32 result=(requested || stream || partial) ? reader() : 0;
     for (auto h:peers) {

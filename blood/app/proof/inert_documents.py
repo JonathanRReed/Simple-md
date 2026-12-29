@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+from fixtures import nonregular
 
 assert os.environ["MAC_SLOT_HELD"]
 
@@ -47,12 +48,13 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
     marker = root/"ran"
     url = f"http://127.0.0.1:{listener.getsockname()[1]}/forbidden"
     action = f'fetch("{url}");require("fs").writeFileSync("{marker}","ran")'
-    suffix = "%" if os.getenv("SIMPLEMD_WINE_CLI") else "?"
+    win = sys.platform == "win32" or bool(os.getenv("SIMPLEMD_WINE_CLI"))
+    suffix = "%" if win else "?"
     code = "%25" if suffix=="%" else "%3F"
     for name in (folder/f"image #1{suffix}.png", root/"outside.png"):
         shutil.copyfile("spikes/page/moon.png",name)
     (folder/"alias.png").symlink_to(root/"outside.png")
-    os.mkfifo(folder/"pipe.png")
+    nonregular(folder/"pipe.png")
     docs = {
         "author.md": f"""<figure><figcaption>Harbor</figcaption></figure>
 
