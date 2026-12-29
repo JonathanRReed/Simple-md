@@ -5,6 +5,26 @@
 #include <stdint.h>
 #include <string.h>
 #include <limits.h>
+#include <pthread.h>
+
+static pthread_mutex_t smd_nf_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t smd_nf_bits[8192];
+
+static void smd_nf_set(int fd, int nofollow) {
+    if (fd < 0 || (unsigned)fd >= sizeof(smd_nf_bits) * 8) return;
+    pthread_mutex_lock(&smd_nf_mu);
+    if (nofollow) smd_nf_bits[(unsigned)fd >> 3] |= (uint8_t)(1u << (fd & 7));
+    else smd_nf_bits[(unsigned)fd >> 3] &= (uint8_t)~(1u << (fd & 7));
+    pthread_mutex_unlock(&smd_nf_mu);
+}
+
+static int smd_nf_is(int fd) {
+    if (fd < 0 || (unsigned)fd >= sizeof(smd_nf_bits) * 8) return 0;
+    pthread_mutex_lock(&smd_nf_mu);
+    int v = (smd_nf_bits[(unsigned)fd >> 3] >> (fd & 7)) & 1;
+    pthread_mutex_unlock(&smd_nf_mu);
+    return v;
+}
 
 typedef struct {
     uint64_t device, inode, size;
@@ -62,6 +82,7 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
         last[last == parent] = 0;
         if (access(parent,W_OK|X_OK)) id->writable = 0;
     }
+    smd_nf_set(fd, !follow);
     return fd;
 }
 int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, size_t len) {
@@ -75,10 +96,15 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
         if (!nr) return -6;
         out += nr; len -= nr;
     }
-    if (fstat(fd,&st) || !same(*id,identity(st)) || stat(p,&st) || !same(*id,identity(st))) return -6;
+    int nf = smd_nf_is(fd);
+    if (fstat(fd,&st) || !same(*id,identity(st)) || (nf ? lstat(p,&st) : stat(p,&st)) ||
+        !S_ISREG(st.st_mode) || !same(*id,identity(st))) return -6;
     return 0;
 }
-int smd_close(int fd) { return close(fd) ? error() : 0; }
+int smd_close(int fd) {
+    smd_nf_set(fd, 0);
+    return close(fd) ? error() : 0;
+}
 
 #include <sys/acl.h>
 #include <sys/xattr.h>

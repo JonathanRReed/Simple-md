@@ -105,3 +105,25 @@ test "preview returns only the requested prefix and leaves the whole file intact
         }
     }
 }
+
+test "load honors follow=0 and refuses a symlink swapped in after reader" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-load-nofollow")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let note = "$root/note.md"
+        let sym = "$root/sym.md"
+        std.sys.write_text(note, "exact-body")?
+        run("ln", ["-s", note.clone(), sym.clone()])?
+        let name = std.bytes.of_str(note)
+        let sym_name = std.bytes.of_str(sym)
+        let target = Vec.filled<u8>(1024, 0)
+        let id = Identity {}
+        let fd = Native.reader(name, 0, mut id, mut target)
+        assert fd >= 0 && id.size == 10
+        defer { let _ = Native.finish(fd) }
+        // With follow=0, smd_load must use lstat() and refuse a symlink pointing at the same inode.
+        let buf = Vec.filled<u8>(id.size, 0)
+        assert Native.load(fd, sym_name, id, mut buf) == -6
+    }
+}
