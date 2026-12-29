@@ -137,7 +137,58 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
         }
         if s=="end" && boundary is .Some(_) { boundary = .None
             continue }
+        if s.starts_with("note for ") {
+            let spec = after(s,"note for ")
+            let host = part(spec)
+            let text = unquote(after(spec," "))
+            let .Some(target) = g.ids.lookup(host) else { problem(mut d,line,"expected a declared note target")
+                break }
+            if text.is_empty() || g.nodes.len()>=600 || g.edges.len()>=1500 { problem(mut d,line,"expected a short note")
+                break }
+            let name = "----note-$line-"
+            let id = vertex(mut g,name,text)
+            a.sites.insert(name,row.at)
+            connect(mut g,id,target,"..","")
+            a.edges.push(row.at)
+            a.edge_labels.push(row.at)
+            continue
+        }
+        if s.starts_with("json ") && s.contains("@{") && s.ends_with("}") {
+            let key = before(after(s," "),"@{")
+            let body = after(s,"@")
+            if !block_id(key) || g.ids.contains(key) || g.nodes.len()>=600 {
+                problem(mut d,line,"expected a unique data name")
+                break
+            }
+            let id = vertex(mut g,key,key)
+            member(mut g,id,body)
+            a.sites.insert(key,row.at)
+            continue
+        }
+        let extra = ""
+        if s.contains("@{") && s.ends_with("}") {
+            let prop = before(after(s,"@{"),"}").replace(" ","")
+            s = before(s,"@{")
+            if prop=="type:package" {
+                let name = unquote(s)
+                let found = for group in mut g.groups {
+                    if group.key==name { group.title="«package»\n$name"
+                        break true }
+                } else { false }
+                if !found { problem(mut d,line,"unknown package boundary") }
+                continue
+            }
+            if prop=="business:true" { extra="«business»" }
+            else if prop=="type:hollow" { extra="«hollow»" }
+            else { problem(mut d,line,"unsupported use case property")
+                break }
+        }
         let relation = ""
+        if s.contains(" --|> ") {
+            relation="inherits"
+            s=s.replace(" --|> "," --> ")
+        }
+        s=s.replace(" --- "," -- ")
         if s.contains(" ..> : ") {
             relation = part(after(s," ..> : "))
             if relation!="include" && relation!="extend" { problem(mut d,line,"expected include or extend")
@@ -180,6 +231,7 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
                 }
                 let id = vertex(mut g,key,if label.is_empty() { key } else { decoded(label) })
                 g.nodes[id].subgraph = boundary
+                if !extra.is_empty() { member(mut g,id,extra) }
                 if !stereotype.is_empty() { member(mut g,id,"«$stereotype»") }
                 g.nodes[id].shape = if actor { .Rounded } else if round { .Stadium } else { .Rect }
                 if actor { g.icons.insert(key.clone(),"person") }
@@ -188,7 +240,7 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
             ids.push(g.ids.get(key) ?? 0)
         }
         if ids.len()==2 {
-            connect(mut g,ids[0],ids[1],if relation.is_empty() { arrow.trim() } else { "..>" },relation)
+            connect(mut g,ids[0],ids[1],if relation.is_empty() || relation=="inherits" { arrow.trim() } else { "..>" },relation)
             a.edges.push(row.at)
             a.edge_labels.push(row.at)
         }

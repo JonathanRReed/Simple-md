@@ -92,3 +92,10 @@ test "diagram.weekly ticks and highlight extents" {
     assert(tree.line==0)
     for f in tree.scene.fills { if f is .Rect { x,w,.. } { assert(x+w<=tree.scene.width) } }
 }
+
+test "diagram.sized sets flag the minimum radius" {
+    let d = example("venn-beta\nset A:1000000\nset B:1")
+    assert(d.line==0 && d.items[1].values[0]==1.0)
+    assert((d.scene.labels.filter { l => l.text=="Minimum display size" }).len()==1)
+    drawn_words("usecase-beta\nactor A@{ business: true }\nactor B\nA --|> B\nnote for B \"Other\"","A B Other inherits")
+}

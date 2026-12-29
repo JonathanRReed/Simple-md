@@ -3,6 +3,10 @@ namespace diagram
 // Keep set identifiers separate from the headings printed in each region.
 fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let venn = d.kind=="venn-beta"
+    if venn && (a.rows.filter { r => r.text.starts_with("set ") && r.text.contains(":") }).len()==2 {
+        sized_sets(mut d,a,st,m)
+        return
+    }
     if venn && (a.rows.filter { r => r.text.starts_with("set ") }).len()==3 {
         triple_venn(mut d,a,st,m)
         return
@@ -224,4 +228,48 @@ priv fn triple_venn<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid
             return }
         caption(mut d,m,sites[i],names[i],x,y,st.text,true)
     }
+}
+
+// Without an authored intersection, the sets are disjoint. Areas carry
+// the weights. Call out a minimum display radius whenever it changes one.
+priv fn sized_sets<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let sets:Vec<Item> = []
+    let maximum:f64 = 0.0
+    for i in 1..a.rows.len() {
+        let r=a.rows[i]
+        if r.text.starts_with("title ") { continue }
+        let id=before(after(r.text," "),":")
+        let raw=after(r.text,":")
+        let value=std.num.parse_f64(raw) ?? 0.0
+        if !r.text.starts_with("set ") || !block_id(id) || !(value>0.0 && value<=1e150) ||
+            (!sets.is_empty() && sets[0].id==id) {
+            problem(mut d,r.at.line,"expected two distinct positive set sizes without an intersection")
+            return
+        }
+        maximum=std.num.max(maximum,value)
+        sets.push(Item { role:"set",at:r.at,id,text:raw,values:[value] })
+    }
+    if sets.len()!=2 { problem(mut d,a.header,"expected two sized sets")
+        return }
+    let x:f32=16.0
+    for i in 0..sets.len() {
+        let item=sets[i]
+        let scaled=120.0*std.f32.sqrt((item.values[0]/maximum).to_f32())
+        let radius=std.num.max(30.0,scaled)
+        let c=series_color(i,luminance(st.surface)<0.3)
+        let shade=c
+        shade.a=0.18
+        let note=if scaled<30.0 { "Minimum display size" } else { "" }
+        let width=std.num.max(radius*2.0,std.num.max(seq_width(item.id,m,st.font_pt),seq_width(note,m,st.font_pt))+14.0)
+        let mid=x+width/2.0
+        box(mut d,mid-radius,176.0-radius,2.0*radius,2.0*radius,shade,radius)
+        ring(mut d,mid,176.0,radius,c)
+        caption(mut d,m,item.at,item.id,mid,176.0-st.font_pt*0.675,st.text,true)
+        if !note.is_empty() { caption(mut d,m,item.at,note,mid,186.0+radius,st.muted,false) }
+        x+=width+24.0
+        d.items.push(item.clone())
+    }
+    d.scene.width=x
+    d.scene.height=316.0
+    heading(mut d,a,st,m)
 }
