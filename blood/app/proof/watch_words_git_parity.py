@@ -20,7 +20,7 @@ def run(root, steps, actions=None, autosave=False):
     home.mkdir(exist_ok=True)
     write_lf((home / "config"), f"autosave = {'true' if autosave else 'false'}\n")
     script = root / "steps"
-    write_lf(script, steps.replace("@", str(root)), encoding="utf-8", newline="\n")
+    write_lf(script, steps.replace("@", str(root)))
     env = dict(
         os.environ,
         SIMPLEMD_BLOOD_HOME=str(home),
@@ -319,7 +319,7 @@ def watch_unrelated_streaming_and_unavailable(root):
 
     def recreate_visible():
         done.unlink(missing_ok=True)
-        write_lf(moved_away, moved_away.read_text(encoding="utf-8") + "restored\n", encoding="utf-8", newline="\n")
+        write_lf(moved_away, moved_away.read_text(encoding="utf-8") + "restored\n")
         moved_away.rename(visible)
 
     code, out = run(
