@@ -232,16 +232,17 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
             if (key=="items" && (r.name=="Tabs" || r.name=="CodeTabs")) || (key=="buttonLabels" && r.name=="TabGroup") { c.items=tab_items(std.bytes.of_str(raw)) }
-            if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
+            if (key=="src" || (key=="img" && r.name=="Image")) && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
                 else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
                     // Recognize the literal site path, never call the helper.
                     let path=scalar(raw[11..raw.len()-1].trim(),false)
+                    if path.starts_with("/") { path=path[1..path.len()].clone() }
                     if !path.starts_with(".") && relative_asset(path) { c.image="/$path" }
                 }
             }
             // Never turn a bound name into a link or picture path.
-            if key=="href" || key=="src" || key=="icon" { key=""; continue }
+            if key=="href" || key=="src" || key=="img" || key=="icon" { key=""; continue }
             value=property_text(values,raw)
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()

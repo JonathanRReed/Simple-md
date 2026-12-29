@@ -37,3 +37,22 @@ with TemporaryDirectory() as d:
     (project / ".git/HEAD").write_text("ref: refs/heads/main\n")
     assert export("repository") == ["images", "img", "assets"]
     print("Only the three project asset directories supplied pictures.")
+
+    for area in ("docs/assets", "docs/guide/img", "docs/other/img", "static/img"):
+        (project / area).mkdir(parents=True)
+        shutil.copyfile("spikes/page/moon.png", project / area / "sun.png")
+    raw = """import Sun from '@site/static/img/sun.png'
+
+<Image img={Sun} alt="Imported" />
+
+<img src={useBaseUrl('/img/sun.png')} alt="URL" />
+
+![Doc assets](/assets/sun.png)
+
+![Section](/guide/img/sun.png)
+
+![Unrelated](/other/img/sun.png)
+"""
+    doc.write_text(raw)
+    assert export("aliases") == ["Imported", "URL", "Doc assets", "Section"]
+    print("Named static images, site URLs and document section assets passed.")

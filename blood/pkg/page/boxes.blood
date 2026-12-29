@@ -122,12 +122,22 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
         here=parent_path(here)
         if here=="" { break }
     }
-    // Documentation-only repositories can publish these folders directly.
-    // Do not search arbitrary parent directories for a matching file.
-    if project_asset(relative) {
-        let path=path_of(root,relative)
-        if !path.starts_with("$root/") || path.contains("\u{0}") { return .None }
+    // A documentation tree can publish its own asset folders. A route
+    // like /v3/img/a.png also needs the page to be inside that section.
+    for suffix in ["","/docs","/src","/website","/content"] {
+        let base="$root$suffix"
+        if folder!=base && !folder.starts_with("$base/") { continue }
+        if !project_asset(relative) {
+            let slash=relative.find("/") ?? { return .None }
+            if !relative_asset(relative) || relative.starts_with(".") ||
+                !project_asset(relative[slash+1..relative.len()]) { return .None }
+            let section="$base/${relative[0..slash]}"
+            if folder!=section && !folder.starts_with("$section/") { continue }
+        }
+        let path=path_of(base,relative)
+        if !path.starts_with("$base/") || path.contains("\u{0}") { return .None }
         let size=Shaper.picture(path)
+        if size.w<0.0 { return .None }
         if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
     }
     .None
