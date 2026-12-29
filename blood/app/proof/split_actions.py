@@ -32,3 +32,7 @@ for layout in (92, 193):
         ("paths", notes, [*right, "menu 5", "clipboard-is reveal {0}", "menu 117", "clipboard-is {0}",
                           "menu 93", "menu 5", "clipboard-is reveal {1}", "menu 117", "clipboard-is {1}"]),
     ])
+    prove([
+        ("palette", notes, [*right, "menu 36", "type Copy Code", "to 50 12", "click",
+                            "focused-reader {0}", "picker-query", "menu 40", "clipboard-is # Coast"]),
+    ])
