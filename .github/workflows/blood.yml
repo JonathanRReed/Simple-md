@@ -564,7 +564,7 @@ jobs:
           set -euo pipefail
           ./windows/store-tests store session bench
           clang-18 --target=x86_64-w64-windows-gnu -std=gnu17 -O2 -Wall -Werror \
-            windows/store_native_test.c pkg/store/native/windows.c \
+            windows/store_native_test.c pkg/store/native/windows.c pkg/store/native/git_windows.c \
             -ladvapi32 -lbcrypt -o build/windows-store-tests/store_native_test.exe
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -static \
             windows/saving_host_test.cpp -lcomdlg32 -o build/windows-store-tests/saving_host_test.exe

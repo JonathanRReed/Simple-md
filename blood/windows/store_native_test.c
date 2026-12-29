@@ -24,6 +24,16 @@ extern int smd_elsewhere(const char *s, size_t n, const Identity *id);
 extern int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op);
 extern int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap);
 extern int smd_private(const char *s, size_t n);
+extern int smd_lock_dir(const char *s, size_t n);
+extern int smd_unlock_dir(int fd);
+extern int64_t smd_git_run(
+    const char *prog, size_t prog_n,
+    const char *cwd, size_t cwd_n,
+    const char *args_nul, size_t args_len,
+    uint64_t timeout_ms, uint64_t max_bytes,
+    char *out, size_t out_cap,
+    char *err_out, size_t err_cap, uint64_t *err_len_out
+);
 
 static int running_under_wine(void) {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -452,6 +462,159 @@ static int test_private_dir_preserves_owner_access(void) {
     return 0;
 }
 
+typedef struct {
+    char dir[1024];
+    HANDLE locked_ev;
+} AbandonArg;
+
+static DWORD WINAPI abandon_lock_thread(void *param) {
+    AbandonArg *arg = (AbandonArg *)param;
+    int fd = smd_lock_dir(arg->dir, strlen(arg->dir));
+    if (fd >= 0) {
+        SetEvent(arg->locked_ev);
+        // Deliberately exit without calling smd_unlock_dir so the Win32 mutex becomes WAIT_ABANDONED.
+        return 0;
+    }
+    SetEvent(arg->locked_ev);
+    return 1;
+}
+
+static int test_folder_lock_mutex_and_abandoned(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir1[MAX_PATH], dir2[MAX_PATH];
+    swprintf(dir1, MAX_PATH, L"%lssmd-LockDir-%08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    swprintf(dir2, MAX_PATH, L"%lssmd-OtherDir-%08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir1, NULL) || !CreateDirectoryW(dir2, NULL)) return 1;
+
+    char d1_u8[1024], d1_lower[1024], d2_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, dir1, -1, d1_u8, sizeof d1_u8, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, dir2, -1, d2_u8, sizeof d2_u8, NULL, NULL);
+    strcpy(d1_lower, d1_u8);
+    for (size_t i = 0; d1_lower[i]; i++) {
+        if (d1_lower[i] == '\\') d1_lower[i] = '/';
+        else if (d1_lower[i] >= 'A' && d1_lower[i] <= 'Z') d1_lower[i] = (char)(d1_lower[i] - 'A' + 'a');
+    }
+
+    int fd1 = smd_lock_dir(d1_u8, strlen(d1_u8));
+    if (fd1 < 0) {
+        fprintf(stderr, "FAIL folder_lock: initial lock failed rc=%d\n", fd1);
+        RemoveDirectoryW(dir1); RemoveDirectoryW(dir2);
+        return 1;
+    }
+
+    // Zero lock files may exist inside the locked directory.
+    wchar_t pat[MAX_PATH];
+    swprintf(pat, MAX_PATH, L"%ls\\*", dir1);
+    WIN32_FIND_DATAW ffd;
+    HANDLE ff = FindFirstFileW(pat, &ffd);
+    int extra_files = 0;
+    if (ff != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(ffd.cFileName, L".") && wcscmp(ffd.cFileName, L"..")) extra_files++;
+        } while (FindNextFileW(ff, &ffd));
+        FindClose(ff);
+    }
+
+    // Different folder must acquire immediately without waiting.
+    ULONGLONG t0 = GetTickCount64();
+    int fd2 = smd_lock_dir(d2_u8, strlen(d2_u8));
+    ULONGLONG other_ms = GetTickCount64() - t0;
+    if (fd2 >= 0) smd_unlock_dir(fd2);
+
+    // Lowercase/forward-slash alias of dir1 must hash to the same mutex and time out around 500 ms with -6.
+    ULONGLONG t1 = GetTickCount64();
+    int dup = smd_lock_dir(d1_lower, strlen(d1_lower));
+    ULONGLONG dup_ms = GetTickCount64() - t1;
+
+    smd_unlock_dir(fd1);
+
+    // Thread exits while holding dir1's mutex -> WAIT_ABANDONED must count as obtained!
+    AbandonArg arg;
+    memset(&arg, 0, sizeof arg);
+    strcpy(arg.dir, d1_u8);
+    arg.locked_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE th = CreateThread(NULL, 0, abandon_lock_thread, &arg, 0, NULL);
+    WaitForSingleObject(arg.locked_ev, 5000);
+    WaitForSingleObject(th, 5000);
+    DWORD th_rc = 1;
+    GetExitCodeThread(th, &th_rc);
+    CloseHandle(th);
+    CloseHandle(arg.locked_ev);
+
+    ULONGLONG t2 = GetTickCount64();
+    int recovered = smd_lock_dir(d1_lower, strlen(d1_lower));
+    ULONGLONG rec_ms = GetTickCount64() - t2;
+    if (recovered >= 0) smd_unlock_dir(recovered);
+
+    RemoveDirectoryW(dir1);
+    RemoveDirectoryW(dir2);
+
+    if (extra_files != 0 || fd2 < 0 || other_ms >= 250 || dup != -6 || dup_ms < 400 ||
+        th_rc != 0 || recovered < 0 || rec_ms >= 250) {
+        fprintf(stderr, "FAIL folder_lock: extra=%d fd2=%d other_ms=%llu dup=%d dup_ms=%llu th_rc=%lu rec=%d rec_ms=%llu\n",
+                extra_files, fd2, (unsigned long long)other_ms, dup, (unsigned long long)dup_ms,
+                (unsigned long)th_rc, recovered, (unsigned long long)rec_ms);
+        return 1;
+    }
+    printf("PASS folder_lock_mutex_and_abandoned (other=%llums dup=%llums rec=%llums)\n",
+           (unsigned long long)other_ms, (unsigned long long)dup_ms, (unsigned long long)rec_ms);
+    return 0;
+}
+
+static int test_git_ignores_cwd_and_note_folder(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], fake_exe[MAX_PATH], fake_cmd[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd-git-%08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(fake_exe, MAX_PATH, L"%ls\\git.exe", dir);
+    swprintf(fake_cmd, MAX_PATH, L"%ls\\git.cmd", dir);
+    HANDLE h1 = CreateFileW(fake_exe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE h2 = CreateFileW(fake_cmd, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD w = 0;
+    if (h1 != INVALID_HANDLE_VALUE) { WriteFile(h1, "NOT-A-VALID-PE", 14, &w, NULL); CloseHandle(h1); }
+    if (h2 != INVALID_HANDLE_VALUE) { WriteFile(h2, "@echo HIJACKED\r\n", 16, &w, NULL); CloseHandle(h2); }
+
+    char dir_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, dir, -1, dir_u8, sizeof dir_u8, NULL, NULL);
+    char out[256] = {0}, err[256] = {0};
+    uint64_t err_len = 0;
+    const char args[] = "--version\0";
+    int64_t rc = smd_git_run("git", 3, dir_u8, strlen(dir_u8), args, sizeof(args) - 1,
+                             2000, sizeof(out) - 1, out, sizeof(out) - 1, err, sizeof(err) - 1, &err_len);
+
+    // Relative non-"git" name must be refused (-8).
+    int64_t bad_rc = smd_git_run("git.cmd", 7, dir_u8, strlen(dir_u8), args, sizeof(args) - 1,
+                                 2000, sizeof(out) - 1, out, sizeof(out) - 1, err, sizeof(err) - 1, &err_len);
+
+    DeleteFileW(fake_exe);
+    DeleteFileW(fake_cmd);
+    RemoveDirectoryW(dir);
+
+    if (bad_rc != -8) {
+        fprintf(stderr, "FAIL git_ignores_cwd: bad_rc=%lld (want -8)\n", (long long)bad_rc);
+        return 1;
+    }
+    if (running_under_wine()) {
+        if (rc != -1) {
+            fprintf(stderr, "FAIL git_ignores_cwd (Wine): rc=%lld (want -1)\n", (long long)rc);
+            return 1;
+        }
+        printf("PASS git_ignores_cwd (Wine: no installed git -> -1)\n");
+        return 0;
+    }
+    if (rc <= 0 || strncmp(out, "git version", 11) != 0) {
+        fprintf(stderr, "FAIL git_ignores_cwd: rc=%lld out='%.*s' err='%.*s'\n",
+                (long long)rc, (int)(rc > 0 ? rc : 0), out, (int)err_len, err);
+        return 1;
+    }
+    printf("PASS git_ignores_cwd_and_note_folder (%.*s)\n", (int)rc - 1, out);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--publish-loop") == 0) {
         char c;
@@ -469,5 +632,7 @@ int main(int argc, char **argv) {
     failed += test_reader_direct_flag();
     failed += test_private_dir_preserves_owner_access();
     failed += test_ntfs_metadata_inheritance_and_ads();
+    failed += test_folder_lock_mutex_and_abandoned();
+    failed += test_git_ignores_cwd_and_note_folder();
     return failed ? 1 : 0;
 }
