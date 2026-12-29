@@ -70,3 +70,24 @@ test "diagram.radar sizes the key and Sankey respects hidden totals" {
     let s = example("---\nconfig:\n  sankey:\n    showValues: false\n---\nsankey\nWater,Ice,10")
     assert(s.error.is_empty() && s.scene.labels[0].text=="Water")
 }
+
+test "diagram.named workflow groups and decisions" {
+    let d = example("agentflow-beta LR\nflow team[\"Desk\"]\nA[Ready]@{ shape: decision } --> B[Go]@{ shape: tool }\nend\nflow log[\"Log\"]\nC[Details]\nend\nlog@{ view: \"collapsed\" }\nB --> log")
+    assert(d.error.is_empty() && d.scene.nodes.len()==3 && d.scene.edges.len()==2)
+    assert(d.scene.nodes[0].shape==.Diamond && d.scene.nodes[1].shape==.Subroutine)
+    let lane = example("swimlane-beta TB\nsubgraph Desk\nA(Start)\nsubgraph Team\nB[Review]\nC[Send]\nend\nend\nA --> B --> C")
+    assert(lane.error.is_empty() && lane.scene.subgraphs.len()==2 && lane.scene.edges.len()==2)
+    drawn_words("usecase-beta\nactor Buyer\nA[\"Pay now\"]\nBuyer --> A","Buyer Pay now")
+}
+
+test "diagram.event data and explicit prior frames" {
+    let d = example("eventmodeling\ntf 01 evt Saved { id: string }\ntf 02 ui View\nrf 03 rmo List ->> 01")
+    assert(d.error.is_empty() && d.scene.edges.len()==2 && d.scene.edges[1].from.index()==0)
+    assert((d.scene.labels.filter { l => l.text=="id: string" }).len()==1)
+    assert(example("eventmodeling\nrf 03 rmo List ->> 01").line==2)
+}
+
+test "diagram.refuse missing groups and connections to hidden steps" {
+    assert(example("agentflow-beta\nA[Prepare]\nB@{ view: \"collapsed\" }").line>0)
+    assert(example("agentflow-beta\nflow F\nA[Prepare]\nend\nF@{ view: \"collapsed\" }\nA --> B").line>0)
+}

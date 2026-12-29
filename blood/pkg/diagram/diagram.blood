@@ -81,7 +81,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
             problem(mut d,a.header,"unsupported configuration or link")
             return d
         }
-        let g = if d.kind=="eventmodeling" { events(mut d,mut a,st) } else { workflow(mut d,mut a) }
+        let g = if d.kind=="eventmodeling" { events(mut d,mut a,st) } else if d.kind=="usecase-beta" { usecases(mut d,mut a) } else { workflow(mut d,mut a,src) }
         if d.line==0 { graph_layout(move g,mut d,a,st,m,src) }
         return d
     }

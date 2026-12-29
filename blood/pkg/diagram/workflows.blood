@@ -1,53 +1,127 @@
 namespace diagram
 
-// Small grammars share the graph renderer, but never pass arbitrary input
-// through the more permissive flowchart tokenizer.
-fn workflow(mut d: Drawing,mut a: Source) -> Graph {
-    let usecase = d.kind=="usecase-beta"
-    let lanes = d.kind=="swimlane-beta"
+// Swimlanes and agent flows use flowchart edges, but their node and
+// container declarations have a smaller grammar.
+fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
+    let agents = d.kind=="agentflow-beta"
     let dir = after(a.rows[0].text," ")
     let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
-    let g = Graph { dir:if usecase { .Right } else { direction(dir) } }
-    if !dir.is_empty() && (usecase || !dirs.contains(dir)) {
+    let f = Flow {}
+    f.graph.dir = direction(dir)
+    if !dir.is_empty() && !dirs.contains(dir) {
         problem(mut d,a.header,"unsupported diagram direction")
-        return g
+        return f.graph
     }
-    let group: Option<mermaid.SubgraphId> = .None
-    let names: Set<str> = Set.new()
+    let rows = std.mem.take(mut a.rows)
+    let collapsed: Set<str> = Set.new()
+    let hidden: Set<str> = Set.new()
+    if agents {
+        for row in rows {
+            if row.text.contains("@{") && after(row.text,"@{").replace(" ","")=="view:\"collapsed\"}" {
+                let _ = collapsed.insert(before(row.text,"@{"))
+            }
+        }
+    }
+    let folds: Set<str> = Set.new()
+    let folding = false
+    for i in 1..rows.len() {
+        let r = rows[i]
+        let s = r.text
+        if s=="end" {
+            if folding { folding = false }
+            else { statement(mut f,mut a,mut d,src,r) }
+            if d.line>0 { break }
+            continue
+        }
+        if agents && collapsed.contains(before(s,"@{")) && s.contains("@{") && after(s,"@{").replace(" ","")=="view:\"collapsed\"}" { continue }
+        if s.starts_with(if agents { "flow " } else { "subgraph " }) {
+            let spec = after(s," ")
+            let name = before(spec,"[")
+            if folding || !block_id(name) || f.groups.contains(name) || f.graph.ids.contains(name) || (spec.contains("[") && !spec.ends_with("]")) {
+                problem(mut d,r.at.line,"expected a unique group name")
+                break
+            }
+            if collapsed.contains(name) {
+                let _ = folds.insert(name.clone())
+                folding = true
+                let label = if spec.contains("[") { decoded(before(after(spec,"["),"]")) } else { name.clone() }
+                let id = vertex(mut f.graph,name,label)
+                f.graph.nodes[id].shape = .Subroutine
+                if !f.stack.is_empty() { f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1]) }
+                a.sites.insert(name.clone(),r.at)
+            } else {
+                let group = r.clone()
+                group.text = "subgraph $spec"
+                statement(mut f,mut a,mut d,src,group)
+            }
+            if d.line>0 { break }
+            continue
+        }
+        if !f.pending_edge.is_empty() { problem(mut d,r.at.line,"expected an arrow target on the same line")
+            break }
+        let ts = scan(s,r.at.start+r.indent,r.at.line,mut d)
+        if d.line>0 { break }
+        for j in 0..ts.len() {
+            let t = ts[j]
+            if t.kind==.Word {
+                if !block_id(t.text) || (j>0 && ts[j-1].kind!=.Arrow && ts[j-1].kind!=.Caption && ts[j-1].kind!=.Group) {
+                    problem(mut d,r.at.line,"expected a step or connection")
+                    break
+                }
+                if folding { let _ = hidden.insert(t.text.clone()) }
+                else if !agents && f.stack.is_empty() && !f.graph.ids.contains(t.text) && !f.groups.contains(t.text) {
+                    problem(mut d,r.at.line,"expected a declared lane step")
+                    break
+                }
+            }
+        }
+        if d.line>0 { break }
+        if !folding { chain(mut f,mut a,ts,src,mut d) }
+        if d.line>0 { break }
+    }
+    if folds.len()!=collapsed.len() { problem(mut d,a.header,"expected a declared flow to collapse") }
+    if folding || !f.stack.is_empty() { problem(mut d,a.header,"expected end of group") }
+    if !f.pending_edge.is_empty() { problem(mut d,f.pending_edge[0].at.line,"expected an arrow target") }
+    for n in f.graph.nodes {
+        if hidden.contains(n.key) { problem(mut d,a.header,"connection to a hidden step") }
+    }
+    a.rows = move rows
+    resolve(mut f)
+    move f.graph
+}
+
+fn usecases(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph { dir:.Right }
+    if a.rows[0].text!=d.kind { problem(mut d,a.header,"unsupported diagram direction")
+        return g }
     for i in 1..a.rows.len() {
         let row = a.rows[i]
         let line = row.at.line
         let s = row.text
-        if s=="end" && group is .Some(_) {
-            group = .None
+        if s.starts_with("direction ") {
+            let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
+            let dir = after(s," ")
+            if !dirs.contains(dir) { problem(mut d,line,"unsupported diagram direction")
+                break }
+            g.dir = direction(dir)
             continue
         }
-        if lanes && s.starts_with("subgraph ") {
-            let name = after(s," ")
-            if group is .Some(_) || !block_id(name) || !names.insert(name.clone()) || g.groups.len()>=100 {
-                problem(mut d,line,"expected a unique lane name")
-                break
-            }
-            let id = mermaid.SubgraphId.of(g.groups.len())
-            group = .Some(id)
-            a.sites.insert(name.clone(),row.at)
-            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:name.clone() })
-            continue
-        }
-        let arrow = if s.contains(" --> ") { " --> " } else if usecase && s.contains(" -- ") { " -- " } else { "" }
+        let arrow = if s.contains(" --> ") { " --> " } else if s.contains(" -- ") { " -- " } else { "" }
         let ends: Vec<str> = if arrow.is_empty() { [s.clone()] } else { s.split(arrow) }
         if ends.len()>2 || g.edges.len()>=1500 { problem(mut d,line,"expected a single connection")
             break }
         let ids: Vec<u64> = []
         for term in ends {
-            let actor = usecase && term.starts_with("actor ")
+            let actor = term.starts_with("actor ")
             let body = if actor { after(term," ") } else { term.trim() }
-            let left = if usecase { "(" } else { "[" }
-            let right = if usecase { ")" } else { "]" }
+            let round = body.contains("(") && !body.contains("[")
+            let left = if round { "(" } else { "[" }
+            let right = if round { ")" } else { "]" }
             let key = before(body,left)
             let label = before(after(body,left),right)
-            if !block_id(key) || names.contains(key) || (body!=key && (label.is_empty() || body!="$key$left$label$right")) ||
-                label.contains(left) || label.contains("\"") || label.contains("`") || label.contains(" --> ") {
+            let plain = unquote(label)
+            if !block_id(key) || (body!=key && (label.is_empty() || body!="$key$left$label$right")) ||
+                plain.contains(left) || plain.contains("\"") || label.contains("`") || label.contains(" --> ") {
                 problem(mut d,line,"unsupported node syntax")
                 return g
             }
@@ -57,13 +131,12 @@ fn workflow(mut d: Drawing,mut a: Source) -> Graph {
                     return g
                 }
             } else {
-                if g.nodes.len()>=600 || (usecase && ends.len()==2) || (lanes && group is .None) {
+                if g.nodes.len()>=600 || ends.len()==2 {
                     problem(mut d,line,"expected a declared endpoint")
                     return g
                 }
-                let id = vertex(mut g,key,if label.is_empty() { key } else { label })
-                g.nodes[id].subgraph = group
-                if usecase { g.nodes[id].shape = if actor { .Rounded } else { .Stadium } }
+                let id = vertex(mut g,key,if label.is_empty() { key } else { decoded(label) })
+                g.nodes[id].shape = if actor { .Rounded } else if round { .Stadium } else { .Rect }
                 if actor { g.icons.insert(key.clone(),"person") }
                 a.sites.insert(key.clone(),row.at)
             }
@@ -75,7 +148,6 @@ fn workflow(mut d: Drawing,mut a: Source) -> Graph {
             a.edge_labels.push(row.at)
         }
     }
-    if group is .Some(_) { problem(mut d,a.header,"expected end of lane") }
     g
 }
 
@@ -86,9 +158,16 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
     let dark = luminance(st.surface)<0.3
     for i in 1..a.rows.len() {
         let row = a.rows[i]
-        let f = row.text.split(" ").filter { v => !v.is_empty() }
-        if i>600 || f.len()!=4 || f[0]!="tf" || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
-            problem(mut d,row.at.line,"expected tf, a frame number, a kind and an entity")
+        let body = before(row.text,"{")
+        let data = before(after(row.text,"{"),"}")
+        if row.text!=body && (data.is_empty() || !row.text.ends_with("}") || row.text.split("}").len()!=2 || data.contains("{")) {
+            problem(mut d,row.at.line,"expected one data block after the entity")
+            break
+        }
+        let f = body.split(" ").filter { v => !v.is_empty() }
+        let reset = f.len()==6 && f[0]=="rf" && f[4]=="->>" && g.ids.contains(f[5])
+        if i>600 || (!reset && (f.len()!=4 || f[0]!="tf")) || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
+            problem(mut d,row.at.line,"expected a numbered frame with a kind, an entity and a valid reference")
             break
         }
         let lane: u64 = match f[2] {
@@ -99,11 +178,16 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
                 break }
         }
         let id = vertex(mut g,f[1],"${f[3]}\n${f[2]} ${f[1]}")
+        if !data.is_empty() { member(mut g,id,data) }
         g.nodes[id].style.stroke = .Some(series_color(lane,dark))
         a.sites.insert(f[1].clone(),row.at)
         let prev: u64 = 600
         for k in 0u64..3 {
             if k!=lane && last[k]!=600 && (prev==600 || last[k]>prev) { prev = last[k] }
+        }
+        if reset {
+            prev = g.ids.get(f[5]) ?? 600
+            last = [600,600,600]
         }
         if prev!=600 {
             connect(mut g,prev,id,"-->","")

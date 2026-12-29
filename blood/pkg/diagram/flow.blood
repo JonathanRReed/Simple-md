@@ -184,7 +184,33 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
         if !f.stack.is_empty() && f.graph.nodes[id].subgraph is .None {
             f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1])
         }
-        if spec {
+        if spec && d.kind=="agentflow-beta" {
+            let label = if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") { at } else {
+                let site = node_spec(mut f.graph.nodes[id],ts[pos],src)
+                pos+=1
+                site
+            }
+            if pos<ts.len() && ts[pos].kind==.Shape && src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
+                let meta = ts[pos].text
+                let form = unquote(after(meta,"shape:"))
+                if !meta.starts_with("shape:") { problem(mut d,at.line,"expected an agent shape")
+                    return [] }
+                f.graph.nodes[id].shape = match form {
+                    "input"=>.Parallelogram,
+                    "decision"=>.Diamond,
+                    "action"=>.Hexagon,
+                    "tool"=>.Subroutine,
+                    "task"=>.Rect,
+                    "refdoc"=>{ f.graph.outlines.insert(key.clone(),"lined-doc")
+                        .Rect },
+                    _=>{ problem(mut d,at.line,"unsupported agent shape: $form")
+                        return [] }
+                }
+                pos+=1
+            }
+            a.sites.insert(key.clone(),Range { start:at.start,end:ts[pos-1].at.end,line:at.line })
+            a.node_labels.insert(key.clone(),label)
+        } else if spec {
             if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
                 let name = unquote(before(after(ts[pos].text,"shape:"),","))
                 if (name=="image" || ts[pos].text.contains("img:")) && !ts[pos].text.contains("label:") {
