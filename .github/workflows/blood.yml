@@ -5,6 +5,10 @@ on:
     branches: [blood]
   workflow_dispatch:
     inputs:
+      check_upgrade:
+        description: Install, update and remove both portable packages
+        type: boolean
+        default: false
       repeat_callers:
         description: Repeat the Mac terminal proof 30 times
         type: boolean
@@ -109,6 +113,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: blood/build/simplemd-blood-linux-x86_64.tar.gz
+
+      - name: Get the previous portable build's source
+        if: inputs.check_upgrade
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 25fdde40ed72915a8a5550802326a8101db258a5
+          path: previous
+          sparse-checkout: blood
+          persist-credentials: false
+      - name: Build the earlier package for the upgrade test
+        if: inputs.check_upgrade
+        working-directory: previous/blood
+        run: |
+          ./linux/package
+      - name: Keep the previous package for the desktop job
+        if: inputs.check_upgrade
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: previous-linux
+          path: previous/blood/build/simplemd-blood-linux-x86_64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
 
   linux-tests:
     if: github.ref == 'refs/heads/blood'
@@ -314,6 +340,30 @@ jobs:
             blood/build/services.exe
             blood/build/provider.exe
             blood/build/windows-find.exe
+
+      - name: Get the previous portable build's source
+        if: inputs.check_upgrade
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 25fdde40ed72915a8a5550802326a8101db258a5
+          path: previous
+          sparse-checkout: blood
+          persist-credentials: false
+      - name: Build the earlier package for the upgrade test
+        if: inputs.check_upgrade
+        working-directory: previous/blood
+        run: |
+          ./windows/emit-app
+          ./windows/build
+          ./windows/package build/simplemd.exe
+      - name: Keep the previous package for the desktop job
+        if: inputs.check_upgrade
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: previous-windows
+          path: previous/blood/build/SimpleMD-Blood-Wine.zip
+          retention-days: 1
+          if-no-files-found: error
 
   windows-proofs:
     name: Windows headless proofs ${{ matrix.shard }}
@@ -687,6 +737,21 @@ jobs:
             sleep 1
             /usr/bin/python3 -Bu app/proof/desktop_timing.py build/simplemd-blood/bin/simplemd-blood
           '
+      - name: Download the previous portable package
+        if: inputs.check_upgrade
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: previous-linux
+          path: blood/build/previous
+      - name: Verify installation, replacement and removal
+        if: inputs.check_upgrade
+        run: |
+          SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 -Bu app/proof/portable.py
+          '
       - name: Keep the Linux window pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -732,6 +797,15 @@ jobs:
       - name: Measure visible Windows starts and typing
         if: ${{ !cancelled() }}
         run: python -Bu app/proof/desktop_timing.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
+      - name: Download the previous portable package
+        if: inputs.check_upgrade
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: previous-windows
+          path: blood/build/previous
+      - name: Verify installation, replacement and removal
+        if: inputs.check_upgrade
+        run: python -Bu app/proof/portable.py
       - name: Keep the Windows window pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
