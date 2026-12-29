@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
     bad_utf8 = root / "huge-invalid-utf8.md"
     # 7,000,000 bytes of 0xFF decode to 21,000,000 bytes of UTF-8 U+FFFD (> 20 MiB edit limit!)
     bad_utf8.write_bytes(b"\xff" * 7_000_000)
-    drive([f"open {bad_utf8}", "reader-idle", "menu 101", "menu 7", "quit?"])
+    drive([f"open {bad_utf8}", "reader-idle", "in-read", "menu 51", "in-read", "menu 101", "menu 7", "quit?"])
     bad_utf8.unlink()
     print("TAB-83 passed: closed and quit cleanly with invalid UTF-8 buffer decoding over 20 MiB.", flush=True)
 
@@ -59,8 +59,11 @@ with tempfile.TemporaryDirectory() as tmp:
         "at Initial",
         f"shot {ready84}",
         "wait-for-writer",
-        "menu 4",
         "reader-idle",
+        "reader-idle",
+        "in-read",
+        "menu 51",
+        "in-read",
         "menu 101",
         "menu 7",
         "quit?",
@@ -71,6 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert proc.poll() is None and time.monotonic() < until
             time.sleep(0.01)
         watch_big.write_bytes(b"\xff" * 7_000_000)
+        time.sleep(0.25)
         done.touch()
         err = proc.stderr.read()
         assert proc.wait(timeout=15) == 0 and "FAILED" not in err, err[-600:]

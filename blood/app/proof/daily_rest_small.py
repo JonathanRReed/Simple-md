@@ -103,11 +103,17 @@ with tempfile.TemporaryDirectory() as tmp:
             "menu 4",
             "reader-idle",
             "at Passage31Unique",
+            "scroll -1400",
+            "reader-idle",
+            "off-page Passage31Unique",
+            "menu 4",
+            "reader-idle",
+            "off-page Passage31Unique",
         ],
         rewrite_tie,
         f"{tie_note}#passage30unique",
     )
-    print("NAV-58 passed: reload matched later surviving neighbor on equal-distance tie.", flush=True)
+    print("NAV-58 passed: reload matched later surviving neighbor on equal-distance tie and respected user scroll.", flush=True)
 
     # ------------------------------------------------------------------
     # 2. LIVE-25 & TAB-74: Moving a document invalidates Live resource URLs
