@@ -79,7 +79,17 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
-    if !path.starts_with("./") || !relative_asset(path) { return }
+    if !path.starts_with("./") { return }
+    // Only the literal ?raw suffix selects source text. Never interpret
+    // query options or resolve an ordinary script import as a snippet.
+    if path.ends_with("?raw") {
+        let code=path[2..path.len()-4]
+        if !code.starts_with(".") && relative_asset(code) && snippet_file(code) {
+            c.files.insert(name.clone(),code.clone())
+        }
+        return
+    }
+    if !relative_asset(path) { return }
     let file=path[2..path.len()]
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {
@@ -95,6 +105,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
 pub struct Include {
     pub at: u64
     pub file: str
+    extent: u64 = 0
     pub preview: Option<Shown> = .None
     pub binding: str = ""
     data: Map<str,str> = Map.new()
@@ -174,9 +185,8 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
 fn included(facts: Facts,at: u64) -> Option<Shown> {
     let i=facts.components.by_start.get_view(at) ?? { return .None }
     if facts.components.includes[i].preview is .None { return .None }
-    let frame=facts.components.frames[facts.components.last_start(at)-1]
     let out=facts.components.includes[i].preview.clone() ?? { return .None }
-    out.map.push(Stretch { at:0,from:at,len:(frame.after-at).to_u32(),same:false })
+    out.map.push(Stretch { at:0,from:at,len:facts.components.includes[i].extent.to_u32(),same:false })
     .Some(move out)
 }
 

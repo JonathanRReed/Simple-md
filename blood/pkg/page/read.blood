@@ -244,7 +244,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 if !facts.components.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
                 return
             }
-            if kind==markdown.MDX_TAG && d.len()>2 {
+            if (kind==markdown.MDX_TAG || kind==markdown.MDX_EXPRESSION) && d.len()>2 {
                 if facts.components.by_start.get_view(t.from) is .Some(i) {
                     let item: view Include=facts.components.includes[i]
                     if item.preview is .Some(child) {
@@ -252,6 +252,8 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     } else { r.out.add("Missing ${item.file}",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED }) }
                     return
                 }
+            }
+            if kind==markdown.MDX_TAG && d.len()>2 {
                 if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
                     put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.from,d.len())
                     return
@@ -905,11 +907,18 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
     if label.extra && c.compact && !f.grid { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
     if label.field!="" {
-        r.out.add(label.field,t.from,d.len(),Look { to:0,bits:CODE })
-        if label.kind!="" { r.out.add("  ${label.kind}",t.to,0,Look { to:0,bits:MUTED }) }
-        if label.required { r.out.add("  required",t.to,0,Look { to:0,bits:CAPTION }) }
-        if f.body<f.end { break_line(mut r,t.to,0) }
-        return true
+        // The field summary precedes the description, even when the author
+        // put the type or default after it in the opening tag.
+        let end=if label.description is .Some(_) || label.title is .Some(_) { t.from } else { t.to }
+        r.out.add(label.field,t.from,end-t.from,Look { to:0,bits:CODE })
+        if label.kind!="" { r.out.add("  ${label.kind}",end,0,Look { to:0,bits:MUTED }) }
+        if label.required { r.out.add("  required",end,0,Look { to:0,bits:CAPTION }) }
+        if label.session { r.out.add("  Session required",end,0,Look { to:0,bits:CAPTION }) }
+        if label.default_value!="" { r.out.add("  Default: ${label.default_value}",end,0,Look { to:0,bits:MUTED }) }
+        if label.description is .None && label.title is .None {
+            if f.body<f.end { break_line(mut r,t.to,0) }
+            return true
+        }
     }
     if f.panel>0 && (c.expand || !c.compact) && label.title is .None && label.tab!="" {
         r.out.add(label.tab,t.from,d.len(),Look { to:0,bits:BOLD })
@@ -934,7 +943,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         r.out.add(name,t.from+1,name.len(),Look { to:0,bits:BOLD })
     }
     if f.fold && label.title is .None { r.out.add("Details",t.from,1,Look { to:0,bits:BOLD }) }
-    if r.out.alert>0 && label.title is .None && !c.compact {
+    if r.out.alert>0 && label.title is .None {
         r.out.add(alert_name(f.accent),t.from,1,Look { to:0,bits:BOLD })
     }
     let spans: Vec<text.Span> = []
@@ -951,7 +960,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         else if label.description is .Some(value) { bits=0; stop=value.to }
         if start>=stop || stop>t.to { continue }
         if r.out.here()>at && !ends_open(r) {
-            if bits==0 && f.card { break_line(mut r,start,0) }
+            if bits==0 && (f.card || label.field!="") { break_line(mut r,start,0) }
             else { r.out.add(" ",start,0,Look { to:0,bits:0 }) }
         }
         let raw=d[start-t.from..stop-t.from]
@@ -967,7 +976,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         return true
     }
     if r.out.here()>at && !pill && !f.fold && !f.grid && (f.group==0 || f.panel>0) {
-        if (f.card || f.panel>0 || label.number>0 || r.out.alert>0 || (unknown && label.description is .Some(_))) && f.body<f.end { break_line(mut r,t.to-1,1) }
+        if (f.card || label.field!="" || f.panel>0 || label.number>0 || r.out.alert>0 || (unknown && label.description is .Some(_))) && f.body<f.end { break_line(mut r,t.to-1,1) }
         else { r.out.add(" ",t.to-1,1,Look { to:0,bits:0 }) }
     }
     true

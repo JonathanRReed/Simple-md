@@ -36,6 +36,8 @@ struct Caption {
     field: str = ""
     kind: str = ""
     required: bool = false
+    session: bool = false
+    default_value: str = ""
     items: Vec<str> = []
     columns: u64 = 0
     image: str = ""
@@ -123,7 +125,14 @@ priv fn preview_name(name: str) -> str {
     }
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,values: Map<str,str>) -> u32 {
+priv fn file_node(name: str) -> bool {
+    match name {
+        "File" | "Folder" | "FileTree.Folder" | "FileTree.File" | "Files.Folder" | "Files.File" => true
+        _ => false
+    }
+}
+
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
     c.preview=preview_name(r.name)
     let key = ""
@@ -138,6 +147,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
+            if key=="code" && (r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet") {
+                if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
+            }
             if key=="set:html" && r.name=="Fragment" && raw.len()<=16384 && raw.starts_with("\"") {
                 let code: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
                 if code is .Some(html) && html.starts_with("<pre") && html.ends_with("</pre>") {
@@ -148,7 +160,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 }
             }
             if (key=="items" && r.name=="ComponentCatalog") ||
-                (key=="props" && (r.name=="PropsTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
+                (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
                 c.records=raw.clone()
             }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
@@ -162,6 +174,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
             if key=="required" { required=true }
+            if api && key=="requireSession" { c.session=true }
             if key=="open" && r.name=="details" {
                 let j=mark.end
                 while j<r.end && d[j]<=32 { j+=1 }
@@ -189,10 +202,13 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="name" || key=="path" || key=="query" || key=="header" || key=="body" || key=="cookie" { name=value.clone() }
             if key=="type" || (api && key=="method") { kind=value.clone() }
             if key=="required" { required=value=="true" }
+            if api && key=="requireSession" { c.session=value=="true" }
+            if key=="default" || key=="defaultValue" { c.default_value=value.clone() }
         }
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" { c.description=.Some(span) }
-        if key=="name" && (r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File") { c.title=.Some(span) }
+        if key=="name" && file_node(r.name) { c.title=.Some(span) }
+        if key=="text" && r.name=="Badge" { c.title=.Some(span) }
         if key=="icon" { c.icon = .Some(span); c.extra=true }
         else if key=="href" && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
@@ -200,7 +216,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if key=="title" || key=="label" || tab_value {
             c.tab = value.clone()
         }
-        if key=="type" && (r.name=="Callout" || r.name=="Admonition" || r.name=="Aside") {
+        if (key=="type" || key=="variant") && (r.name=="Callout" || r.name=="Admonition" || r.name=="Aside") {
             color = match value.lower() {
                 "tip" | "success" => 2
                 "important" => 3
@@ -257,6 +273,14 @@ priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,ki
     }
 }
 
+priv fn Components.include_file(mut c: Components,r: markdown.MdxRange,file: str) {
+    if c.includes.len()>=32 { return }
+    c.by_start.insert(r.start,c.includes.len())
+    c.includes.push(Include { at:r.start,file:file.clone(),extent:r.end-r.start })
+    c.cuts.push(r.start)
+    c.cuts.push(r.end)
+}
+
 /// Store parents by index. Finding an enclosing component needs one
 /// binary search and a walk up the nesting chain.
 fn components(tree: markdown.Tree,now: text.Content) -> Components {
@@ -280,6 +304,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     for r in spans.ranges {
         out.markup_end=std.num.max(out.markup_end,r.end)
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
+            if r.kind=="expression-flow" && !out.files.is_empty() && r.end>r.start+2 && r.end-r.start<=132 {
+                let key=std.text.from_utf8_lossy(source[r.start+1..r.end-1]).trim()
+                if out.files.get_view(key) is .Some(path) && snippet_file(path) {
+                    let file=path.to_owned()
+                    out.include_file(r,file)
+                }
+            }
             out.remember_lines(source,r.start,r.end,if r.kind=="mdx-comment" { markdown.MDX_COMMENT } else { markdown.MDX_EXPRESSION })
             continue
         }
@@ -291,14 +322,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
         let label = Caption {}
-        let color = caption(mut label,r,source,out.pictures,out.values)
+        let color = caption(mut label,r,source,out.pictures,out.files,out.values)
         let imported=out.files.lookup(r.name) ?? label.file.clone()
-        if imported!="" && source[r.end-2]=='/' && out.includes.len()<32 {
-            out.by_start.insert(r.start,out.includes.len())
-            out.includes.push(Include { at:r.start,file:imported })
-            out.cuts.push(r.start)
-            out.cuts.push(r.end)
-        }
+        if imported!="" && source[r.end-2]=='/' { out.include_file(r,imported) }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
             label.number = out.frames[parent-1].steps.to_u64()
@@ -356,7 +382,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
         let card = (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
-        let file = r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File" || r.name=="FileTree" || r.name=="Files"
+        let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
         let framed = file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
@@ -574,6 +600,9 @@ priv fn fence_title(d: [u8]) -> str {
     let a = i
     while i<d.len() && d[i]>32 { i+=1 }
     let language = std.text.from_utf8_lossy(d[a..i])
+    let line_end=std.bytes.find_byte(d,i,d.len(),10)
+    let filename=fence_filename(std.text.from_utf8_lossy(d[a..line_end]))
+    if filename!="" { return filename }
     while i<d.len() && (d[i]==32 || d[i]==9) { i+=1 }
     let name = i
     while i<d.len() && d[i]!=10 && d[i]!=13 { i+=1 }

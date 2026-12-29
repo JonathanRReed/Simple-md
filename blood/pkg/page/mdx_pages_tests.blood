@@ -40,3 +40,59 @@ test "MDX pages keep literal expression text and collapse calls and JSX to a lab
     assert s.contains("Before sunrise") && s.contains("after.") && !s.contains("<Thing") && !s.contains("build(")
     assert s.contains("Expression")
 }
+
+test "MDX pages show the session requirement and parameter defaults and explanations" {
+    let raw="<APIMethod method='POST' path='/walk' requireSession>Start</APIMethod>\n\n<ParamField query='days' type='number' default={3} description='Trip length' required />\n\n<ResponseField name='status' type='string' default='ready'>Details</ResponseField>"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("POST /walk") && s.contains("Session required") && s.contains("Start")
+        assert s.contains("days") && s.contains("number") && s.contains("required") && s.contains("Default: 3") && s.contains("Trip length")
+        assert s.contains("Default: ready") && s.contains("Details")
+    }
+    let optional=page_words("<APIMethod method='GET' path='/walk' requireSession={false} />",false)?
+    assert !optional.contains("Session required")
+}
+
+test "MDX pages recognize local raw code imports and reject remote and parent paths" {
+    let raw="import Demo from './demo.tsx?raw'\nimport Other from '../bad.js?raw'\nimport Web from 'https://example.org/file.js?raw'\nimport Widget from './widget.tsx'\n\n<Demo />\n\n<Other />\n\n<Web />\n\n<Widget />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==1 && c.includes[0].file=="demo.tsx"
+}
+
+test "MDX pages keep badge text and file labels and use explicit fence titles in tabs" {
+    let raw="<Badge text='Stable' />\n\n<Files><Files.Folder name='lib'><Files.File name='book.ts' /></Files.Folder></Files>\n\n<CodeGroup>\n```ts showLineNumbers title=\"book.ts\"\npass\n```\n</CodeGroup>"
+    let s=page_words(raw,false)?
+    assert s.contains("Stable") && s.contains("lib") && s.contains("book.ts") && !s.contains("Files.File")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows[0].panels[0].label=="book.ts"
+}
+
+test "MDX pages use the warning variant and keep short notes legible" {
+    let s=page_words("<Callout variant='warning'>Keep dry.</Callout>",false)?
+    assert s.contains("Warning") && s.contains("Keep dry.")
+}
+
+test "MDX pages display a raw binding as code at the expression and the Code tag" {
+    let raw="import code from './demo.js?raw'\n\nBefore\n\n{code}\n\n<Code code={code} />\n\nAfter"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2
+    for item in c.includes { assert item.file=="demo.js" }
+}
+
+test "MDX pages display literal data in a property table and label a dynamic table" {
+    let raw="<PropTable props={[{name:'side',type:'string',description:'Bank of the river'}]} />\n\n<PropTable props={load()} component='Boat' />"
+    let s=page_words(raw,false)?
+    assert s.contains("Bank of the river") && s.contains("Properties · Boat") && !s.contains("load()")
+}
