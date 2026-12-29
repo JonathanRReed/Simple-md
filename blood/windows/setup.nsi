@@ -6,8 +6,7 @@ SetCompressor /SOLID lzma
 !include x64.nsh
 !define APP "SimpleMD Blood"
 !define ID "com.jonathanrreed.simplemd-blood"
-!define TYPE "SimpleMDBlood.Markdown"
-!define CAPS "Software\SimpleMD Blood\Capabilities"
+!define CHOICE "Software\Classes\Applications\SimpleMD Blood.exe"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 Name "${APP}"
 OutFile "../build/SimpleMD-Blood-Windows-x64-Setup.exe"
@@ -219,15 +218,11 @@ repairFailed:
 success:
   !insertmacro discardStaging
   ; checkpoint cleaned
-  ; Offer Open with. Never write the extension's default value or UserChoice.
-  WriteRegStr HKCU "Software\Classes\${TYPE}" "" "Markdown document"
-  WriteRegStr HKCU "Software\Classes\${TYPE}\shell\open\command" "" '"$INSTDIR\SimpleMD Blood.exe" --new-window -- "%1"'
-  WriteRegStr HKCU "${CAPS}" "ApplicationName" "${APP}"
-  WriteRegStr HKCU "${CAPS}" "ApplicationDescription" "Read Markdown and MDX files"
-  WriteRegStr HKCU "Software\RegisteredApplications" "${APP}" "${CAPS}"
+  ; Offer a reader without adding a competing ProgID to each extension.
+  WriteRegStr HKCU "${CHOICE}" "FriendlyAppName" "${APP}"
+  WriteRegStr HKCU "${CHOICE}\shell\open\command" "" '"$INSTDIR\SimpleMD Blood.exe" --new-window -- "%1"'
   !macro addType suffix
-    WriteRegStr HKCU "${CAPS}\FileAssociations" ".${suffix}" "${TYPE}"
-    WriteRegStr HKCU "Software\Classes\.${suffix}\OpenWithProgids" "${TYPE}" ""
+    WriteRegStr HKCU "${CHOICE}\SupportedTypes" ".${suffix}" ""
   !macroend
   !insertmacro addType md
   !insertmacro addType markdown
@@ -260,6 +255,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\SimpleMD Blood.lnk"
   DeleteRegKey HKCU "${KEY}"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP}"
+  DeleteRegKey HKCU "${CHOICE}"
   DeleteRegValue HKCU "Software\RegisteredApplications" "${APP}"
   DeleteRegKey HKCU "Software\SimpleMD Blood\Capabilities"
   DeleteRegKey /ifempty HKCU "Software\SimpleMD Blood"

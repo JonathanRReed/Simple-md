@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from neighbor import linux_neighbor, mac_neighbor, windows_neighbor
+from neighbor import cleanup_stack, linux_neighbor, mac_neighbor, windows_neighbor
 
 win = sys.platform == "win32"
 mac = sys.platform == "darwin"
@@ -78,6 +78,7 @@ def linux():
 
 
 def windows(verify):
+    verify()
     import winreg
     def value(key,name):
         try:
@@ -100,29 +101,32 @@ def windows(verify):
     shutil.rmtree(portable)
     verify()
     setup = build/"SimpleMD-Blood-Windows-x64-Setup.exe"
-    for i in range(2):
-        run(setup,"/S")
-        assert shortcut.is_file() and Path(value(key,"InstallLocation")[0]) == folder
-        assert path()[0].split(";").count(str(folder/"bin")) == 1
-        assert value(default,"ProgId") == association
-        check(folder/"bin/simplemd-blood.exe",setup,[*folder.rglob("*"),shortcut])
-        verify(folder/"SimpleMD Blood.exe")
-    run(folder/"Uninstall.exe","/S")
-    for i in range(100):
-        if not folder.exists(): break
-        time.sleep(.1)
+    def remove():
+        if (folder/"Uninstall.exe").exists():
+            run(folder/"Uninstall.exe","/S")
+            for _ in range(100):
+                if not folder.exists(): break
+                time.sleep(.1)
+    with cleanup_stack() as cleanup:
+        cleanup.callback(remove)
+        for i in range(2):
+            run(setup,"/S")
+            assert shortcut.is_file() and Path(value(key,"InstallLocation")[0]) == folder
+            assert path()[0].split(";").count(str(folder/"bin")) == 1
+            assert value(default,"ProgId") == association
+            check(folder/"bin/simplemd-blood.exe",setup,[*folder.rglob("*"),shortcut])
+            verify(folder/"SimpleMD Blood.exe")
     assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
     assert before == path() and value(default,"ProgId") == association
     verify()
     kept()
 
 
-def darwin(verify):
-    app = root/"SimpleMD Blood.app"
+def darwin(app,verify):
     for suffix in ("zip","dmg"):
         archive = build/("SimpleMD-Blood-macOS-arm64."+suffix)
         if suffix=="zip":
-            run("ditto","-x","-k",archive,root)
+            run("ditto","-x","-k",archive,app.parent)
         else:
             mount = root/"volume"
             run("hdiutil","attach","-readonly","-nobrowse","-mountpoint",mount,archive)
@@ -137,7 +141,7 @@ def darwin(verify):
         command = root/"bin/simplemd-blood"
         assert command.samefile(binary)
         check(command,archive,app.rglob("*"))
-        verify(app)
+        verify(True)
         command.unlink()
         assert set(command.parent.iterdir())=={root/"bin/simplemd"}
         shutil.rmtree(app)
@@ -152,7 +156,8 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()/"Home Café"
     profile = root/".config/simplemd-blood"
     profile.mkdir(parents=True)
-    os.environ.update(HOME=str(root), SIMPLEMD_BLOOD_HOME=str(profile),
+    if not mac: os.environ["HOME"]=str(root)
+    os.environ.update(SIMPLEMD_BLOOD_HOME=str(profile),
                       SIMPLEMD_BLOOD_EDIT_ONLY=str(root), XDG_DATA_HOME=str(root/".local/share"))
     cfg = profile/"drafts"
     cfg.mkdir()
@@ -172,6 +177,6 @@ with tempfile.TemporaryDirectory() as tmp:
     if win:
         with windows_neighbor(note) as verify: windows(verify)
     elif mac:
-        with mac_neighbor(root,note) as verify: darwin(verify)
+        with mac_neighbor(root,note) as pair: darwin(*pair)
     else: linux()
     print("Removal kept the note, settings, draft and original SimpleMD registration.")
