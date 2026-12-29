@@ -111,10 +111,11 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
             let parts = value.split_whitespace()
             if parts.len() == 4 && parts[0].starts_with("draft-") && parts[0].ends_with(".smd") &&
                 !parts[0].contains("/") && !parts[0].contains("\\") {
-                if std.num.parse_u64(parts[1]) is .Some(len) &&
-                    std.num.parse_u64(parts[2]) is .Some(h1) &&
-                    std.num.parse_u64(parts[3]) is .Some(h2) {
-                    s.retire_draft(parts[0].clone(), len, h1, h2)
+                let len: Option<u64> = try std.num.parse_u64(parts[1])
+                let h1: Option<u64> = try std.num.parse_u64(parts[2])
+                let h2: Option<u64> = try std.num.parse_u64(parts[3])
+                if len is .Some(n) && h1 is .Some(a) && h2 is .Some(b) {
+                    s.retire_draft(parts[0].clone(), n, a, b)
                 }
             }
         }
@@ -306,7 +307,7 @@ fn Settings.retire_draft(mut s: Settings, name: str, len: u64, h1: u64, h2: u64)
         if rd.name == name && rd.len == len && rd.h1 == h1 && rd.h2 == h2 { return }
     }
     if s.retired_drafts.len() >= 64 { let _ = try s.retired_drafts.remove(0) }
-    s.retired_drafts.push(RetiredDraft { name, len, h1, h2 })
+    s.retired_drafts.push(RetiredDraft { name: name.clone(), len, h1, h2 })
 }
 
 fn Settings.is_retired_draft(s: Settings, name: str, len: u64, h1: u64, h2: u64) -> bool {
