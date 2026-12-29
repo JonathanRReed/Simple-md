@@ -10,10 +10,29 @@ test "saving suggests Markdown names and compares changed lines in UTF16 units" 
     assert save_folder("", "/prev", "/Users/a", "/guard") == "/prev"
     assert save_folder("", "", "/Users/a", "/guard") == "/guard"
     assert save_folder("", "", "/Users/a", "") == "/Users/a/Documents"
-    for text in ["[link](../note.md)", "![image](assets/a.png)", "[ref]: images/a.png", "<img src=\"./a.png\">", "<a href='sub/b.md'>x</a>"] {
+    for text in [
+        "[link](../note.md)",
+        "![image](assets/a.png)",
+        "[ref]: images/a.png",
+        "<img src=\"./a.png\">",
+        "<a href='sub/b.md'>x</a>",
+        "<IMG SRC=\"./upper.png\">",
+        "<source srcset=\"https://example.org/a.png 1x, ./b.png 2x\">",
+        "café [résumé](docs/résumé.md) 😀",
+    ] {
         assert has_relative_resources(text)
     }
-    for text in ["plain text", "[link](https://example.org)", "![image](/a.png)", "[link](#same)", "[mail](mailto:a@b.c)"] {
+    for text in [
+        "plain text",
+        "café 123456",
+        "😀 hello world",
+        "`[code](relative.md)`",
+        "```\n[fenced](../other.md)\n<img src=\"a.png\">\n```\n",
+        "[link](https://example.org)",
+        "![image](/a.png)",
+        "[link](#same)",
+        "[mail](mailto:a@b.c)",
+    ] {
         assert !has_relative_resources(text)
     }
     assert comparison_ranges("first","first").is_empty()
