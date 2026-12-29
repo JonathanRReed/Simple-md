@@ -20,6 +20,7 @@
 typedef struct {
     int fd;
     uint64_t device, inode;
+    int follow;
 } TrackedFd;
 
 static pthread_mutex_t track_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -27,12 +28,13 @@ static TrackedFd *tracked_fds;
 static size_t tracked_count;
 static size_t tracked_cap;
 
-static void track_add(int fd, uint64_t device, uint64_t inode) {
+static void track_add(int fd, uint64_t device, uint64_t inode, int follow) {
     pthread_mutex_lock(&track_lock);
     for (size_t i = 0; i < tracked_count; i++) {
         if (tracked_fds[i].fd == fd) {
             tracked_fds[i].device = device;
             tracked_fds[i].inode = inode;
+            tracked_fds[i].follow = follow;
             pthread_mutex_unlock(&track_lock);
             return;
         }
@@ -47,8 +49,21 @@ static void track_add(int fd, uint64_t device, uint64_t inode) {
         tracked_fds = grown;
         tracked_cap = next;
     }
-    tracked_fds[tracked_count++] = (TrackedFd){fd, device, inode};
+    tracked_fds[tracked_count++] = (TrackedFd){fd, device, inode, follow};
     pthread_mutex_unlock(&track_lock);
+}
+
+static int track_follow(int fd) {
+    int follow = 1;
+    pthread_mutex_lock(&track_lock);
+    for (size_t i = 0; i < tracked_count; i++) {
+        if (tracked_fds[i].fd == fd) {
+            follow = tracked_fds[i].follow;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&track_lock);
+    return follow;
 }
 
 static void track_del(int fd) {
@@ -167,7 +182,7 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
             if (stat(parent, &pst) || !(pst.st_mode & 0222)) id->writable = 0;
         }
     }
-    track_add(fd, id->device, id->inode);
+    track_add(fd, id->device, id->inode, follow);
     return fd;
 }
 
@@ -175,6 +190,7 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
     char p[PATH_MAX];
     struct stat st;
     if (!path(p, s, n)) return -8;
+    int follow = track_follow(fd);
     while (len) {
         ssize_t nr = read(fd, out, len);
         if (nr < 0 && errno == EINTR) continue;
@@ -182,7 +198,9 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
         if (!nr) return -6;
         out += nr; len -= (size_t)nr;
     }
-    if (fstat(fd, &st) || !same(*id, identity(st, 0)) || stat(p, &st) || !same(*id, identity(st, 0))) return -6;
+    if (fstat(fd, &st) || !same(*id, identity(st, 0)) ||
+        (follow ? stat(p, &st) : lstat(p, &st)) || !S_ISREG(st.st_mode) ||
+        !same(*id, identity(st, 0))) return -6;
     return 0;
 }
 

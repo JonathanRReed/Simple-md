@@ -66,6 +66,7 @@ typedef struct {
     HANDLE h;
     uint64_t device, inode;
     int is_reader;
+    int follow;
     int removed;
     wchar_t hint_drive;
 } HandleSlot;
@@ -74,11 +75,11 @@ static SRWLOCK slot_lock = SRWLOCK_INIT;
 static HandleSlot *slots;
 static size_t slot_cap;
 
-static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, wchar_t hint_drive) {
+static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, int follow, wchar_t hint_drive) {
     AcquireSRWLockExclusive(&slot_lock);
     for (size_t i = 1; i < slot_cap; i++) {
         if (!slots[i].h || slots[i].h == INVALID_HANDLE_VALUE) {
-            slots[i] = (HandleSlot){h, device, inode, is_reader, 0, hint_drive};
+            slots[i] = (HandleSlot){h, device, inode, is_reader, follow, 0, hint_drive};
             ReleaseSRWLockExclusive(&slot_lock);
             return (int)i;
         }
@@ -93,9 +94,17 @@ static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, 
     size_t idx = slot_cap ? slot_cap : 1;
     slots = grown;
     slot_cap = next;
-    slots[idx] = (HandleSlot){h, device, inode, is_reader, 0, hint_drive};
+    slots[idx] = (HandleSlot){h, device, inode, is_reader, follow, 0, hint_drive};
     ReleaseSRWLockExclusive(&slot_lock);
     return (int)idx;
+}
+
+static int slot_follow(int fd) {
+    if (fd <= 0) return 1;
+    AcquireSRWLockShared(&slot_lock);
+    int follow = (size_t)fd < slot_cap && slots[fd].h ? slots[fd].follow : 1;
+    ReleaseSRWLockShared(&slot_lock);
+    return follow;
 }
 
 static int slot_has_open(uint64_t device, uint64_t inode) {
@@ -137,7 +146,7 @@ static HANDLE slot_take(int fd) {
     HANDLE h = INVALID_HANDLE_VALUE;
     if ((size_t)fd < slot_cap && slots[fd].h) {
         h = slots[fd].h;
-        slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0};
+        slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0, 0};
     }
     ReleaseSRWLockExclusive(&slot_lock);
     return h;
@@ -497,7 +506,7 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
         return prc;
     }
     id->writable = (uint64_t)check_writable(wpath, target, attrs);
-    int fd = slot_alloc(h, id->device, id->inode, 1, hint_drive);
+    int fd = slot_alloc(h, id->device, id->inode, 1, follow, hint_drive);
     if (fd < 0) {
         CloseHandle(h);
         return fd;
@@ -510,10 +519,11 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
     if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
     HANDLE h = slot_get(fd);
     if (h == INVALID_HANDLE_VALUE) return -9;
+    DWORD rflags = slot_follow(fd) ? 0 : FILE_FLAG_OPEN_REPARSE_POINT;
     HANDLE rd = ReOpenFile(h, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
     if (rd == INVALID_HANDLE_VALUE) {
         rd = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                         NULL, OPEN_EXISTING, 0, NULL);
+                         NULL, OPEN_EXISTING, rflags, NULL);
         if (rd == INVALID_HANDLE_VALUE) return win_error(GetLastError());
     }
     Identity check;
@@ -538,7 +548,7 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
     CloseHandle(rd);
     if (!ok_rd || !identify_handle(h, &a, NULL) || !same(*id, a)) return -6;
     HANDLE named = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                               NULL, OPEN_EXISTING, 0, NULL);
+                               NULL, OPEN_EXISTING, rflags, NULL);
     if (named == INVALID_HANDLE_VALUE) return -6;
     int ok = identify_handle(named, &b, NULL) && same(*id, b);
     CloseHandle(named);
@@ -587,7 +597,7 @@ int smd_create(const char *s, size_t n) {
         cdev = (uint64_t)cfi.dwVolumeSerialNumber;
         cino = ((uint64_t)cfi.nFileIndexHigh << 32) | cfi.nFileIndexLow;
     }
-    int fd = slot_alloc(h, cdev, cino, 0, 0);
+    int fd = slot_alloc(h, cdev, cino, 0, 0, 0);
     if (fd < 0) {
         CloseHandle(h);
         DeleteFileW(wpath);
@@ -999,7 +1009,7 @@ int smd_claim(const char *s, size_t n) {
         CloseHandle(h);
         return -2;
     }
-    int fd = slot_alloc(h, id.device, id.inode, 0, 0);
+    int fd = slot_alloc(h, id.device, id.inode, 0, 0, 0);
     if (fd < 0) {
         CloseHandle(h);
         return fd;
@@ -1333,7 +1343,7 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
         CloseHandle(lh);
         return status;
     }
-    int fd = slot_alloc(lh, 0, 0, 0, 0);
+    int fd = slot_alloc(lh, 0, 0, 0, 0, 0);
     if (fd < 0) {
         CloseHandle(lh);
         return fd;
