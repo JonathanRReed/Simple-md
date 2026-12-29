@@ -7,9 +7,9 @@ struct WinWatch {
     wstring path;
     wstring dir;
     wstring leaf;
-    HANDLE file_h = INVALID_HANDLE_VALUE;
     u64 dev = 0;
     u64 ino = 0;
+    u64 created = 0;
     HANDLE dir_h = INVALID_HANDLE_VALUE;
     HANDLE stop_ev = nullptr;
     HANDLE thread = nullptr;
@@ -75,7 +75,6 @@ static void stop_watch(const std::shared_ptr<WinWatch> &w) {
     }
     if (w->stop_ev) { CloseHandle(w->stop_ev); w->stop_ev = nullptr; }
     if (w->dir_h != INVALID_HANDLE_VALUE) { CloseHandle(w->dir_h); w->dir_h = INVALID_HANDLE_VALUE; }
-    if (w->file_h != INVALID_HANDLE_VALUE) { CloseHandle(w->file_h); w->file_h = INVALID_HANDLE_VALUE; }
 }
 
 extern "C" void sm_unwatch(int32_t id) {
@@ -100,19 +99,23 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     wstring leaf = full.substr(sep + 1);
     if (leaf.empty()) return;
 
-    HANDLE fh = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    u64 fdev = 0, fino = 0;
-    if (fh != INVALID_HANDLE_VALUE) {
-        BY_HANDLE_FILE_INFORMATION info{};
-        if (GetFileType(fh) != FILE_TYPE_DISK || !GetFileInformationByHandle(fh, &info) ||
-            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+    // Record the file identity (dev, ino, creation time) for document watches (id > 0)
+    // and close the file handle immediately so we never block atomic MoveFileExW
+    // replacements by external editors or config saves. sm_moved re-opens by FileId.
+    u64 fdev = 0, fino = 0, fcreated = 0;
+    if (id > 0) {
+        HANDLE fh = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (fh != INVALID_HANDLE_VALUE) {
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (GetFileType(fh) == FILE_TYPE_DISK && GetFileInformationByHandle(fh, &info) &&
+                !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+                fdev = u64(info.dwVolumeSerialNumber);
+                fino = (u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+                fcreated = (u64(info.ftCreationTime.dwHighDateTime) << 32) | info.ftCreationTime.dwLowDateTime;
+            }
             CloseHandle(fh);
-            fh = INVALID_HANDLE_VALUE;
-        } else {
-            fdev = u64(info.dwVolumeSerialNumber);
-            fino = (u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
         }
     }
 
@@ -120,8 +123,8 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     {
         std::lock_guard<std::mutex> guard(watch_lock);
         auto it = watches.find(id);
-        if (fh == INVALID_HANDLE_VALUE && id > 0 && it != watches.end() &&
-            it->second->file_h != INVALID_HANDLE_VALUE && !_wcsicmp(it->second->path.c_str(), full.c_str())) {
+        if (!fino && id > 0 && it != watches.end() &&
+            it->second->ino != 0 && !_wcsicmp(it->second->path.c_str(), full.c_str())) {
             return;
         }
         if (it != watches.end()) {
@@ -137,9 +140,9 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     w->path = full;
     w->dir = dir;
     w->leaf = leaf;
-    w->file_h = fh;
     w->dev = fdev;
     w->ino = fino;
+    w->created = fcreated;
     w->dir_h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
@@ -162,15 +165,10 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
     auto it = watches.find(id);
     if (it == watches.end()) return 0;
     auto &w = it->second;
-    if (w->file_h == INVALID_HANDLE_VALUE || _wcsicmp(w->path.c_str(), full.c_str())) return 0;
+    if (!w->ino || _wcsicmp(w->path.c_str(), full.c_str())) return 0;
+    if (w->dev != dev || w->ino != ino) return 0;
     DWORD attrs = GetFileAttributesW(full.c_str());
     if (attrs != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) return 0;
-    BY_HANDLE_FILE_INFORMATION info{};
-    if (!GetFileInformationByHandle(w->file_h, &info) || info.nNumberOfLinks != 1 ||
-        w->dev != dev || w->ino != ino ||
-        ((u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow) != ino)
-        return 0;
-    HANDLE query_h = w->file_h;
     HANDLE fresh = INVALID_HANDLE_VALUE;
     if (w->opened.size() >= 3 && w->opened[1] == L':') {
         wchar_t vol_root[4] = {w->opened[0], L':', L'\\', 0};
@@ -186,11 +184,15 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
             fresh = OpenFileById(vh, &fid, FILE_READ_ATTRIBUTES,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, 0);
             CloseHandle(vh);
-            if (fresh != INVALID_HANDLE_VALUE) query_h = fresh;
         }
     }
-    auto real = final_path(query_h, w->opened);
-    if (fresh != INVALID_HANDLE_VALUE) CloseHandle(fresh);
+    if (fresh == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION info{};
+    bool same_id = GetFileInformationByHandle(fresh, &info) && info.nNumberOfLinks == 1 &&
+                   ((u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow) == ino &&
+                   (((u64(info.ftCreationTime.dwHighDateTime) << 32) | info.ftCreationTime.dwLowDateTime) == w->created);
+    auto real = same_id ? final_path(fresh, w->opened) : wstring{};
+    CloseHandle(fresh);
     if (real.size() <= 3 || !local(real)) return 0;
     auto pos = real.rfind(L'/');
     if (pos == wstring::npos || pos + 1 >= real.size() || real[pos + 1] == L'.') return 0;

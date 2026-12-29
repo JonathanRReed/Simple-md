@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as work:
     note.write_bytes(source)
     profile = root / "profile"
     profile.mkdir()
-    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), WINEDEBUG="-all")
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), WINEDEBUG="-all")
 
     def run(*args):
         result = subprocess.run(
