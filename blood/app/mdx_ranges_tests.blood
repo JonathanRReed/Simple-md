@@ -106,7 +106,11 @@ test "MDX clicks wait for repairs and ignore task-shaped text in module strings"
         let t=markdown.parse(source,markdown.Options.for_path("a.mdx"))
         defer t.close()
         let plan=task_changes(t,d.text(),0,d.text().line_count()-1,true)
-        if source.starts_with("-") { assert plan.changes.is_empty() }
+        if source.starts_with("-") {
+            assert plan.changes.is_empty()
+            let command=task_changes(t,d.text(),0,d.text().line_count()-1)
+            assert command.changes.len()==1 && command.changes[0].from==3 && command.changes[0].text=="x"
+        }
         else { assert plan.changes.len()==1 && plan.changes[0].from==source.find("[ ] Actual")?+1 }
     }
 }

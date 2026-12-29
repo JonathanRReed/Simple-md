@@ -216,7 +216,9 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         } else { p.tell("No section at the caret.") }
         return
     }
-    let block=tag==HEADING || tag==TASK || (tag>=BODY && tag<=FOOTNOTE)
+    // Toggle Task has its own MDX boundaries. It can edit the checked
+    // prefix without touching the broken expression or anything after it.
+    let block=tag==HEADING || (tag>=BODY && tag<=FOOTNOTE)
     let inline_style=a!=b && (tag==BOLD || tag==ITALIC || tag==STRIKE || tag==INLINE_CODE)
     if (block || inline_style) && s.tree().options.mdx && p.page.mdx_failed() {
         return p.tell("Couldn’t check the MDX for this edit.")
