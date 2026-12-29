@@ -15,3 +15,6 @@ for layout in (92, 193):
                            "key 27 0", "menu 192", "split closed", "at Hill", "menu 194", "choices pin-1.md"])])
     prove([("detach", notes, ["open {1}", f"menu {layout}", "menu 93", "menu 104", "host-count 2",
                               "source-bytes Coast"])])
+    prove([("replace", ["Spare", "boat boat", "Hill"], ["open {1}", "open {2}", f"menu {layout}",
+            "menu 93", "menu 14", "type boat", "right-match 2 0", "menu 101", "at-right Spare",
+            "focused-reader {2}", "find-focus 0", "menu 14", "find-query boat", "match 0 0"])])
