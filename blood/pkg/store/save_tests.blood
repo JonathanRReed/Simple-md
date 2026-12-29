@@ -488,7 +488,7 @@ test "accents, emoji, trailing dots or spaces, reserved names and case pairs" {
             assert (try create("$root/fresh.", shot2)) is .Err(.InvalidPath)
             assert (try create("$root/fresh ", shot2)) is .Err(.InvalidPath)
             assert (try open("$root/fresh")) is .Err(.Missing)
-            for bad in ["$root/NUL.md", "$root/CON.md", "$root/aux", "$root/COM1.md", "$root/lpt9.txt",
+            for bad in ["$root/NUL.md", "$root/NUL .md", "$root/CON.md", "$root/CON .txt", "$root/aux", "$root/COM1.md", "$root/lpt9.txt",
                         "é:/note.md", "$root/bad\nname.md", "\\\\server\\share\\a.md"] {
                 assert (try create(bad, shot)) is .Err(.InvalidPath)
                 assert (try open(bad)) is .Err(.InvalidPath)
@@ -551,6 +551,18 @@ test "long paths beyond 1024 bytes open, save, watch and journal on Linux and Wi
         let draft = recover(log)?
         defer draft.close()?
         assert draft.path == path && draft.doc.text().bytes(0, 10) == std.bytes.of_str("deeper")
+
+        // Also test the 225-239 char boundary where the file path itself is < 240 chars
+        // while temp siblings (.simplemd-<16>/old) cross Windows's 248-char directory MAX_PATH.
+        let bdir = root.clone()
+        while bdir.len() + 30 < 230 {
+            bdir = "$bdir/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            std.sys.Fs.make_dir_all(bdir)?
+        }
+        let bpath = "$bdir/note.md"
+        create(bpath, s1)?
+        let _ = save(open(bpath)?, s2)?
+        assert open(bpath)?.bytes == std.bytes.of_str("deeper")
     }
 }
 
