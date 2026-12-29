@@ -447,7 +447,7 @@ static int check_writable(const wchar_t *wpath, const char *resolved_utf8, DWORD
     return 1;
 }
 
-static int make_private_sd(SECURITY_DESCRIPTOR *sd, PACL *dacl_out) {
+static int make_private_sd(SECURITY_DESCRIPTOR *sd, PACL *dacl_out, int inherit) {
     *dacl_out = NULL;
     HANDLE tok = NULL;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return 0;
@@ -465,7 +465,7 @@ static int make_private_sd(SECURITY_DESCRIPTOR *sd, PACL *dacl_out) {
     memset(&ea, 0, sizeof ea);
     ea.grfAccessPermissions = GENERIC_ALL;
     ea.grfAccessMode = SET_ACCESS;
-    ea.grfInheritance = NO_INHERITANCE;
+    ea.grfInheritance = inherit ? SUB_CONTAINERS_AND_OBJECTS_INHERIT : NO_INHERITANCE;
     ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
     ea.Trustee.ptstrName = (LPWSTR)user->User.Sid;
@@ -633,7 +633,7 @@ int smd_create(const char *s, size_t n) {
     SECURITY_DESCRIPTOR sd;
     PACL dacl = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
-    if (!make_private_sd(&sd, &dacl)) return -2;
+    if (!make_private_sd(&sd, &dacl, 0)) return -2;
     sa.lpSecurityDescriptor = &sd;
     HANDLE h = CreateFileW(wpath,
                            GENERIC_READ | GENERIC_WRITE | WRITE_DAC | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
@@ -1156,7 +1156,7 @@ int smd_private(const char *s, size_t n) {
     SECURITY_DESCRIPTOR sd;
     PACL dacl = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
-    if (!make_private_sd(&sd, &dacl)) return -2;
+    if (!make_private_sd(&sd, &dacl, 1)) return -2;
     sa.lpSecurityDescriptor = &sd;
     BOOL created = CreateDirectoryW(wpath, &sa);
     DWORD err = created ? 0 : GetLastError();
@@ -1386,7 +1386,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     SECURITY_DESCRIPTOR sd;
     PACL dacl = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
-    if (make_private_sd(&sd, &dacl)) sa.lpSecurityDescriptor = &sd;
+    if (make_private_sd(&sd, &dacl, 1)) sa.lpSecurityDescriptor = &sd;
     int created = 0;
     for (int attempt = 0; attempt < 8; attempt++) {
         uint64_t nonce = smd_nonce();
@@ -1456,7 +1456,7 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     SECURITY_DESCRIPTOR lsd;
     PACL ldacl = NULL;
     SECURITY_ATTRIBUTES lsa = {sizeof lsa, NULL, FALSE};
-    if (make_private_sd(&lsd, &ldacl)) lsa.lpSecurityDescriptor = &lsd;
+    if (make_private_sd(&lsd, &ldacl, 0)) lsa.lpSecurityDescriptor = &lsd;
     HANDLE lh = CreateFileW(lock_path, GENERIC_READ | GENERIC_WRITE,
                             FILE_SHARE_READ | FILE_SHARE_WRITE,
                             lsa.lpSecurityDescriptor ? &lsa : NULL,
