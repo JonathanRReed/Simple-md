@@ -351,6 +351,19 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             let er = d.kind=="erDiagram"
             let first = cap(mut d,e.head_from,start,side,sign,col,relation_space(before(op,"--"),er))
             let last = cap(mut d,e.head_to,end,side,back,col,relation_space(after(op,"--"),er))
+            // When a branch leaves one slope and bends across the nose
+            // of a diamond, first take it clear of the entire outline.
+            if !t.looped && !t.points.is_empty() && u<n && g.nodes[u].shape==.Diamond {
+                let face = b.rects[u]
+                let delta = along(t.points[0],!h)-along(first,!h)
+                if delta*a<0.0 {
+                    let tip = along(face.center(),h)+sign*((if h { face.w } else { face.h })/2.0+2.0)
+                    if (tip-along(first,h))*sign>0.0 && (along(t.points[0],h)-tip)*sign>2.0 {
+                        bend(mut d.scene,h,along(first,h),along(first,!h),tip,along(first,!h),group,stroke)
+                        first = point(h,tip,along(first,!h))
+                    }
+                }
+            }
             if g.multiplicities && !t.looped && std.f32.abs(along(end,h)-along(start,h))>=100.0 {
                 // Leave a short straight stem for a number beside the marker.
                 let stem=std.num.max(26.0,st.font_pt*1.5+8.0)

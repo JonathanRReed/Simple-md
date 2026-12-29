@@ -237,6 +237,11 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     width = std.num.max(width+gaps[n]+q.depth.to_f32()*10.0,widest+q.depth.to_f32()*20.0)
     d.scene.width = width
     let top = q.margin_y+band
+    let heading = band==0.0 && !q.events.is_empty() && q.events[0].kind=="title"
+    if heading {
+        let title = q.events[0]
+        top = multiline(mut d,m,title.at,title.text,width/2.0,8.0,st.text,size,1000)+q.margin_y
+    }
     let y = top+height+if compact { 8.0 } else { 22.0 }
     let frames: Vec<FrameSpan> = []
     let badges: Vec<mermaid.Fill> = []
@@ -313,7 +318,17 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 if xs[j]>=x-w/2.0 && xs[j]<=x+w/2.0 { blocked[j].push(mermaid.Rect.new(x,y,w,bottom-y)) }
             }
             y = bottom+14.0
-        } else if e.kind=="title" { y = multiline(mut d,m,e.at,e.text,width/2.0,y,st.text,size,g)+10.0 }
+        } else if e.kind=="title" {
+            if k==0 && heading { continue }
+            let w = seq_width(e.text,m,size)+16.0
+            let bottom = multiline(mut d,m,e.at,e.text,width/2.0,y+4.0,st.text,size,g)+4.0
+            let r = mermaid.Rect.new((width-w)/2.0,y,w,bottom-y)
+            box(mut d,r.x,y,w,r.h,st.surface,2.0)
+            for j in 0..n {
+                if xs[j]>=r.x && xs[j]<=r.right() { blocked[j].push(r) }
+            }
+            y = bottom+10.0
+        }
         else if e.kind=="end" {
             let frame = frames.pop() ?? { continue }
             if frame.fill is .Some(index) {

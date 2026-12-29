@@ -40,16 +40,14 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             return }
         // Shift the caption along its own row before giving up. Keep
         // the component point under the label and inside the reserved box.
-        let placed = false
-        for delta in [0.0f32,w/2.0-8.0,8.0-w/2.0] {
+        let placed = for delta in [0.0f32,w/2.0-8.0,8.0-w/2.0] {
             label.x = p.x-w/2.0+delta
             if label.x<20.0 || label.right()>672.0 { continue }
             let clear = for prior in labels {
                 if prior.overlaps(label,0.0) { break false }
             } else { true }
-            if clear { placed = true
-                break }
-        }
+            if clear { break true }
+        } else { false }
         if !placed { problem(mut d,r.at.line,"component labels overlap")
             return }
         labels.push(label)

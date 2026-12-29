@@ -121,3 +121,17 @@ test "diagram.stadium self loop reserves room for its multiline caption" {
         return }
     assert(r.x>d.scene.nodes[0].rect.right())
 }
+
+test "diagram.quoted bidirectional captions do not become nodes" {
+    let d = example("graph BT\nA<--\"Send -- reply\"-->B")
+    assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.scene.edges[0].head_from==.Normal && d.scene.edges[0].head_to==.Normal)
+    assert(d.scene.edges[0].label_lines[0]=="Send -- reply")
+}
+
+test "diagram.previously declared group can be nested by reference" {
+    let d = example("graph TD\nsubgraph Child\nA --> B\nend\nsubgraph Parent\nChild\nC\nend\nC --> Child")
+    assert(d.error.is_empty() && d.scene.subgraphs[1].parent==.Some(mermaid.SubgraphId.of(0)))
+    assert(d.scene.subgraphs[0].rect.contains_rect(d.scene.subgraphs[1].rect,0.1))
+    assert(example("graph TD\nsubgraph Cycle\nCycle\nend").line>0)
+}

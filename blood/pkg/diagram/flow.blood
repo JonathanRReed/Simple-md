@@ -6,6 +6,7 @@ struct Flow {
     stack: Vec<mermaid.SubgraphId> = []
     previous: Vec<u64> = []
     pending_edge: Vec<Token> = []
+    reparented: bool = false
     named: Set<str> = Set.new()
     classes: Map<str,mermaid.NodeStyle> = Map.new()
     bold: Set<str> = Set.new()
@@ -347,6 +348,16 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
         if d.line==0 { chain(mut f,mut a,ts,src,mut d) }
         return
     }
+    if !f.stack.is_empty() && f.groups.lookup(t) is .Some(child) {
+        let parent = f.stack[f.stack.len()-1]
+        if f.graph.groups[child].parent is .Some(old) {
+            if old!=parent { problem(mut d,r.at.line,"subgraph already has a parent") }
+            return
+        }
+        f.graph.groups[child].parent = .Some(parent)
+        f.reparented = true
+        return
+    }
     if key=="direction" {
         if f.stack.is_empty() { f.graph.dir = direction(rest) }
         else { f.graph.groups[f.stack[f.stack.len()-1].index()].dir = .Some(direction(rest)) }
@@ -449,6 +460,40 @@ fn resolve(mut f: Flow) {
     f.graph.nodes = move kept
 }
 
+// A standalone reference can put an earlier group inside a later one.
+// Layout and fill order both require parents before their children.
+priv fn parent_order(mut f: Flow,mut d: Drawing,a: Source) {
+    let order: Vec<(u64,u64)> = []
+    for group in f.graph.groups {
+        let depth:u64 = 0
+        let parent = group.parent
+        while parent is .Some(id) {
+            depth+=1
+            if depth>=8 {
+                problem(mut d,location(a,group.key).line,"cyclic or deeply nested subgraphs")
+                return
+            }
+            parent = f.graph.groups[id.index()].parent
+        }
+        order.push((depth,group.id.index()))
+    }
+    order.sort()
+    let old = std.mem.take(mut f.graph.groups)
+    let ids = Vec.filled(old.len(),mermaid.SubgraphId.of(0))
+    for (_,k) in order {
+        let id = mermaid.SubgraphId.of(f.graph.groups.len())
+        let group = old[k].clone()
+        group.id = id
+        ids[k] = id
+        if group.parent is .Some(p) { group.parent = .Some(ids[p.index()]) }
+        f.groups.insert(group.key.clone(),id.index())
+        f.graph.groups.push(move group)
+    }
+    for node in mut f.graph.nodes {
+        if node.subgraph is .Some(p) { node.subgraph = .Some(ids[p.index()]) }
+    }
+}
+
 fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
     let f = Flow {}
     for prop in d.items {
@@ -483,6 +528,10 @@ fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
     if !f.pending_edge.is_empty() { problem(mut d,f.pending_edge[0].at.line,"expected an arrow target") }
     if !f.stack.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected end") }
     a.rows = move rows
+    if f.reparented {
+        parent_order(mut f,mut d,a)
+        if d.line!=0 { return Graph {} }
+    }
     resolve(mut f)
     move f.graph
 }
