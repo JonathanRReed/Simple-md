@@ -62,8 +62,8 @@ int main(void) {
             0x181614,0xede7dc,0x82b4da, 0x0d1117,0xf0f6fc,0x58a6ff,
             0x002b36,0xb6c5c5,0x64bdd2, 0x000000,0xffffff,0x8fcaff
         };
-        // 29 fields matching Settings.show
-        uint32_t v[29] = {
+        // 30 fields matching Settings.show (including tab-position)
+        uint32_t v[30] = {
             0,0,0,0, 9, // appearance, light, dark, github=0, reading_size=19 (9+10)
             1,0,1,0,0,  // wrap, numbers, spelling, mode, paper
             2,95,42,    // reading face=Georgia(2), height=1.95(95), width=82(42)
@@ -71,7 +71,7 @@ int main(void) {
             0,0,0,0,    // writing_face, code_face, remote, menu_bar
             9,68,18,    // writing size=19, height=1.68, width=58
             4,55,60,    // code size=14, height=1.55, width=100
-            2           // outline depth=3 (2+1)
+            2,0         // outline depth=3 (2+1), tab_side=0 (top)
         };
         const char *cfgPath = "/tmp/fake-profile/config";
         const char *issue = "3 config problems. Line 1: Unknown setting: a.\nLine 3: Expected key = value.\nLine 7: Expected true or false for vim.";
@@ -80,7 +80,7 @@ int main(void) {
         // CFG-21: Settings is a separate NSWindow distinct from any document window.
         NSWindow *docWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,600)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-        sm_preferences(1, v, 29, colors, 24, (const uint8_t *)issue, strlen(issue),
+        sm_preferences(1, v, 30, colors, 24, (const uint8_t *)issue, strlen(issue),
             (const uint8_t *)names, strlen(names), (const uint8_t *)cfgPath, strlen(cfgPath), 0, 0);
         assert(preferences != nil && preferences.window != nil);
         assert(preferences.window != docWindow);
@@ -91,7 +91,7 @@ int main(void) {
         assert((firstWindow.styleMask & NSWindowStyleMaskMiniaturizable) == 0);
         assert([firstWindow standardWindowButton:NSWindowZoomButton].enabled == NO);
         assert(firstWindow.collectionBehavior == NSWindowCollectionBehaviorFullScreenNone);
-        sm_preferences(1, v, 29, colors, 24, (const uint8_t *)issue, strlen(issue),
+        sm_preferences(1, v, 30, colors, 24, (const uint8_t *)issue, strlen(issue),
             (const uint8_t *)names, strlen(names), (const uint8_t *)cfgPath, strlen(cfgPath), 1, 0);
         assert(preferences.window == firstWindow);
 
@@ -133,7 +133,7 @@ int main(void) {
         // CFG-17: Disable reading typography controls (4, 10, 11, 12) in GitHub style without losing values.
         for (NSNumber *idx in @[@4, @10, @11, @12]) assert(preferences.fields[idx.integerValue].enabled);
         v[3] = 1; // GitHub style ON
-        sm_preferences(0, v, 29, colors, 24, NULL, 0, (const uint8_t *)names, strlen(names),
+        sm_preferences(0, v, 30, colors, 24, NULL, 0, (const uint8_t *)names, strlen(names),
             (const uint8_t *)cfgPath, strlen(cfgPath), 2, 0);
         for (NSNumber *idx in @[@4, @10, @11, @12]) {
             NSControl *ctl = preferences.fields[idx.integerValue];
@@ -143,7 +143,7 @@ int main(void) {
             assert(settingValue(ctl) == before);
         }
         v[3] = 0; // Leave GitHub style -> re-enabled and original values intact
-        sm_preferences(0, v, 29, colors, 24, NULL, 0, (const uint8_t *)names, strlen(names),
+        sm_preferences(0, v, 30, colors, 24, NULL, 0, (const uint8_t *)names, strlen(names),
             (const uint8_t *)cfgPath, strlen(cfgPath), 2, 0);
         for (NSNumber *idx in @[@4, @10, @11, @12]) assert(preferences.fields[idx.integerValue].enabled);
         assert(settingValue(preferences.fields[4]) == 9);
