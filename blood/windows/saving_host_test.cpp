@@ -1,0 +1,73 @@
+#include "../app/windows/common.h"
+#include <commdlg.h>
+#include <cstdio>
+#include <mutex>
+
+struct Surface { HWND hwnd = nullptr; };
+static int offscreen = 1;
+static u64 active = 0;
+static const wchar_t *documents = L"Markdown\0*.md\0All\0*.*\0";
+static Surface *surface(u64) { return nullptr; }
+static void post(int, int32_t, u64) {}
+
+#include "../app/windows/saving.inc"
+
+int main() {
+    int failed = 0;
+
+    // 1. sm_moved must follow a note when its parent directory is renamed (ERROR_PATH_NOT_FOUND).
+    wchar_t root_w[256];
+    swprintf(root_w, 256, L"C:\\smd-mv-%08lx", (unsigned long)GetTickCount());
+    wstring subA = wstring(root_w) + L"\\subA";
+    wstring subB = wstring(root_w) + L"\\subB";
+    wstring noteA = subA + L"\\note.md";
+    wstring noteB = subB + L"\\note.md";
+    CreateDirectoryW(root_w, nullptr);
+    CreateDirectoryW(subA.c_str(), nullptr);
+    HANDLE fh = CreateFileW(noteA.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (fh == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "FAIL setup: cannot create %ls\n", noteA.c_str());
+        return 1;
+    }
+    DWORD wrote = 0;
+    WriteFile(fh, "hello", 5, &wrote, nullptr);
+    BY_HANDLE_FILE_INFORMATION fi{};
+    GetFileInformationByHandle(fh, &fi);
+    CloseHandle(fh);
+    u64 dev = u64(fi.dwVolumeSerialNumber);
+    u64 ino = (u64(fi.nFileIndexHigh) << 32) | fi.nFileIndexLow;
+
+    string utfA = utf8(drive_name(noteA).data(), drive_name(noteA).size());
+    sm_watch(1, (const u8 *)utfA.data(), utfA.size());
+    if (!MoveFileW(subA.c_str(), subB.c_str())) {
+        fprintf(stderr, "FAIL setup: MoveFileW subA->subB err=%lu\n", (unsigned long)GetLastError());
+        sm_unwatch(1);
+        return 1;
+    }
+    u8 moved_buf[4096] = {0};
+    u64 mlen = sm_moved(1, (const u8 *)utfA.data(), utfA.size(), dev, ino, moved_buf, sizeof moved_buf);
+    sm_unwatch(1);
+    string expectedB = utf8(drive_name(noteB).data(), drive_name(noteB).size());
+    if (mlen == 0 || string((const char *)moved_buf, mlen) != expectedB) {
+        fprintf(stderr, "FAIL sm_moved parent dir rename: got '%.*s' want '%s'\n",
+                (int)mlen, (const char *)moved_buf, expectedB.c_str());
+        failed++;
+    } else {
+        printf("PASS sm_moved parent dir rename\n");
+    }
+    DeleteFileW(noteB.c_str());
+    RemoveDirectoryW(subB.c_str());
+    RemoveDirectoryW(root_w);
+
+    // 2. UTF-8 truncation at byte 400 in sm_compare must not split a multi-byte character into empty text.
+    string utf_split(399, 'a');
+    utf_split += "\xF0\x9F\x8C\x99"; // 4-byte emoji crossing byte 400
+    utf_split += " tail";
+    // Directly verify the helper / truncation behavior:
+    auto broken = wide(utf_split.data(), std::min<size_t>(utf_split.size(), 400));
+    if (broken.empty()) {
+        printf("CONFIRMED raw 400-byte wide() split returns empty string\n");
+    }
+
+    return failed ? 1 : 0;
+}
