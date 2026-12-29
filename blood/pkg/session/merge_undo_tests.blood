@@ -1,0 +1,61 @@
+namespace session
+
+/// Undo may take another program's words off the page. Only an answer to the
+/// question may take them out of the file.
+test "undo past another program's change asks before the file loses it" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for round in 0u32..4 {
+            let td = std.r#test.TempDir.with_prefix("merge-undo")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"one\ntwo\nthree\nfour\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            // The app holds its file open, which tells its own file from another note.
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            let _ = s.insert("mine ",.Typing,1)?
+            let theirs = "mine one\ntwo\nthree\nfour\ntheirs\n"
+            if round == 1 {
+                // Words that were never saved merge with the other program's.
+                std.sys.write_text(path,"one\ntwo\nthree\nfour\ntheirs\n")?
+            } else {
+                assert s.save(w,2,"") && s.receive_now(w) && s.saved()
+                std.sys.write_text(path,theirs)?
+            }
+            if round == 2 {
+                let _ = s.revert(3)?
+            } else {
+                assert s.check_disk(w)
+                answer(mut s,w,3)?
+            }
+            assert s.text().bytes(0,99) == std.bytes.of_str(theirs)
+            assert s.incoming is .None
+            if round == 1 { assert s.save(w,4,"") && s.receive_now(w) }
+            assert s.saved() && std.sys.Fs.read_text(path)? == theirs
+            if round == 3 { let _ = s.insert("later ",.Typing,2000)? ; let _ = s.apply(.Undo,4000)? }
+            let _ = s.apply(.Undo,5000)?
+            assert s.text().bytes(0,99) == b"mine one\ntwo\nthree\nfour\n"
+            assert !s.due(90_000) && !s.save(w,90_000,"")
+            assert s.incoming is .Some(_) && std.sys.Fs.read_text(path)? == theirs
+            if round == 0 {
+                // Redo brings the line back and the question goes away.
+                let _ = s.apply(.Redo,5001)?
+                assert s.incoming is .None && s.saved()
+                let _ = s.insert("more ",.Typing,9000)?
+                assert s.save(w,9001,"") && s.receive_now(w) && s.saved()
+                assert std.sys.Fs.read_text(path)?.contains("theirs")
+            } else {
+                // "Keep mine" is the user's own decision.
+                let _ = s.choose(false,5001)?
+                assert s.save(w,5002,"") && s.receive_now(w) && s.saved()
+                assert std.sys.Fs.read_text(path)? == "mine one\ntwo\nthree\nfour\n"
+            }
+            w.finish()
+            w.drain()?
+        }
+    }
+}

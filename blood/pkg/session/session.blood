@@ -30,8 +30,8 @@ pub linear struct Session {
     // The ticket and start of the disk check that still counts.
     priv check: u64 = 0
     priv check_since: Option<u64> = .None
-    // The state right after another document took over this file's name. Undo
-    // past it brings back the earlier document, so the user has to choose.
+    // The state right after another program's text came in. Undo past it brings
+    // back a version without that text, so the user has to choose.
     priv taken: Option<u64> = .None
     priv held: bool = false
     pub log: str
