@@ -83,7 +83,7 @@ pub fn drafts(dir: str) -> Vec<str> needs { Disk, std.sys.Fs } fails { Problem, 
     let paths: Vec<str> = []
     for entry in std.sys.Fs.list(dir)? {
         if entry.name.starts_with("draft-") && entry.name.ends_with(".smd") {
-            paths.push("$dir/${entry.name}")
+            paths.push(child_path(dir, entry.name))
         }
     }
     paths

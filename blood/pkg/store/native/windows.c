@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <wchar.h>
 #include <wctype.h>
 
@@ -66,18 +67,18 @@ typedef struct {
     uint64_t device, inode;
     int is_reader;
     int removed;
-    int keep_drive;
+    wchar_t hint_drive;
 } HandleSlot;
 
 static SRWLOCK slot_lock = SRWLOCK_INIT;
 static HandleSlot *slots;
 static size_t slot_cap;
 
-static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, int keep_drive) {
+static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, wchar_t hint_drive) {
     AcquireSRWLockExclusive(&slot_lock);
     for (size_t i = 1; i < slot_cap; i++) {
         if (!slots[i].h || slots[i].h == INVALID_HANDLE_VALUE) {
-            slots[i] = (HandleSlot){h, device, inode, is_reader, 0, keep_drive};
+            slots[i] = (HandleSlot){h, device, inode, is_reader, 0, hint_drive};
             ReleaseSRWLockExclusive(&slot_lock);
             return (int)i;
         }
@@ -92,7 +93,7 @@ static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, 
     size_t idx = slot_cap ? slot_cap : 1;
     slots = grown;
     slot_cap = next;
-    slots[idx] = (HandleSlot){h, device, inode, is_reader, 0, keep_drive};
+    slots[idx] = (HandleSlot){h, device, inode, is_reader, 0, hint_drive};
     ReleaseSRWLockExclusive(&slot_lock);
     return (int)idx;
 }
@@ -149,8 +150,10 @@ static int has_dot_segments(const wchar_t *p) {
     return 0;
 }
 
-// Convert UTF-8 path (slash path on current drive, drive-letter path, or relative)
-// into a Win32 wide path, using the \\?\ extended prefix for long paths (> 240 chars).
+// Convert UTF-8 Windows path (drive-letter path X:/... or X:\..., or relative when
+// !require_abs) into a Win32 wide path, using the \\?\ extended prefix for long paths (> 240 chars).
+// Bare root-relative paths (/foo), UNC shares (//server/share), and drive-relative names (D:foo)
+// are rejected so a path can never silently land on the wrong drive.
 static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int require_abs) {
     if (!n || n >= 32760 || memchr(s, 0, n)) return 0;
     wchar_t raw[32768];
@@ -163,14 +166,12 @@ static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int r
         if (c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') return 0;
         if (c == L':' && !(has_drive && i == 1)) return 0;
     }
-    if (wlen >= 2 && (raw[0] == L'/' || raw[0] == L'\\') && (raw[1] == L'/' || raw[1] == L'\\')) return 0;
-    if (require_abs && raw[0] != L'/' && !has_drive) return 0;
+    if (raw[0] == L'/' || raw[0] == L'\\') return 0;
+    if (require_abs && !has_drive) return 0;
+    if (has_drive) raw[0] = towupper(raw[0]);
     for (int i = 0; i < wlen; i++) {
         if (raw[i] == L'/') raw[i] = L'\\';
     }
-    wchar_t cwd[32768];
-    DWORD cwd_len = GetCurrentDirectoryW(32768, cwd);
-    if (cwd_len < 3 || cwd_len >= 32768 || cwd[1] != L':') return 0;
 
     wchar_t full[32768];
     size_t flen = 0;
@@ -178,15 +179,10 @@ static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int r
         if ((size_t)wlen + 8 >= cap) return 0;
         memcpy(full, raw, ((size_t)wlen + 1) * sizeof(wchar_t));
         flen = (size_t)wlen;
-    } else if (raw[0] == L'\\' && !has_dot_segments(raw)) {
-        if ((size_t)wlen + 8 >= cap) return 0;
-        full[0] = cwd[0];
-        full[1] = L':';
-        memcpy(full + 2, raw, ((size_t)wlen + 1) * sizeof(wchar_t));
-        flen = (size_t)wlen + 2;
     } else {
         DWORD got = GetFullPathNameW(raw, 32760, full, NULL);
-        if (!got || got >= 32760) return 0;
+        if (!got || got >= 32760 || got < 3 || !iswalpha(full[0]) || full[1] != L':' || full[2] != L'\\') return 0;
+        full[0] = towupper(full[0]);
         flen = got;
     }
     // Strip trailing backslash except on drive root "X:\"
@@ -254,24 +250,59 @@ static size_t handle_final_wide_path(HANDLE h, wchar_t *out, size_t cap) {
     return 6 + chars;
 }
 
-static int handle_to_utf8_path(HANDLE h, int keep_drive, char *out, size_t cap) {
+static int handle_to_utf8_path(HANDLE h, wchar_t hint_drive, char *out, size_t cap) {
     wchar_t buf[32768];
     size_t n = handle_final_wide_path(h, buf, 32768);
-    if (n <= 7 || n >= 32768)
+    if (n < 7 || n >= 32768)
         return -8;
-    wchar_t cwd[32768];
-    DWORD cwd_len = GetCurrentDirectoryW(32768, cwd);
-    if (cwd_len < 3 || cwd_len >= 32768) return -7;
-    int same_drive = towupper(buf[4]) == towupper(cwd[0]);
-    if (!keep_drive && !same_drive) keep_drive = 1;
-    for (size_t i = 4; i < n; i++) {
-        if (buf[i] == L'\\') buf[i] = L'/';
+    wchar_t norm[32768];
+    size_t nlen = n - 4;
+    memcpy(norm, buf + 4, (nlen + 1) * sizeof(wchar_t));
+    norm[0] = towupper(norm[0]);
+    for (size_t i = 0; i < nlen; i++) {
+        if (norm[i] == L'\\') norm[i] = L'/';
     }
-    const wchar_t *start = keep_drive ? (buf + 4) : (buf + 6);
-    int wcount = (int)(n - (keep_drive ? 4 : 6));
-    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, start, wcount, NULL, 0, NULL, NULL);
+    while (nlen > 3 && norm[nlen - 1] == L'/') norm[--nlen] = 0;
+
+    // A SUBST handle can report its backing directory. Retain the alias drive only
+    // when the resolved path is actually below that drive's mapped root.
+    if (hint_drive && towupper(hint_drive) != norm[0]) {
+        wchar_t drive[3] = {towupper(hint_drive), L':', 0};
+        wchar_t dos[32768];
+        DWORD dlen = QueryDosDeviceW(drive, dos, 32768);
+        if (dlen > 4 && !wcsncmp(dos, L"\\??\\", 4)) {
+            wchar_t base[32768];
+            size_t blen = wcslen(dos + 4);
+            if (blen >= 3 && blen < 32768) {
+                memcpy(base, dos + 4, (blen + 1) * sizeof(wchar_t));
+                base[0] = towupper(base[0]);
+                for (size_t i = 0; i < blen; i++) {
+                    if (base[i] == L'\\') base[i] = L'/';
+                }
+                while (blen > 3 && base[blen - 1] == L'/') base[--blen] = 0;
+                if (nlen >= blen && !_wcsnicmp(norm, base, blen)) {
+                    wchar_t aliased[32768];
+                    if (nlen == blen) {
+                        aliased[0] = drive[0]; aliased[1] = L':'; aliased[2] = L'/'; aliased[3] = 0;
+                        memcpy(norm, aliased, 4 * sizeof(wchar_t));
+                        nlen = 3;
+                    } else if (norm[blen] == L'/') {
+                        size_t tail = nlen - blen;
+                        if (2 + tail < 32768) {
+                            aliased[0] = drive[0]; aliased[1] = L':';
+                            memcpy(aliased + 2, norm + blen, (tail + 1) * sizeof(wchar_t));
+                            memcpy(norm, aliased, (2 + tail + 1) * sizeof(wchar_t));
+                            nlen = 2 + tail;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    int len = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, norm, (int)nlen, NULL, 0, NULL, NULL);
     if (len <= 0 || (size_t)len >= cap) return -8;
-    int wrote = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, start, wcount, out, (int)cap - 1, NULL, NULL);
+    int wrote = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, norm, (int)nlen, out, (int)cap - 1, NULL, NULL);
     if (wrote <= 0) return -8;
     out[wrote] = 0;
     return 0;
@@ -313,7 +344,7 @@ static int check_writable(const wchar_t *wpath, const char *resolved_utf8, DWORD
     }
     const char *slash = strrchr(resolved_utf8, '/');
     if (slash) {
-        size_t plen = slash == resolved_utf8 ? 1 : (size_t)(slash - resolved_utf8);
+        size_t plen = (slash == resolved_utf8 + 2 && resolved_utf8[1] == ':') ? 3 : (size_t)(slash - resolved_utf8);
         wchar_t parent[32768];
         if (to_wide_path(resolved_utf8, plen, parent, 32768, 0)) {
             HANDLE dh = CreateFileW(parent, FILE_ADD_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -394,14 +425,16 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
         CloseHandle(h);
         return -7;
     }
-    int keep_drive = n >= 2 && s[1] == ':';
-    int prc = handle_to_utf8_path(h, keep_drive, target, cap);
+    wchar_t hint_drive = (n >= 3 && isalpha((unsigned char)s[0]) && s[1] == ':' && (s[2] == '/' || s[2] == '\\'))
+                             ? (wchar_t)towupper((unsigned char)s[0])
+                             : 0;
+    int prc = handle_to_utf8_path(h, hint_drive, target, cap);
     if (prc < 0) {
         CloseHandle(h);
         return prc;
     }
     id->writable = (uint64_t)check_writable(wpath, target, attrs);
-    int fd = slot_alloc(h, id->device, id->inode, 1, keep_drive);
+    int fd = slot_alloc(h, id->device, id->inode, 1, hint_drive);
     if (fd < 0) {
         CloseHandle(h);
         return fd;
@@ -844,7 +877,7 @@ int smd_locate(int fd, char *out, size_t cap) {
     AcquireSRWLockShared(&slot_lock);
     HANDLE h = (size_t)fd < slot_cap && slots[fd].h ? slots[fd].h : INVALID_HANDLE_VALUE;
     int removed = (size_t)fd < slot_cap ? slots[fd].removed : 0;
-    int keep_drive = (size_t)fd < slot_cap ? slots[fd].keep_drive : 0;
+    wchar_t hint_drive = (size_t)fd < slot_cap ? slots[fd].hint_drive : 0;
     uint64_t orig_dev = (size_t)fd < slot_cap ? slots[fd].device : 0;
     uint64_t orig_ino = (size_t)fd < slot_cap ? slots[fd].inode : 0;
     ReleaseSRWLockShared(&slot_lock);
@@ -894,7 +927,7 @@ int smd_locate(int fd, char *out, size_t cap) {
         }
         query_h = fresh;
     }
-    int rc = handle_to_utf8_path(query_h, keep_drive, out, cap);
+    int rc = handle_to_utf8_path(query_h, hint_drive, out, cap);
     if (fresh != INVALID_HANDLE_VALUE) CloseHandle(fresh);
     if (rc < 0) return rc;
     wchar_t wpath[32768];
@@ -1066,9 +1099,10 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     wchar_t wdir[32768], lock_path[32768], pattern[32768];
     if (!to_wide_path(s, n, wdir, 32768, 0)) return -8;
     size_t dlen = wcslen(wdir);
-    if (dlen + 20 >= 32768) return -8;
-    memcpy(lock_path, wdir, dlen * sizeof(wchar_t));
-    memcpy(lock_path + dlen, L"\\.reserve.lock", 15 * sizeof(wchar_t));
+    size_t prefix = (dlen > 0 && wdir[dlen - 1] == L'\\') ? dlen - 1 : dlen;
+    if (prefix + 20 >= 32768) return -8;
+    memcpy(lock_path, wdir, prefix * sizeof(wchar_t));
+    memcpy(lock_path + prefix, L"\\.reserve.lock", 15 * sizeof(wchar_t));
     HANDLE lh = CreateFileW(lock_path, GENERIC_READ | GENERIC_WRITE,
                             FILE_SHARE_READ | FILE_SHARE_WRITE,
                             NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
@@ -1090,8 +1124,8 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
         }
         have_prior = 1;
     }
-    memcpy(pattern, wdir, dlen * sizeof(wchar_t));
-    memcpy(pattern + dlen, L"\\draft-*.smd", 13 * sizeof(wchar_t));
+    memcpy(pattern, wdir, prefix * sizeof(wchar_t));
+    memcpy(pattern + prefix, L"\\draft-*.smd", 13 * sizeof(wchar_t));
     WIN32_FIND_DATAW fdata;
     HANDLE find = FindFirstFileW(pattern, &fdata);
     int status = 0;
@@ -1101,11 +1135,11 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
             if (fdata.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
             size_t flen = wcslen(fdata.cFileName);
             if (flen < 10 || wcsncmp(fdata.cFileName, L"draft-", 6) || wcscmp(fdata.cFileName + flen - 4, L".smd")) continue;
-            if (dlen + 1 + flen + 1 >= 32768) continue;
+            if (prefix + 1 + flen + 1 >= 32768) continue;
             wchar_t fpath[32768];
-            memcpy(fpath, wdir, dlen * sizeof(wchar_t));
-            fpath[dlen] = L'\\';
-            memcpy(fpath + dlen + 1, fdata.cFileName, (flen + 1) * sizeof(wchar_t));
+            memcpy(fpath, wdir, prefix * sizeof(wchar_t));
+            fpath[prefix] = L'\\';
+            memcpy(fpath + prefix + 1, fdata.cFileName, (flen + 1) * sizeof(wchar_t));
             HANDLE fh = CreateFileW(fpath, FILE_READ_ATTRIBUTES,
                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                     NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);

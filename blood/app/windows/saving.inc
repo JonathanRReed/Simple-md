@@ -3,6 +3,7 @@
 
 struct WinWatch {
     int32_t id = 0;
+    wstring opened;
     wstring path;
     wstring dir;
     wstring leaf;
@@ -18,17 +19,11 @@ static std::mutex watch_lock;
 static std::map<int32_t, std::shared_ptr<WinWatch>> watches;
 
 static wstring to_win_abs(const u8 *raw, size_t n) {
-    auto s = wide(raw, n);
-    if (s.size() >= 3 && iswalpha(s[0]) && s[1] == L':' && (s[2] == L'/' || s[2] == L'\\')) {
-        std::replace(s.begin(), s.end(), L'/', L'\\');
-        return s;
-    }
-    if (!local(s)) return {};
-    wchar_t cwd[32768];
-    DWORD cn = GetCurrentDirectoryW(32768, cwd);
-    if (cn < 3 || cn >= 32768 || cwd[1] != L':') return {};
+    auto s = drive_name(wide(raw, n));
+    if (s.empty()) return {};
     std::replace(s.begin(), s.end(), L'/', L'\\');
-    return wstring(cwd, 2) + s;
+    if (s.size() >= 240) s = L"\\\\?\\" + s;
+    return s;
 }
 
 static DWORD WINAPI watch_worker(void *param) {
@@ -138,6 +133,7 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
 
     auto w = std::make_shared<WinWatch>();
     w->id = id;
+    w->opened = drive_name(wide(path, n));
     w->path = full;
     w->dir = dir;
     w->leaf = leaf;
@@ -176,8 +172,8 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
         return 0;
     HANDLE query_h = w->file_h;
     HANDLE fresh = INVALID_HANDLE_VALUE;
-    if (w->path.size() >= 3 && w->path[1] == L':') {
-        wchar_t vol_root[4] = {w->path[0], L':', L'\\', 0};
+    if (w->opened.size() >= 3 && w->opened[1] == L':') {
+        wchar_t vol_root[4] = {w->opened[0], L':', L'\\', 0};
         HANDLE vh = CreateFileW(vol_root, FILE_READ_ATTRIBUTES,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
@@ -193,29 +189,25 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
             if (fresh != INVALID_HANDLE_VALUE) query_h = fresh;
         }
     }
-    auto real = final_path(query_h);
+    auto real = final_path(query_h, w->opened);
     if (fresh != INVALID_HANDLE_VALUE) CloseHandle(fresh);
-    if (real.size() <= 3) return 0;
-    wchar_t cwd[32768];
-    DWORD cn = GetCurrentDirectoryW(32768, cwd);
-    if (cn < 3 || cn >= 32768 || towupper(real[0]) != towupper(cwd[0])) return 0;
-    auto slash_path = real.substr(2);
-    auto pos = slash_path.rfind(L'/');
-    if (pos == wstring::npos || pos + 1 >= slash_path.size() || slash_path[pos + 1] == L'.') return 0;
-    if (slash_path.find(L"/$Recycle.Bin") != wstring::npos || slash_path.find(L"/.Trash") != wstring::npos) return 0;
-    auto check_path = to_win_abs((const u8 *)utf8(slash_path.data(), slash_path.size()).c_str(),
-                                 utf8(slash_path.data(), slash_path.size()).size());
+    if (real.size() <= 3 || !local(real)) return 0;
+    auto pos = real.rfind(L'/');
+    if (pos == wstring::npos || pos + 1 >= real.size() || real[pos + 1] == L'.') return 0;
+    if (real.find(L"/$Recycle.Bin") != wstring::npos || real.find(L"/.Trash") != wstring::npos) return 0;
+    auto check_path = to_win_abs((const u8 *)utf8(real.data(), real.size()).c_str(),
+                                 utf8(real.data(), real.size()).size());
     HANDLE ch = CreateFileW(check_path.c_str(), FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (ch == INVALID_HANDLE_VALUE) return 0;
-    BY_HANDLE_FILE_INFORMATION ci;
+    BY_HANDLE_FILE_INFORMATION ci{};
     bool ok = GetFileInformationByHandle(ch, &ci) &&
               u64(ci.dwVolumeSerialNumber) == dev &&
               ((u64(ci.nFileIndexHigh) << 32) | ci.nFileIndexLow) == ino;
     CloseHandle(ch);
     if (!ok) return 0;
-    return copy_bytes(utf8(slash_path.data(), slash_path.size()), out, cap);
+    return copy_bytes(utf8(real.data(), real.size()), out, cap);
 }
 
 extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
@@ -288,10 +280,11 @@ extern "C" u64 sm_save_panel(const u8 *root, size_t n, const u8 *name, size_t m,
     picker.lpstrDefExt = L"md";
     picker.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_NOREADONLYRETURN;
     if (!GetSaveFileNameW(&picker)) return 0;
-    auto chosen = slash(file.data());
+    auto chosen_w = drive_name(file.data());
+    auto chosen = chosen_w.empty() ? string{} : utf8(chosen_w.data(), chosen_w.size());
     if (chosen.empty() || chosen.size() > cap) {
         if (chosen.empty())
-            MessageBoxW(picker.hwndOwner, L"Choose a file on the drive where you started SimpleMD Blood.",
+            MessageBoxW(picker.hwndOwner, L"Choose a file on a local drive. Network shares are not supported.",
                         L"SimpleMD Blood", MB_OK);
         return 0;
     }

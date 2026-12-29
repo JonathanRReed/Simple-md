@@ -75,7 +75,13 @@ fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
         // Only the capitals changed. The old name still opens this very file.
-        let same_sep = std.os.target_os() == 2u8 && base.path.replace("\\", "/") == base.resolved.replace("\\", "/")
+        let same_sep = if std.os.target_os() == 2u8 {
+            let a = base.path.replace("\\", "/")
+            let b = base.resolved.replace("\\", "/")
+            let na = if a.len() >= 3 && a.byte(1) == ':' { "${a[0..2].upper()}${a[2..a.len()]}" } else { a }
+            let nb = if b.len() >= 3 && b.byte(1) == ':' { "${b[0..2].upper()}${b[2..b.len()]}" } else { b }
+            na == nb
+        } else { false }
         if !same || (base.path != base.resolved && !same_sep) || file.resolved.lower() != base.resolved.lower() { fail .ReadOnly }
         file.path = file.resolved.clone()
     }

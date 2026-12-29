@@ -41,18 +41,30 @@ pub struct Notice {
 
 priv fn is_sep(b: u8) -> bool { b == '/' || (std.os.target_os() == 2u8 && b == '\\') }
 
-priv fn abs_path(path: str) -> bool {
-    if path.starts_with("/") { return true }
-    if std.os.target_os() != 2u8 || path.len() < 3 { return false }
+priv fn drive_path(path: str) -> bool {
+    if path.len() < 3 || path.byte(1) != ':' || !is_sep(path.byte(2)) { return false }
     let c = path.byte(0)
-    let drive = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-    drive && path.byte(1) == ':' && is_sep(path.byte(2))
+    ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) && !path[2..path.len()].contains(":")
+}
+
+priv fn abs_path(path: str) -> bool {
+    if std.os.target_os() == 2u8 {
+        return drive_path(path) || (path.starts_with("/") && !path.starts_with("//") && !path.contains(":"))
+    }
+    path.starts_with("/")
 }
 
 priv fn folder(path: str) -> str {
     let i = path.len()
     while i > 0 && !is_sep(path.byte(i - 1)) { i -= 1 }
-    if i == 0 { "." } else if i == 1 { "/" } else { path[0..i - 1].clone() }
+    if i == 0 { "." }
+    else if i == 1 { "/" }
+    else if i == 3 && drive_path(path) { "${path[0..2]}/" }
+    else { path[0..i - 1].clone() }
+}
+
+priv fn child_path(dir: str, name: str) -> str {
+    if dir.len() > 0 && is_sep(dir.byte(dir.len() - 1)) { "$dir$name" } else { "$dir/$name" }
 }
 
 priv fn encoded(shot: text.Snapshot) -> Vec<u8> fails { Problem } {
@@ -90,7 +102,7 @@ pub fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
 
 pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>) needs { Disk } fails { Problem } {
     let dir = folder(path)
-    let tmp = "$dir/.simplemd-${Disk.nonce()}"
+    let tmp = child_path(dir, ".simplemd-${Disk.nonce()}")
     let _ = stage(tmp, data, .None)?
     let staged = Disk.read(tmp,false,data.len())?
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
@@ -127,7 +139,7 @@ priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem
 /// between leaves both versions under the names of their siblings.
 priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
     let dir = folder(base.resolved)
-    let old = "$dir/simplemd-old-${Disk.nonce()}"
+    let old = child_path(dir, "simplemd-old-${Disk.nonce()}")
     Disk.publish(base.resolved, old, .Exclusive) catch { e => { Disk.remove(tmp)?; fail e } }
     if !matches(old, base.bytes, base.id) { put_back(old, base.resolved, tmp)? }
     // Fails if someone took the name or the disk is failing.
@@ -138,10 +150,15 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { D
     Disk.remove_version(old,base.id) catch { _ => fail .Conflict(old.clone()) }
 }
 
+priv fn norm_win_path(path: str) -> str {
+    let s = path.replace("\\", "/")
+    if drive_path(s) { "${s[0..2].upper()}${s[2..s.len()]}" } else { s }
+}
+
 priv fn same_path(a: str, b: str) -> bool {
     if a == b { return true }
     if std.os.target_os() != 2u8 { return false }
-    a.replace("\\", "/") == b.replace("\\", "/")
+    norm_win_path(a) == norm_win_path(b)
 }
 
 priv fn unchanged(now: File, base: File) -> bool {
@@ -181,7 +198,7 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     let dir = folder(base.resolved)
-    let tmp = "$dir/simplemd-conflict-${Disk.nonce()}"
+    let tmp = child_path(dir, "simplemd-conflict-${Disk.nonce()}")
     let data = encoded(shot)?
     let notice = stage(tmp, data, .Some(base))?
     let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
@@ -240,15 +257,15 @@ pub fn import_image(document: str, path: str) -> str needs { Disk } fails { Prob
     let src = open(path)?
     let dir = folder(document)
     let base = folder(src.resolved)
-    let start = if base == "/" { 1u64 } else { base.len()+1 }
+    let start = if base.len() > 0 && is_sep(base.byte(base.len() - 1)) { base.len() } else { base.len() + 1 }
     let name = src.resolved[start..src.resolved.len()].clone()
     let parts = name.split(".")
     if parts.len() < 2 { fail .InvalidPath }
     let ext = parts[parts.len()-1].lower()
     if ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "gif" && ext != "webp" && ext != "heic" && ext != "tiff" { fail .Unsupported }
-    if base != dir {
+    if !same_path(base, dir) {
         name = "image-${Disk.nonce()}.$ext"
-        create_bytes("$dir/$name",src.bytes)?
+        create_bytes(child_path(dir, name), src.bytes)?
     }
     name.replace("%","%25").replace(" ","%20").replace("#","%23").replace("?","%3F").replace("(","%28").replace(")","%29").replace("\n","%0A").replace("\r","%0D")
 }

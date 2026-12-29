@@ -39,7 +39,7 @@ priv fn write_draft(dir: str, fd: i32, bytes: [u8], replacing: i32) needs { Disk
 fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32) -> Journal needs { Disk } fails { Problem } {
     if !valid_path(path) { fail .InvalidPath }
     Disk.secure(dir)?
-    let log = "$dir/draft-${Disk.nonce()}.smd"
+    let log = child_path(dir, "draft-${Disk.nonce()}.smd")
     let base = encoded(shot)?
     let header = std.bytes.Bytes.new()
     let literal = !shot.text().file().bom && std.bytes.starts_with(base,b"\xEF\xBB\xBF")

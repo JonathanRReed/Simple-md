@@ -320,4 +320,48 @@ test "a draft names an absolute path, with a drive only on Windows" {
     assert valid_path("") && valid_path("/Trip.md")
     assert valid_path("C:/Trip.md") == windows && valid_path("d:\\Trip.md") == windows
     for bad in ["Trip.md","C:","C:Trip.md","1:/Trip.md","/a\u{0}b"] { assert !valid_path(bad) }
+    if windows { assert !valid_path("//server/share/Trip.md") }
+}
+
+test "a draft for D:/a.md never lands on C:/a.md" {
+    if std.os.target_os() != 2u8 { return }
+    let m = std.sync.Shared.new_mutex(DriveFs {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { DriveDisk(m) } {
+        let dc = text.Document.open(std.bytes.of_str("west"), text.Options {})?
+        defer dc.close()
+        let sc = dc.snapshot()
+        defer sc.close()
+        let dd = text.Document.open(std.bytes.of_str("east"), text.Options {})?
+        defer dd.close()
+        let sd = dd.snapshot()
+        defer sd.close()
+        create("C:/a.md", sc)?
+        create("D:/a.md", sd)?
+        let delta = dd.replace(0, 4, "west")?
+        let rec = record(dd, delta)?
+        let j = begin("C:/logs", "D:/a.md", sd)?
+        let log = j.path.clone()
+        {
+            defer j.close()?
+            j.append([rec])?
+            let _ = j.flush()?
+        }
+        let draft = recover(log.clone())?
+        let matched = if draft.disk is .Ok(found) {
+            found.resolved == "D:/a.md" && found.bytes == std.bytes.of_str("east")
+        } else { false }
+        let path_ok = draft.path == "D:/a.md"
+        // C:/a.md already holds "west", matching the recovered draft bytes, yet clear_saved
+        // must inspect D:/a.md and refuse to clear while D:/a.md still holds "east".
+        let cleared = try draft.clear_saved()
+        assert path_ok && matched && cleared is .Err(.Conflict(_))
+        let sd2 = dd.snapshot()
+        defer sd2.close()
+        let _ = save(open("D:/a.md")?, sd2)?
+        let draft2 = recover(log)?
+        draft2.clear_saved()?
+        assert open("C:/a.md")?.bytes == std.bytes.of_str("west")
+        assert open("D:/a.md")?.bytes == std.bytes.of_str("west")
+    }
 }

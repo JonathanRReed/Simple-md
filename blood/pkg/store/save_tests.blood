@@ -323,3 +323,135 @@ test "changing only capitalization preserves the inode and bytes" {
         assert moved.resolved.ends_with("/Before.md")
     }
 }
+
+priv struct DriveFile { name: str, bytes: Vec<u8>, inode: u64 }
+priv struct DriveFs {
+    next: u64 = 10
+    files: Vec<DriveFile> = []
+    open_fd: Vec<str> = []
+    synced: Vec<str> = []
+}
+priv fn DriveFs.find(f: DriveFs, name: str) -> Option<u64> {
+    for i in 0..f.files.len() { if f.files[i].name == name { return .Some(i) } }
+    .None
+}
+priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
+    fn track(_file: File) -> i32 { 1 }
+    fn locate(_fd: i32) -> str { "C:/note.md" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn nonce() -> u64 { std.sync.Shared.with_mutex(m) { mut f => f.next += 1; f.next } }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 1 }
+    fn create(path: str) -> i32 fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if path.contains("//") { fail Problem.InvalidPath }
+            if f.find(path) is .Some(_) { fail Problem.Occupied }
+            f.next += 1
+            f.files.push(DriveFile { name: path.clone(), bytes: [], inode: f.next })
+            f.open_fd.push(path.clone())
+            f.open_fd.len().to_i32()
+        }
+    }
+    fn write(fd: i32, data: [u8]) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let idx = (fd - 1).to_u64()
+            let .Some(i) = f.find(f.open_fd[idx]) else { fail Problem.Io }
+            f.files[i].bytes.push_bytes(data)
+        }
+    }
+    fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
+    fn flush(_fd: i32) {}
+    fn close(_fd: i32) {}
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if a.contains("//") || b.contains("//") { fail Problem.InvalidPath }
+            if operation is .Swap { fail Problem.Unsupported }
+            if f.find(b) is .Some(_) { fail Problem.Occupied }
+            let .Some(i) = f.find(a) else { fail Problem.Missing }
+            if operation is .Link {
+                f.files.push(DriveFile { name: b.clone(), bytes: f.files[i].bytes.clone(), inode: f.files[i].inode })
+            } else { f.files[i].name = b.clone() }
+        }
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let .Some(i) = f.find(path) else { fail Problem.Missing }
+            if f.files[i].inode != expected.inode { fail Problem.Busy }
+            let _ = try f.files.remove(i)
+        }
+    }
+    fn remove(path: str) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let .Some(i) = f.find(path) else { fail Problem.Missing }
+            let _ = try f.files.remove(i)
+        }
+    }
+    fn sync(dir: str) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if dir.len() == 2 && dir.byte(1) == ':' { fail Problem.InvalidPath }
+            f.synced.push(dir.clone())
+        }
+    }
+    fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if path.contains("//") { fail Problem.InvalidPath }
+            let .Some(i) = f.find(path) else { fail Problem.Missing }
+            let bytes = f.files[i].bytes.clone()
+            File { path: path.clone(), resolved: path.clone(), bytes: bytes.clone(),
+                id: Identity { size: bytes.len(), links: 1, writable: 1, inode: f.files[i].inode } }
+        }
+    }
+}
+
+test "drive root folder, image import and equal paths on two drives" {
+    assert folder("C:/note.md") == "C:/"
+    assert folder("C:/dir/note.md") == "C:/dir"
+    assert child_path("C:/", "a.md") == "C:/a.md"
+    assert child_path("C:/dir", "a.md") == "C:/dir/a.md"
+    if std.os.target_os() == 2u8 {
+        assert folder("D:\\note.md") == "D:/"
+        assert !abs_path("//server/share/a.md") && !abs_path("D:a.md")
+    }
+    let m = std.sync.Shared.new_mutex(DriveFs {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { DriveDisk(m) } {
+        let d1 = text.Document.open(std.bytes.of_str("west"), text.Options {})?
+        defer d1.close()
+        let s1 = d1.snapshot()
+        defer s1.close()
+        let d2 = text.Document.open(std.bytes.of_str("east"), text.Options {})?
+        defer d2.close()
+        let s2 = d2.snapshot()
+        defer s2.close()
+        create("C:/note.md", s1)?
+        create("D:/note.md", s2)?
+        assert open("C:/note.md")?.bytes == std.bytes.of_str("west")
+        assert open("D:/note.md")?.bytes == std.bytes.of_str("east")
+        let _ = d2.replace(0, 4, "east2")?
+        let s2b = d2.snapshot()
+        defer s2b.close()
+        let _ = save(open("D:/note.md")?, s2b)?
+        assert open("C:/note.md")?.bytes == std.bytes.of_str("west")
+        assert open("D:/note.md")?.bytes == std.bytes.of_str("east2")
+        create_bytes("C:/photo.png", [1, 2, 3])?
+        create_bytes("D:/other.png", [4, 5, 6])?
+        if std.os.target_os() == 2u8 {
+            assert import_image("C:/note.md", "C:/photo.png")? == "photo.png"
+            let copied = import_image("C:/note.md", "D:/other.png")?
+            assert copied.starts_with("image-") && copied.ends_with(".png")
+            assert open("C:/$copied")?.bytes == [4, 5, 6]
+        }
+        std.sync.Shared.with_mutex(m) { f =>
+            assert f.synced.contains("C:/") && f.synced.contains("D:/")
+        }
+    }
+    if std.os.target_os() == 2u8 {
+        provide { std.sys.Host, Native, Mac } {
+            assert (try open("/a.md")) is .Err(.InvalidPath)
+            assert (try open("D:a.md")) is .Err(.InvalidPath)
+            assert (try open("//server/share/a.md")) is .Err(.InvalidPath)
+        }
+    }
+}
