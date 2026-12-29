@@ -20,6 +20,7 @@ extern int smd_write(int fd, const char *data, size_t len);
 extern int smd_flush(int fd);
 extern int smd_remove(const char *s, size_t n);
 extern int smd_elsewhere(const char *s, size_t n, const Identity *id);
+extern int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op);
 
 static int test_drive_root_elsewhere(void) {
     char path[128];
@@ -70,7 +71,16 @@ static int test_drive_root_elsewhere(void) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--publish-loop") == 0) {
+        char c;
+        while (fread(&c, 1, 1, stdin) == 1) {
+            int rc = smd_publish(argv[2], strlen(argv[2]), argv[3], strlen(argv[3]), 0);
+            printf("%d\n", rc);
+            fflush(stdout);
+        }
+        return 0;
+    }
     int failed = 0;
     failed += test_drive_root_elsewhere();
     return failed ? 1 : 0;
