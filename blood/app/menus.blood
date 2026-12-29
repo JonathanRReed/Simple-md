@@ -509,7 +509,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
-    Mac.state(SHOW_DELETED, if now.reader && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })
+    Mac.state(SHOW_DELETED, if (now.reader || now.preview || (now.editing && !now.source)) && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })
     Mac.state(GIT_COMPARE, if now.saved && now.reader { 1 } else { 0 }, if now.git_compare { 1 } else { 0 })
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
     Mac.state(CLOSE_PIN,if now.pinned { 1 } else { 0 },0)

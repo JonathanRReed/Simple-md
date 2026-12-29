@@ -127,7 +127,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if t == SHOW_DELETED {
-            if state.reader && (state.changed || state.has_removals) {
+            if (state.reader || state.preview || (state.editing && !state.source)) && (state.changed || state.has_removals) {
                 p.items.push(Choice { title: if state.show_deleted { "Hide Deleted" } else { "Show Deleted" }, hint: "", tag: t })
             }
             continue

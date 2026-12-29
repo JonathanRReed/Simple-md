@@ -312,10 +312,13 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                         p.page.marks = std.mem.take(mut p.changes.marks)
                         p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                         p.page.removals = std.mem.take(mut p.changes.removals)
+                        if p.page.show_deleted { p.page.forget_all() }
                         p.changes_hash = content_hash(papers[i].content())
                         p.changes_len = papers[i].content().len()
                         p.page.mark_index = .None
                         p.removal_popup = .None
+                        p.removal_pinned = false
+                        p.removal_hover_idx = .None
                         if p.page.marks.is_empty() { p.tell("No changes") }
                     }
                     p.dirty = true
@@ -361,12 +364,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 }
             }
             p.changes = page.ChangesOnDisk {}
-            p.page.changed = .None
-            p.page.marks.clear()
-            p.page.word_marks.clear()
-            p.page.removals.clear()
-            p.page.mark_index = .None
+            p.page.clear_changes()
             p.removal_popup = .None
+            p.removal_pinned = false
+            p.removal_hover_idx = .None
             p.git_compare = false
             p.git_reason = ""
             p.git_last_good = .None
@@ -531,9 +532,12 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.page.marks = std.mem.take(mut p.changes.marks)
                     p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                     p.page.removals = std.mem.take(mut p.changes.removals)
+                    if p.page.show_deleted { p.page.forget_all() }
                     p.changes_hash = content_hash(papers[i].content())
                     p.changes_len = papers[i].content().len()
                     p.removal_popup = .None
+                    p.removal_pinned = false
+                    p.removal_hover_idx = .None
                     p.watch_retry_at = 0
                     p.watch_delay_ms = 0
                     if p.following { p.jump(true) }
@@ -1102,12 +1106,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if p.git_compare { p.git_poll_at = 1 }
             if !p.git_compare && p.changes_seen_ready && p.page.changed is .Some(_) {
                 p.changes = page.ChangesOnDisk {}
-                p.page.changed = .None
-                p.page.marks.clear()
-                p.page.word_marks.clear()
-                p.page.removals.clear()
-                p.page.mark_index = .None
+                p.page.clear_changes()
                 p.removal_popup = .None
+                p.removal_pinned = false
+                p.removal_hover_idx = .None
                 p.changes_hash = 0
                 p.changes_len = 0
                 p.dirty = true

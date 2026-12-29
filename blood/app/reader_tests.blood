@@ -25,3 +25,22 @@ test "reader refuses another edit while a mode change or permission check is pen
         assert p.can_edit_reading(office)
     }
 }
+
+test "removal popup opens directly under its word and flips directly above at the bottom edge" {
+    let anchor = page.Rect { x: 140.0, y: 120.0, w: 46.0, h: 32.0 }
+    let below = removal_popup_frame(anchor, 160.0, 30.0, 0.0, 700.0, 40.0, 500.0)
+    assert below.x == 140.0
+    assert below.y == anchor.y + anchor.h + 4.0
+    assert below.h == 30.0
+
+    // Near the bottom edge, it flips cleanly above the word.
+    let low_anchor = page.Rect { x: 140.0, y: 460.0, w: 46.0, h: 32.0 }
+    let above = removal_popup_frame(low_anchor, 160.0, 30.0, 0.0, 700.0, 40.0, 500.0)
+    assert above.x == 140.0
+    assert above.y == low_anchor.y - 30.0 - 4.0
+
+    // Near the right edge, it clamps cleanly inside the column.
+    let right_anchor = page.Rect { x: 640.0, y: 120.0, w: 40.0, h: 32.0 }
+    let clamped = removal_popup_frame(right_anchor, 160.0, 30.0, 0.0, 700.0, 40.0, 500.0)
+    assert clamped.x + clamped.w <= 692.0
+}

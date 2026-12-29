@@ -73,9 +73,11 @@ priv fn copy_shown(mut out: Shown, src: Shown, start: u32, end: u32) {
         let next = std.num.min(end, look.to)
         if m+1 < src.map.len() { next = std.num.min(next,src.map[m+1].at) }
         if next <= i { break }
-        let a = src.source_of(i, false)
-        let z = src.source_of(next, true)
-        out.add(src.text.view_of()[i.to_u64()..next.to_u64()], a, z.saturating_sub(a), look)
+        if look.bits & DELETED == 0 {
+            let a = src.source_of(i, false)
+            let z = src.source_of(next, true)
+            out.add(src.text.view_of()[i.to_u64()..next.to_u64()], a, z.saturating_sub(a), look)
+        }
         i = next
     }
 }

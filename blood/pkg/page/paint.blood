@@ -105,12 +105,16 @@ pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
         y += b.laid.height
         k += 1
     }
-    if p.blocks.is_empty() && !p.marks.is_empty() {
+    if p.blocks.is_empty() && !p.marks.is_empty() && p.removals.is_empty() {
         deletion(mut out,view_,p.left,16.0,p.theme.keyword)
     }
-    if p.show_deleted {
-        for (_, chip, _) in p.visible_removals() {
-            out.quads.push(Quad { at: chip, clip: view_, fill: solid(p.theme.keyword, 36), edge: solid(p.theme.keyword, 128), line: 1.0, radii: [4.0,4.0,4.0,4.0] })
+    if !p.show_deleted && !p.removals.is_empty() {
+        let del_rgb = p.theme.deleted_ink()
+        for vr in p.visible_removals() {
+            let hovered = if p.mouse is .Some(m) { vr.hit.holds(m.0, m.1) } else { false }
+            let alpha: u32 = if hovered { OPAQUE } else if vr.block { 195 } else { 220 }
+            let r = if vr.block { 1.0f32 } else { vr.mark.w * 0.5 }
+            out.over.push(Quad { at: vr.mark, clip: view_, fill: solid(del_rgb, alpha), edge: 0, line: 0.0, radii: [r, r, r, r] })
         }
     }
     p.paint_bar(mut out)
@@ -245,26 +249,31 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
         let m = p.marks[i]
         if m.from > b.from+size { break }
         if m.from == m.to {
+            if !p.removals.is_empty() { continue }
             if m.from < b.from || (m.from == b.from+size && m.from != p.len) { continue }
             let top = if m.from == p.len { b.laid.height } else { b.top_of(b.place + m.from-b.from) }
             deletion(mut out,clips[0],p.left,y+top,p.theme.keyword)
         } else if m.to > b.from && m.from < b.from+size {
             let a = b.place + m.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size,m.to-b.from)
-            p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.select,OPAQUE),false,mut out)
+            // Mapped word changes get ONLY the thin underline (no background box);
+            // unmapped block changes get ONLY the light tint (no underline).
+            if !has_word_mark_overlap(p.word_marks, m.from, m.to) {
+                p.paint_range(b,y,clips,shifts,a,z,solid(p.theme.select,OPAQUE),false,mut out)
+            }
             let top = b.top_of(a)
             let bottom = if z == b.place+size { b.laid.height } else { b.top_of(z-1)+p.theme.line }
             let at = Rect { x: std.num.max(p.left-10.0,1.0), y: y+top, w: 3.0, h: std.num.max(bottom-top,4.0) }
             out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.link,OPAQUE), edge: 0, line: 0.0, radii: [1.5,1.5,1.5,1.5] })
         }
     }
-    // Underline mapped word-level changes in Read mode (WATCH-13).
+    // Thin underline for mapped word-level changes (no background box).
     for wm in p.word_marks {
         if wm.from >= b.from + size { break }
         if wm.to > b.from && wm.from < b.from + size {
             let a = b.place + wm.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size, wm.to - b.from)
-            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.link, OPAQUE), mut out)
+            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.link, 210), mut out)
         }
     }
     for k in p.matches_in(b.place, b.place + size) {
@@ -280,23 +289,53 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
 
 fn Page.block_len(p: Page, b: Block) -> u64 { p.index.at(b.i).entry.len }
 
-/// Draws a crisp 2 px underline under the rendered text spans of a mapped word change.
+priv fn has_word_mark_overlap(word_marks: [Match], from: u64, to: u64) -> bool {
+    if word_marks.is_empty() { return false }
+    let lo: u64 = 0
+    let hi = word_marks.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if word_marks[mid].to <= from { lo = mid + 1 } else { hi = mid }
+    }
+    lo < word_marks.len() && word_marks[lo].from < to
+}
+
+/// Visits non-deleted sub-ranges of `[from, to)` in `shown`.
+priv fn each_real_span(shown: Shown, from: u32, to: u32, f: |u32, u32| -> ()) {
+    if from >= to { return }
+    if shown.inline_deleted.is_empty() { f(from, to); return }
+    let at = from
+    for lk in shown.looks {
+        if lk.to <= at { continue }
+        let end = std.num.min(lk.to, to)
+        if end > at && lk.bits & DELETED == 0 { f(at, end) }
+        at = end
+        if at >= to { break }
+    }
+}
+
+/// Draws a thin, calm 1.5 pt underline under the rendered text spans of a mapped word change.
 fn Page.paint_underline(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], from: u64, to: u64, color: u32, mut out: Picture) needs { Shaper } {
     let (a, z) = p.shown_range(b, from, to)
     if a >= z { return }
     for r in b.laid.rows {
         if r.to <= a || r.from >= z || y + r.top + r.height < 0.0 || y + r.top > p.height { continue }
         let i = r.area.to_u64()
-        let spans: Vec<f32> = []
-        Shaper.spans(r.text, r.line, std.num.max(a, r.from) - r.origin, std.num.min(z, r.to) - r.origin, mut spans)
-        let k: u64 = 0
-        while k + 1 < spans.len() {
-            let x0 = shifts[i] + r.x + spans[k]
-            let x1 = shifts[i] + r.x + spans[k + 1]
-            k += 2
-            if x1 > x0 {
-                let at = Rect { x: x0, y: p.snap(y + r.top + r.height) - 2.0, w: x1 - x0, h: 2.0 }
-                out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [1.0,1.0,1.0,1.0] })
+        let seg_a = std.num.max(a, r.from)
+        let seg_z = std.num.min(z, r.to)
+        let under_y = std.num.min(p.snap(y + r.base + std.num.max(p.theme.size * 0.16, 3.0)), p.snap(y + r.top + r.height) - 1.5)
+        each_real_span(b.laid.shown, seg_a, seg_z) { sa, sz =>
+            let spans: Vec<f32> = []
+            Shaper.spans(r.text, r.line, sa - r.origin, sz - r.origin, mut spans)
+            let k: u64 = 0
+            while k + 1 < spans.len() {
+                let x0 = shifts[i] + r.x + spans[k]
+                let x1 = shifts[i] + r.x + spans[k + 1]
+                k += 2
+                if x1 > x0 {
+                    let at = Rect { x: x0, y: under_y, w: x1 - x0, h: 1.5 }
+                    out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [0.75,0.75,0.75,0.75] })
+                }
             }
         }
     }
@@ -322,21 +361,25 @@ fn Page.paint_range(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], fro
     for r in b.laid.rows {
         if r.to <= a || r.from >= z || y + r.top + r.height < 0.0 || y + r.top > p.height { continue }
         let i = r.area.to_u64()
-        let spans: Vec<f32> = []
-        Shaper.spans(r.text, r.line, std.num.max(a, r.from) - r.origin, std.num.min(z, r.to) - r.origin, mut spans)
-        let k: u64 = 0
-        while k + 1 < spans.len() {
-            let x0 = shifts[i] + r.x + spans[k]
-            let x1 = shifts[i] + r.x + spans[k + 1]
-            k += 2
-            if through && z > r.to && k >= spans.len() && x1 - x0 < 1.0 { x1 = x0 + 5.0 }
-            let at = Rect { x: x0, y: p.snap(y + r.top), w: x1 - x0, h: p.snap(y + r.top + r.height) - p.snap(y + r.top) }
-            let radius: f32 = if through { 0.0 } else { 2.0 }
-            if !through {
-                at.y += r.height * 0.1
-                at.h -= r.height * 0.2
+        let seg_a = std.num.max(a, r.from)
+        let seg_z = std.num.min(z, r.to)
+        each_real_span(b.laid.shown, seg_a, seg_z) { sa, sz =>
+            let spans: Vec<f32> = []
+            Shaper.spans(r.text, r.line, sa - r.origin, sz - r.origin, mut spans)
+            let k: u64 = 0
+            while k + 1 < spans.len() {
+                let x0 = shifts[i] + r.x + spans[k]
+                let x1 = shifts[i] + r.x + spans[k + 1]
+                k += 2
+                if through && z > r.to && sz == seg_z && k >= spans.len() && x1 - x0 < 1.0 { x1 = x0 + 5.0 }
+                let at = Rect { x: x0, y: p.snap(y + r.top), w: x1 - x0, h: p.snap(y + r.top + r.height) - p.snap(y + r.top) }
+                let radius: f32 = if through { 0.0 } else { 2.0 }
+                if !through {
+                    at.y += r.height * 0.1
+                    at.h -= r.height * 0.2
+                }
+                out.quads.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [radius, radius, radius, radius] })
             }
-            out.quads.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [radius, radius, radius, radius] })
         }
     }
 }

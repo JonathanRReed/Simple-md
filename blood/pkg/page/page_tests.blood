@@ -373,7 +373,8 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         }
         assert has_deletion
 
-        // WATCH-13 & WATCH-94: word marks paint 2 px underlines and Show Deleted renders inline deletion chips without altering source.
+        // WATCH-13 & WATCH-94: word marks paint thin underlines (without a background box)
+        // and Show Deleted renders inline struck-through words in place without any red box or altering source.
         let d_word = diff_document_changes(std.bytes.of_str(old), std.bytes.of_str(now), .None, .None)
         p.marks = move d_word.marks
         p.word_marks = move d_word.word_marks
@@ -382,17 +383,25 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         p.paint(mut pic_u)
         let has_underline = false
         for q in pic_u.over {
-            if q.fill == solid(p.theme.link, OPAQUE) && q.at.h == 2.0 && q.at.w > 4.0 { has_underline = true }
+            if q.fill == solid(p.theme.link, 210) && q.at.h == 1.5 && q.at.w > 4.0 { has_underline = true }
         }
-        assert has_underline
-        p.show_deleted = true
+        let has_word_bg_box = false
+        for q in pic_u.quads {
+            if q.fill == solid(p.theme.select, OPAQUE) && q.at.w > 4.0 { has_word_bg_box = true }
+        }
+        assert has_underline && !has_word_bg_box
+        p.set_show_deleted(tree, doc.text(), true)
+        while !p.settle(tree, doc.text()) {}
         let pic_del = Picture.new()
         p.paint(mut pic_del)
-        let has_inline_chip = false
+        let has_red_box = false
+        let has_del_strike = false
         for q in pic_del.quads {
-            if q.fill == solid(p.theme.keyword, 36) && q.at.w >= 24.0 { has_inline_chip = true }
+            if q.fill == solid(p.theme.keyword, 36) { has_red_box = true }
+            if q.fill == solid(p.theme.deleted_ink(), 205) && q.at.h <= 2.0 && q.at.w > 4.0 { has_del_strike = true }
         }
-        assert has_inline_chip && doc.text().bytes(0, doc.text().len()) == std.bytes.of_str(now)
+        assert !has_red_box && has_del_strike && !p.visible_removals().is_empty()
+        assert doc.text().bytes(0, doc.text().len()) == std.bytes.of_str(now)
 
         // WATCH-93: offscreen change counts above and below viewport and nearest jump.
         let tall = ""
@@ -412,5 +421,173 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         let (ab1, bl1) = pt.offscreen_changes()
         assert ab1 == 1 && bl1 == 0
         assert pt.jump_nearest_change(tall_tree, tall_doc.text(), true) == .Some(0)
+    }
+}
+
+priv fn srgb_lin(c: u32) -> f64 {
+    let v = c.to_f64() / 255.0
+    if v <= 0.03928 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn rel_lum(rgb: u32) -> f64 {
+    0.2126 * srgb_lin((rgb >> 16) & 255) + 0.7152 * srgb_lin((rgb >> 8) & 255) + 0.0722 * srgb_lin(rgb & 255)
+}
+
+priv fn wcag_contrast(a: u32, b: u32) -> f64 {
+    let la = rel_lum(a)
+    let lb = rel_lum(b)
+    let hi = if la > lb { la } else { lb }
+    let lo = if la > lb { lb } else { la }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+test "deleted text contrast is at least 4.5:1 across all eight palettes on paper, code and table surfaces" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for family in 0..4u32 {
+            for dark in [false, true] {
+                let t = Theme.styled(dark, 1.0, Appearance { family, github: false, reading_size: 19 })
+                let del = t.deleted_ink()
+                assert wcag_contrast(del, t.back) >= 4.5
+                assert wcag_contrast(del, t.code_back) >= 4.5
+                assert wcag_contrast(del, t.table_back) >= 4.5
+            }
+        }
+    }
+}
+
+test "show deleted places words in-sentence, spaces deleted paragraphs normally, keeps reading place still, and stays invisible to selection, copy, search and voices" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let old = "# Field Notes\n\nThe quick brown fox jumps over the lazy dog in the quiet meadow.\n\nWe kept the older draft beside the new copy until the morning review.\n\nThis paragraph stays completely unchanged for calm visual balance.\n\nFinal summary line for the short afternoon walk.\n"
+        let now = "# Field Notes\n\nThe fast brown fox leaps over the dog in the quiet meadow.\n\nThis paragraph stays completely unchanged for calm visual balance.\n\nFinal summary line for the evening walk.\n"
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let before_tree = markdown.parse(old, markdown.Options.github())
+        defer before_tree.close()
+        let p = Page.open(read_document(tree, doc.text(), Theme.make(false, 1.0).measures(640.0)), Theme.make(false, 1.0), ".", 900.0, 600.0, 2.0)
+        defer p.forget_all()
+        let diff = diff_document_changes(std.bytes.of_str(old), std.bytes.of_str(now), .Some(before_tree), .Some(tree))
+        p.marks = move diff.marks
+        p.word_marks = move diff.word_marks
+        p.removals = move diff.removals
+        while !p.settle(tree, doc.text()) {}
+
+        // 1) Show Deleted OFF: quiet mark for "quick" sits inline inside the sentence (between "The" and "fast"), NOT in the margin or after the line.
+        let v_off = p.visible_removals()
+        assert v_off.len() >= 4
+        let para1_row = p.blocks[1].laid.rows[0]
+        let para1_end_x = p.left + para1_row.x + para1_row.width
+        let quick_off = v_off[0]
+        assert !quick_off.block
+        assert quick_off.mark.x > p.left + 10.0 && quick_off.mark.x < para1_end_x - 40.0
+        let voices_off = p.voices()
+        let plain_off = p.plain(tree, doc.text(), 0, doc.text().len())
+        let source_off = p.source(tree, doc.text(), 0, doc.text().len())
+
+        // 2) Show Deleted ON: "quick" stands in place before "brown" (not piled up at end of line!),
+        // and the deleted paragraph stands on its own lines with normal paragraph distance above & below.
+        p.set_show_deleted(tree, doc.text(), true)
+        while !p.settle(tree, doc.text()) {}
+        let v_on = p.visible_removals()
+        let quick_on = VisibleRemoval { index: 99, mark: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, anchor: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, hit: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, block: false }
+        let para_del = VisibleRemoval { index: 99, mark: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, anchor: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, hit: Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, block: true }
+        for vr in v_on {
+            if p.removals[vr.index].inline == "quick" { quick_on = vr }
+            if vr.block { para_del = vr }
+        }
+        assert quick_on.index != 99 && para_del.index != 99
+        let p1_on = p.blocks[1]
+        let p1_row0 = p1_on.laid.rows[0]
+        // "quick" is near the start of paragraph 1 (after "The "), NOT past the end of the line!
+        assert quick_on.anchor.x > p.left + 10.0 && quick_on.anchor.x < p.left + p1_row0.x + p1_row0.width * 0.45
+        // Deleted paragraph sits cleanly below paragraph 1 and above paragraph 2 with normal paragraph spacing (~0.9 * size).
+        let y_p1 = -p.into + p.blocks[0].laid.height
+        let p1_bottom = y_p1 + p1_on.laid.height
+        let y_p2 = p1_bottom
+        let p2_text_top = y_p2 + p.blocks[2].laid.top
+        let gap_expect = p.theme.size * 0.8
+        assert para_del.anchor.y >= p1_bottom + gap_expect
+        assert p2_text_top >= para_del.anchor.y + para_del.anchor.h + gap_expect
+
+        // 3) Caret, selection, copying, search, clicks and reading aloud NEVER count shown deleted text.
+        assert p.plain(tree, doc.text(), 0, doc.text().len()) == plain_off
+        assert p.source(tree, doc.text(), 0, doc.text().len()) == source_off
+        let voices_on = p.voices()
+        assert voices_on.len() == voices_off.len()
+        for i in 0..voices_on.len() {
+            assert voices_on[i].label == voices_off[i].label
+            assert !voices_on[i].label.contains("quick")
+            assert !voices_on[i].label.contains("older draft")
+        }
+        let search = Search.new("quick", false)
+        p.search()
+        p.search_on(tree, doc.text(), mut search, 65536)
+        assert p.matches.is_empty()
+        let search2 = Search.new("older draft", false)
+        p.search()
+        p.search_on(tree, doc.text(), mut search2, 65536)
+        assert p.matches.is_empty()
+        // Click directly inside the shown deleted word is not treated as note text or edit trigger.
+        let qx = quick_on.anchor.x + quick_on.anchor.w * 0.5
+        let qy = quick_on.anchor.y + quick_on.anchor.h * 0.5
+        assert p.under(qx, qy) is .Nothing
+        assert p.edit_start(qx, qy) is .None
+
+        // 4) Toggling Show Deleted on and off keeps the reader's current line still.
+        let p2_place = p.blocks[2].place
+        p.go(tree, doc.text(), p2_place, 48.0)
+        while !p.settle(tree, doc.text()) {}
+        let (anchor_place, anchor_down) = p.reading()
+        p.set_show_deleted(tree, doc.text(), false)
+        while !p.settle(tree, doc.text()) {}
+        let (after_off_place, after_off_down) = p.reading()
+        assert after_off_place == anchor_place && std.f32.abs(after_off_down - anchor_down) <= 1.0
+        p.set_show_deleted(tree, doc.text(), true)
+        while !p.settle(tree, doc.text()) {}
+        let (after_on_place, after_on_down) = p.reading()
+        assert after_on_place == anchor_place && std.f32.abs(after_on_down - anchor_down) <= 1.0
+    }
+}
+
+test "show deleted handles headings, lists, tables, quotes, code, RTL, long unbroken text and narrow windows" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let old = "# Old Title\n\n- First old item\n- Second item\n\n> Quoted old words here.\n\n| Col | Val |\n| --- | --- |\n| Alpha | oldval |\n\n```txt\nlet old_name = 1\n```\n\nمرحبا بالعالم القديم هنا.\n\nSupercalifragilisticexpialidociousOldTokenXYZ1234567890.\n"
+        let now = "# New Title\n\n- First new item\n- Second item\n\n> Quoted new words here.\n\n| Col | Val |\n| --- | --- |\n| Alpha | newval |\n\n```txt\nlet new_name = 1\n```\n\nمرحبا بالعالم الجديد هنا.\n\nSupercalifragilisticexpialidociousNewTokenXYZ1234567890.\n"
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let old_tree = markdown.parse(old, markdown.Options.github())
+        defer old_tree.close()
+        let theme = Theme.make(true, 1.0)
+        // Narrow 320pt window to exercise wrapping and bounds everywhere.
+        let p = Page.open(read_document(tree, doc.text(), theme.measures(320.0 - theme.side * 2.0)), theme, ".", 320.0, 2000.0, 2.0)
+        defer p.forget_all()
+        let diff = diff_document_changes(std.bytes.of_str(old), std.bytes.of_str(now), .Some(old_tree), .Some(tree))
+        p.marks = move diff.marks
+        p.word_marks = move diff.word_marks
+        p.removals = move diff.removals
+        p.show_deleted = true
+        while !p.settle(tree, doc.text()) {}
+        let pic = Picture.new()
+        p.paint(mut pic)
+        let vis = p.visible_removals()
+        assert vis.len() >= 6
+        for vr in vis {
+            assert vr.anchor.w > 0.0 && vr.anchor.h > 0.0
+            assert vr.anchor.x >= 0.0 && vr.anchor.x < 320.0
+        }
+        // Live Preview focus still paints cleanly with show_deleted on and never includes deleted text in live row.
+        let live = p.focus(tree, doc.text(), 4)
+        defer live.close()
+        p.paint_live(live, true, mut pic)
+        assert !live.shown.plain(0, live.shown.here()).contains("Old")
     }
 }

@@ -237,10 +237,280 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
         shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
     }
+    if p.show_deleted && !p.removals.is_empty() && f.from < p.len {
+        let end = from + f.entry.len
+        let prev_end = if f.i > 0 {
+            if p.shown_from(f.i, true) is .Some(pb) { p.source_of(pb.from) + pb.entry.len } else { 0u64 }
+        } else { 0u64 }
+        let is_last_body = if p.shown_from(f.i + 1, false) is .Some(nb) { nb.from >= p.len } else { true }
+        p.apply_shown_deletions(mut shown, prev_end, from, end, is_last_body)
+    }
     let knows = signature(a)
     p.made += 1
     let laid = lay_block(shown, a, p.facts, p.room, p.theme, mut p.tables, mut p.maths)
     Block { i: f.i, place: f.from, from, laid, around: a, knows }
+}
+
+/// Switches Show Deleted on or off while keeping the reader's current line at the same y offset.
+pub fn Page.set_show_deleted(mut p: Page, tree: markdown.Tree, now: text.Content, show: bool) needs { Shaper } {
+    if p.show_deleted == show { return }
+    let (place, down) = p.reading()
+    p.show_deleted = show
+    if p.removals.is_empty() { return }
+    p.again(tree, now, place, down)
+}
+
+/// Clears change marks and removals, invalidating laid-out blocks if Show Deleted had injected text.
+pub fn Page.clear_changes(mut p: Page) needs { Shaper } {
+    let had_shown_deleted = p.show_deleted && !p.removals.is_empty()
+    p.changed = .None
+    p.marks.clear()
+    p.word_marks.clear()
+    p.removals.clear()
+    p.mark_index = .None
+    if had_shown_deleted { p.forget_all() }
+}
+
+/// Splices inline deleted text into `shown` (ONLY for Show Deleted layout) and collects block-level
+/// deleted paragraphs belonging before or after this block.
+priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, from: u64, end: u64, is_last_body: bool) {
+    let inline_list: Vec<(u32, u64, str)> = []
+    for idx in 0..p.removals.len() {
+        let r: view Removal = p.removals[idx]
+        if r.block {
+            if r.at < p.len && r.at >= prev_end && r.at < end {
+                shown.block_deleted.push(BlockDeletion { index: idx, text: r.text.clone(), after: false })
+            } else if is_last_body && r.at >= end {
+                shown.block_deleted.push(BlockDeletion { index: idx, text: r.text.clone(), after: true })
+            }
+        } else {
+            let mine = (r.at >= prev_end && r.at < end) || (is_last_body && r.at >= end)
+            if !mine { continue }
+            let del_txt = if !r.inline.is_empty() { r.inline.clone() } else { inline_deletion_excerpt(r.text) }
+            if del_txt.is_empty() { continue }
+            let target_pos = shown.place_of(std.num.clamp(r.at, from, end))
+            if find_text_span_for(shown, target_pos) is .Some(_) {
+                inline_list.push((target_pos, idx, del_txt))
+            } else {
+                shown.block_deleted.push(BlockDeletion { index: idx, text: del_txt, after: is_last_body && r.at >= end })
+            }
+        }
+    }
+    if inline_list.is_empty() { return }
+    // Insertion-sort by (shown_pos, removal_index).
+    for i in 1..inline_list.len() {
+        let cur = inline_list[i].clone()
+        let j = i
+        while j > 0 && (inline_list[j - 1].0 > cur.0 || (inline_list[j - 1].0 == cur.0 && inline_list[j - 1].1 > cur.1)) {
+            inline_list[j] = inline_list[j - 1].clone()
+            j -= 1
+        }
+        inline_list[j] = cur
+    }
+    inject_inline_removals(mut shown, inline_list, p.removals, p.theme.deleted_ink())
+}
+
+/// Finds the enclosing text-bearing span `[span_from, span_to]` (a piece or table/front cell) for `pos`.
+priv fn find_text_span_for(shown: Shown, pos: u32) -> Option<(u32, u32)> {
+    for pc in shown.pieces {
+        match pc.part {
+            .Text | .Heading { .. } | .Code { .. } | .Summary { .. } => {
+                if pos >= pc.from && pos <= pc.to { return .Some((pc.from, pc.to)) }
+            }
+            .Table { cells, .. } | .Front { cells, .. } => {
+                for c in cells {
+                    if pos >= c.from && pos <= c.to { return .Some((c.from, c.to)) }
+                }
+            }
+            _ => ()
+        }
+    }
+    .None
+}
+
+priv fn is_del_punct_before(b: u8) -> bool {
+    b == '(' || b == '[' || b == '{' || b == '"' || b == '/' || b == 32 || b == 9 || b == 10 || b == 13
+}
+
+priv fn is_del_punct_after(b: u8) -> bool {
+    b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' ||
+    b == ')' || b == ']' || b == '}' || b == '"' || b == '/' || b == 32 || b == 9 || b == 10 || b == 13
+}
+
+priv fn deleted_spacing(text: [u8], span_from: u32, span_to: u32, pos: u32, del: str) -> (str, str) {
+    let db = std.bytes.of_str(del)
+    let prev_ws = if pos <= span_from { true } else {
+        let b = text[(pos - 1).to_u64()]
+        is_del_punct_before(b) || (b >= 0x80 && is_wide(last_scalar(text[span_from.to_u64()..pos.to_u64()])))
+    }
+    let next_ws = if pos >= span_to { true } else {
+        let b = text[pos.to_u64()]
+        is_del_punct_after(b) || (b >= 0x80 && is_wide(first_scalar(text[pos.to_u64()..span_to.to_u64()])))
+    }
+    let del_start_wide = !db.is_empty() && (is_del_punct_after(db[0]) || (db[0] >= 0x80 && is_wide(first_scalar(db))))
+    let del_end_wide = !db.is_empty() && (is_del_punct_before(db[db.len() - 1]) || (db[db.len() - 1] >= 0x80 && is_wide(last_scalar(db))))
+    let lead = if !prev_ws && !del_start_wide { " " } else { "" }
+    let trail = if !next_ws && !del_end_wide { " " } else { "" }
+    (lead, trail)
+}
+
+priv struct PlannedIns {
+    old_pos: u32
+    removal_index: u64
+    source_at: u64
+    lead: str
+    body: str
+    trail: str
+    delta: u32
+}
+
+priv fn append_del_look(mut new_looks: Vec<Look>, bits: u32, ink: u32, role: u8, link: u32, to: u32) {
+    if to == 0 { return }
+    let n = new_looks.len()
+    if n > 0 && new_looks[n - 1].to == to { return }
+    if n > 0 && new_looks[n - 1].bits == bits && new_looks[n - 1].ink == ink && new_looks[n - 1].role == role && new_looks[n - 1].link == link {
+        new_looks[n - 1].to = to
+    } else {
+        new_looks.push(Look { to, bits, ink, role, link })
+    }
+}
+
+priv fn emit_real_span(old_text: [u8], old_looks: [Look], old_map: [Stretch], from_old: u32, to_old: u32, mut map_idx: u64, mut look_idx: u64, mut new_text: std.bytes.Bytes, mut new_looks: Vec<Look>, mut new_map: Vec<Stretch>) {
+    if from_old >= to_old { return }
+    let pos = from_old
+    while map_idx < old_map.len() {
+        let m = old_map[map_idx]
+        let m_end = if map_idx + 1 < old_map.len() { old_map[map_idx + 1].at } else { old_text.len().to_u32() }
+        if m_end <= pos { map_idx += 1; continue }
+        if m.at >= to_old { break }
+        let seg_a = std.num.max(pos, m.at)
+        let seg_b = std.num.min(to_old, m_end)
+        if seg_b > seg_a {
+            let new_at = new_text.len().to_u32() + (seg_a - from_old)
+            let seg_from = if m.same { m.from + (seg_a - m.at).to_u64() } else { m.from }
+            let seg_len = if m.same { seg_b - seg_a } else { m.len }
+            new_map.push(Stretch { at: new_at, from: seg_from, len: seg_len, same: m.same })
+        }
+        if m_end <= to_old { map_idx += 1 } else { break }
+    }
+    let at = from_old
+    while at < to_old {
+        while look_idx < old_looks.len() && old_looks[look_idx].to <= at { look_idx += 1 }
+        let lk = if look_idx < old_looks.len() { old_looks[look_idx] } else { Look { to: to_old, bits: 0 } }
+        let seg_end = std.num.min(to_old, lk.to)
+        new_text.push_bytes(old_text[at.to_u64()..seg_end.to_u64()])
+        append_del_look(mut new_looks, lk.bits, lk.ink, lk.role, lk.link, new_text.len().to_u32())
+        at = seg_end
+    }
+}
+
+priv fn shift_del_strict(planned: [PlannedIns], old_p: u32) -> u32 {
+    let add = 0u32
+    for ins in planned {
+        if ins.old_pos < old_p { add += ins.delta }
+    }
+    old_p + add
+}
+
+priv fn shift_del_incl(planned: [PlannedIns], old_p: u32) -> u32 {
+    let add = 0u32
+    for ins in planned {
+        if ins.old_pos <= old_p { add += ins.delta }
+    }
+    old_p + add
+}
+
+priv fn inject_inline_removals(mut shown: Shown, list: Vec<(u32, u64, str)>, removals: [Removal], del_ink: u32) {
+    let old_text = shown.text.view_of().to_vec()
+    let planned: Vec<PlannedIns> = []
+    for k in 0..list.len() {
+        let (pos, ridx, body) = (list[k].0, list[k].1, list[k].2.clone())
+        let (sfrom, sto) = find_text_span_for(shown, pos) ?? (0u32, old_text.len().to_u32())
+        let (lead, trail) = deleted_spacing(old_text.view_of(), sfrom, sto, pos, body)
+        if k > 0 && list[k - 1].0 == pos && lead.is_empty() { lead = " " }
+        if k + 1 < list.len() && list[k + 1].0 == pos { trail = "" }
+        let delta = (lead.len() + body.len() + trail.len()).to_u32()
+        planned.push(PlannedIns { old_pos: pos, removal_index: ridx, source_at: removals[ridx].at, lead, body, trail, delta })
+    }
+    let old_looks = std.mem.take(mut shown.looks)
+    let old_map = std.mem.take(mut shown.map)
+    let new_text = std.bytes.Bytes.new()
+    let new_looks: Vec<Look> = []
+    let new_map: Vec<Stretch> = []
+    let new_inline: Vec<InlineDeleted> = []
+
+    let look_idx = 0u64
+    let map_idx = 0u64
+    let cur_old = 0u32
+    let p_idx = 0u64
+
+    while p_idx < planned.len() {
+        let ins: view PlannedIns = planned[p_idx]
+        if ins.old_pos > cur_old {
+            emit_real_span(old_text.view_of(), old_looks.view_of(), old_map.view_of(), cur_old, ins.old_pos, mut map_idx, mut look_idx, mut new_text, mut new_looks, mut new_map)
+            cur_old = ins.old_pos
+        }
+        let ins_start = new_text.len().to_u32()
+        new_map.push(Stretch { at: ins_start, from: ins.source_at, len: 0, same: false })
+        if !ins.lead.is_empty() {
+            new_text.push_str(ins.lead)
+            append_del_look(mut new_looks, DELETED, 0, 0, 0, new_text.len().to_u32())
+        }
+        let body_from = new_text.len().to_u32()
+        new_text.push_str(ins.body)
+        let body_to = new_text.len().to_u32()
+        append_del_look(mut new_looks, DELETED | STRIKE, del_ink, 0, 0, body_to)
+        new_inline.push(InlineDeleted { index: ins.removal_index, from: body_from, to: body_to })
+        if !ins.trail.is_empty() {
+            new_text.push_str(ins.trail)
+            append_del_look(mut new_looks, DELETED, 0, 0, 0, new_text.len().to_u32())
+        }
+        p_idx += 1
+    }
+    if cur_old < old_text.len().to_u32() {
+        emit_real_span(old_text.view_of(), old_looks.view_of(), old_map.view_of(), cur_old, old_text.len().to_u32(), mut map_idx, mut look_idx, mut new_text, mut new_looks, mut new_map)
+    }
+
+    for pc in mut shown.pieces {
+        pc.from = shift_del_strict(planned.view_of(), pc.from)
+        pc.to = shift_del_incl(planned.view_of(), pc.to)
+        match pc.part {
+            .Table { columns, cells, first, last } => {
+                let moved_cells = cells.clone()
+                for c in mut moved_cells {
+                    c.from = shift_del_strict(planned.view_of(), c.from)
+                    c.to = shift_del_incl(planned.view_of(), c.to)
+                }
+                pc.part = .Table { columns, cells: moved_cells, first, last }
+            }
+            .Front { cells, open, first, last } => {
+                let moved_cells = cells.clone()
+                for c in mut moved_cells {
+                    c.from = shift_del_strict(planned.view_of(), c.from)
+                    c.to = shift_del_incl(planned.view_of(), c.to)
+                }
+                pc.part = .Front { cells: moved_cells, open, first, last }
+            }
+            _ => ()
+        }
+    }
+    for l in mut shown.links {
+        l.at = shift_del_incl(planned.view_of(), l.at)
+        l.to = shift_del_strict(planned.view_of(), l.to)
+        if l.to < l.at { l.to = l.at }
+    }
+    for it in mut shown.items { it.at = shift_del_incl(planned.view_of(), it.at) }
+    for ex in mut shown.expressions {
+        ex.at = shift_del_incl(planned.view_of(), ex.at)
+        ex.to = shift_del_strict(planned.view_of(), ex.to)
+        if ex.to < ex.at { ex.to = ex.at }
+    }
+    for dt in mut shown.details { dt.at = shift_del_incl(planned.view_of(), dt.at) }
+
+    shown.text = move new_text
+    shown.looks = move new_looks
+    shown.map = move new_map
+    shown.inline_deleted = move new_inline
 }
 
 /// Where the block of an entry is among the laid out ones, or where it would be.
@@ -458,80 +728,101 @@ pub fn Page.visible_source_span(p: Page) -> (u64, u64) {
     (lo, hi)
 }
 
-/// Compute the chip rect and left-margin indicator hit rect for a removal inside a laid-out block,
-/// shifting horizontally/vertically past `placed` chips so chips never collide with text or each other.
-pub fn Page.removal_chip_rect(p: Page, b: Block, y: f32, r: Removal, placed: [Rect]) -> (Rect, Rect) {
-    let top = if r.at == p.len { b.laid.height } else { b.top_of(b.place + r.at - b.from) }
-    let row_y = y + top
-    let row_right = p.left
-    for row in b.laid.rows {
-        if row.top >= top - 2.0 && row.top <= top + 2.0 {
-            let end_x = p.left + row.x + row.width
-            if end_x > row_right { row_right = end_x }
-        }
-    }
-    let chip_h = 20.0f32
-    let max_w = std.num.max(p.width - p.left - 24.0, 80.0)
-    let est_w = std.num.min(std.num.max(r.inline.len().to_f32() * 7.4 + 18.0, 38.0), max_w)
-    let chip = if !r.block {
-        let start_x = row_right + 12.0
-        let cy = row_y + (p.theme.line - chip_h) * 0.5
-        for prev in placed {
-            if prev.y < cy + chip_h && prev.y + prev.h > cy && prev.x + prev.w + 6.0 > start_x {
-                start_x = prev.x + prev.w + 6.0
-            }
-        }
-        if start_x + est_w <= p.width - 12.0 {
-            Rect { x: start_x, y: cy, w: est_w, h: chip_h }
-        } else {
-            // Place calmly below the line in the paragraph gap, advancing past prior gap chips.
-            let gx = p.left
-            let gy = y + b.laid.height + 2.0
-            for prev in placed {
-                if prev.y < gy + chip_h && prev.y + prev.h > gy {
-                    if prev.x + prev.w + 6.0 + est_w <= p.width - 16.0 {
-                        if prev.x + prev.w + 6.0 > gx { gx = prev.x + prev.w + 6.0 }
-                    } else if prev.y + prev.h + 4.0 > gy {
-                        gy = prev.y + prev.h + 4.0
-                        gx = p.left
-                    }
-                }
-            }
-            Rect { x: gx, y: gy, w: std.num.min(est_w, max_w), h: chip_h }
-        }
-    } else if r.at == p.len {
-        Rect { x: p.left, y: y + b.laid.height + 4.0, w: est_w, h: chip_h }
-    } else {
-        let gy = std.num.max(4.0, row_y - chip_h - 3.0)
-        for prev in placed {
-            if prev.y < gy + chip_h && prev.y + prev.h > gy && prev.y + prev.h + 4.0 > gy {
-                gy = prev.y + prev.h + 4.0
-            }
-        }
-        Rect { x: p.left, y: gy, w: est_w, h: chip_h }
-    }
-    let dot = Rect { x: std.num.max(p.left - 18.0, 2.0), y: row_y + 1.0, w: 16.0, h: 16.0 }
-    (chip, dot)
+/// A visible removal in page-space coordinates:
+/// `mark` is the quiet inline/gap mark drawn when Show Deleted is off;
+/// `anchor` is the rect of the word/paragraph/mark that the popup opens directly under (or above);
+/// `hit` is the pointer hover/click target.
+@derive(Copy)
+pub struct VisibleRemoval {
+    pub index: u64
+    pub mark: Rect
+    pub anchor: Rect
+    pub hit: Rect
+    pub block: bool
 }
 
-/// Visible removals with their page-space chip rect and margin indicator hit rect.
-pub fn Page.visible_removals(p: Page) -> Vec<(u64, Rect, Rect)> {
-    let out: Vec<(u64, Rect, Rect)> = []
-    if p.removals.is_empty() || p.blocks.is_empty() { return out }
-    let placed: Vec<Rect> = []
+/// Visible removals with their page-space mark, popup anchor, and pointer hit rect.
+pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
+    let out: Vec<VisibleRemoval> = []
+    if p.removals.is_empty() { return out }
+    if p.blocks.is_empty() {
+        let mark = Rect { x: p.left, y: p.theme.top + 6.0, w: 18.0, h: 2.0 }
+        let hit = Rect { x: p.left - 4.0, y: p.theme.top, w: 48.0, h: 16.0 }
+        for i in 0..p.removals.len() {
+            out.push(VisibleRemoval { index: i, mark, anchor: mark, hit, block: p.removals[i].block })
+        }
+        return out
+    }
+    let para_gap = if p.theme.github { 16.0 } else { p.theme.size * 0.9 }
     let y = -p.into
     let k = p.slot(p.first)
     while k < p.blocks.len() && y < p.height {
         let b: view Block = p.blocks[k]
         let bottom = y + b.laid.height
         if bottom > 0.0 && y < p.height {
-            let size = p.index.at(b.i).entry.len
-            for i in 0..p.removals.len() {
-                let r: view Removal = p.removals[i]
-                if r.at >= b.from && (r.at < b.from + size || (r.at == b.from + size && r.at == p.len)) {
-                    let (chip, dot) = p.removal_chip_rect(b, y, r, placed.view_of())
-                    placed.push(chip)
-                    out.push((i, chip, dot))
+            if p.show_deleted {
+                for dh in b.laid.deleted_hits {
+                    let shift = p.shift_of(b, dh.area)
+                    let rect = Rect { x: p.left + dh.rect.x - shift, y: y + dh.rect.y, w: dh.rect.w, h: dh.rect.h }
+                    if rect.y + rect.h > 0.0 && rect.y < p.height {
+                        out.push(VisibleRemoval { index: dh.index, mark: rect, anchor: rect, hit: rect, block: dh.block })
+                    }
+                }
+            } else {
+                let size = p.block_len(b)
+                let end = b.from + size
+                let prev_end = if b.i > 0 {
+                    if p.shown_from(b.i, true) is .Some(pb) { p.source_of(pb.from) + pb.entry.len } else { 0u64 }
+                } else { 0u64 }
+                let is_last_body = if p.shown_from(b.i + 1, false) is .Some(nb) { nb.from >= p.len } else { true }
+                if b.place < p.len {
+                    for i in 0..p.removals.len() {
+                        let r: view Removal = p.removals[i]
+                        if r.block {
+                            if r.at < p.len && r.at >= prev_end && r.at < end {
+                                let gap_y = y + std.num.max(b.laid.top - para_gap * 0.5, 2.0)
+                                let mark = Rect { x: p.left, y: p.snap(gap_y) - 1.0, w: 18.0, h: 2.0 }
+                                let hit = Rect { x: p.left - 4.0, y: gap_y - 7.0, w: 48.0, h: 14.0 }
+                                out.push(VisibleRemoval { index: i, mark, anchor: Rect { x: p.left, y: gap_y - 4.0, w: 18.0, h: 8.0 }, hit, block: true })
+                            } else if is_last_body && r.at >= end {
+                                let gap_y = y + b.laid.height + 6.0
+                                let mark = Rect { x: p.left, y: p.snap(gap_y) - 1.0, w: 18.0, h: 2.0 }
+                                let hit = Rect { x: p.left - 4.0, y: gap_y - 7.0, w: 48.0, h: 14.0 }
+                                out.push(VisibleRemoval { index: i, mark, anchor: Rect { x: p.left, y: gap_y - 4.0, w: 18.0, h: 8.0 }, hit, block: true })
+                            }
+                        } else {
+                            let mine = (r.at >= prev_end && r.at < end) || (is_last_body && r.at >= end)
+                            if !mine { continue }
+                            let clamped = std.num.clamp(r.at, b.from, end)
+                            let pos = b.laid.shown.place_of(clamped)
+                            let found = false
+                            for row in b.laid.rows {
+                                if pos < row.from || pos > row.to { continue }
+                                let shift = p.shift_of(b, row.area)
+                                let cx = Shaper.caret(row.text, row.line, pos - row.origin)
+                                // Center gently in a preceding space so the quiet dot sits cleanly between words.
+                                if pos > row.from && pos.to_u64() <= b.laid.shown.text.len() && b.laid.shown.text.view_of()[(pos - 1).to_u64()] == ' ' {
+                                    let prev_cx = Shaper.caret(row.text, row.line, pos - 1 - row.origin)
+                                    cx = (prev_cx + cx) * 0.5
+                                }
+                                let mx = p.left + row.x - shift + cx
+                                let dot_y = p.snap(y + row.base + 2.5)
+                                let mark = Rect { x: p.snap(mx - 2.0), y: dot_y, w: 4.0, h: 4.0 }
+                                let anchor = Rect { x: mx - 2.0, y: y + row.top, w: 4.0, h: row.height }
+                                let hit = Rect { x: mx - 7.0, y: y + row.top, w: 14.0, h: row.height }
+                                out.push(VisibleRemoval { index: i, mark, anchor, hit, block: false })
+                                found = true
+                                break
+                            }
+                            if !found {
+                                let row_y = y + b.laid.top
+                                let mark = Rect { x: p.left, y: p.snap(row_y + p.theme.size * 0.8), w: 4.0, h: 4.0 }
+                                let anchor = Rect { x: p.left, y: row_y, w: 4.0, h: p.theme.line }
+                                let hit = Rect { x: p.left - 5.0, y: row_y, w: 14.0, h: p.theme.line }
+                                out.push(VisibleRemoval { index: i, mark, anchor, hit, block: false })
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -628,6 +919,12 @@ pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move the
             b.laid.drop()
             let Block { i, place: at, from, laid, around, knows } = b
             let Laid { shown, .. } = laid
+            if !shown.inline_deleted.is_empty() {
+                let del_ink = p.theme.deleted_ink()
+                for lk in mut shown.looks {
+                    if lk.bits & DELETED != 0 && lk.bits & STRIKE != 0 { lk.ink = del_ink }
+                }
+            }
             p.made += 1
             let new = lay_block(shown, around, p.facts, p.room, p.theme, mut p.tables, mut p.maths)
             p.index.measured(i, new.height)

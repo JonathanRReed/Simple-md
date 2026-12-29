@@ -13,6 +13,8 @@ pub const UNDER: u32 = 256
 pub const MUTED: u32 = 512
 pub const CAPTION: u32 = 1024
 pub const NOTE_LABEL: u32 = 2048
+/// Synthetic deleted text injected only for Show Deleted layout; excluded from note content, selection, search and reading aloud.
+pub const DELETED: u32 = 4096
 
 /// The shown bytes up to `to` look alike.
 @derive(Copy, Eq)
@@ -100,6 +102,11 @@ pub struct Piece {
     pub mark: str = ""
 }
 
+@derive(Copy, Eq)
+pub struct InlineDeleted { pub index: u64, pub from: u32, pub to: u32 }
+
+pub struct BlockDeletion { pub index: u64, pub text: str, pub after: bool }
+
 struct Detail { at: u32, source: str }
 struct Expression { at: u32, to: u32, source: str }
 pub struct Shown {
@@ -108,6 +115,8 @@ pub struct Shown {
     definitions: Vec<u64> = []
     expressions: Vec<Expression> = []
     details: Vec<Detail> = []
+    pub inline_deleted: Vec<InlineDeleted> = []
+    pub block_deleted: Vec<BlockDeletion> = []
     group: u64 = 0
     step: u64 = 0
     pub alert: u32 = 0
@@ -157,27 +166,34 @@ pub fn Shown.source_of(s: Shown, at: u32, end: bool) -> u64 {
         if s.map[mid].at < at || (!end && s.map[mid].at == at) { lo = mid } else { hi = mid }
     }
     let m = s.map[lo]
+    if m.len == 0 { return m.from }
     let size = if lo + 1 < s.map.len() { s.map[lo + 1].at } else { s.here() } - m.at
     let k = at.saturating_sub(m.at)
     if m.same { m.from + std.num.min(k, m.len).to_u64() } else if k == 0 || (k < size && !end) { m.from } else { m.from + m.len.to_u64() }
 }
 
-/// The shown place of a source byte: the first one that isn't before it.
+/// The shown place of a source byte: the first real (non-deleted) one that isn't before it.
 pub fn Shown.place_of(s: Shown, source: u64) -> u32 {
     let best = s.here()
     for i in 0..s.map.len() {
         let m = s.map[i]
+        if m.len == 0 { continue }
         let size = if i + 1 < s.map.len() { s.map[i + 1].at } else { s.here() } - m.at
         if source < m.from { if m.at < best { best = m.at } } else if source < m.from + m.len.to_u64() { return if m.same { m.at + (source - m.from).to_u32() } else if source == m.from { m.at } else { m.at + size } }
     }
     best
 }
 
-/// Where a selection that ends at a source byte ends: before the space that only stands between cells.
+/// Where a selection that ends at a source byte ends: before the space that only stands between cells,
+/// and never extending across synthetic deleted text.
 pub fn Shown.end_of(s: Shown, source: u64) -> u32 {
     let at = s.place_of(source)
     let i = s.map.len()
     while i > 0 && s.map[i - 1].at >= at { i -= 1 }
+    while i > 0 && s.map[i - 1].len == 0 {
+        at = s.map[i - 1].at
+        i -= 1
+    }
     if i == 0 { return at }
     let m = s.map[i - 1]
     if m.same { return std.num.min(at, m.at + m.len) }
@@ -197,13 +213,15 @@ pub fn Shown.look_at(s: Shown, at: u32) -> Look {
     if lo < s.looks.len() { s.looks[lo] } else { Look { to: s.here(), bits: 0 } }
 }
 
-/// Shown text as plain text: a formula as its source, a picture as nothing.
+/// Shown text as plain text: a formula as its source, a picture as nothing,
+/// and synthetic Show Deleted runs always omitted.
 pub fn Shown.plain(s: Shown, from: u32, to: u32, include_alt: bool = false) -> str {
     let out = std.bytes.Bytes.new()
+    let has_del = !s.inline_deleted.is_empty()
     let at = from
     for i in s.items {
         if i.at < from || i.at >= to { continue }
-        out.push_bytes(s.text.view_of()[at.to_u64()..i.at.to_u64()])
+        push_non_deleted(s, at, i.at, has_del, mut out)
         if i.thing is .Formula { source, display } {
             out.push_str(if display { "$$" } else { "$" })
             out.push_str(source)
@@ -212,6 +230,24 @@ pub fn Shown.plain(s: Shown, from: u32, to: u32, include_alt: bool = false) -> s
         if include_alt && i.thing is .Picture { alt,.. } { out.push_str(alt) }
         at = i.at + 3
     }
-    if at < to { out.push_bytes(s.text.view_of()[at.to_u64()..to.to_u64()]) }
+    if at < to { push_non_deleted(s, at, to, has_del, mut out) }
     std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn push_non_deleted(s: Shown, from: u32, to: u32, has_del: bool, mut out: std.bytes.Bytes) {
+    if from >= to { return }
+    if !has_del {
+        out.push_bytes(s.text.view_of()[from.to_u64()..to.to_u64()])
+        return
+    }
+    let at = from
+    for look in s.looks {
+        if look.to <= at { continue }
+        let end = std.num.min(look.to, to)
+        if end > at && look.bits & DELETED == 0 {
+            out.push_bytes(s.text.view_of()[at.to_u64()..end.to_u64()])
+        }
+        at = end
+        if at >= to { break }
+    }
 }

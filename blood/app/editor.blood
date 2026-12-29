@@ -117,12 +117,10 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     p.checking = false
     p.following = false
     p.changes = page.ChangesOnDisk {}
-    p.page.changed = .None
-    p.page.marks.clear()
-    p.page.word_marks.clear()
-    p.page.removals.clear()
-    p.page.mark_index = .None
+    p.page.clear_changes()
     p.removal_popup = .None
+    p.removal_pinned = false
+    p.removal_hover_idx = .None
     p.tab_changed = true
     p.editor.active = true
     p.editor.spelling = o.settings.prefs.spelling
@@ -168,12 +166,10 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         } else { ui.MacClient.open(p.host, source_string(s.text(), 0, s.text().len())) }
         if id == 0 { p.tell("Could not start text input."); return }
         p.changes = page.ChangesOnDisk {}
-        p.page.changed = .None
-        p.page.marks.clear()
-        p.page.word_marks.clear()
-        p.page.removals.clear()
-        p.page.mark_index = .None
+        p.page.clear_changes()
         p.removal_popup = .None
+        p.removal_pinned = false
+        p.removal_hover_idx = .None
         p.git_compare = false
         p.git_reason = ""
         p.git_last_good = .None
@@ -330,12 +326,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 if (try s.apply(move edit, now)) is .Ok(.Some(u)) {
                     p.changed(s, old.text(), u)
                     p.changes = page.ChangesOnDisk {}
-                    p.page.changed = .None
-                    p.page.marks.clear()
-                    p.page.word_marks.clear()
-                    p.page.removals.clear()
-                    p.page.mark_index = .None
+                    p.page.clear_changes()
                     p.removal_popup = .None
+                    p.removal_pinned = false
+                    p.removal_hover_idx = .None
                     p.changes_hash = 0
                     p.changes_len = 0
                     p.tell("Restored removed text.")
@@ -477,12 +471,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             }
         }
         p.changes = page.ChangesOnDisk {}
-        p.page.changed = .None
-        p.page.marks.clear()
-        p.page.word_marks.clear()
-        p.page.removals.clear()
-        p.page.mark_index = .None
+        p.page.clear_changes()
         p.removal_popup = .None
+        p.removal_pinned = false
+        p.removal_hover_idx = .None
         p.git_compare = false
         p.git_reason = ""
         p.git_last_good = .None
@@ -515,10 +507,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.page.marks = std.mem.take(mut p.changes.marks)
                 p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                 p.page.removals = std.mem.take(mut p.changes.removals)
+                if p.page.show_deleted { p.page.forget_all() }
                 p.changes_hash = content_hash(s.text())
                 p.changes_len = s.text().len()
                 p.page.mark_index = .None
                 p.removal_popup = .None
+                p.removal_pinned = false
+                p.removal_hover_idx = .None
                 if p.following { p.jump(true) }
                 else {
                     let at = moved_place(old.text(),s.text(),place.0)

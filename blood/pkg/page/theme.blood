@@ -134,6 +134,21 @@ pub fn mix(a: u32, b: u32, part: u32) -> u32 {
 /// A color with an opacity of 0 to 255, as runs and marks take it.
 pub fn solid(rgb: u32, alpha: u32) -> u32 { (rgb << 8) | alpha }
 
+/// Muted red for deleted text, calibrated for >= 4.5:1 WCAG AA contrast
+/// against `back`, `code_back`, and `table_back` in all eight palettes.
+pub fn Theme.deleted_ink(t: Theme) -> u32 {
+    match t.family * 2 + if t.dark { 1u32 } else { 0u32 } {
+        0 => 0x9b3a3a
+        1 => 0xe48b84
+        2 => 0xa63238
+        3 => 0xf4877e
+        4 => 0x9b3b36
+        5 => 0xee9186
+        6 => 0x990018
+        _ => 0xff9e9e
+    }
+}
+
 pub const OPAQUE: u32 = 255
 
 /// A heading's size and line height, both as factors.

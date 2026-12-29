@@ -496,6 +496,21 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
 
 fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.HostEvent,x: f32,y: f32,jobs: std.sync.Channel<Job>)
     needs { ui.WindowHost, Mac, page.Shaper } {
+    if p.removal_popup is .Some(_) && ev.kind == 7 {
+        if ev.a == 27 {
+            p.removal_popup = .None
+            p.removal_pinned = false
+            p.removal_hover_idx = .None
+            p.dirty = true
+            return
+        }
+        if ev.a == 13 && ev.mods & 1 == 0 {
+            let _ = p.restore_removal(o)
+            p.removal_pinned = false
+            p.removal_hover_idx = .None
+            return
+        }
+    }
     if p.note.url!="" && (ev.kind==4 || ev.kind==6 || (ev.kind==7 && ev.a!=9 && ev.a!=25)) {
         let url=p.note.url.clone()
         p.note=NotePopup {}
@@ -551,6 +566,11 @@ fn wheel_step() -> f32 { if std.os.target_os()==1u8 { 40.0 } else { 88.0 } }
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     // What was under the mouse has moved away.
     p.hover = ""
+    if p.removal_popup is .Some(_) {
+        p.removal_popup = .None
+        p.removal_pinned = false
+        p.removal_hover_idx = .None
+    }
     if !p.ready { return }
     if p.outline.open && p.mouse.0 < 0.0 {
         let n = p.outline.rows.len().saturating_sub(p.outline_count())
@@ -650,10 +670,29 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
             }
         }
     }
+    let hovered_rem: Option<u64> = .None
     for i in 0..p.buttons.len() {
         if p.buttons[i].at.holds(x, y) {
             shape = if p.buttons[i].disabled { 0 } else { 1 }
             over = BUTTON_OVER + i
+            if p.buttons[i].act is .OpenRemoval { index } { hovered_rem = .Some(index) }
+        }
+    }
+    if p.ready && !p.page.removals.is_empty() && !p.removal_pinned {
+        if hovered_rem is .Some(idx) && idx < p.page.removals.len() {
+            if p.removal_hover_idx != .Some(idx) || p.removal_popup is .None {
+                p.removal_popup = .Some(p.page.removals[idx].clone())
+                p.removal_hover_idx = .Some(idx)
+                p.dirty = true
+            }
+        } else if p.removal_popup is .Some(_) {
+            let b = p.removal_bounds
+            let grace = box(b.x - 6.0, b.y - 10.0, b.w + 12.0, b.h + 20.0)
+            if !grace.holds(x, y) {
+                p.removal_popup = .None
+                p.removal_hover_idx = .None
+                p.dirty = true
+            }
         }
     }
     let _ = ui.WindowHost.set_cursor(p.host, shape)
@@ -751,11 +790,17 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             .OpenRemoval { index } => {
                 if index < p.page.removals.len() {
                     p.removal_popup = .Some(p.page.removals[index].clone())
+                    p.removal_pinned = true
+                    p.removal_hover_idx = .Some(index)
                     p.dirty = true
                 }
             }
             .CopyRemoval => p.copy_removal(mut o)
-            .RestoreRemoval => { let _ = p.restore_removal(o) }
+            .RestoreRemoval => {
+                let _ = p.restore_removal(o)
+                p.removal_pinned = false
+                p.removal_hover_idx = .None
+            }
             .JumpChangeAbove => {
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), true) is .Some(_) { p.dirty = true }
@@ -771,6 +816,8 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     }
     if p.removal_popup is .Some(_) && !p.removal_bounds.holds(x, y) {
         p.removal_popup = .None
+        p.removal_pinned = false
+        p.removal_hover_idx = .None
         p.dirty = true
         return
     }
@@ -1483,9 +1530,23 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         return
     }
     if tag == SHOW_DELETED {
-        if !p.ready || p.editor.client != 0 { return }
-        p.page.show_deleted = !p.page.show_deleted
-        if !p.split.right.is_empty() { p.split.right[0].show_deleted = p.page.show_deleted }
+        if !p.ready || (p.editor.client != 0 && !p.editor.live && !p.editor.split) { return }
+        let next = !p.page.show_deleted
+        if paper_of(papers, p.id) is .Some(i) {
+            p.page.set_show_deleted(papers[i].syntax(), papers[i].content(), next)
+        } else {
+            p.page.show_deleted = next
+        }
+        if !p.split.right.is_empty() {
+            if paper_of(papers, p.split.id) is .Some(ri) {
+                p.split.right[0].set_show_deleted(papers[ri].syntax(), papers[ri].content(), next)
+            } else {
+                p.split.right[0].show_deleted = next
+            }
+        }
+        p.removal_popup = .None
+        p.removal_pinned = false
+        p.removal_hover_idx = .None
         p.dirty = true
         return
     }
@@ -1498,12 +1559,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             p.git_last_good = .None
             p.git_watch = .None
             p.changes = page.ChangesOnDisk {}
-            p.page.changed = .None
-            p.page.marks.clear()
-            p.page.word_marks.clear()
-            p.page.removals.clear()
-            p.page.mark_index = .None
+            p.page.clear_changes()
             p.removal_popup = .None
+            p.removal_pinned = false
+            p.removal_hover_idx = .None
             p.dirty = true
             return
         }
@@ -1519,12 +1578,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     }
     if tag == MARK_SEEN {
         p.changes = page.ChangesOnDisk {}
-        p.page.changed = .None
-        p.page.marks.clear()
-        p.page.word_marks.clear()
-        p.page.removals.clear()
-        p.page.mark_index = .None
+        p.page.clear_changes()
         p.removal_popup = .None
+        p.removal_pinned = false
+        p.removal_hover_idx = .None
         p.dirty = true
         return
     }

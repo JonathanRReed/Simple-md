@@ -194,7 +194,29 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     }
     let above = if around.before is .None { 0.0 } else if same { 0.0 } else { margin_above(me, em) }
     if adds && me.leaf.kind == markdown.HEADING && me.frames.is_empty() { above = std.num.max(above - t.size * 0.9, 0.0) }
-    if t.github && !same && around.before is .Some(_) && me.frames.is_empty() {
+    let has_before_del = false
+    for bd in out.shown.block_deleted { if !bd.after { has_before_del = true; break } }
+    let para_gap = if t.github { 16.0 } else { em * 0.9 }
+    if has_before_del {
+        let del_x = if shared == 0 { 0.0 } else { x }
+        let del_w = if shared == 0 { room.width } else { width }
+        let del_em = if shared == 0 { t.size } else { em }
+        let del_gap = if t.github { 16.0 } else { del_em * 0.9 }
+        let del_style = if shared == 0 {
+            Style { size: del_em, line: del_em * if t.github { 1.5 } else if t.line == t.size * 1.68 { 1.68 } else { t.line / t.size }, weight: 400, ink: solid(t.deleted_ink(), OPAQUE), bits: 0, face: if t.github { 1 } else { t.reading_face }, code_face: t.code_face, tabular: false, track: 0.0 }
+        } else { Style { ink: solid(t.deleted_ink(), OPAQUE), ..text_style(t, del_em, me) } }
+        if around.before is .Some(_) && !same {
+            y += if t.github { 16.0 } else if waiting > 0.0 { waiting } else { del_gap }
+        }
+        let block_dels = out.shown.block_deleted.clone()
+        for bd in block_dels {
+            if bd.after { continue }
+            y = lay_deleted_paragraph(mut out, bd.index, bd.text, del_x, y, del_w, del_style, del_gap, t)
+            y += del_gap
+        }
+        let extra = if t.github && me.leaf.kind == markdown.HEADING && me.frames.is_empty() { 8.0 } else if above > del_gap { above - del_gap } else { 0.0 }
+        y += extra
+    } else if t.github && !same && around.before is .Some(_) && me.frames.is_empty() {
         y += if me.leaf.kind == markdown.HEADING { 24.0 } else { 16.0 }
     } else { y += if adds { waiting + above } else { std.num.max(waiting, above) } }
     for i in 0..reaches.len() { if i >= shared && !is_alert(me.frames[i]) && (me.frames[i].kind!=markdown.MDX_TAG || me.frames[i].value==STEP_LINE) { reaches[i].from = y } }
@@ -259,6 +281,19 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
             if is_alert(me.frames[k]) { y += em * 0.6 }
             reaches[k].to = y
         } else { reaches[k].cut |= 2 }
+    }
+    let has_after_del = false
+    for bd in out.shown.block_deleted { if bd.after { has_after_del = true; break } }
+    if has_after_del {
+        let del_em = t.size
+        let del_gap = if t.github { 16.0 } else { del_em * 0.9 }
+        let del_style = Style { size: del_em, line: del_em * if t.github { 1.5 } else if t.line == t.size * 1.68 { 1.68 } else { t.line / t.size }, weight: 400, ink: solid(t.deleted_ink(), OPAQUE), bits: 0, face: if t.github { 1 } else { t.reading_face }, code_face: t.code_face, tabular: false, track: 0.0 }
+        let block_dels = out.shown.block_deleted.clone()
+        for bd in block_dels {
+            if !bd.after { continue }
+            y += del_gap
+            y = lay_deleted_paragraph(mut out, bd.index, bd.text, 0.0, y, room.width, del_style, del_gap, t)
+        }
     }
     out.height = if continues { y } else { std.f32.ceil(y) }
     // Component fills go behind code backgrounds, tab underlines and rules.
@@ -424,4 +459,57 @@ priv fn more(mut out: Laid,i: u64,right: f32,top: f32,s: Style,t: Theme) needs {
     let left = right-s.size*1.5
     let _ = put_label(mut out,"…",Style { ink:solid(t.muted,OPAQUE),..s },left,top+s.line*0.65,0,false)
     out.targets.push(Target { rect:Rect { x:left,y:top,w:s.size*1.5,h:s.line },detail:out.shown.details[i].source.clone() })
+}
+
+/// Lays out one or more deleted paragraphs on their own lines (muted red, struck through, no box)
+/// using `out.labels` so caret, selection, copying, search and reading aloud never see them.
+priv fn lay_deleted_paragraph(mut out: Laid, index: u64, text: str, x: f32, y: f32, width: f32, style: Style, para_gap: f32, t: Theme) -> f32 needs { Shaper } {
+    let font = named_face(style, 0, t.custom, t.custom_code)
+    let (up, down) = strut(style, font)
+    let del_rgb = t.deleted_ink()
+    let del_ink = solid(del_rgb, OPAQUE)
+    let strike_ink = solid(del_rgb, 205)
+    let strike_h = std.num.max(style.size * 0.055, 1.0)
+    let at = y
+    let first_para = true
+    let group_top = y
+    let group_left = x + width
+    let group_right = x
+    for para in text.split("\n") {
+        let trimmed = para.trim()
+        if trimmed.is_empty() { continue }
+        if !first_para { at += para_gap }
+        first_para = false
+        let lines: Vec<Line> = []
+        let runs: [Run; 1] = [Run { to: trimmed.len().to_u32(), font: font.id, rgba: del_ink, track: style.track }]
+        let id = Shaper.shape(std.bytes.of_str(trimmed), runs, width, 0.0, 0, mut lines)
+        if id == 0 || lines.is_empty() { continue }
+        out.texts.push(id)
+        let to_right = lines[0].flags & RIGHT_TO_LEFT != 0
+        for i in 0..lines.len() {
+            let l = lines[i]
+            let above = std.num.max(up, l.up)
+            let below = std.num.max(down, l.down)
+            let spare = width - l.width
+            let left = x + if to_right { std.num.max(spare, 0.0) } else { 0.0 }
+            let base = at + above
+            out.labels.push(Label { text: id, line: i.to_u32(), x: left, base, width: l.width, size: style.size, area: 0, quiet: false })
+            if l.width > 0.0 {
+                out.marks.push(plain_mark(left, base - style.size * 0.27, l.width, strike_h, strike_ink))
+                if left < group_left { group_left = left }
+                if left + l.width > group_right { group_right = left + l.width }
+            }
+            at += above + below
+        }
+    }
+    if at > group_top {
+        let hit_x = if group_left < group_right { group_left } else { x }
+        let hit_w = if group_right > hit_x { group_right - hit_x } else { std.num.min(width, 120.0) }
+        out.deleted_hits.push(DeletedHit { index, rect: Rect { x: hit_x, y: group_top, w: hit_w, h: at - group_top }, area: 0, block: true })
+        // Thin quiet muted-red margin line beside the deleted paragraph.
+        let bar = plain_mark(-10.0, group_top, 3.0, std.num.max(at - group_top, 4.0), solid(del_rgb, 180))
+        bar.radii = [1.5, 1.5, 1.5, 1.5]
+        out.marks.push(bar)
+    }
+    at
 }
