@@ -1,17 +1,59 @@
 // Retain the OS focus ring, keyboard navigation and dismissal of native menus.
+// Draw segments directly with AppKit paths so macOS 26 does not build a SwiftUI
+// ImageRenderer graph inside CATransaction flush on every mode change.
 __attribute__((visibility("hidden")))
 @interface SmModeCell : NSSegmentedCell
 @property BOOL highContrast;
 @end
 @implementation SmModeCell
-- (void)drawSegment:(NSInteger)index inFrame:(NSRect)frame withView:(NSView *)view {
-    [super drawSegment:index inFrame:frame withView:view];
-    if (self.highContrast && [self isSelectedForSegment:index]) {
-        [NSColor.labelColor setStroke];
-        NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,1.5,1.5) xRadius:5 yRadius:5];
-        ring.lineWidth=2;
-        [ring stroke];
+- (void)drawWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    NSRect track=NSInsetRect(cellFrame,0.5,1.5);
+    [NSColor.quaternaryLabelColor setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:5.5 yRadius:5.5] fill];
+    NSInteger count=self.segmentCount;
+    if (count<=0) return;
+    CGFloat total=0;
+    for (NSInteger i=0;i<count;i++) total+=[self widthForSegment:i];
+    CGFloat scale=total>0 ? NSWidth(cellFrame)/total : 0;
+    CGFloat x=cellFrame.origin.x;
+    for (NSInteger i=0;i<count;i++) {
+        CGFloat w=scale>0 ? [self widthForSegment:i]*scale : NSWidth(cellFrame)/count;
+        NSRect seg=NSMakeRect(x,cellFrame.origin.y,w,NSHeight(cellFrame));
+        if (i>0 && ![self isSelectedForSegment:i] && ![self isSelectedForSegment:i-1]) {
+            [NSColor.separatorColor setFill];
+            NSRectFill(NSMakeRect(round(x),NSMinY(track)+4,1,MAX(0,NSHeight(track)-8)));
+        }
+        [self drawSegment:i inFrame:seg withView:controlView];
+        x+=w;
     }
+}
+- (void)drawSegment:(NSInteger)index inFrame:(NSRect)frame withView:(NSView *)view {
+    (void)view;
+    BOOL selected=[self isSelectedForSegment:index];
+    BOOL enabled=[self isEnabledForSegment:index];
+    if (selected) {
+        [(enabled ? NSColor.controlAccentColor : NSColor.quaternaryLabelColor) setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,0.5,1.5) xRadius:5.5 yRadius:5.5] fill];
+        if (self.highContrast) {
+            [NSColor.labelColor setStroke];
+            NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(frame,1.5,1.5) xRadius:5 yRadius:5];
+            ring.lineWidth=2;
+            [ring stroke];
+        }
+    }
+    NSString *label=[self labelForSegment:index];
+    if (!label.length) return;
+    NSColor *ink=selected ? NSColor.whiteColor : (enabled ? NSColor.labelColor : NSColor.disabledControlTextColor);
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:11],NSForegroundColorAttributeName:ink};
+    NSSize sz=[label sizeWithAttributes:attrs];
+    NSRect text=NSMakeRect(frame.origin.x+floor((NSWidth(frame)-sz.width)*0.5),
+                           frame.origin.y+floor((NSHeight(frame)-sz.height)*0.5),
+                           ceil(sz.width),ceil(sz.height));
+    [label drawInRect:text withAttributes:attrs];
+}
+- (void)drawFocusRingMaskWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
+    (void)controlView;
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(cellFrame,0.5,1.5) xRadius:5.5 yRadius:5.5] fill];
 }
 @end
 
@@ -20,6 +62,7 @@ __attribute__((visibility("hidden")))
 @end
 @implementation SmModes
 + (Class)cellClass { return SmModeCell.class; }
+- (BOOL)wantsUpdateLayer { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)keyDown:(NSEvent *)key {
     NSInteger i=self.selectedSegment;
@@ -41,15 +84,25 @@ __attribute__((visibility("hidden")))
 static uint64_t menuRevision;
 typedef struct {
     NSSize strip;
-    CGFloat width;
+    CGFloat width, tabRoom, tabsMinX, tabsWidth;
     uint64_t revision;
     uint32_t mode, writable, ready;
+    BOOL hasTabs;
 } ToolbarState;
+
+static void set_hidden(NSView *view, BOOL hidden) {
+    if (view.hidden != hidden) view.hidden = hidden;
+}
+static void set_frame(NSView *view, NSRect frame) {
+    if (!NSEqualRects(view.frame, frame)) view.frame = frame;
+}
 
 __attribute__((visibility("hidden")))
 @interface SmToolbar : NSView {
 @public
     ToolbarState last;
+    uint64_t syncedRevision;
+    CGFloat modesHeight, compactHeight;
 }
 @property SmModes *modes;
 @property NSButton *folder;
@@ -93,10 +146,20 @@ __attribute__((visibility("hidden")))
     _modes.target=self;
     _modes.action=@selector(chooseMode:);
     _modes.accessibilityLabel=@"Editing Mode";
-    for (NSInteger i=0;i<4;i++) [_modes setLabel:find_item(NSApp.mainMenu,_commands[i].intValue).title forSegment:i];
-    [_modes sizeToFit];
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:11]};
+    CGFloat total=0;
+    for (NSInteger i=0;i<4;i++) {
+        NSString *title=find_item(NSApp.mainMenu,_commands[i].intValue).title;
+        [_modes setLabel:title forSegment:i];
+        CGFloat w=ceil([title sizeWithAttributes:attrs].width)+16;
+        [_modes setWidth:w forSegment:i];
+        total+=w;
+    }
+    modesHeight=20;
+    _modes.frame=NSMakeRect(0,0,total,modesHeight);
     [self addSubview:_modes];
     _compact=[self button:@"Mode" commands:_commands];
+    compactHeight=_compact.fittingSize.height;
     _reading=[self button:@"Aa" commands:@[@8,@9,@48,@97]];
     _reading.accessibilityLabel=@"Reading Options";
     _folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:nil]
@@ -122,18 +185,19 @@ __attribute__((visibility("hidden")))
             button.imagePosition=icons ? NSImageOnly : NSNoImage;
         }
     }
-    _modes.hidden=compact;
-    _compact.hidden=!compact;
-    _reading.hidden=width<=514;
+    set_hidden(_modes,compact);
+    set_hidden(_compact,!compact);
+    set_hidden(_reading,width<=514);
     NSView *control=compact ? (NSView *)_compact : _modes;
+    CGFloat ch=compact ? compactHeight : modesHeight;
     CGFloat size=icons ? 40 : compact ? (self.hasTabs ? 100 : 108) : NSWidth(_modes.frame);
-    control.frame=NSMakeRect(0,round((28-control.fittingSize.height)/2),size,control.fittingSize.height);
-    _reading.frame=NSMakeRect(size+4,2,42,24);
-    _layout.frame=NSMakeRect(size+(_reading.hidden ? 4 : 50),2,icons ? 40 : self.hasTabs ? 62 : 68,24);
+    set_frame(control,NSMakeRect(0,round((28-ch)/2),size,ch));
+    set_frame(_reading,NSMakeRect(size+4,2,42,24));
+    set_frame(_layout,NSMakeRect(size+(_reading.hidden ? 4 : 50),2,icons ? 40 : self.hasTabs ? 62 : 68,24));
     NSView *parent=self.superview;
-    _folder.frame=NSMakeRect(NSMaxX(_layout.frame)+4,2,26,24);
+    set_frame(_folder,NSMakeRect(NSMaxX(_layout.frame)+4,2,26,24));
     CGFloat w=_folder.hidden ? NSMaxX(_layout.frame) : NSMaxX(_folder.frame);
-    self.frame=NSMakeRect(NSWidth(parent.bounds)-w-8,round((NSHeight(parent.bounds)-28)/2),w,28);
+    set_frame(self,NSMakeRect(NSWidth(parent.bounds)-w-8,round((NSHeight(parent.bounds)-28)/2),w,28));
 }
 @end
 
@@ -146,34 +210,41 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
         SmToolbar *bar=objc_getAssociatedObject(window,&toolbarKey);
         SmTabs *tabs=tabsFor(window);
         CGFloat width=NSWidth(window.contentView.bounds);
+        BOOL hasTabs=tabs.superview!=nil;
+        CGFloat tabRoom=hasTabs ? NSMinX(tabs.frame)+tabs.leading+27+112*MIN(3,(CGFloat)tabs.count-tabs.pins) : 0;
+        CGFloat tabsMinX=hasTabs ? NSMinX(tabs.frame) : 0;
+        CGFloat tabsWidth=hasTabs ? NSWidth(tabs.frame) : 0;
         if (!bar) {
             if (!find_item(NSApp.mainMenu,187)) return;
             bar=[[SmToolbar alloc] initWithFrame:NSZeroRect];
             objc_setAssociatedObject(window,&toolbarKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [parent addSubview:bar];
-        } else if (!tabs.superview && !bar.hasTabs && bar.superview==parent) {
-            // Typing changes the page without changing the controls. A visible
-            // tab strip still needs room for its labels on each layout.
+        } else if (bar.superview==parent) {
+            // Typing or switching tabs leaves the toolbar unchanged when neither
+            // the controls, the menus nor the tab strip's reserved space moved.
             ToolbarState last=bar->last;
             if (last.revision==menuRevision && last.ready==ready && last.writable==writable &&
                 last.mode==mode && bar.modes.selectedSegment==mode && last.width==width &&
+                last.hasTabs==hasTabs && last.tabRoom==tabRoom &&
+                last.tabsMinX==tabsMinX && last.tabsWidth==tabsWidth &&
                 NSEqualSizes(last.strip,parent.bounds.size)) return;
         }
-        bar->last=(ToolbarState){parent.bounds.size,width,menuRevision,mode,writable,ready};
-        bar.hidden=!(ready&1);
-        bar.folder.hidden=!(ready&4);
+        set_hidden(bar,!(ready&1));
+        set_hidden(bar.folder,!(ready&4));
         SmModeCell *cell=(SmModeCell *)bar.modes.cell;
         if ([cell isKindOfClass:SmModeCell.class] && cell.highContrast!=!!(ready&2)) {
             cell.highContrast=!!(ready&2);
             bar.modes.needsDisplay=YES;
         }
-        bar.hasTabs=tabs.superview!=nil;
-        bar.tabRoom=NSMinX(tabs.frame)+tabs.leading+27+112*MIN(3,(CGFloat)tabs.count-tabs.pins);
+        bar.hasTabs=hasTabs;
+        bar.tabRoom=tabRoom;
         [bar place:width];
         // A keystroke repaints the page but usually leaves every control alone.
         if (bar.modes.selectedSegment!=mode) bar.modes.selectedSegment=mode;
-        NSString *title=[bar.modes labelForSegment:mode];
-        if (![bar.compact.itemArray.firstObject.title isEqual:title]) bar.compact.itemArray.firstObject.title=title;
+        if (!bar.compact.hidden) {
+            NSString *title=[bar.modes labelForSegment:mode];
+            if (![bar.compact.itemArray.firstObject.title isEqual:title]) bar.compact.itemArray.firstObject.title=title;
+        }
         for (NSInteger i=0;i<4;i++) {
             BOOL enabled=writable || !i;
             if ([bar.modes isEnabledForSegment:i]!=enabled) [bar.modes setEnabled:enabled forSegment:i];
@@ -182,22 +253,27 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
             NSControlStateValue state=i==mode ? NSControlStateValueOn : NSControlStateValueOff;
             if (item.state!=state) item.state=state;
         }
-        for (NSPopUpButton *button in @[bar.layout,bar.reading]) {
-            for (NSMenuItem *item in button.itemArray) {
-                if (!item.tag) continue;
-                NSMenuItem *base=find_item(NSApp.mainMenu,(int32_t)item.tag);
-                if (item.enabled!=base.enabled) item.enabled=base.enabled;
-                if (![item.title isEqual:base.title]) item.title=base.title;
-                if (item.state!=base.state) item.state=base.state;
+        if (bar->syncedRevision!=menuRevision) {
+            bar->syncedRevision=menuRevision;
+            for (NSPopUpButton *button in @[bar.layout,bar.reading]) {
+                for (NSMenuItem *item in button.itemArray) {
+                    if (!item.tag) continue;
+                    NSMenuItem *base=find_item(NSApp.mainMenu,(int32_t)item.tag);
+                    if (item.enabled!=base.enabled) item.enabled=base.enabled;
+                    if (![item.title isEqual:base.title]) item.title=base.title;
+                    if (item.state!=base.state) item.state=base.state;
+                }
             }
         }
-        if (tabs.superview) {
+        if (hasTabs) {
             CGFloat right=bar.hidden ? NSWidth(parent.bounds)-27 : NSMinX(bar.frame)-8;
-            CGFloat width=MAX(1,right-NSMinX(tabs.frame));
-            if (NSWidth(tabs.frame)!=width) {
-                [tabs setFrameSize:NSMakeSize(width,28)];
+            CGFloat w=MAX(1,right-NSMinX(tabs.frame));
+            if (NSWidth(tabs.frame)!=w) {
+                [tabs setFrameSize:NSMakeSize(w,28)];
                 [tabs reveal];
             }
+            tabsWidth=NSWidth(tabs.frame);
         }
+        bar->last=(ToolbarState){parent.bounds.size,width,tabRoom,tabsMinX,tabsWidth,menuRevision,mode,writable,ready,hasTabs};
     }
 }

@@ -23,6 +23,24 @@ int main(void) {
                 [buffer deleteCharactersInRange:NSMakeRange(0,buffer.length)];
             }
         }
+        // Direct UTF-8 init: empty, ASCII, multi-byte, surrogate pairs, invalid sequences, and editing at 0.
+        for (NSString *sample in @[@"", @"The cabin stands beside the lake.\n", @"café 猫 🐈 👩🏽‍💻 e\u0301 🍏🥝"]) {
+            NSData *utf8 = [sample dataUsingEncoding:NSUTF8StringEncoding];
+            UiEditorBuffer *direct = [[UiEditorBuffer alloc] initWithUTF8Bytes:utf8.bytes length:utf8.length];
+            if (!direct || direct.length != sample.length || ![[direct copy] isEqualToString:sample]) return 3;
+            [direct replaceCharactersInRange:NSMakeRange(0, 0) withString:@"a"];
+            if (![[direct copy] isEqualToString:[@"a" stringByAppendingString:sample]]) return 4;
+        }
+        const uint8_t bad1[] = {0xFF};
+        const uint8_t bad2[] = {0xC0, 0xAF};
+        const uint8_t bad3[] = {0xED, 0xA0, 0x80};
+        const uint8_t bad4[] = {0xF4, 0x90, 0x80, 0x80};
+        const uint8_t bad5[] = {0xE2, 0x82};
+        if ([[UiEditorBuffer alloc] initWithUTF8Bytes:bad1 length:sizeof(bad1)]) return 5;
+        if ([[UiEditorBuffer alloc] initWithUTF8Bytes:bad2 length:sizeof(bad2)]) return 6;
+        if ([[UiEditorBuffer alloc] initWithUTF8Bytes:bad3 length:sizeof(bad3)]) return 7;
+        if ([[UiEditorBuffer alloc] initWithUTF8Bytes:bad4 length:sizeof(bad4)]) return 8;
+        if ([[UiEditorBuffer alloc] initWithUTF8Bytes:bad5 length:sizeof(bad5)]) return 9;
     }
     return 0;
 }
