@@ -72,3 +72,23 @@ test "diagram.large forks allow full phrases and parallel arrivals" {
     }
     assert(tips.len()==6)
 }
+
+test "diagram.timeline styles replace literal markup and escaped newlines break rows" {
+    let d=example("timeline TD\ntitle **Notes**\nsection **Travel**\n_tomorrow_ : <b>Leave</b> <i>now</i><br>H<sub>2</sub>O")
+    assert(d.error.is_empty())
+    for l in d.scene.labels {
+        assert(!l.text.contains("<") && !l.text.contains("*") && !l.text.contains("_"))
+    }
+    assert((d.scene.labels.filter { l => l.text=="Leave" && l.font.weight==700 }).len()==1)
+    assert((d.scene.labels.filter { l => l.text=="now" && l.font.italic }).len()==1)
+    let f=example("graph TD\nA[\"First\\nSecond\"] --> B")
+    assert(f.scene.nodes[0].lines.len()==2 && f.scene.nodes[0].lines[1]=="Second")
+}
+
+test "diagram.weekly ticks and highlight extents" {
+    let d=example("gantt\nDates :2013-01-01, 42d")
+    assert((d.scene.labels.filter { l => l.text=="2013-02-10" }).len()==1)
+    let tree=example("treeView-beta\nDocuments/ :::highlight")
+    assert(tree.line==0)
+    for f in tree.scene.fills { if f is .Rect { x,w,.. } { assert(x+w<=tree.scene.width) } }
+}

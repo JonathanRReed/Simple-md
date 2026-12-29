@@ -108,6 +108,7 @@ priv fn outline_rows<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermai
         }
         if highlights.contains(i) {
             box(mut d,x-12.0,y-3.0,column-x-2.0,row-2.0,st.cluster_fill,3.0)
+            d.scene.width=std.num.max(d.scene.width,column)
         }
         if !descriptions[i].is_empty() {
             let _ = multiline(mut d,m,item.at,descriptions[i],column+seq_width(descriptions[i],m,pt)/2.0,y,st.muted,pt,1001+i.to_u32())

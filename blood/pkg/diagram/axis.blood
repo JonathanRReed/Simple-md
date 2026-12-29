@@ -42,6 +42,7 @@ fn heading<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     for row in a.rows {
         if row.text.starts_with("title ") || row.text.starts_with("title:") {
             let t = row.text[6..row.text.len()].trim()
+            if d.kind=="timeline" { t=timeline_text(t) }
             caption(mut d,m,row.at,t,d.scene.width/2.0,10.0,st.text,true)
             if d.title.is_empty() { d.title = unquote(t) }
             return

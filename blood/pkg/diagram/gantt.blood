@@ -158,6 +158,17 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         let needed = width.to_f64()*(hi-lo)/length
         if needed<limit.to_f64() { span = std.num.max(span,needed.to_f32()+0.25) }
     }
+    // A single row of weekly labels needs more width than the default
+    // plot. Use real calendar months for medium-term release plans.
+    if cal.months==0 && cal.every==0 && cal.seconds==0 && cal.millis==0 && hi-lo>=365.0 && hi-lo<=540.0 {
+        cal.months=2
+    }
+    let step = calendar_step(cal,hi-lo)
+    if step==7.0 || cal.months>0 {
+        let gap = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
+        let interval = if cal.months>0 { 28.0*cal.months.to_f64() } else { step }
+        span = std.num.max(span,std.num.min(1040.0,gap*((hi-lo)/interval).to_f32()))
+    }
     let axis = Scale { lo,hi,origin:gutter,span }
     // Reuse lanes within each section. Include outside labels in the
     // reserved interval so even short tasks can share a row safely.

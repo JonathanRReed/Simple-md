@@ -143,6 +143,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     if d.kind=="journey" { journey(mut d,a,st,m)
         return d }
     if d.kind=="timeline" { timeline(mut d,a,st,m)
+        if d.line==0 { service_runs(mut d,src,m) }
         return d }
     if d.kind=="quadrantChart" { quadrant(mut d,a,st,m)
         return d }

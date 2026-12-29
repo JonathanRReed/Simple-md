@@ -190,7 +190,7 @@ fn grid<M: mermaid.TextMeasure>(mut d: Drawing,c: Calendar,axis: Scale,bottom: f
     if c.months>0 {
         let parts = iso(start).split("-")
         let month = (std.num.parse_i64(parts[0]) ?? 1970)*12+(std.num.parse_i64(parts[1]) ?? 1)-1
-        let first = month+(c.months-month%c.months)%c.months
+        let first = if c.months==2 { month } else { month+(c.months-month%c.months)%c.months }
         let last: f32 = -1000.0
         for i in 0u64..4096 {
             let n = first+i.to_i64()*c.months

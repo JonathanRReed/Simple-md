@@ -92,7 +92,7 @@ fn shape(name: str) -> mermaid.NodeShape {
 fn decoded(text: str) -> str {
     if text.is_empty() { return "" }
     if text.starts_with("\"`") && text.ends_with("`\"") { return clean(service_title(text,true).plain) }
-    let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
+    let s = clean(unquote(text)).replace("\\n","\n").replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
     if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
     if text.contains("`") && s.contains("_") {
