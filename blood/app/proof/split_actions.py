@@ -23,3 +23,8 @@ for layout in (92, 193):
                            "clipboard-lines Port\tTide␊A\t1␊Z\t2", "menu 93", "menu 86",
                            "clipboard-lines Name\tCount␊K\t3␊J\t2"]),
     ])
+    prove([
+        ("find", ["boat boat ship", "stop"], [*right, "menu 14", "type boat", "right-match 2 0",
+            "menu 13", "private-paste ship", "menu 12", "find-query ship", "right-match 1 0",
+            "menu 54", "right-match 2 0", "menu 13", "menu 57", "right-match 0 0"]),
+    ])
