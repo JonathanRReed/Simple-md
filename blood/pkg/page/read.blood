@@ -336,7 +336,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 if n>1 && component_label(mut r,t,d,facts.components) { return }
                 if n>1 {
                     let at=r.out.here()
-                    let name=if end==d.len()-2 { component_words(d[1..n]) } else { std.text.from_utf8_lossy(d[1..n]) }
+                    let name=if end==d.len()-2 { component_words(d[1..n],facts.components.modules) } else { std.text.from_utf8_lossy(d[1..n]) }
                     r.out.add(name,t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
                     if end==d.len()-2 && (facts.components.compact || facts.components.expand) { r.out.add(" unavailable",t.from+n,0,Look { to:0,bits:CAPTION | MUTED }) }
                     if n<end {
@@ -1032,7 +1032,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
                 }
             }
         } else {
-            let name=if f.body==f.end { component_words(d[1..end]) } else { std.text.from_utf8_lossy(d[1..end]) }
+            let name=if f.body==f.end { component_words(d[1..end],c.modules) } else { std.text.from_utf8_lossy(d[1..end]) }
             r.out.add(name,t.from+1,end-1,quiet)
             if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
             if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,quiet) }

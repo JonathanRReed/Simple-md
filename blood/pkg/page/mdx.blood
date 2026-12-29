@@ -1057,7 +1057,11 @@ fn example_caption(info: str,after: u64) -> str {
 }
 
 /// Separate words in unknown control names. Leave initialisms together.
-fn component_words(d: [u8]) -> str {
+fn component_words(d: [u8],modules: Map<str,str>) -> str {
+    if !modules.is_empty() {
+        let binding=std.text.from_utf8_lossy(d)
+        if modules.contains(binding) { return "Component · $binding" }
+    }
     let out=std.bytes.Bytes.new()
     for i in 0..d.len() {
         let b=d[i]

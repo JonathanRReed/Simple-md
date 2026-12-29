@@ -213,3 +213,8 @@ test "MDX icon labels identify the symbol and stay inside the enclosing link" {
     let unresolved=page_words("<Icon name={findIcon()} label='Choose' />",true)?
     assert unresolved.contains("Choose") && unresolved.contains("unavailable") && !unresolved.contains("findIcon")
 }
+
+test "MDX fallback for a local component keeps its exact import name" {
+    let s=page_words("import StateDemo from './state.tsx'\n\n<StateDemo />\n\n<TravelTimeGrid />",true)?
+    assert s.contains("StateDemo unavailable") && s.contains("Travel time grid unavailable")
+}
