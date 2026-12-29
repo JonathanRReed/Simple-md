@@ -1,0 +1,88 @@
+namespace page
+
+// Only complete arrays and objects. Calls and spreads stay with the
+// unavailable component. No installation or command is ever attempted.
+priv fn placement_groups(raw: str) -> str {
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"paths",std.bytes.of_str(raw))
+    let count=std.num.parse_u64(fields.lookup(":paths") ?? "") ?? { return "" }
+    if count>32 { return "" }
+    let result=""
+    for i in 0..count {
+        let n=std.num.parse_u64(fields.lookup(":paths.$i") ?? "") ?? { return "" }
+        if n==0 || n>16 { return "" }
+        if i>0 { result.push(" · ") }
+        for j in 0..n {
+            let part=fields.get_view("paths.$i.$j") ?? { return "" }
+            if part=="" { return "" }
+            if j>0 { result.push(" / ") }
+            result.push(part)
+        }
+    }
+    result
+}
+
+priv fn manager_commands(raw: str) -> str {
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"commands",std.bytes.of_str(raw))
+    let text=""
+    let n=0u64
+    for manager in ["npm","yarn","pnpm","bun"] {
+        if fields.get_view("commands.$manager") is .Some(command) {
+            if text!="" { text.push("\n") }
+            text.push(command)
+            n+=1
+        }
+    }
+    if n==fields.len() { text } else { "" }
+}
+
+priv fn runtime_options(raw: str) -> str {
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"mode",std.bytes.of_str(raw))
+    if fields.len()!=3 { return "" }
+    let text=""
+    for (key,title) in [("rnRuntime","React Native"),("uiRuntime","UI"),("workerRuntime","Worker")] {
+        let value=fields.get_view("mode.$key") ?? { return "" }
+        if value!="true" && value!="false" { return "" }
+        if text!="" { text.push(", ") }
+        text.push("$title $value")
+    }
+    text
+}
+
+fn Caption.option(mut c: Caption,name: str,key: str,raw: str) -> u32 {
+    if raw.len()>16384 { return 0 }
+    let label=""
+    let flag=0u32
+    if name=="PlatformTable" && (key=="native" || key=="web") && (raw=="true" || raw=="false") {
+        label=if key=="native" { "Native $raw" } else { "Web $raw" }
+        flag=if key=="native" { 1 } else { 2 }
+    } else if name=="CallTable" && (key=="bundleMode" || key=="noBundleMode") {
+        let text=runtime_options(raw)
+        if text=="" { return 0 }
+        label=if key=="bundleMode" { "With bundling · $text" } else { "Without bundling · $text" }
+        flag=if key=="bundleMode" { 1 } else { 2 }
+    } else if name=="Placement" && key=="groups" {
+        label=placement_groups(raw)
+        if label!="" { c.preview="Placement" }
+    } else if name=="PackageManagers" && key=="command" {
+        c.excerpt=manager_commands(raw)
+        if c.excerpt!="" { c.preview="Install" }
+    } else if (name=="InstallCommand" && (key=="npm" || key=="shadcn" || key=="expo")) || (name=="ExampleCard" && key=="technologies") {
+        let items=tab_items(std.bytes.of_str(raw))
+        if items.is_empty() { return 0 }
+        if name=="ExampleCard" {
+            for item in items { c.credits.push(" · $item") }
+        } else {
+            c.preview="Install"
+            label=key.clone()
+            for item in items { label.push(" $item") }
+        }
+    }
+    if label!="" {
+        if c.hint!="" { c.hint.push(" · ") }
+        c.hint.push(label)
+    }
+    flag
+}

@@ -113,3 +113,28 @@ test "MDX imported demo previews identify static contents without losing the sou
     assert s.plain(0,s.here()).contains("Interactive example · static preview\nDeparture time")
     assert s.map.len()==1 && s.map[0].from==at && s.map[0].len==8
 }
+
+test "MDX support tables keep both positive and negative literal entries" {
+    let raw="<PlatformTable native={true} web={false} />\n\n<CallTable bundleMode={{rnRuntime:true,uiRuntime:false,workerRuntime:true}} noBundleMode={{rnRuntime:false,uiRuntime:true,workerRuntime:false}} />"
+    let s=page_words(raw,true)?
+    for text in ["Native true","Web false","With bundling","Without bundling","React Native true","UI false","Worker false"] { assert s.contains(text) }
+    assert !s.contains("unavailable")
+    let dynamic=page_words("<PlatformTable native={true} web={pick()} />",true)?
+    assert dynamic.contains("unavailable") && !dynamic.contains("pick()")
+}
+
+test "MDX literal commands and nested placement paths remain in document order" {
+    let raw="<Placement groups={[[ 'app','deploy' ],[ 'server','start' ]]} />\n\n<PackageManagers command={{npm:'npm i map',yarn:'yarn add map'}} />\n\n<InstallCommand npm={['@city/map','path']} />"
+    let s=page_words(raw,true)?
+    assert s.contains("app / deploy") && s.contains("server / start")
+    assert s.contains("npm i map") && s.contains("yarn add map") && s.contains("@city/map") && s.contains("path")
+    assert !s.contains("unavailable")
+    let bad=page_words("<PackageManagers command={{npm:'PARTIAL',yarn:run()}} />",true)?
+    assert bad.contains("unavailable") && !bad.contains("PARTIAL")
+}
+
+test "MDX named examples retain level and technology labels without inferring links" {
+    let raw="<ExampleCard example={{title:'Arrival',slug:'car',advanced:true}} technologies={['Swift','Kotlin']} />"
+    let s=page_words(raw,true)?
+    assert s.contains("Arrival") && s.contains("Advanced") && s.contains("Swift") && s.contains("Kotlin") && !s.contains("car/")
+}

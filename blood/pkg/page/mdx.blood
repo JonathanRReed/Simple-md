@@ -180,6 +180,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
     let key = ""
     let api=r.name=="APIMethod"
     let version_only=r.name=="ApiMeta"
+    let support=0u32
     let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
     let field = api || r.name=="ParamField" || r.name=="ResponseField"
     let name = ""
@@ -191,6 +192,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
+            support|=c.option(r.name,key,raw)
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
                 if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
                 else if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
@@ -223,6 +225,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 read_data(mut fields,"example",std.bytes.of_str(raw))
                 // Keep a useful title but don't infer a URL from a site slug.
                 if fields.get_view("example.title") is .Some(title) { c.hint=title.to_owned() }
+                if fields.lookup("example.advanced")==.Some("true") { c.credits.push(" · Advanced") }
             }
             if key=="primaryButton" || key=="secondaryButton" {
                 let fields: Map<str,str>=Map.new()
@@ -392,6 +395,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         key=""
     }
     if version_only && c.hint!="" { c.preview="Since" }
+    if support==3 { c.preview=if r.name=="PlatformTable" { "Platforms" } else { "Runtime support" } }
     if r.name=="ViewContractCodeButton" && c.hint!="" && !c.choices.is_empty() {
         c.choices[0].label="Source code · ${c.hint}"
     }
