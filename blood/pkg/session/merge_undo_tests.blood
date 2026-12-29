@@ -176,3 +176,158 @@ test "no mix of typing, undo, saves and answers takes another program's line out
         assert asked > 100 && kept > 50
     }
 }
+
+/// Another program can change the words at the cursor and add a line far below in one go.
+/// What is typed next goes where the cursor was, never into the other program's lines.
+test "typing goes on at the cursor when another program changes that spot and the end" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for (at, mine, theirs, want) in [
+            (8u64, "one two \nend\nother33x\n", "one \nend\nother33x\nother34x\n", "one later \nend\nother33x\nother34x\n"),
+            (8u64, "one two \nend\nother33x\n", "one \nend\nother34x\n", "one later \nend\nother34x\n"),
+            (8u64, "one two \r\nend\r\nother33x\r\n", "\r\nend\r\nother33x\r\nother34x\r\n", "later \r\nend\r\nother33x\r\nother34x\r\n"),
+            (8u64, "one two \nother33x", "one \nother34x", "one later \nother34x"),
+            (8u64, "one two , other33x\n", "one , other34x\n", "one later , other34x\n"),
+            (6u64, "one tw\nother33x\n", "one twelve\nother34x\n", "one twelvelater \nother34x\n"),
+            // Lines come in right at the cursor.
+            (3u64, "abc", "abc\nother\n", "abclater \nother\n"),
+            (3u64, "abc\nend\n", "abc\nother\nend\n", "abclater \nother\nend\n"),
+            (4u64, "abc\nend\n", "abc\nother\nend\n", "abc\nother\nlater end\n"),
+            (4u64, "abc\nend\n", "abc\n\nend\n", "abc\n\nlater end\n"),
+            // The whole line is someone else's now.
+            (5u64, "my own words\nend\n", "x\ny z\nend\n", "x\ny z\nlater end\n"),
+            // An equal line comes in above. The line in between tells which one is the user's.
+            (2u64, "x\nsame\nend\n", "same\nx\nsame\nend\n", "same\nx\nlater same\nend\n"),
+            // Here nothing tells. The cursor stays at the first one.
+            (2u64, "x\nsame\nend\n", "x\nsame\nsame\nend\n", "x\nlater same\nsame\nend\n"),
+            // An accent or a flag is never cut from its letter.
+            (1u64, "e\n", "é\n", "élater \n"),
+            (8u64, "🇳🇱🇧🇪\n", "🇩🇳🇱🇧🇪\n", "🇩🇳🇱🇧later 🇪\n"),
+        ] {
+            let td = std.r#test.TempDir.with_prefix("merge-cursor")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,mine)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            s.place.selection = text.Selection.caret(at)
+            std.sys.write_text(path,theirs)?
+            assert s.check_disk(w)
+            answer(mut s,w,1)?
+            assert s.text().bytes(0,99) == std.bytes.of_str(theirs)
+            let _ = s.insert("later ",.Typing,2)?
+            if s.text().bytes(0,99) != std.bytes.of_str(want) {
+                let got = s.text().bytes(0,99)
+                std.sys.Stdio.eprintln("GOT ${std.text.from_utf8(got) ?? "?"} WANT $want")
+                assert false
+            }
+            // One Undo takes back all that the other program did.
+            let _ = s.apply(.Undo,3000)?
+            let _ = s.apply(.Undo,3001)?
+            assert s.text().bytes(0,99) == std.bytes.of_str(mine)
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "one Undo and one Redo of another program's change bring back text, cursor and selection" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let rng = 90211u64
+        let bits = ["a", "word", "é", "é", "👩‍👩‍👧", " ", " ", "\n", "\r\n", "same line\n", "- item\n"]
+        let changed = 0u64
+        let td = std.r#test.TempDir.with_prefix("merge-back")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        for round in 0u64..400 {
+            let two = ["",""]
+            for _ in 0u64..20 {
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+                let word = bits[(rng >> 33) % bits.len()]
+                two[0].push(word)
+                if (rng >> 50) % 4 != 0 { two[1].push(word) }
+                if (rng >> 55) % 6 == 0 { two[1].push(bits[(rng >> 40) % bits.len()]) }
+            }
+            if two[0] == two[1] { continue }
+            let path = "$root/note$round.md"
+            std.sys.write_text(path,two[0])?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log$round",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            // Any two places, forwards or backwards, as a click would give them.
+            let n = two[0].len()
+            let before = text.Selection { anchor: letter(s.text(),stop(s.text(),(rng >> 20) % (n+1))), head: letter(s.text(),stop(s.text(),(rng >> 43) % (n+1))) }
+            s.place.selection = before
+            std.sys.write_text(path,two[1])?
+            assert s.check_disk(w)
+            answer(mut s,w,1)?
+            assert s.text().bytes(0,9999) == std.bytes.of_str(two[1])
+            let after = s.place.selection
+            // It never turns around.
+            assert if before.anchor <= before.head { after.anchor <= after.head } else { after.head <= after.anchor }
+            for at in [after.anchor,after.head] { assert stop(s.text(),at) == at && letter(s.text(),at) == at }
+            for _ in 0u64..2 {
+                let _ = s.apply(.Undo,5000)?
+                assert s.text().bytes(0,9999) == std.bytes.of_str(two[0]) && s.place.selection == before
+                let _ = s.apply(.Redo,5001)?
+                assert s.text().bytes(0,9999) == std.bytes.of_str(two[1]) && s.place.selection == after
+            }
+            changed += 1
+            w.finish()
+            w.drain()?
+        }
+        assert changed > 300
+    }
+}
+
+@timeout(ms: 120000)
+test "a large note rewritten from top to bottom comes in with few pieces and in time" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for megabytes in [3u64, 5, 50] {
+            let td = std.r#test.TempDir.with_prefix("merge-large")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let old = str.with_capacity(megabytes*1_000_000+100)
+            let next = str.with_capacity(megabytes*1_100_000+100)
+            for i in 0u64..megabytes*20_000 {
+                old.push("line $i of a long note that someone wrote by hand\n")
+                next.push("Zeile $i, die ein anderes Programm ganz neu schrieb\n")
+            }
+            std.sys.write_text(path,old)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            let place = old.len()/3
+            s.place.selection = text.Selection.caret(place)
+            std.sys.write_text(path,next)?
+            assert s.check_disk(w)
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            let t0 = std.perf.now_ns()
+            let sample = inspect(move job)
+            let t1 = std.perf.now_ns()
+            assert w.samples.send(move sample) is .Ok(_)
+            let .Some(u) = s.outside(w,1,true)? else { assert false; return }
+            let t2 = std.perf.now_ns()
+            let at = s.place.selection.head
+            std.sys.Stdio.eprintln("$megabytes MB: compared beside the page in ${(t1-t0)/1_000_000} ms, taken in by the page in ${(t2-t1)/1_000_000} ms, ${u.delta.len()} pieces, cursor from ${place*100/old.len()}% to ${at*100/next.len()}%")
+            assert u.delta.len() <= 4000 && s.text().len() == next.len()
+            // Between two lines, and about where it was.
+            assert at > next.len()*30/100 && at < next.len()*37/100 && next.byte(at-1) == '\n'
+            assert s.text().bytes(at-20,at+20) == std.bytes.of_str(next).view_of()[at-20..at+20]
+            w.finish()
+            w.drain()?
+        }
+    }
+}

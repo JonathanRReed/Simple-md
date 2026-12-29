@@ -355,7 +355,7 @@ pub fn replacements(source: str, sel: text.Selection, hits: [text.Span], value: 
     let picked = sel
     for hit in hits {
         if hit.from < at || hit.to < hit.from || hit.to > source.len() ||
-            !boundary(source,hit.from) || !boundary(source,hit.to) { return Plan {} }
+            !store.boundary(source,hit.from) || !store.boundary(source,hit.to) { return Plan {} }
         size = size - (hit.to-hit.from) + value.len()
         at = hit.to
     }

@@ -57,7 +57,9 @@ def attempt(seed):
         (root/"home/config").write_text("autosave = true\n")
         note = root/"note.md"
         note.write_bytes(b"title\r\n\r\nmiddle\r\n\r\nend\r\n")
-        steps, mine, other = [f"open {note}", "menu 51"], [], []
+        # Editing has to begin first. While another program writes, the app can answer "The file is busy" and stay in reading view.
+        ready = root/"home/ready.png"
+        steps, mine, other = [f"open {note}", "menu 51", f"shot {ready}"], [], []
         for i in range(30):
             word = f"mine{i:02}x"
             mine.append(word.encode())
@@ -69,7 +71,8 @@ def attempt(seed):
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
         lost_to_writer = set()
         with subprocess.Popen([exe, "--headless-drive", root/"steps"], env=env, stderr=subprocess.PIPE) as child:
-            time.sleep(.15)
+            end = time.monotonic()+20
+            while not ready.exists() and child.poll() is None and time.monotonic() < end: time.sleep(.005)
             i = 0
             while child.poll() is None and i < 60:
                 line = f"other{i:02}x\r\n".encode()
@@ -82,6 +85,8 @@ def attempt(seed):
                     # Like an editor that saves atomically: read, add, replace.
                     old = again(note.read_bytes)
                     (root/"swap").write_bytes(old+line)
+                    # Its own work takes a moment. What the app saves in between disappears from the file, often right at the app's cursor.
+                    time.sleep(rng.random()*.06)
                     now = again(note.read_bytes)
                     again(lambda: os.replace(root/"swap", note))
                     # What the app wrote between that read and that replace is the writer's own doing.
@@ -103,6 +108,7 @@ def attempt(seed):
         if seed % 3 == 0 and i == 12:
             gone = [w for w in gone if w in acknowledged]
             child.returncode = 0
+        if gone or missing or doubled: print("seed", seed, "note", note.read_bytes(), flush=True)
         assert child.returncode == 0, (seed, child.returncode, log[-500:])
         return seed, len(other), gone, missing, doubled, log.count(b"Choose which version"), note.read_bytes().count(b"mine"), sorted(p.name for p in root.iterdir())
 

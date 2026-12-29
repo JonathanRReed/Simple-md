@@ -1,22 +1,5 @@
 namespace session
 
-fn boundary(value: str, at: u64) -> bool {
-    value.is_char_boundary(at) && !(at > 0 && at < value.len() && value.byte(at-1) == 13 && value.byte(at) == 10)
-}
-
-/// Trim common bytes without cutting a character or a CRLF in either version.
-fn difference(old: str, next: str) -> text.Change {
-    let n = std.num.min(old.len(), next.len())
-    let from = 0u64
-    while from < n && old.byte(from) == next.byte(from) { from += 1 }
-    while !boundary(old, from) || !boundary(next, from) { from -= 1 }
-    let a = old.len()
-    let b = next.len()
-    while a > from && b > from && old.byte(a-1) == next.byte(b-1) { a -= 1; b -= 1 }
-    while !boundary(old, a) || !boundary(next, b) { a += 1; b += 1 }
-    text.Change { from, to: a, text: next[from..b].clone() }
-}
-
 struct Sample {
     ticket: u64
     rev: u64
@@ -28,7 +11,7 @@ struct Comparison {
     file: store.File
     conflict: bool = false
     saved: bool = false
-    change: Option<text.Change> = .None
+    changes: Vec<text.Change> = []
     bom: Option<bool> = .None
 }
 
@@ -101,8 +84,23 @@ fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison
     let old: u64 = if shot.text().file().bom { 3 } else { 0 }
     let bom = next.starts_with("﻿")
     let start: u64 = if bom { 3 } else { 0 }
-    let c = difference(local[old..local.len()], next[start..next.len()])
-    Comparison { file: move file, saved, change: .Some(move c), bom: .Some(bom) }
+    let changes = store.changes(local[old..local.len()], next[start..next.len()])
+    Comparison { file: move file, saved, changes, bom: .Some(bom) }
+}
+
+/// Where a cursor goes when another program's text comes in. In an unchanged place it stays.
+/// Inside replaced text it goes to the end of the new text. At the end of a line it stays
+/// there when lines are added below, so the next word doesn't land in them.
+fn carried(c: text.Content, changes: [text.Change], at: u64) -> u64 {
+    let ends = false
+    if at > 0 { c.read(at-1, at) { part => ends = part[0] != 10 && part[0] != 13 } }
+    let moved = at
+    for change in changes {
+        if change.from > at { break }
+        if change.from == at && (change.to > at || (ends && (change.text.starts_with("\n") || change.text.starts_with("\r")))) { break }
+        moved = moved+change.text.len()-(std.num.min(at, change.to)-change.from)
+    }
+    moved
 }
 
 /// A keystroke during the comparison invalidates the whole result. Retry on
@@ -134,7 +132,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             fail e
         }
     }
-    let Comparison { file, saved, change, conflict, bom } = move comparison
+    let Comparison { file, saved, changes, conflict, bom } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
@@ -143,10 +141,12 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         return .None
     }
     let update: Option<Update> = .None
-    if move change is .Some(c) {
+    if bom is .Some(_) {
         let was_allowed = s.allowed
         let changed = s.changed
-        let action = Action.Edit { changes: [move c], kind: .Other, after: .None }
+        let now_at = s.place.selection
+        let after = text.Selection { anchor: carried(s.text(), changes, now_at.anchor), head: carried(s.text(), changes, now_at.head) }
+        let action = Action.Edit { changes, kind: .Other, after: .Some(after) }
         update = apply_file(mut s, move action, now, bom) catch { _ => fail .Encoding }
         s.taken.push(s.doc.state())
         s.allowed = was_allowed

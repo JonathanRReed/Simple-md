@@ -64,3 +64,84 @@ test "three-way merge enforces the exact 4,000,000 byte combined limit" {
     assert base.len() + local.len() + disk_over.len() == 4_000_001
     rejected(base, local, disk_over, 1)
 }
+
+priv fn within(s: str, at: u64) -> bool {
+    if at == 0 || at == s.len() { return false }
+    for c in [s.byte(at-1), s.byte(at)] { if c == ' ' || c == '\t' || c == '\r' || c == '\n' { return false } }
+    true
+}
+
+/// The other version, made from the list the way the document does it.
+priv fn applied(old: str, next: str) -> text.Delta fails { text.Refused } {
+    let list = changes(old, next)
+    let doc = text.Document.open(std.bytes.of_str(old), text.Options {})?
+    defer doc.close()
+    let delta = doc.edit(list, [], text.Context {})?
+    let bytes: Vec<u8> = []
+    doc.text().read_file() { part => bytes.push_bytes(part) }
+    assert bytes == std.bytes.of_str(next)
+    assert list.len() <= 4000
+    delta
+}
+
+test "changes give the other version byte for byte and never put a cursor between words into one" {
+    let rng = 4177u64
+    let bits = ["a", "ab", "b", "é", "é", "日本", "👩‍👩‍👧", "👍🏽", "🇳🇱", "x1", " ", "  ", "\t", "\n", "\n", "\r\n", "\r\n", "\r", "同 word\n", "same line\n"]
+    let several = 0u64
+    for round in 0u64..20_000 {
+        let two = ["", ""]
+        for i in 0u64..12+round%30 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let word = bits[(rng >> 33) % bits.len()]
+            two[0].push(word)
+            // Most pieces are the same in both versions.
+            if (rng >> 50) % 4 != 0 { two[1].push(word) }
+            if (rng >> 55) % 6 == 0 { two[1].push(bits[(rng >> 40) % bits.len()]) }
+        }
+        let delta = applied(two[0], two[1])?
+        for i in 0..two[0].len()+1 { assert within(two[0], i) || !within(two[1], delta.map(i, .After)) }
+        if delta.len() > 1 { several += 1 }
+    }
+    assert several > 5_000
+}
+
+test "changes stay few and exact when every line of a file is new, moved or repeated" {
+    let old = ""
+    let same = ""
+    let other = ""
+    let turned = ""
+    for i in 0u64..30_000 {
+        old.push("line $i of the note\n")
+        same.push("line $i of a note\r\n")
+        other.push("${i*7} ändert sich 👍🏽 ganz\n")
+        turned.push("line ${29_999-i} of the note\n")
+        if i % 3 == 0 { other.push("\n") }
+    }
+    // Many separate places, each with many new lines or many new words.
+    let places = ""
+    let rewritten = ""
+    let words = ""
+    let respelled = ""
+    for i in 0u64..900 {
+        places.push("anchor $i\n")
+        rewritten.push("anchor $i\n")
+        for k in 0u64..100 { places.push("$k old\n"); rewritten.push("neu ${k*k+i}!\n") }
+        words.push("start $i ")
+        respelled.push("start $i ")
+        for k in 0u64..90 { words.push("a$k same$k "); respelled.push("b$k same$k ") }
+        words.push("\n")
+        respelled.push("\n")
+    }
+    let _ = applied(places, rewritten)?
+    let _ = applied(words, respelled)?
+    for next in [same, other, turned, "x", ""] {
+        let delta = applied(old, next)?
+        let _ = applied(next, old)?
+        // A cursor between lines stays between lines.
+        for i in 0u64..100 {
+            let at = old.find("line ${i*300} ") ?? 0
+            let to = delta.map(at, .Before)
+            assert to == 0 || to == next.len() || next.byte(to-1) == '\n'
+        }
+    }
+}

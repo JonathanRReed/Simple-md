@@ -181,6 +181,17 @@ priv fn stop(c: text.Content, at: u64) -> u64 {
     offset
 }
 
+/// The end of the letter that `at` would cut, with its accents and joined emoji, or `at` itself.
+fn letter(c: text.Content, at: u64) -> u64 {
+    if at == 0 || at >= c.len() { return at }
+    let from = stop(c, at.saturating_sub(256))
+    let bytes: Vec<u8> = []
+    c.read(from, stop(c, std.num.min(at+256, c.len()))) { part => bytes.push_bytes(part) }
+    let i: u64 = 0
+    while from+i < at { i = std.text.next_grapheme_bytes(bytes, i) }
+    from+i
+}
+
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
     if action is .Edit { changes, .. } { for c in changes { if c.text.contains("\0") { fail .Nul } } }
@@ -219,6 +230,8 @@ fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) 
             let head = stop(s.text(), next.head)
             let anchor = if next.head == next.anchor { head } else { stop(s.text(), next.anchor) }
             s.place.selection = text.Selection { head, anchor }
+            // Another program's text can join a letter and its accent around the cursor.
+            if bom is .Some(_) { s.place.selection = text.Selection { anchor: letter(s.text(), anchor), head: letter(s.text(), head) } }
             let saved = marks(s.place)
             saved.append_copy(s.next_cursors)
             s.doc.select_after(saved)
