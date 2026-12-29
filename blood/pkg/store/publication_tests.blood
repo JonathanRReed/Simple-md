@@ -237,3 +237,22 @@ test "remove never deletes a new file created at the same path" {
         assert raced > 0 && stolen == 0
     }
 }
+
+test "remove_version refuses a foreign empty file with a different inode" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("empty-remove")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let a = "$root/a"
+        let b = "$root/b"
+        std.sys.write_text(a, "")?
+        std.sys.write_text(b, "")?
+        let fa = open(a)?
+        let fb = open(b)?
+        assert fa.id.size == 0 && fb.id.size == 0 && fa.id.inode != fb.id.inode
+        let expected = fb.id.clone()
+        expected.inode = fa.id.inode
+        assert (try Disk.remove_version(b, expected)) is .Err(.Busy)
+        assert open(b)?.id.inode == fb.id.inode
+    }
+}
