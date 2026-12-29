@@ -51,6 +51,9 @@ with tempfile.TemporaryDirectory() as tmp:
     orig_bytes = b"# Keep comment\r\nautosave = false\r\nreading-font-size = 19\r\n"
     real_cfg.write_bytes(orig_bytes)
     os.chmod(real_cfg, 0o640)
+    before_mode = stat.S_IMODE(os.stat(real_cfg).st_mode)
+    if os.name != "nt":
+        assert before_mode == 0o640, oct(before_mode)
     (w_home / "config").symlink_to(real_cfg)
     steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\n")
     rw = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
@@ -58,14 +61,18 @@ with tempfile.TemporaryDirectory() as tmp:
                         timeout=10)
     assert rw.returncode == 0, rw.stderr[-400:]
     assert (w_home / "config").is_symlink()
-    assert stat.S_IMODE(os.stat(real_cfg).st_mode) == 0o640, oct(stat.S_IMODE(os.stat(real_cfg).st_mode))
+    assert stat.S_IMODE(os.stat(real_cfg).st_mode) == before_mode, oct(stat.S_IMODE(os.stat(real_cfg).st_mode))
     assert real_cfg.read_bytes() == b"# Keep comment\r\nautosave = false\r\nreading-font-size = 21\r\n"
     # Read-only directory refuses write cleanly without damaging target or leaving temp files.
     ro_dir = root / "ro_cfg_dir"
     ro_dir.mkdir()
     ro_cfg = ro_dir / "config"
     ro_cfg.write_bytes(orig_bytes)
-    os.chmod(ro_dir, 0o500)
+    if sys.platform == "win32":
+        user = subprocess.check_output(["whoami"], text=True).strip()
+        subprocess.run(["icacls", str(ro_dir), "/deny", f"{user}:(W,AD,WD)"], check=True, capture_output=True)
+    else:
+        os.chmod(ro_dir, 0o500)
     try:
         steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\n")
         rro = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
@@ -75,5 +82,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert ro_cfg.read_bytes() == orig_bytes
         assert sorted(p.name for p in ro_dir.iterdir()) == ["config"]
     finally:
-        os.chmod(ro_dir, 0o700)
+        if sys.platform == "win32":
+            subprocess.run(["icacls", str(ro_dir), "/remove:d", user], check=True, capture_output=True)
+        else:
+            os.chmod(ro_dir, 0o700)
     print("durable symlink/mode-preserving config write passed")
