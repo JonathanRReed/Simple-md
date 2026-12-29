@@ -1,5 +1,9 @@
         if what=="count-mark" {
-            std.sys.Stdio.eprintln("measure $rest")
+            let d=std.hot.box_take<Desk>(id)
+            let p:view Pane=d.panes[d.driver_pane()]
+            assert p.summary.done
+            std.sys.Stdio.eprintln("measure $rest ${p.edits} ${p.selections} ${p.selected_steps} ${p.body_steps}")
+            std.hot.box_put<Desk>(id,move d)
             continue
         }
         if what=="prefix" || what=="supersede" {
@@ -11,10 +15,11 @@
             std.hot.box_put<Desk>(id,move desk)
             // Admit one real worker message per frame. The worker itself runs normally.
             let delivery:std.sync.Channel<News>=std.sync.Channel.new(2)
+            defer std.sync.Channel.close_drain(move delivery) { move msg => msg.close() }
             let part=news.recv() catch { _ => return 1 }
             assert part.part && part.path==path
             let turn=part.turn
-            let _=delivery.send(move part)
+            deliver(delivery,move part)
             let _=round(id,mut papers,jobs,delivery,io,0)
             let d=std.hot.box_take<Desk>(id)
             let p:view Pane=d.panes[k]
@@ -33,18 +38,17 @@
             if what=="supersede" {
                 let other="${d.office.guard}/New.md"
                 d.panes[k].go_to(mut d.office,papers,other,.None,jobs)
-                let replacement=news.recv() catch { _ => return 1 }
+                let replacement=news.recv() catch { _ => { final.close(); return 1 } }
                 assert replacement.path==other && replacement.turn!=turn
-                let _=delivery.send(move replacement)
+                deliver(delivery,move replacement)
                 std.hot.box_put<Desk>(id,move d)
                 let _=round(id,mut papers,jobs,delivery,io,0)
                 d=std.hot.box_take<Desk>(id)
                 assert d.panes[k].ready && !d.panes[k].part && d.panes[k].path==other
             }
-            let _=delivery.send(move final)
+            deliver(delivery,move final)
             std.hot.box_put<Desk>(id,move d)
             let _=round(id,mut papers,jobs,delivery,io,0)
-            std.sync.Channel.close_drain(move delivery) { move msg => msg.close() }
             let after=std.hot.box_take<Desk>(id)
             let pane:view Pane=after.panes[k]
             let i=paper_of(papers,pane.id) ?? { return 1 }

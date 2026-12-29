@@ -1,6 +1,6 @@
 """Headless release copy. Control delivery of real worker results and count parser calls."""
 from pathlib import Path
-import os,sys,hashlib,subprocess
+import os,hashlib,subprocess
 from instrument import candidate
 
 assert os.environ["MAC_SLOT_HELD"]
@@ -19,13 +19,23 @@ with candidate(mirror) as stage:
     before("app/drive.blood",'        if what=="first-shot" {',Path(__file__).with_suffix(".in").read_text())
     # Count parser submissions, accepted revisions and the starts of the
     # prose passes at the app boundary. No changes to dependency capabilities.
-    def trace(name,line,what):
-        before("app/"+name+".blood",line,'    provide { std.sys.Host } { std.sys.Stdio.eprintln("trace '+what+'") }\n')
-    trace("work","    let tree = markdown.parse_all","parallel")
-    trace("typing","    if p.editor.client != 0 && !p.editor.live && !p.editor.split {","edit")
-    trace("frame","        p.selected_count=page.Summary.selection","selection ${range.0} ${range.1}")
-    trace("frame","    p.selected_count.step(paper.syntax(),paper.content())","count selected")
-    trace("input","            p.summary.step(paper.syntax(), paper.content())","count body")
+    before("app/native.blood","    fn wake()", '    fn parser_call() = "sm_parser_call"\n')
+    before("app/native/app.m","#include <fcntl.h>",'#include <stdio.h>\nvoid sm_parser_call(void) { fprintf(stderr,"trace parser\\n"); }\n')
+    before("app/work.blood","    let tree = markdown.parse_all","    Bell.parser_call()\n")
+    before("app/pane.blood","    peer_title: bool", "    edits:u64=0\n    selections:u64=0\n    selected_steps:u64=0\n    body_steps:u64=0\n")
+    before("app/typing.blood","    if p.editor.client != 0 && !p.editor.live && !p.editor.split {","    p.edits+=1\n")
+    before("app/frame.blood","        p.selected_count=page.Summary.selection","        p.selections+=1\n")
+    before("app/frame.blood","    p.selected_count.step(paper.syntax(),paper.content())","    p.selected_steps+=1\n")
+    before("app/input.blood","            p.summary.step(paper.syntax(), paper.content())","            p.body_steps+=1\n")
+    with (stage/"app/drive.blood").open("a") as f:
+        f.write("""
+fn deliver(queue:std.sync.Channel<News>,move message:News) {
+    match queue.try_send(move message) {
+        .Ok(_) => {}
+        .Err(back) => match move back { .Full { item } => item.close(), .Closed { item } => item.close() }
+    }
+}
+""")
     subprocess.run([root/"bloodw","build","app.main","--release","-o","probe"],cwd=stage,check=True)
     base=stage/"session-proof"
     base.mkdir()
@@ -50,12 +60,11 @@ with candidate(mirror) as stage:
         log=run(str(mode),[f"open {note}",f"menu {mode}","reader-idle","count-mark caret",
             "writing-select 1 1","writing-select 2 2","writing-select 3 3","reader-idle","count-state empty",
             "count-mark selection","writing-select 0 10","reader-idle","count-state 2",
-            "count-mark edit","writing-select 0 0","type X","reader-idle","count-state empty","carets 1,1"])
-        init,remaining=log.split("measure caret\n")
-        move,remaining=remaining.split("measure selection\n")
-        selected,edit=remaining.split("measure edit\n")
-        assert init.count("trace parallel")==1
-        assert "trace " not in move
-        assert selected.count("trace ")==2 and "trace selection 0 10" in selected
-        assert edit.count("trace edit")==1 and "trace selection " not in edit
-        assert "trace parallel" not in edit and edit.count("trace count body")==1
+            "count-mark edit","writing-select 0 0","type X","reader-idle","count-state empty","carets 1,1","count-mark end"])
+        assert log.count("trace parser")==1
+        samples=[tuple(map(int,line.split()[2:])) for line in log.splitlines() if line.startswith("measure ")]
+        assert len(samples)==4
+        start,caret,selected,edited=samples
+        assert caret==start
+        assert selected==(start[0],start[1]+1,start[2]+1,start[3])
+        assert edited==(start[0]+1,selected[1],selected[2],start[3]+1)
