@@ -397,6 +397,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if ev.kind==4 && ev.b.to_f32()/16.0>=d.panes[k].h-FOOTER { d.panes[k].close_source_view() }
         else { return d.panes[k].source_view_event(ev) }
     }
+    if (ev.kind==3 || ev.kind==4) && d.panes[k].undo_button(ev) { return }
     if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
         if d.panes[k].editor.split && d.panes[k].editor.marked.at==ui.MAC_NONE && !d.panes[k].editor.search &&
             d.panes[k].preview_image_key(ev) { return }
@@ -759,6 +760,27 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
     p.hover = hover
 }
 
+/// The notice that says another program took words out has this button.
+fn Pane.undo_taken(mut p: Pane) {
+    p.toast = ""
+    p.toast_until = 0
+    p.dirty = true
+    if p.editor.words_taken { p.editor.commands.push(UNDO) }
+}
+
+/// A press on that button must not reach the text or the footer below it.
+priv fn Pane.undo_button(mut p: Pane, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    if (p.picker.kind!=0 && !p.picker.docked) || (ev.kind==4 && (ev.mods>>16)&3!=0) { return false }
+    let x = ev.a.to_f32()/16.0-p.left()
+    let y = ev.b.to_f32()/16.0
+    let over = for b in p.buttons { if b.act is .Undo && b.at.holds(x,y) { break true } } else { false }
+    if over {
+        let _ = ui.WindowHost.set_cursor(p.host,1)
+        if ev.kind==4 { p.undo_taken() }
+    }
+    over
+}
+
 fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
     if p.stdin_name!="" || !p.ready || p.part || p.locked || p.damaged || p.missing || p.checking || p.split.routing { return false }
     if !p.editor.commands.is_empty() || o.logs=="" || !p.editor.authorized { return false }
@@ -845,6 +867,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.look_for()
             }
             .OpenRemoval { .. } | .CopyRemoval | .RestoreRemoval => ()
+            .Undo => p.undo_taken()
             .JumpChangeAbove => {
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), true) is .Some(_) { p.dirty = true }

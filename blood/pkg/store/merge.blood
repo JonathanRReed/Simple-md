@@ -120,10 +120,26 @@ priv fn conflict(a: str, b: str, c: str, regions: u64) -> Merge {
     .Conflict { base: a.clone(), local: b.clone(), disk: c.clone(), regions }
 }
 
-pub fn merge(base: str, local: str, disk: str) -> Merge {
+// One side's text for these rows.
+priv fn side(rows: [str], hunks: [Hunk], start: u64, end: u64) -> str {
+    let out = ""
+    let pos = start
+    for h in hunks { emit(mut out, rows, mut pos, h) }
+    for k in pos..end { out.push(rows[k]) }
+    out
+}
+
+pub fn merge(base: str, local: str, disk: str) -> Merge { joined(base, local, disk, false) }
+
+/// Like merge, but where both changed the same place, both texts stay: the disk's first.
+pub fn merge_both(base: str, local: str, disk: str) -> str {
+    match joined(base, local, disk, true) { .Clean(text) => text, .Conflict { .. } => disk.clone() }
+}
+
+priv fn joined(base: str, local: str, disk: str, both: bool) -> Merge {
     if local == disk || base == disk { return .Clean(local.clone()) }
     if base == local { return .Clean(disk.clone()) }
-    if base.len() + local.len() + disk.len() > 4_000_000 { return conflict(base, local, disk, 1) }
+    if !both && base.len() + local.len() + disk.len() > 4_000_000 { return conflict(base, local, disk, 1) }
     let rows = lines(base)
     let a = differences(rows, lines(local))
     let b = differences(rows, lines(disk))
@@ -157,12 +173,24 @@ pub fn merge(base: str, local: str, disk: str) -> Merge {
                 }
             }
         }
-        regions += 1
+        let from = (i - 1, j - 1)
+        let start = std.num.min(x.start, y.start)
         let end = std.num.max(x.end, y.end)
         while (i < a.len() && a[i].start < end) || (j < b.len() && b[j].start < end) {
             if i < a.len() && a[i].start < end { end = std.num.max(end, a[i].end); i += 1 }
             if j < b.len() && b[j].start < end { end = std.num.max(end, b[j].end); j += 1 }
         }
+        if both {
+            for k in pos..start { out.push(rows[k]) }
+            let mine = side(rows, a[from.0..i], start, end)
+            let theirs = side(rows, b[from.1..j], start, end)
+            if !mine.contains(theirs) {
+                out.push(theirs)
+                if theirs.contains(mine) { mine = "" }
+                else if !theirs.ends_with("\n") && !theirs.ends_with("\r") { out.push(if disk.contains("\r\n") { "\r\n" } else { "\n" }) }
+            }
+            out.push(mine)
+        } else { regions += 1 }
         pos = end
     }
     if regions > 0 { return conflict(base, local, disk, regions) }

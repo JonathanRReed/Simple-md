@@ -1,12 +1,13 @@
 namespace storebench
 
-priv extern service Proof {
+priv shareable extern service Proof {
     fn step() = "proof_step"
     fn signal() = "proof_signal"
     fn run(root: [u8]) -> i32 = "proof_run"
     fn ack() = "proof_ack"
     fn done() = "proof_done"
     fn plain(a: [u8], b: [u8], bytes: [u8]) -> i32 = "proof_plain"
+    fn hold(path: [u8], doomed: i32) -> i32 = "proof_hold"
 }
 
 priv fn child(root: str) needs { store.Disk, Proof } fails { store.Problem, text.Refused } {
@@ -60,7 +61,8 @@ pub fn main() fails { store.Problem, text.Refused, std.sys.IoError } {
         if args[0] == "merge" { random_merges()?; return }
         if args[0] == "race" { race(args[1], std.num.parse_u64(args[2]) ?? 0)?; return }
         if args[0] == "concurrent-threads" { concurrent_threads(std.num.parse_u64(args[1]) ?? 0)?; return }
-        if args[0] == "concurrent-worker" { concurrent_worker(args[1], args[2], std.num.parse_u64(args[3]) ?? 0)?; return }
+        if args[0] == "concurrent-worker" { concurrent_worker(args[1], args[2], std.num.parse_u64(args[3]) ?? 0, if args.len() > 4 { args[4].clone() } else { "" })?; return }
+        if args[0] == "hold-file" || args[0] == "doom-file" { hold_file(args[1], args[0] == "doom-file"); return }
         if args[0] == "hold-lock" { hold_lock(args[1])?; return }
         if args[0] == "save-once" { save_once(args[1], args[2])?; return }
         if args.len() == 2 { interrupt(args[1], args[0])?; return }

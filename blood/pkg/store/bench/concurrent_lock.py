@@ -1,4 +1,5 @@
-"""Prove concurrent saves under load: 2,000 in-process rounds, 2,000 cross-process rounds, and SIGKILL while locked."""
+"""Prove concurrent saves under load: 2,000 in-process rounds, 2,000 cross-process rounds, two saves
+held at the exact step where they meet, a file another program keeps open, and SIGKILL while locked."""
 import os
 from pathlib import Path
 import signal
@@ -20,56 +21,178 @@ def stop_load(procs):
             p.wait()
 
 
+def on_disk(d):
+    """Every name in the folder with its text, for the message of a failed round."""
+    out = []
+    for p in sorted(d.rglob("*")):
+        try:
+            out.append(f"{p.relative_to(d)}: {p.read_bytes()[:80]!r}" if p.is_file() else f"{p.relative_to(d)}/")
+        except OSError as e:
+            out.append(f"{p.relative_to(d)}: {e!r}")
+    return "; ".join(out) or "empty folder"
+
+
+class Worker:
+    """A program of its own that opens the note, waits for a word, saves, and says what came of it."""
+
+    def __init__(self, exe, note, tag, rounds=1, mode=""):
+        self.p = subprocess.Popen(
+            [str(exe), "concurrent-worker", str(note), tag, str(rounds), *([mode] if mode else [])],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+
+    def go(self):
+        self.p.stdin.write(b".")
+        self.p.stdin.flush()
+
+    def ready(self):
+        got = self.p.stdout.read(1)
+        assert got == b".", (got, self.p.poll(), self.p.stderr.read().decode() if self.p.poll() is not None else "")
+
+    def said(self):
+        return self.p.stdout.readline().decode().strip()
+
+    def end(self):
+        assert self.p.wait(timeout=15) == 0, self.p.stderr.read().decode()
+
+    def kill(self):
+        if self.p.poll() is None:
+            self.p.kill()
+            self.p.wait()
+
+
+def word(line):
+    return line.split(" ")[0]
+
+
+def check_pair(label, d, bodies, workers, said):
+    """One save wins, the other learns of it, and the note holds the winner's text and nothing else.
+
+    Busy means "try again". It passes only if trying again right away finds the newer version."""
+    first = " / ".join(said)
+    said = list(said)
+    for k in (0, 1):
+        if word(said[k]) == "busy" and word(said[1 - k]) == "ok":
+            workers[k].go()
+            said[k] = workers[k].said()
+    told = f"{label}: {first}, then {' / '.join(said)}. Disk: {on_disk(d)}"
+    assert sorted(map(word, said)) == ["conflict", "ok"], told
+    won = 0 if word(said[0]) == "ok" else 1
+    entries = sorted(p.name for p in d.iterdir())
+    assert entries == ["note.md"] and (d / "note.md").read_text() == bodies[won], told
+    return won, first
+
+
 def run_cross_process(exe, rounds):
     with tempfile.TemporaryDirectory(prefix="store-conc-proc-") as tmp:
         d = Path(tmp)
         note = d / "note.md"
         note.write_text("seed")
-        pa = subprocess.Popen(
-            [str(exe), "concurrent-worker", str(note), "proc-a", str(rounds)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        pb = subprocess.Popen(
-            [str(exe), "concurrent-worker", str(note), "proc-b", str(rounds)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        a_wins = 0
-        b_wins = 0
+        pair = [Worker(exe, note, tag, rounds) for tag in ("proc-a", "proc-b")]
+        wins = [0, 0]
+        retried = 0
         try:
             for i in range(rounds):
                 note.write_text(f"initial-{i}")
-                pa.stdin.write(b".")
-                pb.stdin.write(b".")
-                pa.stdin.flush()
-                pb.stdin.flush()
-                assert pa.stdout.read(1) == b".", f"pa ready failed at {i}"
-                assert pb.stdout.read(1) == b".", f"pb ready failed at {i}"
+                for w in pair:
+                    w.go()
+                for w in pair:
+                    w.ready()
                 # Release both processes together on the exact same baseline.
-                pa.stdin.write(b".")
-                pb.stdin.write(b".")
-                pa.stdin.flush()
-                pb.stdin.flush()
-                ra = pa.stdout.readline().decode().strip()
-                rb = pb.stdout.readline().decode().strip()
-                assert (ra == "ok" and rb == "conflict") or (ra == "conflict" and rb == "ok"), (
-                    f"round {i}: ra={ra!r} rb={rb!r}"
-                )
-                expected = f"proc-a-{i}" if ra == "ok" else f"proc-b-{i}"
-                if ra == "ok":
-                    a_wins += 1
-                else:
-                    b_wins += 1
-                assert note.read_text() == expected, f"round {i}: disk={note.read_text()!r} expected={expected!r}"
-                entries = list(d.iterdir())
-                assert len(entries) == 1 and entries[0].name == "note.md", f"round {i}: extras={entries}"
-            assert pa.wait(timeout=15) == 0, pa.stderr.read().decode()
-            assert pb.wait(timeout=15) == 0, pb.stderr.read().decode()
+                for w in pair:
+                    w.go()
+                said = [w.said() for w in pair]
+                won, first = check_pair(f"round {i}", d, [f"proc-a-{i}", f"proc-b-{i}"], pair, said)
+                wins[won] += 1
+                if "busy" in first:
+                    retried += 1
+                    print(f"round {i} tried again: {first}", flush=True)
+            for w in pair:
+                w.end()
         finally:
-            for p in (pa, pb):
-                if p.poll() is None:
-                    p.kill()
-                    p.wait()
-        print(f"processes {rounds} ok a={a_wins} b={b_wins} double_loss=0", flush=True)
+            for w in pair:
+                w.kill()
+        print(f"processes {rounds} ok a={wins[0]} b={wins[1]} retried={retried} double_loss=0", flush=True)
+
+
+def run_meeting(exe):
+    """The first save stops with the old version aside, so the name is free, and holds the folder.
+    The second starts exactly then."""
+    for label, wait in (("first save goes on", 0.1), ("first save hangs", None)):
+        with tempfile.TemporaryDirectory(prefix="store-conc-meet-") as tmp:
+            d = Path(tmp)
+            note = d / "note.md"
+            note.write_text("initial")
+            pair = [Worker(exe, note, "first", mode="halt"), Worker(exe, note, "second", mode="apart")]
+            try:
+                for w in pair:
+                    w.go()
+                for w in pair:
+                    w.ready()
+                pair[0].go()
+                pair[0].ready()
+                assert not note.exists(), on_disk(d)
+                pair[1].go()
+                if wait is None:
+                    second = pair[1].said()
+                    pair[0].go()
+                    first = pair[0].said()
+                else:
+                    time.sleep(wait)
+                    pair[0].go()
+                    first, second = pair[0].said(), pair[1].said()
+                won, seen = check_pair(label, d, ["first-0", "second-0"], pair, [first, second])
+                assert won == 0, seen
+                for w in pair:
+                    w.end()
+                print(f"{label}: {seen}", flush=True)
+            finally:
+                for w in pair:
+                    w.kill()
+
+
+def run_held(exe):
+    """Another program keeps the file open, or deleted it and still has it open (Windows).
+    The save says busy. Once the other program lets go, the next one works or finds no file."""
+    # Wine lets a program open a file that is being deleted, Windows does not.
+    for how in ("hold-file", "doom-file") if os.name == "nt" else ("hold-file",):
+        with tempfile.TemporaryDirectory(prefix="store-conc-held-") as tmp:
+            d = Path(tmp)
+            note = d / "note.md"
+            note.write_text("initial")
+            w = Worker(exe, note, "mine")
+            other = None
+            try:
+                w.go()
+                w.ready()
+                other = subprocess.Popen([str(exe), how, str(note)], stdout=subprocess.PIPE)
+                if other.stdout.read(1) != b".":
+                    assert os.name != "nt" and other.wait(timeout=15) == 0, how
+                    print(f"{how}: an open file stops no save on this system", flush=True)
+                    continue
+                w.go()
+                first = w.said()
+                told = f"{how}: {first}. Disk: {on_disk(d)}"
+                assert word(first) == "busy", told
+                assert [p.name for p in d.iterdir()] == ["note.md"], told
+                other.kill()
+                other.wait()
+                w.go()
+                again = w.said()
+                told = f"{how}: {first}, then {again}. Disk: {on_disk(d)}"
+                if how == "hold-file":
+                    assert word(again) == "ok" and note.read_text() == "mine-0", told
+                else:
+                    # The other program did delete it.
+                    assert again.startswith("err Problem.Missing"), told
+                assert len(list(d.iterdir())) == (1 if how == "hold-file" else 0), told
+                w.end()
+                print(f"{how}: {first}, then {again}", flush=True)
+            finally:
+                w.kill()
+                if other and other.poll() is None:
+                    other.kill()
+                    other.wait()
 
 
 def run_kill_while_locked(exe, rounds=25):
@@ -114,6 +237,8 @@ def run_kill_while_locked(exe, rounds=25):
 def main():
     exe = Path(sys.argv[1])
     rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
+    run_meeting(exe)
+    run_held(exe)
     burners = start_load(2)
     try:
         res = subprocess.run([str(exe), "concurrent-threads", str(rounds)], capture_output=True, text=True, timeout=180)

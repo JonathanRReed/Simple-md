@@ -749,3 +749,77 @@ test "a write by another program between any two steps of a save is never lost" 
         } }
     }
 }
+
+@derive(Copy, Eq)
+priv enum Other { Finishes, Hangs, HangsLater, Deletes }
+
+/// Another save of the same note on a disk that can't swap two files: for a moment the name is free.
+priv layer FreeName(other: Other): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 91 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
+        provide { Mac } {
+            if other != .HangsLater { Disk.publish(file.path, "${file.path}.aside", .Exclusive)? }
+            Disk.metadata(fd,file)?
+        }
+    }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a,b,operation)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(dir: str) -> i32 fails { Problem } {
+        let note = "$dir/note.md"
+        provide { Mac } {
+            if other == .HangsLater { Disk.publish(note, "$note.aside", .Exclusive)? }
+            if other == .Hangs || other == .HangsLater { fail .Busy }
+            if other == .Finishes { std.sys.write_text(note, "winner") catch { _ => fail .Io } }
+            Disk.lock_dir(dir)?
+        }
+    }
+    fn unlock_dir(fd: i32) { provide { Mac } { Disk.unlock_dir(fd) } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { provide { Mac } { Disk.read(path, follow, limit)? } }
+}
+
+test "a name that is free only during another save is a newer version or busy, and never a missing file" {
+    provide { std.sys.Host, Native } {
+        for other in [Other.Finishes, Other.Hangs, Other.HangsLater, Other.Deletes] {
+            let td = std.r#test.TempDir.with_prefix("free-name")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let note = "$root/note.md"
+            std.sys.write_text(note, "before")?
+            let doc = text.Document.open(std.bytes.of_str("mine"), text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            provide { FreeName(other) } {
+                let base = open(note)?
+                match try save(base, shot) {
+                    .Err(.Conflict(at)) => { assert other == .Finishes && at == note }
+                    .Err(.Busy) => { assert other == .Hangs || other == .HangsLater }
+                    .Err(.Missing) => { assert other == .Deletes }
+                    _ => { assert false }
+                }
+                if other == .Finishes {
+                    assert std.sys.Fs.read_text(note)? == "winner"
+                    std.sys.Fs.remove(note)?
+                    assert reopen(base)?.bytes == std.bytes.of_str("winner")
+                    std.sys.Fs.remove(note)?
+                } else if other == .Hangs { assert (try reopen(base)) is .Err(.Busy) }
+                else if other == .Deletes { assert (try reopen(base)) is .Err(.Missing) }
+            }
+            // The other program's old version is all that is left beside it.
+            assert std.sys.Fs.list(root)?.len() == 1 && std.sys.Fs.read_text("$note.aside")? == "before"
+        }
+    }
+}

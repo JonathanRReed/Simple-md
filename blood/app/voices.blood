@@ -120,6 +120,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .RestoreRemoval => "Restore Removed Text"
                 .JumpChangeAbove => "Previous Change"
                 .JumpChangeBelow => "Next Change"
+                .Undo => "Undo"
             }
             let at = if b.act.is_removal() { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
             out.push(Control { label, role:.Button, at, disabled:b.disabled })

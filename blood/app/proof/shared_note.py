@@ -112,7 +112,7 @@ def attempt(seed):
                 time.sleep(rng.random()*.12)
                 # One round in three ends with a kill. Words typed after the last look at the log may be gone.
                 if seed % 3 == 0 and i == 12:
-                    acknowledged = drafts(root)+note.read_bytes()
+                    acknowledged = drafts(root)+again(note.read_bytes)
                     child.kill()
                     break
             log = child.communicate(timeout=40)[1]
@@ -164,7 +164,7 @@ def pair(seed):
         killed, acknowledged = seed % 3 == 0, b""
         if killed:
             time.sleep(.3+rng.random())
-            acknowledged = drafts(root)+note.read_bytes()
+            acknowledged = drafts(root)+again(note.read_bytes)
             apps[0].kill()
         logs = [app.communicate(timeout=60)[1] for app in apps]
         for side, app in enumerate(apps):

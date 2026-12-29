@@ -256,6 +256,83 @@ test "retry ordinary autosave failures at increasing intervals and stop on missi
     }
 }
 
+test "a busy file is saved again by itself, and a clean page looks again" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-busy-again")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        // Another program was writing during a look at a page without edits.
+        assert s.check_disk(w)
+        let .Ok(look) = w.jobs.try_recv() else { assert false; return }
+        let sample = inspect(move look)
+        sample.result = .Err(.Busy)
+        assert w.samples.send(move sample) is .Ok(_)
+        assert (try s.outside(w,100,true)) is .Err(.Busy)
+        assert s.wait_ms(100) == 2000 && !s.poll(w,2099,true)
+        assert s.poll(w,2100,true) && s.checking && !s.poll(w,2100,true)
+        let .Ok(again) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move again)) is .Ok(_)
+        let _ = s.outside(w,2200,true)?
+        assert s.failure is .None && s.saved()
+
+        // Another program held the file during a save.
+        let _ = s.insert("after ",.Typing,3000)?
+        assert s.poll(w,3900,true)
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        let Write { base, shot, ticket, stop, .. } = move job
+        stop.close()
+        let result = Receipt { ticket, named:false, duplicate:"", source:shot.source, state:shot.state, base:move base,
+            notice:store.Notice {}, error:.Some(.Busy) }
+        shot.close()
+        assert w.done.send(move result) is .Ok(_)
+        assert s.poll(w,4000,true) && s.failure == .Some(.Busy)
+        let wait = s.wait_ms(4000)
+        assert wait > 0 && wait <= 4000 && !s.due(4000+wait-1)
+        assert s.poll(w,4000+wait,true)
+        let .Ok(retry) = w.jobs.try_recv() else { assert false; return }
+        assert w.done.send(write(move retry)) is .Ok(_)
+        assert s.poll(w,9000,true) && s.saved() && s.failure is .None
+        assert std.sys.Fs.read_text(path)? == "after before"
+        w.finish()
+        w.drain()?
+    }
+}
+
+test "a file that came back during the look that missed it is found" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-came-back")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path,"before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        std.sys.Fs.remove(path)?
+        assert s.check_disk(w)
+        let .Ok(look) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move look)) is .Ok(_)
+        // The notice about the new file comes while the answer about the old one is on its way.
+        std.sys.write_text(path,"newer")?
+        assert s.check_disk(w)
+        assert (try s.outside(w,100,true)) is .Err(.Missing)
+        assert s.checking
+        let .Ok(again) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move again)) is .Ok(_)
+        let _ = s.outside(w,200,true)?
+        assert !s.missing && s.failure is .None && s.text().bytes(0,99) == std.bytes.of_str("newer")
+        w.finish()
+        w.drain()?
+    }
+}
+
 test "permission-only changes update read_only in both directions and restore saving" {
     provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
         let td = std.r#test.TempDir.with_prefix("session-perm")?
