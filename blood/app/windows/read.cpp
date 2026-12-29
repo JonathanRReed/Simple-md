@@ -194,11 +194,15 @@ extern "C" u64 sm_config_target(const u8 *path, size_t n, u8 *out, size_t cap) {
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
         HANDLE h = reader((const char *)path,n,true);
         if (h == INVALID_HANDLE_VALUE) return 0;
+        Identity info;
+        bool ok = identify(h,&info) && info.links == 1 && info.size < 1000000;
         auto real = same_volume(final_path(h));
         CloseHandle(h);
+        if (!ok || real.empty()) return 0;
         auto home = env_local(L"HOME");
-        if (real.empty() || (!home.empty() && !_wcsnicmp(real.c_str(),(home+L"/.config/simplemd/").c_str(),
-                                                       home.size()+18))) return 0;
+        if (home.empty()) home = env_local(L"USERPROFILE");
+        auto legacy = home + L"/.config/simplemd/";
+        if (!home.empty() && !_wcsnicmp(real.c_str(),legacy.c_str(),legacy.size())) return 0;
         return copy_bytes(utf8(real.data(),real.size()),out,cap);
     }
     return sm_config_watch(path,n) < 0 ? 0 : copy_bytes(string((const char *)path,n),out,cap);
