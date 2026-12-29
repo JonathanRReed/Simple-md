@@ -399,9 +399,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         return false
     }
     if n.imports is .Some(items) {
-        if n.turn==p.turn && n.path==p.path && p.ready && !p.part {
+        if n.turn==p.turn && n.path==p.path && p.ready && !p.part && !p.editor.active && !p.missing && p.identity==.Some(n.id.clone()) {
             p.page.facts.fill(items)
             p.page.forget_all()
+            if p.find.open { p.look_for() }
             p.revision+=1
             p.dirty=true
         }
