@@ -49,6 +49,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "print preview took longer than 15 seconds" in log and "print:" not in log,log
     print("Progress, deadlines, filters, completed copies and print dispatch passed",flush=True)
 
+    # OUT-16 & OUT-17: Actual edit and format switch produce fresh prepared exports (no stale artifact).
+    edit_note = root/"LiveEdit.md"
+    edit_note.write_text("# Rev1\n\nAlpha\n")
+    steps.write_text("\n".join([
+        f"open {edit_note}", "menu 47", "menu 51", "writing-select 0 6", "type # Rev2",
+        "menu 187", "menu 47", "menu 46",
+    ]))
+    r_inv = subprocess.run([exe, "--headless-drive", steps], env=dict(env, SIMPLEMD_BLOOD_OUTPUT_TEST="real"),
+                           capture_output=True, timeout=12, text=True)
+    assert not r_inv.returncode, r_inv.stderr[-600:]
+    h1, h2, p1 = root/"result1.html", root/"result2.html", root/"result3.pdf"
+    assert "Rev1" in h1.read_text() and "Rev2" not in h1.read_text()
+    assert "Rev2" in h2.read_text() and "Rev1" not in h2.read_text()
+    pdf_txt = subprocess.check_output(["pdftotext", p1, "-"], text=True)
+    assert "Rev2" in pdf_txt and "Rev1" not in pdf_txt
+    for f in (h1, h2, p1): f.unlink()
+    print("OUT-16 & OUT-17 live edit and format-switch export invalidation passed",flush=True)
+
     for tag in [45,46,47]:
         note = root/f"Revision-{tag}.md"
         note.write_bytes("# Ferry\n\nOriginal text.\n\nMore text.\n".encode("utf-8"))

@@ -206,9 +206,25 @@ static BOOL readerChild(void) {
 // exclusive lock only while its tab exists. Observers need no window.
 int32_t sm_wait_ticket(const uint8_t *path,size_t n) {
     @autoreleasepool {
+        NSString *p = text_of(path, n);
+        const char *fs = p.fileSystemRepresentation;
         struct stat st;
-        if (stat(text_of(path,n).fileSystemRepresentation,&st)) return -1;
-        int fd=lease([NSString stringWithFormat:@"%u-%llu",st.st_dev,st.st_ino]);
+        NSString *key = nil;
+        if (!stat(fs, &st)) {
+            key = [NSString stringWithFormat:@"%u-%llu", st.st_dev, st.st_ino];
+        } else if (errno == ENOENT) {
+            if (!lstat(fs, &st)) return -1;
+            NSString *dir = p.stringByDeletingLastPathComponent;
+            NSString *base = p.lastPathComponent;
+            if (!dir.length || !base.length || stat(dir.fileSystemRepresentation, &st) || !S_ISDIR(st.st_mode)) return -1;
+            const char *name = base.UTF8String;
+            uint64_t h = 14695981039346656037ULL;
+            for (const unsigned char *q = (const unsigned char *)name; *q; ++q) { h ^= *q; h *= 1099511628211ULL; }
+            key = [NSString stringWithFormat:@"draft-%u-%llu-%016llx", st.st_dev, st.st_ino, h];
+        } else {
+            return -1;
+        }
+        int fd=lease(key);
         if (fd<0) return -1;
         if (!readerChild()) {
             if (!observed) observed=[NSMutableArray new];

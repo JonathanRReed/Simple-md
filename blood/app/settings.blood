@@ -187,9 +187,22 @@ pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
 }
 
 priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs } {
+    let target = "$dir/$name"
     try {
         std.sys.Fs.make_dir_all(dir)?
-        std.sys.Fs.write_atomic("$dir/$name", content)?
+        let mode: u32 = match try std.sys.Fs.stat_os(std.path.OsPath.from_str(target)) {
+            .Ok(st) => {
+                let bits = (st.mode & 0o777u16).to_u32()
+                if bits != 0 { bits } else { 0o600 }
+            }
+            .Err(_) => 0o600
+        }
+        let file = std.sys.AtomicFile.create(target, mode)?
+        if (try file.write_all(std.bytes.of_str(content))) is .Err(_) {
+            file.abort()
+            return false
+        }
+        file.commit_durable(.Stable)?
         true
     } catch { std.sys.IoError => false }
 }
@@ -208,6 +221,30 @@ pub fn Settings.seen(mut s: Settings, path: str, place: Option<(u64, f32)>, open
     now.opened = opened
     s.recent.push(now)
     for r in move rest { if s.recent.len() < MOST_RECENT { s.recent.push(r) } }
+}
+
+/// Updates a moved file's path in recents, preserving its reading place, timestamp and order.
+pub fn Settings.rename_recent(mut s: Settings, old_path: str, new_path: str) {
+    if old_path == new_path || new_path.contains("\n") { return }
+    let old = std.mem.take(mut s.recent)
+    let seen_new = false
+    for r in move old {
+        if r.path == old_path {
+            if !seen_new {
+                let updated = r
+                updated.path = new_path.clone()
+                s.recent.push(updated)
+                seen_new = true
+            }
+        } else if r.path == new_path {
+            if !seen_new {
+                s.recent.push(r)
+                seen_new = true
+            }
+        } else {
+            s.recent.push(r)
+        }
+    }
 }
 
 /// Keeps the place of a file without moving it up in the list.

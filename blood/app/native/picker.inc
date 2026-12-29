@@ -57,35 +57,75 @@ static NSArray *readFolder(NSString *folder, BOOL noFollow, NSString **failure) 
     return names;
 }
 
-static void listFolder(NSString *folder,BOOL noFollow,FolderReply reply) {
-    static NSMutableDictionary *pending;
+static NSMutableDictionary *pendingFolders;
+static NSMutableDictionary<NSString *, NSNumber *> *folderGen;
+static NSUInteger inFlightScans;
+
+static void invalidateFolder(NSString *folder) {
+    if (!folder.length) return;
     dispatch_async(folderReplies(),^{
-        if (!pending) pending=[NSMutableDictionary new];
+        if (!folderGen) folderGen=[NSMutableDictionary new];
+        NSUInteger next=[folderGen[folder] unsignedIntegerValue]+1;
+        folderGen[folder]=@(next);
+        for (NSNumber *flag in @[@NO,@YES]) {
+            NSArray *key=@[folder,flag];
+            NSMutableDictionary *entry=pendingFolders[key];
+            if (entry) entry[@"stale"]=@YES;
+        }
+    });
+}
+
+static void startFolderScan(NSString *folder,BOOL noFollow,NSMutableDictionary *entry,NSArray *key) {
+    NSUInteger gen=[folderGen[folder] unsignedIntegerValue];
+    inFlightScans++;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            NSString *failure=nil;
+            NSArray *names=readFolder(folder,noFollow,&failure);
+            dispatch_async(folderReplies(),^{
+                inFlightScans--;
+                NSMutableArray *listeners=entry[@"listeners"];
+                if (!listeners.count) {
+                    if (pendingFolders[key]==entry) [pendingFolders removeObjectForKey:key];
+                    return;
+                }
+                if ([entry[@"stale"] boolValue] || [folderGen[folder] unsignedIntegerValue]!=gen) {
+                    entry[@"stale"]=@NO;
+                    pendingFolders[key]=entry;
+                    startFolderScan(folder,noFollow,entry,key);
+                    return;
+                }
+                if (pendingFolders[key]==entry) [pendingFolders removeObjectForKey:key];
+                NSArray *sendList=[listeners copy];
+                [listeners removeAllObjects];
+                for (FolderReply send in sendList) send(names,failure);
+            });
+        }
+    });
+}
+
+static void listFolder(NSString *folder,BOOL noFollow,FolderReply reply) {
+    dispatch_async(folderReplies(),^{
+        if (!pendingFolders) pendingFolders=[NSMutableDictionary new];
+        if (!folderGen) folderGen=[NSMutableDictionary new];
         NSArray *key=@[folder,@(noFollow)];
-        NSMutableArray *listeners=pending[key];
-        if (listeners) {
+        NSMutableDictionary *existing=pendingFolders[key];
+        if (existing) {
+            NSMutableArray *listeners=existing[@"listeners"];
             if (listeners.count) [listeners addObject:reply];
             else reply(@[],@"This folder took too long to open.");
             return;
         }
-        if (pending.count>=2) { reply(@[],@"Two folders are still loading."); return; }
-        listeners=[NSMutableArray arrayWithObject:reply];
-        pending[key]=listeners;
+        if (inFlightScans>=2 || pendingFolders.count>=2) { reply(@[],@"Two folders are still loading."); return; }
+        NSMutableArray *listeners=[NSMutableArray arrayWithObject:reply];
+        NSMutableDictionary *entry=[NSMutableDictionary dictionaryWithDictionary:@{@"listeners":listeners,@"stale":@NO}];
+        pendingFolders[key]=entry;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),folderReplies(),^{
-            if (pending[key]!=listeners) return;
+            if (!listeners.count) return;
             for (FolderReply send in listeners) send(@[],@"This folder took too long to open.");
             [listeners removeAllObjects];
         });
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            @autoreleasepool {
-                NSString *failure=nil;
-                NSArray *names=readFolder(folder,noFollow,&failure);
-                dispatch_async(folderReplies(),^{
-                    [pending removeObjectForKey:key];
-                    for (FolderReply send in listeners) send(names,failure);
-                });
-            }
-        });
+        startFolderScan(folder,noFollow,entry,key);
     });
 }
 

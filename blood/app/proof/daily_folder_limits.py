@@ -18,13 +18,20 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <unistd.h>
-static atomic_int calls;
-static dispatch_semaphore_t gate;
+static atomic_int calls, midScanCalls;
+static dispatch_semaphore_t gate, midGate, midEntered;
 static int delayed(const char *file,int flags) {
     if (!strcmp(file,"denied")) { errno=EACCES; return -1; }
     if (strstr(file,"stall")) {
         atomic_fetch_add(&calls,1);
         dispatch_semaphore_wait(gate,DISPATCH_TIME_FOREVER);
+    }
+    if (strstr(file,"midscan")) {
+        int n=atomic_fetch_add(&midScanCalls,1);
+        if (n==0) {
+            dispatch_semaphore_signal(midEntered);
+            dispatch_semaphore_wait(midGate,DISPATCH_TIME_FOREVER);
+        }
     }
     return open(file,flags);
 }
@@ -47,6 +54,7 @@ int main(void) {
         listFolder(@"stall1",NO,timeout);
         listFolder(@"stall1",NO,timeout);
         listFolder(@"stall2",NO,timeout);
+        invalidateFolder(@"stall1");
         listFolder(@"stall3",NO,^(NSArray *names,NSString *error){
             assert([error containsString:@"Two folders"]);
             dispatch_semaphore_signal(done);
@@ -70,6 +78,32 @@ int main(void) {
         unsigned left=20000;
         collectNotes(open("notes",O_RDONLY|O_DIRECTORY),@"notes",0,&left,paths,nil);
         assert(left==0 && paths.count<=20000 && paths.count>=19998);
+
+        // OPEN-42: invalidating a folder mid-scan triggers a fresh read instead of returning stale results.
+        midGate=dispatch_semaphore_create(0);
+        midEntered=dispatch_semaphore_create(0);
+        __block NSArray *firstNames=nil, *secondNames=nil;
+        dispatch_semaphore_t midDone=dispatch_semaphore_create(0);
+        listFolder(@"midscan",NO,^(NSArray *names,NSString *err){
+            assert(!err);
+            firstNames=names;
+            dispatch_semaphore_signal(midDone);
+        });
+        assert(!dispatch_semaphore_wait(midEntered,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC)));
+        // Add a new file mid-scan and invalidate before scan #1 completes.
+        int fd=open("midscan/b.md",O_CREAT|O_WRONLY,0600);
+        assert(fd>=0); close(fd);
+        invalidateFolder(@"midscan");
+        listFolder(@"midscan",NO,^(NSArray *names,NSString *err){
+            assert(!err);
+            secondNames=names;
+            dispatch_semaphore_signal(midDone);
+        });
+        dispatch_semaphore_signal(midGate);
+        for (int i=0;i<2;i++) assert(!dispatch_semaphore_wait(midDone,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC)));
+        NSArray *want=@[@"a.md",@"b.md"];
+        assert([firstNames isEqualToArray:want] && [secondNames isEqualToArray:want]);
+        assert(atomic_load(&midScanCalls)==2);
     }
 }
 ''')
@@ -77,5 +111,8 @@ int main(void) {
     files=root/"notes"
     files.mkdir()
     for n in range(20000): os.link(note,files/f"{n}.md")
+    mid=root/"midscan"
+    mid.mkdir()
+    (mid/"a.md").touch()
     subprocess.run([root/"test"],cwd=root,check=True,timeout=12)
-    print("Two concurrent reads, shared timeout, retry and directory limits passed")
+    print("Two concurrent reads, shared timeout, retry, mid-scan invalidation (OPEN-42) and directory limits passed")

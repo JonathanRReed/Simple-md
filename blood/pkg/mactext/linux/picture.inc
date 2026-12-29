@@ -7,7 +7,18 @@
 
 extern uint64_t sm_project(const uint8_t *, size_t, uint8_t *, size_t) __attribute__((weak));
 uint64_t smt_picture_root(const uint8_t *folder, uint64_t n, uint8_t *out, uint64_t cap) {
-    return sm_project ? sm_project(folder, n, out, cap) : 0;
+    if (!sm_project) return 0;
+    uint64_t got = sm_project(folder, n, out, cap);
+    if (got > 1 && !out[0]) {
+        // A package manifest alone is not a grant to embed sibling files.
+        if (got - 1 + 6 >= PATH_MAX) return 0;
+        char git[PATH_MAX];
+        memcpy(git, out + 1, got - 1);
+        memcpy(git + got - 1, "/.git", 6);
+        struct stat st;
+        if (lstat(git, &st) || !(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))) return 0;
+    }
+    return got;
 }
 uint64_t smt_real_folder(const uint8_t *folder, uint64_t len, uint8_t *out, uint64_t cap) {
     char name[PATH_MAX], real[PATH_MAX];

@@ -29,6 +29,39 @@ fn selection_items(editing: bool,picked: bool) needs { Mac } {
     if picked { Mac.item(LOOK_UP,"Look Up","",0) }
 }
 
+fn Pane.reader_revision(p: Pane) -> u64 {
+    if p.split.routing { p.split.revision } else { p.revision }
+}
+
+fn Pane.set_asked(p: Pane, mut o: Office, link: str, path: str, x: f32, y: f32) {
+    o.asked=(p.reader_id(),link.clone(),path.clone(),x,y)
+    o.asked_revision=p.reader_revision()
+    o.asked_folder=p.page.room.folder.clone()
+}
+
+fn Pane.asked_valid(p: Pane, o: Office) -> bool {
+    o.asked.0==p.reader_id() && o.asked_revision==p.reader_revision() && o.asked_folder==p.page.room.folder
+}
+
+/// Recheck on disk that a decoded local image is still a real regular file inside its permitted root.
+fn contained_image(folder: str, path: str) -> bool needs { Mac,page.Shaper } {
+    if !page.absolute(folder) || !page.absolute(path) { return false }
+    let base=page.Shaper.real_folder(folder)
+    if base=="" || base=="/" { return false }
+    let (project,astro)=page.Shaper.picture_root(base)
+    if astro && project!="" && path.starts_with("$project/public/") {
+        return Mac.context_target(project,"public")==2 &&
+            Mac.context_target(project,path[project.len()+1..path.len()])==1
+    }
+    if project!="" && path.starts_with("$project/") {
+        return Mac.context_target(project,path[project.len()+1..path.len()])==1
+    }
+    if path.starts_with("$base/") {
+        return Mac.context_target(base,path[base.len()+1..path.len()])==1
+    }
+    false
+}
+
 fn Pane.editor_menu(mut p: Pane,mut o: Office,papers: Vec<Paper>,x: f32,y: f32) needs { Mac,page.Shaper } {
     let i=paper_of(papers,p.id) ?? { return }
     if papers[i].writing.is_empty() || p.editor.marked.at!=ui.MAC_NONE || p.editor.search { return }
@@ -40,14 +73,14 @@ fn Pane.editor_menu(mut p: Pane,mut o: Office,papers: Vec<Paper>,x: f32,y: f32) 
     if p.editor.live {
         let link=if p.page.under(x-p.left(),y-p.down()) is .Link { url,.. } { url.clone() } else { "" }
         p.media_items(mut o,link,x,y)
-    } else { o.asked=(p.id,"","",x,y) }
+    } else { p.set_asked(mut o,"","",x,y) }
     Mac.popup_show(p.host,x,y)
 }
 
 fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,jobs: std.sync.Channel<Job>)
     needs { ui.WindowHost,Mac,page.Shaper } {
     let (id,link,path,x,y)=o.asked
-    if id!=p.reader_id() || !p.ready { return }
+    if !p.asked_valid(o) || !p.ready { return }
     if tag==FOLLOW_LINK || tag==SHOW_LINK_FILE {
         let target=menu_target(p.page.room.folder,link)
         if tag==FOLLOW_LINK && target is .Follow { return p.follow(mut o,papers,link,0,jobs) }
@@ -89,6 +122,7 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
     }
     if !page.absolute(path) { return }
     if tag==REVEAL_IMAGE {
+        if !contained_image(p.page.room.folder,path) { return }
         if o.testing || o.headless { o.copied="reveal $path" }
         else { Mac.reveal(path) }
     } else if tag==IMAGE_ADDRESS {
@@ -148,5 +182,5 @@ fn Pane.media_items(p:Pane,mut o:Office,candidate:str,screen_x:f32,y:f32) needs 
         if page.absolute(path) { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
         break
     }
-    o.asked=(p.reader_id(),link,path,screen_x,y)
+    p.set_asked(mut o,link,path,screen_x,y)
 }

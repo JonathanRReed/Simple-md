@@ -24,6 +24,8 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     env = dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp+"/home",SIMPLEMD_BLOOD_EDIT_ONLY=tmp)
     drive("# Heading\n[ok](#heading)", "menu 98\nlink-state complete\nchoices")
     drive("# Heading", "link-state disabled", stdin=True)
+    for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+        old_draft.unlink()
     drive('<a id="foo-1"></a><a id="foo"></a>\n\n# Foo\n\n# Foo\n\n'
           '[author](#foo) [first](#foo-2) [second](#foo-1-1) [broken](#foo-3)',
           "menu 98\nlink-state complete\nchoices #foo-3")

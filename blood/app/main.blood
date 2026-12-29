@@ -182,10 +182,13 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         }
         d.office.wait_batch=launch.wait
         d.office.exit_on_close=launch.wait || launch.stream
-        for f in launch.files { d.launch_file(f,jobs) }
-        if !launch.wait && !launch.files.is_empty() { d.probe_pins() }
         let papers = Vec.new_linear<Paper>()
-        if launch.stdin_name != "" { d.stdin_page(launch,mut papers) }
+        for f in launch.files {
+            if f.draft { d.launch_draft(f, mut papers) }
+            else { d.launch_file(f,jobs) }
+        }
+        if !launch.wait && !launch.files.is_empty() { d.probe_pins() }
+        if launch.stdin_name != "" { let _ = d.stdin_page(launch,mut papers) }
         if !d.panes.is_empty() {
             d.receive(mut papers, news)
             if d.panes[0].ready { let _ = d.serve(mut papers, jobs) }
@@ -212,6 +215,9 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             }
         }
         let end = std.hot.box_into_inner<Desk>(id)
+        if end.office.cleanup_error!="" {
+            std.sys.Stdio.eprintln("simplemd-blood: ${end.office.cleanup_error}")
+        }
         if end.office.feed.error!="" {
             std.sys.Stdio.eprintln(end.office.feed.error)
             code=1

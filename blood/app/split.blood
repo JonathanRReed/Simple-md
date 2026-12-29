@@ -57,7 +57,7 @@ fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>, stacked: bool) nee
         d.panes[k].fit(papers)
         return
     }
-    d.panes[k].tell("Open a second document to split the window.")
+    d.panes[k].tell_action("Open a second document to split the window.")
 }
 
 fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
@@ -256,7 +256,7 @@ fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent,
 }
 
 fn reader_title(p:Pane) -> str {
-    if p.path!="" { name_of(p.path) } else if p.stdin_name!="" { p.stdin_name.clone() } else { "Untitled" }
+    if p.path!="" { name_of(p.path) } else if p.draft_path!="" { name_of(p.draft_path) } else if p.stdin_name!="" { p.stdin_name.clone() } else { "Untitled" }
 }
 
 fn Pane.title_bounds(p:Pane,right:bool) -> page.Rect {

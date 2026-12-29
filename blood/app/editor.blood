@@ -28,6 +28,7 @@ struct Editor {
     active: bool = false
     clean: bool = false
     edited: bool = false
+    conflict: bool = false
     correction: Option<text.Span> = .None
     spelling: bool = true
     errors: Vec<text.Span> = []
@@ -99,13 +100,21 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
         if p.identity != .Some(f.id.clone()) { fail .Busy }
         base = .Some(move f)
     }
+    let old = paper_of(papers, p.id)
+    let seed: Vec<u8> = []
+    if p.path.is_empty() && p.editor.draft == "" && p.stdin_name != "" {
+        if old is .Some(oi) {
+            papers[oi].content().read_file() { part => seed.push_bytes(part) }
+        }
+    }
     let io = session.Workers.new()
     errdefer { let _ = try io.close() }
     let s = if p.editor.draft != "" {
         let draft = store.recover(p.editor.draft)?
         session.resume(o.logs, move draft, io)?
+    } else if !seed.is_empty() || (p.path.is_empty() && p.stdin_name != "") {
+        session.open_unsaved(o.logs, move seed, true, p.stdin_name, io)?
     } else { session.open(o.logs, move base, p.path != "", io)? }
-    let old = paper_of(papers, p.id)
     if old is .Some(i) {
         papers.swap(i, papers.len()-1)
         if move (try papers.pop_linear()) is .Ok(item) { if (try item.close()) is .Err(_) { p.tell("Could not close the previous file.") } }
@@ -252,7 +261,9 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     for p in mut d.panes {
         if p.output_job is .Some(_) { p.output(d.office) }
         if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
-        if p.locked && !p.editor.commands.is_empty() && !(p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) {
+        if p.locked && !p.editor.commands.is_empty() &&
+            !((p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) ||
+              (p.editor.conflict && p.editor.commands.len() == 1 && (p.editor.commands[0] == COMPARE || p.editor.commands[0] == SAVE_AS))) {
             p.editor.commands.clear()
             p.editor.allow_autosave = false
             p.editor.at = .None
@@ -271,6 +282,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
         if closing && !p.closing && !p.editor.closing && attention == 0 { attention = p.id }
         p.editor.edited = !s.saved() || p.editor.marked.at!=ui.MAC_NONE || !p.editor.recovery.is_empty() || s.incoming is .Some(_)
+        p.editor.conflict = s.incoming is .Some(_)
         if before != p.editor.edited { p.tab_changed = true }
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
@@ -412,7 +424,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 let _ = s.save(io,now,"")
                 continue
             }
-            let (path, existing) = choose_save_name(mut o, save_folder(s.path, o.last_folder, o.home, o.guard), suggestion(s.path, tag))
+            if tag == SAVE && s.path == "" && p.draft_path != "" {
+                if !allowed(o, p.draft_path) { p.tell("Choose a file in the editing folder."); continue }
+                if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first.") }
+                continue
+            }
+            let folder_hint = if p.draft_path != "" { p.draft_path.clone() } else { s.path.clone() }
+            let last_hint = if p.suggested_folder != "" { p.suggested_folder.clone() } else { o.last_folder.clone() }
+            let name_hint = if p.draft_path != "" { p.draft_path.clone() } else if s.path != "" { s.path.clone() } else { p.stdin_name.clone() }
+            let (path, existing) = choose_save_name(mut o, save_folder(folder_hint, last_hint, o.home, o.guard), suggestion(name_hint, tag))
             if path == "" { continue }
             if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
@@ -460,6 +480,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         if p.editor.draft == "" || s.saved() { s.record_path() }
         p.editor.draft = ""
+        p.stdin_name = ""
+        p.stdin_recoverable = false
+        p.suggested_folder = ""
+        p.draft_path = ""
         if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.") }
         if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {
@@ -541,7 +565,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.tell("Still saving. Choose Stop Waiting or Save As in File.")
             return 50
         }
-        if !p.editor.commands.is_empty() || s.rebinding() {
+        if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || s.rebinding() {
             p.closing = false
             p.editor.closing = true
             return 5
@@ -607,7 +631,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 return 50
             } }
             if s.path != "" && s.saved() {
-                s.check_closed(io) catch { e => { p.tell(session.reason(e)); o.quitting = false } }
+                s.check_closed(io) catch { e => {
+                    let message = "Could not clean up recovery draft: ${session.reason(e)}"
+                    o.cleanup_error = message.clone()
+                    p.tell(message)
+                } }
             }
             p.closing = true
             return 0

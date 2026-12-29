@@ -385,3 +385,50 @@ test "a failed save clears after undoing back to the file" {
         s.check_closed(w)?
     }
 }
+
+test "open_unsaved marks nonempty text dirty immediately, checkpoints before first edit, and rejects NUL" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("open-unsaved")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = std.r#test.TempDir.path(td)
+        let logs = "$dir/logs"
+        let raw = std.bytes.of_str("# Streamed\n\nBody\n")
+        let log = ""
+        {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open_unsaved(logs, raw.clone(), true, "stream.mdx", w)?
+            defer s.close()
+            assert !s.saved() && s.path == "" && s.tree().options.mdx
+            log = s.log.clone()
+        }
+        // Workers closed without any edit (simulating crash before first edit); recover exact bytes.
+        let draft = store.recover(log)?
+        defer draft.close()?
+        assert draft.path == "" && !draft.torn
+        let recovered: Vec<u8> = []
+        draft.doc.text().read_file() { part => recovered.push_bytes(part) }
+        assert recovered == raw
+
+        // Empty unsaved stdin starts clean (not dirty).
+        {
+            let w2 = Workers.new()
+            defer w2.close()?
+            let empty = open_unsaved(logs, [], true, "stdin.md", w2)?
+            defer empty.close()
+            assert empty.saved()
+        }
+
+        // NUL and invalid UTF-8 are rejected.
+        let w3 = Workers.new()
+        defer w3.close()?
+        match move (try open_unsaved(logs, [65u8, 0u8, 66u8], true, "stdin.md", w3)) {
+            .Ok(bad) => { bad.close(); assert false }
+            .Err(e) => assert e == .Encoding
+        }
+        match move (try open_unsaved(logs, [0xffu8], true, "stdin.md", w3)) {
+            .Ok(bad) => { bad.close(); assert false }
+            .Err(e) => assert e == .Encoding
+        }
+    }
+}

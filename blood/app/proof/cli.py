@@ -66,12 +66,17 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     check("-", code=1, data=b"\xff", error="UTF-8")
     check("-", code=1, data=b"x"*10485761, error="10 MiB")
     (root/"binary").write_bytes(b"a\0b")
-    errors = [("binary","Binary"), (".","Directory"), ("missing/file","not found"), ("none","not found")]
+    errors = [("binary","Binary"), (".","Directory"), ("missing/file","not found"), ("none#heading","Unknown heading")]
     (root/"locked").touch()
     with unreadable(root/"locked"):
         check("locked", code=1, error="Permission")
     for name, reason in errors:
         check(name, code=1, error=reason)
+    # Missing file with existing parent binds a draft without creating it (CLI-17).
+    check("none", drive="say")
+    assert not (root/"none").exists()
+    for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+        old_draft.unlink()
     print("Help, version, argument limits and diagnostics passed", flush=True)
     colon_name = "a%2" if win else "a:2"
     for name in ["first.md", "last.md", "-", "--flag", "a#b", colon_name, "COMMIT_EDITMSG", "a.xyz"]:
@@ -89,14 +94,19 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         log = check("--", name, drive="in-read\nsay")
         assert "ready true" in log and "offset 0.0 " not in log, log
     check("first.md#bad",code=1,error="Unknown heading")
-    log = check("first.md","binary","last.md","missing",drive="say",code=1,error="Binary")
-    assert "windows 2 file last.md ready true" in log and "missing:" not in log, log
+    log = check("first.md","binary","last.md","missing/file",drive="say",code=1,error="Binary")
+    assert "windows 2 file last.md ready true" in log and "missing/file:" not in log, log
     log = check("--", "first.md","-",drive="say")
     assert "windows 2 file - ready true" in log, log
     for bad in ["-\nname", "é"*128]:
         check("-", "--stdin-name="+bad, code=2)
     for args, name in [(["--stdin-name", "é"*127+"x"], "é"*127+"x"), ([], "stdin.md"), (["--stdin-name", "doc.mdx"], "doc.mdx"),
                        (["--stdin-name=doc.mdx"], "doc.mdx")]:
-        log = check("-",*args, data=b"# Test\n\n<X />", drive="menu 51\nsay")
-        assert f"stdin [{name}] mdx {str(name.endswith('.mdx')).lower()} editor 0" in log and "locked true" in log and "ready true" in log, log
-    print("CLI startup, locations, batches and read-only stdin passed")
+        for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+            old_draft.unlink()
+        log = check("-",*args, data=b"# Test\n\n<X />", drive="in-read\nreview 0\nmenu 51\nsay")
+        assert f"stdin [{name}] mdx {str(name.endswith('.mdx')).lower()} editor " in log and "editor 0" not in log and "locked true" not in log and "ready true" in log, log
+        assert list((root/".drafts").glob("draft-*.smd")), "nonempty stdin must checkpoint recovery draft"
+    for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+        old_draft.unlink()
+    print("CLI startup, locations, batches and editable stdin passed")

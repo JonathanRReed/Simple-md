@@ -284,6 +284,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         return total==(std.num.parse_u64(rest) ?? std.u64.MAX)
     }
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
+    if what == "menu" && rest == "7" && d.panes.is_empty() {
+        d.command(papers, QUIT, 0, jobs)
+        return true
+    }
     if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
     let k = d.driver_pane()
     let host = d.panes[k].host
@@ -428,7 +432,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "context-service" => {
             if !d.office.headless || (n!=19.0 && n!=310.0) { return false }
-            d.office.asked=(d.panes[k].id,"","",at.x,at.y)
+            d.panes[k].set_asked(mut d.office,"","",at.x,at.y)
             d.command(papers,n.to_i32(),host,jobs)
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
@@ -651,9 +655,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return d.panes[k].editor.drop_at==.Some(n.to_u64())
         }
         "image-drop" => {
-            let p=input_path(rest)
-            if !d.office.headless || d.office.guard=="" || !allowed(d.office,p) { return false }
-            d.panes[k].drop_image(p)
+            if !d.office.headless || d.office.guard=="" { return false }
+            for part in rest.split("|") {
+                let p=input_path(part)
+                if !allowed(d.office,p) { return false }
+                d.panes[k].drop_image(p)
+            }
             return true
         }
         "web-off" => {
@@ -671,6 +678,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let source=std.text.from_utf8_lossy(html)
             let paper=std.text.from_utf8_lossy(pdf)
             return source.contains("data:image/png;base64,")==expected && paper.contains("/Subtype /Image")==expected
+        }
+        "html-has" | "html-no" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let p: view Pane=d.panes[k]
+            let html=make_html(papers[i].syntax(),papers[i].content(),folder_of(p.path),p.page.facts.includes(),p.page.room.web)
+            if html.is_empty() { return false }
+            let source=std.text.from_utf8_lossy(html)
+            return source.contains(rest)==(what=="html-has")
         }
         "web-states" => {
             let states=""
@@ -700,7 +715,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "copy-web-address" => {
             if !d.office.headless || d.panes[k].stage.seen.shots.len()!=1 { return false }
             let shot=d.panes[k].stage.seen.shots[0].clone()
-            d.office.asked=(d.panes[k].id,"",shot.path,shot.at.x,shot.at.y)
+            d.panes[k].set_asked(mut d.office,"",shot.path,shot.at.x,shot.at.y)
             d.command(papers,IMAGE_ADDRESS,host,jobs)
             return true
         }
@@ -792,6 +807,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return true
         }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
+        _ => return d.play_more(mut at, mut papers, k, host, what, rest, a, b, n, m, jobs)
+    }
+    true
+}
+
+priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u64, host: u64, what: str, rest: str, a: str, b: str, n: f64, m: f64, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Stdio } {
+    match what {
         "missing-shape" => {
             if !d.office.headless || d.office.guard=="" || !d.panes[k].editor.split { return false }
             d.panes[k].editor.bad_preview_probe=rest=="on"
@@ -949,12 +971,29 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.office.settings.update=u
             return (expected=="start" && started) || (expected=="skip" && !started)
         }
-        "stalled-read" | "invalid-read" => {
+        "stalled-read" | "invalid-read" | "stalled-prefix" => {
             if !d.office.headless || d.panes[k].ready || d.panes[k].path!="" || d.office.guard=="" { return false }
             d.panes[k].begin_read(d.office.settings,"${d.office.guard}/Late.md")
             let turn=d.panes[k].turn
             let reply=news(d.panes[k].id,turn,d.panes[k].path)
-            if what=="stalled-read" {
+            if what=="stalled-prefix" {
+                let doc=text.Document.open(std.bytes.of_str("# Prefix\n\nVisible first screen.\n"),text.Options {}) catch { _ => { reply.close(); return false } }
+                let tree=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+                let read=page.read_document(tree,doc.text(),d.panes[k].theme.measures(d.panes[k].column()))
+                let part=News {
+                    pane: d.panes[k].id, turn, path: d.panes[k].path.clone(),
+                    doc: .Some(move doc), tree: .Some(move tree), read: .Some(move read),
+                    part: true, id: store.Identity {}, problem: .None, photo: .None,
+                }
+                let _=d.panes[k].take(mut d.office,mut papers,move part)
+                assert d.panes[k].ready && d.panes[k].part && d.panes[k].checking
+                let start=100u64
+                assert d.panes[k].opening_tick(start)==15000
+                assert d.panes[k].opening_tick(start+15_000_000_000)==15000 && d.panes[k].ready && d.panes[k].part
+                let _=d.panes[k].opening_tick(start+30_000_000_000)
+                assert !d.panes[k].checking && !d.panes[k].ready && !d.panes[k].part && d.panes[k].editor.status == "" && d.panes[k].turn!=turn
+                reply.problem=.Some(.Missing)
+            } else if what=="stalled-read" {
                 let start=100u64
                 assert d.panes[k].opening_tick(start)==15000
                 assert d.panes[k].opening_tick(start+14_999_999_999)==1 && d.panes[k].open_problem is .None
@@ -967,6 +1006,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let _=d.panes[k].take(mut d.office,mut papers,move reply)
             return !d.panes[k].checking && !d.panes[k].ready && d.panes[k].open_problem==.Some(.Broken)
         }
+        "menu-has-path" => return d.menu_for(k).has_path == (rest == "1")
+        "feed-renders-max" => return d.office.feed.renders >= 1 && d.office.feed.renders <= n.to_u64()
+        "folder-refreshes-max" => return d.panes[k].picker.folder_refreshes >= 1 && d.panes[k].picker.folder_refreshes <= n.to_u64()
+        "notice-ms-range" => {
+            let p: view Pane = d.panes[k]
+            if p.toast == "" || p.toast_until == 0 { return false }
+            let left = p.toast_until.saturating_sub(ui.WindowHost.now_ns()) / 1_000_000
+            return left >= n.to_u64() && left <= m.to_u64()
+        }
         "open-scheme" => {
             if !d.office.headless || d.office.guard=="" { return false }
             d.open_scheme(b,n.to_u64())
@@ -977,6 +1025,49 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "chunk-limit" => return d.office.feed.largest==32768
         "stdin-location" => return d.panes[k].path=="" && d.panes[k].page.room.folder==""
+        "edited" => return d.panes[k].editor.edited==(n!=0.0)
+        "stdin-recoverable" => return d.panes[k].stdin_recoverable==(n!=0.0)
+        "stdin-open" => {
+            if !d.office.headless { return false }
+            let launch = Launch { stdin_name: a.clone(), content: b.clone() }
+            return d.stdin_page(launch, mut papers)
+        }
+        "quit-rejects-stdin" => {
+            if !d.office.headless { return false }
+            d.command(papers, QUIT, host, jobs)
+            let launch = Launch { stdin_name: a.clone(), content: b.clone() }
+            let rejected = !d.stdin_page(launch, mut papers)
+            return rejected
+        }
+        "changes-count" => {
+            let p: view Pane = d.panes[k]
+            return p.page.marks.len() == n.to_u64() && (n != 0.0 || p.page.word_marks.is_empty())
+        }
+        "palette-banner" => {
+            let g: view Picker = d.panes[k].picker
+            if g.kind != PALETTE || g.rows.len() <= n.to_u64() { return false }
+            for j in 0..n.to_u64() { if g.items[g.rows[j]].host == 0 { return false } }
+            let item: view Choice = g.items[g.rows[n.to_u64()]]
+            return item.hint == "This file" && item.title == b
+        }
+        "drop-and-close" => {
+            if !d.office.headless { return false }
+            let path = input_path(rest)
+            if path == "" { return false }
+            let full = if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }
+            d.panes[k].drop_image(full)
+            d.command(papers, CLOSE_TAB, host, jobs)
+            return true
+        }
+        "quit-rejects-open" => {
+            if !d.office.headless { return false }
+            let before = d.panes.len()
+            let path = input_path(rest)
+            let full = if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }
+            d.command(papers, QUIT, host, jobs)
+            d.open_file(full, host, jobs)
+            return d.panes.len() == before
+        }
         "feed-limits" => {
             let f: view Feed=d.office.feed
             return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000
@@ -1295,6 +1386,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let e: view Editor=d.panes[k].editor
             return e.spelling && e.errors.len()==1 && e.errors[0].from==n.to_u64() && e.errors[0].to==m.to_u64()
         }
+        _ => return d.play_tail(mut at, mut papers, k, host, what, rest, a, b, n, m, jobs)
+    }
+    true
+}
+
+priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u64, host: u64, what: str, rest: str, a: str, b: str, n: f64, m: f64, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Stdio } {
+    match what {
         "mdx-range" => {
             let i=paper_of(papers,d.panes[k].id) ?? { return false }
             let data=papers[i].content()
@@ -1741,7 +1839,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let target=menu_target(p.page.room.folder,b)
             if a=="blocked" { return target is .Blocked }
             if a=="follow" { return target is .Follow }
-            d.office.asked=(p.id,b.clone(),"",0.0,0.0)
+            p.set_asked(mut d.office,b.clone(),"",0.0,0.0)
             if a=="show" && target is .Reveal(_) { d.command(papers,SHOW_LINK_FILE,host,jobs); return true }
             if a=="tab" && target is .Follow { d.command(papers,OPEN_LINK_TAB,host,jobs); return true }
             return false

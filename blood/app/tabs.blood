@@ -45,7 +45,7 @@ fn Pane.resume(mut p: Pane) needs { Mac } {
 }
 
 fn Pane.show_title(p: Pane,host:u64) needs { Mac } {
-    let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else if p.stdin_name != "" { p.stdin_name.clone() } else { "Untitled" }
+    let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else if p.draft_path != "" { name_of(p.draft_path) } else if p.stdin_name != "" { p.stdin_name.clone() } else { "Untitled" }
     Mac.title(host,title,p.path)
 }
 
@@ -557,7 +557,7 @@ fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
     }
     for j in group {
         let tab:view Pane=d.panes[j]
-        let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
+        let title=if tab.path != "" { name_of(tab.path) } else if tab.draft_path != "" { name_of(tab.draft_path) } else if tab.stdin_name != "" { tab.stdin_name.clone() } else { "Untitled" }
         let duplicate=(counts.get(title) ?? 0)>1
         let folder=if duplicate { display_path(recent_folder(tab.path,paths)) } else { name_of(folder_of(tab.path)) }
         let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { folder.clone() }

@@ -11,7 +11,11 @@ with tempfile.TemporaryDirectory() as tmp:
     home.mkdir()
     note=home/"Coast.md"
     note.write_text("Coast")
-    for reason,title in [("stalled-read","Could not open Late.md"),("invalid-read","Late.md can't be opened")]:
+    for reason,title in [
+        ("stalled-read","Could not open Late.md"),
+        ("invalid-read","Late.md can't be opened"),
+        ("stalled-prefix","Could not open Late.md"),
+    ]:
         steps=home/"steps"
         steps.write_text(f"{reason}\ninfo-has {title}\nopen {note}\nat Coast\nsource-bytes Coast\n")
         p=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,HOME=str(home),

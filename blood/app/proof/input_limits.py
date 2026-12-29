@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory() as tmp:
     line=b"abcdefghij"*10+b"\n\n"
     data=(line*(size//len(line)+1))[:size-4]+"🌙".encode()
     drive([f"input-equals {size}"],"-",data=data)
+    for old_draft in (home/".drafts").glob("draft-*.smd") if (home/".drafts").exists() else []:
+        old_draft.unlink()
     assert "10 MiB" in drive([],"-",data=data+b"!",status=1)
     assert "UTF-8" in drive([],"-",data=b"\xff",status=1)
     print("Exact ten MiB, overflow and invalid encoding passed.",flush=True)

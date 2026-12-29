@@ -16,6 +16,13 @@ pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
     p.dirty = true
 }
 
+pub fn Pane.tell_action(mut p: Pane, words: str) needs { ui.WindowHost } {
+    p.toast = words.clone()
+    p.announce=true
+    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,true)*1_000_000
+    p.dirty = true
+}
+
 /// Shows a document that came from a worker. `same` says that the text was there already.
 pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Option<(u64, f32)>, same: bool) needs { page.Shaper } {
     let picked: Option<(u64, u64)> = .None
@@ -1256,6 +1263,8 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             let id=d.office.asked.0
             if id!=d.panes[k].id && id!=d.panes[k].split.id { return }
             let j=d.pane_of(id,0) ?? { return }
+            let rev=if id==d.panes[k].split.id { d.panes[k].split.revision } else { d.panes[j].revision }
+            if d.office.asked_revision!=rev || d.office.asked_folder!=folder_of(d.panes[j].path) { return }
             if d.panes[j].stdin_name!="" { return }
             let link=checked_note(folder_of(d.panes[j].path),d.office.asked.1) ?? { return }
             for existing in 0..d.panes.len() {
@@ -1640,7 +1649,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     let copy = ""
     match tag {
         COPY | COPY_SOURCE => return p.copy_reader(mut o,papers[i].syntax(),now,tag)
-        COPY_LINK => copy = o.asked.1.clone()
+        COPY_LINK => {
+            if !p.asked_valid(o) { return }
+            copy = o.asked.1.clone()
+        }
         ALL => { if !p.part { p.page.pick_all() } }
         INFO => {
             p.info = !p.info

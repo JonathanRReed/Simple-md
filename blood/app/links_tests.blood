@@ -78,3 +78,21 @@ test "reader destinations use document-relative labels and preserve query and fr
     assert destination(folder,"file://somewhere/path")==""
     assert destination(folder,"https://example.test/doc?q=2")=="https://example.test/doc?q=2"
 }
+
+test "links path arguments require absolute local filenames on macOS and Windows" {
+    assert open_url("simplemd://open?path=/notes/With%20spaces.md","/tmp") is .Some(Opening { path: "/notes/With spaces.md", .. })
+    assert open_url("simplemd://open?path=C:/Notes/a.md","C:/Notes") is .Some(Opening { path: "C:/Notes/a.md", .. })
+    for bad in ["relative.md","file:///notes/a.md","/nul%00.md"] {
+        assert open_url("simplemd://open?path=$bad","/tmp") is .None
+    }
+    let long = "/"
+    for _ in 0..32768 { long.push("a") }
+    assert !path_fits(long)
+    assert open_url("simplemd://open?path=$long.md","/tmp") is .None
+    for win_bad in ["C:drive-relative.md","\\root-relative.md","//server/share/note.md","C:/a.md:stream","C:/foo:bar/a.md","C:/a:stream.md"] {
+        assert open_url("simplemd://open?path=$win_bad","C:/Notes") is .None
+    }
+    assert local_url("file:///notes/a%00.md","/tmp") is .None
+    assert local_url("FILE:///notes/a%00.md","/tmp") is .None
+    assert external_link("https://127.0.0.1/readme")
+}

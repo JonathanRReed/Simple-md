@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def command(actions,*args):
         steps.write_text("\n".join(actions))
         return [sys.argv[1],"--headless-drive",steps,*args]
-    for files,code in [([a,b,b],0),([a,root/"missing.md",b],1)]:
+    for files,code in [([a,b,b],0),([a,root/"missing/missing.md",b],1)]:
         run=subprocess.run(command(["wait-source","source-bytes South","menu 101","wait-source","source-bytes North",
             "menu 101","quit?"],"--wait",*files),capture_output=True,env=env,timeout=10)
         assert run.returncode==code and b"FAILED" not in run.stderr,run.stderr
@@ -33,8 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.01)
     first,second,third=root/"first.png",root/"second.png",root/"third.png"
     actions=["reader-idle","at North","feed 5 0",f"shot {first}","reader-idle","source-bytes North",
-             f"shot {second}","reader-idle","feed 9 0","feed-limits",f"shot {third}","reader-idle","reader-idle","feed 16 1","source-bytes North🌙␊␊South",
-             "at South","menu 51","in-read"]
+             f"shot {second}","reader-idle","feed 9 0","feed-limits","menu 51","in-read",f"shot {third}","reader-idle","reader-idle","feed 16 1","source-bytes North🌙␊␊South",
+             "at South","review 0","menu 51","source-bytes North🌙␊␊South"]
     with subprocess.Popen(command(actions,"--follow","-"),env=env,stdin=subprocess.PIPE,stderr=subprocess.PIPE) as p:
         p.stdin.write(b"North")
         p.stdin.flush()
@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
         p.stdin.write(b"\n\nSouth")
         p.stdin.close()
         assert p.wait(timeout=6)==0,p.stderr.read()
+    for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+        old_draft.unlink()
     with subprocess.Popen(command(["reader-idle","feed 4 0","menu 101","quit?"],"--follow","-"),env=env,
                           stdin=subprocess.PIPE,stderr=subprocess.PIPE) as p:
         p.stdin.write(b"Open")
