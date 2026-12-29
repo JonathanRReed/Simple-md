@@ -39,7 +39,7 @@ test "MDX import worker honors time deadline and detects cycles on case-insensit
     assert IMPORT_WORK_NS == 1500000000
     let expired=ImportBudget { deadline:1 }
     assert import_expired(expired)
-    let items=[page.Include { at:0,file:"a.md" }]
+    let items: Vec<page.Include>=[page.Include { at:0,file:"a.md" }]
     provide { Bell } {
         fill_imports(mut items,"/tmp",mut expired)
     }
