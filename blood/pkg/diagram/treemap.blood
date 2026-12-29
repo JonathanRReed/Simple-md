@@ -47,7 +47,6 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
                 return }
             groups.push(Strip { title:name,at:row.at,indent:row.indent,level:path.len(),first:strips.len() })
             path.push(groups.len()-1)
-            levels = std.num.max(levels,path.len())
             previous_leaf = false
             continue
         }
@@ -56,6 +55,7 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             problem(mut d,row.at.line,"expected a positive weight")
             return
         }
+        levels = std.num.max(levels,path.len())
         let parent = if path.is_empty() { 0u64 } else { path[path.len()-1]+1 }
         let owner = if parent==0 { "" } else { groups[parent-1].title.clone() }
         if !previous_leaf || strips[strips.len()-1].first!=parent {
@@ -68,10 +68,6 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         strips[j].total+=value
         strips[j].leaves.push(Item { role:"leaf",at:row.at,id:move owner,text:move name,target:after(tail,":"),values:[value] })
     }
-    for g in groups {
-        if g.total==0.0 { problem(mut d,g.at.line,"expected a group of weighted leaves")
-            return }
-    }
     if strips.is_empty() { problem(mut d,a.header,"expected a treemap leaf")
         return }
     let x: f32 = 12.0
@@ -82,6 +78,7 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     // share of the usable area. Never drop a name to fit a small tile.
     let plot: f32 = 648.0
     for group in groups {
+        if group.total==0.0 { continue }
         let w = seq_width(group.title,m,st.font_pt)+seq_width(decimal(group.total),m,st.font_pt)+26.0
         plot = std.num.max(plot,w/(group.total/total).to_f32())
     }
@@ -101,7 +98,7 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         let strip = strips[i]
         let width = (strip.total/total).to_f32()*plot
         for group in groups {
-            if group.first!=i { continue }
+            if group.first!=i || group.total==0.0 { continue }
             let span = (group.total/total).to_f32()*plot
             let sum = decimal(group.total)
             let tw = seq_width(group.title,m,st.font_pt)
@@ -131,5 +128,15 @@ fn treemap<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             y+=h
         }
         x+=width
+    }
+    // An empty group is a sibling, not the owner of the next leaf.
+    // Keep its name and zero total below the plot without assigning area.
+    let y=start+height+8.0
+    for group in groups {
+        if group.total!=0.0 { continue }
+        let w=seq_width(group.title,m,st.font_pt)
+        caption(mut d,m,group.at,group.title,16.0+w/2.0,y,st.muted,false)
+        caption(mut d,m,group.at,"0",w+34.0,y,st.muted,false)
+        y+=pitch+6.0
     }
 }

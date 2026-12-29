@@ -16,6 +16,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let axes: Vec<Item> = []
     let curves: Vec<Item> = []
     let seen: Set<str> = Set.new()
+    let series_ids: Set<str> = Set.new()
     let limit: f64 = 0.0
     let ticks: u64 = 5
     let largest: f64 = 0.0
@@ -42,7 +43,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
             series.text=clean(series.text)
             series.role = "curve"
             series.target = before(after(s,"{"),"}")
-            if !seen.insert(series.id.clone()) || (s.find("}") ?? 0)!=s.len()-1 { problem(mut d,row.at.line,"expected a unique curve")
+            if !series_ids.insert(series.id.clone()) || (s.find("}") ?? 0)!=s.len()-1 { problem(mut d,row.at.line,"expected a unique curve")
                 return }
             for entry in series.target.split(",") {
                 let value = number(entry) ?? -1.0
@@ -54,7 +55,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
             if series.values.len()!=axes.len() { problem(mut d,row.at.line,"missing radar value")
                 return }
             curves.push(move series)
-        } else if s=="showLegend true" || s=="graticule circle" { continue }
+        } else if s=="showLegend true" || s=="graticule circle" || (s.starts_with("min ") && number(after(s," "))==.Some(0.0)) { continue }
         else if s.starts_with("ticks ") {
             ticks = std.num.parse_u64(after(s," ")) ?? 0
             if ticks<1 || ticks>20 { problem(mut d,row.at.line,"expected 1 to 20 rings")
@@ -65,6 +66,14 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
                 return }
         } else { problem(mut d,row.at.line,"unsupported radar statement")
             return }
+    }
+    if title.is_empty() {
+        for item in d.items {
+            if item.role=="config" && item.text.starts_with("title:") {
+                title=clean(after(item.text,":"))
+                title_at=item.at
+            }
+        }
     }
     if limit==0.0 { limit = largest }
     if axes.len()<3 || curves.is_empty() || limit<=0.0 || largest>limit {

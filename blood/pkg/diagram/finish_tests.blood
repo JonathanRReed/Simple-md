@@ -75,3 +75,18 @@ test "diagram.forked returns separate both shared ends" {
         assert((outer.center().x-x)*(middle.center().x-x)<0.0)
     }
 }
+
+test "diagram.radar curve IDs are independent of axis IDs" {
+    let src="---\ntitle: Ratings\n---\nradar-beta\naxis a, b, c\ncurve a[\"First\"]{1,2,3}\nmin 0"
+    let d=example(src)
+    assert(d.error=="" && d.scene.labels[0].text=="Ratings")
+    assert(example("$src\ncurve a{1,2,3}").line>0)
+    assert(example(src.replace("a, b, c","a, b, a")).line>0)
+}
+
+test "diagram.empty headings preserve names without claiming sibling areas" {
+    let d=example("treemap-beta\n\"Work\"\n  \"One\": 4\n  \"Empty\"\n  \"Two\": 5")
+    assert(d.error=="" && d.items.len()==2 && d.items[1].id=="Work")
+    assert((d.scene.labels.filter { l=>l.text=="Empty" }).len()==1)
+    assert(d.scene.labels[1].text=="9")
+}
