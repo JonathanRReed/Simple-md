@@ -443,7 +443,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
             rc = error();
         } else if (fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
                    (uint64_t)st.st_dev != expected->device ||
-                   ((uint64_t)st.st_ino != expected->inode && expected->size) ||
+                   (uint64_t)st.st_ino != expected->inode ||
                    (uint64_t)st.st_size != expected->size || ns(st.st_mtim) != expected->modified ||
                    (uint64_t)(st.st_mode & 07777) != expected->mode || (uint64_t)st.st_nlink != expected->links ||
                    unlinkat(dir, "old", 0)) {

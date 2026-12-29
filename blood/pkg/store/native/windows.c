@@ -1122,7 +1122,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
         if (h != INVALID_HANDLE_VALUE) {
             if (identify_handle(h, &st, NULL) &&
                 st.device == expected->device &&
-                (st.inode == expected->inode || !expected->size) &&
+                st.inode == expected->inode &&
                 st.size == expected->size &&
                 st.modified == expected->modified &&
                 st.mode == expected->mode &&
