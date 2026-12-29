@@ -416,7 +416,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.page.room.folder = folder_of(s.path)
             p.page.forget_all()
             p.dirty = true
-            if p.path != "" && has_relative_resources(source_string(s.text(), 0, s.text().len())) {
+            if p.path != "" && has_relative_resources_in(s.tree(), s.text().bytes(0, s.text().len())) {
                 p.tell("Check relative links and images in the new folder.")
             }
         }

@@ -43,35 +43,33 @@ priv fn relative_target(raw: str) -> bool {
     true
 }
 
-fn has_relative_resources(source: str) -> bool {
-    let n = source.len()
-    let i = 0u64
-    while i < n {
-        if i + 1 < n && source.byte(i) == ']' && source.byte(i+1) == '(' {
-            let start = i + 2
-            let j = start
-            while j < n && source.byte(j) != ')' && source.byte(j) != '\n' && source.byte(j) != '\r' { j += 1 }
-            if j < n && source.byte(j) == ')' && relative_target(source[start..j]) { return true }
-        }
-        if i + 1 < n && source.byte(i) == ']' && source.byte(i+1) == ':' {
-            let start = i + 2
-            let j = start
-            while j < n && source.byte(j) != '\n' && source.byte(j) != '\r' { j += 1 }
-            if relative_target(source[start..j]) { return true }
-        }
-        if (i + 5 < n && (source[i..i+4].lower() == "src=" || source[i..i+5].lower() == "href=")) {
-            let eq = if source.byte(i+3) == '=' { i + 4 } else { i + 5 }
-            if eq < n && (source.byte(eq) == '"' || source.byte(eq) == '\'') {
-                let quote = source.byte(eq)
-                let start = eq + 1
-                let j = start
-                while j < n && source.byte(j) != quote && source.byte(j) != '\n' && source.byte(j) != '\r' { j += 1 }
-                if j < n && source.byte(j) == quote && relative_target(source[start..j]) { return true }
+fn has_relative_resources_in(tree: markdown.Tree, bytes: [u8]) -> bool {
+    for link in tree.links(bytes) {
+        if relative_target(link.url) { return true }
+    }
+    for def in tree.definitions(bytes) {
+        if !def.note && relative_target(def.url) { return true }
+    }
+    for node in tree.html_nodes(bytes) {
+        for attr in node.attributes {
+            let name = attr.name.lower()
+            if name == "src" || name == "href" || name == "poster" || name == "data" {
+                if relative_target(attr.value) { return true }
+            } else if name == "srcset" {
+                for entry in attr.value.split(",") {
+                    if relative_target(entry) { return true }
+                }
             }
         }
-        i += 1
     }
     false
+}
+
+fn has_relative_resources(source: str) -> bool {
+    let bytes = std.bytes.of_str(source)
+    let tree = markdown.parse(bytes, markdown.Options.github())
+    defer tree.close()
+    has_relative_resources_in(tree, bytes)
 }
 
 /// A missing reader still owns the bytes it displayed. Publish a new file exclusively.
