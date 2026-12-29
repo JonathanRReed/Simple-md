@@ -61,3 +61,15 @@ test "MDX extensionless site partials request only a Markdown file" {
     let c=components(tree,doc.text())
     assert c.includes.len()==1 && c.includes[0].file=="/_partials/setup/begin.mdx"
 }
+
+test "MDX compatibility badges keep versions and only explicit platforms" {
+    let raw="<Badges version='4.6.0'>\n\n# Animation\n\n</Badges>\n\n<PlatformCompatibility android ios web={false} />\n\nSize <Optional/>\n\n<MinVersionBadge version='2.3' />"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("4.6.0") && s.contains("Animation") && s.contains("2.3")
+        assert s.contains("Android") && s.contains("iOS") && !s.contains("Web")
+        assert s.contains("Optional") && !s.contains("unavailable")
+    }
+    let s=page_words("<PlatformCompatibility android={check()} />",true)?
+    assert !s.contains("Android") && s.contains("unavailable")
+}
