@@ -947,18 +947,19 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)
         out.watch = !d.panes[k].part && d.panes[k].path != "" && d.panes[k].editor.client == 0 && (!d.panes[k].editor.active || d.panes[k].editor.clean || out.locked)
-        out.pinned = d.panes[k].pinned
+        out.pinned = d.panes[d.focused_tab(k)].pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""
         out.pattern = d.panes[k].find.pattern
         out.source = d.panes[k].editor.client != 0 && !d.panes[k].editor.live
         out.preview = d.panes[k].editor.split && !d.panes[k].part
         out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
-        if out.reader && d.panes[k].page.fence() is .Some(at) {
+        let reader: view page.Page = if d.panes[k].split.focused { d.panes[k].split.right[0] } else { d.panes[k].page }
+        if out.reader && reader.fence() is .Some(at) {
             out.fence = true
-            out.wrapped = d.panes[k].page.room.wrapped.contains(at)
+            out.wrapped = reader.room.wrapped.contains(at)
         }
-        if out.reader && d.panes[k].page.table_choice() is .Some(table) {
+        if out.reader && reader.table_choice() is .Some(table) {
             out.table = true
             out.sortable = !table.labels.is_empty()
         }
@@ -978,7 +979,8 @@ fn Office.remember_closed(mut o: Office, path: str) {
 
 fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHost, Mac } {
     if tag == COPY_PATH || tag == RELATIVE_PATH {
-        let path = d.panes[k].path.clone()
+        let j=if d.panes[k].split.focused { d.pane_of(d.panes[k].split.id,0) ?? { return true } } else { k }
+        let path = d.panes[j].path.clone()
         if path == "" { return true }
         if tag == COPY_PATH {
             let here=host_directory()
