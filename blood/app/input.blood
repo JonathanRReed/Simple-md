@@ -76,7 +76,8 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
     let more = false
     if p.copied_until != 0 && now >= p.copied_until {
         p.copied_until = 0
-        if p.ready { p.page.copied(.None) }
+        if p.ready && p.page.room.copied!=0 { p.page.copied(.None) }
+        for r in mut p.split.right { if r.room.copied!=0 { r.copied(.None) } }
         p.dirty = true
     }
     p.note_step(paper,now)
