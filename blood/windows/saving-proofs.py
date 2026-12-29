@@ -167,10 +167,48 @@ def main():
         if use_wine:
             with tempfile.TemporaryDirectory() as td:
                 wrap = Path(td) / "app"
-                wrap.write_text(f'#!/bin/sh\nexport WINEHOME="$HOME"\nexec wine "{app_exe}" "$@"\n')
+                wrap.write_text(
+                    "#!/usr/bin/env python3\n"
+                    "import os, re, subprocess, sys, tempfile\n"
+                    "from pathlib import Path\n"
+                    f"exe = {str(app_exe)!r}\n"
+                    "env = dict(os.environ)\n"
+                    "for k in ('SIMPLEMD_BLOOD_HOME', 'SIMPLEMD_BLOOD_EDIT_ONLY', 'SIMPLEMD_LIVE_PICTURES', 'WINEHOME'):\n"
+                    "    v = env.get(k, '')\n"
+                    "    if v.startswith('/'): env[k] = 'Z:' + v\n"
+                    "if 'HOME' in env and env['HOME'].startswith('/'): env['WINEHOME'] = 'Z:' + env['HOME']\n"
+                    "argv = list(sys.argv[1:])\n"
+                    "tmp_script = None\n"
+                    "for i, a in enumerate(argv):\n"
+                    "    if a == '--headless-drive' and i + 1 < len(argv):\n"
+                    "        src = Path(argv[i + 1]).read_text()\n"
+                    "        rewritten = re.sub(r'(?m)^(open )(/.*)$', r'\\1Z:\\2', src)\n"
+                    "        fd, name = tempfile.mkstemp(prefix='wine-steps-')\n"
+                    "        os.close(fd)\n"
+                    "        Path(name).write_text(rewritten)\n"
+                    "        tmp_script = Path(name)\n"
+                    "        argv[i + 1] = 'Z:' + name\n"
+                    "    elif a.startswith('/') and (i == 0 or argv[i - 1] != '--headless-drive'):\n"
+                    "        argv[i] = 'Z:' + a\n"
+                    "if env.get('WINE_MAP_STDERR') == '1':\n"
+                    "    try:\n"
+                    "        p = subprocess.Popen(['wine', exe, *argv], env=env, stderr=subprocess.PIPE)\n"
+                    "        assert p.stderr is not None\n"
+                    "        for line in iter(p.stderr.readline, b''):\n"
+                    "            line = re.sub(rb'Z:([\\\\/][^\\]\\r\\n]+)', lambda m: m.group(1).replace(b'\\\\', b'/'), line)\n"
+                    "            sys.stderr.buffer.write(line)\n"
+                    "            sys.stderr.buffer.flush()\n"
+                    "        sys.exit(p.wait())\n"
+                    "    finally:\n"
+                    "        if tmp_script and tmp_script.exists(): tmp_script.unlink()\n"
+                    "else:\n"
+                    "    os.execvpe('wine', ['wine', exe, *argv], env)\n"
+                )
                 wrap.chmod(0o755)
                 for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
-                    run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(wrap)], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
+                    penv = dict(env, WINE_MAP_STDERR="1") if proof == "rename_watch" else env
+                    run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(wrap)], cwd=blood, env=penv, timeout=300, label=f"app proof {proof}")
+                run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(wrap), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
         else:
             for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
                 run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(app_exe)], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
