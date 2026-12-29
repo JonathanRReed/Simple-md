@@ -29,8 +29,14 @@ Function .onInit
   ClearErrors
   ${GetOptions} "$0" "/WAITPID=" $1
   ${IfNot} ${Errors}
-    System::Call 'kernel32::OpenProcess(i 0x100000,i 0,i r1)p.r2'
-    ${If} $2 != 0
+    System::Call 'kernel32::OpenProcess(i 0x100000,i 0,i r1)p.r2 ?e'
+    Pop $4
+    ${If} $2 == 0
+      ; The reader may have exited between starting us and OpenProcess.
+      ${If} $4 != 87
+        Abort "Windows could not confirm that SimpleMD Blood closed."
+      ${EndIf}
+    ${Else}
       System::Call 'kernel32::WaitForSingleObject(p r2,i 60000)i.r3'
       System::Call 'kernel32::CloseHandle(p r2)'
       ${If} $3 != 0
@@ -51,6 +57,7 @@ Section
     IfFileExists "$SMPROGRAMS\SimpleMD Blood.lnk" 0 +2
       Abort "A shortcut with this name already exists."
   ${EndIf}
+  StrCpy $5 $0
   SetOutPath "$INSTDIR"
   SetOverwrite try
   ClearErrors
@@ -87,6 +94,15 @@ rollback:
   Rename "$INSTDIR\reader.old" "$INSTDIR\SimpleMD Blood.exe"
 fail:
   Delete "$INSTDIR\reader.new"
+  ${If} $5 != "$INSTDIR"
+    Delete "$INSTDIR\Uninstall.exe"
+    Delete "$INSTDIR\user-path.exe"
+    Delete "$SMPROGRAMS\SimpleMD Blood.lnk"
+    DeleteRegKey HKCU "${KEY}"
+    RMDir "$INSTDIR\bin"
+    SetOutPath "$TEMP"
+    RMDir "$INSTDIR"
+  ${EndIf}
   IfFileExists "$INSTDIR\SimpleMD Blood.exe" 0 +2
     System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\bin\simplemd-blood.exe", w "$INSTDIR\SimpleMD Blood.exe", p 0)i.r1'
   Abort "Close SimpleMD Blood and try installing again."
@@ -106,6 +122,8 @@ Section "Uninstall"
   IfErrors 0 +2
     Abort "Close SimpleMD Blood before removing it."
   ExecWait '"$INSTDIR\user-path.exe" remove "$INSTDIR\bin"' $1
+  IfErrors 0 +2
+    Abort "The Path helper could not start."
   StrCmp $1 0 +2
     Abort "Windows could not update your Path. Try removing SimpleMD Blood again."
   Delete "$INSTDIR\user-path.exe"

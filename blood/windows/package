@@ -55,7 +55,7 @@ print("Imports",", ".join(imports))
 for file in [exe,output]:
     print(file, file.stat().st_size, hashlib.sha256(file.read_bytes()).hexdigest())
 
-subprocess.run(["x86_64-w64-mingw32-gcc","-municode","-Os","-s","-Wall","-Werror",
+subprocess.run(["x86_64-w64-mingw32-gcc","-municode","-mwindows","-Os","-s","-Wall","-Werror",
                 "windows/user-path.c","-o","build/user-path.exe"],check=True)
 subprocess.run(["makensis","-V2","-DVERSION="+version["CFBundleShortVersionString"],"windows/setup.nsi"],check=True)
 setup = Path("build/SimpleMD-Blood-Setup.exe")

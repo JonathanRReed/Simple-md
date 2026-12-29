@@ -7,6 +7,7 @@ static const wchar_t key[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Unins
 int wmain(int argc,wchar_t **argv) {
     if(argc!=3 || !*argv[2] || wcschr(argv[2],L';')) return 1;
     int remove=!wcscmp(argv[1],L"remove");
+    if(!remove && wcscmp(argv[1],L"add")) return 1;
     HKEY env;
     if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Environment",0,NULL,0,KEY_READ|KEY_WRITE,NULL,&env,NULL)) return 1;
     DWORD size=sizeof path,type=REG_EXPAND_SZ;

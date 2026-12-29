@@ -43,8 +43,14 @@ int main(int argc,const char **argv) {
                [to compare:from options:NSNumericSearch]!=NSOrderedDescending) return 1;
             if(renamex_np(app.fileSystemRepresentation,next.fileSystemRepresentation,RENAME_SWAP)) return 1;
             installed=YES;
-            if([args[5] isEqual:@"yes"])
-                [NSWorkspace.sharedWorkspace openApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];
+            if([args[5] isEqual:@"yes"]) {
+                NSTask *reopen=[NSTask new];
+                reopen.executableURL=[NSURL fileURLWithPath:@"/usr/bin/open"];
+                reopen.arguments=@[app.path];
+                if(![reopen launchAndReturnError:nil]) return 1;
+                [reopen waitUntilExit];
+                if(reopen.terminationStatus) return 1;
+            }
         } @finally {
             if(installed) [fm trashItemAtURL:next resultingItemURL:nil error:nil];
             [fm removeItemAtURL:archive error:nil];
