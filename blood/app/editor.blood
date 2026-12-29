@@ -278,6 +278,17 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
     }
 }
 
+/// Save is 1, Don't Save is 2, Cancel is 0.
+fn Office.ask_close(mut o: Office, path: str) -> u32 needs { Mac } {
+    if !o.headless { return Mac.close_choice(path,0) }
+    let name = if path != "" { name_of(path) } else { "Untitled" }
+    o.headless_close_asked.push("Save changes to \u{201c}${name}\u{201d}?")
+    if o.headless_close_choices.is_empty() { return 0 }
+    let choice = o.headless_close_choices[0]
+    let _ = try o.headless_close_choices.remove(0)
+    choice
+}
+
 fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: std.sync.Channel<Job>) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs } {
     while pool.next() is .Some(r) {
@@ -293,12 +304,12 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let wait = 86_400_000u64
     let now = ui.WindowHost.now_ns() / 1_000_000
     let copies: Vec<(u64,str)> = []
-    let attention: u64 = 0
+    let was_quitting = d.office.quitting
+    let attention = d.close_feed(mut papers)
     // Notes without a file leave last, and all at once. A quit that is called off leaves them open.
     d.office.has_backed_on_quit = for p in d.panes {
         if p.path != "" || (p.editor.active && !p.editor.quit_ready) { break true }
     } else { false }
-    let was_quitting = d.office.quitting
     for p in mut d.panes {
         if was_quitting && !d.office.quitting {
             if p.closing && !p.editor.closing { p.closing = false }
@@ -694,13 +705,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             }
             let rev = s.rev()
             let dialog_path = if s.path != "" { s.path.clone() } else if p.draft_path != "" { p.draft_path.clone() } else { p.stdin_name.clone() }
-            let dialog_name = if dialog_path != "" { name_of(dialog_path) } else { "Untitled" }
-            if o.headless { o.headless_close_asked.push("Save changes to \u{201c}${dialog_name}\u{201d}?") }
-            let choice = if o.headless && !o.headless_close_choices.is_empty() {
-                let c = o.headless_close_choices[0]
-                let _ = try o.headless_close_choices.remove(0)
-                c
-            } else if o.headless { 0u32 } else { Mac.close_choice(dialog_path,0) }
+            let choice = o.ask_close(dialog_path)
             if choice == 2 { discard = .Some(rev) }
             else {
                 p.closing = false

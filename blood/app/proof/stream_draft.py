@@ -1,9 +1,11 @@
-"""Headless proof that a followed stream is never the only copy of its text once it has stopped.
+"""Headless proof that the text of a followed stream is not lost without the user's word.
 
 - When the stream ends, its text gets a recovery draft at once. A kill before the first edit brings it back.
 - When its tab moves to another window, the stream stops there. The text can be edited and saved,
   closing it asks, quitting keeps it, and a kill brings it back.
 - When the stream breaks off with an error, the text that did arrive is kept in the same way.
+- Closing a stream that is still running asks. Cancel lets it go on, Save and Don't Save end it,
+  and quitting keeps the text. The command ends when the tab closes, with its pipe still open.
 """
 import os
 from pathlib import Path
@@ -138,3 +140,50 @@ with tempfile.TemporaryDirectory() as tmp:
     c.finish(p, 1)
     assert (c.guard / "kept.md").read_bytes() == b"Whole", (c.guard / "kept.md").read_bytes()
     print("A stream that breaks off keeps what was shown.", flush=True)
+
+    # Unless a case says so, the pipe stays open to the end, so the command ends because its tab closed.
+    asked = "close-asked Save changes to “stdin.md”?"
+
+    def live(name, after, text=b"Live"):
+        c = Case(root, "live-" + name)
+        p = c.start(["reader-idle", f"feed {len(text) if text == b'Live' else 0} 0", *[a.replace("GUARD", str(c.guard)) for a in after]], "--follow", "-")
+        p.stdin.write(text)
+        p.stdin.flush()
+        return c, p
+
+    c, p = live("cancel", ["close-choice cancel", "menu 101", "reader-idle", asked, "tab-count 1", "feed 4 0", "review 1",
+                           "shot GUARD/ready.png", "wait-for-writer", "reader-idle", "feed 9 1", "source-bytes Live more", "review 0"])
+    c.until(p, c.guard / "ready.png")
+    p.stdin.write(b" more")
+    p.stdin.close()
+    (c.guard / ".writer-done").touch()
+    c.finish(p)
+    c.comes_back(b"Live more")
+
+    # The first chunk ends inside a character, so nothing is shown yet. The whole characters are still saved.
+    c, p = live("save", ["feed-read 6", "close-choice save", "panel GUARD/kept.md", "menu 101", "reader-idle", asked, "tab-count 0"],
+                b"Live" + "🌙".encode()[:2])
+    c.finish(p)
+    assert (c.guard / "kept.md").read_bytes() == b"Live"
+    assert read_drafts(c.guard) == []
+
+    # Save ended the stream, but no name was chosen. The text stays open as an unsaved note.
+    c, p = live("unnamed", ["close-choice save", "menu 101", "reader-idle", asked, "tab-count 1", "source-bytes Live", "review 0",
+                            "edited 1", "shot GUARD/ready.png", "wait-for-writer"])
+    c.until(p, c.guard / "ready.png")
+    p.kill()
+    p.wait()
+    c.comes_back(b"Live")
+
+    c, p = live("discard", ["close-choice discard", "close-window", "reader-idle", asked, "tab-count 0"])
+    c.finish(p)
+    assert read_drafts(c.guard) == []
+
+    c, p = live("quit", ["menu 7", "close-asked", "quit?"])
+    c.finish(p)
+    c.comes_back(b"Live")
+
+    c, p = live("empty", ["menu 101", "reader-idle", "close-asked", "tab-count 0"], b"")
+    c.finish(p)
+    assert read_drafts(c.guard) == []
+    print("A running stream asks before it closes and keeps its text on quit.", flush=True)

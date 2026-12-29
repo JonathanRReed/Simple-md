@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert kernel.AllocConsole()
     def start(name,steps,*args):
         script=root/name
-        script.write_text("\n".join(steps))
+        script.write_text("\n".join(steps),encoding="utf-8")
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"home"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
                  SIMPLEMD_BLOOD_DRAW="cpu",SIMPLEMD_BLOOD_CALLER_TEST="1")
         p=subprocess.Popen([exe,"--headless-drive",script,*args],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
@@ -121,10 +121,14 @@ with tempfile.TemporaryDirectory() as tmp:
         left=list((root/".drafts").glob("draft-*.smd"))
         assert len(left)==4,left
         for draft in left: draft.unlink()
-        idle=start("idle",["reader-idle","feed 4 0","menu 101","quit?"],"--follow","-")
+        # The stream still runs, so its tab asks before it closes. Its command then ends with the pipe open.
+        idle=start("idle",["reader-idle","feed 4 0","close-choice cancel","menu 101","reader-idle",
+                           "close-asked Save changes to “stdin.md”?","feed 4 0","close-choice discard","menu 101","quit?"],"--follow","-")
         idle.stdin.write(b"Open")
         idle.stdin.flush()
         finished(idle)
+        left=list((root/".drafts").glob("draft-*.smd"))
+        assert not left,left
         print("Four streams, refusal, released slots, EOF and idle tab closure passed")
     finally:
         done.touch(exist_ok=True)

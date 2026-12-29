@@ -213,7 +213,7 @@ fn Desk.close_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper }
     } else {
         // Only swap clean readers. A close that still needs a decision
         // must retain its original focus and both documents.
-        if !d.panes[k].editor.edited && d.panes[k].editor.client==0 {
+        if !d.panes[k].editor.edited && d.panes[k].editor.client==0 && d.panes[k].id!=d.office.feed.pane {
             d.replace_reader(k)
         }
         d.panes[k].closing=true

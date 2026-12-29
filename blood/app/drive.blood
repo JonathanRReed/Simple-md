@@ -1119,6 +1119,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             let f: view Feed=d.office.feed
             return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000
         }
+        "feed-read" => return d.office.feed.bytes.len()==n.to_u64()
         "feed" => {
             let f: view Feed=d.office.feed
             return f.shown==n.to_u64() && f.done==(m!=0.0)

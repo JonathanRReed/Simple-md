@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     steps=root/"steps"
     env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"profile"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
     def command(actions,*args):
-        steps.write_text("\n".join(actions))
+        steps.write_text("\n".join(actions),encoding="utf-8")
         return [sys.argv[1],"--headless-drive",steps,*args]
     for files,code in [([a,b,b],0),([a,root/"missing/missing.md",b],1)]:
         run=subprocess.run(command(["wait-source","source-bytes South","menu 101","wait-source","source-bytes North",
@@ -51,11 +51,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert p.wait(timeout=6)==0,p.stderr.read()
     for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
         old_draft.unlink()
-    with subprocess.Popen(command(["reader-idle","feed 4 0","menu 101","quit?"],"--follow","-"),env=env,
+    # The stream still runs, so its tab asks before it closes. Its command then ends with the pipe open.
+    with subprocess.Popen(command(["reader-idle","feed 4 0","close-choice cancel","menu 101","reader-idle",
+                                   "close-asked Save changes to “stdin.md”?","feed 4 0",
+                                   "close-choice discard","menu 101","quit?"],"--follow","-"),env=env,
                           stdin=subprocess.PIPE,stderr=subprocess.PIPE) as p:
         p.stdin.write(b"Open")
         p.stdin.flush()
         assert p.wait(timeout=6)==0,p.stderr.read()
+        assert b"FAILED" not in p.stderr.read()
+    assert not list((root/".drafts").glob("draft-*.smd"))
     print("Before EOF, split UTF-8, final bytes and close with pipe open passed",flush=True)
     with (root/"input").open("w+b") as data:
         data.write(b"Alpha\n\n"+b"body\n\n"*174761+b"\nEnd")

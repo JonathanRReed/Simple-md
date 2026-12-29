@@ -15,6 +15,7 @@ struct Feed {
     shortest: u64 = std.u64.MAX
     renders: u64 = 0
     done: bool = false
+    ending: bool = false
 }
 
 // Once the window or revision changes, even a late chunk for the
@@ -32,16 +33,27 @@ fn Feed.append_chunk(mut f: Feed, data: [u8]) -> bool {
     let accepted=std.num.min(n,1048576-f.bytes.len())
     for b in data[0..accepted] { f.bytes.push(b) }
     if accepted<n {
-        // Do not publish a partial final scalar at the byte limit.
-        for _ in 0..3 {
-            if std.bytes.is_valid_utf8(f.bytes) { break }
-            f.bytes.truncate(f.bytes.len()-1)
-        }
+        f.trim_end()
         f.error="Follow input exceeds 1 MiB."
         f.done=true
         return false
     }
     true
+}
+
+// Do not publish part of a character at the end when no more bytes will come.
+fn Feed.trim_end(mut f: Feed) {
+    for _ in 0..3 {
+        if std.bytes.is_valid_utf8(f.bytes) { break }
+        f.bytes.truncate(f.bytes.len()-1)
+    }
+}
+
+// A first chunk that ends inside a character has not been shown yet.
+fn Feed.has_text(f: Feed) -> bool {
+    let n=f.bytes.len()
+    for cut in 0..std.num.min(n,4) { if std.bytes.is_valid_utf8(f.bytes.view_of()[0..n-cut]) { return true } }
+    false
 }
 
 fn Feed.read(mut f: Feed) needs { Mac } {
@@ -73,7 +85,7 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
     // A tab that moved to another window, or shows another page, gets no more text.
     // What came so far ends like any stream.
     let moved=!f.owns(d.panes[k].id,d.panes[k].host,d.panes[k].revision)
-    if !moved { f.read() }
+    if moved || f.ending { f.done=true; f.trim_end() } else { f.read() }
     let now=ui.WindowHost.now_ns()
     if f.shown!=f.bytes.len() && (f.done || now>=f.next) {
         f.next=now+125_000_000
@@ -119,4 +131,35 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
         if told!="" { d.panes[k].tell(told) }
     }
     d.office.feed=move f
+}
+
+/// The text of a stream that is still running is nowhere else, so closing it asks first.
+/// Cancel lets the stream go on. Save and Don't Save end it. Quitting keeps the text as a draft.
+/// It returns the tab that stays open and needs attention.
+fn Desk.close_feed(mut d: Desk, mut papers: Vec<Paper>) -> u64 needs { Mac,ui.WindowHost,page.Shaper,store.Disk } {
+    let id=d.office.feed.pane
+    let k=d.pane_of(id,0) ?? { return 0 }
+    if id==0 || !d.panes[k].closing { return 0 }
+    let i=paper_of(papers,id) ?? { return 0 }
+    if papers[i].content().len()==0 && !d.office.feed.has_text() { return 0 }
+    let choice=if d.office.quitting { 1u32 } else { d.office.ask_close(d.panes[k].stdin_name) }
+    if choice==2 {
+        Mac.stream_done(0)
+        d.office.feed=Feed {}
+        return 0
+    }
+    if choice==1 {
+        d.office.feed.ending=true
+        d.poll_feed(mut papers)
+        if d.office.quitting { return 0 }
+        if d.panes[k].editor.active {
+            d.panes[k].closing=false
+            d.panes[k].editor.closing=true
+            d.panes[k].editor.commands.push(SAVE_AS)
+            return 0
+        }
+    }
+    d.panes[k].closing=false
+    d.office.close_queue.clear()
+    id
 }
