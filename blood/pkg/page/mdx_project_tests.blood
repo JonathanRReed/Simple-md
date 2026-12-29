@@ -62,3 +62,14 @@ test "MDX project preview labels explain an unavailable example and link only a 
         assert links.contains("https://example.org/docs/route")
     }
 }
+
+test "MDX project API comments match the owner and exact static or instance member" {
+    let r=api_request("@local/rides!Rail#go:member(1)",0,12) ?? { assert false; return }
+    let source="export class Rail {\n/** East. */\nstatic go() {}\n/** West. */\npublic go() {}\n}\n"
+    let text=r.documentation(source)
+    assert text.contains("West.") && !text.contains("East.") && !text.contains("go()")
+    assert r.documentation("export class Road {\n/** Wrong. */\npublic go() {}\n}")==""
+    for bad in ["../x!X:class","pkg!../file:class","https://site!X:class","mod!Foo:unknown","!No:class"] {
+        assert api_request(bad,0,1) is .None
+    }
+}

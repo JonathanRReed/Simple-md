@@ -380,6 +380,15 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let label = Caption {}
         let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
         let imported=out.files.lookup(r.name) ?? label.file.clone()
+        if out.includes.len()<32 && (r.name=="DocBlock" || r.name=="FunctionDetails" || r.name=="InterfaceDetails") && source[r.end-2]=='/' {
+            let (tag,_)=read_tag(source[r.start..r.end])
+            if api_request(tag.get("canonicalreference"),r.start,r.end-r.start) is .Some(request) {
+                out.by_start.insert(r.start,out.includes.len())
+                out.includes.push(move request)
+                out.cuts.push(r.start)
+                out.cuts.push(r.end)
+            }
+        }
         if imported!="" && source[r.end-2]=='/' { out.include_file(r,imported) }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1

@@ -69,3 +69,35 @@ import Link from './link.ts?raw'
         pos = text.index(word, pos) + len(word)
     assert len(a.xpath(".//pre/code")) == 2
     print("Rooted Markdown, nested snippets, parent source, types and literal code passed")
+
+    (project / "src/Trip.ts").write_text("""/** Journeys by **train**.
+ * @example
+ * ```ts
+ * const t = new Trip()
+ * ```
+ */
+export class Trip {
+  /** Book from a station. */
+  public static book(city: string) { return "BODY_NOT_DOCUMENTATION" }
+  /** Book this ticket. */
+  public book() { return "BODY_NOT_DOCUMENTATION" }
+}
+export namespace Trip {
+  /** Ticket preferences. */
+  export interface Settings {
+    /** A valid city. */
+    origin: string
+  }
+}
+""")
+    refs = ["Trip:class", "Trip.book:member(1)", "Trip#book:member(1)", "Trip.Settings:interface"]
+    raw = "\n\n".join(f'<DocBlock canonicalReference="@local/guide!{ref}" />' for ref in refs)
+    a = render("descriptions", raw + '\n\n<FunctionDetails canonicalReference="@local/guide!Trip.wrong:member(1)" />')
+    text = a.text_content()
+    pos = 0
+    for word in ["Journeys by train.", "const t = new Trip()", "Book from a station.", "Book this ticket.", "Ticket preferences.", "A valid city."]:
+        assert word in text[pos:], (word, text[:420])
+        pos = text.index(word, pos) + len(word)
+    assert a.xpath(".//strong[text()='train']") and a.xpath(".//pre/code")
+    assert "BODY_NOT_DOCUMENTATION" not in text and "wrong" in text
+    print("Class, static and instance member comments, typed fields and examples passed")

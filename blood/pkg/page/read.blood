@@ -251,7 +251,10 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     let item: view Include=facts.components.includes[i]
                     if item.preview is .Some(child) {
                         r.out.add(child.plain(0,child.here()),t.from,d.len(),Look { to:0,bits:0 })
-                    } else { r.out.add("Missing ${item.file}",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED }) }
+                    } else {
+                        let text=if item.area=="api" { "API description unavailable · ${item.symbol}" } else { "Missing ${item.file}" }
+                        r.out.add(text,t.from,d.len(),Look { to:0,bits:CAPTION | MUTED })
+                    }
                     return
                 }
             }

@@ -1,0 +1,119 @@
+namespace page
+
+// The module and qualified symbol are identifiers, not filesystem paths.
+// Only the worker translates this key to a short list of local source files.
+fn api_request(reference: str,at: u64,extent: u64) -> Option<Include> {
+    if reference.len()>384 { return .None }
+    let bang=reference.find("!") ?? { return .None }
+    let colon=reference.find(":") ?? { return .None }
+    if bang==0 || colon<=bang+1 { return .None }
+    let kind=reference[colon+1..reference.len()]
+    if kind!="class" && kind!="member(1)" && kind!="interface" && kind!="function(1)" { return .None }
+    let module=reference[0..bang].clone().split("/")
+    let skip=if reference.starts_with("@") { 2u64 } else { 1u64 }
+    let path=""
+    if module.len()<skip || module.len()>10 { return .None }
+    for i in 0..module.len() {
+        let part=module[i]
+        if part=="" { return .None }
+        for b in std.bytes.of_str(part) {
+            if !letter(b) && !(b>='0' && b<='9') && b!='-' && b!='_' && !(i==0 && b=='@') { return .None }
+        }
+        if i>=skip { path.push("$part/") }
+    }
+    let symbol=reference[bang+1..colon].clone()
+    let parts=symbol.replace("#",".").split(".")
+    if parts.len()>6 || (kind=="class" && parts.len()!=1) || (kind=="member(1)" && parts.len()!=2) { return .None }
+    for part in parts {
+        let i=0u64
+        if part=="" || word(std.bytes.of_str(part),mut i)!=part { return .None }
+    }
+    .Some(Include { at,extent,file:"$path${parts[0]}",area:"api",symbol:symbol.clone(),doc_kind:kind.clone() })
+}
+
+priv fn declaration(line: str) -> (str,str) {
+    let d=std.bytes.of_str(line)
+    let i=0u64
+    let key=word(d,mut i)
+    if key=="export" { key=word(d,mut i) }
+    if key=="declare" || key=="default" { key=word(d,mut i) }
+    if key=="class" || key=="interface" || key=="function" || key=="namespace" {
+        return (key,word(d,mut i))
+    }
+    if key=="public" { key=word(d,mut i) }
+    let static_method=key=="static"
+    if static_method { key=word(d,mut i) }
+    if key=="async" { key=word(d,mut i) }
+    if key!="" && (take_byte(d,mut i,40) || take_byte(d,mut i,60)) {
+        return (if static_method { "static" } else { "instance" },key)
+    }
+    ("","")
+}
+
+priv fn comment_body(raw: str) -> str {
+    let out=""
+    for row in raw.lines() {
+        let line=row.trim_start().clone()
+        if line.starts_with("*") { line=line[1..line.len()].clone() }
+        if line.starts_with(" ") { line=line[1..line.len()].clone() }
+        if line=="@example" { out.push("\n**Example**\n") }
+        else if line!="@remarks" { out.push(line) }
+        out.push("\n")
+    }
+    out.trim().clone()
+}
+
+// Read only the immediately preceding documentation comment. A method
+// body, initializer or import can never become the extracted description.
+pub fn Include.documentation(item: Include,source: str) -> str {
+    if item.area!="api" || source.len()>131072 { return "" }
+    let parts=item.symbol.replace("#",".").split(".")
+    let owner=parts[0]
+    let target=parts[parts.len()-1]
+    let want=match item.doc_kind {
+        "member(1)" => if item.symbol.contains("#") { "instance" } else { "static" }
+        "function(1)" => "function"
+        _ => item.doc_kind.clone()
+    }
+    let d=std.bytes.of_str(source)
+    let i=0u64
+    let pending=""
+    let scope=""
+    let fields=false
+    let result=""
+    while i<d.len() {
+        space(d,mut i)
+        if i>=d.len() { break }
+        if d[i..d.len()].starts_with("/*") {
+            let end=std.bytes.find(d,i+2,d.len(),"*/")
+            if end>=d.len() { return "" }
+            pending=if end>i+3 && d[i+2]==42 && end-i<=32768 { comment_body(source[i+3..end]) } else { "" }
+            i=end+2
+            continue
+        }
+        let stop=std.bytes.find_byte(d,i,d.len(),10)
+        let line=source[i..stop].trim()
+        i=std.num.min(stop+1,d.len())
+        if fields {
+            if line.starts_with("}") { break }
+            if pending!="" {
+                let at=0u64
+                let field=word(std.bytes.of_str(line),mut at)
+                if field!="" && (line[at..line.len()].starts_with(":") || line[at..line.len()].starts_with("?")) {
+                    result.push("\n\n**$field**\n\n$pending")
+                }
+            }
+            pending=""
+            continue
+        }
+        let (kind,name)=declaration(line)
+        if kind=="class" || kind=="namespace" && scope=="" { scope=name.clone() }
+        if pending!="" && kind==want && name==target && (parts.len()==1 || scope==owner) {
+            result="### ${item.symbol}\n\n$pending"
+            if kind!="interface" || line.ends_with("{}") { break }
+            fields=true
+        }
+        pending=""
+    }
+    result
+}

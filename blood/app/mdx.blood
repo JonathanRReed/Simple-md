@@ -108,7 +108,7 @@ fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
     if words!="" { p.tell(words) }
 }
 
-struct ImportBudget { project: bool = false, site: str = "", left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
+struct ImportBudget { docs: Map<str,str> = Map.new(), project: bool = false, site: str = "", left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
 
 // Resolve explicit author paths first. A bare package.json is not a grant
 // to read siblings. Every file still goes through the bounded descriptor walk.
@@ -168,9 +168,51 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     paths
 }
 
+// Cache the bounded declaration text once per owner. A reference list
+// can cite a dozen members of the same class in document order.
+priv fn api_description(mut item: page.Include,root: str,mut budget: ImportBudget) needs { Bell } {
+    if !budget.project || budget.left==0 { return }
+    let key=item.file
+    if !budget.docs.contains(key) {
+        let name=name_of(key)
+        let dir=folder_of(key)
+        let base=if dir=="." { "src" } else { "src/$dir" }
+        let source=""
+        let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
+        for path in ["$base/$name.ts","$base/core/$name.ts","$base/index.ts","src/errors/$name.ts","src/$name.ts"] {
+            if budget.count>=24 { break }
+            budget.count+=1
+            let n=Bell.local_target(root,path,mut buf)
+            if n== -1 { continue }
+            if n<=0 { break }
+            budget.left-=n.to_u64()
+            let raw=buf[0..n.to_u64()]
+            if !std.bytes.is_valid_utf8(raw) { break }
+            let text=std.text.from_utf8_lossy(raw)
+            if !text.contains(name) { continue }
+            source=text.clone()
+            break
+        }
+        budget.docs.insert(key.clone(),move source)
+    }
+    let source=budget.docs.get_view(key) ?? { return }
+    let description=item.documentation(source)
+    if description=="" || description.len()>budget.left { return }
+    let doc=match try text.Document.open(std.bytes.of_str(description),text.Options {}) { .Ok(d) => move d, .Err(_) => return }
+    defer doc.close()
+    let tree=markdown.parse(description,markdown.Options.github())
+    defer tree.close()
+    let read=page.read_document(tree,doc.text(),page.Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let child=read.excerpt(tree,doc.text(),"")
+    if child.here().to_u64()>budget.left || !child.items.is_empty() { return }
+    budget.left-=child.here().to_u64()
+    item.preview=.Some(move child)
+}
+
 priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
     if budget.stack.len()>=4 { return }
     for item in mut items {
+        if item.area=="api" { api_description(mut item,folder,mut budget); continue }
         if budget.count>=24 || budget.left==0 { return }
         if !budget.project && item.file.starts_with("/") { continue }
         let file=""
