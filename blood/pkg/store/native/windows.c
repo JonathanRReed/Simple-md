@@ -164,20 +164,61 @@ static int has_dot_segments(const wchar_t *p) {
     return 0;
 }
 
+static int is_ascii_letter(wchar_t c) {
+    return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z');
+}
+
+static int is_reserved_device_component(const wchar_t *seg, size_t len) {
+    // Strip extension (first dot) to catch CON.md, NUL.txt, etc.
+    size_t stem = 0;
+    while (stem < len && seg[stem] != L'.') stem++;
+    if (stem == 3) {
+        if (!_wcsnicmp(seg, L"CON", 3) || !_wcsnicmp(seg, L"PRN", 3) ||
+            !_wcsnicmp(seg, L"AUX", 3) || !_wcsnicmp(seg, L"NUL", 3))
+            return 1;
+    } else if (stem == 4) {
+        if ((!_wcsnicmp(seg, L"COM", 3) || !_wcsnicmp(seg, L"LPT", 3)) &&
+            seg[3] >= L'1' && seg[3] <= L'9')
+            return 1;
+    }
+    return 0;
+}
+
+static int valid_win_components(const wchar_t *p, int allow_dots) {
+    const wchar_t *q = p;
+    while (*q) {
+        while (*q == L'\\') q++;
+        if (!*q) break;
+        const wchar_t *start = q;
+        while (*q && *q != L'\\') q++;
+        size_t len = (size_t)(q - start);
+        int is_dot = (len == 1 && start[0] == L'.') || (len == 2 && start[0] == L'.' && start[1] == L'.');
+        if (is_dot) {
+            if (!allow_dots) return 0;
+            continue;
+        }
+        // Win32 silently strips trailing dots and spaces without \\?\ and Explorer cannot manage them with \\?\.
+        if (start[len - 1] == L'.' || start[len - 1] == L' ') return 0;
+        if (is_reserved_device_component(start, len)) return 0;
+    }
+    return 1;
+}
+
 // Convert UTF-8 Windows path (drive-letter path X:/... or X:\..., or relative when
 // !require_abs) into a Win32 wide path, using the \\?\ extended prefix for long paths (> 240 chars).
-// Bare root-relative paths (/foo), UNC shares (//server/share), and drive-relative names (D:foo)
-// are rejected so a path can never silently land on the wrong drive.
+// Bare root-relative paths (/foo), UNC shares (//server/share), drive-relative names (D:foo),
+// trailing dots/spaces, and reserved Win32 device names are rejected so a path can never
+// silently alias another file, land on the wrong drive, or open a device.
 static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int require_abs) {
     if (!n || n >= 32760 || memchr(s, 0, n)) return 0;
     wchar_t raw[32768];
     int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, (int)n, raw, 32767);
     if (wlen <= 0 || wlen >= 32767) return 0;
     raw[wlen] = 0;
-    int has_drive = wlen >= 3 && iswalpha(raw[0]) && raw[1] == L':' && (raw[2] == L'/' || raw[2] == L'\\');
+    int has_drive = wlen >= 3 && is_ascii_letter(raw[0]) && raw[1] == L':' && (raw[2] == L'/' || raw[2] == L'\\');
     for (int i = 0; i < wlen; i++) {
         wchar_t c = raw[i];
-        if (c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') return 0;
+        if (c < 32 || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') return 0;
         if (c == L':' && !(has_drive && i == 1)) return 0;
     }
     if (raw[0] == L'/' || raw[0] == L'\\') return 0;
@@ -186,19 +227,27 @@ static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int r
     for (int i = 0; i < wlen; i++) {
         if (raw[i] == L'/') raw[i] = L'\\';
     }
+    // Check components before GetFullPathNameW can strip trailing dots/spaces.
+    if (!valid_win_components(has_drive ? raw + 2 : raw, 1)) return 0;
 
     wchar_t full[32768];
     size_t flen = 0;
     if (has_drive && !has_dot_segments(raw + 2)) {
-        if ((size_t)wlen + 8 >= cap) return 0;
-        memcpy(full, raw, ((size_t)wlen + 1) * sizeof(wchar_t));
-        flen = (size_t)wlen;
+        full[0] = raw[0]; full[1] = L':'; full[2] = L'\\';
+        flen = 3;
+        for (int i = 3; i < wlen; i++) {
+            if (raw[i] == L'\\' && full[flen - 1] == L'\\') continue;
+            if (flen + 8 >= cap) return 0;
+            full[flen++] = raw[i];
+        }
+        full[flen] = 0;
     } else {
         DWORD got = GetFullPathNameW(raw, 32760, full, NULL);
-        if (!got || got >= 32760 || got < 3 || !iswalpha(full[0]) || full[1] != L':' || full[2] != L'\\') return 0;
+        if (!got || got >= 32760 || got < 3 || !is_ascii_letter(full[0]) || full[1] != L':' || full[2] != L'\\') return 0;
         full[0] = towupper(full[0]);
         flen = got;
     }
+    if (!valid_win_components(full + 2, 0)) return 0;
     // Strip trailing backslash except on drive root "X:\"
     while (flen > 3 && full[flen - 1] == L'\\') full[--flen] = 0;
     if (flen >= 240) {
