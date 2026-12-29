@@ -46,3 +46,34 @@ test "a long insertion does not absorb the next isolated rewrite" {
     let back = change_marks(now,old)
     assert back.len()==2 && back[0].from==6 && back[0].to==6
 }
+
+test "moved block, multiline paragraph, duplicate paragraphs, nested list and many blocks" {
+    // Moved block gets a deletion where it left and an insertion where it landed, keeping others clear.
+    let moved = change_marks("Alpha\n\nBravo\n\nCharlie\n\nDelta\n", "Alpha\n\nCharlie\n\nDelta\n\nBravo\n")
+    assert moved.len() == 2 && moved[0].from == moved[0].to && moved[1].to > moved[1].from
+    // Edit inside a long multiline paragraph marks only the changed line.
+    let before = "Intro\n\nLine 1\nLine 2\nLine 3\nLine 4\nLine 5\n\nOutro\n"
+    let after = "Intro\n\nLine 1\nLine 2\nLine THREE\nLine 4\nLine 5\n\nOutro\n"
+    let para = change_marks(before, after)
+    assert para.len() == 1 && after[para[0].from..para[0].to] == "Line THREE\n"
+    // Duplicate paragraphs preserve ordered identities when the last one changes.
+    let dup_a = "same\n\nsame\n\nsame\n"
+    let dup_b = "same\n\nsame\n\nchanged\n"
+    let dup = change_marks(dup_a, dup_b)
+    assert dup.len() == 1 && dup[0].from == 12 && dup_b[dup[0].from..dup[0].to] == "changed\n"
+    // Nested list edit marks only the edited nested item line.
+    let list_a = "- top\n  - child one\n  - child two\n- tail\n"
+    let list_b = "- top\n  - child one\n  - child TWO\n- tail\n"
+    let list_m = change_marks(list_a, list_b)
+    assert list_m.len() == 1 && list_b[list_m[0].from..list_m[0].to] == "  - child TWO\n"
+    // Many small blocks (2,000 paragraphs) stay bounded and mark only the 2 edited lines.
+    let many_a = ""
+    let many_b = ""
+    for i in 0u64..2000 {
+        many_a.push("item $i\n")
+        if i == 10 || i == 1990 { many_b.push("ITEM $i\n") }
+        else { many_b.push("item $i\n") }
+    }
+    let many = change_marks(many_a, many_b)
+    assert many.len() == 2
+}
