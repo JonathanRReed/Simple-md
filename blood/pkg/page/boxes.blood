@@ -96,7 +96,8 @@ priv fn project_asset(path: str) -> bool {
 // A monorepo can have a documentation site's package between the page
 // and the Git root. Try public/static below an authorized ancestor first.
 // Decoded dot segments may not climb back out of the asset directory.
-priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size)> needs { Shaper } {
+// A name imported from the static folder never means another folder.
+priv fn site_picture(folder: str,project: str,relative: str,fixed: bool = false) -> Option<(str,Size)> needs { Shaper } {
     if relative=="" || relative.starts_with("/") || relative.contains("\\") || relative.contains("..") { return .None }
     let root=project.clone()
     let here=folder.clone()
@@ -111,6 +112,7 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
     here=folder.clone()
     for _ in 0..12 {
         for area in ["public","static"] {
+            if fixed && area=="public" { continue }
             let base="$here/$area"
             let path=path_of(base,relative)
             if !path.starts_with("$base/") || path.contains("\u{0}") || path[base.len()..path.len()].contains("/.") { return .None }
@@ -122,6 +124,7 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
         here=parent_path(here)
         if here=="" { break }
     }
+    if fixed { return .None }
     // A documentation tree can publish its own asset folders. A route
     // like /v3/img/a.png also needs the page to be inside that section.
     for suffix in ["","/docs","/src","/website","/content"] {
@@ -143,8 +146,10 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
     .None
 }
 
-priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
+priv fn picture_box(mut out: Laid, at: u32, written: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
     let z = t.zoom
+    let fixed=room.mdx && written.starts_with("@site/static/")
+    let address=if fixed { written[12..written.len()].clone() } else { written.clone() }
     if hidden_picture(address,t.dark) {
         return Boxed { at, w: 0.0, up: 0.0, down: 0.0, pic: .None, chip: 0, chip_w: 0.0, formula: .None }
     }
@@ -174,9 +179,9 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
             if real != "" { path = "$real${path[room.folder.len()..path.len()]}" }
         }
         if web && state==1 { blocked=false; path="web:$token" }
-        let size = if blocked { Size {} } else { Shaper.picture(path) }
+        let size = if blocked || fixed { Size {} } else { Shaper.picture(path) }
         if !blocked && rooted && room.mdx && size.w==0.0 {
-            if site_picture(room.folder,project,relative) is .Some(found) {
+            if site_picture(room.folder,project,relative,fixed) is .Some(found) {
                 path=found.0.clone()
                 size=found.1
             }

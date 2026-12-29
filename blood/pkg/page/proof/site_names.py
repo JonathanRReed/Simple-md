@@ -53,3 +53,20 @@ import Note from '@/components/Note.mdx'
     words, _ = render("site/docs/page.mdx", "import Only from '@site/docs/only.md'\n\n<Only />")
     assert "Other site" not in words and "Missing /docs/only.md" in words, words
     print("Aliases read the named file and no namesake.")
+
+    picture("static/logo.png", RIGHT)
+    picture("static/map.png", RIGHT)
+    picture("docs/v3/logo.png", WRONG)
+    picture("public/map.png", WRONG)
+    picture("public/none.png", WRONG)
+    _, colors = render("docs/v3/page.mdx", """import Logo from '@site/static/logo.png'
+import Map from '@site/static/map.png'
+import None from '@site/static/none.png'
+
+<Image src={Logo} alt="Logo" />
+
+<Image img={Map} alt="Map" />
+
+<Image src={None} alt="None" />""")
+    assert colors == [RIGHT, RIGHT], colors
+    print("Static names show the picture in the static folder only.")

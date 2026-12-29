@@ -47,6 +47,8 @@ struct Caption {
     columns: u64 = 0
     image: str = ""
     dark_image: str = ""
+    /// An imported name for one picture in the site's static folder.
+    static_image: bool = false
     alt: str = ""
     number: u64 = 0
     tab: str = ""
@@ -173,7 +175,7 @@ priv fn card_node(name: str) -> bool {
     }
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>,exact: Map<str,bool>) -> u32 {
     let color = accent(r.name)
     if color==0 {
         c.preview=preview_name(r.name)
@@ -262,7 +264,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 }
             }
             if (key=="src" || (key=="img" && r.name=="Image")) && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
-                if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
+                if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned(); c.static_image=exact.contains(raw) }
                 else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
                     // Recognize the literal site path, never call the helper.
                     let path=scalar(raw[11..raw.len()-1].trim(),false)
@@ -583,7 +585,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             }
         }
         let label = Caption {}
-        let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values,out.exact)
         if r.name=="source" && parent>0 && label.hint!="" {
             let at=out.frames[parent-1].start
             if out.captions.remove(at) is .Some(container) {

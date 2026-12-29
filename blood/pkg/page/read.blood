@@ -497,7 +497,7 @@ priv fn mdx_image(mut r: Reader,d: [u8],label: Caption,from: u64,len: u64) {
     if label.dark_image!="" { r.sources.push(PictureSource { media:"(prefers-color-scheme:dark)",candidates:label.dark_image.clone() }) }
     let (tag,_)=read_tag(d)
     let image=Tag { name:"img",close:false,attributes:[
-        ("src",label.image.clone()),("alt",label.alt.clone()),
+        ("src",if label.static_image { "@site/static${label.image}" } else { label.image.clone() }),("alt",label.alt.clone()),
         ("width",tag.get("width")),("height",tag.get("height")),("align",tag.get("align"))
     ] }
     let _=inline_tag(mut r,image,from,len)

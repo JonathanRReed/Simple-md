@@ -130,6 +130,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         if !asset.starts_with(".") && relative_asset(asset) &&
             (asset.ends_with(".png") || asset.ends_with(".jpg") || asset.ends_with(".jpeg") || asset.ends_with(".svg") || asset.ends_with(".webp") || asset.ends_with(".gif")) {
             c.pictures.insert(name.clone(),"/$asset")
+            c.exact.insert(name.clone(),true)
         }
         return
     }
@@ -285,7 +286,7 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         }
         for item in mut s.items {
             if item.thing is .Picture { address,alt,title,width,height,part,.. } {
-                let path=if address.starts_with("/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
+                let path=if address.starts_with("/") || address.starts_with("@site/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
                 item.thing=.Picture { address:path,sources:[],alt:alt.clone(),title:title.clone(),width,height,part }
             }
         }
