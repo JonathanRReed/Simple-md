@@ -189,4 +189,14 @@ with tempfile.TemporaryDirectory() as tmp:
         p139 = subprocess.run([exe, "--install-command", str(dest_dir)],
                               env=env139, capture_output=True, text=True, timeout=5)
         assert p139.returncode == 1 and want_msg in p139.stderr and not dest_dir.exists(), (fake_bin, p139.stderr)
+    good_bin = (
+        "/opt/simplemd-blood/bin/simplemd-blood"
+        if sys.platform == "linux"
+        else "/Volumes/External/Applications/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+    )
+    good_dest = root / "install-allowed"
+    p139_ok = subprocess.run([exe, "--install-command", str(good_dest)],
+                             env=dict(base_env, SIMPLEMD_BLOOD_TEST_INSTALL_PATH=good_bin),
+                             capture_output=True, text=True, timeout=5)
+    assert p139_ok.returncode == 0 and os.readlink(good_dest / "simplemd-blood") == good_bin, (p139_ok.returncode, p139_ok.stderr)
     print("CLI-139 temporary disk image and translocated install rejection passed", flush=True)
