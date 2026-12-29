@@ -23,3 +23,16 @@ test "MDX type tables require the complete matching declaration" {
     assert item.data.lookup(":Route")==.Some("3") && item.data.lookup("Route.1.required")==.Some("false")
     assert item.data.lookup("Route.2.type")==.Some("string[]")
 }
+
+test "MDX component templates never hide authored title or description words" {
+    let item=Include { at:0,file:"Notice.tsx",tag:"<Notice title='Keep this heading'>",area:"component" }
+    assert item.component("export default function Notice({ children }) { return <div>{children}</div> }",32768)==0
+    assert item.before is .None
+    let raw="import Accordion from './Accordion.tsx'\n\n<Accordion title='FAQ'>\n\nAnswer.\n\n</Accordion>"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.templates.is_empty()
+}

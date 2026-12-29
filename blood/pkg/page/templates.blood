@@ -59,6 +59,7 @@ priv fn markup_body(raw: str,demo: bool) -> Option<(str,str,Vec<str>)> {
 priv fn static_text(body: str,props: str,fields: Vec<str>,tag: Tag,demo: bool,paired: bool) -> Option<(str,str)> {
     let d=std.bytes.of_str(body)
     let stack: Vec<str>=[]
+    let used: Set<str>=Set.new()
     let first=""
     let text=""
     let child=false
@@ -105,8 +106,10 @@ priv fn static_text(body: str,props: str,fields: Vec<str>,tag: Tag,demo: bool,pa
                 first=std.mem.take(mut text)
                 child=true
             } else {
-                if !tag.has(key.lower()) { return .None }
-                text.push(tag.get(key.lower()))
+                let low=key.lower()
+                if !tag.has(low) { return .None }
+                let _=used.insert(low.clone())
+                text.push(tag.get(low))
             }
             i=stop+1
         } else {
@@ -118,6 +121,13 @@ priv fn static_text(body: str,props: str,fields: Vec<str>,tag: Tag,demo: bool,pa
         if first.len()+text.len()>32768 { return .None }
     }
     if !stack.is_empty() || (paired && !child) { return .None }
+    if !demo {
+        for (attr,val) in tag.attributes {
+            if val!="" && (attr=="title" || attr=="label" || attr=="caption" || attr=="description" || attr=="teaser" || attr=="supportingtext") && !used.contains(attr) {
+                return .None
+            }
+        }
+    }
     if !child { first=std.mem.take(mut text) }
     if !demo && !child && first.trim()=="" { return .None }
     .Some((move first,move text))
@@ -146,6 +156,12 @@ pub fn Include.component(mut item: Include,raw: [u8],left: u64) -> u64 {
 }
 
 fn Components.request_template(mut c: Components,r: markdown.MdxRange,d: [u8],body: u64,end: u64) {
+    match r.name {
+        "Accordion" | "Details" | "details" | "Expandable" | "Tabs" | "CodeTabs" | "CodeGroup" |
+        "TabGroup" | "Tab" | "TabItem" | "Tabs.Tab" | "TabPanel" | "TabsContent" | "TabsTrigger" |
+        "CardGrid" | "CardGroup" | "Cards" | "Columns" => return
+        _ => ()
+    }
     let file=""
     let area="component"
     if c.modules.get_view(r.name) is .Some(path) {
