@@ -31,21 +31,24 @@ def read(p):
     except FileNotFoundError: return b''
 def held(root):
     """A program that opened the note earlier is halfway through writing it when the app saves."""
-    if not sys.platform.startswith('linux'): return
+    halfway=0
     for _ in range(40):
         doc=root/'doc'
         with doc.open('wb',buffering=0) as f, subprocess.Popen([exe,'race',doc,'1'],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
             f.write(b'first half')
             p.stdin.write(b'.')
             p.stdin.flush()
-            time.sleep(rng.uniform(0,.1))
+            time.sleep(rng.uniform(.02,.1))
             f.write(b', second half')
             f.close()
-            status=p.stdout.readline().split()[0]
+            line=p.stdout.readline()
         files=[x.read_bytes() for x in root.iterdir()]
-        assert any(b'second half' in b for b in files),(status,files)
+        # What the app had read, it may replace.
+        assert b'second half' in line or any(b'second half' in b for b in files),(line,files)
+        halfway+=b'second half' not in line
         for x in root.iterdir(): x.unlink()
-    print('40 saves while another program was halfway through writing',flush=True)
+    print('40 saves while another program was writing,',halfway,'of them halfway',flush=True)
+    assert halfway>=10,halfway
 def race(root,rounds,allowed=()):
     doc=root/'doc'
     totals=collections.Counter()

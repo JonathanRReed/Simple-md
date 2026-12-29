@@ -359,6 +359,51 @@ int smd_verify_name(int fd, const char *s, size_t n) {
     return held.st_nlink == 1 && held.st_dev == named.st_dev && held.st_ino == named.st_ino ? 0 : -6;
 }
 
+#include <libproc.h>
+
+enum { WRITER_FILES = 16384, WRITER_PROCESSES = 8192 };
+
+static int writes(pid_t pid, const struct stat *st, struct proc_fdinfo *fds) {
+    int size = proc_pidinfo(pid,PROC_PIDLISTFDS,0,fds,WRITER_FILES*(int)sizeof *fds);
+    for (int i = 0; i < size/(int)sizeof *fds; i++) {
+        struct vnode_fdinfo info;
+        if (fds[i].proc_fdtype != PROX_FDTYPE_VNODE ||
+            proc_pidfdinfo(pid,fds[i].proc_fd,PROC_PIDFDVNODEINFO,&info,sizeof info) != (int)sizeof info) continue;
+        if (info.pfi.fi_openflags & FWRITE && info.pvi.vi_stat.vst_ino == st->st_ino &&
+            info.pvi.vi_stat.vst_dev == (uint32_t)st->st_dev) return 1;
+    }
+    return 0;
+}
+
+// Another program of this user that has the file open for writing, or 0. About 10 ms.
+static pid_t writer(const struct stat *st, pid_t *pids, struct proc_fdinfo *fds) {
+    int n = proc_listpids(PROC_UID_ONLY,geteuid(),pids,WRITER_PROCESSES*(int)sizeof *pids)/(int)sizeof *pids;
+    for (int i = 0; i < n; i++)
+        if (pids[i] > 0 && pids[i] != getpid() && writes(pids[i],st,fds)) return pids[i];
+    return 0;
+}
+
+// Another program can still be writing to this version through a file it opened earlier. Its last
+// words would go into a file without a name. Give it a moment to finish, so the comparison after
+// this sees them. macOS keeps file leases to itself, so look at what each program has open.
+// Whatever can't be read is left out. A save never fails over it.
+static void wait_for_writer(int dir, const char *name) {
+    struct stat st;
+    if (fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)) return;
+    pid_t *pids = malloc(WRITER_PROCESSES*sizeof *pids);
+    struct proc_fdinfo *fds = malloc(WRITER_FILES*sizeof *fds);
+    if (pids && fds) {
+        uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)+250000000;
+        pid_t pid = writer(&st,pids,fds);
+        while (pid && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end) {
+            nanosleep(&(struct timespec){.tv_nsec = 5000000},NULL);
+            if (!writes(pid,&st,fds)) pid = writer(&st,pids,fds);
+        }
+    }
+    free(pids);
+    free(fds);
+}
+
 // Detach the public name before checking it. Unlink only inside a private
 // directory. If a new file won the race, put it back without replacing one.
 int smd_remove_version(const char *s, size_t n, const Identity *expected) {
@@ -371,7 +416,9 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     int dir = open(tmp,O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     int rc = 0;
     struct stat st;
-    if (dir < 0 || renameatx_np(AT_FDCWD,p,dir,"old",RENAME_EXCL)) rc = error();
+    int moved = dir < 0 ? -1 : renameatx_np(AT_FDCWD,p,dir,"old",RENAME_EXCL);
+    if (!moved) wait_for_writer(dir,"old");
+    if (moved) rc = error();
     else if (fstatat(dir,"old",&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
              st.st_dev != expected->device || st.st_ino != expected->inode ||
              st.st_size != expected->size || ns(st.st_mtimespec) != expected->modified ||
