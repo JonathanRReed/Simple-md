@@ -19,3 +19,8 @@ test "diagram.class roles with spaces bind to the following entity" {
     assert(d.error.is_empty() && d.scene.nodes[1].key=="Queue")
     assert((d.scene.labels.filter { l => l.text=="main queue 1" }).len()==1)
 }
+
+test "diagram.three set membership and wrapped domain text" {
+    drawn_words("venn-beta\nset A\nset B\nset C\nunion A,C[\"AC\"]\nunion A,B,C[\"All\"]\nstyle C fill:#123456","A B C AC All")
+    drawn_words("cynefin-beta\ncomplex\n  \"A sentence that needs more room than one line of the domain can give it\"","sentence room line domain")
+}
