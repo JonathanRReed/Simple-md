@@ -62,3 +62,65 @@ test "failed zoom keeps the old image without repeating work and later sizes can
     let next=cache.wanted[0]
     assert next.w<=16384 && next.h<=16384 && next.w.to_u64()*next.h.to_u64()<=16_777_216
 }
+
+priv fn join_blocks(blocks: [str]) -> str {
+    let s = ""
+    for b in blocks { s.push(b); s.push("\n\n") }
+    s
+}
+
+test "reading anchor looks up to 40 blocks in either direction and prefers the later neighbor on ties" {
+    let orig_list: Vec<str> = []
+    for i in 0..90u64 { orig_list.push("Block-$i unique passage.") }
+    let orig = join_blocks(orig_list)
+    // 1. Rewrite both above (block 0) and below (block 89) -> exact block 45 survives.
+    let edited1_list = orig_list.clone()
+    edited1_list[0] = "Inserted preamble\n\nExtra line\n\nBlock-0 changed."
+    edited1_list[89] = "Block-89 changed at tail."
+    let edited1 = join_blocks(edited1_list)
+    let d_old = text.Document.open(std.bytes.of_str(orig), text.Options {})?
+    defer d_old.close()
+    let d_e1 = text.Document.open(std.bytes.of_str(edited1), text.Options {})?
+    defer d_e1.close()
+    let at45 = std.bytes.of_str(orig).len()
+    for i in 0..orig.len() {
+        if orig[i..orig.len()].starts_with("Block-45 unique") { at45 = i; break }
+    }
+    let m1 = moved_place(d_old.text(), d_e1.text(), at45 + 5)
+    assert source_string(d_e1.text(), m1, m1 + 10) == "-45 unique"
+
+    // 2. Rewrite block 45 itself while both 44 and 46 survive at distance 1 -> prefers later neighbor 46!
+    let edited2_list = edited1_list.clone()
+    edited2_list[45] = "Completely rewritten middle block."
+    let edited2 = join_blocks(edited2_list)
+    let d_e2 = text.Document.open(std.bytes.of_str(edited2), text.Options {})?
+    defer d_e2.close()
+    let m2 = moved_place(d_old.text(), d_e2.text(), at45)
+    assert source_string(d_e2.text(), m2, m2 + 8) == "Block-46"
+
+    // 3. Rewrite blocks 45..=46 while 44 survives at distance 1 -> picks earlier neighbor 44!
+    let edited3_list = edited2_list.clone()
+    edited3_list[46] = "Also rewritten later block."
+    let edited3 = join_blocks(edited3_list)
+    let d_e3 = text.Document.open(std.bytes.of_str(edited3), text.Options {})?
+    defer d_e3.close()
+    let m3 = moved_place(d_old.text(), d_e3.text(), at45)
+    assert source_string(d_e3.text(), m3, m3 + 8) == "Block-44"
+
+    // 4. Rewrite blocks 5..=85 (distance 40 in both directions gone, 4 and 86 are at distance 41) -> falls back to head.
+    let edited4_list = edited1_list.clone()
+    for i in 5..=85u64 { edited4_list[i] = "Replaced-$i" }
+    let edited4 = join_blocks(edited4_list)
+    let d_e4 = text.Document.open(std.bytes.of_str(edited4), text.Options {})?
+    defer d_e4.close()
+    let m4 = moved_place(d_old.text(), d_e4.text(), at45)
+    assert m4 == 0
+}
+
+test "image import summary distinguishes partial failures, total failures and unlinked files" {
+    assert import_summary(2, 0, "", []) == ""
+    assert import_summary(1, 1, "Unsupported image type.", []) == "Couldn't add all images."
+    assert import_summary(0, 2, "Unsupported image type.", []) == "Couldn't add images."
+    assert import_summary(0, 1, "Unsupported image type.", []) == "Unsupported image type."
+    assert import_summary(0, 0, "", ["assets/a.png", "assets/b.png"]) == "Saved without a link: assets/a.png, assets/b.png"
+}

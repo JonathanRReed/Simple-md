@@ -13,6 +13,7 @@ struct Feed {
     largest: u64 = 0
     previous: u64 = 0
     shortest: u64 = std.u64.MAX
+    renders: u64 = 0
     done: bool = false
 }
 
@@ -91,6 +92,7 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
                 }
                 f.revision=d.panes[k].revision
                 f.shown=f.bytes.len()
+                f.renders+=1
             } else { f.error="Could not display stdin."; f.done=true }
         } else if f.done { f.error="Stdin must be UTF-8." }
     }

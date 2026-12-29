@@ -411,6 +411,7 @@ pub struct MenuState {
     changed: bool = false
     closed: bool = false
     pinned: bool = false
+    has_path: bool = false
     writable: bool = false
     saved: bool = false
     table: bool = false
@@ -487,7 +488,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(LOAD_PICTURES,if now.web { 1 } else { 0 },0)
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
-    for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.saved { 1 } else { 0 },0) }
+    for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.has_path { 1 } else { 0 },0) }
     Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
     Mac.state(REVERT,if now.saved && !now.locked && !now.missing { 1 } else { 0 },0)
     if first || was.locked != now.locked {

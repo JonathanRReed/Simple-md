@@ -53,3 +53,56 @@ fn Update.prepare(mut u:Update,now:u64,confirmed:bool=false) -> bool {
     u.started=now
     true
 }
+
+/// Offline install-staging and handoff state machine (APP-07, 47-51, 56).
+/// Release builds supply the verified package and installer; this build keeps the menu hidden.
+@derive(Copy,Eq)
+enum HandoffOutcome { Cancelled, CleanupFailed, Armed, ArmedAfterError }
+
+@derive(Copy,Eq)
+struct UpdateInstall {
+    active: bool = false
+    deferred_on_quit: bool = false
+    fallback_ms: u64 = 0
+    cleanup_done: bool = false
+    armed: bool = false
+}
+
+fn UpdateInstall.defer_for_quit(mut i: UpdateInstall, ready: bool) -> bool {
+    if !ready { return false }
+    i.deferred_on_quit = true
+    true
+}
+
+fn UpdateInstall.begin_stage(mut i: UpdateInstall, settled: bool) -> bool {
+    if i.active || !settled { return false }
+    i.active = true
+    i.cleanup_done = false
+    i.armed = false
+    i.fallback_ms = 0
+    true
+}
+
+fn UpdateInstall.stage_failed(mut i: UpdateInstall, mut u: Update) {
+    i.active = false
+    i.cleanup_done = false
+    i.armed = false
+    i.fallback_ms = 0
+    if u.stage == .Preparing { u.stage = .Ready }
+}
+
+fn UpdateInstall.handoff_mac(mut i: UpdateInstall, mut u: Update, cleanup_ok: bool, installer_ok: bool) -> HandoffOutcome {
+    if !i.active { return .Cancelled }
+    if !cleanup_ok {
+        i.stage_failed(mut u)
+        return .CleanupFailed
+    }
+    i.cleanup_done = true
+    i.fallback_ms = 10_000
+    i.armed = true
+    if installer_ok { .Armed } else { .ArmedAfterError }
+}
+
+fn UpdateInstall.quit_failed(mut i: UpdateInstall, mut u: Update) {
+    i.stage_failed(mut u)
+}

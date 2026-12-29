@@ -195,13 +195,28 @@ int main(void) {
             {0xffffff, 0x000000, 0x303030, 0x0041a8}, // contrast-light
             {0x000000, 0xffffff, 0xd8d8d8, 0x8fcaff}, // contrast-dark
         };
-        const double tabTints[4] = {0.0, 0.05, 0.10, 0.16};
+        const double tabTints[5] = {0.0, 0.05, 0.10, 0.16, 0.18};
         for (int p = 0; p < 8; p++) {
             uint32_t paper = palettes[p][0], ink = palettes[p][1], muted = palettes[p][2], link = palettes[p][3];
-            // Also render tabs on each palette to verify no drawing crash or blank output.
+            // Render tabs on each palette and measure actual rendered ink pixels against background pixels.
             NSBitmapImageRep *bmp = renderTabs(tabs, paper, ink, p >= 6);
             assert(bmp.pixelsWide == 1040 && bmp.pixelsHigh == 56);
-            for (int t = 0; t < 4; t++) {
+            double bgLum = hexLum(blendHex(paper, ink, 0.10));
+            double maxContrast = 0.0;
+            NSInteger sx0 = (NSInteger)((NSMinX(selRect) + 22) * 2);
+            NSInteger sx1 = (NSInteger)((NSMaxX(selRect) - 6) * 2);
+            for (NSInteger y = 10; y < 46; y++) {
+                for (NSInteger x = sx0; x < sx1; x++) {
+                    NSUInteger px[4] = {0};
+                    [bmp getPixel:px atX:x y:y];
+                    uint32_t rgb = ((uint32_t)(px[0] & 255) << 16) | ((uint32_t)(px[1] & 255) << 8) | (uint32_t)(px[2] & 255);
+                    double l = hexLum(rgb);
+                    double ratio = (fmax(l, bgLum) + 0.05) / (fmin(l, bgLum) + 0.05);
+                    if (ratio > maxContrast) maxContrast = ratio;
+                }
+            }
+            assert(maxContrast >= 4.5);
+            for (int t = 0; t < 5; t++) {
                 uint32_t bg = blendHex(paper, ink, tabTints[t]);
                 assert(contrastRatio(ink, bg) >= 4.5);
                 if (t <= 2) {
@@ -215,8 +230,29 @@ int main(void) {
             assert(contrastRatio(muted, strip) >= 4.5);
             assert(contrastRatio(link, strip) >= 4.5);
         }
+        // Also measure actual rendered toolbar label contrast in Light, Dark, HC Light, and HC Dark.
+        NSBitmapImageRep *tbShots[4] = {tbNormLight, tbNormDark, tbHCLight, tbHCDark};
+        for (int i = 0; i < 4; i++) {
+            NSBitmapImageRep *tb = tbShots[i];
+            NSUInteger corner[4] = {0};
+            [tb getPixel:corner atX:2 y:2];
+            uint32_t bgRgb = ((uint32_t)(corner[0] & 255) << 16) | ((uint32_t)(corner[1] & 255) << 8) | (uint32_t)(corner[2] & 255);
+            double bgLum = hexLum(bgRgb);
+            double best = 0.0;
+            for (NSInteger y = 8; y < tb.pixelsHigh - 8; y++) {
+                for (NSInteger x = 20; x < tb.pixelsWide - 20; x++) {
+                    NSUInteger px[4] = {0};
+                    [tb getPixel:px atX:x y:y];
+                    uint32_t rgb = ((uint32_t)(px[0] & 255) << 16) | ((uint32_t)(px[1] & 255) << 8) | (uint32_t)(px[2] & 255);
+                    double l = hexLum(rgb);
+                    double ratio = (fmax(l, bgLum) + 0.05) / (fmin(l, bgLum) + 0.05);
+                    if (ratio > best) best = ratio;
+                }
+            }
+            assert(best >= 4.5);
+        }
 
-        puts("High contrast top tab & toolbar outlines (CFG-123) and 8-palette chrome AA (CFG-111) passed");
+        puts("High contrast top tab & toolbar outlines (CFG-123) and 8-palette rendered chrome AA (CFG-111) passed");
     }
     return 0;
 }

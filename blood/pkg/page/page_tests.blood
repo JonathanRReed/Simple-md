@@ -333,3 +333,26 @@ test "deep split anchors inspect bounded mounted geometry and restore a fraction
         assert p.reading()==first
     }
 }
+
+test "scroll anchor stays finite and exact with zero-length deletion marks" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Alpha\n\nBeta\n\nGamma\n\nDelta\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.height=120.0
+        p.marks=[Match { from: 0, to: 0 }, Match { from: 7, to: 7 }, Match { from: 13, to: 13 }]
+        p.go(tree,doc.text(),7,-4.0)
+        while !p.settle(tree,doc.text()) {}
+        let r=p.reading()
+        assert r.0==7 && !r.1.is_nan() && std.f32.abs(r.1+4.0)<=0.25
+        p.go(tree,doc.text(),r.0,r.1)
+        while !p.settle(tree,doc.text()) {}
+        assert p.reading()==r
+    }
+}

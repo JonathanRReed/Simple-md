@@ -632,11 +632,12 @@ void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) 
     }
 }
 
-static dispatch_source_t source_of(const char *path, int32_t id, unsigned long what) {
+static void invalidateFolder(NSString *folder);
+static dispatch_source_t source_of(const char *path, int32_t id, unsigned long what, NSString *invalidate) {
     int fd = open(path, O_EVTONLY | O_CLOEXEC);
     if (fd < 0) return nil;
     dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, what, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
-    dispatch_source_set_event_handler(s, ^{ @autoreleasepool { add(5, id, 0, nil); } });
+    dispatch_source_set_event_handler(s, ^{ @autoreleasepool { if (invalidate) invalidateFolder(invalidate); add(5, id, 0, nil); } });
     dispatch_source_set_cancel_handler(s, ^{ close(fd); });
     dispatch_resume(s);
     return s;
@@ -680,7 +681,7 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     @autoreleasepool {
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
-        dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+        dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, nil);
         // A read can finish after a rename. Keep the old descriptor until
         // we can either follow that inode or watch a replacement at its name.
         dispatch_source_t previous = watches[@(id)].firstObject;
@@ -688,7 +689,8 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         struct stat named;
         if (file && !lstat(p.fileSystemRepresentation,&named) && S_ISREG(named.st_mode))
             objc_setAssociatedObject(file,&DirectName,p,OBJC_ASSOCIATION_COPY_NONATOMIC);
-        dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+        NSString *dir = p.stringByDeletingLastPathComponent;
+        dispatch_source_t folder = source_of(dir.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, id > 0 ? dir : nil);
         NSMutableArray *sources = [NSMutableArray new];
         if (file) [sources addObject:file];
         if (folder) [sources addObject:folder];

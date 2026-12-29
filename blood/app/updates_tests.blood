@@ -31,3 +31,39 @@ test "the daily update gate, check deadline and default Later decision use separ
     u.expire(86626)
     assert u.stage==.Failed && !u.busy()
 }
+
+test "update staging requires settlement, handles cleanup and handoff failures, and stays retryable" {
+    let u = Update { packaged: true, signed: true, metadata: true, stage: .Ready }
+    let inst = UpdateInstall {}
+    // APP-07: deferred update installs on quit only when ready.
+    assert !inst.defer_for_quit(false) && !inst.deferred_on_quit
+    assert inst.defer_for_quit(true) && inst.deferred_on_quit
+
+    // APP-48: cancelled settlement never stages or arms installer.
+    assert !inst.begin_stage(false) && !inst.active && !inst.armed
+
+    // APP-47 & APP-56: staging after settlement; stage or quit failure restores Ready so install is retryable.
+    assert u.prepare(1000, true) && u.stage == .Preparing
+    assert inst.begin_stage(true) && inst.active
+    inst.stage_failed(mut u)
+    assert !inst.active && !inst.armed && u.stage == .Ready
+
+    // APP-51: async cleanup failure never arms installer or fallback, and allows another attempt.
+    assert u.prepare(1010, true) && inst.begin_stage(true)
+    assert inst.handoff_mac(mut u, false, true) == .CleanupFailed
+    assert !inst.active && !inst.armed && !inst.cleanup_done && inst.fallback_ms == 0 && u.stage == .Ready
+
+    // APP-49: cleanup success hands off and arms the 10-second exit fallback.
+    assert u.prepare(1020, true) && inst.begin_stage(true)
+    assert inst.handoff_mac(mut u, true, true) == .Armed
+    assert inst.cleanup_done && inst.armed && inst.fallback_ms == 10_000
+
+    // APP-56: failed quit/restart resets state so installation stays retryable.
+    inst.quit_failed(mut u)
+    assert !inst.active && !inst.armed && u.stage == .Ready
+
+    // APP-50: handoff throwing after cleanup still arms the 10-second fallback exit.
+    assert u.prepare(1030, true) && inst.begin_stage(true)
+    assert inst.handoff_mac(mut u, true, false) == .ArmedAfterError
+    assert inst.cleanup_done && inst.armed && inst.fallback_ms == 10_000
+}

@@ -393,7 +393,50 @@ pub fn Paper.close(move p: Paper) needs { store.Disk } fails { store.Problem } {
     tree.close()
 }
 
-/// Where a place of the old text is in the new one, by what both start and end with.
+priv fn block_bounds(data: [u8], origin: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    let n = data.len()
+    while i < n {
+        while i < n && (data[i] == 10 || data[i] == 13 || data[i] == 32 || data[i] == 9) { i += 1 }
+        if i >= n { break }
+        let start = i
+        while i < n {
+            if data[i] == 10 {
+                let j = i + 1
+                while j < n && (data[j] == 32 || data[j] == 9 || data[j] == 13) { j += 1 }
+                if j < n && data[j] == 10 { break }
+            }
+            i += 1
+        }
+        let end = i
+        while end > start && (data[end - 1] == 10 || data[end - 1] == 13 || data[end - 1] == 32 || data[end - 1] == 9) { end -= 1 }
+        if end > start { out.push((origin + start, origin + end)) }
+    }
+    out
+}
+
+priv fn unique_match(haystack: [u8], needle: [u8]) -> Option<u64> {
+    let n = needle.len()
+    if n == 0 || n > haystack.len() { return .None }
+    let first = needle[0]
+    let found: Option<u64> = .None
+    let i: u64 = 0
+    let limit = haystack.len() - n
+    while i <= limit {
+        let pos = std.bytes.find_byte(haystack, i, limit + 1, first)
+        if pos > limit { break }
+        if haystack[pos..pos + n] == needle {
+            if found is .Some(_) { return .None }
+            found = .Some(pos)
+        }
+        i = pos + 1
+    }
+    found
+}
+
+/// Where a place of the old text is in the new one: exact prefix/suffix first, then up to
+/// 40 blocks in either direction (preferring the later neighbor in a tie).
 fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
     let least = std.num.min(old.len(), new.len())
     let head: u64 = 0
@@ -415,7 +458,39 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
         tail += i
         if i < n { break }
     }
-    if at >= old.len() - tail { new.len() - (old.len() - at) } else { head }
+    if at >= old.len() - tail { return new.len() - (old.len() - at) }
+    // Look up to 40 blocks in either direction around `at`, preferring the later neighbor on ties.
+    let win_from = at.saturating_sub(131_072)
+    let win_to = std.num.min(old.len(), at + 131_072)
+    let old_slice = old.bytes(win_from, win_to)
+    let blocks = block_bounds(old_slice, win_from)
+    if blocks.is_empty() { return head }
+    let lo: u64 = 0
+    for i in 0..blocks.len() {
+        lo = i
+        if blocks[i].1 >= at { break }
+    }
+    let search_from = head.saturating_sub(4096)
+    let search_to = std.num.min(new.len(), new.len().saturating_sub(tail) + 4096)
+    if search_to.saturating_sub(search_from) > 524_288 { return head }
+    let new_slice = new.bytes(search_from, search_to)
+    for d in 0..=40u64 {
+        let candidates: Vec<u64> = if d == 0 { [lo] } else {
+            let list: Vec<u64> = []
+            if lo + d < blocks.len() { list.push(lo + d) }
+            if lo >= d { list.push(lo - d) }
+            list
+        }
+        for idx in candidates {
+            let (bf, bt) = blocks[idx]
+            let needle = old_slice[bf - win_from..bt - win_from]
+            if unique_match(new_slice, needle) is .Some(pos) {
+                let inside = if d == 0 { std.num.min(at.saturating_sub(bf), bt - bf) } else { 0 }
+                return search_from + pos + inside
+            }
+        }
+    }
+    head
 }
 
 /// Another zoom or other colors for all windows.
@@ -711,7 +786,9 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
             }
             ORDER_REOPEN => d.reopen(o.tag==2)
             ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
-                if d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0 && d.panes[k].picker.deadline == 0 {
+                if ((d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0) ||
+                    (d.panes[k].picker.kind == TAB_LIST && d.panes[k].picker.section.path != "" && !d.panes[k].picker.section.closed)) &&
+                    d.panes[k].picker.deadline == 0 {
                     d.panes[k].picker.deadline = ui.WindowHost.now_ns() + 300_000_000
                 }
                 if d.panes[k].editor.active || d.panes[k].check_at == 0 {
@@ -767,7 +844,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         } else if recent.is_empty() && !old.paths.is_empty() { "Import SimpleMD recents" } else { "" }
     } else { "" }
     for p in mut d.panes {
-        if p.checking && !p.ready && p.path!="" {
+        if p.checking && (!p.ready || p.part) && p.path!="" {
             wait=std.num.min(wait,p.opening_tick(ui.WindowHost.now_ns()))
         }
         p.refresh_section(d.office.settings.prefs)
@@ -808,9 +885,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 let path = p.moved_to(d.office,id)
                 if path != "" {
                     if p.pinned { d.office.settings.pin(p.path,false); d.office.settings.pin(path,true) }
+                    d.office.settings.rename_recent(p.path, path)
                     p.path = path
                     p.tab_changed = true
                     if p.selected { Mac.title(p.host,name_of(p.path),p.path) }
+                    d.office.list_recent()
                 }
             }
             Mac.watch(p.id.to_i32(), p.path)
@@ -822,6 +901,15 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let file = p.path.clone()
             p.browse(file,0)
             p.picker.query = query
+        }
+        if p.picker.kind == TAB_LIST && p.picker.deadline != 0 && now >= p.picker.deadline {
+            p.picker.deadline = 0
+            if p.picker.section.path != "" && !p.picker.section.closed && p.path != "" {
+                p.choice += 1
+                p.picker.section.entries.clear()
+                p.picker.loading = true
+                Mac.siblings(p.id, p.choice, 4, p.path)
+            }
         }
         if p.picker.kind == CHECK_LINKS {
             if p.picker.revision != p.revision || (!d.office.headless && Mac.key() != p.host) {
@@ -960,6 +1048,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
+    out.has_path = !d.panes[k].part && d.panes[k].path != ""
     if d.panes[k].ready {
         out.page = true
         out.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
@@ -1062,12 +1151,14 @@ fn Pane.opening_tick(mut p:Pane,now:u64) -> u64 {
     if elapsed>=30_000_000_000 {
         p.turn+=1
         p.checking=false
+        p.part=false
+        p.ready=false
         p.open_problem=.Some(.Broken)
         p.words=("Could not open ${name_of(p.path)}","The file took longer than 30 seconds to open.")
         p.dirty=true
         return IDLE
     }
-    if p.open_problem is .None {
+    if !p.ready && p.open_problem is .None {
         p.open_problem=.Some(.Busy)
         p.words=("${name_of(p.path)} is taking a while","The file is still opening.")
         p.dirty=true

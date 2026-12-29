@@ -284,6 +284,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         return total==(std.num.parse_u64(rest) ?? std.u64.MAX)
     }
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
+    if what == "menu" && rest == "7" && d.panes.is_empty() {
+        d.command(papers, QUIT, 0, jobs)
+        return true
+    }
     if d.panes.is_empty() { return d.office.testing && what == "cmd" && Mac.test_step(0, what, rest, 0.0, 0.0) != 0 }
     let k = d.driver_pane()
     let host = d.panes[k].host
@@ -651,9 +655,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return d.panes[k].editor.drop_at==.Some(n.to_u64())
         }
         "image-drop" => {
-            let p=input_path(rest)
-            if !d.office.headless || d.office.guard=="" || !allowed(d.office,p) { return false }
-            d.panes[k].drop_image(p)
+            if !d.office.headless || d.office.guard=="" { return false }
+            for part in rest.split("|") {
+                let p=input_path(part)
+                if !allowed(d.office,p) { return false }
+                d.panes[k].drop_image(p)
+            }
             return true
         }
         "web-off" => {
@@ -957,12 +964,29 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.office.settings.update=u
             return (expected=="start" && started) || (expected=="skip" && !started)
         }
-        "stalled-read" | "invalid-read" => {
+        "stalled-read" | "invalid-read" | "stalled-prefix" => {
             if !d.office.headless || d.panes[k].ready || d.panes[k].path!="" || d.office.guard=="" { return false }
             d.panes[k].begin_read(d.office.settings,"${d.office.guard}/Late.md")
             let turn=d.panes[k].turn
             let reply=news(d.panes[k].id,turn,d.panes[k].path)
-            if what=="stalled-read" {
+            if what=="stalled-prefix" {
+                let doc=text.Document.open(std.bytes.of_str("# Prefix\n\nVisible first screen.\n"),text.Options {}) catch { _ => { reply.close(); return false } }
+                let tree=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.github())
+                let read=page.read_document(tree,doc.text(),d.panes[k].theme.measures(d.panes[k].column()))
+                let part=News {
+                    pane: d.panes[k].id, turn, path: d.panes[k].path.clone(),
+                    doc: .Some(move doc), tree: .Some(move tree), read: .Some(move read),
+                    part: true, id: store.Identity {}, problem: .None, photo: .None,
+                }
+                let _=d.panes[k].take(mut d.office,mut papers,move part)
+                assert d.panes[k].ready && d.panes[k].part && d.panes[k].checking
+                let start=100u64
+                assert d.panes[k].opening_tick(start)==15000
+                assert d.panes[k].opening_tick(start+15_000_000_000)==15000 && d.panes[k].ready && d.panes[k].part
+                let _=d.panes[k].opening_tick(start+30_000_000_000)
+                assert !d.panes[k].checking && !d.panes[k].ready && !d.panes[k].part && d.panes[k].turn!=turn
+                reply.problem=.Some(.Missing)
+            } else if what=="stalled-read" {
                 let start=100u64
                 assert d.panes[k].opening_tick(start)==15000
                 assert d.panes[k].opening_tick(start+14_999_999_999)==1 && d.panes[k].open_problem is .None
@@ -975,6 +999,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let _=d.panes[k].take(mut d.office,mut papers,move reply)
             return !d.panes[k].checking && !d.panes[k].ready && d.panes[k].open_problem==.Some(.Broken)
         }
+        "menu-has-path" => return d.menu_for(k).has_path == (rest == "1")
+        "feed-renders-max" => return d.office.feed.renders >= 1 && d.office.feed.renders <= n.to_u64()
         "open-scheme" => {
             if !d.office.headless || d.office.guard=="" { return false }
             d.open_scheme(b,n.to_u64())

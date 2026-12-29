@@ -59,15 +59,36 @@ fn Pane.drop_image(mut p: Pane, path: str) {
     p.dropped_images.push(path.clone())
 }
 
-fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, paste: u64, now: u64)
+enum ImportResult {
+    Linked
+    Failed(str)
+    SavedUnlinked(str)
+}
+
+fn import_summary(linked: u64, failed: u64, last_error: str, unlinked: [str]) -> str {
+    if !unlinked.is_empty() {
+        let list = ""
+        for i in 0..unlinked.len() {
+            if i != 0 { list.push(", ") }
+            list.push(unlinked[i])
+        }
+        return "Saved without a link: $list"
+    }
+    if failed > 0 && linked > 0 { return "Couldn't add all images." }
+    if failed > 1 { return "Couldn't add images." }
+    if failed == 1 { return last_error.clone() }
+    ""
+}
+
+fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, paste: u64, now: u64) -> ImportResult
     needs { Mac,store.Disk,page.Shaper,ui.WindowHost,ui.MacTextHost } {
     if s.path=="" || !p.editor.authorized || !allowed(o,s.path) || s.tracked() is .None {
-        return p.tell("Save the document before inserting an image.")
+        return .Failed("Save the document before inserting an image.")
     }
-    if p.locked || p.missing || p.damaged || p.part { return }
-    if s.tracked() is .Some(id) && (id.writable==0 || id.links!=1) { return p.tell("This file is read only.") }
+    if p.locked || p.missing || p.damaged || p.part { return .Failed("This file is read only.") }
+    if s.tracked() is .Some(id) && (id.writable==0 || id.links!=1) { return .Failed("This file is read only.") }
     let dir=page.Shaper.real_folder(folder_of(s.path))
-    if dir=="" || dir=="/" || !allowed(o,"$dir/image") { return p.tell("Could not open the image folder.") }
+    if dir=="" || dir=="/" || !allowed(o,"$dir/image") { return .Failed("Could not open the image folder.") }
     let (project,astro)=page.Shaper.picture_root(dir)
     let site=if astro { project.clone() } else { "" }
     let folder=o.settings.prefs.assets.path()
@@ -75,38 +96,38 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
     let bytes: Vec<u8>=[]
     let ext="png"
     if paste!=0 {
-        if paste>IMAGE_BYTES { return p.tell("Images must be 25 MiB or smaller.") }
+        if paste>IMAGE_BYTES { return .Failed("Images must be 25 MiB or smaller.") }
         bytes=Vec.filled<u8>(paste,0)
-        if Mac.board_image(mut bytes)!=paste { return p.tell("The clipboard changed. Paste again.") }
+        if Mac.board_image(mut bytes)!=paste { return .Failed("The clipboard changed. Paste again.") }
         if paste<8 || bytes[0]!=137 || bytes[1]!=80 || bytes[2]!=78 || bytes[3]!=71 || bytes[4]!=13 || bytes[5]!=10 || bytes[6]!=26 || bytes[7]!=10 {
-            return p.tell("Could not read this PNG.")
+            return .Failed("Could not read this PNG.")
         }
     } else {
-        if path=="" { return }
-        let file=store.open(path) catch { _ => { return p.tell("Could not open this image.") } }
-        if !allowed(o,file.resolved) { return p.tell("Could not open this image.") }
+        if path=="" { return .Failed("Could not open this image.") }
+        let file=store.open(path) catch { _ => { return .Failed("Could not open this image.") } }
+        if !allowed(o,file.resolved) { return .Failed("Could not open this image.") }
         let parts=name_of(file.resolved).split(".")
-        if parts.len()<2 { return p.tell("Unsupported image type.") }
+        if parts.len()<2 { return .Failed("Unsupported image type.") }
         ext=parts[parts.len()-1].lower()
         let supported=for kind in ["png","jpg","jpeg","gif","webp","svg","avif","heic","tiff"] { if kind==ext { break true } } else { false }
-        if !supported { return p.tell("Unsupported image type.") }
-        if file.bytes.is_empty() { return p.tell("Could not open this image.") }
-        if file.bytes.len()>IMAGE_BYTES { return p.tell("Images must be 25 MiB or smaller.") }
+        if !supported { return .Failed("Unsupported image type.") }
+        if file.bytes.is_empty() { return .Failed("Could not open this image.") }
+        if file.bytes.len()>IMAGE_BYTES { return .Failed("Images must be 25 MiB or smaller.") }
         if site!="" && file.resolved.starts_with("$site/public/") {
             let url=asset_url(file.resolved[site.len()+7..file.resolved.len()].clone())
             let _=p.planned(mut s,.Image(url),now)
-            return
+            return .Linked
         }
         if file.resolved.starts_with("$dir/") {
             let url=asset_url(file.resolved[dir.len()+1..file.resolved.len()].clone())
             let _=p.planned(mut s,.Image(url),now)
-            return
+            return .Linked
         }
         if project!="" && file.resolved.starts_with("$project/") {
             let relative=destination(dir,asset_url(file.resolved))
             if relative!="" {
                 let _=p.planned(mut s,.Image(asset_url(relative)),now)
-                return
+                return .Linked
             }
         }
         bytes=file.bytes.clone()
@@ -114,9 +135,10 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
     let name=asset_name(s.path,store.Disk.nonce(),ext)
     let relative="$folder/$name"
     let base=if use_public { site.clone() } else { dir.clone() }
-    if !allowed(o,"$base/image") || Mac.asset(base,relative,bytes)==0 { return p.tell("Could not import $relative.") }
+    if !allowed(o,"$base/image") || Mac.asset(base,relative,bytes)==0 { return .Failed("Could not import $relative.") }
     let before=p.revision
     let link=if use_public { relative[6..relative.len()].clone() } else { relative.clone() }
     let _=p.planned(mut s,.Image(asset_url(link)),now)
-    if p.revision==before { p.tell("Image saved without a link: $relative") }
+    if p.revision==before { return .SavedUnlinked(relative) }
+    .Linked
 }

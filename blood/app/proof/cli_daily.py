@@ -100,6 +100,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "reader-idle",
         "reader-idle",
         "feed 20 1",
+        "feed-renders-max 2",
         "source-bytes AlphaBetaGammaDelta!",
     ]))
     with subprocess.Popen([exe, "--headless-drive", steps87, "--follow", "-"],
@@ -110,7 +111,8 @@ with tempfile.TemporaryDirectory() as tmp:
         while not m1.exists():
             assert p87.poll() is None and time.monotonic() < end
             time.sleep(0.01)
-        # Burst three separate chunks while reader is held before its next poll.
+        # Wait briefly so the driver enters wait-for-writer, then burst chunks while render is held.
+        time.sleep(0.05)
         for chunk in (b"Beta", b"Gamma", b"Delta!"):
             p87.stdin.write(chunk)
             p87.stdin.flush()
@@ -127,7 +129,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(prefix_bytes) == 1048574
     overflow_file.write_bytes(prefix_bytes + "🌙".encode() + b"TRAILING")
     steps87b = root / "steps-cli87b"
-    steps87b.write_text("reader-idle\nfeed 1048574 1\nsay\n")
+    steps87b.write_text("reader-idle\nfeed 1048574 1\ninput-equals 1048574\n")
     with overflow_file.open("rb") as data:
         p87b = subprocess.run([exe, "--headless-drive", steps87b, "--follow", "-"],
                               env=base_env, stdin=data, capture_output=True, timeout=14)
