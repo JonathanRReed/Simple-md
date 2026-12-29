@@ -50,6 +50,8 @@ import attack
 attack.exe = Path(sys.argv[1]).resolve()
 attack.kills()
 with tempfile.TemporaryDirectory() as td:
+    attack.held(Path(td))
+with tempfile.TemporaryDirectory() as td:
     attack.race(Path(td), 3200)
 ' "$bench"
 
