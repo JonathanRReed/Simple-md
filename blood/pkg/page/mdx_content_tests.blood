@@ -1,0 +1,13 @@
+namespace page
+
+test "MDX record tables show literal models and parameter descriptions in order" {
+    let raw="<ProviderModelsTable models={[{model:'Valley',imageInput:true,toolUsage:false,inputCost:0.25},{model:'Hill',imageInput:false,toolUsage:true,inputCost:1.1}]} />\n\n<ParametersTable type='Booking' parameters={[{name:'date',type:'string',description:'The local day',default:'today'}]} />"
+    let s=page_words(raw,true)?
+    assert s.contains("Valley") && s.contains("Hill") && s.contains("0.25") && s.contains("false")
+    assert s.contains("Booking") && s.contains("date") && s.contains("The local day") && s.contains("today")
+    assert !s.contains("unavailable")
+    for bad in ["[{model:'PARTIAL',other:1}]","[{model:'PARTIAL',inputCost:price()}]","[{model:'PARTIAL'}, {type:'missing identity'}]"] {
+        let label=page_words("<ProviderModelsTable models={$bad} />",true)?
+        assert !label.contains("PARTIAL") && label.contains("unavailable")
+    }
+}

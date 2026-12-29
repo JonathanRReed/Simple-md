@@ -227,6 +227,8 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             if (key=="items" && r.name=="ComponentCatalog") || (key=="types" && r.name=="TypeList") ||
                 (key=="content" && r.name=="PropertiesTable") ||
+                (key=="parameters" && r.name=="ParametersTable") ||
+                (key=="models" && r.name=="ProviderModelsTable") ||
                 (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
                 c.records=raw.clone()
             }
@@ -309,6 +311,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="addedVersion" && r.name=="ApiMeta" {
                 c.hint=value.clone()
             }
+            if key=="type" && r.name=="ParametersTable" { c.hint=value.clone() }
             if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
                 c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
                 if c.title is .Some(_) { c.credits.push(" · $value") }

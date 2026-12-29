@@ -9,27 +9,36 @@ fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
     if i==0 || c.frames[i-1].after!=at+trimmed(src).len() || c.frames[i-1].body!=c.frames[i-1].after { return .None }
     let key=label.records
     let local: Map<str,str>=Map.new()
+    let models=src.starts_with("<ProviderModelsTable")
+    let heading=if src.starts_with("<ParametersTable") { label.hint.clone() } else { "" }
     if key.starts_with("[") {
         read_data(mut local,"items",std.bytes.of_str(key))
-        return record_table(local,"items",at,c.frames[i-1].after)
+        return record_table(local,"items",at,c.frames[i-1].after,models,heading)
     }
     if key.starts_with(":") || key.contains("(") { return .None }
-    record_table(c.values,key,at,c.frames[i-1].after)
+    record_table(c.values,key,at,c.frames[i-1].after,models,heading)
 }
 
-priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<Shown> {
+priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64,models: bool,heading: str) -> Option<Shown> {
     let count=std.num.parse_u64(values.lookup(":$key") ?? "") ?? { return .None }
     if count==0 || count>128 { return .None }
     let fields: Vec<str>=[]
     let titles: Vec<str>=[]
     let known=0u64
-    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
-        ("defaultValue","Default value"),("description","Description"),("href","Link")] {
+    let schema: Vec<(str,str)>=if models {
+        [("model","Model"),("imageInput","Image input"),("audioInput","Audio input"),("videoInput","Video input"),
+         ("toolUsage","Tools"),("reasoning","Reasoning"),("contextWindow","Context window"),("maxOutput","Max output"),
+         ("inputCost","Input cost"),("outputCost","Output cost")]
+    } else {
+        [("name","Name"),("type","Type"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
+         ("defaultValue","Default value"),("description","Description"),("href","Link")]
+    }
+    for (field,title) in schema {
         let present=0u64
         for n in 0..count {
             if values.contains("$key.$n.$field") { present+=1 }
         }
-        if field=="name" && present!=count { return .None }
+        if fields.is_empty() && present!=count { return .None }
         if present==0 { continue }
         known+=present
         fields.push(field.clone())
@@ -39,6 +48,12 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<S
     values.for_each { k,_ => if k.starts_with("$key.") || k.starts_with(":$key.") { all+=1 } }
     if all!=known { return .None }
     let out=Shown.new()
+    if heading!="" {
+        out.text.push_str(heading)
+        out.pieces.push(Piece { from:0,to:out.here(),part:.Text })
+        out.text.push_byte(10)
+    }
+    let table_start=out.here()
     let cells: Vec<Cell>=[]
     for row in 0..=count {
         for col in 0..fields.len() {
@@ -54,7 +69,7 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<S
     }
     out.dress(Look { to:0,bits:0 })
     out.map.push(Stretch { at:0,from:at,len:(end-at).to_u32(),same:false })
-    out.pieces.push(Piece { from:0,to:out.here(),part:.Table { columns:fields.len().to_u32(),cells,first:true,last:true } })
+    out.pieces.push(Piece { from:table_start,to:out.here(),part:.Table { columns:fields.len().to_u32(),cells,first:true,last:true } })
     .Some(move out)
 }
 
