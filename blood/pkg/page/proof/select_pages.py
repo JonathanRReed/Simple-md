@@ -1,12 +1,11 @@
-"""Draw 5 pages each from the first 10 eligible project trees. Fetch metadata only."""
+"""Draw 5 pages each from the first 10 eligible project trees. Inspect only tree entries and blob sizes."""
 from collections import defaultdict
 import hashlib
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-from urllib.parse import quote, unquote
+from urllib.parse import unquote
 
 assert os.environ["MAC_SLOT_HELD"]
 page = Path("pkg/page")
@@ -54,6 +53,22 @@ repos = """
     unkeyed/docs
     asyncapi/website
     react-navigation/react-navigation.github.io
+    huggingface/hub-docs
+    deepgram/deepgram-docs
+    openai/openai-agents-js
+    oven-sh/bun
+    withastro/astro
+    astral-sh/uv
+    firecrawl/firecrawl-docs
+    graphql/graphql.github.io
+    pnpm/pnpm
+    reduxjs/redux-toolkit
+    pmndrs/zustand
+    vercel/next-learn
+    nuxt/content
+    hashicorp/terraform-docs-common
+    auth0/docs
+    ionic-team/capacitor-docs
 """.split()
 prior = defaultdict(list)
 for name in ("mdx-components", "mdx-read", "mdx-sites", "mdx-static", "../markdown/mdx"):
@@ -67,25 +82,48 @@ for line in (page / "mdx-pages.tsv").read_text().splitlines():
     prior[repo, rev].append(path)
 
 
-def get(repo, path):
-    return json.loads(subprocess.check_output(["curl", "-gfsSL", "--max-time", "45",
-                                              f"https://api.github.com/repos/{repo}/{path}"]))
+def tree(repo, sha, sizes):
+    # The unauthenticated API runs out of tree requests. Use a filtered
+    # shallow object database without checking out or reading any text.
+    folder = Path("build/selection") / repo
+    folder.mkdir(parents=True, exist_ok=True)
 
+    def git(*args, data=None):
+        return subprocess.check_output(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=folder,
+                                       env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+                                            "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"},
+                                       input=data, timeout=180)
 
-def tree(repo, sha):
-    data = get(repo, f"git/trees/{sha}?recursive=1")
-    return {t["path"]: t for t in data["tree"] if t["type"] == "blob"}, data["truncated"]
+    if not (folder / "HEAD").exists():
+        git("init", "--bare", "-q")
+        git("remote", "add", "origin", f"https://github.com/{repo}.git")
+    if not (folder / f"complete-{sha}").exists():
+        limit = "blob:limit=5001" if sizes else "blob:none"
+        git("fetch", "-q", "--depth=1", "--no-tags", "--filter=" + limit, "origin", sha)
+        (folder / f"complete-{sha}").touch()
+    objects = {}
+    for line in git("ls-tree", "-rz", sha).split(b"\0"):
+        if not line.endswith(b".mdx"):
+            continue
+        fields, path = line.split(b"\t", 1)
+        mode, kind, blob = fields.decode().split()
+        if kind == "blob":
+            objects[path.decode()] = {"sha": blob, "mode": mode}
+    if sizes and objects:
+        request = "".join(f"{obj['sha']}\n" for obj in objects.values())
+        result = git("cat-file", "--batch-check=%(objectsize)", data=request.encode()).splitlines()
+        assert len(result) == len(objects)
+        for obj, size in zip(objects.values(), result):
+            obj["size"] = int(size) if size.isdigit() else 5001
+    return objects
 
 
 for (repo, sha), paths in prior.items():
     if repo in {line.split("\t")[0] for line in (page / "mdx-pages.tsv").read_text().splitlines()}:
         continue
-    files, _ = tree(repo, sha)
+    files = tree(repo, sha, False)
     for path in paths:
-        if path in files:
-            used.add(files[path]["sha"])
-        else:
-            used.add(get(repo, "contents/" + quote(path) + "?ref=" + sha)["sha"])
+        used.add(files[path]["sha"])
 print(len(used), "distinct previous blobs", file=sys.stderr, flush=True)
 rows = []
 for repo in repos:
@@ -93,12 +131,9 @@ for repo in repos:
     try:
         sha = subprocess.check_output(["git", "ls-remote", f"https://github.com/{repo}.git", "HEAD"],
                                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=25).decode().split()[0]
-        files, truncated = tree(repo, sha)
+        files = tree(repo, sha, True)
     except (subprocess.CalledProcessError, IndexError):
         print(repo, "inaccessible", file=sys.stderr)
-        continue
-    if truncated:
-        print(repo, "truncated", file=sys.stderr)
         continue
     chosen = {}
     for path in sorted(files, key=lambda p: hashlib.sha256(p.encode()).digest()):

@@ -19,3 +19,8 @@ A label does not replace a missing live demo. Count uncertain cases
 as misses. Put a miss under code only if producing the content requires
 runtime behavior. Count missing files, unsupported static forms and
 mixed cases against the reader.
+
+The first 40 names yielded nine projects. I extended the list after
+React Navigation without changing any filters or looking at the pages.
+The anonymous GitHub tree API ran out of requests, so I used shallow
+Git object databases and checked file sizes without opening their text.
