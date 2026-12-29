@@ -68,6 +68,17 @@ def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200, seed: int = 1223):
                     raise
                 time.sleep(0.0005)
 
+    def patient_replace(src: Path, dst: Path):
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                os.replace(src, dst)
+                return
+            except PermissionError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.0005)
+
     def safe_read(p: Path) -> bytes:
         try:
             return p.read_bytes()
@@ -96,7 +107,7 @@ def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200, seed: int = 1223):
                     tmp = root / "tmp"
                     tmp.write_bytes(other)
                     seen = safe_read(doc)
-                    os.replace(tmp, doc)
+                    patient_replace(tmp, doc)
                 else:
                     with patient_open(doc) as f:
                         seen = f.read()
