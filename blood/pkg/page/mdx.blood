@@ -26,6 +26,7 @@ struct Caption {
     file: str = ""
     hint: str = ""
     preview: str = ""
+    wrapper: bool = false
     excerpt: str = ""
     records: str = ""
     initially_open: bool = false
@@ -231,6 +232,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         }
         key=""
     }
+    if r.name=="APIInstallSection" && c.hint=="" && c.choices.is_empty() {
+        if values.get_view("frontmatter.packageName") is .Some(package_name) { c.hint=package_name.to_owned() }
+    }
     if field {
         c.field=if api { "$kind $name".trim().clone() } else if name=="" { "Field" } else { name }
         if api { kind="" }
@@ -359,6 +363,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
+        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions")
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
@@ -391,7 +396,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if end<r.end && !card { out.cuts.push(end) }
         }
         let initially_open=label.initially_open
-        if label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
+        if label.wrapper || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })

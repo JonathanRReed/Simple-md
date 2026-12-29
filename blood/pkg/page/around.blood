@@ -233,7 +233,16 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
     out.top = y
     let style = text_style(t, em, me)
     let step = false
-    for frame in me.frames { if frame.kind==markdown.MDX_TAG && frame.value==STEP_LINE { step=true } }
+    for i in 0..me.frames.len() {
+        let frame=me.frames[i]
+        if frame.kind!=markdown.MDX_TAG || frame.value!=STEP_LINE { continue }
+        step=true
+        // An untitled Step can open on an empty line. Its first visible
+        // block owns the number even when that block is a Markdown heading.
+        if i>=shared && out.shown.step==0 && !room.printing {
+            if facts.components.captions.get_view(frame.from) is .Some(label) { out.shown.step=label.number }
+        }
+    }
     let marker = out.shown.alert>0 || (out.shown.step>0 && !room.printing)
     let offset = if marker && !step { em*1.3 } else { 0.0 }
     let detail = !out.shown.details.is_empty() && !out.shown.cards

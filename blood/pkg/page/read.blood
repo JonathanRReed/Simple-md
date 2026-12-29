@@ -891,7 +891,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     if f.start!=t.from || f.body!=t.to { return false }
     let label = c.captions.get_view(t.from) ?? { return false }
     let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
-    let unknown=!pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
+    let unknown=!label.wrapper && !pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
     let at = r.out.here()
     if label.excerpt!="" {
         r.out.add(label.excerpt,t.from,d.len(),Look { to:0,bits:CODE })

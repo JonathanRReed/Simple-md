@@ -96,3 +96,38 @@ test "MDX pages display literal data in a property table and label a dynamic tab
     let s=page_words(raw,false)?
     assert s.contains("Bank of the river") && s.contains("Properties · Boat") && !s.contains("load()")
 }
+
+test "MDX pages number steps whose first visible line is a heading" {
+    let raw="<Steps>\n  <Step>\n    ### Start\n\n    Take the train.\n  </Step>\n  <Step>\n    ### Finish\n  </Step>\n</Steps>"
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let numbers: Vec<u64>=[]
+        for b in p.blocks {
+            if b.laid.shown.step==0 { continue }
+            let shown:view Shown=b.laid.shown
+            assert !b.laid.labels.is_empty() && shown.plain(0,shown.here()).trim()==if numbers.is_empty() { "Start" } else { "Finish" }
+            numbers.push(shown.step)
+        }
+        assert numbers==[1u64,2u64]
+    }
+}
+
+test "MDX pages give a generated install panel the package name and retain the caption on a frame" {
+    let raw="---\npackageName: trip-utils\n---\n\n<APIInstallSection />\n\n<Frame caption='The crossing'>\n\nTake the ferry.\n\n</Frame>"
+    let s=page_words(raw,false)?
+    assert s.contains("Installation · trip-utils") && s.contains("The crossing") && s.contains("Take the ferry.")
+}
+
+test "MDX pages expose nested static tabs and keep the heading on each accordion" {
+    let raw="<AccordionGroup><Accordion title='Open me'><Tabs items={['Bus','Train']}><Tabs.Tab>East</Tabs.Tab><Tabs.Tab>West</Tabs.Tab></Tabs></Accordion></AccordionGroup>"
+    let s=page_words(raw,true)?
+    assert s.contains("Open me") && s.contains("East") && s.contains("West") && !s.contains("AccordionGroup")
+}
