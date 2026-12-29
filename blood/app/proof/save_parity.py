@@ -84,6 +84,78 @@ def read_task_autosave(root):
     assert rc == 0, (rc, log)
     assert note.read_text() == "- [x] Review\n", (note.read_text(), log)
 
+    # A failed Read-mode task toggle must not leave allow_autosave sticky for a later edit or no-op TASK.
+    other = root / "plain.md"
+    other.write_text("plain line\n")
+    note.write_text("- [ ] Review\n")
+    # Modify note on disk right after open so begin_edit fails Busy when menu 67 runs,
+    # then enter Source mode on plain.md (no task), run no-op TASK (menu 67), type 1 char, wait >900ms.
+    note.chmod(0o444)
+    steps_leak = (
+        f"open {note}\n"
+        "at Review\n"
+        "drag Review\n"
+        "menu 67\n"
+        "say\n"
+        f"open {other}\n"
+        "menu 51\n"
+        "menu 67\n"
+        "type x\n"
+        + "reader-idle\n" * 4
+        + "say\n"
+    )
+    try:
+        rc, log = run(root, steps_leak, autosave=True)
+        assert rc == 0, (rc, log)
+        assert other.read_text() == "plain line\n", (other.read_text(), log)
+    finally:
+        note.chmod(0o644)
+
+    # Same pane: open note, make it read-only before toggle_read_task fails, restore write, enter Source,
+    # run no-op TASK on a non-task line, type 1 char: first-autosave guard must still protect the note.
+    same = root / "same_pane.md"
+    same.write_text("plain header\n\n- [ ] Review\n")
+    steps_same = (
+        f"open {same}\n"
+        "say\n"
+        "wait-for-writer\n"
+        "at Review\n"
+        "drag Review\n"
+        "menu 67\n"
+        "say\n"
+        "menu 4\n"
+        "say\n"
+        "menu 51\n"
+        "menu 67\n"
+        "type x\n"
+        + "reader-idle\n" * 4
+        + "say\n"
+    )
+    home = root / "home"
+    home.mkdir(exist_ok=True)
+    (home / "config").write_text("autosave = true\n")
+    script = root / "steps_same"
+    script.write_text(steps_same)
+    (root / ".writer-done").unlink(missing_ok=True)
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+    with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True) as child:
+        out = []
+        fired = False
+        try:
+            for line in child.stderr:
+                out.append(line)
+                if not fired and line.startswith("windows "):
+                    fired = True
+                    # Change file bytes on disk so begin_edit sees mismatched identity (Busy) and clears commands.
+                    same.write_text("plain header\n\n- [ ] Review!\n")
+                    (root / ".writer-done").touch()
+            out.append(child.communicate(timeout=20)[1])
+            assert child.returncode == 0, "".join(out)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    assert same.read_text() == "plain header\n\n- [ ] Review!\n", (same.read_text(), "".join(out))
+
 
 def recovery_cleanup_and_notice(root):
     same = root / "same.md"
