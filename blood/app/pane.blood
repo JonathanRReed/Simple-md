@@ -34,6 +34,7 @@ pub struct Pane {
     stdin_recoverable: bool = false
     suggested_folder: str = ""
     draft_path: str = ""
+    draft_dir: str = ""
     missing: bool = false
     copying: bool = false
     output_job: Option<Output> = .None

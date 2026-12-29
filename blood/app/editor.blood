@@ -429,6 +429,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             }
             if tag == SAVE && s.path == "" && p.draft_path != "" {
                 if !allowed(o, p.draft_path) { p.tell("Choose a file in the editing folder."); continue }
+                let real_parent = page.Shaper.real_folder(folder_of(p.draft_path))
+                if real_parent == "" || (p.draft_dir != "" && real_parent != p.draft_dir) {
+                    p.tell("The destination folder changed. Use Save As.")
+                    continue
+                }
                 if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first.") }
                 continue
             }
@@ -487,6 +492,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         p.stdin_recoverable = false
         p.suggested_folder = ""
         p.draft_path = ""
+        p.draft_dir = ""
         if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.") }
         if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {
@@ -584,7 +590,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.tell(session.reason(e))
                 if !o.headless {
                     let rev = s.rev()
-                    let choice = Mac.save_problem(s.path,session.reason(e),if s.missing { 1 } else { 0 })
+                    let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
+                    let choice = Mac.save_problem(dialog_path,session.reason(e),if s.missing { 1 } else { 0 })
                     if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
                         io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
                         p.closing = true
@@ -606,7 +613,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 return 5
             }
             let rev = s.rev()
-            let choice = if o.headless { 0u32 } else { Mac.close_choice(s.path,0) }
+            let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
+            let choice = if o.headless { 0u32 } else { Mac.close_choice(dialog_path,0) }
             if choice == 2 { discard = .Some(rev) }
             else {
                 p.closing = false
@@ -616,7 +624,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                     return 5
                 }
                 o.quitting = false
-                if choice == 1 { p.editor.commands.push(SAVE_AS) }
+                if choice == 1 { p.editor.commands.push(if s.path == "" && p.draft_path != "" { SAVE } else { SAVE_AS }) }
                 return 5
             }
         }

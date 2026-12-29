@@ -519,3 +519,56 @@ with tempfile.TemporaryDirectory() as tmp:
         assert peer.wait(timeout=10) == 0, peer.stderr.read().decode("utf-8", "replace")
         assert owner.wait(timeout=10) == 0, owner.stderr.read().decode("utf-8", "replace")
     print("CLI-29 & CLI-100 passed: multiple --wait callers survive headless Save As and finish on tab close.", flush=True)
+
+    # ------------------------------------------------------------------
+    # 7. Stdin NUL rejection, BOM-prefixed --follow - stream, and
+    #    bound-draft parent folder replaced by a symlink between open & Save.
+    # ------------------------------------------------------------------
+    d7 = root / "stdin_bom_nul_and_draft_dir"
+    d7.mkdir()
+    h7 = d7 / "home"
+    h7.mkdir()
+    (h7 / "config").write_text("autosave = false\n")
+    # Ordinary stdin with NUL byte must exit 1 with UTF-8 diagnostic.
+    run_drive(d7, ["in-read"], args=["-"], stdin_bytes=b"hello\x00world", home=h7, guard=d7, expected_rc=1)
+    # --follow - with NUL byte must exit 1 with UTF-8 error.
+    run_drive(d7, ["reader-idle"], args=["--follow", "-"], stdin_bytes=b"hello\x00world", home=h7, guard=d7, expected_rc=1)
+    # --follow - with UTF-8 BOM parses markdown against BOM-stripped document offsets cleanly.
+    run_drive(
+        d7,
+        ["reader-idle", "feed 18 1", "at Heading", "at End", "review 0", "menu 7", "quit?"],
+        args=["--follow", "-"],
+        stdin_bytes=b"\xef\xbb\xbf# Heading\n\nEnd",
+        home=h7,
+        guard=d7,
+    )
+    # Bound draft whose parent folder is replaced by a symlink between open and Save must refuse plain Save.
+    g7 = d7 / "guard"
+    g7.mkdir()
+    orig_dir = g7 / "orig"
+    orig_dir.mkdir()
+    other_dir = g7 / "other"
+    other_dir.mkdir()
+    bound7 = orig_dir / "draft.md"
+    marker7 = d7 / "m7.png"
+    done7 = g7 / ".writer-done"
+    steps7 = d7 / "steps7"
+    steps7.write_text("\n".join([
+        "reader-idle",
+        "writing-select 0 0",
+        "type Secret",
+        f"shot {marker7}",
+        "wait-for-writer",
+        "menu 52",
+        "reader-idle",
+        "edited 1",
+    ]))
+    env7 = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(h7), SIMPLEMD_BLOOD_EDIT_ONLY=str(g7), SIMPLEMD_BLOOD_DRAW="cpu")
+    with subprocess.Popen([exe, "--headless-drive", steps7, str(bound7)], env=env7, stderr=subprocess.PIPE) as p:
+        until(p, marker7)
+        orig_dir.rename(g7 / "orig_moved")
+        orig_dir.symlink_to(other_dir)
+        done7.touch()
+        assert p.wait(timeout=15) == 0, p.stderr.read().decode("utf-8", "replace")
+    assert not (other_dir / "draft.md").exists(), "Bound draft followed swapped symlink parent folder!"
+    print("Stdin NUL rejection, BOM-prefixed stream, and bound-draft swapped parent folder guard passed.", flush=True)

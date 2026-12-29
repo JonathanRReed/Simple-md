@@ -77,9 +77,12 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
         f.next=now+125_000_000
         // A UTF-8 scalar may span reads. Never publish a replacement character
         // just because the pipe has not delivered its last byte yet.
-        if std.bytes.is_valid_utf8(f.bytes) {
+        if f.bytes.contains(0) {
+            f.error="Stdin must be UTF-8."
+            f.done=true
+        } else if std.bytes.is_valid_utf8(f.bytes) {
             if move (try text.Document.open(f.bytes.clone(),text.Options {})) is .Ok(doc) {
-                let tree=markdown.parse(f.bytes,markdown.Options.for_path(d.panes[k].stdin_name))
+                let tree=markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(d.panes[k].stdin_name))
                 let read=page.read_document(tree,doc.text(),d.panes[k].theme.measures(d.panes[k].column()))
                 let place=d.panes[k].page.reading()
                 std.mem.replace(mut papers[i].doc,move doc).close()
