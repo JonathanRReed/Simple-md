@@ -166,9 +166,21 @@ def exercise(path,second,config,log):
 
     stage="Open dialog"
     ui.key("ctrl","o")
+    deadline=time.monotonic()+8
     wait(lambda: ui.dialog(window) is not None)
-    time.sleep(.45)
-    ui.open_file(window,second)
+    if win:
+        stage="Open dialog file name focus"
+        wait(lambda: ui.open_file_name(window) is not None,deadline-time.monotonic())
+        ui.clipboard(str(second))
+        ui.key("ctrl","a")
+        ui.key("ctrl","v")
+        stage="Open dialog pasted path"
+        wait(lambda: ui.open_file_name(window)==str(second),deadline-time.monotonic())
+        ui.key("Return")
+    else:
+        time.sleep(.45)
+        ui.open_file(window,second)
+    stage="Island map after Open"
     wait(lambda: ui.active(window) and "island map" in ui.title(window).lower())
     picture("08-opened")
     click(54,16 if win else 48)
