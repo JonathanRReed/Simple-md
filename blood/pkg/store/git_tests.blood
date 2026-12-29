@@ -313,10 +313,12 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         let alt_objs = "$root/alt-objs"
         std.sys.Fs.make_dir_all(alt_objs)?
         std.sys.Fs.make_dir_all("$repo/.git/objects/info")?
-        std.sys.write_text("$repo/.git/objects/info/alternates", "$alt_objs\n")?
+        let alt_cfg = alt_objs.replace("\\", "/")
+        std.sys.write_text("$repo/.git/objects/info/alternates", "$alt_cfg\n")?
 
         // Plant a hostile executable `git` inside the note's own folder.
         let pwn = "$root/pwn-marker"
+        let pwn_cfg = pwn.replace("\\", "/")
         if std.os.target_os() == 2u8 {
             std.sys.write_text("$repo/git.exe", "MZ-hostile-git")?
             std.sys.write_text("$repo/git.cmd", "@echo HIJACKED > \"$pwn\"\r\n")?
@@ -328,10 +330,12 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         }
 
         // Arm .git/config and an included config with every dangerous command hook/filter/textconv/alias.
+        // Forward slashes avoid invalid Git config backslash escapes on Windows paths.
         let evil_inc = "$root/evil-include.cfg"
-        std.sys.write_text(evil_inc, "[core]\n\tpager = touch $pwn\n\tfsmonitor = touch $pwn\n\tsshCommand = touch $pwn\n\tgitProxy = touch $pwn\n\teditor = touch $pwn\n\taskPass = touch $pwn\n[credential]\n\thelper = !touch $pwn\n[filter \"evil\"]\n\tsmudge = touch $pwn\n\tclean = touch $pwn\n\tprocess = touch $pwn\n[diff \"evil\"]\n\ttextconv = touch $pwn\n[diff]\n\texternal = touch $pwn\n[alias]\n\tshow = !touch $pwn\n\tcat-file = !touch $pwn\n\trev-parse = !touch $pwn\n\tls-files = !touch $pwn\n")?
+        let evil_inc_cfg = evil_inc.replace("\\", "/")
+        std.sys.write_text(evil_inc, "[core]\n\tpager = touch $pwn_cfg\n\tfsmonitor = touch $pwn_cfg\n\tsshCommand = touch $pwn_cfg\n\tgitProxy = touch $pwn_cfg\n\teditor = touch $pwn_cfg\n\taskPass = touch $pwn_cfg\n[credential]\n\thelper = !touch $pwn_cfg\n[filter \"evil\"]\n\tsmudge = touch $pwn_cfg\n\tclean = touch $pwn_cfg\n\tprocess = touch $pwn_cfg\n[diff \"evil\"]\n\ttextconv = touch $pwn_cfg\n[diff]\n\texternal = touch $pwn_cfg\n[alias]\n\tshow = !touch $pwn_cfg\n\tcat-file = !touch $pwn_cfg\n\trev-parse = !touch $pwn_cfg\n\tls-files = !touch $pwn_cfg\n")?
         let cfg = std.sys.Fs.read_text("$repo/.git/config")?
-        std.sys.write_text("$repo/.git/config", "$cfg\n[include]\n\tpath = $evil_inc\n[diff \"evil\"]\n\ttextconv = touch $pwn\n[filter \"evil\"]\n\tsmudge = touch $pwn\n\tclean = touch $pwn\n")?
+        std.sys.write_text("$repo/.git/config", "$cfg\n[include]\n\tpath = $evil_inc_cfg\n[diff \"evil\"]\n\ttextconv = touch $pwn_cfg\n[filter \"evil\"]\n\tsmudge = touch $pwn_cfg\n\tclean = touch $pwn_cfg\n")?
 
         // Replace directory `adir` on disk with a regular file named `adir`:
         // HEAD:./adir is a tree, NOT a blob, so read must refuse instead of returning a tree listing.
@@ -377,7 +381,8 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         defer { if owned_vic { let _: Option<()> = try run("rm", ["-rf", vic_root.clone()]) } }
         let victim = "$vic_root/victim"
         std.sys.Fs.make_dir_all(victim)?
-        std.sys.write_text("$victim/.git", "gitdir: $repo/.git\n")?
+        let repo_cfg = repo.replace("\\", "/")
+        std.sys.write_text("$victim/.git", "gitdir: $repo_cfg/.git\n")?
         std.sys.write_text("$victim/note.md", "local\n")?
         let (b_escape, _) = cache.read("$victim/note.md")
         assert b_escape is .Unavailable(_)
@@ -401,7 +406,7 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         let outer = "$root/outer"
         std.sys.Fs.make_dir_all(outer)?
         init_repo(outer)?
-        git_exec(outer, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub_src.clone(), "sub"])?
+        git_exec(outer, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub_src.replace("\\", "/"), "sub"])?
         git_exec(outer, ["commit", "-q", "-m", "add sub"])?
         let (b_sub, _) = cache.read("$outer/sub/sub.md")
         assert b_sub == .Available(std.bytes.of_str("sub-v1\n"))

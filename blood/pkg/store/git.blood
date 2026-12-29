@@ -100,9 +100,13 @@ priv fn is_trusted_git_pointer(cur: str, dot_git: str, git_dir: str) -> bool nee
         let anc_real = git_realpath(join_path(anc, ".git"))
         if anc_real is .Some(ar) {
             let prefix = join_path(ar, "modules/")
-            if git_dir.starts_with(prefix) { return true }
+            if std.os.target_os() == 2u8 {
+                if git_dir.lower().starts_with(prefix.lower()) { return true }
+            } else if git_dir.starts_with(prefix) { return true }
         }
-        if git_dir.starts_with(mod_prefix) { return true }
+        if std.os.target_os() == 2u8 {
+            if git_dir.lower().starts_with(mod_prefix.lower()) { return true }
+        } else if git_dir.starts_with(mod_prefix) { return true }
         let next = folder(anc)
         if next == anc { break }
         anc = next
