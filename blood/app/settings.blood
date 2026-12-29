@@ -187,9 +187,16 @@ pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
 }
 
 priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs } {
+    let target = "$dir/$name"
     try {
         std.sys.Fs.make_dir_all(dir)?
-        std.sys.Fs.write_atomic("$dir/$name", content)?
+        if std.os.target_os() != 2u8 {
+            provide { std.os.Libc } {
+                std.os.save_atomic(target, std.bytes.of_str(content)) catch { _ => return false }
+            }
+        } else {
+            std.sys.Fs.write_durable(target, std.bytes.of_str(content), .Stable)?
+        }
         true
     } catch { std.sys.IoError => false }
 }
