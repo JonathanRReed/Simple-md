@@ -877,14 +877,13 @@ int smd_remove(const char *s, size_t n) {
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (h == INVALID_HANDLE_VALUE) {
-        if (!DeleteFileW(wpath)) return win_error(GetLastError());
-        return 0;
+        return win_error(GetLastError());
     }
     uint64_t dev = 0, ino = 0;
     int have_id = 0, held_by_us = 0;
     BY_HANDLE_FILE_INFORMATION fi;
     if (GetFileInformationByHandle(h, &fi)) {
-        if (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        if (fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)) {
             CloseHandle(h);
             return -2;
         }
