@@ -1069,6 +1069,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let s: view page.Source=p.editor.source
             return p.editor.client!=0 && !p.editor.live && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
         }
+        "writing-menu" => {
+            let s=d.menu_for(k)
+            let actual="${s.can_write()} ${s.can_toggle()} ${s.can_fold()} ${s.inspecting} ${s.links}"
+            if actual!=rest { std.sys.Stdio.eprintln("Writing menu $actual"); return false }
+            return true
+        }
         "layout-options" => {
             let state=d.menu_for(k)
             let p: view Pane=d.panes[k]

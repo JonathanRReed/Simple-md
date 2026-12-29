@@ -30,6 +30,9 @@ pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content
         }
     }
     p.refresh(tree, now, delta, changes, false)
+    // A deferred preview may read its scroll offset before the next layout.
+    // A replacement can remove the block that used to be at the top.
+    p.first=std.num.min(p.first,p.index.count.saturating_sub(1))
 }
 
 /// A letter inserted inside code or a plain table cell cannot move a
