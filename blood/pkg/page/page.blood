@@ -806,9 +806,9 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
                                     cx = (prev_cx + cx) * 0.5
                                 }
                                 let mx = p.left + row.x - shift + cx
-                                let dot_y = p.snap(y + row.base + 2.5)
-                                let mark = Rect { x: p.snap(mx - 2.0), y: dot_y, w: 4.0, h: 4.0 }
-                                let anchor = Rect { x: mx - 2.0, y: y + row.top, w: 4.0, h: row.height }
+                                let dot_y = p.snap(y + row.base + 2.0)
+                                let mark = Rect { x: p.snap(mx - 1.75), y: dot_y, w: 3.5, h: 3.5 }
+                                let anchor = Rect { x: mx - 1.75, y: y + row.top, w: 3.5, h: row.height }
                                 let hit = Rect { x: mx - 7.0, y: y + row.top, w: 14.0, h: row.height }
                                 out.push(VisibleRemoval { index: i, mark, anchor, hit, block: false })
                                 found = true

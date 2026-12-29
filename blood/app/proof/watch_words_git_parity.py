@@ -163,7 +163,7 @@ def removal_popup_copy_restore_escape_and_lock(root):
     assert code2 == 0, out2
     assert stale.read_text() == "COMPLETELY-DIFFERENT-TEXT\n", stale.read_text()
 
-    # CRLF multi-line paragraph restore must put back exact bytes without off-by-one drift.
+    # CRLF multi-line paragraph restore via Return key (key 13 0) must put back exact bytes without off-by-one drift.
     crlf = root / "crlf.md"
     crlf.write_bytes(b"Line one\r\nLine old here\r\nLine three\r\n")
     crlf_steps = (
@@ -173,7 +173,7 @@ def removal_popup_copy_restore_escape_and_lock(root):
         "wait-for-writer\n"
         "reader-idle\n"
         "open-removal 0\n"
-        "removal-restore\n"
+        "key 13 0\n"
         "reader-idle\n"
         "menu 52\n"
         "reader-idle\n"
