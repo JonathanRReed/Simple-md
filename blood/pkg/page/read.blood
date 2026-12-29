@@ -570,7 +570,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     }
     match leaf.kind {
         markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, writing)
-        markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors, plain_code)
+        markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors, plain_code, facts.components)
         markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
         markdown.HTML => read_html(tree, src, facts, from, to)
         markdown.FRONT => read_front(tree, src, facts, leaf, from, to, last)
@@ -660,7 +660,7 @@ priv fn is_formula(s: Shown, from: u32, to: u32) -> bool {
     false
 }
 
-priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, plain_code:bool) -> Shown {
+priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, plain_code:bool, components: Components) -> Shown {
     let out = Shown.new()
     let info = ""
     // The name of the language stands in the first line, also for a later slice.
@@ -672,7 +672,18 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
             if t.kind == markdown.LINE_END || t.kind == markdown.CODE_TEXT || t.kind == markdown.CODE_END && t.from > leaf.from { first_line = true }
         }
     }
-    let language = markdown.decode(first_word(info), tree.options)
+    let word=first_word(info)
+    if tree.options.mdx {
+        let stop=word.find(":") ?? word.len()
+        if stop<word.len() { word=word[0..stop].clone() }
+    }
+    let language = markdown.decode(word, tree.options)
+    let filename=if tree.options.mdx { fence_filename(info) } else { "" }
+    if components.expand && leaf.from==from {
+        if components.captions.get_view(from) is .Some(label) && label.tab!="" && label.tab!=filename && label.tab!=language {
+            filename=if filename=="" { label.tab.clone() } else { "${label.tab} · $filename" }
+        }
+    }
     let done = false
     tree.tokens(from, to) { t =>
         if done { return }
@@ -694,7 +705,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         map.add(OBJECT, from, to - from, Look { to: 0, bits: 0 })
         map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
         return map
-    } else { out.pieces.push(Piece { part: .Code { filename:if tree.options.mdx { fence_filename(info) } else { "" },language: if diagram { "Diagram exceeds the size limit" } else { rules.fence_label(language) }, first: leaf.from == from, last }, from: 0, to: here }) }
+    } else { out.pieces.push(Piece { part: .Code { filename,language: if diagram { "Diagram exceeds the size limit" } else { rules.fence_label(language) }, first: leaf.from == from, last }, from: 0, to: here }) }
     out
 }
 

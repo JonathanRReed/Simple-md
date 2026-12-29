@@ -144,3 +144,60 @@ test "MDX pages bound long generated expressions without dumping their source" {
     let s=page_words(raw,false)?
     assert s.contains("Start") && s.contains("End") && s.contains("Expression") && s.len()<100
 }
+
+test "MDX pages keep quoted fence names before and after highlighting notes" {
+    for meta in ["ts filename='src/a.ts'","js filename=\"src/a.ts\" copy {6}","tsx [src/a.ts] {1,3}","ts title=\"src/a.ts\" showLineNumbers","ts {4} file=src/a.ts","ts {1-3} [src/a.ts] twoslash","ts:src/a.ts","ts [!code focus] filename=src/a.ts","ts {1} filename = 'src/a.ts'","ts {1,3-5} title=src/a.ts"] {
+        assert fence_filename(meta)=="src/a.ts"
+    }
+    assert fence_filename("ts [!code highlight]")=="" && fence_filename("ts {1-3} copy")==""
+    assert fence_filename("ts filename=\"src/one two.ts\"")=="src/one two.ts"
+}
+
+test "MDX pages resolve backtick constants and object headings only for literals" {
+    let raw="---\ntitle: Start\n---\n\nexport const metadata = {\n  title: `Trip plan`,\n}\n\nexport const city = `London`\n\n# {metadata.title}\n\n{frontmatter.title} in {city}."
+    let s=page_words(raw,false)?
+    assert s.contains("Trip plan") && s.contains("Start in London.") && !s.contains("metadata.title")
+    let bad: Map<str,str>=Map.new()
+    read_data(mut bad,"data","{title: `go \u{24}{call()}`}")
+    assert !bad.contains("data.title")
+}
+
+test "MDX pages label banners and typed notes without running their code" {
+    let s=page_words("<Banner type='warning'>Wait.</Banner>\n\n<Note type='danger'>Stop.</Note>\n\n<Alert>Start.</Alert>",false)?
+    assert s.contains("Warning") && s.contains("Caution") && s.contains("Note") && !s.contains("Banner")
+    assert s.contains("Wait.") && s.contains("Stop.") && s.contains("Start.")
+}
+
+test "MDX pages use the labels of bare code tab panels and framework panels" {
+    let raw="<CodeTabs items={[\"HTTP\",\"Sockets\"]}>\n```ts copy\na\n```\n```ts copy\nb\n```\n</CodeTabs>\n\n<Code>\n<Code.Next>\n\nFirst\n\n</Code.Next>\n<Code.Qwik>\n\nSecond\n\n</Code.Qwik>\n</Code>"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows.len()==2 && c.rows[0].panels.len()==2
+    assert c.rows[0].panels[0].label=="HTTP" && c.rows[0].panels[1].label=="Sockets"
+    assert c.rows[1].panels[0].label=="Next.js" && c.rows[1].panels[1].label=="Qwik"
+}
+
+test "MDX pages ignore fences inside JSX comments between nested code examples" {
+    let raw="<Section>\n```ts\nfirst()\n```\n{/* ```sql\nSELECT secret\n``` */}\n</Section>\n\n```ts\nsecond()\n```\n"
+    let s=page_words(raw,false)?
+    assert s.contains("first()") && s.contains("second()") && !s.contains("secret") && !s.contains("Unclosed") && !s.contains("</Section>")
+}
+
+test "MDX pages keep literal snippet text and optional fields in property tables" {
+    let raw="<Snippet text={`import { walk } from 'route'`} prompt={false} />\n\n<PropertiesTable content={[{name:'city', type:'string', isOptional:false, description:'Where to go'}]} />"
+    let s=page_words(raw,false)?
+    assert s.contains("import { walk } from 'route'") && s.contains("Where to go") && s.contains("Optional") && s.contains("false")
+}
+
+test "MDX pages register quoted include directives only outside code" {
+    let raw="@include \"./help.mdx\"\n\n@include \"@global/setup.mdx\"\n\n```md\n@include \"wrong.md\"\n```\n\n@include \"../outside.md\"\n\n@include \"https://example.org/remote.md\""
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2 && c.includes[0].file=="help.mdx" && c.includes[1].file=="@global/setup.mdx"
+}

@@ -46,6 +46,15 @@ priv fn open_block(mut p: Parser, d: [u8], known: [u64], level: u64, box: u8, la
     if b == '`' || b == '~' {
         let size = fence_size(p, d)
         if size > 0 {
+            // The last line of a commented example can start with backticks.
+            // Only keep it in the paragraph when a complete JSX comment owns it.
+            if p.o.mdx && lazy && !p.lines.is_empty() && p.end-p.lines[0].from<=65536 {
+                let start=p.lines[0].from
+                if d[start..p.end].starts_with("{/*") {
+                    let (kind,end)=mdx_token(d[0..p.end],start)
+                    if kind==MDX_COMMENT && end>p.ink { return NOTHING }
+                }
+            }
             if !make_room(mut p, d, known, level, box, false, cut) { return AGAIN }
             open_fence(mut p, d, size)
             return USED

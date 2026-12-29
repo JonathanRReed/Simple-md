@@ -77,7 +77,7 @@ struct Components {
 
 priv fn accent(name: str) -> u32 {
     match name {
-        "Callout" | "Aside" | "Admonition" | "Info" | "Note" => 1
+        "Callout" | "Aside" | "Admonition" | "Info" | "Note" | "Banner" | "Alert" => 1
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
@@ -149,7 +149,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
-            if key=="code" && code_prop {
+            if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
                 if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
                 else if raw.len()<=16384 && raw.starts_with("\"") {
                     let snippet: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
@@ -166,11 +166,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 }
             }
             if (key=="items" && r.name=="ComponentCatalog") ||
+                (key=="content" && r.name=="PropertiesTable") ||
                 (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
                 c.records=raw.clone()
             }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
-            if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(raw)) }
+            if key=="items" && (r.name=="Tabs" || r.name=="CodeTabs") { c.items=tab_items(std.bytes.of_str(raw)) }
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
             }
@@ -188,7 +189,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
-            if key=="code" && code_prop { c.excerpt=value.clone() }
+            if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
             if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
@@ -223,7 +224,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if key=="title" || key=="label" || tab_value {
             c.tab = value.clone()
         }
-        if (key=="type" || key=="variant") && (r.name=="Callout" || r.name=="Admonition" || r.name=="Aside") {
+        if (key=="type" || key=="variant") && color==1 {
             color = match value.lower() {
                 "tip" | "success" => 2
                 "important" => 3
@@ -324,6 +325,14 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.remember_lines(source,r.start,r.end,if r.kind=="mdx-comment" { markdown.MDX_COMMENT } else { markdown.MDX_EXPRESSION })
             continue
         }
+        if r.kind=="include" {
+            let target=scalar(std.text.from_utf8_lossy(source[r.start+9..r.end]).trim(),false)
+            let path=if target.starts_with("./") { target[2..target.len()].clone() } else { target.clone() }
+            if !path.starts_with(".") && relative_asset(path) && (path.ends_with(".md") || path.ends_with(".mdx")) {
+                out.include_file(r,path)
+            }
+            continue
+        }
         let fence = r.kind=="fence"
         let directive = r.kind=="aside"
         if directive && r.syntax.len()!=3 { continue }
@@ -369,20 +378,24 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
-        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions")
+        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites")
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
-        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" {
-            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" })
+        let frameworks=r.name=="Code" && body<end && std.bytes.find(source,body,std.num.min(body+64,end),"<Code.")<std.num.min(body+64,end)
+        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" || frameworks {
+            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" || r.name=="CodeTabs" })
             group = out.rows.len()
-        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent") {
+        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent" || r.name.starts_with("Code.") || r.name=="Section") {
             group = owner
             panel = out.rows[group-1].panels.len()+1
-            if fence { label.tab = fence_title(source[r.start..r.end]) }
+            if r.name.starts_with("Code.") {
+                label.tab=if r.name=="Code.Next" { "Next.js" } else { r.name[5..r.name.len()].clone() }
+            }
             if label.tab=="" && panel<=out.rows[group-1].items.len() {
                 label.tab=out.rows[group-1].items[panel-1].clone()
             }
+            if fence && label.tab=="" { label.tab = fence_title(source[r.start..r.end]) }
             if out.rows[group-1].triggers.get_view(label.tab) is .Some(text) {
                 label.tab=text.to_owned()
                 label.title=.None
@@ -394,7 +407,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let card = (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
-        let framed = file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
+        let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)

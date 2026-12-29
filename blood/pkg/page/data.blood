@@ -39,12 +39,12 @@ priv fn quoted_data(d: [u8],mut i: u64) -> Option<str> {
         i+=1
         if b==q {
             if i-a>4098 { return .None }
-            if q==39 { return .Some(std.text.from_utf8_lossy(d[a+1..i-1])) }
+            if q==39 || q==96 { return .Some(std.text.from_utf8_lossy(d[a+1..i-1])) }
             return try std.json.decode_bytes<str>(d[a..i])
         }
-        if b<32 { return .None }
+        if b<32 || (q==96 && b==36 && i<d.len() && d[i]==123) { return .None }
         if b==92 {
-            if q==39 || i==d.len() { return .None }
+            if q!=34 || i==d.len() { return .None }
             i+=1
         }
     }
@@ -80,7 +80,7 @@ priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool 
         return true
     }
     let value=""
-    if b==34 || b==39 {
+    if b==34 || b==39 || b==96 {
         value=quoted_data(d,mut r.i) ?? { return false }
     } else {
         let a=r.i

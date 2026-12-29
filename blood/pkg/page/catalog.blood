@@ -23,7 +23,7 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<S
     let fields: Vec<str>=[]
     let titles: Vec<str>=[]
     let known=0u64
-    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("default","Default"),
+    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("isOptional","Optional"),("default","Default"),
         ("defaultValue","Default value"),("description","Description"),("href","Link")] {
         let present=0u64
         for n in 0..count {
