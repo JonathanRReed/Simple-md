@@ -411,6 +411,10 @@ int smd_claim(const char *s, size_t n) {
         close(fd);
         return -2;
     }
+    if (fgetxattr(fd, "system.posix_acl_access", NULL, 0) >= 0) {
+        close(fd);
+        return -2;
+    }
     return fd;
 }
 
@@ -500,6 +504,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
 int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     char pathbuf[PATH_MAX];
     if (!path(pathbuf, s, n)) return -8;
+    if (bytes > 536870912ULL) return -11;
     int fd = open(pathbuf, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return error();
     struct stat prior, item;

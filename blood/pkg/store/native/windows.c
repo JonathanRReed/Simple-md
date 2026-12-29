@@ -1470,6 +1470,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
 int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     wchar_t wdir[32768], lock_path[32768], pattern[32768];
     if (!to_wide_path(s, n, wdir, 32768, 0)) return -8;
+    if (bytes > 536870912ULL) return -11;
     size_t dlen = wcslen(wdir);
     size_t prefix = (dlen > 0 && wdir[dlen - 1] == L'\\') ? dlen - 1 : dlen;
     if (prefix + 24 >= 32768) return -8;
