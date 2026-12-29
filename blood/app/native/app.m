@@ -243,6 +243,11 @@ static bool documentShortcut(NSMenu *menu, NSEvent *event) {
 // Before the first window: files that Finder opens arrive while the app starts.
 void sm_start(uint32_t testing) {
     @autoreleasepool {
+        // Let the defaults service connect while we read the profile.
+        // sm_dark still reads the current appearance before the first layout.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool { (void)[NSUserDefaults.standardUserDefaults stringForKey:@"AppleInterfaceStyle"]; }
+        });
         blood_ui_prepare_documents(testing == 1);
         privateFind = testing != 0;
         if (privateFind) atexit(releaseBoard);
