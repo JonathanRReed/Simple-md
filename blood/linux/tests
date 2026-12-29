@@ -6,14 +6,14 @@ cd "$(dirname "$0")/.."
 [[ $(uname -sm) == "Linux x86_64" ]]
 export SIMPLEMD_BLOOD_ROOT="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
 export BLOOD_NO_VERDICT_CACHE=1
+export MAC_SLOT_HELD="${MAC_SLOT_HELD:-linux}"
+bloodw="$PWD/bloodw"
 work=$PWD/build/linux-tests
 mkdir -p "$work" "$SIMPLEMD_BLOOD_ROOT/cache"
-sed -e '/^  if \[ -z "\$MAC_SLOT_HELD"/,/^  fi$/d' -e 's|/usr/bin/lockf -k|/usr/bin/flock|' bloodw > "$work/bloodw"
-chmod +x "$work/bloodw"
 run_tests() {
     echo "$1"
     shift
-    "$work/bloodw" test --engine native "$@"
+    "$bloodw" test --engine native "$@"
 }
 
 # The text fixtures are relative to the real package, three folders below the repo.
@@ -27,7 +27,7 @@ rsync -a --delete --exclude build pkg/code/ "$work/code/"
     cd "$work/code"
     sed -i 's/"MAC_SLOT_HELD"/"LINUX_PROOF"/' bench/main.blood
     mkdir -p build
-    "$work/bloodw" build codebench.main --release --opt 3 -o build/bench
+    "$bloodw" build codebench.main --release --opt 3 -o build/bench
     names=(samples/*)
     LINUX_PROOF=1 ./build/bench "${names[@]##*/}" >/dev/null
     echo "code passed ${#names[@]} samples"

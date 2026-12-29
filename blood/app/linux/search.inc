@@ -7,6 +7,11 @@ void sm_search(uint64_t host, uint32_t open) {
     c->all = true;
     c->replace = false;
     if (!open) {
+        g_string_truncate(c->query, 0);
+        g_string_truncate(c->replacement, 0);
+        c->regex = c->exact = false;
+        c->issue = NULL;
+        c->match = 0;
         g_string_truncate(c->source, 0);
         g_array_set_size(c->hits, 0);
         c->ready = false;
@@ -75,10 +80,6 @@ uint64_t sm_matches(uint64_t host, uint64_t offset, uint64_t *out, size_t cap) {
 uint32_t sm_search_ready(uint64_t host) {
     Controls *c = controls(host);
     return c && c->ready;
-}
-uint32_t sm_field_action(uint64_t host, int32_t action) {
-    Controls *c = controls(host);
-    return c && c->searching;
 }
 void sm_find_count(uint64_t host, uint64_t at, uint64_t len) {
     Controls *c = controls(host);
@@ -149,9 +150,13 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
         c->all = true;
     } else if ((mods & 1) && key == 'a')
         c->all = true;
-    else if ((mods & 1) && key == 'c')
-        blood_ui_clipboard_write(c->host, (uint8_t *)v->str, v->len);
-    else {
+    else if ((mods & 1) && (key == 'c' || key == 'x')) {
+        if (c->all && v->len && blood_ui_clipboard_write(c->host, (uint8_t *)v->str, v->len) && key == 'x') {
+            g_string_truncate(v, 0);
+            c->all = false;
+            if (!c->replace) post(1, 76, c->host, NULL);
+        }
+    } else {
         uint8_t paste[4096];
         if ((mods & 1) && key == 'v') {
             n = blood_ui_clipboard_read(c->host, paste, sizeof paste);
@@ -171,4 +176,16 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     }
     sml_refresh(c->host);
     return 1;
+}
+
+uint32_t sm_field_action(uint64_t host, int32_t action) {
+    Controls *c = controls(host);
+    if (!c || !c->searching) return 0;
+    switch (action) {
+    case 10: return search_key(c, 'c', 1, NULL, 0);
+    case 12: return search_key(c, 'v', 1, NULL, 0);
+    case 13: return search_key(c, 'a', 1, NULL, 0);
+    case 57: return search_key(c, 'x', 1, NULL, 0);
+    default: return 1;
+    }
 }

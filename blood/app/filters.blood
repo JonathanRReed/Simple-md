@@ -85,7 +85,12 @@ fn Desk.panel_command(mut d: Desk, k: u64, papers: Vec<Paper>, tag: i32) -> bool
     d.panes[k].dirty=true
     if kind==FIND {
         filter_command(mut d.panes[k].find.field,mut d.panes[k].find.query,tag,paste,kind)
-        if tag!=ALL { d.panes[k].look_for() }
+        if tag!=ALL {
+            let right=d.panes[k].split.focused
+            if right { d.panes[k].swap_reader() }
+            d.panes[k].look_for()
+            if right { d.panes[k].swap_reader() }
+        }
     } else if kind==OUTLINE {
         filter_command(mut d.panes[k].outline.field,mut d.panes[k].outline.query,tag,paste,kind)
         if tag!=ALL { d.panes[k].outline.filter() }

@@ -45,8 +45,39 @@ TAGS = {"svg","g","path","rect","circle","ellipse","line","polyline","polygon","
 class Page(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.drawn = self.maths = 0
+        self.drawn = self.maths = self.annotations = 0
+        self.in_math = self.semantics = False
+        self.tex = None
+
+    def handle_data(self, data):
+        if self.tex is not None:
+            self.tex += data
+
+    def handle_endtag(self, tag):
+        if self.tex is not None:
+            assert tag == "annotation" and self.tex in FORMULAS, (tag,self.tex)
+            self.annotations += 1
+            self.tex = None
+        elif tag == "semantics":
+            assert self.semantics
+            self.semantics = False
+        elif tag == "math":
+            assert self.in_math and not self.semantics and self.annotations == self.maths
+            self.in_math = False
+
     def handle_starttag(self, tag, attrs):
+        assert self.tex is None, ("markup in TeX annotation", tag)
+        if tag == "semantics":
+            assert self.in_math and not self.semantics and not attrs
+            self.semantics = True
+            return
+        if tag == "annotation":
+            assert self.semantics and attrs == [("encoding","application/x-tex")]
+            self.tex = ""
+            return
+        if tag == "math":
+            assert not self.in_math
+            self.in_math = True
         assert tag in TAGS, (tag, attrs)
         self.drawn += tag == "svg"
         self.maths += tag == "math"
@@ -68,6 +99,8 @@ with tempfile.TemporaryDirectory() as tmp:
     text = out.read_text()
     page = Page()
     page.feed(text)
+    page.close()
+    assert not page.in_math and page.annotations == page.maths
     if len(sys.argv) > 2: Path(sys.argv[2]).write_text(text)
     assert page.drawn >= 15 and page.maths >= 3, (page.drawn, page.maths)
     print(f"{page.drawn} of {len(DIAGRAMS)} hostile drawings and {page.maths} of {len(FORMULAS)} formulas exported, nothing active")

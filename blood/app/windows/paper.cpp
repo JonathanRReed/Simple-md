@@ -26,6 +26,7 @@ constexpr float margin = PAPER_MARGIN;
 constexpr size_t limit = 128ULL << 20;
 struct PictureObject { int w,h; string data; };
 struct Link { string name,rect; };
+struct Bookmark { string title; size_t page; float top; };
 struct Sheet {
     vector<u8> png;
     string words;
@@ -41,6 +42,7 @@ struct Job {
     HDC dc = nullptr;
     vector<u8> pixels;
     vector<Sheet> sheets;
+    vector<Bookmark> bookmarks;
     string title, actual, pdf, proof;
     Alphabet alphabet;
     std::map<string,std::pair<size_t,float>> anchors;
@@ -98,15 +100,20 @@ bool assemble() {
         offsets.push_back(pdf.size());
         pdf += to_string(offsets.size()) + " 0 obj\n" + body + "\nendobj\n";
     };
-    add("<< /Type /Catalog /Pages 2 0 R >>");
+    // Append the outline after images so page, font and image IDs stay stable.
+    auto &marks = job.bookmarks;
+    auto &glyphs=job.alphabet.glyphs;
+    size_t first=5+2*job.sheets.size(), groups=(glyphs.size()+253)/254;
+    size_t space=first+groups+glyphs.size(),image=space+1;
+    size_t outline = image;
+    for (auto &sheet : job.sheets) outline += sheet.images.size();
+    string tree = marks.empty() ? "" : " /Outlines "+to_string(outline)+" 0 R";
+    add("<< /Type /Catalog /Pages 2 0 R"+tree+" >>");
     string kids;
     for (size_t i=0; i<job.sheets.size(); ++i) kids += to_string(5+2*i)+" 0 R ";
     add("<< /Type /Pages /Count "+to_string(job.sheets.size())+" /Kids ["+kids+"] >>");
     add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
     add("<< /Title "+job.title+" /Creator (SimpleMD Blood) >>");
-    auto &glyphs=job.alphabet.glyphs;
-    size_t first=5+2*job.sheets.size(), groups=(glyphs.size()+253)/254;
-    size_t space=first+groups+glyphs.size(),image=space+1;
     string fonts="/F 3 0 R ";
     for (size_t i=0;i<groups;++i) fonts+="/G"+to_string(i)+" "+to_string(first+i)+" 0 R ";
     for (size_t i=0;i<job.sheets.size();++i) {
@@ -158,6 +165,19 @@ bool assemble() {
         if (pdf.size()>limit) return false;
     }
     if (pdf.size()>limit) return false;
+    if (!marks.empty()) {
+        if (outline != offsets.size()+1) return false;
+        add("<< /Type /Outlines /First "+to_string(outline+1)+" 0 R /Last "+to_string(outline+marks.size())+
+            " 0 R /Count "+to_string(marks.size())+" >>");
+        for (size_t i=0; i<marks.size(); ++i) {
+            auto &mark = marks[i];
+            string links = "/Parent "+to_string(outline)+" 0 R";
+            if (i) links += " /Prev "+to_string(outline+i)+" 0 R";
+            if (i+1<marks.size()) links += " /Next "+to_string(outline+i+2)+" 0 R";
+            add("<< /Title "+mark.title+" "+links+" /Dest ["+to_string(5+2*mark.page)+" 0 R /XYZ 0 "+num(mark.top)+" 0] >>");
+            if (pdf.size()>limit) return false;
+        }
+    }
     auto start = pdf.size();
     string count = to_string(offsets.size()+1);
     pdf += "xref\n0 "+count+"\n0000000000 65535 f \n";
@@ -282,8 +302,15 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
         i=end;
     }
 }
-void sm_heading(const u8 *,size_t,const u8 *name,size_t n,float y) {
-    if (n && !job.sheets.empty()) job.anchors.emplace(string((const char *)name,n),std::make_pair(job.sheets.size()-1,job.up(y)));
+void sm_heading(const u8 *text,size_t len,const u8 *name,size_t n,float y) {
+    if (job.sheets.empty() || job.failed) return;
+    auto page = job.sheets.size()-1;
+    if (n) job.anchors.emplace(string((const char *)name,n),std::make_pair(page,job.up(y)));
+    if (!len) return;
+    auto title = unicode(wide(text,len));
+    job.used += title.size();
+    if (job.used > limit) { job.failed = true; return; }
+    job.bookmarks.push_back({std::move(title),page,job.up(y)});
 }
 void sm_pdf_link(const u8 *name,size_t n,float x,float y,float w,float h) {
     if (!n || n>8192 || !(w>0 && h>0) || job.sheets.empty()) return;

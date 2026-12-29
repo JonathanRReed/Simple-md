@@ -73,7 +73,13 @@ final class BloodPreview: QLPreviewProvider, QLPreviewingController {
                 else if ch == "\"" || ch == "'" { quote = ch }
             }
         }
-        return tag ? html : text
+        guard !tag else { return html }
+        // Decode once after removing markup so an escaped tag stays visible.
+        return text.replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
     private static func headingSize(_ level: Int) -> CGFloat { max(18, 34-CGFloat(level)*4) }

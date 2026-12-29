@@ -144,3 +144,21 @@ test "diagram.drawn labels map to source, selection, search and the spoken descr
         assert (p.voices().filter { v => v.label=="The front desk" }).len()==1
     }
 }
+
+test "math permits 1000 calls and counts substitutions in nested commands" {
+    let simple="\\newcommand{\\vX}{x}"
+    let doubles="${simple}\\newcommand{\\twice}{\\vX\\vX}"
+    for n in [256u64,257,999,1000] {
+        let raw="${simple}${"\\vX".repeat(n)}"
+        assert formula_macros(raw,[])==.Some("x".repeat(n))
+        assert formula_document(raw,16.0,0.43) is .Some(_)
+    }
+    let thousand="${doubles}${"\\twice".repeat(333)}\\vX"
+    assert formula_macros(thousand,[])==.Some("x".repeat(667))
+    assert formula_macros("${thousand}\\vX",[]) is .None
+    assert formula_macros("\\newcommand{\\xX}{\\xX}\\xX",[]) is .None
+    assert formula_macros("\\newcommand{\\xX}{${"x".repeat(70)}}${"\\xX".repeat(300)}",[]) is .None
+    let parameter="\\newcommand{\\echo}[1]{#1}"
+    assert formula_macros("${parameter}${"\\echo{x}".repeat(1000)}",[])==.Some("x".repeat(1000))
+    assert formula_macros("${parameter}${"\\echo{x}".repeat(1001)}",[]) is .None
+}

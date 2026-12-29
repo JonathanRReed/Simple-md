@@ -86,7 +86,7 @@ def run():
         if name!="resize": env["SMD_CHECK_PAINT"]="1"
         p=subprocess.run([exe,"--window-drive",steps],env=env,capture_output=True,text=True,timeout=9)
         log=p.stderr
-        (exe.parent/f"life-{name}.log").write_text(log)
+        (exe.parents[3]/f"life-{name}.log").write_text(log)
         if p.returncode:
             print(log[-1000:])
             sys.exit(1)

@@ -62,6 +62,18 @@ import QuickLookUI
         let text = PDFDocument(data:flat.data)?.string ?? ""
         precondition(text.contains("Inside") && !text.contains("<span>"))
         precondition(text.components(separatedBy:"Same").count == 4)
+        // The PDF contains flat text runs. The old app capped an HTML tree at 512.
+        for depth in [511, 512, 513, 6000] {
+            let deep = String(repeating: "<div>", count: depth) + "keep &amp; safe"
+                + String(repeating: "</div>", count: depth)
+            try Data(("Before\n\n" + deep + "\n\nAfter").utf8).write(to: file)
+            let result = try BloodPreview.render(file, dark: false)
+            precondition(result.type == .pdf)
+            let page = PDFDocument(data: result.data)!.page(at: 0)!
+            let words = page.string!.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            precondition(words == "Before keep & safe After", "Depth \(depth) gave \(words.prefix(80))")
+            precondition(page.annotations.isEmpty)
+        }
         let variants = "![Day](paint.dat#gh-light-mode-only)\n\n![Night](paint.dat#gh-dark-mode-only)\n\nCaption"
         try Data(variants.utf8).write(to:file)
         for dark in [false,true] {

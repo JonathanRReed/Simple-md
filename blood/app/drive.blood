@@ -17,8 +17,10 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
         let (what, rest) = cut(line.trim(), ' ')
         // Capture the first submission before settle can mask a stale frame.
         if what=="first-shot" {
-            let (path,action)=cut(rest,' ')
-            let (step,arg)=cut(action,' ')
+            let (raw_path,action)=cut(rest,' ')
+            let path=host_path(raw_path)
+            let (step,raw_arg)=cut(action,' ')
+            let arg=if step=="open" { host_path(raw_arg) } else { raw_arg }
             let d=std.hot.box_take<Desk>(id)
             if !d.office.headless || d.panes.is_empty() { return 1 }
             let host=d.panes[d.driver_pane()].host
@@ -79,7 +81,8 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                     let elapsed=ui.WindowHost.now_ns()-before
                     let ceiling=if after.panes[k].path.lower().ends_with(".mdx") { 200_000_000u64 } else { 110_000_000u64 }
                     std.sys.Stdio.eprintln("Split first frame $elapsed ns")
-                    elapsed<=ceiling && after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                    elapsed<=ceiling && after.panes[k].editor.split && after.panes[k].drew_block(rest) &&
+                        after.panes[k].place_of(papers,rest) is .Some(_)
                 }
                 "first-picker" => {
                     let p: view Pane=after.panes[k]
@@ -283,9 +286,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
     let (a, b) = cut(rest, ' ')
     let (n, m) = (std.num.parse_f64(a) ?? 0.0, std.num.parse_f64(b) ?? 0.0)
     match what {
-        "open" => d.open_file(joined("/", rest), host, jobs)
+        "open" => d.open_file(joined("/", host_path(rest)), host, jobs)
         "size" => d.event(mut papers, host, event(2, 0, n.to_f32(), m.to_f32()), jobs)
-        "scroll" => d.event(mut papers, host, event(6, 0, 0.0, n.to_f32()), jobs)
+        "scroll" => d.event(mut papers, host, event(6, ui.engine.WHEEL_PRECISE, 0.0, n.to_f32()), jobs)
         "to" => {
             at.x = n.to_f32()
             at.y = m.to_f32()
@@ -527,7 +530,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return false
         }
-        "at-task" | "task-count" => {
+        "at-task" | "no-task" | "task-count" => {
             let p: view Pane=d.panes[k]
             let top= -p.page.into
             let count=0u64
@@ -537,7 +540,8 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                     if !mark.task { continue }
                     let y=top+mark.y+mark.h/2.0
                     if y<0.0 || y>=p.room() { continue }
-                    if what=="at-task" && count==n.to_u64() {
+                    if what!="task-count" && count==n.to_u64() {
+                        if what=="no-task" { return false }
                         at.x=p.left()+p.page.left+mark.x+mark.w/2.0
                         at.y=p.down()+y
                         return true
@@ -546,23 +550,33 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 }
                 top+=block.laid.height
             }
-            return what=="task-count" && count==n.to_u64()
+            return what=="no-task" || (what=="task-count" && count==n.to_u64())
         }
-        "drawn-block" | "no-block" => {
-            let p: view Pane=d.panes[k]
-            for block in p.page.blocks {
-                let shown: view page.Shown=block.laid.shown
-                if !shown.plain(0,shown.here()).contains(rest) { continue }
-                for row in block.laid.rows {
-                    for run in p.stage.seen.words {
-                        if run.text==row.text && run.line==row.line && run.base>0.0 && run.base<p.h {
-                            return what=="drawn-block"
-                        }
+        "math-painted" => {
+            let p:view Pane=d.panes[k]
+            let inline=0u64
+            let block=0u64
+            for b in p.page.blocks {
+                let formula=false
+                for item in b.laid.shown.items {
+                    if item.thing is .Formula { display,.. } {
+                        if display { block+=1 } else { inline+=1 }
+                        formula=true
                     }
                 }
+                if !formula { continue }
+                for hit in b.laid.hits { if hit.what is .CopyMath { .. } { return false } }
+                let drawn=false
+                for label in b.laid.labels {
+                    for run in p.stage.seen.words {
+                        if run.text==label.text && run.base>0.0 && run.base<p.h { drawn=true }
+                    }
+                }
+                if !drawn { return false }
             }
-            return what=="no-block"
+            return inline==n.to_u64() && block==m.to_u64()
         }
+        "drawn-block" | "no-block" => return d.panes[k].drew_block(rest)==(what=="drawn-block")
         "steady-image" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.stage.seen.shots.len()!=1 || p.stage.images.len()!=1 { return false }
@@ -604,11 +618,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless || d.office.guard=="" { return false }
             Mac.popup()
             d.panes[k].media_items(mut d.office,"",at.x,at.y)
-            return Mac.context_item(REVEAL_IMAGE)!=0 && d.office.asked.2==rest
+            return Mac.context_item(REVEAL_IMAGE)!=0 && d.office.asked.2==host_path(rest)
         }
         "image-board" | "image-panel" => {
-            if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
-            return Mac.test_image(rest,if what=="image-panel" { 1 } else { 0 })!=0
+            let p = host_path(rest)
+            if !d.office.headless || d.office.guard=="" || !allowed(d.office,p) { return false }
+            return Mac.test_image(p,if what=="image-panel" { 1 } else { 0 })!=0
         }
         "drop-cursor" => {
             if !d.office.headless || d.office.guard=="" { return false }
@@ -617,8 +632,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return d.panes[k].editor.drop_at==.Some(n.to_u64())
         }
         "image-drop" => {
-            if !d.office.headless || d.office.guard=="" || !allowed(d.office,rest) { return false }
-            d.panes[k].drop_image(rest)
+            let p=host_path(rest)
+            if !d.office.headless || d.office.guard=="" || !allowed(d.office,p) { return false }
+            d.panes[k].drop_image(p)
             return true
         }
         "web-off" => {
@@ -739,6 +755,23 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let folds: view Vec<text.Span>=d.panes[k].editor.source.folds
             return folds.len()==1 && folds[0].from==n.to_u64() && folds[0].to==m.to_u64()
         }
+        "inspected-lines" => {
+            let p:view Pane=d.panes[k]
+            if !p.locked || p.editor.client!=0 || p.source_view.is_none() { return false }
+            let shown=""
+            for row in p.editor.source.rows {
+                if row.id==0 || row.line!=0 { continue }
+                for run in p.stage.runs {
+                    if run.byte_off==row.id && run.byte_len==row.line {
+                        if shown!="" { shown.push(",") }
+                        shown.push("${row.number}")
+                        break
+                    }
+                }
+            }
+            if shown!=rest { std.sys.Stdio.eprintln("Visible source lines $shown"); return false }
+            return true
+        }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
         "missing-shape" => {
             if !d.office.headless || d.office.guard=="" || !d.panes[k].editor.split { return false }
@@ -754,7 +787,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane=d.panes[k]
             if p.split.right.is_empty() || p.split.id==p.id { return false }
             let i=d.pane_of(if p.split.focused { p.split.id } else { p.id },0) ?? { return false }
-            return d.panes[i].path==rest
+            return d.panes[i].path==host_path(rest)
         }
         "split" => {
             let p: view Pane = d.panes[k]
@@ -995,6 +1028,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let s: view page.Source=p.editor.source
             return p.editor.client!=0 && !p.editor.live && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
         }
+        "writing-menu" => {
+            let s=d.menu_for(k)
+            let actual="${s.can_write()} ${s.can_toggle()} ${s.can_fold()} ${s.inspecting} ${s.links}"
+            if actual!=rest { std.sys.Stdio.eprintln("Writing menu $actual"); return false }
+            return true
+        }
         "layout-options" => {
             let state=d.menu_for(k)
             let p: view Pane=d.panes[k]
@@ -1177,9 +1216,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let caret: view page.Live=p.editor.preview
             return p.editor.live && caret.found && std.f32.abs(caret.y+p.down()-(at.y-4.0))<=6.0
         }
-        "live-wrapped" => {
+        "caret-phase" => {
+            if !d.office.headless || d.panes[k].editor.client==0 || (rest!="on" && rest!="off") { return false }
+            d.panes[k].editor.visible=rest=="on"
+            d.panes[k].editor.blink=std.u64.MAX
+            d.panes[k].dirty=true
+        }
+        "live-wrapped" | "live-rendered" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }
+            if what=="live-rendered" { return p.editor.preview.found && !p.stage.seen.words.is_empty() }
             for b in p.page.blocks {
                 if b.laid.rows.len()>1 {
                     for row in b.laid.rows { if row.width>p.page.width { return false } }
@@ -1187,6 +1233,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 }
             }
             return false
+        }
+        "rail-wheel" => {
+            let p: view Pane=d.panes[k]
+            if !p.has_rail() || p.mouse.0<0.0 || p.mouse.0>=22.0 { return false }
+            let before=p.page.offset()
+            let viewport=p.room()
+            let (mods,delta,expected)=match rest {
+                "line" => (0u32,-wheel_step()*2.0,48.0f32)
+                "page" => (WHEEL_PAGE,-wheel_step(),viewport)
+                "precise" => (ui.engine.WHEEL_PRECISE,wheel_step(),-wheel_step())
+                "control" => (8u32,-wheel_step(),0.0f32)
+                _ => return false
+            }
+            d.event(mut papers,host,event(6,mods,0.0,delta),jobs)
+            return std.f64.abs(d.panes[k].page.offset()-before-expected.to_f64())<0.1
         }
         "rail-control" => d.event(mut papers,host,event(6,8,0.0,n.to_f32()),jobs)
         "rail-cancel" => {
@@ -1212,7 +1273,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if rest=="down" && block<=at.linked_top { return false }
             if rest=="up" && block>=at.linked_top { return false }
             at.linked_top=block
-            return p.page.index.holding(anchor).i == block
+            let got=p.page.index.holding(anchor).i
+            if got!=block { std.sys.Stdio.eprintln("Preview block $got at $anchor, source block $block at $expected") }
+            return got==block
         }
         "handler" => {
             if !d.office.headless || d.office.guard=="" { return false }
@@ -1309,11 +1372,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let g=match rest { "rail"=>p.motion.rail, "tab"=>p.motion.tab, "arrow"=>p.motion.arrow, _=>p.motion.color }
             if !g.ready { return false }
             if rest=="rail" || rest=="tab" {
-                let y=g.current+if rest=="tab" { 8.0 } else { 0.0 }
-                let h=if rest=="tab" { ROW-16.0 } else { 2.0 }
                 let present=for q in p.stage.quads {
                     let r=std.simd.f32x4.to_array(q.rect)
-                    if r[1]==y && r[3]==h { break true }
+                    if r[1]!=g.current { continue }
+                    if rest=="rail" && r[3]==2.0 { break true }
+                    if rest=="tab" && r[0]==INSET && r[2]==p.left()-2.0*INSET && r[3]==ROW &&
+                        std.simd.f16x4.to_array(q.border)[0].to_f32()>0.0 &&
+                        std.simd.f16x4.to_array(q.fill)[3].to_f32()==0.0 { break true }
                 } else { false }
                 if !present { return false }
             }
@@ -1407,7 +1472,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if rest == "incomplete" { return p.incomplete }
             return rest == "complete" && !p.incomplete
         }
-        "clipboard-is" => return d.office.copied==rest
+        "clipboard-is" => {
+            if d.office.copied == rest { return true }
+            let (verb, p) = cut(rest, ' ')
+            return (verb == "reveal" || verb == "share") && d.office.copied == "$verb ${host_path(p)}"
+        }
         "clipboard-lines" => return d.office.copied==rest.replace("␊","\n")
         "deny-copy" => { d.office.deny_copy=true; return d.office.headless }
         "code-confirmed" => return (d.panes[k].page.room.copied!=0 && d.panes[k].copied_until!=0)==(n!=0.0)
@@ -1433,7 +1502,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "hover-is" => return d.panes[k].hover==rest
         "outline-is" => return d.panes[k].outline.open==(n!=0.0)
-        "pane-path" => return d.panes[k].path==rest
+        "pane-path" => return d.panes[k].path==host_path(rest)
         "pane-id" => return d.panes[k].id==n.to_u64()
         "rail-at" => {
             let p: view Pane=d.panes[k]
@@ -1625,7 +1694,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "shot" => {
             Mac.capture(host)
             d.panes[k].draw(d.office.settings.recent, ui.PRESENT_OFFSCREEN | 6)
-            return d.panes[k].sh.screenshot(rest)
+            return d.panes[k].sh.screenshot(host_path(rest))
         }
         "say" => ()
         _ => return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0
@@ -1635,6 +1704,20 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
 
 fn event(kind: u32, mods: u32, x: f32, y: f32) -> ui.engine.HostEvent {
     ui.engine.HostEvent { kind, mods, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0 }
+}
+
+// Match the text handle and line that actually reached this frame.
+priv fn Pane.drew_block(p:Pane,word:str) -> bool {
+    for block in p.page.blocks {
+        let shown:view page.Shown=block.laid.shown
+        if !shown.plain(0,shown.here()).contains(word) { continue }
+        for row in block.laid.rows {
+            for run in p.stage.seen.words {
+                if run.text==row.text && run.line==row.line && run.base>0.0 && run.base<p.h { return true }
+            }
+        }
+    }
+    false
 }
 
 /// Where a word stands on the screen, by asking the page like the mouse does.

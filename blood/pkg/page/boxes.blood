@@ -83,6 +83,7 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
                 boxes.push(picture_box(mut out, i.at, selected, if alt=="" { title } else { alt }, own_w, own_h, part, width, alone, s, room, t))
             }
             .Formula { source, display } => {
+                let display=display && to-from==3
                 let size = s.size * if display { 1.22 } else { 1.06 }
                 let f = maths.typeset(source, display, size, s.ink)
                 for id in f.texts { out.texts.push(id) }

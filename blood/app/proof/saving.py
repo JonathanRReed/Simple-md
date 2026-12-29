@@ -28,7 +28,7 @@ def drive(root, script, change=None):
                         break
             log = "".join(lines)+app.communicate(timeout=12)[0]
             if app.returncode:
-                (exe.parent/"saving-failure.log").write_text(script+"\n"+log)
+                (exe.parents[3]/"saving-failure.log").write_text(script+"\n"+log)
             assert app.returncode == 0, repr(log[:1200])
             return log
         finally:

@@ -304,7 +304,10 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         event(s, 3, mods(), point(pt.x), point(pt.y));
         int d = GET_WHEEL_DELTA_WPARAM(wp) * 88 * 16 / WHEEL_DELTA;
         bool horizontal = msg == WM_MOUSEHWHEEL || (mods() & 2);
-        event(s, 6, mods(), horizontal ? d : 0, horizontal ? 0 : d);
+        UINT lines = 0;
+        bool pages = !horizontal && SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0)
+                     && lines == WHEEL_PAGESCROLL;
+        event(s, 6, mods() | (pages ? 0x00800000 : 0), horizontal ? d : 0, horizontal ? 0 : d);
         return 0;
     }
     }

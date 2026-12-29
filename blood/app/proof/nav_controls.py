@@ -18,6 +18,8 @@ prove([
         "key 63273 0","hover-is H1 · North","at North","key 63233 0","key 13 0","at East","off-page North"]),
     ("hold", [note], ["size 900 640","rail-at 1","hover-is H2 · East","rail-hold","hover-is H2 · East",
         "key 27 0","to 200 200","hover-is"]),
+    ("wheel", [note], ["size 900 640", "rail-at 1", "rail-wheel line", "rail-wheel page",
+                       "rail-wheel precise", "rail-wheel control", source(note)]),
     ("movement", [note], ["size 900 640", "rail-threshold", "progress 54 65"]),
     ("scrub", [note], ["size 900 640", "rail-view start", "rail-drag 20 70", "progress 63 78",
                        "rail-view moved", "rail-cancel", "progress 40 56", "rail-control -2000", "progress 40 56", "rail-drag 70 0",
