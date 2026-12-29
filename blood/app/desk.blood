@@ -23,6 +23,8 @@ pub struct Office {
     pub menu: MenuState
     /// What the menu under the mouse is about: a window, a link, a word and its place.
     pub asked: (u64, str, str, f32, f32)
+    pub asked_revision: u64 = 0
+    pub asked_folder: str = ""
     /// Without windows on the screen, for tests.
     pub headless: bool
     pub testing: bool = false

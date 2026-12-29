@@ -45,3 +45,69 @@ test "an index with many edits equals one made at once" {
     }
     assert x.counted(counted) == list.len() && x.bytes == at
 }
+
+test "source ranges shift by line without changing block kinds or content across Markdown, frontmatter and MDX" {
+    let raw_a = "# A\n\nB\n"
+    let raw_b = "\n# A\n\nB\n"
+    let d1 = text.Document.open(std.bytes.of_str(raw_a), text.Options {}) catch { _ => { assert false; return } }
+    defer d1.close()
+    let d2 = text.Document.open(std.bytes.of_str(raw_b), text.Options {}) catch { _ => { assert false; return } }
+    defer d2.close()
+    let t1 = markdown.parse(d1.text().bytes(0, d1.text().len()), markdown.Options.github())
+    defer t1.close()
+    let t2 = markdown.parse(d2.text().bytes(0, d2.text().len()), markdown.Options.github())
+    defer t2.close()
+    let m = Measures { size: 18.0, line: 30.0, code_line: 24.0, width: 700.0 }
+    let r1 = read_document(t1, d1.text(), m)
+    let r2 = read_document(t2, d2.text(), m)
+    let b1: Vec<(u8, u64, str)> = []
+    for i in 0..r1.index.count {
+        let f = r1.index.at(i)
+        if f.entry.kind == START { continue }
+        let line = d1.text().point_at(f.from).line
+        let text = std.text.from_utf8_lossy(d1.text().bytes(f.from, f.from + f.entry.len)).trim().clone()
+        b1.push((f.entry.kind, line, text))
+    }
+    let b2: Vec<(u8, u64, str)> = []
+    for i in 0..r2.index.count {
+        let f = r2.index.at(i)
+        if f.entry.kind == START { continue }
+        let line = d2.text().point_at(f.from).line
+        let text = std.text.from_utf8_lossy(d2.text().bytes(f.from, f.from + f.entry.len)).trim().clone()
+        b2.push((f.entry.kind, line, text))
+    }
+    assert b1.len() == 2 && b2.len() == 2
+    assert b1[0].1 == 0 && b1[1].1 == 2 && b2[0].1 == 1 && b2[1].1 == 3
+    for i in 0..b1.len() { assert b1[i].0 == b2[i].0 && b1[i].2 == b2[i].2 }
+
+    let mdx_src = "---\ntitle: X\n---\n\nimport X from './x'\n\n# A\n\n<Thing />\n\nB"
+    let md1 = text.Document.open(std.bytes.of_str(mdx_src), text.Options {}) catch { _ => { assert false; return } }
+    defer md1.close()
+    let mt1 = markdown.parse(md1.text().bytes(0, md1.text().len()), markdown.Options.for_path("note.mdx"))
+    defer mt1.close()
+    let mr1 = read_document(mt1, md1.text(), m)
+    let mb1: Vec<(u8, u64, str)> = []
+    for i in 0..mr1.index.count {
+        let f = mr1.index.at(i)
+        if f.entry.kind == START { continue }
+        mb1.push((f.entry.kind, md1.text().point_at(f.from).line, std.text.from_utf8_lossy(md1.text().bytes(f.from, f.from + f.entry.len)).trim().clone()))
+    }
+    assert mb1.len() >= 4
+    let mdx_after_front = "---\ntitle: X\n---\n\n\nimport X from './x'\n\n# A\n\n<Thing />\n\nB"
+    let md3 = text.Document.open(std.bytes.of_str(mdx_after_front), text.Options {}) catch { _ => { assert false; return } }
+    defer md3.close()
+    let mt3 = markdown.parse(md3.text().bytes(0, md3.text().len()), markdown.Options.for_path("note.mdx"))
+    defer mt3.close()
+    let mr3 = read_document(mt3, md3.text(), m)
+    let mb3: Vec<(u8, u64, str)> = []
+    for i in 0..mr3.index.count {
+        let f = mr3.index.at(i)
+        if f.entry.kind == START { continue }
+        mb3.push((f.entry.kind, md3.text().point_at(f.from).line, std.text.from_utf8_lossy(md3.text().bytes(f.from, f.from + f.entry.len)).trim().clone()))
+    }
+    assert mb1.len() == mb3.len()
+    assert mb1[0].1 == 0 && mb3[0].1 == 0 && mb1[0].0 == mb3[0].0
+    for i in 1..mb1.len() {
+        assert mb1[i].0 == mb3[i].0 && mb1[i].2 == mb3[i].2 && mb3[i].1 == mb1[i].1 + 1
+    }
+}

@@ -428,7 +428,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "context-service" => {
             if !d.office.headless || (n!=19.0 && n!=310.0) { return false }
-            d.office.asked=(d.panes[k].id,"","",at.x,at.y)
+            d.panes[k].set_asked(mut d.office,"","",at.x,at.y)
             d.command(papers,n.to_i32(),host,jobs)
         }
         "menu" => d.command(papers, n.to_i32(), host, jobs)
@@ -672,6 +672,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let paper=std.text.from_utf8_lossy(pdf)
             return source.contains("data:image/png;base64,")==expected && paper.contains("/Subtype /Image")==expected
         }
+        "html-has" | "html-no" => {
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            let p: view Pane=d.panes[k]
+            let html=make_html(papers[i].syntax(),papers[i].content(),folder_of(p.path),p.page.facts.includes(),p.page.room.web)
+            if html.is_empty() { return false }
+            let source=std.text.from_utf8_lossy(html)
+            return source.contains(rest)==(what=="html-has")
+        }
         "web-states" => {
             let states=""
             for entry in d.panes[k].page.room.web { states.push("${entry.state}") }
@@ -700,7 +708,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "copy-web-address" => {
             if !d.office.headless || d.panes[k].stage.seen.shots.len()!=1 { return false }
             let shot=d.panes[k].stage.seen.shots[0].clone()
-            d.office.asked=(d.panes[k].id,"",shot.path,shot.at.x,shot.at.y)
+            d.panes[k].set_asked(mut d.office,"",shot.path,shot.at.x,shot.at.y)
             d.command(papers,IMAGE_ADDRESS,host,jobs)
             return true
         }
@@ -1642,7 +1650,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let target=menu_target(p.page.room.folder,b)
             if a=="blocked" { return target is .Blocked }
             if a=="follow" { return target is .Follow }
-            d.office.asked=(p.id,b.clone(),"",0.0,0.0)
+            p.set_asked(mut d.office,b.clone(),"",0.0,0.0)
             if a=="show" && target is .Reveal(_) { d.command(papers,SHOW_LINK_FILE,host,jobs); return true }
             if a=="tab" && target is .Follow { d.command(papers,OPEN_LINK_TAB,host,jobs); return true }
             return false

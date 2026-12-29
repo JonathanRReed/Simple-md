@@ -86,9 +86,11 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
         let file=store.open(path) catch { _ => { return p.tell("Could not open this image.") } }
         if !allowed(o,file.resolved) { return p.tell("Could not open this image.") }
         let parts=name_of(file.resolved).split(".")
+        if parts.len()<2 { return p.tell("Unsupported image type.") }
         ext=parts[parts.len()-1].lower()
         let supported=for kind in ["png","jpg","jpeg","gif","webp","svg","avif","heic","tiff"] { if kind==ext { break true } } else { false }
         if !supported { return p.tell("Unsupported image type.") }
+        if file.bytes.is_empty() { return p.tell("Could not open this image.") }
         if file.bytes.len()>IMAGE_BYTES { return p.tell("Images must be 25 MiB or smaller.") }
         if site!="" && file.resolved.starts_with("$site/public/") {
             let url=asset_url(file.resolved[site.len()+7..file.resolved.len()].clone())
