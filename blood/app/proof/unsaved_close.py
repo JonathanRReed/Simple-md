@@ -23,16 +23,21 @@ import time
 assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
 repo_blood = Path(__file__).resolve().parents[2]
+is_windows = sys.platform == "win32"
+
+
+def pstr(p):
+    return p.as_posix() if is_windows else str(p)
 
 
 def run_drive(root, actions, args=(), stdin_bytes=b"", autosave=True, home=None, guard=None, expected_rc=0):
     h = home or (root / f"home_{time.monotonic_ns()}")
     h.mkdir(parents=True, exist_ok=True)
     if not (h / "config").exists():
-        (h / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n")
+        (h / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n", encoding="utf-8")
     g = guard or root
     steps = root / f"steps_{time.monotonic_ns()}"
-    steps.write_text("\n".join(actions) + "\n")
+    steps.write_text("\n".join(actions) + "\n", encoding="utf-8")
     env = dict(
         os.environ,
         SIMPLEMD_BLOOD_HOME=str(h),
@@ -116,7 +121,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "source-bytes Hello untitled",
                 # Save with valid Save As writes file and closes tab
                 "close-choice save",
-                f"panel {saved_as}",
+                f"panel {pstr(saved_as)}",
                 "menu 101",
                 "reader-idle",
                 "close-asked Save changes to “Untitled”?",
@@ -131,37 +136,38 @@ with tempfile.TemporaryDirectory() as tmp:
         assert saved_as.read_bytes() == b"Hello untitled", saved_as.read_bytes()
         assert read_drafts(g1) == [], read_drafts(g1)
 
-        # Save As to a read-only folder fails on disk -> tab MUST stay open!
-        d1f = root / f"untitled_save_fail_{autosave}"
-        g1f = d1f / "guard"
-        ro_dir = g1f / "readonly"
-        ro_dir.mkdir(parents=True)
-        ro_target = ro_dir / "blocked.md"
-        ro_dir.chmod(0o500)
-        try:
-            run_drive(
-                d1f,
-                [
-                    "menu 3",
-                    "reader-idle",
-                    "type Must survive failed Save As",
-                    "reader-idle",
-                    "close-choice save",
-                    f"panel {ro_target}",
-                    "menu 101",
-                    "reader-idle",
-                    "close-asked Save changes to “Untitled”?",
-                    "tab-count 2",
-                    "source-bytes Must survive failed Save As",
-                ],
-                autosave=autosave,
-                home=d1f / "home",
-                guard=g1f,
-            )
-            assert not ro_target.exists()
-            assert read_drafts(g1f) == [b"Must survive failed Save As"], read_drafts(g1f)
-        finally:
-            ro_dir.chmod(0o700)
+        # Save As to a read-only folder fails on disk -> tab MUST stay open! (POSIX chmod)
+        if not is_windows:
+            d1f = root / f"untitled_save_fail_{autosave}"
+            g1f = d1f / "guard"
+            ro_dir = g1f / "readonly"
+            ro_dir.mkdir(parents=True)
+            ro_target = ro_dir / "blocked.md"
+            ro_dir.chmod(0o500)
+            try:
+                run_drive(
+                    d1f,
+                    [
+                        "menu 3",
+                        "reader-idle",
+                        "type Must survive failed Save As",
+                        "reader-idle",
+                        "close-choice save",
+                        f"panel {pstr(ro_target)}",
+                        "menu 101",
+                        "reader-idle",
+                        "close-asked Save changes to “Untitled”?",
+                        "tab-count 2",
+                        "source-bytes Must survive failed Save As",
+                    ],
+                    autosave=autosave,
+                    home=d1f / "home",
+                    guard=g1f,
+                )
+                assert not ro_target.exists()
+                assert read_drafts(g1f) == [b"Must survive failed Save As"], read_drafts(g1f)
+            finally:
+                ro_dir.chmod(0o700)
 
         # Close window + Don't Save deletes recovery file only after click
         d1b = root / f"untitled_discard_{autosave}"
@@ -169,7 +175,7 @@ with tempfile.TemporaryDirectory() as tmp:
         g1b.mkdir(parents=True)
         h1b = d1b / "home"
         h1b.mkdir(parents=True)
-        (h1b / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n")
+        (h1b / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n", encoding="utf-8")
         marker = d1b / "before_click.png"
         done = g1b / ".writer-done"
         steps = d1b / "steps"
@@ -178,7 +184,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "reader-idle",
             "type Discard me on close window",
             "reader-idle",
-            f"shot {marker}",
+            f"shot {pstr(marker)}",
             "wait-for-writer",
             "close-choice discard",
             "close-window",
@@ -187,7 +193,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "tab-count 0",
             "menu 7",
             "quit?",
-        ]) + "\n")
+        ]) + "\n", encoding="utf-8")
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(h1b), SIMPLEMD_BLOOD_EDIT_ONLY=str(g1b), SIMPLEMD_BLOOD_DRAW="cpu")
         with subprocess.Popen([exe, "--headless-drive", steps], env=env, stderr=subprocess.PIPE) as p:
             until(p, marker)
@@ -227,7 +233,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "close-asked Save changes to “piped.md”?",
             "tab-count 1",
             "close-choice save",
-            f"panel {out2}",
+            f"panel {pstr(out2)}",
             "menu 101",
             "reader-idle",
             "close-asked Save changes to “piped.md”?",
@@ -282,7 +288,7 @@ with tempfile.TemporaryDirectory() as tmp:
     g3.mkdir(parents=True)
     h3 = d3 / "home"
     h3.mkdir(parents=True)
-    (h3 / "config").write_text("autosave = true\n")
+    (h3 / "config").write_text("autosave = true\n", encoding="utf-8")
     bound = g3 / "new-draft.md"
     marker3 = d3 / "m3.png"
     done3 = g3 / ".writer-done"
@@ -292,7 +298,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "writing-select 0 0",
         "type Bound text",
         "reader-idle",
-        f"shot {marker3}",
+        f"shot {pstr(marker3)}",
         "wait-for-writer",
         # Intervening file now exists at `bound`: Save must refuse and tab must stay open!
         "close-choice save",
@@ -301,7 +307,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "close-asked Save changes to “new-draft.md”?",
         "tab-count 1",
         "source-bytes Bound text",
-    ]) + "\n")
+    ]) + "\n", encoding="utf-8")
     env3 = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(h3), SIMPLEMD_BLOOD_EDIT_ONLY=str(g3), SIMPLEMD_BLOOD_DRAW="cpu")
     with subprocess.Popen([exe, "--headless-drive", steps3, str(bound)], env=env3, stderr=subprocess.PIPE) as p:
         until(p, marker3)
@@ -367,73 +373,74 @@ with tempfile.TemporaryDirectory() as tmp:
     print("3. Bound draft close (intervening file refused, Save writes bound path, Don't Save) passed.", flush=True)
 
     # ------------------------------------------------------------------
-    # 4. Don't Save when recovery deletion fails (.drafts locked 0500):
+    # 4. Don't Save when recovery deletion fails (.drafts locked 0500, POSIX):
     #    - Reason is shown
     #    - Note does not come back over anything on relaunch
     #    - Stale draft is removed once .drafts becomes writable again
     # ------------------------------------------------------------------
-    d4 = root / "discard_fail"
-    g4 = d4 / "guard"
-    g4.mkdir(parents=True)
-    h4 = d4 / "home"
-    h4.mkdir(parents=True)
-    (h4 / "config").write_text("autosave = true\n")
-    peer4 = g4 / "Peer.md"
-    peer4.write_text("Peer content")
-    marker4 = d4 / "m4.png"
-    done4 = g4 / ".writer-done"
-    steps4 = d4 / "steps4"
-    steps4.write_text("\n".join([
-        f"open {peer4}",
-        "reader-idle",
-        "menu 3",
-        "reader-idle",
-        "type Never resurrect this discarded text",
-        "reader-idle",
-        f"shot {marker4}",
-        "wait-for-writer",
-        "close-choice discard",
-        "menu 101",
-        "reader-idle",
-        "close-asked Save changes to “Untitled”?",
-        "tab-count 1",
-        "cleanup-error-contains recovery draft",
-        "menu 7",
-        "quit?",
-    ]) + "\n")
-    env4 = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(h4), SIMPLEMD_BLOOD_EDIT_ONLY=str(g4), SIMPLEMD_BLOOD_DRAW="cpu")
-    drafts4 = g4 / ".drafts"
-    try:
-        with subprocess.Popen([exe, "--headless-drive", steps4], env=env4, stderr=subprocess.PIPE) as p:
-            until(p, marker4)
-            assert list(drafts4.glob("draft-*.smd"))
-            drafts4.chmod(0o500)
-            done4.touch()
-            rc = p.wait(timeout=20)
-            err4 = p.stderr.read().decode("utf-8", "replace")
-            assert rc == 0 and "FAILED" not in err4, (rc, err4[-800:])
-            assert "recovery draft" in err4.lower(), err4[-800:]
-        # Relaunch while .drafts is still locked: discarded note MUST NOT come back!
-        run_drive(
-            d4,
-            [f"open {peer4}", "reader-idle", "tab-count 1", "source-bytes Peer content", "menu 7", "quit?"],
-            autosave=True,
-            home=h4,
-            guard=g4,
-        )
-        # Unlock .drafts and relaunch: retired stale draft is cleaned up automatically.
-        drafts4.chmod(0o700)
-        run_drive(
-            d4,
-            [f"open {peer4}", "reader-idle", "tab-count 1", "source-bytes Peer content", "menu 7", "quit?"],
-            autosave=True,
-            home=h4,
-            guard=g4,
-        )
-        assert not list(drafts4.glob("draft-*.smd")), list(drafts4.glob("draft-*.smd"))
-    finally:
-        if drafts4.exists():
+    if not is_windows:
+        d4 = root / "discard_fail"
+        g4 = d4 / "guard"
+        g4.mkdir(parents=True)
+        h4 = d4 / "home"
+        h4.mkdir(parents=True)
+        (h4 / "config").write_text("autosave = true\n", encoding="utf-8")
+        peer4 = g4 / "Peer.md"
+        peer4.write_text("Peer content", encoding="utf-8")
+        marker4 = d4 / "m4.png"
+        done4 = g4 / ".writer-done"
+        steps4 = d4 / "steps4"
+        steps4.write_text("\n".join([
+            f"open {pstr(peer4)}",
+            "reader-idle",
+            "menu 3",
+            "reader-idle",
+            "type Never resurrect this discarded text",
+            "reader-idle",
+            f"shot {pstr(marker4)}",
+            "wait-for-writer",
+            "close-choice discard",
+            "menu 101",
+            "reader-idle",
+            "close-asked Save changes to “Untitled”?",
+            "tab-count 1",
+            "cleanup-error-contains recovery draft",
+            "menu 7",
+            "quit?",
+        ]) + "\n", encoding="utf-8")
+        env4 = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(h4), SIMPLEMD_BLOOD_EDIT_ONLY=str(g4), SIMPLEMD_BLOOD_DRAW="cpu")
+        drafts4 = g4 / ".drafts"
+        try:
+            with subprocess.Popen([exe, "--headless-drive", steps4], env=env4, stderr=subprocess.PIPE) as p:
+                until(p, marker4)
+                assert list(drafts4.glob("draft-*.smd"))
+                drafts4.chmod(0o500)
+                done4.touch()
+                rc = p.wait(timeout=20)
+                err4 = p.stderr.read().decode("utf-8", "replace")
+                assert rc == 0 and "FAILED" not in err4, (rc, err4[-800:])
+                assert "recovery draft" in err4.lower(), err4[-800:]
+            # Relaunch while .drafts is still locked: discarded note MUST NOT come back!
+            run_drive(
+                d4,
+                [f"open {pstr(peer4)}", "reader-idle", "tab-count 1", "source-bytes Peer content", "menu 7", "quit?"],
+                autosave=True,
+                home=h4,
+                guard=g4,
+            )
+            # Unlock .drafts and relaunch: retired stale draft is cleaned up automatically.
             drafts4.chmod(0o700)
+            run_drive(
+                d4,
+                [f"open {pstr(peer4)}", "reader-idle", "tab-count 1", "source-bytes Peer content", "menu 7", "quit?"],
+                autosave=True,
+                home=h4,
+                guard=g4,
+            )
+            assert not list(drafts4.glob("draft-*.smd")), list(drafts4.glob("draft-*.smd"))
+        finally:
+            if drafts4.exists():
+                drafts4.chmod(0o700)
     print("4. Don't Save deletion failure shows reason and never resurrects discarded draft.", flush=True)
 
     # ------------------------------------------------------------------
@@ -466,13 +473,13 @@ with tempfile.TemporaryDirectory() as tmp:
             "reader-idle",
             "close-asked",
             # Empty bound draft
-            f"draft-open {empty_bound}",
+            f"draft-open {pstr(empty_bound)}",
             "reader-idle",
             "menu 101",
             "reader-idle",
             "close-asked",
             # Typed then cleared bound draft
-            f"draft-open {cleared_bound}",
+            f"draft-open {pstr(cleared_bound)}",
             "reader-idle",
             "type x",
             "reader-idle",
@@ -520,10 +527,10 @@ with tempfile.TemporaryDirectory() as tmp:
             "menu 3",
             "reader-idle",
             "type first-body",
-            f"draft-open {b2}",
+            f"draft-open {pstr(b2)}",
             "reader-idle",
             "type second-body",
-            f"draft-open {b3}",
+            f"draft-open {pstr(b3)}",
             "reader-idle",
             "type third-body",
             "reader-idle",
@@ -568,13 +575,13 @@ with tempfile.TemporaryDirectory() as tmp:
     run_drive(
         d6b,
         [
-            f"draft-open {o1}",
+            f"draft-open {pstr(o1)}",
             "reader-idle",
             "type alpha",
-            f"draft-open {o2}",
+            f"draft-open {pstr(o2)}",
             "reader-idle",
             "type beta",
-            f"open {keep_file}",
+            f"open {pstr(keep_file)}",
             "reader-idle",
             "close-choice cancel",
             "menu 184",  # Close Other Tabs (keeps Keep.md)
@@ -582,7 +589,7 @@ with tempfile.TemporaryDirectory() as tmp:
             "close-asked Save changes to “other1.md”?",
             # other1.md cancelled -> other2.md was never asked and both stay!
             "tab-count 3",
-            f"open {keep_file}",
+            f"open {pstr(keep_file)}",
             "reader-idle",
             "close-choice discard discard",
             "menu 184",
@@ -616,7 +623,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 "reader-idle",
                 "type Keep untitled on quit",
                 "stdin-open stdin.md Keep stdin on quit",
-                f"draft-open {b7}",
+                f"draft-open {pstr(b7)}",
                 "reader-idle",
                 "type Keep bound on quit",
                 "reader-idle",
@@ -654,25 +661,25 @@ with tempfile.TemporaryDirectory() as tmp:
     # ------------------------------------------------------------------
     # 8. Cross-platform dialog contract check (Mac, Linux, Windows).
     # ------------------------------------------------------------------
-    mac_src = (repo_blood / "app/native/settings.inc").read_text()
+    mac_src = (repo_blood / "app/native/settings.inc").read_text(encoding="utf-8")
     assert 'Save changes to “%@”?' in mac_src
     assert '[alert addButtonWithTitle:@"Save"].keyEquivalent = @"\\r"' in mac_src
     assert '[alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\\033"' in mac_src
     assert '[alert addButtonWithTitle:@"Don\'t Save"]' in mac_src
 
-    lin_src = (repo_blood / "app/linux/saving.inc").read_text()
+    lin_src = (repo_blood / "app/linux/saving.inc").read_text(encoding="utf-8")
     assert 'Save changes to \\xe2\\x80\\x9c%s\\xe2\\x80\\x9d?' in lin_src
     assert '"_Don\'t Save", 2, "_Cancel", 0, "_Save", 1' in lin_src
     assert 'gtk_dialog_set_default_response(GTK_DIALOG(alert), 1)' in lin_src
 
-    win_src = (repo_blood / "app/windows/saving.inc").read_text()
+    win_src = (repo_blood / "app/windows/saving.inc").read_text(encoding="utf-8")
     assert 'L"Save changes to \\u201C"' in win_src
     assert 'TaskDialogIndirect' in win_src
     assert 'TDF_ALLOW_DIALOG_CANCELLATION' in win_src
     assert 'L"&Save"' in win_src and 'L"Do&n\'t Save"' in win_src
     assert 'cfg.nDefaultButton = 101' in win_src
 
-    win_manifest = (repo_blood / "windows/app.manifest").read_text()
+    win_manifest = (repo_blood / "windows/app.manifest").read_text(encoding="utf-8")
     assert 'Microsoft.Windows.Common-Controls' in win_manifest
     print("8. Mac, Linux, and Windows native close dialog contracts verified.", flush=True)
 
