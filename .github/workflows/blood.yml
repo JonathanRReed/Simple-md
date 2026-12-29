@@ -105,6 +105,8 @@ jobs:
           ./linux/check-controls
           cc app/proof/linux_find.c $(pkg-config --cflags --libs glib-2.0 icu-i18n) -o build/linux-find
           ./build/linux-find
+          cc linux/saving_watch_test.c $(pkg-config --cflags --libs gtk+-3.0) -lpthread -o build/saving-watch-test
+          ./build/saving-watch-test
       - name: Upload Linux package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -308,6 +310,7 @@ jobs:
           mkdir -p "$dir"
           tar -C "$dir" -xzf build/simplemd-blood-linux-x86_64.tar.gz
           exe="$dir/simplemd-blood/bin/simplemd-blood"
+          ./linux/check_fsync_order.sh
           ./linux/saving-proofs 2000 "$exe"
 
   windows-build:
@@ -556,7 +559,14 @@ jobs:
           ./app/alone pkg fetch
       - name: Build Windows saving test binaries
         working-directory: blood
-        run: ./windows/store-tests store session bench
+        run: |
+          set -euo pipefail
+          ./windows/store-tests store session bench
+          clang-18 --target=x86_64-w64-windows-gnu -std=gnu17 -O2 -Wall -Werror \
+            windows/store_native_test.c pkg/store/native/windows.c \
+            -ladvapi32 -lbcrypt -o build/windows-store-tests/store_native_test.exe
+          x86_64-w64-mingw32-g++ -std=c++17 -O2 -static \
+            windows/saving_host_test.cpp -lcomdlg32 -o build/windows-store-tests/saving_host_test.exe
       - name: Upload Windows saving test binaries
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -567,6 +577,8 @@ jobs:
             blood/build/windows-store-tests/store-tests.exe
             blood/build/windows-store-tests/session-tests.exe
             blood/build/windows-store-tests/storebench.exe
+            blood/build/windows-store-tests/store_native_test.exe
+            blood/build/windows-store-tests/saving_host_test.exe
 
   windows-saving-proofs:
     if: github.ref == 'refs/heads/blood'
@@ -603,6 +615,18 @@ jobs:
           python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' $dest
           $exe = Join-Path $dest 'SimpleMD Blood\SimpleMD Blood.exe'
           if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
+          Write-Host '=== store_native_test.exe ==='
+          & '.\build\windows-store-tests\store_native_test.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host '=== test_exclusive_publish.py ==='
+          python -B windows/test_exclusive_publish.py build/windows-store-tests/store_native_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host '=== saving_host_test.exe ==='
+          & '.\build\windows-store-tests\saving_host_test.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host '=== ntfs_saving_tests.py ==='
+          python -B windows/ntfs_saving_tests.py $exe build/windows-store-tests/store_native_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B windows/saving-proofs.py 2000 --dir build/windows-store-tests --exe $exe
 
   macos-tests:
@@ -924,7 +948,7 @@ jobs:
           export SIMPLEMD_XVFB=1
           exe="$PWD/build/simplemd-blood/bin/simplemd-blood"
           status=0
-          for proof in app/proof/keyboard_desktop.py linux/app-access.py linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py; do
+          for proof in app/proof/close_dialogs.py app/proof/keyboard_desktop.py linux/app-access.py linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py; do
             echo "=== $proof ==="
             timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- bash -ec '
               if [[ "$1" == app/proof/* ]]; then
@@ -996,7 +1020,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $status = 0
-          foreach ($proof in 'app/proof/keyboard_desktop.py','windows/desktop_checks.py','app/proof/by_type.py') {
+          foreach ($proof in 'app/proof/close_dialogs.py','app/proof/keyboard_desktop.py','windows/desktop_checks.py','app/proof/by_type.py') {
             Write-Host "=== $proof ==="
             python -Bu $proof 'build\SimpleMD Blood\SimpleMD Blood.exe'
             if ($LASTEXITCODE -ne 0) { $status = 1 }
