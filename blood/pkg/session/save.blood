@@ -56,10 +56,18 @@ pub fn Session.due(s: Session, now: u64) -> bool {
 }
 
 priv fn Session.deadline(s: Session, now: u64) -> u64 {
-    if s.base is .None || !s.allowed || s.saved() || s.missing || s.held { return std.u64.MAX }
+    // The text is in its file. Only a look at a busy file can still be open.
+    if s.saved() { return if s.failure == .Some(.Busy) { s.save_retry ?? std.u64.MAX } else { std.u64.MAX } }
+    if s.base is .None || !s.allowed || s.missing || s.held { return std.u64.MAX }
     if s.state(now) == .Failed { return s.save_retry ?? std.u64.MAX }
     if s.state(now) != .Editing { return std.u64.MAX }
     std.num.min(s.last + 900, (s.dirty_since ?? s.last) + 5000)
+}
+
+/// The disk or another program was in the way. The text waits here and is saved a little later.
+fn Session.retry_later(mut s: Session, now: u64) {
+    s.save_retry = .Some(now + s.backoff)
+    s.backoff = std.num.min(s.backoff * 2, 30000)
 }
 
 pub fn Session.rebinding(s: Session) -> bool { s.destination.pending() && s.log_error is .None }
@@ -234,14 +242,18 @@ fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Dis
         let .Some(base) = job.base else { fail .InvalidPath }
         return store.move_unless_stopped(base,path,.Some(job.stop))?
     }
-    if job.approved is .Some(target) {
+    let file = if job.approved is .Some(target) {
         notice = store.save_unless_stopped(target,job.shot,.Some(job.stop))?
+        store.reopen(target)?
     } else if path.is_empty() {
         let .Some(base) = job.base else { fail .InvalidPath }
         notice = store.save_unless_stopped(base,job.shot,.Some(job.stop))?
         path = base.path.clone()
-    } else { store.create_snapshot(path,job.shot,.Some(job.stop))? }
-    let file = store.open(path)?
+        store.reopen(base)?
+    } else {
+        store.create_snapshot(path,job.shot,.Some(job.stop))?
+        store.open(path)?
+    }
     let at = 0u64
     let same = true
     job.shot.text().read_file() { part =>
@@ -472,12 +484,14 @@ pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> boo
     if w.source.load(.Acquire) != s.doc.source() { return false }
     s.notice_check(now)
     let changed = s.receive(w, false)
-    if changed && !s.failed_destination() && (s.failure == .Some(.Full) || s.failure == .Some(.Io)) {
-        s.save_retry = .Some(now + s.backoff)
-        s.backoff = std.num.min(s.backoff * 2, 30000)
+    if changed && !s.failed_destination() && (s.failure == .Some(.Full) || s.failure == .Some(.Io) || s.failure == .Some(.Busy)) {
+        s.retry_later(now)
     }
     changed = s.journal(w, now) || changed
-    if autosave && s.due(now) { return s.save(w, now, "") }
+    if s.due(now) && (autosave || s.saved()) {
+        s.save_retry = .None
+        return if s.saved() { s.check_disk(w) } else { s.save(w, now, "") }
+    }
     changed
 }
 

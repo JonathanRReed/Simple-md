@@ -132,7 +132,7 @@ fn inspect(move job: Write) -> Sample needs { store.Disk } {
 }
 
 fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
-    let file = store.open(base.path)?
+    let file = store.reopen(base)?
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
         // Only the capitals changed. The old name still opens this very file.
@@ -202,8 +202,14 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         .Ok(c) => move c
         .Err(e) => {
             if e == .Missing { s.missing = true }
-            if !s.failed_destination() { s.failure = .Some(e.clone()); s.save_retry = .None }
+            if !s.failed_destination() {
+                s.failure = .Some(e.clone())
+                s.save_retry = .None
+                if e == .Busy { s.retry_later(now) }
+            }
             queued(mut s, w, now)
+            // The file changed again during this check, so what the check found is old.
+            s.look_again(w)
             fail e
         }
     }
@@ -248,11 +254,15 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         s.save_retry = .None
     }
     queued(mut s, w, now)
+    s.look_again(w)
+    move update
+}
+
+fn Session.look_again(mut s: Session, w: Workers) {
     if s.recheck && s.incoming is .None && s.started is .None && s.alternate is .None && !s.checking {
         s.recheck = false
         let _ = s.check_disk(w)
     }
-    move update
 }
 
 /// The user's choice always refers to the bytes actually offered. store.save
