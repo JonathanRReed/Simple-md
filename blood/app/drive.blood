@@ -1323,7 +1323,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if rest=="down" && block<=at.linked_top { return false }
             if rest=="up" && block>=at.linked_top { return false }
             at.linked_top=block
-            return p.page.index.holding(anchor).i == block
+            let got=p.page.index.holding(anchor).i
+            if got!=block { std.sys.Stdio.eprintln("Preview block $got at $anchor, source block $block at $expected") }
+            return got==block
         }
         "handler" => {
             if !d.office.headless || d.office.guard=="" { return false }

@@ -69,6 +69,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             }
             p.editor.source.top = p.page.source_of(p.page.reading().0)
         }
+        let revealing=p.editor.reveal
         p.layout_source(s.text(), s.tree(), s.place.selection, mut c)
         if p.editor.render_live() {
             s.place.top = p.page.source_of(p.page.reading().0)
@@ -89,6 +90,18 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
                 // A late image drops the laid-out blocks even when the
                 // preview owns the scroll position after Back.
                 while !p.page.settle(s.tree(),s.text()) {}
+                // Jumping to the last line can put that line alone at the top
+                // of Source. The reader fills from the bottom instead. Bring
+                // the preceding source lines back while keeping the caret visible.
+                if revealing && !p.editor.preview_leads && p.page.offset()+1.0>=p.page.most() {
+                    let anchor=p.page.source_of(p.page.reading().0)
+                    if anchor<s.place.top {
+                        p.editor.source.top=anchor
+                        p.editor.reveal=true
+                        p.layout_source(s.text(),s.tree(),s.place.selection,mut c)
+                        s.place.top=p.editor.source.top
+                    }
+                }
             }
         }
     } else {
