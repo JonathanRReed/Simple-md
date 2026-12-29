@@ -117,3 +117,18 @@ test "HTML MDX literal code in metadata and table types stays distinct from pros
         assert !html.contains("<Bus")
     }
 }
+
+test "HTML MDX literal code properties become complete preformatted blocks" {
+    let source="Introduction.\n\n<Code code={`# First\n\nNext <div>`} lang='md' title='route.md' />\n\nEnd."
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state), NoImages } {
+        let html=html_article(tree,doc.text(),"/example",[],false)
+        assert html.contains("<code>route.md</code>") && html.contains("<pre><code")
+        assert html.contains("# First\n\nNext &lt;div&gt;</code></pre>") && html.contains("End.")
+    }
+}

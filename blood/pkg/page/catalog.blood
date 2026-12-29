@@ -20,9 +20,19 @@ fn Shown.literal_runs(mut out: Shown,d: [u8],from: u64) {
 // field keeps the original component visible instead of inventing a partial row.
 fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
     let label=c.captions.get_view(at) ?? { return .None }
-    if label.records=="" { return .None }
+    let sample=label.preview=="Source" && label.excerpt!="" && label.file=="" &&
+        label.description is .None && label.hint=="" && (label.title is .None || label.tab!="")
+    if label.records=="" && !sample { return .None }
     let i=c.last_start(at)
     if i==0 || c.frames[i-1].after!=at+trimmed(src).len() || c.frames[i-1].body!=c.frames[i-1].after { return .None }
+    if sample {
+        // Only an entire standalone tag may become a block. Inline
+        // examples must leave their surrounding sentence intact.
+        let out=Shown.new()
+        out.add(label.excerpt,at,c.frames[i-1].after-at,Look { to:0,bits:0 })
+        out.pieces.push(Piece { from:0,to:out.here(),part:.Code { filename:label.tab.clone(),language:"",first:true,last:true } })
+        return .Some(move out)
+    }
     let key=label.records
     let local: Map<str,str>=Map.new()
     let models=src.starts_with("<ProviderModelsTable")
