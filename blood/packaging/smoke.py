@@ -1,0 +1,155 @@
+"""Open an actual note through each packaged command in a disposable profile."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+win = sys.platform == "win32"
+mac = sys.platform == "darwin"
+build = Path("build").resolve()
+desktop = "com.jonathanrreed.simplemd-blood.desktop"
+
+
+def run(*args):
+    return subprocess.run(args, check=True, timeout=90)
+
+
+def size(paths):
+    # A Windows command is a second name for the same NTFS file.
+    return sum({p.stat().st_ino:p.stat().st_size for p in paths if p.is_file() and not p.is_symlink()}.values())
+
+
+def check(command, archive, paths):
+    print(archive.name, "download", archive.stat().st_size, "installed", size(paths), flush=True)
+    assert b"simplemd-blood " in subprocess.check_output([command, "--version"], timeout=10)
+    run(command, "--window-drive", steps, "--wait", note)
+    kept()
+
+
+def kept():
+    assert note.read_bytes() == b"Ferry"
+    assert config.read_bytes() == b"# Keep this setting\nmode = source\n"
+    assert draft.read_bytes() == b"Unfinished"
+
+
+def linux():
+    archive = build/"simplemd-blood-linux-x86_64.tar.gz"
+    package = build/"simplemd-blood-linux-x86_64.deb"
+    shutil.unpack_archive(archive, root)
+    app = root/"simplemd-blood"
+    prefix = root/".local"
+    data = prefix/"share"
+    command = prefix/"bin/simplemd-blood"
+    for folder, path in [(app, app/"bin/simplemd-blood"), (prefix, command)]:
+        if folder == prefix:
+            run(app/"install")
+        entry = folder/"share/applications"/desktop
+        run("desktop-file-validate", entry)
+        assert "text/markdown;" in entry.read_text()
+        assert (folder/"share/icons/hicolor/scalable/apps/simplemd-blood.svg").is_file()
+        check(path, archive, folder.rglob("*"))
+    run(prefix/"lib/simplemd-blood/uninstall")
+    assert not [p for p in prefix.rglob("*") if p.is_symlink() or (p.is_file() and p.name!="mimeinfo.cache")]
+    shutil.rmtree(app)
+    kept()
+    run("sudo", "apt-get", "install", "-y", "--no-install-recommends", package)
+    files = [Path(p) for p in subprocess.check_output(["dpkg","-L","simplemd-blood"],text=True).splitlines()]
+    files = [p for p in files if p.is_file()]
+    assert Path("/usr/share/applications", desktop) in files
+    assert Path("/usr/share/icons/hicolor/scalable/apps/simplemd-blood.svg") in files
+    check("/usr/bin/simplemd-blood", package, files)
+    run("sudo", "dpkg", "--purge", "simplemd-blood")
+    assert not any(p.exists() for p in files)
+    assert not (root/".config/mimeapps.list").exists()
+    kept()
+
+
+def windows():
+    import winreg
+    def value(key,name):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as k:
+                return winreg.QueryValueEx(k,name)
+        except FileNotFoundError:
+            return None
+    def path():
+        return value("Environment","Path")
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\com.jonathanrreed.simplemd-blood"
+    default = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.md\UserChoice"
+    before, association = path(), value(default,"ProgId")
+    folder = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
+    shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk"
+    assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
+    archive = build/"SimpleMD-Blood-Wine.zip"
+    shutil.unpack_archive(archive,root)
+    portable = root/"SimpleMD Blood"
+    check(portable/"SimpleMD Blood.exe",archive,portable.rglob("*"))
+    shutil.rmtree(portable)
+    setup = build/"SimpleMD-Blood-Setup.exe"
+    for i in range(2):
+        run(setup,"/S")
+        assert shortcut.is_file() and Path(value(key,"InstallLocation")[0]) == folder
+        assert path()[0].split(";").count(str(folder/"bin")) == 1
+        assert value(default,"ProgId") == association
+        check(folder/"bin/simplemd-blood.exe",setup,[*folder.rglob("*"),shortcut])
+    run(folder/"Uninstall.exe","/S")
+    for i in range(100):
+        if not folder.exists(): break
+        time.sleep(.1)
+    assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
+    assert before == path() and value(default,"ProgId") == association
+    kept()
+
+
+def darwin():
+    app = root/"SimpleMD Blood.app"
+    for suffix in ("zip","dmg"):
+        archive = build/("SimpleMD-Blood."+suffix)
+        if suffix=="zip":
+            run("ditto","-x","-k",archive,root)
+        else:
+            mount = root/"volume"
+            run("hdiutil","attach","-readonly","-nobrowse","-mountpoint",mount,archive)
+            try:
+                assert (mount/"Applications").readlink() == Path("/Applications")
+                run("ditto",mount/app.name,app)
+            finally:
+                run("hdiutil","detach",mount)
+        run("codesign","--verify","--strict",app)
+        binary = app/"Contents/MacOS/simplemd-blood"
+        run(binary,"--install-command",root/"bin")
+        command = root/"bin/simplemd-blood"
+        assert command.samefile(binary)
+        check(command,archive,app.rglob("*"))
+        command.unlink()
+        command.parent.rmdir()
+        shutil.rmtree(app)
+        assert not app.exists() and not command.is_symlink()
+        kept()
+
+
+if win or mac:
+    assert os.environ.get("GITHUB_ACTIONS")=="true"
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()/"Home Café"
+    profile = root/".config/simplemd-blood"
+    profile.mkdir(parents=True)
+    os.environ.update(HOME=str(root), SIMPLEMD_BLOOD_HOME=str(profile),
+                      SIMPLEMD_BLOOD_EDIT_ONLY=str(root), XDG_DATA_HOME=str(root/".local/share"))
+    cfg = profile/"drafts"
+    cfg.mkdir()
+    draft = cfg/"retained.txt"
+    draft.write_bytes(b"Unfinished")
+    config = profile/"config"
+    config.write_bytes(b"# Keep this setting\nmode = source\n")
+    note = root/"My note.md"
+    note.write_bytes(b"Ferry")
+    steps = root/"steps"
+    steps.write_text("wait-source\nsource-bytes Ferry\nmenu 7\nquit?\n")
+    if win: windows()
+    elif mac: darwin()
+    else: linux()
+    print("Removal kept the note, settings and draft.")

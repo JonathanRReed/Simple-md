@@ -113,7 +113,9 @@ jobs:
           name: simplemd-blood-linux-x86_64
           if-no-files-found: error
           retention-days: 7
-          path: blood/build/simplemd-blood-linux-x86_64.tar.gz
+          path: |
+            blood/build/simplemd-blood-linux-x86_64.tar.gz
+            blood/build/simplemd-blood-linux-x86_64.deb
 
       - name: Get the previous portable build's source
         if: inputs.check_upgrade
@@ -357,7 +359,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 lld-18 gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
-            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev cmake rsync python3-pil dpkg-dev
+            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev cmake rsync python3-pil dpkg-dev nsis
       - name: Cache static MinGW libcurl
         id: cache-curl
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -396,6 +398,40 @@ jobs:
             windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp \
             -o build/provider.exe "$MINGW_CURL/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -lwindowscodecs \
             -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -lole32 -luuid -lshlwapi -lgdi32 -lws2_32 -lbcrypt
+      - name: Check for Blood signing credentials
+        id: signing
+        env:
+          AVAILABLE: ${{ secrets.BLOOD_SIGNPATH_API_TOKEN != '' && vars.BLOOD_SIGNING == 'enabled' }}
+        run: |
+          echo "available=$AVAILABLE" >> "$GITHUB_OUTPUT"
+          if [[ "$AVAILABLE" != true ]]; then echo 'Skipping Windows signing. Blood SignPath credentials or approval are missing.'; fi
+      - name: Stage Windows packages for approval
+        if: steps.signing.outputs.available == 'true'
+        id: unsigned
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: blood-signpath-input
+          path: blood/build/SimpleMD-Blood-*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Request Windows signing for the installer and portable app
+        if: steps.signing.outputs.available == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3
+        with:
+          api-token: ${{ secrets.BLOOD_SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.BLOOD_SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.BLOOD_SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.BLOOD_SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.BLOOD_SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: blood/build/signed
+      - name: Use both approved Windows packages
+        if: steps.signing.outputs.available == 'true'
+        working-directory: blood/build
+        run: |
+          mv signed/SimpleMD-Blood-Setup.exe .
+          mv signed/SimpleMD-Blood-Wine.zip .
       - name: Upload Windows x64 package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -404,6 +440,7 @@ jobs:
           retention-days: 7
           path: |
             blood/build/SimpleMD-Blood-Wine.zip
+            blood/build/SimpleMD-Blood-Setup.exe
             blood/build/services.exe
             blood/build/provider.exe
             blood/build/windows-find.exe
@@ -816,6 +853,16 @@ jobs:
           xcrun clang -std=c23 -fobjc-arc -framework Cocoa app/proof/find_layout.m -o build/find_layout
           ./build/find_layout
           xcrun clang -fobjc-arc -framework PDFKit -framework CoreGraphics app/proof/read_pdf.m -o build/read_pdf
+      - name: Prepare the disk image and ZIP on GitHub
+        working-directory: blood
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          BLOOD_SIGN_IDENTITY: ${{ vars.BLOOD_SIGNING == 'enabled' && secrets.BLOOD_SIGN_IDENTITY || '' }}
+          BLOOD_NOTARY_PROFILE: ${{ vars.BLOOD_NOTARY_PROFILE }}
+        run: ./packaging/mac
+      - name: Install, open and remove both Mac downloads
+        working-directory: blood
+        run: python3 packaging/smoke.py
       - name: Archive macOS bundle and PDF verifier
         working-directory: blood/build
         run: tar -czf simplemd-blood-macos-arm64.tar.gz "SimpleMD Blood.app" read_pdf
@@ -825,7 +872,10 @@ jobs:
           name: simplemd-blood-macos-arm64
           if-no-files-found: error
           retention-days: 7
-          path: blood/build/simplemd-blood-macos-arm64.tar.gz
+          path: |
+            blood/build/simplemd-blood-macos-arm64.tar.gz
+            blood/build/SimpleMD-Blood.zip
+            blood/build/SimpleMD-Blood.dmg
 
   macos-proofs:
     name: macOS headless proofs ${{ matrix.shard }}
@@ -938,6 +988,14 @@ jobs:
             libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
             fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji
           tar -xzf build/simplemd-blood-linux-x86_64.tar.gz -C build
+      - name: Install, open and remove the Linux tar and Debian package
+        run: |
+          xvfb-run -a -s '-screen 0 1680x1100x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 packaging/smoke.py
+          '
       - name: Work in a normal window on a private X server
         run: |
           SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
@@ -1016,6 +1074,8 @@ jobs:
         with:
           name: simplemd-blood-windows-x64
           path: blood/build
+      - name: Install, open and remove the Windows ZIP and per-user installer
+        run: python packaging/smoke.py
       - name: Work in a normal window on the Windows desktop
         run: |
           python -m pip install --quiet pillow pywin32 psutil
