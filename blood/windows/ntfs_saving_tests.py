@@ -247,7 +247,7 @@ def test_readonly_and_hidden(exe: Path):
         profile.mkdir()
         (profile / "config").write_text("autosave = false\n", encoding="utf-8")
         script = root / "ro-steps"
-        script.write_text(f"open {ro}\nmenu 51\ntype blocked\nsay\nmenu 52\nsay\n", encoding="utf-8")
+        script.write_text(f"open {ro}\nmenu 51\ntype blocked\nsay\nwait-for-writer\nmenu 52\nmenu 7\nsay\n", encoding="utf-8")
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), MAC_SLOT_HELD="windows")
         with subprocess.Popen([str(exe), "--headless-drive", str(script)], env=env, stderr=subprocess.PIPE, text=True) as p:
             lines = []
@@ -255,6 +255,7 @@ def test_readonly_and_hidden(exe: Path):
                 lines.append(line)
                 if line.startswith("windows "):
                     assert kernel32.SetFileAttributesW(str(ro), FILE_ATTRIBUTE_READONLY)
+                    (root / ".writer-done").touch()
                     break
             out = "".join(lines) + p.communicate(timeout=20)[1]
             assert p.returncode == 0, out
@@ -310,7 +311,7 @@ k32.CloseHandle(h)
                 profile.mkdir()
                 (profile / "config").write_text("autosave = false\n", encoding="utf-8")
                 script = root / "steps"
-                tail = "menu 7\nquit?\n" if expect_save else ""
+                tail = "menu 7\nquit?\n" if expect_save else "menu 7\nsay\n"
                 script.write_text(f"open {note}\nmenu 51\ntype delta-\nsay\nwait-for-writer\nmenu 52\nsay\n{tail}", encoding="utf-8")
                 env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), MAC_SLOT_HELD="windows")
                 holder = None
