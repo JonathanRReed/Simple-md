@@ -85,11 +85,12 @@ int main(int argc,const char **argv) {
             ApplyResult result=applyUpdate((__bridge void *)app,performStep,restart);
             safeToDiscard=candidateCanBeRemoved(result);
             if(result==Restored || result==OldStartFailed || result==RestoreFailed) {
+                [NSApplication sharedApplication];
                 NSAlert *alert=[NSAlert new];
                 alert.messageText=@"SimpleMD Blood could not finish the update.";
                 if(result==RestoreFailed) alert.informativeText=[NSString stringWithFormat:@"Your previous version is in %@.",work.path];
                 else if(result==OldStartFailed) alert.informativeText=@"Your previous version is back in place. Open it from Applications.";
-                else alert.informativeText=[NSString stringWithFormat:@"SimpleMD Blood reopened version %@.",from];
+                else alert.informativeText=[NSString stringWithFormat:@"Version %@ is back in place. If it doesn’t open, start it from Applications.",from];
                 [alert runModal];
                 return 1;
             }

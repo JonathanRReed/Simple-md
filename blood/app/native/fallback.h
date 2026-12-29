@@ -15,7 +15,15 @@ static void clearReceipt(NSURL *work) {
 static BOOL retireFallback(NSURL *app) {
     NSURL *work=fallbackFolder(app);
     NSURL *backup=[work URLByAppendingPathComponent:app.lastPathComponent];
-    if(![NSFileManager.defaultManager trashItemAtURL:backup resultingItemURL:nil error:nil]) return NO;
+    if(![NSFileManager.defaultManager trashItemAtURL:backup resultingItemURL:nil error:nil]) {
+        // This version has already confirmed startup. Let a later start
+        // retry cleanup instead of waiting forever for a helper that exited.
+        NSURL *marker=[work URLByAppendingPathComponent:@"pending.plist"];
+        NSMutableDictionary *pending=[[NSDictionary dictionaryWithContentsOfURL:marker error:nil] mutableCopy];
+        pending[@"restart"]=@(NO);
+        [pending writeToURL:marker error:nil];
+        return NO;
+    }
     clearReceipt(work);
     return YES;
 }
