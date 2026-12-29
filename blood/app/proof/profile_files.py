@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if os.name != "nt":
         assert before_mode == 0o640, oct(before_mode)
     (w_home / "config").symlink_to(real_cfg)
-    steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\n")
+    steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\nsay\n")
     rw = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
                         env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(w_home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
                         timeout=10)
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         os.chmod(ro_dir, 0o500)
     try:
-        steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\n")
+        steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\nsay\n")
         rro = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
                              env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(ro_dir), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
                              timeout=10)
@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory() as tmp:
     nul_home.mkdir()
     nul_bytes = b"autosave = false\nreading-font-size = 19\x00\n"
     (nul_home / "config").write_bytes(nul_bytes)
-    steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\n")
+    steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\nsay\n")
     rn = subprocess.run([sys.argv[1], "--headless-drive", steps], capture_output=True, text=True,
                         env=dict(os.environ, SIMPLEMD_BLOOD_HOME=str(nul_home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
                         timeout=10)
