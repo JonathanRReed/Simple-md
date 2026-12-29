@@ -114,7 +114,7 @@ extern "C" void sm_service_notice(const u8 *raw,size_t n) {
     });
 }
 extern "C" void sm_scheme_target(const u8 *raw,size_t n,u64 ticket) {
-    auto path=same_volume(wide(raw,n));
+    auto path=drive_name(wide(raw,n));
     string resolved;
     if (!path.empty()) {
         HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
@@ -123,7 +123,7 @@ extern "C" void sm_scheme_target(const u8 *raw,size_t n,u64 ticket) {
             BY_HANDLE_FILE_INFORMATION info;
             if (GetFileType(file)==FILE_TYPE_DISK && GetFileInformationByHandle(file,&info) &&
                 !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) {
-                auto real=final_path(file);
+                auto real=final_path(file,path);
                 std::replace(real.begin(),real.end(),L'/',L'\\');
                 resolved=slash(real);
             }
@@ -134,8 +134,8 @@ extern "C" void sm_scheme_target(const u8 *raw,size_t n,u64 ticket) {
 }
 extern "C" int64_t sm_local_target(const u8 *,size_t,const u8 *,size_t,u8 *,size_t);
 extern "C" u64 sm_old_profile(const u8 *raw,size_t n,u32 which,u8 *out,size_t cap) {
-    auto home=same_volume(wide(raw,n));
-    auto guard=env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    auto home=drive_name(wide(raw,n));
+    auto guard=environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
     bool proof=offscreen && !guard.empty() && home==guard && home.size()>13 && home.substr(home.size()-13)==L"/import-proof";
     if (proof) {
         if (home.empty()) return 0;
@@ -179,11 +179,11 @@ static bool same_command(const wstring &file,const wstring &dest) {
 // even when both names start with the same drive letter under Wine.
 extern "C" u32 sm_install_cli(const u8 *raw,size_t n) {
     auto file=executable();
-    wstring dir=n ? same_volume(wide(raw,n)) : wstring{};
+    wstring dir=n ? drive_name(wide(raw,n)) : wstring{};
     if (n && dir.empty()) return 1;
     if (!n) {
         if (auto profile=_wgetenv(L"SIMPLEMD_BLOOD_HOME")) {
-            auto p=same_volume(profile);
+            auto p=drive_name(profile);
             if (p.empty()) return 1;
             dir=p+L"/.local/bin";
         } else {

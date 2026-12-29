@@ -94,6 +94,11 @@ int main() {
     RECT r{20,20,1000,900};
     SendMessageW(s->hwnd, WM_DPICHANGED, MAKELONG(144,144), (LPARAM)&r);
     assert(s->scale == 1.5f);
+    // The picker and file drops use the same boundary. Keep the drive even
+    // when the selected file is on a different drive than the process.
+    assert(slash(L"c:\\West\\Plan.md") == "C:/West/Plan.md");
+    assert(slash(L"D:\\West\\Plan.md") == "D:/West/Plan.md");
+    assert(slash(L"\\\\server\\share\\Plan.md").empty());
     wchar_t path[32768];
     DWORD path_len = GetFullPathNameW(L"windows/note.md",32768,path,nullptr);
     assert(path_len && path_len<32768);
