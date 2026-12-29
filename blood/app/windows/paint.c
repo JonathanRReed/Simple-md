@@ -87,7 +87,7 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
         }
         for (unsigned i = 0; i < ni; i++) {
             IconRun q = icons[i];
-            if ((q.kind >> 7) != over || (uint64_t)q.byte_off + q.byte_len > len)
+            if ((q.kind >> 7) != over || (!names && q.byte_len) || (uint64_t)q.byte_off + q.byte_len > len)
                 continue;
             const char *nm = (const char *)(names + q.byte_off);
             size_t nl = q.byte_len;

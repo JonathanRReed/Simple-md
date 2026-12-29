@@ -414,6 +414,10 @@ int smd_claim(const char *s, size_t n) {
     if (fgetxattr(fd, "system.posix_acl_access", NULL, 0) >= 0) {
         close(fd);
         return -2;
+    } else if (errno != ENODATA && errno != EOPNOTSUPP && errno != ENOSYS) {
+        int e = error();
+        close(fd);
+        return e;
     }
     return fd;
 }
