@@ -1,0 +1,69 @@
+        if what=="count-mark" {
+            std.sys.Stdio.eprintln("measure $rest")
+            continue
+        }
+        if what=="prefix" || what=="supersede" {
+            let desk=std.hot.box_take<Desk>(id)
+            assert desk.office.headless && desk.office.guard.ends_with("/session-proof")
+            let path="${desk.office.guard}/Long.md"
+            assert desk.play(mut at,mut papers,"open",path,jobs)
+            let k=desk.driver_pane()
+            std.hot.box_put<Desk>(id,move desk)
+            // Admit one real worker message per frame. The worker itself runs normally.
+            let delivery:std.sync.Channel<News>=std.sync.Channel.new(2)
+            let part=news.recv() catch { _ => return 1 }
+            assert part.part && part.path==path
+            let turn=part.turn
+            let _=delivery.send(move part)
+            let _=round(id,mut papers,jobs,delivery,io,0)
+            let d=std.hot.box_take<Desk>(id)
+            let p:view Pane=d.panes[k]
+            let colors:Vec<page.Look>=[]
+            let text="const pier = 42"
+            assert p.ready && p.part && !p.stage.seen.words.is_empty() && p.page.len<=48000
+            for block in p.page.blocks {
+                let shown:view page.Shown=block.laid.shown
+                if shown.plain(0,shown.here())!=text { continue }
+                colors=shown.looks.clone()
+            }
+            assert colors.len()>1 && colors[0].ink!=0
+            std.sys.Stdio.eprintln("preview ${p.page.len} bytes ${p.page.blocks.len()} mounted ${colors.len()} styles")
+            let final=news.recv() catch { _ => return 1 }
+            assert !final.part && final.turn==turn && final.path==path
+            if what=="supersede" {
+                let other="${d.office.guard}/New.md"
+                d.panes[k].go_to(mut d.office,papers,other,.None,jobs)
+                let replacement=news.recv() catch { _ => return 1 }
+                assert replacement.path==other && replacement.turn!=turn
+                let _=delivery.send(move replacement)
+                std.hot.box_put<Desk>(id,move d)
+                let _=round(id,mut papers,jobs,delivery,io,0)
+                d=std.hot.box_take<Desk>(id)
+                assert d.panes[k].ready && !d.panes[k].part && d.panes[k].path==other
+            }
+            let _=delivery.send(move final)
+            std.hot.box_put<Desk>(id,move d)
+            let _=round(id,mut papers,jobs,delivery,io,0)
+            std.sync.Channel.close_drain(move delivery) { move msg => msg.close() }
+            let after=std.hot.box_take<Desk>(id)
+            let pane:view Pane=after.panes[k]
+            let i=paper_of(papers,pane.id) ?? { return 1 }
+            assert pane.ready && !pane.part && !pane.checking && !pane.stage.seen.words.is_empty()
+            if what=="supersede" {
+                assert pane.path=="${after.office.guard}/New.md" && same_file(papers[i].content(),b"Harbor")
+            } else {
+                let raw=std.sys.Fs.read_regular_bounded(path,2_000_000) ?? { return 1 }
+                assert pane.page.len==raw.len() && same_file(papers[i].content(),raw.view_of())
+                assert pane.page.blocks.len()<100 && pane.page.index.count>400
+                let matched=false
+                for block in pane.page.blocks {
+                    let shown:view page.Shown=block.laid.shown
+                    if shown.plain(0,shown.here())==text { matched=shown.looks==colors }
+                }
+                assert matched
+                std.sys.Stdio.eprintln("complete ${pane.page.len} bytes ${pane.page.blocks.len()} mounted of ${pane.page.index.count}")
+            }
+            std.hot.box_put<Desk>(id,move after)
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }

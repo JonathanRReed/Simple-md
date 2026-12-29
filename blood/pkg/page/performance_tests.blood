@@ -206,15 +206,15 @@ test "performance cross-block edits bypass prose growth and agree with a fresh p
         let six="Body paragraph 6 with [maybe][ref]."
         let five="Body paragraph 5 with [maybe][ref]."
         for (prefix,old,change) in [
-            ("",six,"Body paragraph 6.\n\n[ref]: https://resolved.example"),
-            ("",six,"Body paragraph 6[^1].\n\n[^1]: Footnote body."),
+            ("",six.clone(),"Body paragraph 6.\n\n[ref]: https://resolved.example"),
+            ("",six.clone(),"Body paragraph 6[^1].\n\n[^1]: Footnote body."),
             ("---\ntitle: Before\n---\n\n","Before","After"),
             ("","","---\ntitle: Added\n---\n\n"),
             ("","## Heading 6","## Heading 2"),
             ("## Foo\n\n## Foo 1\n\n","## Foo 1","## Bar"),
-            ("",five,"```ts\nconst unclosed = 1;"),
-            ("",five,"Body paragraph 5\n================"),
-            ("",five,"<details>\n<summary>Open</summary>")
+            ("",five.clone(),"```ts\nconst unclosed = 1;"),
+            ("",five.clone(),"Body paragraph 5\n================"),
+            ("",five.clone(),"<details>\n<summary>Open</summary>")
         ] {
             let raw="$prefix$base## Foo\n"
             let at=if old=="" { 0u64 } else { raw.find(old)? }
@@ -329,6 +329,6 @@ test "performance plain rendering while another page has a pending highlighted f
             assert started && plain && colored
         }
     }
-    std.sync.Channel.close_drain(move ready) { _ => () }
-    std.sync.Channel.close_drain(move resume) { _ => () }
+    std.sync.Channel.close_drain(move ready) { move _ => () }
+    std.sync.Channel.close_drain(move resume) { move _ => () }
 }

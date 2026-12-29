@@ -203,7 +203,7 @@ priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,cha
 // An ASCII letter at the end of an ordinary word cannot change the
 // footnote after it. Preserve the other paragraphs and their line breaks.
 // Leave structural changes and long, sliced paragraphs to replace_part.
-priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
+fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
     if delta.len()!=1 || changes.parts.len()!=1 || !changes.labels.is_empty() || !changes.lists.is_empty() ||
         p.facts.marks.len()>64 || !p.collapsed.is_empty() || p.index.count==0 ||
         p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
