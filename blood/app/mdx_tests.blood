@@ -34,3 +34,19 @@ test "MDX completion, indentation and paired edits stay within matched tags" {
         }
     }
 }
+
+test "MDX import worker honors time deadline and detects cycles on case-insensitive hosts" {
+    assert IMPORT_WORK_NS == 1500000000
+    let expired=ImportBudget { deadline:1 }
+    assert import_expired(expired)
+    let items=[page.Include { at:0,file:"a.md" }]
+    provide { Bell } {
+        fill_imports(mut items,"/tmp",mut expired)
+    }
+    assert expired.count==0 && items[0].preview is .None
+    if std.os.target_os()!=0u8 {
+        assert in_stack(["docs/Trip.mdx"],"docs/trip.mdx")
+    } else {
+        assert !in_stack(["docs/Trip.mdx"],"docs/trip.mdx") && in_stack(["docs/Trip.mdx"],"docs/Trip.mdx")
+    }
+}
