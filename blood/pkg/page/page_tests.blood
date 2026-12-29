@@ -333,3 +333,44 @@ test "deep split anchors inspect bounded mounted geometry and restore a fraction
         assert p.reading()==first
     }
 }
+
+test "page paint draws change highlights, left gutter bars and empty-document deletion marks" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let old = "Keep this line.\n\nOld second paragraph.\n"
+        let now = "Keep this line.\n\nNew second paragraph.\n"
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        p.marks = change_marks(old, now)
+        while !p.settle(tree, doc.text()) {}
+        let pic = Picture.new()
+        p.paint(mut pic)
+        let has_highlight = false
+        let has_gutter = false
+        for q in pic.quads {
+            if q.fill == solid(p.theme.select, OPAQUE) && q.at.w > 10.0 { has_highlight = true }
+            if q.fill == solid(p.theme.link, OPAQUE) && q.at.w == 3.0 { has_gutter = true }
+        }
+        assert has_highlight && has_gutter
+        // Empty document with a deletion mark still renders the deletion indicator.
+        let empty = text.Document.open([], text.Options {})?
+        defer empty.close()
+        let etree = markdown.parse("", markdown.Options.github())
+        defer etree.close()
+        let pe = new_page(etree, empty.text())
+        defer pe.forget_all()
+        pe.marks = change_marks("removed\n", "")
+        while !pe.settle(etree, empty.text()) {}
+        pe.paint(mut pic)
+        let has_deletion = false
+        for q in pic.quads {
+            if q.fill == solid(pe.theme.keyword, OPAQUE) { has_deletion = true }
+        }
+        assert has_deletion
+    }
+}
