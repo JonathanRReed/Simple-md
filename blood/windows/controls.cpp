@@ -3,10 +3,14 @@
 #include <cassert>
 #ifndef BEFORE
 #include "../app/shared/settings_tests.h"
+#include "share_test.inc"
 #endif
 int main() {
 #ifndef BEFORE
     check_panel_layout();
+    assert(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
+    sharing::check_share(GetDesktopWindow());
+    CoUninitialize();
     offscreen=true;
     sm_status_menu(1,2,1,2);
     auto menu=status_popup();

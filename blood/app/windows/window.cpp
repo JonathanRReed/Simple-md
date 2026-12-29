@@ -68,6 +68,7 @@ extern "C" void unavailable(const char *);
 #include "folders.inc"
 #include "services.inc"
 #include "status.inc"
+#include "share.inc"
 #include "saving.inc"
 
 // Only activation and New Window cross this boundary. File arguments stay
@@ -202,8 +203,10 @@ u64 blood_ui_close(u64 id) {
     blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
     if (active == id)
         active = 0;
-    if (auto s = surface(id); s && s->hwnd)
+    if (auto s = surface(id); s && s->hwnd) {
+        sharing::requests.erase(s->hwnd);
         DestroyWindow(s->hwnd);
+    }
     return windows.erase(id);
 }
 u8 *frame(u64 id, int *w, int *h, float *scale) {
@@ -478,8 +481,8 @@ void sm_menu(const u8 *title, size_t n, int, u32) {
 }
 void sm_menu_again(const u8 *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int tag, const u8 *title, size_t n, const u8 *key, size_t m, u32 mods) {
-    if (building == -1)
-        return;
+    if (building == -1) return;
+    if (tag==310 && !offscreen && !sharing::factory()) return;
     for (auto &[id, s] : windows)
         s.menu_dirty = true;
     auto code = wide(key, m);
