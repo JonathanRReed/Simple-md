@@ -69,17 +69,21 @@ typedef struct {
     int follow;
     int removed;
     wchar_t hint_drive;
+    int is_dir_lock;
+    DWORD lock_tid;
+    uint64_t lock_h1, lock_h2;
 } HandleSlot;
 
 static SRWLOCK slot_lock = SRWLOCK_INIT;
 static HandleSlot *slots;
 static size_t slot_cap;
 
-static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, int follow, wchar_t hint_drive) {
+static int slot_alloc_ex(HANDLE h, uint64_t device, uint64_t inode, int is_reader, int follow, wchar_t hint_drive,
+                         int is_dir_lock, DWORD lock_tid, uint64_t lock_h1, uint64_t lock_h2) {
     AcquireSRWLockExclusive(&slot_lock);
     for (size_t i = 1; i < slot_cap; i++) {
         if (!slots[i].h || slots[i].h == INVALID_HANDLE_VALUE) {
-            slots[i] = (HandleSlot){h, device, inode, is_reader, follow, 0, hint_drive};
+            slots[i] = (HandleSlot){h, device, inode, is_reader, follow, 0, hint_drive, is_dir_lock, lock_tid, lock_h1, lock_h2};
             ReleaseSRWLockExclusive(&slot_lock);
             return (int)i;
         }
@@ -94,9 +98,28 @@ static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, 
     size_t idx = slot_cap ? slot_cap : 1;
     slots = grown;
     slot_cap = next;
-    slots[idx] = (HandleSlot){h, device, inode, is_reader, follow, 0, hint_drive};
+    slots[idx] = (HandleSlot){h, device, inode, is_reader, follow, 0, hint_drive, is_dir_lock, lock_tid, lock_h1, lock_h2};
     ReleaseSRWLockExclusive(&slot_lock);
     return (int)idx;
+}
+
+static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, int follow, wchar_t hint_drive) {
+    return slot_alloc_ex(h, device, inode, is_reader, follow, hint_drive, 0, 0, 0, 0);
+}
+
+static int slot_thread_holds_dir_lock(DWORD tid, uint64_t h1, uint64_t h2) {
+    AcquireSRWLockShared(&slot_lock);
+    int held = 0;
+    for (size_t i = 1; i < slot_cap; i++) {
+        if (slots[i].h && slots[i].h != INVALID_HANDLE_VALUE &&
+            slots[i].is_dir_lock && slots[i].lock_tid == tid &&
+            slots[i].lock_h1 == h1 && slots[i].lock_h2 == h2) {
+            held = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&slot_lock);
+    return held;
 }
 
 static int slot_follow(int fd) {
@@ -146,7 +169,7 @@ static HANDLE slot_take(int fd) {
     HANDLE h = INVALID_HANDLE_VALUE;
     if ((size_t)fd < slot_cap && slots[fd].h) {
         h = slots[fd].h;
-        slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0, 0};
+        slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     }
     ReleaseSRWLockExclusive(&slot_lock);
     return h;
@@ -1542,4 +1565,157 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
         return fd;
     }
     return fd;
+}
+
+static uint32_t sha_rotr(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
+
+static void sha256_bytes(const uint8_t *msg, size_t len, uint8_t out[32]) {
+    static const uint32_t k[64] = {
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+    };
+    uint32_t h[8] = {
+        0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+        0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
+    };
+    uint64_t bitlen = (uint64_t)len * 8ULL;
+    size_t padded = ((len + 9 + 63) / 64) * 64;
+    uint8_t *buf = (uint8_t *)calloc(1, padded);
+    if (!buf) { memset(out, 0, 32); return; }
+    if (len) memcpy(buf, msg, len);
+    buf[len] = 0x80;
+    for (int i = 0; i < 8; i++) buf[padded - 1 - i] = (uint8_t)(bitlen >> (8 * i));
+    for (size_t off = 0; off < padded; off += 64) {
+        uint32_t w[64];
+        for (int i = 0; i < 16; i++) {
+            const uint8_t *p = buf + off + i * 4;
+            w[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+        }
+        for (int i = 16; i < 64; i++) {
+            uint32_t s0 = sha_rotr(w[i - 15], 7) ^ sha_rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            uint32_t s1 = sha_rotr(w[i - 2], 17) ^ sha_rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+        for (int i = 0; i < 64; i++) {
+            uint32_t S1 = sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t t1 = hh + S1 + ch + k[i] + w[i];
+            uint32_t S0 = sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+    }
+    free(buf);
+    for (int i = 0; i < 8; i++) {
+        out[i*4]   = (uint8_t)(h[i] >> 24);
+        out[i*4+1] = (uint8_t)(h[i] >> 16);
+        out[i*4+2] = (uint8_t)(h[i] >> 8);
+        out[i*4+3] = (uint8_t)(h[i]);
+    }
+}
+
+// Session-local named mutex derived from a SHA-256 hash of the canonical folder path.
+// No lock file on disk. Bounded 500 ms wait; WAIT_ABANDONED counts as obtained.
+int smd_lock_dir(const char *s, size_t n) {
+    wchar_t wdir[32768];
+    if (!to_wide_path(s, n, wdir, 32768, 0)) return -8;
+    HANDLE dh = CreateFileW(wdir, FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (dh == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+    BY_HANDLE_FILE_INFORMATION info;
+    memset(&info, 0, sizeof info);
+    if (!GetFileInformationByHandle(dh, &info)) {
+        DWORD e = GetLastError();
+        CloseHandle(dh);
+        return win_error(e);
+    }
+    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(dh);
+        return -7;
+    }
+    wchar_t final_w[32768];
+    size_t flen = handle_final_wide_path(dh, final_w, 32768);
+    CloseHandle(dh);
+    if (!flen || flen >= 32768) return -8;
+    const wchar_t *src = final_w;
+    size_t slen = flen;
+    if (slen >= 4 && src[0] == L'\\' && src[1] == L'\\' && src[2] == L'?' && src[3] == L'\\') {
+        src += 4;
+        slen -= 4;
+    }
+    wchar_t norm[32768];
+    if (slen >= 32768) return -8;
+    for (size_t i = 0; i < slen; i++) {
+        wchar_t c = src[i] == L'\\' ? L'/' : src[i];
+        norm[i] = towupper(c);
+    }
+    while (slen > 3 && norm[slen - 1] == L'/') slen--;
+    norm[slen] = 0;
+
+    char utf8_buf[65536];
+    int ulen = WideCharToMultiByte(CP_UTF8, 0, norm, (int)slen, utf8_buf, sizeof utf8_buf, NULL, NULL);
+    if (ulen <= 0) return -8;
+    uint8_t digest[32];
+    sha256_bytes((const uint8_t *)utf8_buf, (size_t)ulen, digest);
+    uint64_t h1 = 0, h2 = 0;
+    for (int i = 0; i < 8; i++) {
+        h1 = (h1 << 8) | digest[i];
+        h2 = (h2 << 8) | digest[8 + i];
+    }
+    DWORD tid = GetCurrentThreadId();
+    if (slot_thread_holds_dir_lock(tid, h1, h2)) {
+        // Win32 mutexes are recursive on the same thread; match POSIX flock per-handle timeout semantics.
+        Sleep(500);
+        return -6;
+    }
+    static const wchar_t hex[] = L"0123456789abcdef";
+    wchar_t mname[96];
+    const wchar_t *prefix = L"Local\\simplemd-dir-";
+    size_t plen = wcslen(prefix);
+    memcpy(mname, prefix, plen * sizeof(wchar_t));
+    for (int i = 0; i < 16; i++) {
+        mname[plen + i * 2] = hex[(digest[i] >> 4) & 0xF];
+        mname[plen + i * 2 + 1] = hex[digest[i] & 0xF];
+    }
+    mname[plen + 32] = 0;
+
+    // Default NULL security attributes set bInheritHandle = FALSE so child processes never inherit it.
+    HANDLE m = CreateMutexW(NULL, FALSE, mname);
+    if (!m) return win_error(GetLastError());
+    DWORD wr = WaitForSingleObject(m, 500);
+    if (wr == WAIT_OBJECT_0 || wr == WAIT_ABANDONED) {
+        int fd = slot_alloc_ex(m, 0, 0, 0, 0, 0, 1, tid, h1, h2);
+        if (fd < 0) {
+            ReleaseMutex(m);
+            CloseHandle(m);
+            return fd;
+        }
+        return fd;
+    }
+    if (wr == WAIT_TIMEOUT) {
+        CloseHandle(m);
+        return -6;
+    }
+    DWORD e = GetLastError();
+    CloseHandle(m);
+    return win_error(e);
+}
+
+int smd_unlock_dir(int fd) {
+    if (fd <= 0) return 0;
+    HANDLE m = slot_take(fd);
+    if (m == INVALID_HANDLE_VALUE) return 0;
+    ReleaseMutex(m);
+    return CloseHandle(m) ? 0 : win_error(GetLastError());
 }

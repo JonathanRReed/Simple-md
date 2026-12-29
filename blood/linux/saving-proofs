@@ -38,6 +38,9 @@ echo "=== 250,000 random three-way merges ==="
 echo "=== $stops forced SIGKILL stops ==="
 "$bench" "$stops"
 
+echo "=== 2,000 concurrent folder-lock rounds (threads + processes + SIGKILL while locked) ==="
+python3 -B pkg/store/bench/concurrent_lock.py "$bench" 2000
+
 echo "=== 240 interrupt kills + 3,200 concurrent races ==="
 python3 -B -u -c '
 import sys, tempfile

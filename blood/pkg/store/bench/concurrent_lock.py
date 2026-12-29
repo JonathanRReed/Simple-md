@@ -93,7 +93,7 @@ def run_kill_while_locked(exe, rounds=25):
                 )
                 time.sleep(0.04)
                 t_kill = time.monotonic()
-                os.kill(holder.pid, signal.SIGKILL)
+                holder.kill()
                 holder.wait(timeout=5)
                 out, err = saver.communicate(timeout=5)
                 elapsed_ms = (time.monotonic() - t_kill) * 1000.0

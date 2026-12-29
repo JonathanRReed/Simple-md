@@ -176,6 +176,8 @@ def main():
     run_cmd([*prefix, str(session_exe)], cwd=blood, env=env_session, timeout=600, label="session tests (includes 200,000 random edits)")
     run_cmd([*prefix, str(bench_exe), "merge"], cwd=blood, env=env, timeout=300, label="250,000 random three-way merges")
     run_cmd([*prefix, str(bench_exe), str(args.stops)], cwd=blood, env=env, timeout=max(600, args.stops), label=f"{args.stops} forced TerminateProcess stops")
+    if not use_wine:
+        run_cmd([sys.executable, "-B", str(blood / "pkg/store/bench/concurrent_lock.py"), str(bench_exe), "2000"], cwd=blood, env=env, timeout=600, label="2,000 concurrent folder-lock rounds (threads + processes + TerminateProcess while locked)")
     run_attack([*prefix, str(bench_exe)], use_wine=use_wine, rounds=args.races, seed=args.seed)
 
     if args.exe:
