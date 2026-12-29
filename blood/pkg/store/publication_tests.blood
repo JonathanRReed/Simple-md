@@ -179,3 +179,174 @@ test "a cross-device move fails without falling back to copying and unlinking" {
         assert open(old)?.bytes == base.bytes && (try open("$root/other.md")) is .Err(.Missing)
     }
 }
+
+priv struct ReadRace {
+    reads: u64 = 0
+    continuous: bool = false
+    replace: bool = false
+}
+
+priv layer BusyRead(state: Shared<std.sync.Mutex<ReadRace>>): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 77 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a,b,operation)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        if follow {
+            let inject: Option<(u64, bool)> = Shared.with_mutex(state) { mut r =>
+                r.reads += 1
+                if r.continuous || r.reads == 1 { Option.Some((r.reads, r.replace)) } else { Option.None }
+            }
+            if inject is .Some((n, replace)) {
+                let text = if replace { "complete replacement" } else { "complete rewrite $n" }
+                if replace {
+                    std.sys.write_text("$path.swap", text) catch { _ => fail .Io }
+                    provide { Mac } { Disk.publish("$path.swap", path, .Swap) catch { _ => {
+                        let _ = try Disk.remove(path)
+                        Disk.publish("$path.swap", path, .Exclusive)?
+                    } } }
+                    provide { Mac } { let _ = try Disk.remove("$path.swap") }
+                } else {
+                    std.sys.write_text(path, text) catch { _ => fail .Io }
+                }
+                fail .Busy
+            }
+        }
+        provide { Mac } { Disk.read(path, follow, limit)? }
+    }
+}
+
+test "open retries a mid-read change once and bounds continuous changes during save" {
+    provide { std.sys.Host, Native } {
+        let td = std.r#test.TempDir.with_prefix("read-race")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        for replace in [false, true] {
+            std.sys.write_text(path, "before")?
+            let state = Shared.new_mutex(ReadRace { replace })
+            defer Shared.release_mutex(move state)
+            provide { BusyRead(state) } {
+                let got = open(path)?
+                let expected = if replace { "complete replacement" } else { "complete rewrite 1" }
+                assert got.bytes == std.bytes.of_str(expected)
+            }
+            Shared.with_mutex(state) { mut r => assert r.reads == 2 }
+        }
+        std.sys.write_text(path, "before")?
+        let base = provide { Mac } { open(path)? }
+        let doc = text.Document.open(std.bytes.of_str("local"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let state = Shared.new_mutex(ReadRace { continuous: true })
+        defer Shared.release_mutex(move state)
+        provide { BusyRead(state) } {
+            assert (try save(base, shot)) is .Err(.Busy)
+        }
+        Shared.with_mutex(state) { mut r => assert r.reads == 3 }
+        assert std.sys.Fs.read_text(path)? == "complete rewrite 3"
+        assert std.sys.Fs.list(root)?.len() == 1
+    }
+}
+
+test "occupied replacement staging file is never reused or deleted" {
+    provide { std.sys.Host, Native, Interleave(0) } {
+        let td = std.r#test.TempDir.with_prefix("save-staging")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let note = "$root/doc.md"
+        let tmp = "$root/simplemd-conflict-42"
+        std.sys.write_text(note, "before")?
+        std.sys.write_text(tmp, "keep-me")?
+        let base = open(note)?
+        let doc = text.Document.open(std.bytes.of_str("after"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        assert (try save(base, shot)) is .Err(.Occupied)
+        assert std.sys.Fs.read_text(note)? == "before"
+        assert std.sys.Fs.read_text(tmp)? == "keep-me"
+    }
+}
+
+priv layer PreSwapRace: Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 88 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
+        let notice = provide { Mac } { Disk.metadata(fd, file)? }
+        // Another writer modifies the file right after metadata copy, before the pre-swap comparison.
+        std.sys.write_text(file.resolved, "external edit") catch { _ => fail .Io }
+        notice
+    }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a,b,operation)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { provide { Mac } { Disk.read(path, follow, limit)? } }
+}
+
+test "a pre-swap conflict removes the temporary file and a post-swap conflict sibling fits beside a 255-byte name" {
+    provide { std.sys.Host, Native, PreSwapRace } {
+        let td = std.r#test.TempDir.with_prefix("preswap-clean")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "original")?
+        let base = open(path)?
+        let doc = text.Document.open(std.bytes.of_str("local edit"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        assert (try save(base, shot)) is .Err(.Conflict(_))
+        assert std.sys.Fs.read_text(path)? == "external edit"
+        assert std.sys.Fs.list(root)?.len() == 1
+    }
+    provide { std.sys.Host, Native, Interleave(1) } {
+        let td = std.r#test.TempDir.with_prefix("long-sibling")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let name = ""
+        for _ in 0u64..126 { name.push("é") }
+        name.push(".md")
+        let path = "$root/$name"
+        std.sys.write_text(path, "before")?
+        let tmp = "$root/simplemd-conflict-42"
+        std.sys.write_text("$tmp.other", "foreign")?
+        let d = text.Document.open(std.bytes.of_str("after"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        match try save(open(path)?, shot) {
+            .Err(.Conflict(kept)) => {
+                let tail = kept[root.len() + 1..kept.len()]
+                assert tail.len() <= 255 && tail == "simplemd-conflict-42"
+            }
+            _ => assert false
+        }
+        assert std.sys.Fs.read_text(tmp)? == "foreign"
+    }
+}

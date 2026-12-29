@@ -68,5 +68,10 @@ pub shareable service Disk {
 }
 
 pub fn open(path: str) -> File needs { Disk } fails { Problem } {
-    Disk.read(path, true, LIMIT)?
+    for _ in 0u64..3 {
+        let result = try Disk.read(path, true, LIMIT)
+        if result is .Err(.Busy) { continue }
+        return result?
+    }
+    fail .Busy
 }
