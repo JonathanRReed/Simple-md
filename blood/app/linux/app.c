@@ -45,6 +45,9 @@ uint32_t sm_expand(uint64_t host) { return 0; }
 void sm_start(uint32_t testing) {
     orders = g_async_queue_new();
     offscreen = testing == 2;
+    // A file argument can open the first window without a window_request.
+    // Also register that reader for a later --new-window on the same bus.
+    if (!testing) register_desktop();
 }
 uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAST") != NULL; }
 uint32_t sm_always_scroll(void) { return 0; }

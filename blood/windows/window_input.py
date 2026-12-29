@@ -115,11 +115,18 @@ def resize(win,w,h):
             return
 
 
+def uncovered(win,area):
+    x,y,r,b=area
+    return all(gui.WindowFromPoint(gui.ClientToScreen(win,p))==win for p in
+               ((x,y),(r-1,y),(x,b-1),(r-1,b-1),((x+r)//2,(y+b)//2)))
+
+
 def shot(win):
     assert active(win) and not gui.IsIconic(win), "app must be in front"
     x,y=gui.ClientToScreen(win,(0,0))
     w,h=size(win)
     assert x>=0 and y>=0 and x+w<=api.GetSystemMetrics(0) and y+h<=api.GetSystemMetrics(1),(x,y,w,h)
+    assert uncovered(win,(1,1,w-1,h-1)), "another window overlaps the reader"
     return ImageGrab.grab((x,y,x+w,y+h)).convert("RGB")
 
 

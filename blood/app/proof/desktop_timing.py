@@ -113,9 +113,17 @@ def launch(profile):
             assert proc.poll() is None,proc.returncode
             if window is None:
                 window=locate(proc.pid)
-                if window is not None and win and not ui.active(window):
-                    ui.focus(window)
+                if window is not None and win:
+                    # A runner console can overlap a foreground window even
+                    # while the reader owns the keyboard. Keep the measured
+                    # client above it and check the sampled area belongs to it.
+                    ui.gui.SetWindowPos(window,ui.con.HWND_TOPMOST,0,0,0,0,
+                                        ui.con.SWP_NOMOVE|ui.con.SWP_NOSIZE|ui.con.SWP_NOACTIVATE)
+                    if not ui.active(window): ui.focus(window)
             if window is not None:
+                if win and not ui.uncovered(window,(20,42,650,154)):
+                    time.sleep(.005)
+                    continue
                 pixels=capture(window)
                 end=clock()
                 hist=pixels.histogram()
@@ -125,10 +133,9 @@ def launch(profile):
                         return proc,window,round((end-start)/1e6,3)
             time.sleep(.002)
         if window is not None:
-            print("Window",ui.title(window),ui.size(window),"active",ui.active(window),"ink",sum(hist[:115]),"background",sum(hist[210:]),flush=True)
+            print("Window",ui.title(window),ui.size(window),"active",ui.active(window),flush=True)
             if win:
                 print("Bounds",ui.gui.GetWindowRect(window),flush=True)
-            pixels.save(out.with_name("missing-heading.png"))
         raise AssertionError(("No visible heading",window))
     except BaseException:
         proc.kill()
@@ -170,6 +177,7 @@ with tempfile.TemporaryDirectory() as tmp:
             load()
             samples=[]
             for index in range(40):
+                if win: assert ui.uncovered(window,(20,42,650,154))
                 before=capture(window)
                 start=clock()
                 send_x()
