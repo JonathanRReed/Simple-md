@@ -120,7 +120,7 @@ pub struct Pane {
     removal_popup: Option<page.Removal> = .None
     removal_bounds: page.Rect = page.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     removal_pinned: bool = false
-    removal_hover_idx: Option<u64> = .None
+    removal_anchor: Option<page.Rect> = .None
     pending_restore: Option<page.Removal> = .None
     changes_hash: u64 = 0
     changes_len: u64 = 0
@@ -346,6 +346,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             let anchor = box(page_left + p.page.left, down + p.theme.top, 4.0, p.theme.line)
             for vr in visible_rems {
                 if p.page.removals[vr.index].at == rem.at && p.page.removals[vr.index].text == rem.text {
+                    let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
+                    if p.removal_anchor is .Some(at) && !hit.holds(at.x+at.w*0.5,at.y+at.h*0.5) { continue }
                     anchor = box(page_left + vr.anchor.x, down + vr.anchor.y, vr.anchor.w, vr.anchor.h)
                     break
                 }

@@ -24,6 +24,7 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
         p.page.forget_all()
     }
     let x = page.Page.open(move read, p.theme.clone(), if p.path=="" { "" } else { folder_of(p.path) }, p.column(), p.room(), p.scale)
+    if same { x.show_deleted = p.page.show_deleted }
     x.picked = picked
     x.room.web = std.mem.take(mut p.page.room.web)
     x.room.charts = std.mem.take(mut p.page.room.charts)
@@ -181,6 +182,7 @@ priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<J
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let k = d.pane_of(0, host) ?? { return }
     if (ev.kind==7 || ev.kind==8) && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
+    if !d.panes[k].page.removals.is_empty() && d.panes[k].removal_event(mut d.office,ev) { return }
     if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
         let tag=physical_command(ev.b,ev.mods)
         if tag==0 && (ev.mods&15)==5 { tag = if ev.a==63233 { NEXT_CHANGE } else if ev.a==63232 { PREV_CHANGE } else { 0 } }
@@ -494,23 +496,80 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     }
 }
 
-fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.HostEvent,x: f32,y: f32,jobs: std.sync.Channel<Job>)
-    needs { ui.WindowHost, Mac, page.Shaper } {
-    if p.removal_popup is .Some(_) && ev.kind == 7 {
-        if ev.a == 27 {
-            p.removal_popup = .None
-            p.removal_pinned = false
-            p.removal_hover_idx = .None
-            p.dirty = true
-            return
-        }
-        if ev.a == 13 && ev.mods & 1 == 0 {
-            let _ = p.restore_removal(o)
-            p.removal_pinned = false
-            p.removal_hover_idx = .None
-            return
+fn Act.is_removal(a: Act) -> bool {
+    a is .OpenRemoval { .. } || a is .RestoreRemoval || a is .CopyRemoval
+}
+
+fn Pane.dismiss_removal(mut p: Pane) {
+    if p.removal_popup is .Some(_) { p.dirty = true }
+    p.removal_popup = .None
+    p.removal_pinned = false
+    p.removal_anchor = .None
+    p.removal_bounds = box(0.0,0.0,0.0,0.0)
+}
+
+// The popup is painted over the note. Handle it before the preview, editor or Zen
+// takes the same click or key. It never takes the native text client's focus.
+fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Mac } {
+    if !p.ready || p.source_view.is_some() || (p.picker.kind!=0 && !p.picker.docked) ||
+        p.editor.search || p.editor.marked.at!=ui.MAC_NONE ||
+        (p.editor.client!=0 && !p.editor.live && !p.editor.split) { return false }
+    if ev.kind==6 { p.dismiss_removal(); return false }
+    if ev.kind==7 && p.removal_popup is .Some(_) {
+        if ev.a==27 { p.dismiss_removal(); return true }
+        if ev.a==13 && ev.mods&15==0 {
+            if p.restore_removal(o) { p.dismiss_removal() }
+            return true
         }
     }
+    if (ev.kind!=3 && ev.kind!=4) || !(p.drag is .Nothing) || p.editor.drag || p.editor.resizing { return false }
+    let x=ev.a.to_f32()/16.0-p.left()
+    let y=ev.b.to_f32()/16.0
+    let click=ev.kind==4
+    let panel=p.removal_bounds
+    let inside=p.removal_popup.is_some() && panel.holds(x,y)
+    let act:Option<Act> = .None
+    let anchor=box(0.0,0.0,0.0,0.0)
+    for b in p.buttons {
+        if !b.act.is_removal() || !b.at.holds(x,y) { continue }
+        if b.act is .OpenRemoval { .. } {
+            if inside { continue }
+            anchor=b.at
+        } else if !inside { continue }
+        act=.Some(b.act.clone())
+    }
+    if inside || act.is_some() {
+        p.mouse=(x,y)
+        p.hover=""
+        let _=ui.WindowHost.set_cursor(p.host,if act.is_some() { 1 } else { 0 })
+        if click && ((ev.mods>>16)&3!=0 || ev.mods&8!=0) { return true }
+        if act is .Some(a) && a is .OpenRemoval { index } {
+            if (click || !p.removal_pinned) && index<p.page.removals.len() &&
+                (click || p.removal_anchor is .None || !(p.removal_anchor ?? anchor).holds(x,y)) {
+                p.removal_popup=.Some(p.page.removals[index].clone())
+                p.removal_anchor=.Some(anchor)
+                p.removal_pinned=click
+                p.dirty=true
+            }
+        } else if inside {
+            p.dirty=true
+            if click && act is .Some(a) {
+                if a is .CopyRemoval { p.copy_removal(mut o) }
+                if a is .RestoreRemoval && p.restore_removal(o) { p.dismiss_removal() }
+            }
+        }
+        return true
+    }
+    if p.removal_popup is .Some(_) && (click || (!p.removal_pinned &&
+        !box(panel.x-6.0,panel.y-10.0,panel.w+12.0,panel.h+20.0).holds(x,y))) {
+        p.dismiss_removal()
+        return click
+    }
+    false
+}
+
+fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.HostEvent,x: f32,y: f32,jobs: std.sync.Channel<Job>)
+    needs { ui.WindowHost, Mac, page.Shaper } {
     if p.note.url!="" && (ev.kind==4 || ev.kind==6 || (ev.kind==7 && ev.a!=9 && ev.a!=25)) {
         let url=p.note.url.clone()
         p.note=NotePopup {}
@@ -566,11 +625,6 @@ fn wheel_step() -> f32 { if std.os.target_os()==1u8 { 40.0 } else { 88.0 } }
 fn Pane.wheel(mut p: Pane, x: f32, y: f32) {
     // What was under the mouse has moved away.
     p.hover = ""
-    if p.removal_popup is .Some(_) {
-        p.removal_popup = .None
-        p.removal_pinned = false
-        p.removal_hover_idx = .None
-    }
     if !p.ready { return }
     if p.outline.open && p.mouse.0 < 0.0 {
         let n = p.outline.rows.len().saturating_sub(p.outline_count())
@@ -670,29 +724,10 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
             }
         }
     }
-    let hovered_rem: Option<u64> = .None
     for i in 0..p.buttons.len() {
-        if p.buttons[i].at.holds(x, y) {
+        if p.buttons[i].at.holds(x, y) && !p.buttons[i].act.is_removal() {
             shape = if p.buttons[i].disabled { 0 } else { 1 }
             over = BUTTON_OVER + i
-            if p.buttons[i].act is .OpenRemoval { index } { hovered_rem = .Some(index) }
-        }
-    }
-    if p.ready && !p.page.removals.is_empty() && !p.removal_pinned {
-        if hovered_rem is .Some(idx) && idx < p.page.removals.len() {
-            if p.removal_hover_idx != .Some(idx) || p.removal_popup is .None {
-                p.removal_popup = .Some(p.page.removals[idx].clone())
-                p.removal_hover_idx = .Some(idx)
-                p.dirty = true
-            }
-        } else if p.removal_popup is .Some(_) {
-            let b = p.removal_bounds
-            let grace = box(b.x - 6.0, b.y - 10.0, b.w + 12.0, b.h + 20.0)
-            if !grace.holds(x, y) {
-                p.removal_popup = .None
-                p.removal_hover_idx = .None
-                p.dirty = true
-            }
         }
     }
     let _ = ui.WindowHost.set_cursor(p.host, shape)
@@ -733,7 +768,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if p.outline.open && x < 0.0 && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
     for b in p.buttons {
-        if !b.at.holds(x,y) { continue }
+        if !b.at.holds(x,y) || b.act.is_removal() { continue }
         if b.disabled { return }
         if p.find.open && y<p.down() { p.find.held_x=b.at.x; p.dirty=true }
         act=.Some(b.act.clone())
@@ -787,20 +822,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.find.search.exact = !p.find.search.exact
                 p.look_for()
             }
-            .OpenRemoval { index } => {
-                if index < p.page.removals.len() {
-                    p.removal_popup = .Some(p.page.removals[index].clone())
-                    p.removal_pinned = true
-                    p.removal_hover_idx = .Some(index)
-                    p.dirty = true
-                }
-            }
-            .CopyRemoval => p.copy_removal(mut o)
-            .RestoreRemoval => {
-                let _ = p.restore_removal(o)
-                p.removal_pinned = false
-                p.removal_hover_idx = .None
-            }
+            .OpenRemoval { .. } | .CopyRemoval | .RestoreRemoval => ()
             .JumpChangeAbove => {
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), true) is .Some(_) { p.dirty = true }
@@ -812,13 +834,6 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 }
             }
         }
-        return
-    }
-    if p.removal_popup is .Some(_) && !p.removal_bounds.holds(x, y) {
-        p.removal_popup = .None
-        p.removal_pinned = false
-        p.removal_hover_idx = .None
-        p.dirty = true
         return
     }
     let down = p.down()
@@ -1074,11 +1089,6 @@ fn Pane.close_find(mut p: Pane) {
 }
 
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
-    if key == 27 && p.removal_popup is .Some(_) {
-        p.removal_popup = .None
-        p.dirty = true
-        return
-    }
     if mods & 1 != 0 { return }
     if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.pause_tail() }
     if p.outline.focus {
@@ -1544,9 +1554,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
                 p.split.right[0].show_deleted = next
             }
         }
-        p.removal_popup = .None
-        p.removal_pinned = false
-        p.removal_hover_idx = .None
+        p.dismiss_removal()
         p.dirty = true
         return
     }
@@ -1560,9 +1568,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             p.git_watch = .None
             p.changes = page.ChangesOnDisk {}
             p.page.clear_changes()
-            p.removal_popup = .None
-            p.removal_pinned = false
-            p.removal_hover_idx = .None
+            p.dismiss_removal()
             p.dirty = true
             return
         }
@@ -1579,9 +1585,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     if tag == MARK_SEEN {
         p.changes = page.ChangesOnDisk {}
         p.page.clear_changes()
-        p.removal_popup = .None
-        p.removal_pinned = false
-        p.removal_hover_idx = .None
+        p.dismiss_removal()
         p.dirty = true
         return
     }

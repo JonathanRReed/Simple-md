@@ -165,27 +165,72 @@ def removal_popup_copy_restore_escape_and_lock(root):
 
     # CRLF multi-line paragraph restore via Return key (key 13 0) must put back exact bytes without off-by-one drift.
     crlf = root / "crlf.md"
-    crlf.write_bytes(b"Line one\r\nLine old here\r\nLine three\r\n")
-    crlf_steps = (
-        f"open {crlf}\n"
-        "private-paste crlf1\n"
-        "say\n"
-        "wait-for-writer\n"
-        "reader-idle\n"
-        "open-removal 0\n"
-        "key 13 0\n"
-        "reader-idle\n"
-        "menu 52\n"
-        "reader-idle\n"
-        "menu 7\n"
-    )
-    code3, out3 = run(
-        root,
-        crlf_steps,
-        actions=[("copied [crlf1]", lambda: crlf.write_bytes(b"Line one\r\nLine new here\r\nLine three\r\n"))],
-    )
-    assert code3 == 0, out3
-    assert crlf.read_bytes() == b"Line one\r\nLine old here\r\nLine three\r\n", repr(crlf.read_bytes())
+    for restore in ("removal-restore", "key 13 0"):
+        crlf.write_bytes(b"Line one\r\nLine old here\r\nLine three\r\n")
+        crlf_steps = (
+            f"open {crlf}\n"
+            "private-paste crlf1\n"
+            "say\n"
+            "wait-for-writer\n"
+            "reader-idle\n"
+            "open-removal 0\n"
+            f"{restore}\n"
+            "reader-idle\n"
+            "menu 52\n"
+            "reader-idle\n"
+            "menu 7\n"
+        )
+        code3, out3 = run(
+            root,
+            crlf_steps,
+            actions=[("copied [crlf1]", lambda: crlf.write_bytes(b"Line one\r\nLine new here\r\nLine three\r\n"))],
+        )
+        assert code3 == 0, out3
+        assert crlf.read_bytes() == b"Line one\r\nLine old here\r\nLine three\r\n", repr(crlf.read_bytes())
+
+
+def removal_pointer_and_keyboard(root):
+    for mode in (94, 59, 84):  # Zen, Live Preview and Side by Side
+        note = root / f"pier-{mode}.md"
+        before = "At the old pier today.\n"
+        after = "At the new pier today.\n"
+        note.write_text(before)
+        restore = "key 13 0" if mode != 84 else "at-button Restore Removed Text\nclick 1"
+        steps = f"""open {note}
+size 860 500
+private-paste ready
+say
+wait-for-writer
+reader-idle
+menu {mode}
+reader-idle
+at-button Show Removed Text
+removal-state true true false
+click 1
+key 27 0
+removal-state false false false
+menu 316
+reader-idle
+at-button Show Removed Text
+removal-state true true true
+at-button Copy Removed Text
+click 1
+say
+key 27 0
+removal-state false false true
+source-bytes At␠the␠new␠pier␠today.␊
+at-button Show Removed Text
+click 1
+{restore}
+reader-idle
+source-bytes At␠the␠old␠pier␠today.␊
+menu 52
+reader-idle
+menu 7
+"""
+        code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, after))])
+        assert code == 0 and "copied [old]" in out, (mode, out)
+        assert note.read_text() == before
 
 
 def change_navigation_keys_and_offscreen_read_and_split(root):
@@ -419,6 +464,7 @@ def git_head_compare_toggle_reasons_and_move_reset(root):
 def main():
     tests = [
         removal_popup_copy_restore_escape_and_lock,
+        removal_pointer_and_keyboard,
         change_navigation_keys_and_offscreen_read_and_split,
         watch_unrelated_streaming_and_unavailable,
         git_head_compare_toggle_reasons_and_move_reset,

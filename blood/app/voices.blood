@@ -121,7 +121,8 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .JumpChangeAbove => "Previous Change"
                 .JumpChangeBelow => "Next Change"
             }
-            out.push(Control { label, role:.Button, at:b.at, disabled:b.disabled })
+            let at = if b.act.is_removal() { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
+            out.push(Control { label, role:.Button, at, disabled:b.disabled })
         }
         if p.find.open {
             let label="Find ${p.find.query}"
