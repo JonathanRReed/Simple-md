@@ -74,6 +74,18 @@ test "large documents read exact bytes and enforce the read limit" {
         let path = "$root/big.md"
         std.sys.Fs.write(path, large)?
         assert open(path)?.bytes == large
+        // A file that grows mid-read (between reader open/fstat and load completion) fails Busy (-6).
+        let grow = "$root/grow.md"
+        std.sys.write_text(grow, "initial10!")?
+        let name = std.bytes.of_str(grow)
+        let target = Vec.filled<u8>(1024, 0)
+        let id = Identity {}
+        let fd = Native.reader(name, 1, mut id, mut target)
+        assert fd >= 0 && id.size == 10
+        defer { let _ = Native.finish(fd) }
+        std.sys.write_text(grow, "initial10!grew-past-original-size")?
+        let buf = Vec.filled<u8>(id.size, 0)
+        assert Native.load(fd, name, id, mut buf) == -6
     }
 }
 
