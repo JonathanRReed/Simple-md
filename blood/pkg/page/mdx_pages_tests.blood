@@ -334,3 +334,49 @@ test "MDX pages carry only matching component substitutions through edits" {
         }
     }
 }
+
+test "MDX pages draw imported code filenames without editor controls" {
+    let raw="<CodeSnippets path='route.ts' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let imports=p.facts.includes()
+        imports[0].snippet("let day = 3")
+        p.facts.fill(imports)
+        while !p.settle(tree,doc.text()) {}
+        let laid:view Laid=p.blocks[0].laid
+        assert laid.labels.len()==1 && !laid.labels[0].quiet && laid.labels[0].width>0.0 && laid.hits.is_empty()
+    }
+}
+
+test "MDX pages retain the declared size and alignment of site and imported pictures" {
+    let raw="import Map from './map.png'\n\n<img src='/logo.svg' width='64' height='64' align='right' />\n\n<Image src={Map} width='64' height='64' align='right' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let count=0u64
+        for block in p.blocks {
+            let shown:view Shown=block.laid.shown
+            for item in shown.items {
+                if item.thing is .Picture { width,height,.. } {
+                    assert width==64.0 && height==64.0 && shown.pieces[0].align==RIGHT
+                    count+=1
+                }
+            }
+        }
+        assert count==2
+    }
+}
