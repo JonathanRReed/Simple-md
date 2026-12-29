@@ -1,5 +1,67 @@
 # Drawing the page on the processor
 
+## Mac second file, 10 MiB typing and view switches (without a window), December 28
+
+Because macOS' screen system crashed at 21:11 on December 28 and windows
+could not open until December 29 at 12:35, these paired measurements ran
+without a window via `--headless-drive` (CPU renderer) through `timed`,
+reversing build order every other pair. Local scripts and full results are
+in `pictures/speed-2`.
+
+### Opening a second file (without a window)
+
+40 fresh-process opens per build at each size, comparing `14b685bd`
+(`t3/blood-next`) against `t3/blood-speed-2` (skipping the blank loading
+frame and menu/toolbar thrash while the worker reads the file). Cells are
+median / p95 / max in ms.
+
+| Run | Size | Load | Base | Candidate | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| r1 | 10 KiB | 5.36 to 6.94 | 2.337 / 2.834 / 5.145 | 1.199 / 1.527 / 1.591 | 40/40 |
+| r2 | 10 KiB | 9.16 to 11.63 | 2.264 / 2.928 / 3.377 | 1.161 / 1.563 / 1.706 | 40/40 |
+| r1 | 1 MiB | 5.36 to 6.94 | 2.184 / 2.445 / 2.492 | 1.141 / 1.314 / 2.092 | 40/40 |
+| r2 | 1 MiB | 9.16 to 11.63 | 2.122 / 2.747 / 2.950 | 1.094 / 1.475 / 1.523 | 40/40 |
+
+### Typing in Source and `UiEditorBuffer` (without a window)
+
+Decoding UTF-8 directly into the suffix of `UiEditorBuffer` (`gap = 0`)
+avoids a temporary full-document `NSString` and removes the 20.97 MB
+`memmove` on Key 1 at offset 0 of a 10 MiB note. Across 3 runs x 40 keys
+(120 keys/build, without a window):
+
+| Run | Size | Load | Base | Candidate |
+| --- | ---: | ---: | ---: | ---: |
+| r1 | 10 KiB | 6.94 | 0.234 / 0.338 / 0.882 | 0.232 / 0.323 / 0.993 |
+| r2 | 10 KiB | 10.00 | 0.240 / 0.307 / 0.645 | 0.230 / 0.304 / 0.647 |
+| r1 | 10 MiB | 6.94 | 0.298 / 0.410 / 2.875 | 0.277 / 0.376 / 0.613 |
+| r2 | 10 MiB | 10.00 | 0.312 / 0.432 / 3.152 | 0.294 / 0.367 / 0.577 |
+
+In a 20-pair standalone 10 MiB UTF-8 buffer benchmark (`buf_bench`,
+without a window, load 6.64 to 9.78), init fell from `3.412 / 3.927` to
+`1.098 / 1.292` ms and first insert at offset 0 fell from `0.624 / 0.930`
+to `0.000 / 0.001` ms.
+
+### View switches in a 1 MiB note (without a window)
+
+Comparing `700add64` against `7d77a1a1` across 120 switches per view
+(40 each from Read, Live, Side; load 6.64 to 9.78, without a window)
+showed no Source-view regression in app code: `mode3` `0.722 / 1.391` vs
+`0.719 / 1.491` ms. On `14b685bd` vs `0fede528` (r2, load 6.14 to 8.87,
+without a window), Read was `0.655 / 1.037` vs `0.641 / 1.022`, Live
+`0.952 / 1.251` vs `0.953 / 1.412`, Side `1.060 / 1.503` vs
+`1.035 / 1.452`, Source `0.801 / 1.706` vs `0.786 / 1.603`, and Tab
+`0.201 / 0.252` vs `0.207 / 0.281` ms. On first Live Preview in a 1 MiB
+note, `store.open` (0.27 to 0.35 ms) and `session.open` (9.75 to 12.07 ms
+median, 11.62 to 13.33 ms p95; untouched) account for ~74% of the
+headless cost. Deferring `p.page.change` out of Source was tried and
+dropped because it shifted 0.21 ms onto Read.
+
+Direct AppKit drawing in `SmModeCell` and redundant-update guards in
+`blood/app/native/toolbar.inc` stay committed as unmeasured pending
+windowed verification after 12:35. Release bundle size went from
+6,283,280 bytes (6,516 KiB) on `14b685bd` to 6,265,456 bytes (6,496 KiB).
+All 14 2x pixel outputs matched byte for byte.
+
 ## Mac typing and opening, December 28
 
 I alternated packaged releases of 700add64 and 7b352dd6 on the M4 Pro,
