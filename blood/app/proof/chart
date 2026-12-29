@@ -2,6 +2,7 @@
 # Exercise the actual diagram viewer with a disposable document and no window.
 set -eu
 dir=$(mktemp -d)
+if command -v cygpath >/dev/null; then dir=$(cygpath -m "$dir"); fi
 trap 'rm -rf "$dir"' EXIT
 export SIMPLEMD_BLOOD_HOME="$dir/home" SIMPLEMD_BLOOD_EDIT_ONLY="$dir"
 cp spikes/page/moon.png "$dir/"

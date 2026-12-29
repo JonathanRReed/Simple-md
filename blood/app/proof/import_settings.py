@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from fixtures import desk_path, unreadable
 
 assert os.getenv("MAC_SLOT_HELD")
 pictures=Path("build/pictures").resolve()
@@ -13,8 +14,8 @@ with tempfile.TemporaryDirectory() as tmp:
     home=Path(tmp).resolve()/"import-proof"
     config=home/".config/simplemd/config"
     settings=home/"Library/Application Support/SimpleMD/settings.json"
-    if sys.platform=="linux":
-        settings=home/("SimpleMD/settings.json" if os.getenv("SIMPLEMD_WINE_CLI") else ".config/SimpleMD/settings.json")
+    if sys.platform=="linux" or sys.platform=="win32":
+        settings=home/("SimpleMD/settings.json" if (sys.platform=="win32" or os.getenv("SIMPLEMD_WINE_CLI")) else ".config/SimpleMD/settings.json")
     for file in (config,settings):
         file.parent.mkdir(parents=True)
         (file.parent/"cache").write_text("leave alone")
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "spacePreview" not in prefs and "peekPrompted" not in prefs
     assert "shortcut" not in prefs and not list((dest/"cache").iterdir())
     state=(dest/"state").read_text()
-    assert state.count("recent =")==1 and str(note) in state,state
+    assert state.count("recent =")==1 and desk_path(note) in state,state
     assert check("accept","import hidden")==prefs
     assert "reading-font-size = 19" in check("skip","import skip","click","import hidden")
     check("skip","import hidden")
@@ -55,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (other/"config").write_text("reading-font-size = 23\n")
     (other/"state").write_text(f"recent = 0 0 {home}/Yesterday.md\n")
     assert check("existing","import hidden","menu 7","quit?")=="reading-font-size = 23\n"
-    assert "Yesterday.md" in (other/"state").read_text() and str(note) not in (other/"state").read_text()
+    assert "Yesterday.md" in (other/"state").read_text() and desk_path(note) not in (other/"state").read_text()
     assert original()==before
     if len(sys.argv)>2:
         from PIL import Image
@@ -77,9 +78,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check("limit","import hidden")
     settings.write_text(settings.read_text()[:-1])
     check("fits","import accept")
-    settings.chmod(0)
-    try: check("denied","import hidden")
-    finally: settings.chmod(0o600)
+    with unreadable(settings):
+        check("denied","import hidden")
     assert settings.stat().st_size==999999
     settings.unlink()
     settings.mkdir()

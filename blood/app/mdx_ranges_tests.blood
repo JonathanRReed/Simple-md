@@ -121,7 +121,7 @@ test "MDX edits map syntax through insertion, replacement, deletion and undo" {
         std.sys.write_text(path,source)?
         let w=session.Workers.new()
         defer w.close()?
-        let s=session.open("$root/log",.Some(store.open(path)?),true,w)?
+        let s=session.open("$root/drafts",.Some(store.open(path)?),true,w)?
         defer s.close()
         let _=s.apply(.Edit { changes:[
             text.Change { from:0,to:4,text:"😀 start" },

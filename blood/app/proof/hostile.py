@@ -11,7 +11,15 @@ import zlib
 
 assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
-print("load", os.getloadavg(), flush=True)
+if sys.platform == "win32":
+    import ctypes
+    import time
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("faults", ctypes.c_ulong),
+                    ("peak", ctypes.c_size_t), ("rest", ctypes.c_size_t * 7)]
+else:
+    print("load", os.getloadavg(), flush=True)
 with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
     d = Path(tmp)
     listener.bind(("127.0.0.1",0))
@@ -39,16 +47,35 @@ with tempfile.TemporaryDirectory() as tmp, socket.socket() as listener:
         more = "at unsafe\nclick\n" if name == "link" else ""
         if name == "html": more = "menu 13\nmenu 10\n"
         (d/"steps").write_text(f"open {src}\n{more}say\nshot {d/name}.png\n")
-        timing = ["-f", "%M maximum resident set size\n%e real"] if sys.platform == "linux" else ["-l"]
-        run = subprocess.run(["/usr/bin/time",*timing,exe,"--headless-drive",d/"steps"],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(d/"home")),capture_output=True,text=True,timeout=15)
-        log = run.stderr
+        command = [exe,"--headless-drive",d/"steps"]
+        env = dict(os.environ,SIMPLEMD_BLOOD_HOME=str(d/"home"))
+        if sys.platform == "win32":
+            start = time.monotonic()
+            with subprocess.Popen(command,env=env,stderr=subprocess.PIPE,text=True) as run:
+                try:
+                    _, log = run.communicate(timeout=15)
+                except subprocess.TimeoutExpired:
+                    run.kill()
+                    raise
+                seconds = time.monotonic()-start
+                counters = Counters()
+                counters.size = ctypes.sizeof(counters)
+                if not ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(int(run._handle)),
+                                                               ctypes.byref(counters), counters.size):
+                    raise ctypes.WinError()
+                rss = counters.peak
+                assert rss > 0
+        else:
+            timing = ["-f", "%M maximum resident set size\n%e real"] if sys.platform == "linux" else ["-l"]
+            run = subprocess.run(["/usr/bin/time",*timing,*command],env=env,capture_output=True,text=True,timeout=15)
+            log = run.stderr
+            rss = int(re.search(r"(\d+)\s+maximum resident set size",log)[1])
+            if sys.platform == "linux": rss *= 1024
+            seconds = float(re.search(r"([0-9.]+) real",log)[1])
         (Path(__file__).resolve().parents[2]/"build"/f"{name}.log").write_text(log)
         if run.returncode or "ready true" not in log: raise RuntimeError(log[:800])
         if name == "link": assert "This kind of link isn't opened" in log, log[:500]
         if name == "html": assert re.search(r"copied \[\s*Safe\]", log), log[:500]
-        rss = int(re.search(r"(\d+)\s+maximum resident set size",log)[1])
-        if sys.platform == "linux": rss *= 1024
-        seconds = float(re.search(r"([0-9.]+) real",log)[1])
         print(name, seconds, rss,flush=True)
         assert rss < 1_500_000_000 and seconds < 15
         try:
