@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def command(actions,*args):
         steps.write_text("\n".join(actions))
         return [sys.argv[1],"--headless-drive",steps,*args]
-    for files,code in [([a,b,b],0),([a,root/"missing.md",b],1)]:
+    for files,code in [([a,b,b],0),([a,root/"missing/missing.md",b],1)]:
         run=subprocess.run(command(["wait-source","source-bytes South","menu 101","wait-source","source-bytes North",
             "menu 101","quit?"],"--wait",*files),capture_output=True,env=env,timeout=10)
         assert run.returncode==code and b"FAILED" not in run.stderr,run.stderr

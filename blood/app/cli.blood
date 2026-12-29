@@ -6,6 +6,8 @@ struct Opening {
     ticket: i32 = 0
     path: str
     follow: bool = false
+    allow_draft: bool = false
+    draft: bool = false
     line: u64 = 0
     slug: str = ""
     at: u64 = 0
@@ -103,9 +105,23 @@ fn file_error(path: str, problem: store.Problem) -> str needs { std.sys.Fs } {
     }
 }
 
-priv fn inspect_target(mut target: Opening) -> str needs { store.Disk, std.sys.Fs } {
+priv fn inspect_target(mut target: Opening) -> str needs { Mac, page.Shaper, store.Disk, std.sys.Fs } {
     let path = target.path.clone()
-    let file = store.open(path) catch { e => return file_error(path,e) }
+    let file = store.open(path) catch { e => {
+        if e == .Missing && target.allow_draft && !target.follow {
+            // A dangling symlink is never a new bound-draft destination.
+            if Mac.existing_export(path) != 0 { return "${display_path(path)}: Symbolic link target not found" }
+            let parent = folder_of(path)
+            if parent == "" || !exists(parent) { return file_error(path, e) }
+            if target.slug != "" { return "${display_path(path)}: Unknown heading #${target.slug}" }
+            let real = page.Shaper.real_folder(parent)
+            if real == "" { return file_error(path, e) }
+            target.path = "$real/${name_of(path)}"
+            target.draft = true
+            return ""
+        }
+        return file_error(path,e)
+    } }
     if file.bytes.contains(0) || !std.bytes.is_valid_utf8(file.bytes) { return "${display_path(path)}: Binary or invalid UTF-8 file" }
     if target.slug != "" {
         let tree = markdown.parse(file.bytes,markdown.Options.for_path(path))
@@ -119,7 +135,7 @@ priv fn inspect_target(mut target: Opening) -> str needs { store.Disk, std.sys.F
     ""
 }
 
-fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Disk, std.sys.Fs, std.sys.Stdio } {
+fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { Mac, page.Shaper, store.Disk, std.sys.Fs, std.sys.Stdio } {
     let literal = false
     let stdin = false
     let named = false
@@ -177,7 +193,7 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { store.Di
             continue
         }
         if page.drive_path(here) && arg.replace("\\","/").starts_with("//") { return diagnostic(LOCAL_DRIVE,2) }
-        let target = Opening { path: absolute_path(here,arg) }
+        let target = Opening { path: absolute_path(here,arg), allow_draft: true }
         let error = location(here,arg,mut target)
         if error != "" { return diagnostic(error,2) }
         if target.path=="" { return diagnostic(LOCAL_DRIVE,2) }
@@ -227,6 +243,54 @@ fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) nee
         if file.slug != "" { p.goal = .Some((file.at,12.0)) }
         return
     }
+}
+
+fn Desk.launch_draft(mut d: Desk, file: Opening, mut papers: Vec<Paper>) needs { Mac, ui.WindowHost, page.Shaper, store.Disk } {
+    for i in 0..d.panes.len() {
+        if d.panes[i].draft_path == file.path {
+            d.select_tab(i)
+            return
+        }
+    }
+    let beside = if d.panes.is_empty() || d.office.settings.prefs.window { 0u64 } else { d.panes[d.panes.len() - 1].host }
+    let id = d.open_window(beside)
+    let k = d.pane_of(id, 0) ?? { return }
+    let name = name_of(file.path)
+    let i = papers.len()
+    if d.office.logs != "" {
+        let io = session.Workers.new()
+        let opened = try session.open_unsaved(d.office.logs, [], false, name, io)
+        if move opened is .Ok(s) {
+            let empty = text.Document.open([], text.Options {}) catch { _ => { s.close(); let _ = try io.close(); return } }
+            let blank = markdown.parse("", markdown.Options.github())
+            let paper = Paper { id, doc: move empty, tree: move blank, io: move io }
+            paper.writing.push_linear(move s)
+            papers.push_linear(move paper)
+            d.panes[k].draft_path = file.path.clone()
+            d.panes[k].wait_tab = d.office.wait_batch
+            d.panes[k].wait_ticket = file.ticket
+            d.panes[k].editor.active = true
+            d.panes[k].editor.spelling = d.office.settings.prefs.spelling
+            d.panes[k].editor.source.wrap = d.office.settings.prefs.wrap
+            d.panes[k].editor.source.numbers = d.office.settings.prefs.numbers
+            let measures = d.panes[k].theme.measures(d.panes[k].column())
+            let read = page.read_document(papers[i].syntax(), papers[i].content(), measures)
+            d.panes[k].show(papers[i], move read, .None, false)
+            d.panes[k].editor.commands.push(SOURCE)
+            Mac.title(d.panes[k].host, name, "")
+            return
+        }
+        let _ = try io.close()
+    }
+    let doc = text.Document.open([], text.Options {}) catch { _ => return }
+    let tree = markdown.parse("", markdown.Options.for_path(name))
+    let read = page.read_document(tree, doc.text(), d.panes[k].theme.measures(d.panes[k].column()))
+    papers.push_linear(Paper { id, doc: move doc, tree: move tree })
+    d.panes[k].draft_path = file.path.clone()
+    d.panes[k].wait_tab = d.office.wait_batch
+    d.panes[k].wait_ticket = file.ticket
+    d.panes[k].show(papers[i], move read, .None, false)
+    Mac.title(d.panes[k].host, name, "")
 }
 
 fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) -> bool needs { Mac, ui.WindowHost, page.Shaper, store.Disk } {

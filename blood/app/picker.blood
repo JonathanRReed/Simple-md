@@ -306,7 +306,10 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         picker.revision = d.panes[k].revision
         for j in d.tab_indices(d.panes[k].host) {
             let tab: view Pane=d.panes[j]
-            if tab.path=="" { picker.items.push(Choice { title:"Untitled",hint:"Tab",host:tab.id }) }
+            if tab.path=="" {
+                let title = if tab.draft_path != "" { name_of(tab.draft_path) } else if tab.stdin_name != "" { tab.stdin_name.clone() } else { "Untitled" }
+                picker.items.push(Choice { title, hint:"Tab", host:tab.id })
+            }
             else { picker.file(tab.path,tab.id) }
         }
         for pane in d.panes { if pane.host!=d.panes[k].host { picker.file(pane.path,pane.id) } }

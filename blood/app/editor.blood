@@ -428,6 +428,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 let _ = s.save(io,now,"")
                 continue
             }
+            if tag == SAVE && s.path == "" && p.draft_path != "" {
+                if !allowed(o, p.draft_path) { p.tell("Choose a file in the editing folder."); continue }
+                if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first.") }
+                continue
+            }
             let folder_hint = if p.draft_path != "" { p.draft_path.clone() } else { s.path.clone() }
             let last_hint = if p.suggested_folder != "" { p.suggested_folder.clone() } else { o.last_folder.clone() }
             let name_hint = if p.draft_path != "" { p.draft_path.clone() } else if s.path != "" { s.path.clone() } else { p.stdin_name.clone() }

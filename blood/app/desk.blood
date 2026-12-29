@@ -195,7 +195,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         d.panes[0].begin_read(d.office.settings, path)
         return
     }
-    if d.panes[k].path != "" || d.panes[k].stdin_name != "" || d.panes[k].editor.active || d.panes[k].editor.draft != "" {
+    if d.panes[k].path != "" || d.panes[k].draft_path != "" || d.panes[k].stdin_name != "" || d.panes[k].editor.active || d.panes[k].editor.draft != "" {
         let apart = window || (host == 0 && !d.office.headless && Mac.prefer(d.panes[k].host) == 0)
         let beside = if apart { 0u64 } else { d.panes[k].host }
         let id = d.open_window(beside)

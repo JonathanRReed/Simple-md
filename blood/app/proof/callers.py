@@ -46,11 +46,11 @@ with tempfile.TemporaryDirectory() as tmp:
             print("Observed successful reopen after concurrent creation",flush=True)
         assert result==code and b"FAILED" not in err,(result,code,err[-600:])
         return err
-    for missing, expected in [("gone.md","File not found"),("missing/gone.md","Parent folder not found")]:
-        result=subprocess.run([exe,root/missing],capture_output=True,timeout=5,
+    for args, expected in [(["--follow", root/"gone.md"],"File not found"),([root/"missing/gone.md"],"Parent folder not found")]:
+        result=subprocess.run([exe,*args],capture_output=True,timeout=5,
                               env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"home")))
         assert result.returncode==1 and expected.encode() in result.stderr,result
-        assert not (root/missing).exists()
+        assert not (root/"gone.md").exists() and not (root/"missing/gone.md").exists()
     done=root/".writer-done"
     try:
         ready=root/"ready.png"
@@ -74,7 +74,7 @@ with tempfile.TemporaryDirectory() as tmp:
         done.unlink()
         partial=root/"partial.png"
         batch=start("partial",["source-bytes South",f"shot {partial}","wait-for-writer"],
-                    "--wait",note,root/"absent.md",south,root/"second-miss.md")
+                    "--wait",note,root/"missing/absent.md",south,root/"missing/second-miss.md")
         assert batch.wait(timeout=5)==1
         deadline=time.monotonic()+4
         while not partial.exists():

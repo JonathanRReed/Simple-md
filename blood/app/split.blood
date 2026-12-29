@@ -255,7 +255,7 @@ fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent,
 }
 
 fn reader_title(p:Pane) -> str {
-    if p.path!="" { name_of(p.path) } else if p.stdin_name!="" { p.stdin_name.clone() } else { "Untitled" }
+    if p.path!="" { name_of(p.path) } else if p.draft_path!="" { name_of(p.draft_path) } else if p.stdin_name!="" { p.stdin_name.clone() } else { "Untitled" }
 }
 
 fn Pane.title_bounds(p:Pane,right:bool) -> page.Rect {
