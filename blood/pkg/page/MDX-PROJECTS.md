@@ -640,3 +640,237 @@ python3 -B "$proof/many.py" "$scratch/docs" held "$base" "$scratch/held-base"
 python3 -B "$proof/many.py" "$scratch/docs" held "$final" "$scratch/held-final"
 python3 -B "$proof/agreement.py" "$projects" "$second" "$third"
 ```
+
+## Where the missing content lives
+
+**2,059 of 3,607 held pages passed (57.08%)**, up 43 from 2,016.
+Excluding the 10 pages where the only evidence pointed to files left
+out of the sparse checkout gives **2,059 of 3,597 (57.24%)**.
+I ran the held half once and looked only at totals. No held page
+crashed or took over one second. The longest took 938 ms.
+
+| Held flag | Previous | Current |
+| --- | ---: | ---: |
+| Unavailable label or missing file | 1,192 | 1,219 |
+| Picture | 218 | 190 |
+| Braces | 174 | 100 |
+| Link text | 107 | 108 |
+| Raw tag | 38 | 38 |
+| Live panel | 192 | 192 |
+| Over one second | 2 | 0 |
+
+Unavailable labels rose by 27 even though more pages passed. The
+reader now explicitly labels offline video and embedded content.
+Totals alone can't say how much of that increase came from those
+labels. The previous run didn't classify checkout omissions, so I
+can't give an adjusted before-and-after comparison on held projects.
+
+On the 3,624 open pages, **2,805 passed**, up from 2,637.
+The reader gained 167 passes on content alone. One more page already
+had all the content and now finished within one second. No previously
+clear page picked up a content flag in the final comparison.
+
+I started at 520e03df, merged the import review at 7ab31220 and used
+the resulting 9e828a5b as the development base. Both starting builds
+scored 2,637 on the open set. The old binary matched the previous
+SHA-256. The manifest matched too. I kept the [scorer](proof/content.py)
+and [original driver](proof/many.py) unchanged. The [new driver](proof/many_reasons.py)
+uses the same scorer and timing boundary, then classifies the flags.
+I froze the reader at 2d2d6e8b before scoring the held half.
+
+### Open pages by cause
+
+The [component counts](proof/many-components.tsv) give the number of
+pages and projects for each component and reason at the start. A page
+can contain several components. In this table each column counts a
+page only once, with a separate row for mixed causes.
+
+| Evidence | Label or file before | After | Picture before | After |
+| --- | ---: | ---: | ---: | ---: |
+| Local file or literal content | 319 | 129 | 47 | 16 |
+| Tracked path absent from the sparse checkout | 20 | 29 | 43 | 43 |
+| Generated panel or live interaction | 159 | 187 | 0 | 0 |
+| Remote address | 5 | 5 | 75 | 75 |
+| Several causes on one page | 120 | 97 | 7 | 7 |
+| Could not establish the cause | 99 | 117 | 37 | 37 |
+| Total | 722 | 564 | 209 | 178 |
+
+These are estimates. A literal title or an existing source file shows
+that some content is local. It doesn't establish what the whole
+component would display. Runtime classifications use recognizable
+controls and generated tables. Remote images have a separate count.
+I left ambiguous names, unmatched picture order and unrecognized
+expressions unclassified. A label that changes wording can also change
+the category the driver assigns.
+
+For the adjusted score I excluded a page only when every flag was a
+missing picture or an unavailable label, every item matched a regular
+file in the pinned Git tree absent from the checkout, and the item was
+an image or a Markdown reference. I used path metadata only. I didn't
+fetch non-document blobs to prove that a fuller checkout would fix it.
+On the open set this excluded 36 pages on each build. The adjusted
+scores were 2,637 and 2,805 out of 3,588.
+
+Among the 1,219 held pages with an unavailable label, the classifier
+found 113 local, 57 omitted, 142 generated, 13 remote, 237 mixed and
+657 unresolved cases. Among the 190 picture flags it found 37 local,
+28 omitted, 81 remote, 4 mixed and 40 unresolved. The ten exclusions
+above use the stricter whole-page rule.
+
+### What the fixes recovered
+
+I started with local paths shared across projects. Missing Markdown
+imports affected 27 pages in three projects. The reader can now find
+a site's snippets under content or src, read Markdown aliases and
+distinguish an empty file from a missing one. All 34 Waypoint pages
+with missing command includes pointed at empty files. The label now
+says so. Those gains don't represent 34 newly recovered explanations.
+
+The reader also found 31 more pages' pictures. It recognizes literal
+site aliases, asset folders in the page's own section and paired
+light and dark sources. The same local image service still decides
+whether it can read the file. As a separate diagnostic, I replayed
+the 209 picture misses with and without Ubuntu's `webp-pixbuf-loader` on an
+intermediate build. Six lost their picture flag with the loader, and
+none gained one. I left the loader out of all scored runs.
+
+I then worked through smaller groups. Literal model tables appeared
+on 32 pages in one project. The reader kept their columns, including
+input types and prices. It also kept nested property descriptions,
+command choices, platform settings and the titles and links on guide
+cards. A long imported fence used to close after 64 lines. The remaining
+lines could appear as JSX in the article. The exporter now keeps one
+code block until the end of the example.
+
+| Open flag | Before | After |
+| --- | ---: | ---: |
+| Fenced code | 80 | 53 |
+| Prose | 106 | 87 |
+| Link text | 85 | 68 |
+| Inline code | 75 | 52 |
+| Raw tag | 55 | 35 |
+| Braces | 78 | 27 |
+| Live panel | 47 | 47 |
+
+The remaining tag flags include 8 preview declarations in metadata,
+7 translator comments and 5 component names used as titles. Some
+braces belong to type signatures, equations and CSS. I kept the
+author's text and left the flags in the score.
+
+Of the original 722 unavailable labels, 181 pages lost that flag
+and 23 others picked it up. The largest remaining groups include
+42 pages with an icon stylesheet component and 32 with interactive
+examples. A stylesheet supplies no prose. The checker still counts
+the reader's fallback. Static model tables also often share a page
+with a remote logo, so getting the table right alone may not improve
+the page score.
+
+I read the exported labels on all 47 open pages with a live-panel
+flag. All had a readable label after the changes. The 19 iframe pages
+identified YouTube videos, 10 video pages kept a file name, caption
+or video ID, 11 preview pages named the example, 4 showed source only
+and 3 labeled a demo. Two of the demos also had static imported text.
+One demo had no identifying detail beyond "Interactive example".
+A video ID helps tell embeds apart but says little about the subject.
+None got credit for playing or running.
+
+### Why galleries took seconds
+
+I timed Linux image decoding and scaling, PNG encoding and Base64
+conversion separately on the merged base. In a single instrumented
+export, PNG encoding took 1,116 of 1,331 ms on The Guild, 1,414 of
+1,622 ms on GraphQL and 2,024 of 3,144 ms on Nextra. Base64 took
+5 to 6 ms on each. The Linux HTML exporter now uses PNG compression
+level 1. It retries at the original compression if the export doesn't
+fit. It still decodes and rasterizes every distinct image.
+
+The [gallery comparison](proof/gallery_pages.py) ran on CPU 2, with
+two warmup pairs and six measured pairs, alternating order. These
+medians include process launch and the wait for the file. Dimensions,
+alt text and decoded RGBA bytes matched in order on all 57 pictures.
+
+| Project | Base | Final | Base HTML | Final HTML |
+| --- | ---: | ---: | ---: | ---: |
+| The Guild | 1,368 ms | 567 ms | 11.98 MB | 13.33 MB |
+| GraphQL | 1,668 ms | 567 ms | 11.74 MB | 13.21 MB |
+| Nextra | 3,170 ms | 2,019 ms | 13.79 MB | 17.38 MB |
+
+The tradeoff was 11% to 26% larger files. A [separate test](proof/gallery.py)
+repeated one image 486 times. The faster encoding exceeded the 128 MiB
+limit. The retry kept every picture within the original limit. The
+46-picture Nextra gallery still exceeded one second.
+
+### Qualification on the merged base
+
+I compared 9e828a5b and 2d2d6e8b on the same CPU using the edit and
+opening probes above. The starting load was 2.10, 2.32, 2.13.
+
+| Work | Base | Final |
+| --- | ---: | ---: |
+| Markdown page edit, 5 MB | 23.54 µs | 23.48 µs |
+| MDX page edit, 5 MB | 10.90 µs | 10.82 µs |
+| MDX page edit, 64 steps | 217.36 µs | 207.08 µs |
+| Markdown page opening | 15.48 ms | 15.46 ms |
+| MDX page opening | 15.98 ms | 15.74 ms |
+| Markdown through PNG write | 91.87 ms | 92.07 ms |
+| MDX through PNG write | 92.60 ms | 92.31 ms |
+
+The step edit was faster in all 20 pairs. The Markdown process median
+rose 0.20 ms. This doesn't establish a speed change on a Mac.
+
+I ran the open set after each fix. During development I found a page
+where the words "export your handler" and a later apostrophe made the
+reader group prose with code. I narrowed the declaration rule and
+verified that the example stayed in its fence. A separate fixture
+caught a local component name that the reader had split into words.
+The fallback now preserves the exact import name.
+
+| Open pass | Passed | Unavailable or missing |
+| --- | ---: | ---: |
+| After the import review | 2,637 | 722 |
+| Snippet and partial roots | 2,680 | 671 |
+| Image roots and literal aliases | 2,706 | 654 |
+| Linux PNG encoding | 2,707 | 654 |
+| Model and parameter tables | 2,707 | 622 |
+| Cards and guide links | 2,735 | 594 |
+| Markdown module aliases | 2,735 | 587 |
+| Long imported fences | 2,737 | 587 |
+| Plain names for inactive controls | 2,737 | 611 |
+| Heading before a list or quote | 2,756 | 611 |
+| Metadata and table code | 2,765 | 611 |
+| Static demo labels | 2,765 | 611 |
+| Literal options and commands | 2,785 | 591 |
+| Partial substitutions | 2,785 | 587 |
+| Video names and IDs | 2,785 | 587 |
+| First multiline grouping | 2,785 | 589 |
+| Narrower grouping | 2,786 | 589 |
+| Standalone code properties | 2,790 | 589 |
+| Light and dark image sources | 2,795 | 576 |
+| Nested property descriptions | 2,800 | 569 |
+| Accessible icon names | 2,805 | 564 |
+| Exact local import names | 2,805 | 564 |
+
+All 331 selected native tests passed. I also checked static inputs,
+project boundaries, image limits, the checker and its exclusions, and
+the first frame with an import blocked. The local listener received
+no request. I verified a byte-identical rebuild. Git history transfer
+failed on this rental, so I copied the source directly and verified
+672 tracked source, test and data files in the app and page folders
+against Git. No build, test or window ran on the Mac.
+I removed the one Linux rental at 09:53 Central on December 29 and
+verified that the service listed no remaining machine for this worktree.
+
+Use the same manifests as the previous draw and a fresh output
+directory per run. Run the gallery comparison on the open projects.
+The held command writes aggregate counts only.
+
+```sh
+proof=pkg/page/proof
+python3 -B "$proof/many_reasons_test.py"
+python3 -B "$proof/many_reasons.py" "$scratch/docs" open "$base" "$scratch/base"
+python3 -B "$proof/many_reasons.py" "$scratch/docs" open "$final" "$scratch/final"
+python3 -B "$proof/site_parts.py" "$final"
+python3 -B "$proof/gallery.py" "$final" --full-budget
+taskset -c 2 python3 -B "$proof/gallery_pages.py" "$scratch/docs" "$base" "$final"
+python3 -B "$proof/many_reasons.py" "$scratch/docs" held "$final" "$scratch/held"
+```
