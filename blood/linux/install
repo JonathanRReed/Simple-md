@@ -1,0 +1,63 @@
+#!/usr/bin/python3
+"""Install the extracted archive for one user. Never change mimeapps.list."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+source = Path(__file__).resolve().parent
+prefix = Path.home()/".local"
+data = Path(os.environ.get("XDG_DATA_HOME") or prefix/"share")
+name = "simplemd-blood"
+desktop = "com.jonathanrreed.simplemd-blood.desktop"
+target = prefix/"lib"/name
+command = prefix/"bin"/name
+entry = data/"applications"/desktop
+icon = data/"icons/hicolor/scalable/apps/simplemd-blood.svg"
+links = {command: target/name, icon: target/"icon.svg", entry: target/desktop}
+files = {name: source/"bin"/name, "icon.svg": source/"share/icons/hicolor/scalable/apps/simplemd-blood.svg",
+         "uninstall": source/"install", "LICENSE": source/"LICENSE"}
+remove = source == target and Path(__file__).name == "uninstall"
+if not data.is_absolute() or target.is_symlink():
+    sys.exit("Choose a local installation folder.")
+if not remove and (target.exists() or any(os.path.lexists(p) for p in links)):
+    sys.exit("An installation file already exists. Remove the earlier copy first.")
+
+if remove:
+    for path, owned in links.items():
+        if path.is_symlink() and path.readlink() == owned:
+            path.unlink()
+    for filename in [*files, desktop]:
+        (target/filename).unlink(missing_ok=True)
+    if not any(target.iterdir()):
+        target.rmdir()
+    print("Your documents stayed in place. Settings and drafts are in",
+          Path(os.environ.get("XDG_CONFIG_HOME") or Path.home()/".config")/name)
+else:
+    target.mkdir(parents=True)
+    created = []
+    try:
+        for filename, original in files.items():
+            shutil.copy(original, target/filename)
+        text = (source/"share/applications"/desktop).read_text()
+        exe = str(target/name)
+        if any(c in exe for c in "\r\n"):
+            sys.exit("The home folder name contains a line break.")
+        escaped = "".join(("\\" if c in '"$`\\' else "")+c for c in exe)
+        escaped = escaped.replace("\\","\\\\").replace("%","%%")
+        (target/desktop).write_text(text.replace("Exec=simplemd-blood ", f'Exec="{escaped}" '))
+        for path, owned in links.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(owned)
+            created.append(path)
+    except BaseException:
+        for path in created:
+            path.unlink()
+        for filename in [*files, desktop]:
+            (target/filename).unlink(missing_ok=True)
+        target.rmdir()
+        raise
+    print("Installed", command, "\nTo remove it, run", target/"uninstall")
+if shutil.which("update-desktop-database"):
+    subprocess.run(["update-desktop-database", entry.parent], check=True)

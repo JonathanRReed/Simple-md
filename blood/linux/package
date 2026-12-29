@@ -15,6 +15,8 @@ fi
 install -Dm755 "$1" "$exe"
 strip --strip-unneeded "$exe"
 install -m755 linux/start "$app/SimpleMD"
+install -m755 linux/install "$app/install"
+install -m644 ../LICENSE "$app/LICENSE"
 install -Dm644 linux/simplemd-blood.svg "$app/share/icons/hicolor/scalable/apps/simplemd-blood.svg"
 desktop=com.jonathanrreed.simplemd-blood.desktop
 install -Dm644 "linux/$desktop" "$app/share/applications/$desktop"
@@ -31,3 +33,30 @@ tar -I 'gzip -9' -cf "$file" --owner=0 --group=0 -C "$stage" "$name"
 du -sb "$app"
 wc -c "$exe" "$file"
 sha256sum "$exe" "$file"
+
+deb="$stage/deb"
+install -Dm755 "$exe" "$deb/usr/bin/$name"
+cp -R "$app/share" "$deb/usr/share"
+install -Dm644 ../LICENSE "$deb/usr/share/doc/$name/copyright"
+install -m644 linux/APP.md "$deb/usr/share/doc/$name/README.md"
+version=$(python3 -c 'import plistlib; print(plistlib.load(open("app/Info.plist","rb"))["CFBundleShortVersionString"])')
+mkdir "$deb/DEBIAN"
+cat > "$deb/DEBIAN/control" <<EOF
+Package: $name
+Version: $version
+Architecture: amd64
+Section: editors
+Priority: optional
+Maintainer: Jonathan R. Reed <JonathanRReed@users.noreply.github.com>
+Installed-Size: $(du -sk "$deb/usr" | cut -f1)
+Depends: libatk1.0-0t64, libc6, libcairo2, libcurl4t64, libenchant-2-2, libfontconfig1, libgdk-pixbuf-2.0-0, libglib2.0-0t64, libgtk-3-0t64, libharfbuzz0b, libicu74, libpango-1.0-0, libpangocairo-1.0-0, libpangoft2-1.0-0, libpoppler-glib8t64, librsvg2-common, xdg-utils
+Recommends: desktop-file-utils, fonts-dejavu-core
+Description: SimpleMD Blood Markdown and MDX editor
+ Removal leaves your notes in place and keeps settings and recovery
+ drafts under ~/.config/simplemd-blood or XDG_CONFIG_HOME/simplemd-blood.
+EOF
+package="$PWD/build/$name-linux-x86_64.deb"
+dpkg-deb --root-owner-group -Zxz -z9 --build "$deb" "$package"
+du -sb "$deb/usr"
+wc -c "$package"
+sha256sum "$package"
