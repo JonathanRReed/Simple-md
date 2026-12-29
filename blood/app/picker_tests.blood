@@ -233,5 +233,5 @@ test "desktop menus use the local file manager and put Ctrl first in the palette
 }
 
 test "a Mac shortcut with both Control and Command cannot advertise Ctrl+S on a PC" {
-    if std.os.target_os()!=1u8 { assert shortcut_label("⌃⌘S")=="" }
+    if std.os.target_os()!=1u8 { assert shortcut_label("⌘S")=="Ctrl+S" && shortcut_label("⌃⌘S")=="" }
 }

@@ -264,8 +264,8 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
         let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
         return "Draft: $draft    Disk: $disk    File > Compare Versions"
     }
-    if s.moved_unsynced { return "Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ⌘S to verify." }
-    if s.failure is .Some(e) { return "${session.reason(e)}  ⌘S to retry." }
+    if s.moved_unsynced { return "Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify." }
+    if s.failure is .Some(e) { return "${session.reason(e)}  ${shortcut_label("⌘S")} to retry." }
     if s.read_only() { return session.reason(.ReadOnly) }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
