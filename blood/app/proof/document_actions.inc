@@ -1,13 +1,29 @@
 // The receiver supplies generated file URLs, never the system pasteboard.
 @interface DropSource : NSObject
 @property NSArray *urls;
-@property id window;
 @end
 @implementation DropSource
 - (id)draggingPasteboard { return self; }
 - (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)options {
     assert([classes containsObject:NSURL.class] && [options[NSPasteboardURLReadingFileURLsOnlyKey] boolValue]);
     return self.urls;
+}
+@end
+
+@interface DropSurface : NSObject
+@end
+@implementation DropSurface
+- (NSWindow *)window { return (id)recorder.keyWindow; }
+@end
+@interface EditorSurface : DropSurface
+@property int accepted;
+@end
+@implementation EditorSurface
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    assert([info.draggingPasteboard readObjectsForClasses:@[NSURL.class]
+        options:@{NSPasteboardURLReadingFileURLsOnlyKey:@YES}].count>0);
+    self.accepted++;
+    return YES;
 }
 @end
 
@@ -24,14 +40,18 @@ uint32_t sm_document_probe(uint64_t host,const uint8_t *action,size_t n,const ui
         }
         if ([step isEqual:@"drop-files"]) {
             DropSource *source=[DropSource new];
-            source.window=recorder.keyWindow;
             NSMutableArray *urls=[NSMutableArray new];
             for (NSString *path in [value componentsSeparatedByString:@"|"]) {
                 assert([path hasPrefix:[@(getenv("SIMPLEMD_BLOOD_EDIT_ONLY")) stringByAppendingString:@"/"]]);
                 [urls addObject:[NSURL fileURLWithPath:path]];
             }
             source.urls=urls;
-            return drag_in(source,NULL,(id)source)==NSDragOperationCopy && drop((id)source,NULL,(id)source);
+            installDropHandlers(DropSurface.class);
+            installDropHandlers(EditorSurface.class);
+            EditorSurface *editor=[EditorSurface new];
+            assert([editor performDragOperation:(id)source] && editor.accepted==1 && !orders.count);
+            NSView *view=(id)[DropSurface new];
+            return [view draggingEntered:(id)source]==NSDragOperationCopy && [view performDragOperation:(id)source];
         }
         if ([step isEqual:@"title-path"]) {
             NSURL *url=captionWindow.representedURL;

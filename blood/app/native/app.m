@@ -212,6 +212,14 @@ static BOOL drop(NSView *me, SEL what, id<NSDraggingInfo> info) {
     return urls.count > 0;
 }
 
+// Add missing methods only. An editor that accepts a drop owns that action.
+static void installDropHandlers(Class view) {
+    class_addMethod(view, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
+    class_addMethod(view, @selector(draggingUpdated:), (IMP)drag_position, "Q@:@");
+    class_addMethod(view, @selector(draggingExited:), (IMP)drag_exit, "v@:@");
+    class_addMethod(view, @selector(performDragOperation:), (IMP)drop, "c@:@");
+}
+
 // AppKit can wait for a previous menu flash before dispatching a shortcut.
 // Route exact matches for Open, tab numbers and views to the same target.
 // Keep AppKit's menu order, layout fallbacks and responder-chain actions.
@@ -305,10 +313,7 @@ void sm_attach(uint64_t host) {
             once = YES;
             [NSNotificationCenter.defaultCenter addObserver:target selector:@selector(visibility:)
                 name:NSWindowDidChangeOcclusionStateNotification object:nil];
-            class_addMethod(v.class, @selector(draggingEntered:), (IMP)drag_in, "Q@:@");
-            class_addMethod(v.class, @selector(draggingUpdated:), (IMP)drag_position, "Q@:@");
-            class_addMethod(v.class, @selector(draggingExited:), (IMP)drag_exit, "v@:@");
-            class_addMethod(v.class, @selector(performDragOperation:), (IMP)drop, "c@:@");
+            installDropHandlers(v.class);
             NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
             [workspace addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                 object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
