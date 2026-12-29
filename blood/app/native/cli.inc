@@ -154,11 +154,6 @@ static int replyFD=-1, streamSlot=-1;
 static unsigned waitingTabs;
 static NSMutableArray<NSFileHandle *> *observed;
 
-static void callerTrace(const char *step, int code) {
-    if (getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_CALLER_TRACE"))
-        fprintf(stderr,"reader %d %s status %d\n",getpid(),step,code);
-}
-
 static int lease(NSString *name) {
     NSString *profile=NSProcessInfo.processInfo.environment[@"SIMPLEMD_BLOOD_HOME"];
     if (!profile.length) {
@@ -168,23 +163,25 @@ static int lease(NSString *name) {
         profile=[NSString stringWithUTF8String:temp];
     }
     NSString *folder=[profile stringByAppendingPathComponent:@"simplemd-blood-wait"];
-    NSError *issue=nil;
     if (![NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES
-        attributes:@{NSFilePosixPermissions:@0700} error:&issue]) {
-        callerTrace("directory create",(int)issue.code);
-        return -1;
-    }
+        attributes:@{NSFilePosixPermissions:@0700} error:nil]) return -1;
     int dir=open(folder.fileSystemRepresentation,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
-    if (dir<0) { callerTrace("open directory",errno); return -1; }
+    if (dir<0) return -1;
     struct stat st;
     int fd=-1;
-    if (!fstat(dir,&st) && st.st_uid==geteuid() && !(st.st_mode&077))
-        fd=openat(dir,name.UTF8String,O_RDWR|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC|O_CREAT,0600);
-    else callerTrace("directory metadata",errno);
-    if (fd<0) callerTrace("open slot",errno);
+    if (!fstat(dir,&st) && st.st_uid==geteuid() && !(st.st_mode&077)) {
+        int flags=O_RDWR|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC;
+        fd=openat(dir,name.UTF8String,flags|O_CREAT,0600);
+        // Concurrent creators on macOS can get ENOENT for a slot another
+        // reader just created. Reopen that entry once under the same checks.
+        if (fd<0 && errno==ENOENT) {
+            fd=openat(dir,name.UTF8String,flags);
+            if (fd>=0 && getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_CALLER_TRACE"))
+                fprintf(stderr,"Reopened caller slot after concurrent creation\n");
+        }
+    }
     close(dir);
     if (fd>=0 && (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1 || (st.st_mode&077))) {
-        callerTrace("slot metadata",errno);
         close(fd);
         return -1;
     }
@@ -258,10 +255,11 @@ uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
         if (stream) {
             for (int i=0;i<4;i++) {
                 int fd=lease([NSString stringWithFormat:@"stdin-%d",i]);
-                if (fd<0) { callerTrace("unavailable slot",i); break; }
-                if (!flock(fd,LOCK_EX|LOCK_NB)) { streamSlot=fd; callerTrace("held slot",i); break; }
-                callerTrace("flock",errno);
+                if (fd<0) { answer(1); return 1; }
+                if (!flock(fd,LOCK_EX|LOCK_NB)) { streamSlot=fd; break; }
+                int error=errno;
                 close(fd);
+                if (error!=EWOULDBLOCK) { answer(1); return 1; }
             }
             if (streamSlot<0) { answer(3); return 1; }
         }
