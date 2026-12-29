@@ -23,6 +23,7 @@ extern int smd_remove(const char *s, size_t n);
 extern int smd_elsewhere(const char *s, size_t n, const Identity *id);
 extern int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op);
 extern int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap);
+extern int smd_private(const char *s, size_t n);
 
 static int running_under_wine(void) {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -356,6 +357,78 @@ static int test_reader_direct_flag(void) {
     return 0;
 }
 
+static int test_private_dir_preserves_owner_access(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], sub[MAX_PATH], child[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd-priv-%08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(sub, MAX_PATH, L"%ls\\settings", dir);
+    if (!CreateDirectoryW(sub, NULL)) { RemoveDirectoryW(dir); return 1; }
+    swprintf(child, MAX_PATH, L"%ls\\steps", dir);
+    HANDLE ch = CreateFileW(child, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (ch == INVALID_HANDLE_VALUE) { RemoveDirectoryW(sub); RemoveDirectoryW(dir); return 1; }
+    DWORD wrote = 0;
+    WriteFile(ch, "one", 3, &wrote, NULL);
+    CloseHandle(ch);
+
+    char dir_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, dir, -1, dir_u8, sizeof dir_u8, NULL, NULL);
+    int rc = smd_private(dir_u8, strlen(dir_u8));
+
+    // Existing child file and subfolder must remain accessible to the owner after smd_private.
+    HANDLE rw = CreateFileW(child, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD rw_err = rw == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (rw != INVALID_HANDLE_VALUE) CloseHandle(rw);
+
+    wchar_t pat[MAX_PATH];
+    swprintf(pat, MAX_PATH, L"%ls\\*", sub);
+    WIN32_FIND_DATAW fd;
+    HANDLE fh = FindFirstFileW(pat, &fd);
+    DWORD fh_err = fh == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
+
+    int dacl_ok = 1;
+    if (!running_under_wine()) {
+        PACL dacl = NULL;
+        PSECURITY_DESCRIPTOR sd = NULL;
+        DWORD grc = GetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd);
+        if (grc != ERROR_SUCCESS || !dacl || !sd) {
+            dacl_ok = 0;
+        } else {
+            SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+            DWORD rev = 0;
+            ACL_SIZE_INFORMATION asi;
+            memset(&asi, 0, sizeof asi);
+            void *ace = NULL;
+            if (!GetSecurityDescriptorControl(sd, &ctrl, &rev) || !(ctrl & SE_DACL_PROTECTED) ||
+                !GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation) || asi.AceCount != 1 ||
+                !GetAce(dacl, 0, &ace)) {
+                dacl_ok = 0;
+            } else {
+                ACE_HEADER *hdr = (ACE_HEADER *)ace;
+                if ((hdr->AceFlags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) !=
+                    (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE))
+                    dacl_ok = 0;
+            }
+            LocalFree(sd);
+        }
+    }
+
+    DeleteFileW(child);
+    RemoveDirectoryW(sub);
+    RemoveDirectoryW(dir);
+
+    if (rc != 0 || rw == INVALID_HANDLE_VALUE || fh == INVALID_HANDLE_VALUE || !dacl_ok) {
+        fprintf(stderr, "FAIL private_dir_preserves_owner_access: rc=%d rw_err=%lu fh_err=%lu dacl_ok=%d\n",
+                rc, (unsigned long)rw_err, (unsigned long)fh_err, dacl_ok);
+        return 1;
+    }
+    printf("PASS private_dir_preserves_owner_access\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--publish-loop") == 0) {
         char c;
@@ -371,6 +444,7 @@ int main(int argc, char **argv) {
     failed += test_remove_readonly_held();
     failed += test_case_rename_short_path();
     failed += test_reader_direct_flag();
+    failed += test_private_dir_preserves_owner_access();
     failed += test_ntfs_metadata_inheritance_and_ads();
     return failed ? 1 : 0;
 }
