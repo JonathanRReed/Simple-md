@@ -77,6 +77,7 @@ struct Editor {
     visible: bool = true
     scroll: f32 = 0.0
     closing: bool = false
+    quit_ready: bool = false
     last: text.Selection = text.Selection {}
 }
 
@@ -276,7 +277,10 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let now = ui.WindowHost.now_ns() / 1_000_000
     let copies: Vec<(u64,str)> = []
     let attention: u64 = 0
-    d.office.has_backed_on_quit = for p in d.panes { if p.path != "" { break true } } else { false }
+    // Notes without a file leave last, and all at once. A quit that is called off leaves them open.
+    d.office.has_backed_on_quit = for p in d.panes {
+        if p.path != "" || (p.editor.active && !p.editor.quit_ready) { break true }
+    } else { false }
     let was_quitting = d.office.quitting
     for p in mut d.panes {
         if was_quitting && !d.office.quitting {
@@ -319,6 +323,14 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
             papers[i].io.dispatch_at(pool,papers[i].writing[0],now,p.editor.closing) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
+        }
+    }
+    if !d.office.quitting {
+        for p in mut d.panes {
+            p.editor.quit_ready = false
+            // A sealed journal takes no more text, so that note still closes. Its draft comes back.
+            let i = paper_of(papers,p.id) ?? { continue }
+            if was_quitting && p.editor.closing && p.path == "" && !papers[i].io.stopped() { p.closing = false; p.editor.closing = false }
         }
     }
     for copy in copies { d.open_file(copy.1,copy.0,jobs) }
@@ -648,6 +660,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             return 50
         }
         if o.quitting && s.path == "" && o.has_backed_on_quit {
+            p.editor.quit_ready = s.ready_to_close(io,now)
             p.closing = false
             p.editor.closing = true
             return 5

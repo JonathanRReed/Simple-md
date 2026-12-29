@@ -699,6 +699,86 @@ with tempfile.TemporaryDirectory() as tmp:
         )
     print("7. Quitting never asks (autosave on/off), keeps all drafts, and brings them back.", flush=True)
 
+    # A quit that one note calls off leaves the other unsaved notes on screen.
+    if not is_windows:
+        d7b = root / "quit_called_off"
+        g7b = d7b / "guard"
+        ro7 = g7b / "readonly"
+        ro7.mkdir(parents=True)
+        ro7.chmod(0o500)
+        try:
+            run_drive(
+                d7b,
+                [
+                    "menu 3",
+                    "reader-idle",
+                    "type first note",
+                    "reader-idle",
+                    "menu 3",
+                    "reader-idle",
+                    "type second note",
+                    "reader-idle",
+                    f"panel {pstr(ro7 / 'blocked.md')}",
+                    "menu 53",
+                    "reader-idle",
+                    "menu 7",
+                    "reader-idle",
+                    "close-asked",
+                    "tab-count 2",
+                ],
+                guard=g7b,
+            )
+        finally:
+            ro7.chmod(0o700)
+        assert read_drafts(g7b) == [b"first note", b"second note"], read_drafts(g7b)
+    print("7b. A quit that is called off keeps every unsaved note open.", flush=True)
+
+    # The first note has already given up its journal when the second one calls the quit off.
+    # It must close and come back later. Left open, new typing in it would have no recovery copy.
+    if not is_windows:
+        d7c = root / "quit_after_seal"
+        g7c = d7c / "guard"
+        h7c = d7c / "home"
+        g7c.mkdir(parents=True)
+        h7c.mkdir()
+        (h7c / "config").write_text("autosave = true\n", encoding="utf-8")
+        marker7c = d7c / "m7c.png"
+        steps7c = d7c / "steps7c"
+        steps7c.write_text("\n".join([
+            "menu 3",
+            "reader-idle",
+            "type first note",
+            "reader-idle",
+            "menu 3",
+            "reader-idle",
+            "type x",
+            "key 127",
+            "source-bytes ",
+            "reader-idle",
+            f"shot {pstr(marker7c)}",
+            "wait-for-writer",
+            "menu 7",
+            "reader-idle",
+            "tab-count 1",
+            "source-bytes ",
+        ]) + "\n", encoding="utf-8")
+        drafts7c = g7c / ".drafts"
+        env7c = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(h7c), SIMPLEMD_BLOOD_EDIT_ONLY=str(g7c), SIMPLEMD_BLOOD_DRAW="cpu")
+        try:
+            with subprocess.Popen([exe, "--headless-drive", steps7c], env=env7c, stderr=subprocess.PIPE) as p:
+                until(p, marker7c)
+                drafts7c.chmod(0o500)
+                h7c.chmod(0o500)
+                (g7c / ".writer-done").touch()
+                rc = p.wait(timeout=20)
+                err7c = p.stderr.read().decode("utf-8", "replace")
+                assert rc == 0 and "FAILED" not in err7c, (rc, err7c[-800:])
+        finally:
+            drafts7c.chmod(0o700)
+            h7c.chmod(0o700)
+        assert b"first note" in read_drafts(g7c), read_drafts(g7c)
+    print("7c. A note that already closed its journal is never left open for typing.", flush=True)
+
     # ------------------------------------------------------------------
     # 8. Cross-platform dialog contract check (Mac, Linux, Windows).
     # ------------------------------------------------------------------
