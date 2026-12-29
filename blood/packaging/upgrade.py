@@ -8,7 +8,7 @@ import tempfile
 import time
 
 fixtures = Path("build/upgrade-check").resolve()
-name = "SimpleMD-Blood-Windows-x64-Setup.exe"
+setup_name = "SimpleMD-Blood-Windows-x64-Setup.exe"
 native = sys.platform=="win32"
 
 
@@ -34,6 +34,12 @@ def build():
   Quit
   StrCmp $R9 "fail-{step}" rollback
 ''')
+        for name in ("reader","command","helper","uninstaller"):
+            injected = injected.replace("    ; recovery "+name+"\n",f'''    ReadEnvStr $R9 "SMD_STOP"
+    StrCmp $R9 "restore-{name}" 0 +3
+    SetErrorLevel 77
+    Quit
+''')
         def cc(*args):
             sp.run(["x86_64-w64-mingw32-gcc","-Os","-s","-Wall","-Werror",*args],check=True)
         cc("-municode","packaging/launch-check.c","-o",fixtures/"check.exe","-lshell32","-lole32","-luuid")
@@ -46,7 +52,7 @@ def build():
             with (output/"user-path.exe").open("ab") as f: f.write(bytes([rev]))
             def package(dest):
                 sp.run(["makensis","-V2",f"-DVERSION=0.{rev}.0",script],check=True)
-                shutil.copy(output/name,fixtures/dest)
+                shutil.copy(output/setup_name,fixtures/dest)
             package(f"v{rev}.exe")
         shutil.copy(output/"simplemd.exe",output/"user-path.exe")
         package("failed-path.exe")
@@ -60,7 +66,6 @@ def exercise():
     else:
         assert os.environ["WINEPREFIX"] and os.environ["DISPLAY"]
         sp.run(["wineboot","-i"],check=True)
-        sp.run(["wineserver","-p120"],check=True)
         def resolve(key):
             path=sp.check_output(["wine","cmd","/c",f"echo %{key}%"],text=True).strip()
             return Path(sp.check_output(["winepath","-u",path],text=True).strip())
@@ -99,12 +104,31 @@ def exercise():
     assert run("check.exe")=="10 10 0.1.0" and snapshot()==old
     clean()
     print("Failure after writing the version restored all prior bytes and registration.",flush=True)
-    for step in (fixtures/"steps.txt").read_text().splitlines():
+    # Recover an installation stopped in the old rename-first sequence.
+    (folder/"bin/simplemd-blood.exe").unlink()
+    (folder/"SimpleMD Blood.exe").rename(folder/"reader.old")
+    run("v2.exe","staged-reader",77)
+    assert run("check.exe")=="10 10 0.1.0" and snapshot()==old
+    print("Recovered both missing names left by the earlier installer.",flush=True)
+    for point in ("reader","command","helper","uninstaller"):
+        run("v2.exe","version",77)
+        run("v2.exe","restore-"+point,77)
+        observed=run("check.exe")
+        print("restore-"+point,"shortcut, command, version:",observed,flush=True)
+        assert observed==("10 20 0.2.0" if point=="reader" else "10 10 0.2.0")
+        run("failed-path.exe",code=2)
+        assert run("check.exe")=="10 10 0.1.0" and snapshot()==old
+        clean()
+    steps=(fixtures/"steps.txt").read_text().splitlines()
+    for i,step in enumerate(steps):
         assert run("check.exe")=="10 10 0.1.0"
         run("v2.exe",step,77)
         observed=run("check.exe")
         print(step,"shortcut, command, version:",observed,flush=True)
-        assert observed.split()[:2] in [["10","10"],["20","10"],["20","20"]]
+        expected=("20" if i>=steps.index("reader") else "10",
+                  "20" if i>=steps.index("command") else "10",
+                  "0.2.0" if i>=steps.index("version") else "0.1.0")
+        assert observed==" ".join(expected)
         run("v2.exe")
         assert run("check.exe")=="20 20 0.2.0"
         clean()

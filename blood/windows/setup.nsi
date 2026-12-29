@@ -86,9 +86,13 @@ Function recover
   ReadRegStr $6 HKCU "${KEY}" "PreviousVersion"
   ${If} $6 != ""
     !insertmacro restore reader.old "SimpleMD Blood.exe"
+    ; recovery reader
     !insertmacro restore bin\reader.old bin\simplemd-blood.exe
+    ; recovery command
     !insertmacro restore path.old user-path.exe
+    ; recovery helper
     !insertmacro restore uninstall.old Uninstall.exe
+    ; recovery uninstaller
     ClearErrors
     WriteRegStr HKCU "${KEY}" "DisplayVersion" "$6"
     IfErrors restoreFailed
