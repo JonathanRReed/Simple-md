@@ -12,7 +12,8 @@ extern "C" u32 sm_allowed(const u8 *root, size_t n, const u8 *name, size_t m) {
 extern "C" u64 smt_real_folder(const u8 *folder, u64 n, u8 *out, u64 cap) {
     auto path = wide(folder, n);
     if (!local(path)) return 0;
-    HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    auto open_p = win_open_path(path);
+    HANDLE h = CreateFileW(open_p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return 0;
     auto dir = final_path(h,path);

@@ -8,15 +8,18 @@ struct WinWatch {
     wstring path;
     wstring dir;
     wstring leaf;
+    wstring dir_leaf;
     u64 dev = 0;
     u64 ino = 0;
     u64 created = 0;
     HANDLE dir_h = INVALID_HANDLE_VALUE;
+    HANDLE parent_h = INVALID_HANDLE_VALUE;
     HANDLE stop_ev = nullptr;
     HANDLE thread = nullptr;
     ~WinWatch() {
         if (stop_ev) CloseHandle(stop_ev);
         if (dir_h != INVALID_HANDLE_VALUE) CloseHandle(dir_h);
+        if (parent_h != INVALID_HANDLE_VALUE) CloseHandle(parent_h);
     }
 };
 
@@ -36,42 +39,91 @@ static wstring win_parent_dir(const wstring &full, size_t sep) {
     return full.substr(0, sep);
 }
 
+static bool notify_matches(const vector<u8> &buf, DWORD bytes, const wstring &target) {
+    if (bytes == 0) return true;
+    size_t off = 0;
+    const size_t name_off = offsetof(FILE_NOTIFY_INFORMATION, FileName);
+    while (off + name_off <= bytes) {
+        auto *info = reinterpret_cast<const FILE_NOTIFY_INFORMATION *>(buf.data() + off);
+        if (info->FileNameLength > bytes - off - name_off) break;
+        wstring name(info->FileName, info->FileNameLength / sizeof(wchar_t));
+        if (!_wcsicmp(name.c_str(), target.c_str())) return true;
+        if (!info->NextEntryOffset || info->NextEntryOffset > bytes - off) break;
+        off += info->NextEntryOffset;
+    }
+    return false;
+}
+
 static DWORD WINAPI watch_worker(void *param) {
     std::unique_ptr<std::shared_ptr<WinWatch>> holder(static_cast<std::shared_ptr<WinWatch> *>(param));
     auto w = *holder;
-    vector<u8> buf(16384);
+    vector<u8> buf(16384), pbuf(8192);
     HANDLE ov_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!ov_ev) return 0;
-    while (WaitForSingleObject(w->stop_ev, 0) == WAIT_TIMEOUT) {
-        ResetEvent(ov_ev);
-        OVERLAPPED ov{};
-        ov.hEvent = ov_ev;
-        DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE |
+    HANDLE pov_ev = w->parent_h != INVALID_HANDLE_VALUE ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr;
+    OVERLAPPED ov{}, pov{};
+    bool dir_armed = false, parent_armed = false;
+    DWORD dir_filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE |
                        FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES |
                        FILE_NOTIFY_CHANGE_SECURITY;
-        if (!ReadDirectoryChangesW(w->dir_h, buf.data(), (DWORD)buf.size(), FALSE, filter, nullptr, &ov, nullptr))
-            break;
-        HANDLE handles[2] = {ov_ev, w->stop_ev};
-        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
-        if (wait != WAIT_OBJECT_0) {
+    auto drain = [&]() {
+        DWORD b = 0;
+        if (dir_armed) {
             CancelIo(w->dir_h);
+            GetOverlappedResult(w->dir_h, &ov, &b, TRUE);
+            dir_armed = false;
+        }
+        if (parent_armed) {
+            CancelIo(w->parent_h);
+            GetOverlappedResult(w->parent_h, &pov, &b, TRUE);
+            parent_armed = false;
+        }
+    };
+    while (WaitForSingleObject(w->stop_ev, 0) == WAIT_TIMEOUT) {
+        if (!dir_armed) {
+            ResetEvent(ov_ev);
+            ov = OVERLAPPED{};
+            ov.hEvent = ov_ev;
+            if (!ReadDirectoryChangesW(w->dir_h, buf.data(), (DWORD)buf.size(), FALSE, dir_filter, nullptr, &ov, nullptr))
+                break;
+            dir_armed = true;
+        }
+        if (pov_ev && !parent_armed) {
+            ResetEvent(pov_ev);
+            pov = OVERLAPPED{};
+            pov.hEvent = pov_ev;
+            if (ReadDirectoryChangesW(w->parent_h, pbuf.data(), (DWORD)pbuf.size(), FALSE,
+                                      FILE_NOTIFY_CHANGE_DIR_NAME, nullptr, &pov, nullptr)) {
+                parent_armed = true;
+            } else {
+                CloseHandle(pov_ev);
+                pov_ev = nullptr;
+            }
+        }
+        HANDLE handles[3] = {w->stop_ev, ov_ev, pov_ev};
+        DWORD count = (pov_ev && parent_armed) ? 3 : 2;
+        DWORD wait = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+        if (wait == WAIT_OBJECT_0) break;
+        if (wait == WAIT_OBJECT_0 + 1) {
+            dir_armed = false;
+            DWORD bytes = 0;
+            if (!GetOverlappedResult(w->dir_h, &ov, &bytes, FALSE)) break;
+            if (notify_matches(buf, bytes, w->leaf)) post(5, w->id, 0);
+        } else if (wait == WAIT_OBJECT_0 + 2 && pov_ev) {
+            parent_armed = false;
+            DWORD bytes = 0;
+            if (!GetOverlappedResult(w->parent_h, &pov, &bytes, FALSE)) {
+                CloseHandle(pov_ev);
+                pov_ev = nullptr;
+            } else if (notify_matches(pbuf, bytes, w->dir_leaf)) {
+                post(5, w->id, 0);
+            }
+        } else {
             break;
         }
-        DWORD bytes = 0;
-        if (!GetOverlappedResult(w->dir_h, &ov, &bytes, FALSE)) break;
-        bool hit = bytes == 0;
-        size_t off = 0;
-        const size_t name_off = offsetof(FILE_NOTIFY_INFORMATION, FileName);
-        while (!hit && off + name_off <= bytes) {
-            auto *info = reinterpret_cast<const FILE_NOTIFY_INFORMATION *>(buf.data() + off);
-            if (info->FileNameLength > bytes - off - name_off) break;
-            wstring name(info->FileName, info->FileNameLength / sizeof(wchar_t));
-            if (!_wcsicmp(name.c_str(), w->leaf.c_str())) hit = true;
-            if (!info->NextEntryOffset || info->NextEntryOffset > bytes - off) break;
-            off += info->NextEntryOffset;
-        }
-        if (hit) post(5, w->id, 0);
     }
+    drain();
+    if (pov_ev) CloseHandle(pov_ev);
     CloseHandle(ov_ev);
     return 0;
 }
@@ -80,12 +132,13 @@ static void stop_watch(const std::shared_ptr<WinWatch> &w) {
     if (!w) return;
     if (w->stop_ev) SetEvent(w->stop_ev);
     if (w->dir_h != INVALID_HANDLE_VALUE) CancelIoEx(w->dir_h, nullptr);
+    if (w->parent_h != INVALID_HANDLE_VALUE) CancelIoEx(w->parent_h, nullptr);
     if (w->thread) {
         WaitForSingleObject(w->thread, 1000);
         CloseHandle(w->thread);
         w->thread = nullptr;
     }
-    // stop_ev and dir_h are closed by ~WinWatch() once both stop_watch and watch_worker release w.
+    // stop_ev, dir_h and parent_h are closed by ~WinWatch() once both stop_watch and watch_worker release w.
 }
 
 extern "C" void sm_unwatch(int32_t id) {
@@ -157,6 +210,19 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     w->dir_h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+    // Also watch the parent of dir so renaming the folder containing the note notifies us immediately.
+    if (id > 0 && w->dir_h != INVALID_HANDLE_VALUE) {
+        auto psep = dir.rfind(L'\\');
+        if (psep != wstring::npos && psep + 1 < dir.size()) {
+            wstring grand = win_parent_dir(dir, psep);
+            w->dir_leaf = dir.substr(psep + 1);
+            if (!grand.empty() && !w->dir_leaf.empty()) {
+                w->parent_h = CreateFileW(grand.c_str(), FILE_LIST_DIRECTORY,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+            }
+        }
+    }
     if (w->dir_h != INVALID_HANDLE_VALUE) {
         w->stop_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (w->stop_ev) {

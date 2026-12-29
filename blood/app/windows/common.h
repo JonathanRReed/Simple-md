@@ -70,12 +70,30 @@ inline wstring parent_of(const wstring &file) {
 inline wstring child_prefix(const wstring &folder) {
     return folder.back() == '/' ? folder : folder + L"/";
 }
+inline wstring win_open_path(wstring s) {
+    std::replace(s.begin(), s.end(), L'/', L'\\');
+    if (s.size() >= 240 && s.rfind(L"\\\\?\\", 0) != 0) s = L"\\\\?\\" + s;
+    return s;
+}
 inline wstring final_path(HANDLE h, const wstring &opened) {
     vector<wchar_t> path(32768);
     DWORD n = GetFinalPathNameByHandleW(h, path.data(), path.size(), FILE_NAME_NORMALIZED);
-    if (n < 7 || n >= path.size() || path[5] != ':' || path[6] != '\\')
-        return {};
-    auto real = drive_name(wstring(path.data()+4,n-4));
+    wstring real;
+    if (n >= 7 && n < path.size() && path[5] == ':' && path[6] == '\\') {
+        real = drive_name(wstring(path.data() + 4, n - 4));
+    } else if (local(opened)) {
+        union {
+            FILE_NAME_INFO info;
+            char raw[65536];
+        } fni;
+        if (GetFileInformationByHandleEx(h, FileNameInfo, &fni, sizeof fni)) {
+            size_t chars = fni.info.FileNameLength / sizeof(wchar_t);
+            if (chars && fni.info.FileName[0] == L'\\') {
+                wstring rel(fni.info.FileName, chars);
+                real = drive_name(opened.substr(0, 2) + rel);
+            }
+        }
+    }
     if (real.empty() || !local(opened) || real[0] == opened[0]) return real;
     // A SUBST handle can report the backing directory. Retain the alias
     // only when the resolved file is actually below that drive's root.
@@ -92,7 +110,8 @@ inline wstring final_path(HANDLE h, const wstring &opened) {
 inline wstring directory(const wstring &s) {
     if (!local(s))
         return {};
-    HANDLE h = CreateFileW(s.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    auto open_p = win_open_path(s);
+    HANDLE h = CreateFileW(open_p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return {};
