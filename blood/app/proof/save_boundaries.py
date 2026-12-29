@@ -86,6 +86,12 @@ def run(exe, action, stop):
         assert result.returncode==(-signal.SIGKILL if stop else 0),(action,stop,result.stderr)
         disk = path.read_bytes()
         assert disk in ([b"base",b"minebase"] if action=="replace" else [b"base"])
+        extras = [p for p in cwd.iterdir() if p.name not in ("note.md","steps",".drafts","log")]
+        conflicts = [p for p in extras if p.is_file() and p.name.startswith("simplemd-conflict-")]
+        cleanup_dirs = [p for p in extras if p.is_dir() and p.name.startswith(".simplemd-")]
+        assert len(conflicts) <= 1 and len(cleanup_dirs) <= 1 and len(extras) == len(conflicts) + len(cleanup_dirs), (action,stop,extras)
+        if not stop:
+            assert not extras, (action,extras)
         logdir = cwd/"log"
         logdir.mkdir(mode=0o700,exist_ok=True)
         drafts=[]
