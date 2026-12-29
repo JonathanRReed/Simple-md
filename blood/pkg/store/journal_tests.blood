@@ -378,3 +378,31 @@ test "private draft folder strips inherited default POSIX ACL on Linux" {
         run("sh", ["-ec", "! getfacl -p \"$1\" | grep -q 'user:nobody:'", "test", dir])?
     }
 }
+
+test "clear_saved refuses to discard a draft while the document has extra hard links" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-hardlink-clear")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let link = "$root/simplemd-conflict-leftover"
+        let dir = "$root/log"
+        let doc = text.Document.open(std.bytes.of_str("saved text"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create(path, shot)?
+        let j = begin(dir, path, shot)?
+        let log = j.path.clone()
+        j.close()?
+        // Simulate a crash between hard-linking a sibling and unlinking it.
+        Disk.publish(path, link, .Link)?
+        let draft = recover(log.clone())?
+        assert (try draft.clear_saved()) is .Err(.Conflict(_))
+        assert drafts(dir)?.len() == 1
+        Disk.remove(link)?
+        let draft2 = recover(log)?
+        draft2.clear_saved()?
+        assert drafts(dir)?.len() == 0
+    }
+}
