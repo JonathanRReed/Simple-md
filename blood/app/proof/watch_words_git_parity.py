@@ -102,12 +102,19 @@ def removal_popup_copy_restore_escape_and_lock(root):
         "open-removal 0\n"
         "removal-state true false false\n"
         "key 27 0\n"
-        # Unlock and restore removed text, then save (WATCH-17).
+    # Unlock and restore removed text, undo & redo it, then save (WATCH-17).
         "menu 44\n"
         "open-removal 0\n"
         "removal-state true true false\n"
         "removal-restore\n"
         "reader-idle\n"
+        "source-bytes Alpha␠beta␠gamma␠epsilon.␊␊Second␠paragraph␠unchanged.␊\n"
+        # Undo must cleanly revert the restore back to the pre-restore bytes, and Redo restores again.
+        "menu 51\n"
+        "menu 54\n"
+        "source-bytes Alpha␠replaced␠gamma␠epsilon.␊␊Second␠paragraph␠unchanged.␊\n"
+        "menu 55\n"
+        "source-bytes Alpha␠beta␠gamma␠epsilon.␊␊Second␠paragraph␠unchanged.␊\n"
         "menu 52\n"
         "reader-idle\n"
         "menu 7\n"
@@ -119,9 +126,66 @@ def removal_popup_copy_restore_escape_and_lock(root):
     code, out = run(root, steps, actions=[("copied [ready]", rewrite)])
     assert code == 0, out
     assert "copied [beta]" in out, out
-    final = note.read_text()
-    assert "beta" in final, final
-    assert "Second paragraph unchanged." in final, final
+    final = note.read_text(encoding="utf-8")
+    assert final == "Alpha beta gamma epsilon.\n\nSecond paragraph unchanged.\n", repr(final)
+
+    # Restore must refuse without corrupting bytes when the file changed on disk after the popup opened.
+    stale = root / "stale.md"
+    stale.write_text("One old three.\n", encoding="utf-8", newline="\n")
+    stale_steps = (
+        f"open {stale}\n"
+        "private-paste step1\n"
+        "say\n"
+        "wait-for-writer\n"
+        "reader-idle\n"
+        "open-removal 0\n"
+        "removal-state true true false\n"
+        "private-paste clear\n"
+        "say\n"
+        "reader-idle\n"
+        "private-paste step2\n"
+        "say\n"
+        "wait-for-writer\n"
+        # An external write invalidates the open removal popup so Restore is refused and cannot corrupt the new text.
+        "removal-state false false false\n"
+        "source-bytes COMPLETELY-DIFFERENT-TEXT␊\n"
+        "menu 7\n"
+    )
+    code2, out2 = run(
+        root,
+        stale_steps,
+        actions=[
+            ("copied [step1]", lambda: atomic_write(stale, "One new three.\n"), True),
+            ("copied [clear]", lambda: (root / ".writer-done").unlink(missing_ok=True), False),
+            ("copied [step2]", lambda: atomic_write(stale, "COMPLETELY-DIFFERENT-TEXT\n"), True),
+        ],
+    )
+    assert code2 == 0, out2
+    assert stale.read_text(encoding="utf-8") == "COMPLETELY-DIFFERENT-TEXT\n", stale.read_text(encoding="utf-8")
+
+    # CRLF multi-line paragraph restore must put back exact bytes without off-by-one drift.
+    crlf = root / "crlf.md"
+    crlf.write_bytes(b"Line one\r\nLine old here\r\nLine three\r\n")
+    crlf_steps = (
+        f"open {crlf}\n"
+        "private-paste crlf1\n"
+        "say\n"
+        "wait-for-writer\n"
+        "reader-idle\n"
+        "open-removal 0\n"
+        "removal-restore\n"
+        "reader-idle\n"
+        "menu 52\n"
+        "reader-idle\n"
+        "menu 7\n"
+    )
+    code3, out3 = run(
+        root,
+        crlf_steps,
+        actions=[("copied [crlf1]", lambda: crlf.write_bytes(b"Line one\r\nLine new here\r\nLine three\r\n"))],
+    )
+    assert code3 == 0, out3
+    assert crlf.read_bytes() == b"Line one\r\nLine old here\r\nLine three\r\n", repr(crlf.read_bytes())
 
 
 def change_navigation_keys_and_offscreen_read_and_split(root):
@@ -304,10 +368,16 @@ def git_head_compare_toggle_reasons_and_move_reset(root):
         # WATCH-23: Toggle off -> returns to watch mode with current changes seen.
         "menu 317\n"
         "git-state false 0 0 0 []\n"
-        # Turn back on, then commit working tree change -> live HEAD watch updates to No changes (WATCH-22, 90).
+        # Turn back on, switch away after > 1 s visible and return -> Git compare marks must persist!
         "menu 317\n"
         "reader-idle\n"
         "git-state true 1 1 1 []\n"
+        "notice-idle\n"
+        f"open {outside}\n"
+        f"open {tracked}\n"
+        "reader-idle\n"
+        "git-state true 1 1 1 []\n"
+        # Commit working tree change -> live HEAD watch updates to No changes (WATCH-22, 90).
         "private-paste commit-now\n"
         "say\n"
         "wait-for-writer\n"

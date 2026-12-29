@@ -114,7 +114,7 @@ def read_task_autosave(root):
     done = root / ".writer-done"
     done.unlink(missing_ok=True)
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
-    subprocess.run(["chmod", "+a", "everyone deny add_file", logs], check=True)
+    logs.chmod(0o500)
     try:
         with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True) as child:
             out = []
@@ -124,7 +124,7 @@ def read_task_autosave(root):
                     out.append(line)
                     if not restored and "copied [restore-logs]" in line:
                         restored = True
-                        subprocess.run(["chmod", "-N", logs], check=True)
+                        logs.chmod(0o700)
                         done.touch()
                 out.append(child.communicate(timeout=20)[1])
                 assert child.returncode == 0 and restored, (restored, "".join(out))
@@ -132,7 +132,7 @@ def read_task_autosave(root):
                 if child.poll() is None:
                     child.kill()
     finally:
-        subprocess.run(["chmod", "-N", logs], check=False)
+        logs.chmod(0o700)
     assert same.read_text() == "plain header\n\n- [ ] Review\n", (same.read_text(), "".join(out))
 
 

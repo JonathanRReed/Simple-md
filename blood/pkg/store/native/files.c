@@ -5,6 +5,26 @@
 #include <stdint.h>
 #include <string.h>
 #include <limits.h>
+#include <pthread.h>
+
+static pthread_mutex_t smd_nf_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t smd_nf_bits[8192];
+
+static void smd_nf_set(int fd, int nofollow) {
+    if (fd < 0 || (unsigned)fd >= sizeof(smd_nf_bits) * 8) return;
+    pthread_mutex_lock(&smd_nf_mu);
+    if (nofollow) smd_nf_bits[(unsigned)fd >> 3] |= (uint8_t)(1u << (fd & 7));
+    else smd_nf_bits[(unsigned)fd >> 3] &= (uint8_t)~(1u << (fd & 7));
+    pthread_mutex_unlock(&smd_nf_mu);
+}
+
+static int smd_nf_is(int fd) {
+    if (fd < 0 || (unsigned)fd >= sizeof(smd_nf_bits) * 8) return 0;
+    pthread_mutex_lock(&smd_nf_mu);
+    int v = (smd_nf_bits[(unsigned)fd >> 3] >> (fd & 7)) & 1;
+    pthread_mutex_unlock(&smd_nf_mu);
+    return v;
+}
 
 typedef struct {
     uint64_t device, inode, size;
@@ -62,6 +82,7 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
         last[last == parent] = 0;
         if (access(parent,W_OK|X_OK)) id->writable = 0;
     }
+    smd_nf_set(fd, !follow);
     return fd;
 }
 int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, size_t len) {
@@ -75,10 +96,15 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
         if (!nr) return -6;
         out += nr; len -= nr;
     }
-    if (fstat(fd,&st) || !same(*id,identity(st)) || stat(p,&st) || !same(*id,identity(st))) return -6;
+    int nf = smd_nf_is(fd);
+    if (fstat(fd,&st) || !same(*id,identity(st)) || (nf ? lstat(p,&st) : stat(p,&st)) ||
+        !S_ISREG(st.st_mode) || !same(*id,identity(st))) return -6;
     return 0;
 }
-int smd_close(int fd) { return close(fd) ? error() : 0; }
+int smd_close(int fd) {
+    smd_nf_set(fd, 0);
+    return close(fd) ? error() : 0;
+}
 
 #include <sys/acl.h>
 #include <sys/xattr.h>
@@ -264,16 +290,30 @@ int smd_private(const char *s, size_t n) {
     struct stat st;
     if (!path(p,s,n) || p[0] != '/') return -8;
     if (mkdir(p,0700) && errno != EEXIST) return error();
-    if (lstat(p,&st)) return error();
-    // A restore or copy can open our own folder to others. Close it again.
-    if (S_ISDIR(st.st_mode) && st.st_uid == geteuid() && st.st_mode & 077) {
-        int fd = open(p,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-        if (fd < 0) return error();
-        int bad = fchmod(fd,0700) || fstat(fd,&st);
-        close(fd);
-        if (bad) return error();
+    int fd = open(p,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (fd < 0) return error();
+    int rc = 0;
+    if (fstat(fd,&st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) { rc = -2; goto done; }
+    // A restore, copy or parent ACL can open our own folder to others. Close it again.
+    if ((st.st_mode & 077) && fchmod(fd,0700)) { rc = error(); goto done; }
+    acl_t inherited = acl_get_fd(fd);
+    if (inherited) {
+        acl_free(inherited);
+        acl_t empty = acl_init(0);
+        int bad = !empty || acl_set_fd(fd,empty);
+        if (empty) acl_free(empty);
+        if (bad) { rc = -2; goto done; }
+        acl_t check = acl_get_fd(fd);
+        if (check) { acl_free(check); rc = -2; goto done; }
+        if (errno != ENOENT && errno != ENOTSUP) { rc = error(); goto done; }
+    } else if (errno != ENOENT && errno != ENOTSUP) {
+        rc = error();
+        goto done;
     }
-    return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) ? 0 : -2;
+    if (fstat(fd,&st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) rc = -2;
+done:
+    close(fd);
+    return rc;
 }
 int smd_claim(const char *s, size_t n) {
     char p[PATH_MAX];
@@ -283,6 +323,9 @@ int smd_claim(const char *s, size_t n) {
     if (fd < 0) return error();
     if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
         st.st_nlink != 1 || (st.st_mode & 077)) { close(fd); return -2; }
+    acl_t acl = acl_get_fd(fd);
+    if (acl) { acl_free(acl); close(fd); return -2; }
+    if (errno != ENOENT && errno != ENOTSUP) { int e = error(); close(fd); return e; }
     return fd;
 }
 
@@ -349,6 +392,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
 int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     char pathbuf[PATH_MAX];
     if (!path(pathbuf,s,n)) return -8;
+    if (bytes > 536870912ULL) return -11;
     int fd = open(pathbuf,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     if (fd < 0) return error();
     struct stat prior, item;
@@ -372,8 +416,9 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
         }
         if (!S_ISREG(item.st_mode)) continue;
         if (replacing >= 0 && item.st_dev == prior.st_dev && item.st_ino == prior.st_ino) continue;
+        if (item.st_size < 0 || (uint64_t)item.st_size > 536870912ULL - bytes) { status = -11; break; }
         bytes += (uint64_t)item.st_size;
-        if (++count > 64 || bytes > 536870912) { status = -11; break; }
+        if (++count > 64) { status = -11; break; }
     }
     closedir(dir);
     if (!status) return fd;

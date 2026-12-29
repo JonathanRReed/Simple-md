@@ -261,7 +261,7 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 // A reload clears the timer when it starts. The old page stays ready
 // until the worker replies, so readiness alone cannot settle a drive.
 fn Pane.waits(p: Pane) -> bool {
-    p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
+    p.checking || p.copying || p.git_polling || p.picker.loading || !p.photos.pending.is_empty() ||
         p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "")
 }
 

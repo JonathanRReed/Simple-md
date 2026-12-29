@@ -146,6 +146,12 @@ priv fn resolve_git_dirs(canonical: str) -> Option<GitDirs> needs { Native, Disk
     }
 }
 
+/// Pure-filesystem version fingerprint from any path (resolves canonical path first).
+pub fn git_stamp_of(path: str) -> Option<str> needs { Native, Disk } {
+    let canonical = git_realpath(path) ?? { return .None }
+    git_version_stamp(canonical)
+}
+
 /// Pure-filesystem version fingerprint of the enclosing Git repository's HEAD state.
 /// Never invokes git. Returns None outside a repo or on reftable repos.
 pub fn git_version_stamp(canonical: str) -> Option<str> needs { Native, Disk } {

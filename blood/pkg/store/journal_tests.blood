@@ -450,3 +450,45 @@ test "a hard-linked journal cannot acknowledge a flush" {
         assert (try j.flush()) is .Err(.Busy)
     }
 }
+
+test "private draft folder strips inherited ACLs and claim refuses a journal carrying an ACL" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-private-acl")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let parent = "$root/parent"
+        std.sys.Fs.make_dir_all(parent)?
+        run("chmod", ["+a", "everyone allow read,list,directory_inherit,file_inherit", parent.clone()])?
+        defer { let _: Option<()> = try run("chmod", ["-N", parent.clone()]) }
+        let drafts_dir = "$parent/drafts"
+        Disk.secure(drafts_dir)?
+        // Inspect the resulting directory ACL with `ls -led`: no ACL lines (" 0: ") may remain.
+        let cmd = std.sys.command("ls")
+        std.sys.arg(mut cmd, "-led")
+        std.sys.arg(mut cmd, drafts_dir.clone())
+        let out = std.sys.Process.run(cmd)?
+        let listing = std.text.from_utf8_lossy(out.stdout)
+        assert !listing.contains(" 0: ")
+
+        // A 0600 file carrying an extra ACL must be refused by Disk.claim.
+        let leak = "$drafts_dir/draft-acl.smd"
+        std.sys.write_text(leak, "secret")?
+        run("chmod", ["600", leak.clone()])?
+        run("chmod", ["+a", "everyone allow read", leak.clone()])?
+        defer { let _: Option<()> = try run("chmod", ["-N", leak.clone()]) }
+        assert (try Disk.claim(leak)) is .Err(.ReadOnly)
+    }
+}
+
+test "reserve refuses byte counts that would overflow the 512 MiB draft quota" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-reserve-overflow")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = "${std.r#test.TempDir.path(td)}/log"
+        Disk.secure(dir)?
+        let existing = "$dir/draft-existing.smd"
+        std.sys.Fs.write(existing, Vec.filled<u8>(100, 65))?
+        assert (try Disk.reserve(dir, std.u64.MAX - 50, -1)) is .Err(.DraftLimit)
+        assert (try Disk.reserve(dir, 536_870_913, -1)) is .Err(.DraftLimit)
+    }
+}

@@ -119,11 +119,17 @@ pub struct Pane {
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
     removal_popup: Option<page.Removal> = .None
     pending_restore: Option<page.Removal> = .None
+    changes_hash: u64 = 0
+    changes_len: u64 = 0
     git_compare: bool = false
     git_reason: str = ""
     git_generation: u64 = 0
     git_last_good: Option<Vec<u8>> = .None
     git_head_stamp: str = ""
+    git_pending_stamp: str = ""
+    git_pending_at: u64 = 0
+    git_poll_at: u64 = 0
+    git_polling: bool = false
     git_watch: Option<store.GitHeadWatch> = .None
     changes_seen_since: u64 = 0
     changes_seen_ready: bool = false

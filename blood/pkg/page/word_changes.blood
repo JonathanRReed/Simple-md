@@ -9,6 +9,8 @@ pub const MAX_REMOVAL_TOTAL_UNITS: u64 = 32_768
 pub const MAX_REMOVAL_ITEM_UNITS: u64 = 4_096
 pub const MAX_WORD_MARKS: u64 = 512
 pub const WORD_WORK_BUDGET: u64 = 512_000
+pub const MAX_WORD_DIFF_DOC_BYTES: u64 = 2_000_000
+priv const MAX_DOC_BLOCKS: u64 = 4_096
 priv const ANCHOR_TOKENS: u64 = 5
 
 @derive(Eq, Show)
@@ -16,6 +18,8 @@ pub struct WordEdit {
     pub from: u64
     pub to: u64
     pub removed: str = ""
+    pub old_from: u64 = 0
+    pub old_to: u64 = 0
 }
 
 @derive(Eq, Show)
@@ -27,6 +31,8 @@ pub struct Removal {
     pub can_restore: bool = true
     pub replace_from: u64 = 0
     pub replace_to: u64 = 0
+    pub restore_text: str = ""
+    pub expected_text: str = ""
 }
 
 pub struct WordBudget {
@@ -49,26 +55,35 @@ pub fn utf16_len(s: str) -> u64 {
 }
 
 /// Clip text to at most `limit_units` UTF-16 code units without ever splitting a surrogate pair,
-/// appending an ellipsis when truncated.
+/// combining mark sequence, or ZWJ emoji cluster, appending an ellipsis when truncated.
 pub fn clip_removal_excerpt(s: str, limit_units: u64) -> str {
     let total = utf16_len(s)
     if total <= limit_units { return s.clone() }
     let units = 0u64
     let byte_end = 0u64
+    let safe_end = 0u64
     let i = 0u64
     let bytes = std.bytes.of_str(s)
+    let after_zwj = false
     while i < bytes.len() {
-        let b = bytes[i]
-        let (step, u): (u64, u64) = if b < 128 { (1, 1) }
-            else if b < 224 { (2, 1) }
-            else if b < 240 { (3, 1) }
-            else { (4, 2) }
+        let (cp, step) = decode_at(bytes, i)
+        let u: u64 = if cp > 65535 { 2 } else { 1 }
         if i + step > bytes.len() { break }
-        if units + u > limit_units { break }
+        if units + u > limit_units {
+            if is_combining_or_extend(cp) || cp == 0x200D || after_zwj {
+                byte_end = safe_end
+            }
+            break
+        }
+        if !is_combining_or_extend(cp) && cp != 0x200D && !after_zwj {
+            safe_end = i
+        }
+        after_zwj = cp == 0x200D
         units += u
         i += step
         byte_end = i
     }
+    if after_zwj { byte_end = safe_end }
     let out = s[0..byte_end].clone()
     out.push("…")
     out
@@ -122,16 +137,35 @@ priv fn encode_utf8(cp: u32, mut buf: [u8; 4]) -> u64 {
     4
 }
 
+priv fn is_combining_or_extend(cp: u32) -> bool {
+    (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x1AB0 && cp <= 0x1AFF) ||
+    (cp >= 0x1DC0 && cp <= 0x1DFF) || (cp >= 0x20D0 && cp <= 0x20FF) ||
+    (cp >= 0x3099 && cp <= 0x309A) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
+    (cp >= 0xFE20 && cp <= 0xFE2F) || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
+    (cp >= 0xE0020 && cp <= 0xE007F) || (cp >= 0xE0100 && cp <= 0xE01EF)
+}
+
+priv fn is_regional_indicator(cp: u32) -> bool { cp >= 0x1F1E6 && cp <= 0x1F1FF }
+
+priv fn is_emoji_base(cp: u32) -> bool {
+    (cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x2600 && cp <= 0x27BF) ||
+    (cp >= 0x2300 && cp <= 0x23FF) || cp == 0x00A9 || cp == 0x00AE || cp == 0x203C ||
+    cp == 0x2049 || cp == 0x2122 || cp == 0x2139 || (cp >= 0x2194 && cp <= 0x21AA) ||
+    (cp >= 0x2B05 && cp <= 0x2B55)
+}
+
 priv fn is_cjk(cp: u32) -> bool {
     (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
-    (cp >= 0x3040 && cp <= 0x309F) || (cp >= 0x30A0 && cp <= 0x30FF) ||
-    (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x2A6DF)
+    (cp >= 0x3040 && cp <= 0x3098) || (cp >= 0x309B && cp <= 0x309F) ||
+    (cp >= 0x30A0 && cp <= 0x30FF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+    (cp >= 0x20000 && cp <= 0x2A6DF)
 }
 
 priv fn is_word_cp(cp: u32) -> bool {
-    if is_cjk(cp) { return false }
+    if is_cjk(cp) || is_emoji_base(cp) { return false }
     if (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || (cp >= 48 && cp <= 57) || cp == 95 { return true }
-    // Non-ASCII letters/combining marks (excluding whitespace and common punctuation/symbols).
+    if is_combining_or_extend(cp) { return true }
+    // Non-ASCII letters (excluding whitespace and common punctuation/symbols).
     if cp >= 0x00C0 && cp != 0x00D7 && cp != 0x00F7 && !(cp >= 0x2000 && cp <= 0x206F) &&
        !(cp >= 0x3000 && cp <= 0x303F) && !(cp >= 0xFF00 && cp <= 0xFF0F) && !(cp >= 0xFF1A && cp <= 0xFF20) {
         return true
@@ -159,6 +193,16 @@ priv fn decode_at(bytes: [u8], i: u64) -> (u32, u64) {
 @derive(Copy)
 priv struct WTok { from: u64, to: u64, word: bool, ws: bool }
 
+priv fn consume_extends(bytes: [u8], start: u64) -> u64 {
+    let i = start
+    while i < bytes.len() {
+        let (ncp, nstep) = decode_at(bytes, i)
+        if !is_combining_or_extend(ncp) { break }
+        i += nstep
+    }
+    i
+}
+
 priv fn tokenize_words(s: str) -> Vec<WTok> {
     let bytes = std.bytes.of_str(s)
     let out: Vec<WTok> = []
@@ -166,8 +210,31 @@ priv fn tokenize_words(s: str) -> Vec<WTok> {
     while i < bytes.len() {
         let (cp, step) = decode_at(bytes, i)
         if is_cjk(cp) {
-            out.push(WTok { from: i, to: i + step, word: true, ws: false })
+            let start = i
+            i = consume_extends(bytes, i + step)
+            out.push(WTok { from: start, to: i, word: true, ws: false })
+        } else if is_emoji_base(cp) {
+            let start = i
             i += step
+            if is_regional_indicator(cp) && i < bytes.len() {
+                let (ncp, nstep) = decode_at(bytes, i)
+                if is_regional_indicator(ncp) { i += nstep }
+            }
+            loop {
+                i = consume_extends(bytes, i)
+                if i < bytes.len() {
+                    let (ncp, nstep) = decode_at(bytes, i)
+                    if ncp == 0x200D && i + nstep < bytes.len() {
+                        let (after_cp, after_step) = decode_at(bytes, i + nstep)
+                        if !is_ws_cp(after_cp) {
+                            i += nstep + after_step
+                            continue
+                        }
+                    }
+                }
+                break
+            }
+            out.push(WTok { from: start, to: i, word: true, ws: false })
         } else if is_word_cp(cp) {
             let start = i
             i += step
@@ -191,8 +258,9 @@ priv fn tokenize_words(s: str) -> Vec<WTok> {
             }
             out.push(WTok { from: start, to: i, word: false, ws: true })
         } else {
-            out.push(WTok { from: i, to: i + step, word: false, ws: false })
-            i += step
+            let start = i
+            i = consume_extends(bytes, i + step)
+            out.push(WTok { from: start, to: i, word: false, ws: false })
         }
     }
     out
@@ -367,19 +435,32 @@ priv fn append_edit(before: str, old: [WTok], after: str, cur: [WTok], a: u64, e
         to = from
     }
     // Keep shared sentence-ending punctuation with the deleted sentence when the surviving one follows.
+    let old_from = start
+    let old_to = end
     if added.is_empty() {
         let blen = sentence_boundary_len(removed)
         if blen > 0 && end + blen <= before.len() && from + blen <= after.len() {
             let bnd = removed[0..blen]
             if before[end..end + blen] == bnd && after[from..from + blen] == bnd {
                 removed = before[start + blen..end + blen].clone()
+                old_from = start + blen
+                old_to = end + blen
                 from += blen
                 to = from
             }
         }
+    } else if !removed.trim().is_empty() {
+        // Trim matching leading/trailing whitespace so Restore replaces only the exact word range.
+        let lead = trim_start_bytes(removed)
+        let trail = trim_end_bytes(removed)
+        if lead + trail < removed.len() {
+            old_from += lead
+            old_to -= trail
+            removed = removed[lead..removed.len() - trail].clone()
+        }
     }
     let rem_out = if removed.trim().is_empty() { "" } else { move removed }
-    acc.edits.push(WordEdit { from, to, removed: move rem_out })
+    acc.edits.push(WordEdit { from, to, removed: move rem_out, old_from, old_to })
 }
 
 priv fn diff_tokens(before: str, old: [WTok], after: str, cur: [WTok], a0: u64, end_a0: u64, b0: u64, end_b0: u64, mut budget: WordBudget, mut acc: DiffAccum) -> bool {
@@ -633,6 +714,7 @@ priv fn pair_gap_blocks(old_src: [str], cur_src: [str]) -> Vec<(u64, u64)> {
     let n = cur_src.len()
     if m == 0 || n == 0 { return [] }
     if m == 1 && n == 1 { return [(0, 0)] }
+    if m > 2048 || n > 2048 { return [] }
     let old_f: Vec<Map<str, bool>> = []
     for s in old_src { old_f.push(block_features(s)) }
     let cur_f: Vec<Map<str, bool>> = []
@@ -698,14 +780,35 @@ priv fn pair_gap_blocks(old_src: [str], cur_src: [str]) -> Vec<(u64, u64)> {
     pairs
 }
 
-priv fn push_removal(mut out: Vec<Removal>, mut budget_units: u64, at: u64, raw: str, block: bool, can_restore: bool, replace_from: u64, replace_to: u64) {
+/// Map a byte offset in LF-normalized block text back to the exact byte offset in raw block bytes.
+priv fn norm_to_raw_offset(raw: [u8], norm_off: u64) -> u64 {
+    let has_cr = false
+    for b in raw { if b == 13u8 { has_cr = true; break } }
+    if !has_cr { return std.num.min(norm_off, raw.len()) }
+    let r = 0u64
+    let n = 0u64
+    while r < raw.len() && n < norm_off {
+        if raw[r] == 13u8 && r + 1 < raw.len() && raw[r + 1] == 10u8 {
+            r += 2
+        } else {
+            r += 1
+        }
+        n += 1
+    }
+    r
+}
+
+priv fn push_removal(mut out: Vec<Removal>, mut budget_units: u64, at: u64, raw: str, block: bool, can_restore: bool, replace_from: u64, replace_to: u64, restore_text: str, expected_text: str) {
     if raw.trim().is_empty() || budget_units < 32 || out.len() >= MAX_REMOVAL_EXCERPTS { return }
     let limit = std.num.min(MAX_REMOVAL_ITEM_UNITS, budget_units - 1)
+    let raw_units = utf16_len(raw)
+    let clipped = raw_units > limit
     let excerpt = clip_removal_excerpt(raw, limit)
     let used = utf16_len(excerpt)
     budget_units = budget_units.saturating_sub(used)
     let inl = inline_deletion_excerpt(excerpt)
-    out.push(Removal { at, text: move excerpt, inline: move inl, block, can_restore, replace_from, replace_to })
+    let restorable = can_restore && !clipped && !restore_text.is_empty()
+    out.push(Removal { at, text: move excerpt, inline: move inl, block, can_restore: restorable, replace_from, replace_to, restore_text: if restorable { restore_text.clone() } else { "" }, expected_text: if restorable { expected_text.clone() } else { "" } })
 }
 
 /// Find links whose rendered URL or title changed due to a changed reference definition.
@@ -753,8 +856,20 @@ priv fn reference_link_marks(old: [u8], old_tree: markdown.Tree, now: [u8], now_
 /// reference-definition propagation.
 pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view markdown.Tree>, now_tree: Option<view markdown.Tree>) -> DocumentChanges {
     let out = DocumentChanges {}
+    if before == after { return out }
+    // Keep very large documents strictly bounded so change computation never stalls the UI thread.
+    if before.len() + after.len() > MAX_WORD_DIFF_DOC_BYTES {
+        out.marks = change_marks(before, after)
+        out.span = changed_span(before, after)
+        return out
+    }
     let old_blocks = split_doc_blocks(before)
     let cur_blocks = split_doc_blocks(after)
+    if old_blocks.len() > MAX_DOC_BLOCKS || cur_blocks.len() > MAX_DOC_BLOCKS {
+        out.marks = change_marks(before, after)
+        out.span = changed_span(before, after)
+        return out
+    }
     let old_keys: Vec<str> = []
     for b in old_blocks { old_keys.push(b.norm.clone()) }
     let cur_keys: Vec<str> = []
@@ -781,6 +896,7 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
             for pair in pairs {
                 let oi = a + pair.0
                 let ci = b + pair.1
+                let ob: view DocBlock = old_blocks[oi]
                 let cb: view DocBlock = cur_blocks[ci]
                 if oa < oi {
                     let del_text = ""
@@ -788,28 +904,37 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                         if !del_text.is_empty() { del_text.push("\n") }
                         del_text.push(old_blocks[k].norm)
                     }
+                    let raw_restore = std.text.from_utf8_lossy(before[old_blocks[oa].from..ob.from])
                     out.marks.push(Match { from: cb.from, to: cb.from })
-                    push_removal(mut out.removals, mut removed_budget, cb.from, del_text, true, true, cb.from, cb.from)
+                    push_removal(mut out.removals, mut removed_budget, cb.from, del_text, true, true, cb.from, cb.from, raw_restore, "")
                 }
                 paired_cur.insert(ci, true)
-                let prev_txt = old_blocks[oi].norm
+                let prev_txt = ob.norm
                 let next_txt = cb.norm
+                let raw_before = before[ob.from..ob.to]
+                let raw_after = after[cb.from..cb.to]
                 let got_words: Option<Vec<WordEdit>> = if budget.marks < MAX_WORD_MARKS { word_changes(prev_txt, next_txt, mut budget) } else { .None }
                 if got_words is .Some(edits) {
                     for e in edits {
-                        let abs_from = std.num.min(cb.from + e.from, after.len())
-                        let abs_to = std.num.min(cb.from + e.to, after.len())
+                        let abs_from = std.num.min(cb.from + norm_to_raw_offset(raw_after, e.from), after.len())
+                        let abs_to = std.num.min(cb.from + norm_to_raw_offset(raw_after, e.to), after.len())
                         out.marks.push(Match { from: abs_from, to: abs_to })
                         if abs_to > abs_from { gap_word_marks.push(Match { from: abs_from, to: abs_to }) }
                         if !e.removed.is_empty() {
-                            push_removal(mut out.removals, mut removed_budget, abs_from, e.removed.clone(), false, true, abs_from, abs_to)
+                            let r_from = norm_to_raw_offset(raw_before, e.old_from)
+                            let r_to = norm_to_raw_offset(raw_before, e.old_to)
+                            let raw_restore = std.text.from_utf8_lossy(raw_before[r_from..r_to])
+                            let expected = std.text.from_utf8_lossy(after[abs_from..abs_to])
+                            push_removal(mut out.removals, mut removed_budget, abs_from, e.removed.clone(), false, true, abs_from, abs_to, raw_restore, expected)
                         }
                         budget.marks += 1
                     }
                 } else {
                     out.marks.push(Match { from: cb.from, to: cb.to })
                     if prev_txt != next_txt {
-                        push_removal(mut out.removals, mut removed_budget, cb.from, prev_txt.clone(), true, true, cb.from, cb.to)
+                        let raw_restore = std.text.from_utf8_lossy(raw_before)
+                        let expected = std.text.from_utf8_lossy(raw_after)
+                        push_removal(mut out.removals, mut removed_budget, cb.from, prev_txt.clone(), true, true, cb.from, cb.to, raw_restore, expected)
                     }
                 }
                 oa = oi + 1
@@ -831,8 +956,11 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                 if !del_text.is_empty() { del_text.push("\n") }
                 del_text.push(old_blocks[k].norm)
             }
+            let raw_start = if anc.0 < old_blocks.len() { old_blocks[a].from } else if a > 0 { old_blocks[a - 1].to } else { old_blocks[a].from }
+            let raw_end = if anc.0 < old_blocks.len() { old_blocks[anc.0].from } else { before.len() }
+            let raw_restore = std.text.from_utf8_lossy(before[raw_start..raw_end])
             out.marks.push(Match { from: at, to: at })
-            push_removal(mut out.removals, mut removed_budget, at, del_text, true, true, at, at)
+            push_removal(mut out.removals, mut removed_budget, at, del_text, true, true, at, at, raw_restore, "")
         }
         a = anc.0 + 1
         b = anc.1 + 1
