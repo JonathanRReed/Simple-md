@@ -142,7 +142,13 @@ static Damage changes(Painted a,Painted b) {
         // Keep order across an insertion, deletion, or a line leaving the clip.
         bool take_old=j==b.count || (i<a.count && old.t<next.t);
         bool take_new=i==a.count || (j<b.count && next.t<old.t);
-        if (!take_old && !take_new) {
+        // Each layer puts its boxes before its glyphs. Inserting several
+        // highlights below the first line must not consume that line's
+        // glyphs. Mark each unmatched box, then compare the ink as usual.
+        if (i<a.count && j<b.count && ((a.items[i].kind==0) != (b.items[j].kind==0))) {
+            take_old=!a.items[i].kind;
+            take_new=!b.items[j].kind;
+        } else if (!take_old && !take_new) {
             take_old=i+1<a.count && matches(a.items[i+1],b.items[j],dy,overlap);
             take_new=!take_old && j+1<b.count && matches(a.items[i],b.items[j+1],dy,overlap);
             if (!take_old && !take_new) take_old=take_new=true;
