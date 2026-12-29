@@ -13,7 +13,7 @@ typedef struct {
     int last_x, last_y;
     bool picking, marked, composing;
 } Native;
-static int forced_scale;
+static float forced_scale;
 static _Atomic int awake;
 void sm_wake(void) {
     awake = 1;
@@ -25,14 +25,14 @@ static void init_display(void) {
         return;
     const char *value = getenv("SIMPLEMD_BLOOD_SCALE");
     if (value)
-        forced_scale = atoi(value) >= 2 ? 2 : 1;
+        forced_scale = !strcmp(value,"1.5") ? 1.5f : atoi(value) >= 2 ? 2 : 1;
     if (!gtk_init_check(NULL, NULL)) {
         fprintf(stderr, "No display available. Start a desktop session or use --headless-render.\n");
         exit(1);
     }
     ready = true;
 }
-static int scale(void) {
+static float scale(void) {
     if (forced_scale)
         return forced_scale;
     GdkMonitor *monitor = gdk_display_get_primary_monitor(gdk_display_get_default());

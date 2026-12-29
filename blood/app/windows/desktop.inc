@@ -113,11 +113,13 @@ static int mods() {
            (GetKeyState(VK_MENU) < 0 ? 4 : 0);
 }
 static void paint(Surface &s, HDC dc) {
-    if (s.pixels.size() != 4ULL * s.w * s.h)
-        return;
+    // A menu or resize can change the client dimensions between submission
+    // and WM_PAINT. Keep the completed frame visible until its replacement.
+    if (s.pixels.empty()) return;
+    int width=s.pixels.width,height=s.pixels.height;
     BITMAPINFO info{};
-    info.bmiHeader = {sizeof(BITMAPINFOHEADER), s.w, -s.h, 1, 32, BI_RGB};
-    int rows = SetDIBitsToDevice(dc, 0, 0, s.w, s.h, 0, 0, 0, s.h, s.pixels.data(), &info, DIB_RGB_COLORS);
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+    int rows = SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, s.pixels.data(), &info, DIB_RGB_COLORS);
     if (timing && rows == s.h && s.submitted) {
         if (!s.painted) fprintf(stderr, "first frame\n");
         if (s.input && s.submitted >= s.input) {
@@ -223,8 +225,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN: {
         int m = mods(), key = keycode(wp);
         if (s.settings) {
-            if (wp==VK_ESCAPE) s.settings=false;
-            if (wp==VK_TAB) change_section(s,(s.sheet.section+(m&2?3:1))%4);
+            settings_key(s,host,wp,m);
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
@@ -232,6 +233,10 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if ((m & 1) && GetKeyState(VK_RMENU) >= 0) {
             if (!key)
                 key = towlower(MapVirtualKeyW(wp, MAPVK_VK_TO_CHAR) & 0xffff);
+            if (key == 'w' && m == 1) {
+                command(host,101);
+                return 0;
+            }
             if (key == 's') {
                 command(host, 52);
                 return 0;
@@ -244,6 +249,11 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         command(host, item.tag);
                         return 0;
                     }
+        }
+        // The shared editor uses Command+Up/Down for document edges.
+        if ((m & 1) && editor_document(host)) {
+            if (key == UI_KEY_HOME) key = UI_KEY_UP;
+            if (key == UI_KEY_END) key = UI_KEY_DOWN;
         }
         if (key) {
             event(s, 7, m, key);
@@ -329,7 +339,5 @@ static bool create_window(Surface &s, u64 host) {
         return false;
     DragAcceptFiles(s.hwnd, TRUE);
     update_menu(s);
-    if (s.visible)
-        ShowWindow(s.hwnd, SW_SHOW);
     return true;
 }

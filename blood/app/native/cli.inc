@@ -169,8 +169,17 @@ static int lease(NSString *name) {
     if (dir<0) return -1;
     struct stat st;
     int fd=-1;
-    if (!fstat(dir,&st) && st.st_uid==geteuid() && !(st.st_mode&077))
-        fd=openat(dir,name.UTF8String,O_RDWR|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC|O_CREAT,0600);
+    if (!fstat(dir,&st) && st.st_uid==geteuid() && !(st.st_mode&077)) {
+        int flags=O_RDWR|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC;
+        fd=openat(dir,name.UTF8String,flags|O_CREAT,0600);
+        // Concurrent creators on macOS can get ENOENT for a slot another
+        // reader just created. Reopen that entry once under the same checks.
+        if (fd<0 && errno==ENOENT) {
+            fd=openat(dir,name.UTF8String,flags);
+            if (fd>=0 && getenv("SIMPLEMD_BLOOD_CALLER_TEST") && getenv("SIMPLEMD_BLOOD_CALLER_TRACE"))
+                fprintf(stderr,"Reopened caller slot after concurrent creation\n");
+        }
+    }
     close(dir);
     if (fd>=0 && (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid!=geteuid() || st.st_nlink!=1 || (st.st_mode&077))) {
         close(fd);
@@ -246,9 +255,11 @@ uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
         if (stream) {
             for (int i=0;i<4;i++) {
                 int fd=lease([NSString stringWithFormat:@"stdin-%d",i]);
-                if (fd<0) break;
+                if (fd<0) { answer(1); return 1; }
                 if (!flock(fd,LOCK_EX|LOCK_NB)) { streamSlot=fd; break; }
+                int error=errno;
                 close(fd);
+                if (error!=EWOULDBLOCK) { answer(1); return 1; }
             }
             if (streamSlot<0) { answer(3); return 1; }
         }

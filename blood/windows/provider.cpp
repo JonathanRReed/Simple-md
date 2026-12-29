@@ -26,7 +26,27 @@ static u64 record(u64 box, u64 op, u64 at, u64 n, u64, u64, u64, const void *, s
     }
     return INT64_MAX;
 }
+// WM_SIZE can arrive after frame submission and before WM_PAINT.
+static void resized_frame() {
+    Surface s{};
+    s.zen=true;
+    s.scale=1;
+    s.pixels.resize(80,60);
+    memset(s.pixels.data(),0x77,s.pixels.size());
+    s.w=80; s.h=58;
+    HDC screen=GetDC(nullptr),dc=CreateCompatibleDC(screen);
+    auto bitmap=CreateCompatibleBitmap(screen,80,58);
+    auto old=SelectObject(dc,bitmap);
+    assert(PatBlt(dc,0,0,80,58,BLACKNESS));
+    paint(s,dc);
+    assert(GetPixel(dc,20,30)==RGB(0x77,0x77,0x77));
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    ReleaseDC(nullptr,screen);
+}
 int main() {
+    resized_frame();
     u64 host = blood_ui_open(640,480,nullptr,0,UI_WINDOW_START_HIDDEN);
     auto s = surface(host);
     assert(s && s->hwnd);

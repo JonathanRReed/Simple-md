@@ -58,7 +58,7 @@ uint64_t sm_image_path(const uint8_t *folder, size_t n, uint8_t *out, size_t cap
     g_autofree char *path = g_steal_pointer(&panel_path);
     if (!offscreen) {
         g_autofree char *dir = n ? g_strndup((char *)folder, n) : NULL;
-        path = choose_file(dir, NULL, insert_types);
+        path = choose_file(dir, NULL, insert_types, true);
     }
     if (!path || strlen(path) > cap)
         return 0;

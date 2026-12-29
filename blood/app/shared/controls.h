@@ -47,7 +47,7 @@ static const Setting options[][13]={
 #undef WIDTH
 
 typedef struct {
-    int section, previous, height;
+    int section, previous, height, cursor;
     unsigned motion;
     uint64_t changed;
 } SettingsPanel;
@@ -62,6 +62,7 @@ static int setting_rows(int section,const Setting **rows,unsigned handler) {
 }
 static void select_section(SettingsPanel *p,int section,uint64_t now) {
     if (p->section==section) return;
+    p->cursor=0;
     p->previous=p->height;
     p->changed=now;
     p->section=section;
@@ -84,6 +85,20 @@ static int setting_value(int field,const uint32_t *values,unsigned handler) {
 static int setting_disabled(int field,const uint32_t *values,unsigned handler) {
     return (field==DEFAULT_ROW && handler!=2) ||
            (values[3] && (field==4 || (field>=10 && field<=12)));
+}
+// Zero means the section has focus. Skip disabled rows in both directions.
+static void move_setting(SettingsPanel *p, int step, const uint32_t *values, unsigned handler) {
+    const Setting *rows[12];
+    int count=setting_rows(p->section,rows,handler);
+    int row=p->cursor ? p->cursor-1 : step>0 ? -1 : 0;
+    for (int n=0;n<count;n++) {
+        row=(row+step+count)%count;
+        if (!setting_disabled(rows[row]->field,values,handler)) {
+            p->cursor=row+1;
+            return;
+        }
+    }
+    p->cursor=0;
 }
 static int next_setting(const Setting *o,int value,int dir) {
     if (o->max) return value+dir<0?0:value+dir>o->max?o->max:value+dir;

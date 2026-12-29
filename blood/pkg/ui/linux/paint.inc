@@ -95,7 +95,7 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
                                 uint64_t flags, uint64_t sidebar) {
     Surface *s = surface(host);
     if (!s || !sm_paint || !smt_draw) return 0;
-    unsigned z = s->z;
+    float z = s->z;
     size_t size = 4ULL * s->w * s->h;
     if (!s->pixels) s->pixels = allocate(&s->x, s->w, s->h);
     if (!s->pixels) return 0;
