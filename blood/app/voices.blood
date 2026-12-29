@@ -134,14 +134,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
             out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
         }
         let filter = if tabs { "Filter tabs ${p.picker.query}" } else if p.picker.docked { "Filter files ${p.picker.query}" } else { "Filter headings ${p.outline.query}" }
-        let field=box(x+INSET,y+40.0,w*2.0,ROW)
-        if tabs {
-            let button=tab_search(p.picker.frame(p.w,p.h,p.top))
-            out.push(Control { label:"Open Quickly",role:.Button,at:button })
-            field.x+=button.w
-            field.w-=button.w
-        }
-        out.push(Control { label:filter,role:.TextField,at:field })
+        out.push(Control { label:filter,role:.TextField,at:box(x+INSET,y+40.0,w*2.0,ROW) })
         if p.picker.docked {
             let g: view Picker = p.picker
             let r = g.frame(p.w,p.h,p.top)

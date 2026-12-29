@@ -72,6 +72,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert a and b and b[0]-a[0]>260 and b[2]>670,(a,b)
     print("Both ends of a long project label remain visible and match independently",a,b)
 
-    run("button",[f"open {repo/'A.md'}","menu 194","sidebar 180","type Boat","picker-query Boat",
-        "to 22 56","click","picker-query Boat","choices Boat.md","key 13 0","source-bytes Trip"])
-    print("Tab search button passed the current filter into Open Quickly")
+    for how,action in (("return",["key 13 0"]),("click",["to 50 96","click"])):
+        run(how,[f"open {repo/'A.md'}","menu 194","sidebar 180","to 22 56","click",
+            "type Boat","picker-query Boat","choices Search all notes","menu 13","to 22 56","click",
+            "type .md","picker-query Boat.md","sidebar 180","choices Search all notes",
+            "picker-label Search all notes",*action,"picker-query Boat.md","choices Boat.md",
+            "key 13 0","source-bytes Trip"])
+    run("filter",[f"open {repo/'A.md'}","menu 194","type A.mdZ","choices Search all notes",
+        "key 127 0","choices A.md","info-lacks Search all notes","key 13 0","source-bytes A.md"])
+    print("The tab filter keeps focus. Return and click search all notes only on a miss.")
