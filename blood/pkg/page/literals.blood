@@ -297,6 +297,17 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
     let i=facts.components.by_start.get_view(at) ?? { return .None }
     if facts.components.includes[i].preview is .None { return .None }
     let out=facts.components.includes[i].preview.clone() ?? { return .None }
+    if facts.components.captions.get_view(at) is .Some(label) && label.preview=="Interactive example" {
+        let file=facts.components.includes[i].file
+        if file.ends_with(".mdx") || file.ends_with(".md") {
+            let preview=Shown.new()
+            preview.add("Interactive example · static preview",at,0,Look { to:0,bits:CAPTION | MUTED })
+            preview.pieces.push(Piece { part:.Text,from:0,to:preview.here(),imported:true })
+            preview.append_leaf(move out,at,0,0,0,"")
+            preview.map.clear()
+            out=move preview
+        }
+    }
     out.map.push(Stretch { at:0,from:at,len:facts.components.includes[i].extent.to_u32(),same:false })
     .Some(move out)
 }

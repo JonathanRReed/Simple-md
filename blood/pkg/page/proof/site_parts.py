@@ -77,3 +77,12 @@ import Two from '@/components/Note.mdx'
     assert len(blocks) == 1 and blocks[0].text_content() == code.rstrip()
     assert "Last." in article.text_content() and not article.xpath(".//panel")
     print("One complete imported code block, with no markup exposed after a slice.")
+
+    note.write_text("import Demo from './long.mdx'\n\n<Demo />")
+    dest = root / "demo.html"
+    subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=3)
+    article = html.parse(str(dest)).xpath("//article")[0]
+    text = article.text_content()
+    assert text.index("Interactive example") < text.index("From long.mdx") < text.index("Last.")
+    assert article.xpath(".//pre/code")[0].text_content() == code.rstrip()
+    print("A static example names the interaction and preserves its complete file.")

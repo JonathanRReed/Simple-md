@@ -95,3 +95,21 @@ test "MDX heading suffixes stop at the physical line before a list or quote" {
     assert s.contains("Answer #answer") && s.contains("Next #next") && s.contains("{#not-an-anchor} in prose")
     assert s.contains("First") && s.contains("Second") && s.contains("Quoted")
 }
+
+test "MDX imported demo previews identify static contents without losing the source map" {
+    let raw="import Demo from './panel.mdx'\n\n<Demo />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let facts=Facts.new()
+    facts.components=components(tree,doc.text())
+    let at=facts.components.includes[0].at
+    let child=Shown.new()
+    child.add("Departure time",0,0,Look { to:0,bits:0 })
+    child.pieces.push(Piece { part:.Text,from:0,to:child.here() })
+    facts.components.includes[0].preview=.Some(move child)
+    let s=included(facts,at) ?? { assert false; return }
+    assert s.plain(0,s.here()).contains("Interactive example · static preview\nDeparture time")
+    assert s.map.len()==1 && s.map[0].from==at && s.map[0].len==8
+}
