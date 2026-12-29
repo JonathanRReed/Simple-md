@@ -4,6 +4,7 @@ struct Sample {
     ticket: u64
     rev: u64
     base: Option<store.File>
+    earlier: Vec<(store.File, bool)>
     result: Result<Comparison, store.Problem>
 }
 
@@ -13,6 +14,51 @@ struct Comparison {
     saved: bool = false
     changes: Vec<text.Change> = []
     bom: Option<bool> = .None
+    robbed: bool = false
+}
+
+// A longer note keeps no earlier texts. Together they stay below about twice this.
+priv const REMEMBERED: u64 = 2_000_000
+
+/// Keep a text that is no longer in the file. With many, every second one of the older ones goes.
+fn Session.remember(mut s: Session, move file: store.File, mine: bool) {
+    if file.bytes.len() > REMEMBERED { s.earlier.clear(); return }
+    s.earlier.push((move file, mine))
+    let size = 0u64
+    for item in s.earlier { size += item.0.bytes.len() }
+    if s.earlier.len() < 16 && size < 2*REMEMBERED { return }
+    for i in [9u64, 7, 5, 3, 1] {
+        if i+1 >= s.earlier.len() { continue }
+        if s.earlier[i].1 { s.earlier[i-1].1 = true }
+        let _ = try s.earlier.remove(i)
+    }
+}
+
+priv fn distance(changes: [text.Change]) -> u64 {
+    let n = 0u64
+    for c in changes { n += c.to-c.from+c.text.len() }
+    n
+}
+
+/// Another program read the note, the user saved more words, and then it wrote its older version
+/// back. Its text is then closer to a text from before those words than to the last one.
+/// A program that read those words and changed them is closer to the last one.
+fn robs(earlier: [(store.File, bool)], last: str, disk: str) -> bool {
+    let gone = store.changes(last, disk)
+    let removes = false
+    for c in gone { if !last[c.from..c.to].trim().is_empty() { removes = true; break } }
+    if !removes { return false }
+    let nearest = distance(gone)
+    let found = false
+    let mine = false
+    for i in 0..earlier.len() {
+        let (file, own) = earlier[earlier.len()-1-i]
+        mine = mine || own
+        let old = std.text.from_utf8_slice(file.bytes) catch { _ => continue }
+        let far = distance(store.changes(old, disk))
+        if far < nearest { nearest = far; found = mine }
+    }
+    found
 }
 
 /// The UI sends only a snapshot and ownership of the old baseline.
@@ -22,7 +68,7 @@ pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
     if s.base is .None || s.started is .Some(_) || s.alternate is .Some(_) { return false }
     s.recheck = false
     s.issued += 1
-    let job = Write { stop:w.stop_for(0),compare: true, ticket: s.issued, held: s.held, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
+    let job = Write { stop:w.stop_for(0),compare: true, ticket: s.issued, held: s.held, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), earlier: std.mem.take(mut s.earlier), path: s.path.clone() }
     s.checking = enqueue(mut s, w, move job)
     if s.checking { s.check = s.issued }
     s.check_since = .None
@@ -32,6 +78,7 @@ pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
 /// Undo must not quietly take another program's text out of the file. Once it
 /// crosses the moment that text came in, only the user's choice saves again.
 fn Session.hold(mut s: Session) {
+    while !s.robbed.is_empty() && s.doc.state() < s.robbed[s.robbed.len()-1] { let _ = try s.robbed.pop() }
     if s.taken.is_empty() { return }
     let state = s.taken[s.taken.len()-1]
     let now = s.doc.state()
@@ -50,14 +97,14 @@ fn Session.settled(mut s: Session) {
 }
 
 fn inspect(move job: Write) -> Sample needs { store.Disk } {
-    let Write { shot, base, stop, ticket, held, .. } = move job
+    let Write { shot, base, earlier, stop, ticket, held, .. } = move job
     stop.close()
     defer shot.close()
-    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f, held) } else { .Err(.InvalidPath) }
-    Sample { ticket, rev: shot.rev, base: move base, result: move result }
+    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f, earlier, held) } else { .Err(.InvalidPath) }
+    Sample { ticket, rev: shot.rev, base: move base, earlier: move earlier, result: move result }
 }
 
-fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
+fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [(store.File, bool)], held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
     let file = store.open(base.path)?
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
@@ -85,7 +132,7 @@ fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison
     let bom = next.starts_with("﻿")
     let start: u64 = if bom { 3 } else { 0 }
     let changes = store.changes(local[old..local.len()], next[start..next.len()])
-    Comparison { file: move file, saved, changes, bom: .Some(bom) }
+    Comparison { robbed: robs(earlier, before, disk), file: move file, saved, changes, bom: .Some(bom) }
 }
 
 /// Where a cursor goes when another program's text comes in. In an unchanged place it stays.
@@ -115,9 +162,10 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     }
     // A Save As went past this check and gave the document another file.
     if sample.ticket != s.check { return .None }
-    let Sample { rev, base, result, .. } = move sample
+    let Sample { rev, base, earlier, result, .. } = move sample
     s.checking = false
     s.base = move base
+    s.earlier = move earlier
     if rev != s.rev() {
         if s.alternate is .Some(_) { return .None }
         if !s.check_disk(w) { fail .Io }
@@ -132,7 +180,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             fail e
         }
     }
-    let Comparison { file, saved, changes, conflict, bom } = move comparison
+    let Comparison { file, saved, changes, conflict, bom, robbed } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
@@ -147,7 +195,8 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         let now_at = s.place.selection
         let after = text.Selection { anchor: carried(s.text(), changes, now_at.anchor), head: carried(s.text(), changes, now_at.head) }
         let action = Action.Edit { changes, kind: .Other, after: .Some(after) }
-        update = apply_file(mut s, move action, now, bom) catch { _ => fail .Encoding }
+        update = apply_file(mut s, move action, now, bom, robbed) catch { _ => fail .Encoding }
+        if robbed { s.robbed.push(s.doc.state()) }
         s.taken.push(s.doc.state())
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
@@ -158,7 +207,8 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     else if s.base is .Some(old) { if old.bytes != file.bytes { s.doc.mark_saved(std.u64.MAX) } }
     let changed_on_disk = if s.base is .Some(old) { old.bytes != file.bytes || old.id != file.id } else { true }
     let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
-    s.base = .Some(move file)
+    let old = std.mem.replace(mut s.base, .Some(move file))
+    if changed_on_disk { if move old is .Some(f) { s.remember(move f, false) } }
     s.incoming = .None
     s.offer()
     // An unrelated directory notification cannot acknowledge a failed publication.
@@ -217,7 +267,7 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
         let offset: u64 = if bom { 3 } else { 0 }
         let change = text.Change { from: 0, to: s.text().len(), text: raw[offset..raw.len()].clone() }
         let action = Action.Edit { changes: [move change], kind: .Other, after: .Some(text.Selection {}) }
-        update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
+        update = apply_file(mut s, move action, now, .Some(bom), false) catch { _ => fail .Encoding }
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
     // Keeping this version settles only the changes it does not contain.

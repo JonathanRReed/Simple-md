@@ -34,6 +34,10 @@ pub linear struct Session {
     // back a version without that text, so the user has to choose.
     priv taken: Vec<u64> = []
     priv held: bool = false
+    // Texts this file had before, oldest first. True when the user's own save replaced one.
+    priv earlier: Vec<(store.File, bool)> = []
+    // The states right after an older version came back over the user's saved words.
+    priv robbed: Vec<u64> = []
     // Where Undo and Redo stopped before that choice.
     priv back: u64 = 0
     pub log: str
@@ -101,6 +105,7 @@ pub fn open_unsaved(dir: str, move bytes: Vec<u8>, dirty: bool, syntax_name: str
 /// copy. A new exclusive save cannot overwrite an intervening disk version.
 pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
     needs { store.Disk } fails { store.Problem } {
+    let _ = try draft.bring_back()
     let path = draft.path.clone()
     let incoming: Option<store.File> = if draft.disk is .Ok(file) { .Some(file.clone()) } else { .None }
     let (doc, j) = draft.restart(dir)?
@@ -153,9 +158,10 @@ priv fn marks(p: Place) -> Vec<text.Selection> {
     [p.selection, text.Selection { anchor: p.top, head: p.down.to_bits().to_u64() }]
 }
 
-priv fn record(mut s: Session, delta: text.Delta) {
+priv fn record(mut s: Session, delta: text.Delta, robbed: bool) {
     if s.log_error is .Some(_) && !s.destination.pending() { return }
     let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
+    if robbed { item.taken() }
     match s.records.try_send(.Edit(move item)) {
         .Ok(_) => {}
         .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
@@ -195,10 +201,10 @@ fn letter(c: text.Content, at: u64) -> u64 {
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
     if action is .Edit { changes, .. } { for c in changes { if c.text.contains("\0") { fail .Nul } } }
-    apply_file(mut s, move action, now, .None)?
+    apply_file(mut s, move action, now, .None, false)?
 }
 
-fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) -> Option<Update> fails { text.Refused } {
+fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>, robbed: bool) -> Option<Update> fails { text.Refused } {
     let cost = 0u64
     let replayed = false
     let delta = match move action {
@@ -253,7 +259,7 @@ fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>) 
             move delta
         }
     }
-    record(mut s, delta)
+    record(mut s, delta, robbed)
     if replayed { s.hold() }
     if s.dirty_since is .None { s.dirty_since = .Some(now) }
     if s.doc.is_saved() { s.changed = 0; s.dirty_since = .None }

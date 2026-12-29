@@ -26,6 +26,7 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
             context.bom = .Some(gone == 1)
             continue
         }
+        if from == TAKEN && i == body.len() && gone == 0 && n == 0 { continue }
         if n > body.len() - i || from > doc.text().len() || gone > doc.text().len() - from { fail .Corrupt }
         let value = std.text.from_utf8_slice(body[i..i + n]) catch { _ => fail .Corrupt }
         changes.push(text.Change { from, to: from + gone, text: value })
@@ -50,14 +51,44 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
     if delta.is_empty() { fail .Corrupt }
 }
 
+priv fn whole(doc: text.Document) -> str fails { Problem } {
+    let bytes = std.bytes.Bytes.new()
+    doc.text().read_file() { part => bytes.push_bytes(part) }
+    bytes.to_str() catch { _ => fail .Corrupt }
+}
+
 pub linear struct Draft {
     pub path: str
     pub doc: text.Document
     pub rev: u64
     pub torn: bool
     pub disk: Result<File, Problem>
+    // The page just before and just after an older version came back over the user's words.
+    priv taken: Vec<(str, str)> = []
     priv lock: i32
     priv log: str
+}
+
+/// Another program wrote an older version over the user's words, and Undo did not bring them back
+/// before the end. Put them back into the draft, beside what came later. Where both changed the
+/// same place, the draft is the version from just before that moment.
+pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
+    let taken = std.mem.take(mut d.taken)
+    if taken.is_empty() { return }
+    let last = whole(d.doc)?
+    let next = last.clone()
+    for i in 0..taken.len() {
+        let (before, after) = taken[taken.len()-1-i].clone()
+        match merge(after, before, next) {
+            .Clean(value) => next = value
+            .Conflict { .. } => { if next == last { next = before } }
+        }
+    }
+    if next == last { return }
+    let old: u64 = if d.doc.text().file().bom { 3 } else { 0 }
+    let start: u64 = if next.starts_with("\u{feff}") { 3 } else { 0 }
+    let list = changes(last[old..last.len()], next[start..next.len()])
+    let _ = d.doc.edit(list, [], text.Context { bom: .Some(start == 3) }) catch { _ => fail .Corrupt }
 }
 
 pub fn Draft.close(move d: Draft) needs { Disk } fails { Problem } {
@@ -148,18 +179,29 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let doc = text.Document.open(file.bytes.slice(32 + p, at), text.Options { literal_bom: literal }) catch { _ => fail .Corrupt }
     errdefer doc.close()
     at += 8
+    let taken: Vec<(str, str)> = []
     while b.len() - at >= 16 {
         let size = number(b, at)
         if size > b.len() - at - 16 { break }
         let end = at + 8 + size
         hash = checksum(hash, b[at..end])
         if hash != number(b, end) { break }
+        let mark = size >= 48 && number(b, end - 24) == TAKEN
+        let before = if mark { whole(doc)? } else { "" }
         if rev == std.u64.MAX || (try replay(mut doc, b[at + 8..end])) is .Err(_) { break }
+        if mark { taken.push((before, whole(doc)?)) }
+        // Undo went back past that moment, so the user has seen the words again.
+        else {
+            let size = doc.text().len() + (if doc.text().file().bom { 3u64 } else { 0u64 })
+            while !taken.is_empty() && size == taken[taken.len()-1].0.len() && whole(doc)? == taken[taken.len()-1].0 { let _ = try taken.pop() }
+        }
         at = end + 8
         rev += 1
     }
+    // Merging would take a leading U+FEFF that is text for the file's mark.
+    if literal { taken.clear() }
     let disk = try open(path)
-    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, lock, log: log.clone() }
+    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, taken: move taken, lock, log: log.clone() }
 }
 
 /// Transfer the reconstructed document and its undo history. Keep the recovery file until
