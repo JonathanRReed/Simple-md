@@ -62,5 +62,40 @@ int main(void) {
         return 1;
     }
     printf("PASS linux IN_IGNORED clears file_wd\n");
+
+    // Verify sm_watch watches a symlink's target folder when the target lives in another directory.
+    char dir1[] = "/tmp/smd-sym-a-XXXXXX";
+    char dir2[] = "/tmp/smd-sym-b-XXXXXX";
+    if (!mkdtemp(dir1) || !mkdtemp(dir2)) return 1;
+    char target[PATH_MAX], tmpf[PATH_MAX], slink[PATH_MAX];
+    snprintf(target, sizeof target, "%s/real.md", dir2);
+    snprintf(tmpf, sizeof tmpf, "%s/real.tmp", dir2);
+    snprintf(slink, sizeof slink, "%s/link.md", dir1);
+    FILE *ft = fopen(target, "wb");
+    if (!ft) return 1;
+    fwrite("v1", 1, 2, ft);
+    fclose(ft);
+    if (symlink(target, slink) != 0) return 1;
+    __atomic_store_n(&posted_events, 0, __ATOMIC_RELAXED);
+    sm_watch(3, (const uint8_t *)slink, strlen(slink));
+    usleep(30000);
+    // Atomic rename replacement in dir2 (never touches dir1!) must trigger a watch event.
+    FILE *fr = fopen(tmpf, "wb");
+    if (!fr) return 1;
+    fwrite("v2", 1, 2, fr);
+    fclose(fr);
+    if (rename(tmpf, target) != 0) return 1;
+    for (int i = 0; i < 40 && __atomic_load_n(&posted_events, __ATOMIC_RELAXED) == 0; i++) usleep(25000);
+    int got_sym = __atomic_load_n(&posted_events, __ATOMIC_RELAXED);
+    sm_unwatch(3);
+    unlink(slink);
+    unlink(target);
+    rmdir(dir1);
+    rmdir(dir2);
+    if (got_sym == 0) {
+        fprintf(stderr, "FAIL linux symlink target folder atomic replace did not notify\n");
+        return 1;
+    }
+    printf("PASS linux symlink target folder watch notified (%d events)\n", got_sym);
     return 0;
 }
