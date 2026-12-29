@@ -467,8 +467,6 @@ static void put_back_exclusive(int dir, const char *p) {
     }
 }
 
-// Detach the public name before checking it. Unlink only inside a private
-// directory. If a new file won the race, put it back without replacing one.
 // Another program can still be writing to this version through a file it opened earlier. Its last
 // words would go into a file without a name. Give it a moment to finish, so the comparison after
 // this sees them. Linux refuses a read lease while anyone has the file open for writing.
@@ -489,6 +487,8 @@ static void wait_for_writer(int dir, const char *name) {
     close(fd);
 }
 
+// Detach the public name before checking it. Unlink only inside a private
+// directory. If a new file won the race, put it back without replacing one.
 int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     char p[PATH_MAX], tmp[PATH_MAX];
     if (!path(p, s, n)) return -8;
