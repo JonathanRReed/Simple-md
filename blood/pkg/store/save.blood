@@ -181,7 +181,10 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
     let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
-    if !unchanged(current, base) { let _ = try Disk.remove_version(tmp, staged.id); fail .Conflict(tmp) }
+    if !unchanged(current, base) {
+        if (try Disk.remove_version(tmp, staged.id)) is .Ok(_) { fail .Conflict(base.path.clone()) }
+        fail .Conflict(tmp)
+    }
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
