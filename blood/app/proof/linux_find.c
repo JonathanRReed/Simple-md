@@ -19,8 +19,12 @@ static Controls *controls(uint64_t host) { return host == 1 ? &window : NULL; }
 static void sml_refresh(uint64_t host) {}
 static void post(int kind, int tag, uint64_t host, const char *path) {}
 typedef void cairo_t;
+typedef cairo_t PanelDraw;
 #define box(...) ((void)0)
 #define caption(...) ((void)0)
+#define panel_box(...) ((void)0)
+#define panel_text(...) ((void)0)
+#define tint(a, b, c) (a)
 #define bar(c) 32
 static char board[64];
 static bool refuse;
