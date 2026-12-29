@@ -70,6 +70,14 @@ pub fn Session.guarded(s: Session) -> bool {
     !s.allowed && !s.path.is_empty() && !s.saved()
 }
 
+pub fn Session.read_only(s: Session) -> bool {
+    if s.base is .Some(f) { f.id.writable == 0 } else { false }
+}
+
+pub fn Session.allow_autosave(mut s: Session) {
+    s.allowed = true
+}
+
 @derive(Copy, Eq)
 pub enum FileAction { Save, Duplicate, Move }
 

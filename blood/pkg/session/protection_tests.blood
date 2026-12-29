@@ -230,7 +230,7 @@ test "retry ordinary autosave failures at increasing intervals and stop on missi
             let .Ok(job) = w.jobs.try_recv() else { assert false; return }
             let Write { base, shot, ticket, stop, .. } = move job
             stop.close()
-            let error: store.Problem = if delay == 0 { .Missing } else { .Full }
+            let error: store.Problem = if delay == 0 { .Cancelled } else { .Full }
             let result = Receipt { ticket, named:false, duplicate:"", source:shot.source, state:shot.state, base:move base,
                 notice:store.Notice {}, error:.Some(error) }
             shot.close()
@@ -240,10 +240,273 @@ test "retry ordinary autosave failures at increasing intervals and stop on missi
             assert s.wait_ms(now) == delay && !s.due(now+delay-1)
             now += delay
         }
+        // Missing also stops automatic retries.
+        assert s.save(w,now,"")
+        let .Ok(mjob) = w.jobs.try_recv() else { assert false; return }
+        let Write { base: mbase, shot: mshot, ticket: mticket, stop: mstop, .. } = move mjob
+        mstop.close()
+        let mres = Receipt { ticket: mticket, named:false, duplicate:"", source:mshot.source, state:mshot.state, base:move mbase,
+            notice:store.Notice {}, error:.Some(.Missing) }
+        mshot.close()
+        assert w.done.send(move mres) is .Ok(_)
+        assert s.poll(w,now,true) && s.missing && !s.due(now+60000)
         assert !s.saved() && std.sys.Fs.read_text(path)? == "before"
         w.finish()
         w.drain()?
     }
+}
+
+test "permission-only changes update read_only in both directions and restore saving" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-perm")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        assert !s.read_only()
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            let c1 = std.sys.command("chmod")
+            for a in ["444", path.clone()] { std.sys.arg(mut c1, a) }
+            let _ = std.sys.Process.run(c1)?
+            assert s.check_disk(w)
+            let _ = s.outside(w, 10, true)?
+            assert s.read_only() && s.saved()
+            let _ = s.insert("after", .Other, 20)?
+            assert s.save(w, 30, "") && s.receive(w, true) && s.failure == .Some(.ReadOnly)
+            let c2 = std.sys.command("chmod")
+            for a in ["644", path.clone()] { std.sys.arg(mut c2, a) }
+            let _ = std.sys.Process.run(c2)?
+            assert s.check_disk(w)
+            let _ = s.outside(w, 40, true)?
+            assert !s.read_only() && s.failure is .None
+            assert s.save(w, 50, "") && s.receive(w, true) && s.saved()
+            assert std.sys.Fs.read_text(path)? == "afterbefore"
+        }
+        w.drain()?
+    }
+}
+
+test "first-autosave guard ignores untouched text between edits, yields to explicit save or reading action" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-guard")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        let body = ""
+        for _ in 0u64..120 { body.push("a") }
+        std.sys.write_text(path, body)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), true, w)?
+        defer s.close()
+        // Two single-character edits 100 bytes apart count as 2, not 100.
+        s.place.selection = text.Selection.caret(0)
+        let _ = s.insert("x", .Typing, 10)?
+        s.place.selection = text.Selection.caret(100)
+        let _ = s.insert("y", .Typing, 20)?
+        assert s.guarded() && !s.due(9000)
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            // Explicit save releases the guard.
+            assert s.save(w, 30, "") && s.receive(w, true) && s.saved() && !s.guarded()
+            let _ = s.insert("z", .Typing, 40)?
+            assert !s.guarded() && s.due(940)
+        }
+        w.drain()?
+        // Explicit reading action (e.g. toggling a task) releases the guard too.
+        let w2 = Workers.new()
+        defer w2.close()?
+        let s2 = open("$root/log2", .Some(store.open(path)?), true, w2)?
+        defer s2.close()
+        let _ = s2.insert("x", .Other, 10)?
+        assert s2.guarded()
+        s2.allow_autosave()
+        assert !s2.guarded() && s2.due(910)
+        w2.finish()
+        w2.drain()?
+    }
+}
+
+test "missing file stays dirty, refuses recreate if a file reappeared, and preserves edits on discard race" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-recreate")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "before")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        let _ = s.insert("mine", .Typing, 1)?
+        let old_rev = s.rev()
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            store.Disk.remove(path)?
+            assert s.save(w, 2, "") && s.receive(w, true)
+            assert s.missing && s.failure == .Some(.Missing) && !s.saved()
+            // Reappeared file must not be overwritten by Recreate.
+            std.sys.write_text(path, "other writer")?
+            assert s.save(w, 3, path) && s.receive(w, true)
+            assert s.failure == .Some(.Occupied) && !s.saved()
+            assert std.sys.Fs.read_text(path)? == "other writer"
+            // Removing it again allows Recreate to succeed.
+            store.Disk.remove(path)?
+            assert s.save(w, 4, path) && s.receive(w, true)
+            assert s.saved() && !s.missing && std.sys.Fs.read_text(path)? == "minebefore"
+        }
+        // Discard with stale revision fails Busy after a newer edit.
+        let _ = s.insert("extra", .Typing, 5)?
+        w.finish()
+        w.drain()?
+        assert (try w.seal_revision(s, .Some(old_rev))) is .Err(.Busy)
+        assert s.text().bytes(0, 99) == std.bytes.of_str("extraminebefore")
+    }
+}
+
+test "two independent sessions save concurrently, never cross-deliver receipts, and handle move, duplicate and second crash" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-multi")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let a_path = "$root/a.md"
+        let b_path = "$root/b.md"
+        std.sys.write_text(a_path, "﻿alpha\r\n")?
+        std.sys.write_text(b_path, "beta\n")?
+        let wa = Workers.new()
+        defer wa.close()?
+        let wb = Workers.new()
+        defer wb.close()?
+        let sa = open("$root/logA", .Some(store.open(a_path)?), false, wa)?
+        defer sa.close()
+        let sb = open("$root/logB", .Some(store.open(b_path)?), false, wb)?
+        defer sb.close()
+        assert wa.key() != wb.key()
+        let _ = sa.insert("1-", .Typing, 1)?
+        let _ = sb.insert("2-", .Typing, 1)?
+        // Wrong source receipt is rejected.
+        assert sa.save(wa, 2, "")
+        let .Ok(job_a) = wa.jobs.try_recv() else { assert false; return }
+        let bad_receipt = Receipt { ticket: job_a.ticket, named: false, duplicate: "", source: wb.key(), state: 1,
+            base: .None, notice: store.Notice {}, error: .None }
+        job_a.close()
+        assert wa.done.send(move bad_receipt) is .Ok(_)
+        assert !sa.receive(wa, true) && sa.failure == .Some(.Sequence)
+        // Reset sa/wa cleanly via a fresh session for concurrent Pool save + Move + Duplicate.
+        wa.finish()
+        wa.drain()?
+        let wc = Workers.new()
+        defer wc.close()?
+        let sc = open("$root/logC", .Some(store.open(a_path)?), false, wc)?
+        defer sc.close()
+        assert wc.key() != wa.key() && wc.key() != wb.key()
+        let _ = sc.insert("one-", .Typing, 1)?
+        let pool = Pool.new()
+        defer pool.close()?
+        scope {
+            let f1 = fork { try pool.save_files() }
+            defer { let _ = std.tasks.Task.join_ok(move f1) }
+            let f2 = fork { try pool.save_files() }
+            defer { let _ = std.tasks.Task.join_ok(move f2) }
+            defer pool.finish()
+            assert sc.save(wc, 10, "") && sb.save(wb, 10, "")
+            wc.dispatch(pool, sc)?
+            wb.dispatch(pool, sb)?
+            let done_c = false
+            let done_b = false
+            while !done_c || !done_b {
+                if pool.next() is .Some(r) {
+                    if r.key == wc.key() { wc.accept(move r)?; done_c = sc.receive(wc, false) || done_c }
+                    else { wb.accept(move r)?; done_b = sb.receive(wb, false) || done_b }
+                }
+            }
+            assert sc.saved() && sb.saved()
+            assert store.open(a_path)?.bytes == std.bytes.of_str("﻿one-alpha\r\n")
+            assert store.open(b_path)?.bytes == std.bytes.of_str("2-beta\n")
+            // Duplicate leaves original untouched on success and failure.
+            assert sc.request(wc, 20, Request { path: "$root/dup.md", action: .Duplicate })
+            wc.dispatch(pool, sc)?
+            loop {
+                if pool.next() is .Some(r) { wc.accept(move r)?; if sc.receive(wc, false) { break } }
+            }
+            assert sc.duplicate == "$root/dup.md" && store.open("$root/dup.md")?.bytes == std.bytes.of_str("﻿one-alpha\r\n")
+            assert sc.request(wc, 21, Request { path: "$root/dup.md", action: .Duplicate })
+            wc.dispatch(pool, sc)?
+            loop {
+                if pool.next() is .Some(r) { wc.accept(move r)?; if sc.receive(wc, false) { break } }
+            }
+            assert sc.failure == .Some(.Occupied) && store.open(a_path)?.bytes == std.bytes.of_str("﻿one-alpha\r\n")
+            // Dirty Move saves pending edits before moving, and keeps undo across move.
+            sc.failure = .None
+            let _ = sc.insert("moved-", .Typing, 30)?
+            assert sc.request(wc, 31, Request { path: "$root/moved.md", action: .Move })
+            while sc.path != "$root/moved.md" {
+                wc.dispatch(pool, sc)?
+                if pool.next() is .Some(r) { wc.accept(move r)?; let _ = sc.receive(wc, false) }
+            }
+            assert sc.saved() && store.open("$root/moved.md")?.bytes == std.bytes.of_str("﻿moved-one-alpha\r\n")
+            assert (try store.open(a_path)) is .Err(.Missing)
+            let _ = sc.apply(.Undo, 32)?
+            assert !sc.saved() && sc.text().bytes(0, 99) == std.bytes.of_str("one-alpha\r\n")
+        }
+        // Second crash after editing a recovered note leaves only the latest checkpoint.
+        let rdir = "$root/recover-twice"
+        let log1 = {
+            let w1 = Workers.new()
+            defer w1.close()?
+            let s1 = open(rdir, .None, false, w1)?
+            defer s1.close()
+            let _ = s1.insert("first", .Other, 1)?
+            s1.flush(w1, 2)?
+            w1.drain()?
+            s1.log.clone()
+        }
+        {
+            let w2 = Workers.new()
+            defer w2.close()?
+            let s2 = resume(rdir, store.recover(log1)?, w2)?
+            defer s2.close()
+            let _ = s2.insert("-second", .Other, 3)?
+            s2.flush(w2, 4)?
+            w2.drain()?
+        }
+        let logs = store.drafts(rdir)?
+        assert logs.len() == 1
+        let latest = store.recover(logs[0])?
+        defer latest.close()?
+        assert latest.doc.text().bytes(0, 99) == std.bytes.of_str("first-second")
+    }
+}
+
+test "plain error messages never leak system codes or paths and cover every failure" {
+    let problems: Vec<store.Problem> = [
+        .Missing, .ReadOnly, .Full, .Occupied, .Unsupported, .CrossDevice,
+        .Cancelled, .DraftLimit, .Busy, .NotRegular, .TooLarge, .InvalidPath,
+        .Encoding, .Corrupt, .Sequence, .Conflict("/private/secret/note.md"), .Io
+    ]
+    for p in problems {
+        let msg = reason(p)
+        assert !msg.is_empty()
+        for banned in ["ENOENT", "EACCES", "EPERM", "ENOSPC", "EEXIST", "EXDEV", "ENOTSUP", "EBUSY", "EIO", "/private/secret"] {
+            assert !msg.contains(banned)
+        }
+    }
+    assert reason(.Missing) != reason(.ReadOnly)
+    assert reason(.NotRegular) != reason(.Full)
+    assert reason(.Full) != reason(.Io)
+    assert reason(.Occupied) != reason(.Unsupported)
+    assert reason(.CrossDevice) != reason(.Unsupported)
 }
 
 test "the first edit and close flush immediately, burst edits share a fixed deadline" {
