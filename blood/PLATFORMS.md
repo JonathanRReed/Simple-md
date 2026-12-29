@@ -6,8 +6,9 @@ MDX, the editor, commands, tabs, split panes, page breaks, saving,
 private recovery journals, file watching, word-level change tracking,
 and hardened read-only Git HEAD comparison.
 
-Both Linux and Windows packages are unsigned and portable; unpacking
-them leaves desktop settings alone. You can choose Launch at Login,
+See [installation and removal](README.md) for the Mac disk image and ZIP,
+the Windows installer and portable ZIP, and the Ubuntu package and tar archive.
+You can choose Launch at Login,
 Autosave, and the default app in Settings. The editor opens at 860 by
 700 points unless the profile has a saved size. Try two notes called
 `Plan.md`: the tab strip puts the differing parent folder first so tabs
