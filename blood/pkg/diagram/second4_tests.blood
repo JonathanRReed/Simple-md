@@ -24,3 +24,10 @@ test "diagram.three set membership and wrapped domain text" {
     drawn_words("venn-beta\nset A\nset B\nset C\nunion A,C[\"AC\"]\nunion A,B,C[\"All\"]\nstyle C fill:#123456","A B C AC All")
     drawn_words("cynefin-beta\ncomplex\n  \"A sentence that needs more room than one line of the domain can give it\"","sentence room line domain")
 }
+
+test "diagram.grouped agents boundaries and referenced data" {
+    drawn_words("agentflow-beta\nconnector x[\"Client\"]\nglobal\na[Rule]\nend\nx --> a","Client Rule")
+    drawn_words("usecase-beta\nactor Jane <<Human>>\nsystemBoundary \"Desk\"\na(Read)\nb(View)\nend\nJane --> a\na ..> : include b","Jane Desk Read View include Human")
+    drawn_words("eventmodeling\ntimeframe 1 command Buy [[Order]]\ndata Order {\nprice: money\n}","Buy price money")
+    drawn_words("wardley-beta\ncomponent Store [0.4,0.7]\npipeline Store {\ncomponent Buy [0.2]\n}","Store Buy")
+}

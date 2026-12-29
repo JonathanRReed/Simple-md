@@ -5,12 +5,30 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     let title = ""
     let labels: Vec<mermaid.Rect> = []
     let pt = st.font_pt
+    let pipeline = ""
+    let lo:f32 = 0.0
+    let hi:f32 = 0.0
+    let row:f32 = 0.0
     for i in 1..a.rows.len() {
         let r = a.rows[i]
         let s = r.text
         if points.is_empty() && s.starts_with("title ") { title = after(s," ")
             continue }
-        if s.contains("->") {
+        if s.starts_with("pipeline ") && s.ends_with("{") && pipeline.is_empty() {
+            pipeline = before(after(s," "),"{")
+            let .Some(point) = points.lookup(pipeline) else { problem(mut d,r.at.line,"expected a declared pipeline component")
+                return }
+            lo = point.x
+            hi = point.x
+            row = point.y
+            continue
+        }
+        if !pipeline.is_empty() && s=="}" {
+            outline(mut d,lo-10.0,row-8.0,hi-lo+20.0,16.0,st.node_border)
+            pipeline = ""
+            continue
+        }
+        if s.contains("->") && pipeline.is_empty() {
             let key = before(s,"->")
             let target = after(s,"->")
             if !points.contains(key) || !points.contains(target) || key==target || d.items.len()>400 {
@@ -28,7 +46,15 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         let raw = before(after(s,"["),"]")
         let y = number(before(raw,",")) ?? -1.0
         let x = number(after(raw,",")) ?? -1.0
-        if (kind!="anchor" && kind!="component") || !block_id(key) || points.contains(key) || points.len()>=100 ||
+        let id = key.clone()
+        if !pipeline.is_empty() {
+            id = "${pipeline}_$key"
+            if raw.contains(",") || kind!="component" { problem(mut d,r.at.line,"expected a pipeline component and evolution")
+                return }
+            y = (422.0-row.to_f64())/310.0
+            x = number(raw) ?? -1.0
+        }
+        if (kind!="anchor" && kind!="component") || !block_id(key) || points.contains(id) || points.len()>=100 ||
             !s.ends_with("]") || s.split("]").len()!=2 || x<0.0 || x>1.0 || y<0.0 || y>1.0 {
             problem(mut d,r.at.line,"expected a component with visibility and evolution in range")
             return
@@ -51,12 +77,18 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         if !placed { problem(mut d,r.at.line,"component labels overlap")
             return }
         labels.push(label)
-        points.insert(key.clone(),p)
+        points.insert(id.clone(),p)
+        if !pipeline.is_empty() {
+            lo=std.num.min(lo,p.x)
+            hi=std.num.max(hi,p.x)
+        }
         let color = series_color(if kind=="anchor" { 1 } else { 0 },luminance(st.surface)<0.3)
         box(mut d,p.x-5.0,p.y-5.0,10.0,10.0,color,5.0)
         caption(mut d,m,r.at,key,label.center().x,label.y,st.text,false)
-        d.items.push(Item { at:r.at,role:kind,id:key.clone(),text:key,values:[y,x] })
+        d.items.push(Item { at:r.at,role:kind,id,text:key,values:[y,x] })
     }
+    if !pipeline.is_empty() { problem(mut d,a.header,"expected } after the pipeline")
+        return }
     if points.is_empty() { problem(mut d,a.header,"expected components")
         return }
     for stroke in d.scene.strokes {

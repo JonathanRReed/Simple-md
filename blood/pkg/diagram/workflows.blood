@@ -34,6 +34,25 @@ fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
             continue
         }
         if agents && collapsed.contains(before(s,"@{")) && s.contains("@{") && after(s,"@{").replace(" ","")=="view:\"collapsed\"}" { continue }
+        if agents && s=="global" {
+            let group = r.clone()
+            group.text = "subgraph global[Global]"
+            statement(mut f,mut a,mut d,src,group)
+            if d.line>0 { break }
+            continue
+        }
+        if agents && s.starts_with("connector ") {
+            let spec = after(s," ")
+            let key = before(spec,"[")
+            if !block_id(key) || f.graph.ids.contains(key) || !spec.ends_with("]") {
+                problem(mut d,r.at.line,"expected a named connector")
+                break
+            }
+            let id = vertex(mut f.graph,key,decoded(before(after(spec,"["),"]")))
+            f.graph.nodes[id].shape = .Stadium
+            a.sites.insert(key.clone(),r.at)
+            continue
+        }
         if s.starts_with(if agents { "flow " } else { "subgraph " }) {
             let spec = after(s," ")
             let name = before(spec,"[")
@@ -92,12 +111,13 @@ fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
 
 fn usecases(mut d: Drawing,mut a: Source) -> Graph {
     let g = Graph { dir:.Right }
+    let boundary: Option<mermaid.SubgraphId> = .None
     if a.rows[0].text!=d.kind { problem(mut d,a.header,"unsupported diagram direction")
         return g }
     for i in 1..a.rows.len() {
         let row = a.rows[i]
         let line = row.at.line
-        let s = row.text
+        let s = row.text.clone()
         if s.starts_with("direction ") {
             let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
             let dir = after(s," ")
@@ -105,6 +125,24 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
                 break }
             g.dir = direction(dir)
             continue
+        }
+        if s.starts_with("systemBoundary ") && boundary is .None {
+            let title = unquote(after(s," "))
+            if title.is_empty() || g.groups.len()>=100 { problem(mut d,line,"expected a system name")
+                break }
+            let id = mermaid.SubgraphId.of(g.groups.len())
+            g.groups.push(mermaid.Subgraph { id,key:title.clone(),title })
+            boundary = .Some(id)
+            continue
+        }
+        if s=="end" && boundary is .Some(_) { boundary = .None
+            continue }
+        let relation = ""
+        if s.contains(" ..> : ") {
+            relation = part(after(s," ..> : "))
+            if relation!="include" && relation!="extend" { problem(mut d,line,"expected include or extend")
+                break }
+            s = s.replace(" ..> : $relation "," --> ")
         }
         let arrow = if s.contains(" --> ") { " --> " } else if s.contains(" -- ") { " -- " } else { "" }
         let ends: Vec<str> = if arrow.is_empty() { [s.clone()] } else { s.split(arrow) }
@@ -114,6 +152,11 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
         for term in ends {
             let actor = term.starts_with("actor ")
             let body = if actor { after(term," ") } else { term.trim() }
+            let stereotype = ""
+            if body.contains(" <<") && body.ends_with(">>") {
+                stereotype = before(after(body," <<"),">>")
+                body = before(body," <<")
+            }
             let round = body.contains("(") && !body.contains("[")
             let left = if round { "(" } else { "[" }
             let right = if round { ")" } else { "]" }
@@ -136,6 +179,8 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
                     return g
                 }
                 let id = vertex(mut g,key,if label.is_empty() { key } else { decoded(label) })
+                g.nodes[id].subgraph = boundary
+                if !stereotype.is_empty() { member(mut g,id,"«$stereotype»") }
                 g.nodes[id].shape = if actor { .Rounded } else if round { .Stadium } else { .Rect }
                 if actor { g.icons.insert(key.clone(),"person") }
                 a.sites.insert(key.clone(),row.at)
@@ -143,11 +188,12 @@ fn usecases(mut d: Drawing,mut a: Source) -> Graph {
             ids.push(g.ids.get(key) ?? 0)
         }
         if ids.len()==2 {
-            connect(mut g,ids[0],ids[1],arrow.trim(),"")
+            connect(mut g,ids[0],ids[1],if relation.is_empty() { arrow.trim() } else { "..>" },relation)
             a.edges.push(row.at)
             a.edge_labels.push(row.at)
         }
     }
+    if boundary is .Some(_) { problem(mut d,a.header,"expected end of system boundary") }
     g
 }
 
@@ -156,7 +202,33 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
     let g = Graph { dir:.Right }
     let last: Vec<u64> = [600,600,600]
     let dark = luminance(st.surface)<0.3
+    let data_blocks: Map<str,str> = Map.new()
+    let frames: Vec<u64> = []
+    let key = ""
+    let fields = ""
     for i in 1..a.rows.len() {
+        let r = a.rows[i]
+        if !key.is_empty() {
+            if r.text=="}" {
+                data_blocks.insert(std.mem.take(mut key),std.mem.take(mut fields))
+            } else {
+                if !fields.is_empty() { fields.push("\n") }
+                fields.push(r.text)
+                if fields.len()>4096 { problem(mut d,r.at.line,"event data too long")
+                    return g }
+            }
+        } else if r.text.starts_with("data ") && r.text.ends_with("{") {
+            key = before(after(r.text," "),"{")
+            if !block_id(key) || data_blocks.contains(key) {
+                problem(mut d,r.at.line,"expected a unique data name")
+                return g
+            }
+        } else { frames.push(i) }
+    }
+    if !key.is_empty() { problem(mut d,a.header,"expected } after the event data")
+        return g }
+    let expanded:u64 = 0
+    for i in frames {
         let row = a.rows[i]
         let body = before(row.text,"{")
         let data = before(after(row.text,"{"),"}")
@@ -164,9 +236,18 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
             problem(mut d,row.at.line,"expected one data block after the entity")
             break
         }
+        if body.contains("[[") && body.ends_with("]]") {
+            let name = before(after(body,"[["),"]]")
+            data = data_blocks.get(name) ?? { problem(mut d,row.at.line,"unknown data name")
+                return g }
+            body = before(body,"[[")
+        }
+        expanded+=data.len()
+        if expanded>262144 { problem(mut d,row.at.line,"event data limit exceeded")
+            return g }
         let f = body.split(" ").filter { v => !v.is_empty() }
         let reset = f.len()==6 && f[0]=="rf" && f[4]=="->>" && g.ids.contains(f[5])
-        if i>600 || (!reset && (f.len()!=4 || f[0]!="tf")) || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
+        if g.nodes.len()>=600 || (!reset && (f.len()!=4 || (f[0]!="tf" && f[0]!="timeframe"))) || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
             problem(mut d,row.at.line,"expected a numbered frame with a kind, an entity and a valid reference")
             break
         }
