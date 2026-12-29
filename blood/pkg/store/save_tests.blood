@@ -577,3 +577,54 @@ test "tracked descriptor table grows beyond 128 entries for elsewhere checks on 
         assert !Disk.elsewhere(f135)
     }
 }
+
+test "flush, sync, read-only writable flag and hidden attribute are enforced" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-enforce")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "initial")?
+        assert (try Disk.flush(-1)) is .Err(_)
+        assert (try Disk.sync("$root/no-such-dir")) is .Err(.Missing)
+        assert (try Disk.sync(path)) is .Err(_)
+
+        let writable_base = open(path)?
+        assert writable_base.id.writable == 1
+        if std.os.target_os() == 2u8 {
+            run("attrib", ["+R", path.replace("/", "\\")])?
+        } else {
+            run("chmod", ["444", path.clone()])?
+        }
+        let ro_base = open(path)?
+        let meta_fd = Disk.create("$root/.meta-check")?
+        let meta_res = try Disk.metadata(meta_fd, writable_base)
+        let _ = try Disk.close(meta_fd)
+        let _ = try Disk.remove("$root/.meta-check")
+        if std.os.target_os() == 2u8 {
+            run("attrib", ["-R", path.replace("/", "\\")])?
+        } else {
+            run("chmod", ["600", path.clone()])?
+        }
+        assert ro_base.id.writable == 0
+        assert meta_res is .Err(.ReadOnly)
+
+        if std.os.target_os() == 2u8 {
+            let hid = "$root/hidden.md"
+            std.sys.write_text(hid, "secret")?
+            let hid_win = hid.replace("/", "\\")
+            run("attrib", ["+H", hid_win.clone()])?
+            let d = text.Document.open(std.bytes.of_str("secret2"), text.Options {})?
+            defer d.close()
+            let shot = d.snapshot()
+            defer shot.close()
+            let _ = save(open(hid)?, shot)?
+            let cmd = std.sys.command("attrib")
+            std.sys.arg(mut cmd, hid_win)
+            let out = std.sys.Process.run(cmd)?
+            let line = std.text.from_utf8_slice(out.stdout)?
+            assert line.contains("H")
+            assert open(hid)?.bytes == std.bytes.of_str("secret2")
+        }
+    }
+}
