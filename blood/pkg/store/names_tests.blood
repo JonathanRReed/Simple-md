@@ -55,7 +55,7 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
         Shared.with_mutex(m) { mut v =>
             v.tick()?
             for i in 0..v.files.len() {
-                if v.files[i].name != "/doc" { v.files[i].bytes.push_bytes(data) }
+                if v.files[i].name.contains("simplemd-") { v.files[i].bytes.push_bytes(data) }
             }
         }
     }

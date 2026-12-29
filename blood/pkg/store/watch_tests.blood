@@ -84,3 +84,53 @@ test "a file still being written stays waiting instead of missing and reloads on
         assert w.poll(290, false)? == .Reload
     }
 }
+
+test "settling waits 80 ms on empty, partial UTF-8, rapid rewrites, reverted edits and new saved inodes" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-settle")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "nonempty")?
+        let w = watch(open(path)?)?
+        defer w.close()?
+        // Newly empty file (in-place truncate) waits full 80 ms before accepting.
+        run("sh", ["-ec", ": > \"$1\"", "test", path.clone()])?
+        assert w.poll(100, false)? == .Waiting
+        assert w.poll(179, false)? == .Waiting
+        // A 50 ms truncate-and-write pause that writes partial UTF-8 then final text never emits empty or invalid.
+        run("sh", ["-ec", "printf '\\342' > \"$1\"", "test", path.clone()])?
+        assert w.poll(180, false)? == .Waiting
+        assert w.poll(229, false)? == .Waiting
+        run("sh", ["-ec", "printf partial > \"$1\"", "test", path.clone()])?
+        assert w.poll(230, false)? == .Waiting
+        run("sh", ["-ec", "printf final > \"$1\"", "test", path.clone()])?
+        assert w.poll(260, false)? == .Waiting
+        assert w.poll(339, false)? == .Waiting
+        assert w.poll(340, false)? == .Reload
+        // If a change is reverted before 80 ms, watch settles back to Unchanged.
+        run("sh", ["-ec", "printf transient > \"$1\"", "test", path.clone()])?
+        assert w.poll(400, false)? == .Waiting
+        run("sh", ["-ec", "printf nonempty > \"$1\"", "test", path.clone()])?
+        assert w.poll(440, false)? == .Waiting
+        assert w.poll(520, false)? == .Unchanged
+        // An empty file that stays empty for 80 ms does settle as Reload.
+        run("sh", ["-ec", ": > \"$1\"", "test", path.clone()])?
+        assert w.poll(600, false)? == .Waiting
+        assert w.poll(679, false)? == .Waiting
+        assert w.poll(680, false)? == .Reload
+        // Re-arming after an atomic save immediately tracks the new inode.
+        run("sh", ["-ec", "printf v1 > \"$1\"", "test", path.clone()])?
+        let base = open(path)?
+        let doc = text.Document.open(std.bytes.of_str("v2"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let _ = save(base, shot)?
+        let w2 = watch(open(path)?)?
+        defer w2.close()?
+        run("sh", ["-ec", "printf v3 > \"$1\"", "test", path.clone()])?
+        assert w2.poll(0, false)? == .Waiting
+        assert w2.poll(80, false)? == .Reload
+    }
+}
