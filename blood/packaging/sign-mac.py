@@ -53,7 +53,7 @@ def sign(app,chain=None):
         flags = ["--entitlements",policy,"--generate-entitlement-der"] if policy else []
         subprocess.run(["codesign","--force",*options,*flags,"--sign",identity,target],check=True)
         if policy:
-            actual = subprocess.check_output(["codesign","-d","--entitlements","-",target])
+            actual = subprocess.check_output(["codesign","-d","--entitlements","-","--xml",target])
             if plistlib.loads(actual)!=plistlib.loads(policy.read_bytes()):
                 raise ValueError(f"Wrong entitlements on {target}")
     subprocess.run(["codesign","--verify","--deep","--strict","--verbose=2",app],check=True)
