@@ -34,8 +34,9 @@ int64_t sm_local_target(const uint8_t *base, size_t n, const uint8_t *path, size
         fd = next;
         struct stat current;
         if (fstat(fd,&current) || current.st_dev != dir.st_dev || current.st_ino != st.st_ino) goto done;
+        st = current;
     }
-    if (st.st_size < 0 || (uint64_t)st.st_size >= cap || st.st_nlink != 1) goto done;
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 || (uint64_t)st.st_size >= cap || st.st_nlink != 1) goto done;
     size_t used = 0;
     while (used < cap) {
         ssize_t got = read(fd,out+used,cap-used);
