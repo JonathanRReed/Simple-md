@@ -48,3 +48,119 @@ test "MDX literal tables and code keep every written label" {
     let .Code { filename,.. }=s.pieces[0].part else { assert false; return }
     assert filename=="a.js · Start here" && s.plain(0,s.here())=="run()"
 }
+
+// One of every form that came with the documentation sites.
+fn many_forms() -> Vec<str> {
+    ["---\ntitle: Use `<Bus />` now\n---\n",
+     "import Moon from '@site/static/img/moon.png'\nimport Part from './part.mdx'\n",
+     "export const a = {\n  b: 1,\n\n  c: 2\n}\n",
+     "## Stop here \\{#first\\}\n","Two lines {#x}\nof title\n===\n",
+     "Plain words with **bold** and `code` here.\n",
+     "- one\n- <MyWidget\n    a=\"1\"\n\n    b=\"2\"\n  /> tail\n",
+     "Before {/* c\n\nd */} after words.\n",
+     "<Code code={`first()\n\nsecond()`} title='x.js' />\n",
+     "```tsx live\n<Demo />\n```\n",
+     "<PropertiesTable content={[{name:'a',type:'o',properties:[{type:'x',parameters:[{name:'b',type:'string',description:'inner `x`'}]}]}]} />\n",
+     "[<Icon name=\"ship\" />](https://example.org) and <Icon name='a' title='T' /> end\n",
+     "<LinkRow href='/plan' title='Plan' desc='Visit in May' />\n",
+     "<CardGroup>\n<DocsCard title='A' href='/a'>\n\nInner words.\n\n```js\nlet x = 1\n```\n\n</DocsCard>\n<Card title='B'>Bee</Card>\n</CardGroup>\n",
+     "<Callout\n  title='T'\n\n  type='tip'\n>\n\nInside words.\n\n</Callout>\n",
+     "<Partial path='nope.mdx' />\n","<video><source src='/a/walk.mp4' /></video>\n",
+     "> quoted words {#no} there\n","<Placement groups={[['a','b']]} /> tail\n",
+     "export const Note = () => <p>Don't stop</p>\n","It's a para.\n"]
+}
+
+// The words of the whole page and where every block starts.
+priv fn all_words(mut p: Page,tree: markdown.Tree,now: text.Content) -> str needs { Shaper } {
+    let out=p.plain(tree,now,0,tree.len)
+    for i in 0..p.index.count { out.push("\n${p.index.at(i).from}") }
+    out
+}
+
+test "MDX words from every documentation form map back to their own bytes" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    let forms=many_forms()
+    let raw=std.text.join(forms,"\n")
+    provide { std.sys.Host,Even(state) } {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        for expand in [false,true] {
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            if expand { p.expand_components() }
+            while !p.settle(tree,doc.text()) {}
+            let d=std.bytes.of_str(raw)
+            for b in p.blocks {
+                let s:view Shown=b.laid.shown
+                for i in 0..s.map.len() {
+                    let m=s.map[i]
+                    assert m.from+m.len.to_u64()<=d.len()
+                    if i>0 { assert s.map[i-1].at<=m.at }
+                    if !m.same || m.len==0 { continue }
+                    let stop=if i+1<s.map.len() { s.map[i+1].at } else { s.here() }
+                    let n=std.num.min((stop-m.at).to_u64(),m.len.to_u64())
+                    let shown=s.text.view_of()[m.at.to_u64()..m.at.to_u64()+n]
+                    // One blank can stand for the end of a tag or a line.
+                    if n==1 && shown[0]<=32 { continue }
+                    let words=std.text.from_utf8_lossy(shown).replace("\n"," ")
+                    assert words==std.text.from_utf8_lossy(d[m.from..m.from+n]).replace("\n"," ")
+                }
+            }
+            assert p.source(tree,doc.text(),0,tree.len)==raw
+            let words=p.plain(tree,doc.text(),0,tree.len)
+            for word in ["Plain words","after words.","first()","second()","Visit in May","Inner words.","Bee","Inside words.","quoted words","tail","para."] {
+                if word!="tail" { assert words.split(word).len()==2 }
+                else { assert words.split(word).len()==3 }
+            }
+        }
+    }
+}
+
+priv fn next_pick(mut seed: u64,n: u64) -> u64 {
+    seed=(seed*1103515245+12345)%2147483648
+    (seed/7)%n
+}
+
+test "MDX pages after random edits show the same words as when opened anew" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    let forms=many_forms()
+    let seed=11u64
+    provide { std.sys.Host,Even(state) } {
+        for round in 0u64..24 {
+            let raw=""
+            for _ in 0u64..5 { raw.push(forms[next_pick(mut seed,forms.len())]); raw.push("\n") }
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            for _ in 0u64..10 {
+                let len=doc.text().len()
+                let at=next_pick(mut seed,len)
+                while at>0 && at<len && doc.text().bytes(at,at+1)[0]&0xC0==0x80 { at-=1 }
+                let cut=if next_pick(mut seed,3)==0 && at+1<len && doc.text().bytes(at,at+1)[0]<128 { at+1 } else { at }
+                let bits=["a"," ","\n","\n\n","{","}","<","'","`","#"]
+                let add=if cut>at { "" } else { bits[next_pick(mut seed,bits.len())].clone() }
+                let delta=doc.replace(at,cut,add)?
+                let (after,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,after).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                let fresh=new_page(tree,doc.text())
+                fresh.expand_components()
+                while !fresh.settle(tree,doc.text()) {}
+                let same=all_words(mut p,tree,doc.text())==all_words(mut fresh,tree,doc.text())
+                if !same { std.sys.Stdio.eprintln("A ${all_words(mut p,tree,doc.text())}\n=====B ${all_words(mut fresh,tree,doc.text())}") }
+                fresh.forget_all()
+                if !same { std.sys.Stdio.eprintln("round $round\n${std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))}\n--") }
+                assert same
+            }
+        }
+    }
+}
