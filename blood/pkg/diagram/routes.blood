@@ -93,6 +93,11 @@ fn relation_space(s: str,er: bool) -> f32 {
     0.0
 }
 
+priv fn slope_port(distance:f32,arm:f32,across:f32) -> f32 {
+    if distance>=arm-8.0 && distance<=arm+8.0 && distance<=across*0.22 { return distance }
+    arm
+}
+
 // Endpoints on different faces do not compete for space. Within one
 // face, follow the order of the adjacent slots, even for return edges.
 fn ports(g: Graph,b: Placement) -> Vec<f32> {
@@ -135,12 +140,20 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         }
         if g.flowchart && face.len()==2 && index/4<n && g.nodes[index/4].shape==.Diamond {
             let r=b.rects[index/4]
-            let arm=std.num.min(52.0,(if index%4>=2 { r.h } else { r.w })*0.15)
-            let (_,lo)=face[0]
-            let (_,hi)=face[1]
-            offsets[lo]= -arm
-            offsets[hi]=arm
-            continue
+            let across=if index%4>=2 { r.h } else { r.w }
+            let arm=std.num.min(52.0,across*0.15)
+            let (a,lo)=face[0]
+            let (b,hi)=face[1]
+            let center=if index%4>=2 { r.center().y } else { r.center().x }
+            let left=center-a.to_f32()/100.0
+            let right=b.to_f32()/100.0-center
+            // A dummy slot can be near the apex even if its branch
+            // is far away. Keep a straight line for nearby outer slots.
+            if left>0.0 && right>0.0 {
+                offsets[lo]= -slope_port(left,arm,across)
+                offsets[hi]=slope_port(right,arm,across)
+                continue
+            }
         }
         if g.state && face.len()==2 && index/4<n && g.nodes[index/4].shape==.DoubleCircle {
             let (_,lo)=face[0]
