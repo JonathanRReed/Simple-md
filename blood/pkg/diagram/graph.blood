@@ -35,7 +35,7 @@ struct Graph {
 
 fn clean(text: str) -> str {
     if !text.contains("<") && !text.contains("&") { return unquote(text) }
-    unquote(text).replace("<BR />","\n").replace("<BR/>","\n").replace("<BR>","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+    unquote(text).replace("<BR />","\n").replace("<BR/>","\n").replace("<BR>","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&nbsp;"," ").replace("&quot;","\"").replace("&apos;","'").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
 }
 
 fn vertex(mut g: Graph,key: str,label: str) -> u64 {
@@ -63,6 +63,18 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         // once, before choosing text ink and painting any outlines.
         if node.style.fill is .Some(fill) && fill.a<1.0 {
             node.style.fill = .Some(over_page(fill,if node.subgraph is .Some(_) { st.cluster_fill } else { st.surface }))
+        }
+        // Preserve authored state text by moving its fill just far enough
+        // toward the contrasting pole, e.g. white lettering on bright red.
+        if g.state && node.style.text_color is .Some(fg) && node.style.fill is .Some(authored) && ink(fg,authored)!=fg {
+            let bg = authored
+            let tint = ink(bg,fg)
+            tint.a = 0.06
+            for _ in 0..24 {
+                bg = over_page(tint,bg)
+                if ink(fg,bg)==fg { break }
+            }
+            node.style.fill = .Some(bg)
         }
         if node.label.len()>4096 || (node.label.contains("\n") && node.label.split("\n").len()>64) { problem(mut d,a.header,"expected a shorter label")
             return }

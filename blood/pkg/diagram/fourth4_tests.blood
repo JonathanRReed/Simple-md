@@ -1,0 +1,41 @@
+namespace diagram
+
+test "diagram.group captions follow the innermost fill" {
+    let src="flowchart TD\nsubgraph Outer\nsubgraph Inner[\"Patrón&nbsp;1\"]\nA -->|Allocate| B\nend\nend\nstyle Outer fill:#fff\nstyle Inner fill:#102030"
+    for st in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d=render(src,st,mermaid.HeadlessMeasure {})
+        assert(d.error=="" && d.scene.subgraphs[1].title=="Patrón 1")
+        let count:u64=0
+        for label in d.scene.labels {
+            if label.text=="Patrón 1" || label.text=="Allocate" {
+                assert(luminance(label.color)>0.6)
+                count+=1
+            }
+            if label.text=="Outer" { assert(luminance(label.color)<0.45) }
+        }
+        assert(count==2)
+    }
+}
+
+test "diagram.cross ended links preserve their line and both markers" {
+    let d=example("flowchart LR\nA edge@x-. \"Missing\" .-x B\nB ==>|Heavy| C\nC -.-> D\nD --> E\nE ~~~ F")
+    assert(d.error=="" && d.scene.edges.len()==5)
+    assert(d.scene.edges[0].head_from==.Cross && d.scene.edges[0].head_to==.Cross)
+    let seen=Vec.filled(5,false)
+    for stroke in d.scene.strokes {
+        if stroke.group<6 { continue }
+        let i=stroke.group.to_u64()-6
+        assert((stroke.dash_period>0.0)==(i==0 || i==2))
+        assert((stroke.width>1.0)==(i==1))
+        seen[i]=true
+    }
+    assert(seen==[true,true,true,true,false])
+}
+
+test "diagram.ordinal calendar dates resolve later dependencies" {
+    let d=example("gantt\ndateFormat DDDD\naxisFormat %j\nReport :after task, 1d\nWork :task, 001, 2d")
+    assert(d.error=="")
+    assert(d.items[d.items.len()-2].values[0]==d.items[d.items.len()-1].values[1])
+    assert((d.scene.labels.filter { l=>l.text=="001" }).len()==1)
+    drawn_words("railroad-beta\ntitle Signed number\naccTitle: Number\ndigit = choice(terminal(\"0\"), terminal(\"1\"));","Signed number digit 0 1")
+}

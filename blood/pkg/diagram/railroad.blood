@@ -228,7 +228,12 @@ fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let y:f32 = 14.0
     let seen: Set<str> = Set.new()
     let i:u64 = 1
-    if a.rows.len()<2 || a.rows.len()>301 || ((peg || abnf) && !a.rows[1].text.contains(sep)) {
+    let titled=i<a.rows.len() && (a.rows[i].text.starts_with("title ") || a.rows[i].text.starts_with("title:"))
+    if titled {
+        i+=1
+        y+=st.font_pt*1.4+10.0
+    }
+    if a.rows.len()<=i || a.rows.len()>301 || ((peg || abnf) && !a.rows[i].text.contains(sep)) {
         problem(mut d,a.header,"unsupported diagram syntax: expected named grammar rules")
         return
     }
@@ -273,4 +278,5 @@ fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         y+=nodes[root].h+18.0
     }
     d.scene.height=y
+    if titled { heading(mut d,a,st,m) }
 }

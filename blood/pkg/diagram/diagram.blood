@@ -21,6 +21,7 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     if d.error.is_empty() && d.scene.fills.len()==(if d.background is .Some(_) { 1u64 } else { 0 }) && d.scene.strokes.is_empty() && d.scene.labels.is_empty() {
         problem(mut d,1,"expected diagram content")
     }
+    if d.error.is_empty() { caption_contrast(mut d.scene,style.surface,d.kind=="flowchart" || d.kind=="graph") }
     // Retain parsed nodes for diagnostics, but never paint a prefix.
     if !d.error.is_empty() {
         let nodes = std.mem.take(mut d.scene.nodes)
@@ -179,8 +180,8 @@ fn ink(fg: color.Rgba, bg: color.Rgba) -> color.Rgba {
     let opaque = if fg.a<1.0 { over_page(fg,bg) } else { fg }
     let f = luminance(opaque)+0.05
     let b = luminance(bg)+0.05
-    if f>=4.5*b || b>=4.5*f { return opaque }
-    if b>=0.225 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
+    if f>=4.53*b || b>=4.53*f { return opaque }
+    if b>=0.229 { color.from_rgba_u32(0x000000ff) } else { color.from_rgba_u32(0xffffffff) }
 }
 
 fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str,graph: Graph) {
@@ -236,7 +237,7 @@ fn annotate(mut d: Drawing,a: Source,st: mermaid.Style,src: str,graph: Graph) {
             bg = graph.groups[g].style.fill ?? st.cluster_fill
             explicit = graph.groups[g].style.text_color }
         if s.kind!=mermaid.DiagramKind.Pie || !l.text.ends_with("%") { l.color = ink(l.color,bg) }
-        if explicit is .Some(c) && c!=bg { l.color = c }
+        if explicit is .Some(c) && c!=bg { l.color = if l.is_edge_label { c } else { ink(c,bg) } }
         if !l.text.is_empty() && (src[at.start..at.end].contains("**${l.text}**") || src[at.start..at.end].contains("<strong>${l.text}</strong>")) { l.font.weight = 700 }
         if !l.text.is_empty() && src[at.start..at.end].contains("\"*${l.text}*") && l.font.weight!=700 { l.font.italic = true }
         d.labels.push(at)

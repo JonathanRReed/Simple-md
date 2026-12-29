@@ -36,7 +36,7 @@ fn token(s: str,base: u64,line: u64,kind: Kind,i: u64,j: u64,lo: u64,hi: u64) ->
 
 fn arrow_start(s: str,i: u64) -> bool {
     starts(s,i,"--") || starts(s,i,"-.") || starts(s,i,"==") || starts(s,i,"~~") ||
-    starts(s,i,"<--") || starts(s,i,"<==") || starts(s,i,"<-.") || starts(s,i,"o--") || starts(s,i,"x--")
+    starts(s,i,"<--") || starts(s,i,"<==") || starts(s,i,"<-.") || starts(s,i,"o--") || starts(s,i,"x--") || starts(s,i,"x-.") || starts(s,i,"o-.") || starts(s,i,"x==") || starts(s,i,"o==")
 }
 
 fn arrow_end(s: str,start: u64) -> u64 {
@@ -75,7 +75,7 @@ fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
             let a = i
             let left = i-start==3 && (s.byte(start)==60 || s.byte(start)==111 || s.byte(start)==120)
             if left { while i<n && whitespace(s.byte(i)) { i+=1 } }
-            if a-start==2 || (left && i<n && (s.byte(i)==34 || (starts(s,start,"<-.") && (s.find_from(".-",i) ?? n)<n))) {
+            if a-start==2 || (left && i<n && (s.byte(i)==34 || (starts(s,start+1,"-.") && (s.find_from(".-",i) ?? n)<n))) {
                 let quoted = false
                 while i<n {
                     if !quoted && (arrow_start(s,i) || starts(s,i,".-")) { break }
