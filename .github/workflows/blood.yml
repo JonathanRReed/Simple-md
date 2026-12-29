@@ -861,7 +861,7 @@ jobs:
       - name: Build macOS app bundle
         working-directory: blood
         run: |
-          ./app/build-app
+          ./app/build-app --check-extensions
           "build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" --version
       - name: Run detached macOS native checks without a window
         working-directory: blood

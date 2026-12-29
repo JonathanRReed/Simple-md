@@ -30,12 +30,7 @@ if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
         xcrun stapler staple "$2"
         xcrun stapler validate "$2"
     }
-    for file in "$app/Contents/Frameworks/libsodium.dylib" "$app/Contents/MacOS/Apply" "$app"; do
-        if [[ -e "$file" ]]; then
-            codesign --force --timestamp --options runtime --keychain "$chain" --sign "$BLOOD_SIGN_IDENTITY" "$file"
-        fi
-    done
-    codesign --verify --strict "$app"
+    python3 ../packaging/sign-mac.py "$app" "$chain"
     ditto -c -k --keepParent "$app" "$tmp/app.zip"
     notarize "$tmp/app.zip" "$app"
 else

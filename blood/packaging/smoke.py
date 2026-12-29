@@ -118,7 +118,7 @@ def darwin():
                 run("ditto",mount/app.name,app)
             finally:
                 run("hdiutil","detach",mount)
-        run("codesign","--verify","--strict",app)
+        run("codesign","--verify","--deep","--strict",app)
         binary = app/"Contents/MacOS/simplemd-blood"
         run(binary,"--install-command",root/"bin")
         command = root/"bin/simplemd-blood"
