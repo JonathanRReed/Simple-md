@@ -536,7 +536,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # --follow - with UTF-8 BOM parses markdown against BOM-stripped document offsets cleanly.
     run_drive(
         d7,
-        ["reader-idle", "feed 18 1", "at Heading", "at End", "review 0", "menu 7", "quit?"],
+        ["reader-idle", "feed 17 1", "at Heading", "at End", "review 0", "menu 7", "quit?"],
         args=["--follow", "-"],
         stdin_bytes=b"\xef\xbb\xbf# Heading\n\nEnd",
         home=h7,
