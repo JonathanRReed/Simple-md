@@ -380,3 +380,29 @@ test "MDX pages retain the declared size and alignment of site and imported pict
         assert count==2
     }
 }
+
+test "MDX pages keep following includes intact when editing prose inside a callout" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="<Callout>\n\nTake the ferry today.\n\n</Callout>\n\n@include \"part.md\"\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let items=p.facts.includes()
+        assert items.len()==1
+        items[0].snippet("arrived")
+        p.facts.fill(items)
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find(" today")?
+        let delta=doc.replace(at,at,"s")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        std.mem.replace(mut tree,move next).close()
+        p.edited(tree,doc.text(),delta,changes)
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("arrived") && words.contains("ferrys")
+    }
+}
