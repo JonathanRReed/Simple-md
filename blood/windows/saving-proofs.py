@@ -29,10 +29,10 @@ def win_path(p: Path, use_wine: bool) -> str:
     return s
 
 
-def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200):
+def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200, seed: int = 1223):
     """Run 60 interrupt-kill cycles (240 kills) and concurrent external-writer races."""
-    print(f"=== Interrupt kills (240) and concurrent races ({rounds}) ===", flush=True)
-    rng = random.Random(1223)
+    print(f"=== Interrupt kills (240) and concurrent races ({rounds}, seed={seed}) ===", flush=True)
+    rng = random.Random(seed)
 
     def kill_once(root: Path, op: str, delay: float = 0.0):
         with subprocess.Popen([*bench_cmd, op, win_path(root, use_wine)], stdout=subprocess.PIPE) as p:
@@ -135,6 +135,7 @@ def main():
     parser.add_argument("stops", nargs="?", type=int, default=2000, help="Number of forced stops (default 2000)")
     parser.add_argument("--dir", default="build/windows-store-tests", help="Directory containing store-tests.exe, session-tests.exe, storebench.exe")
     parser.add_argument("--races", type=int, default=3200, help="Concurrent external-writer race rounds (default 3200)")
+    parser.add_argument("--seed", type=int, default=1223, help="PRNG seed for interrupt kills and races (default 1223)")
     parser.add_argument("--exe", default="", help="Optional packaged SimpleMD Blood.exe for headless app saving proofs")
     args = parser.parse_args()
 
@@ -159,7 +160,7 @@ def main():
     run_cmd([*prefix, str(session_exe)], cwd=blood, env=env_session, timeout=600, label="session tests (includes 200,000 random edits)")
     run_cmd([*prefix, str(bench_exe), "merge"], cwd=blood, env=env, timeout=300, label="250,000 random three-way merges")
     run_cmd([*prefix, str(bench_exe), str(args.stops)], cwd=blood, env=env, timeout=max(600, args.stops), label=f"{args.stops} forced TerminateProcess stops")
-    run_attack([*prefix, str(bench_exe)], use_wine=use_wine, rounds=args.races)
+    run_attack([*prefix, str(bench_exe)], use_wine=use_wine, rounds=args.races, seed=args.seed)
 
     if args.exe:
         app_exe = Path(args.exe).resolve()
@@ -212,6 +213,7 @@ def main():
         else:
             for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
                 run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(app_exe)], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
+            run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(app_exe), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
 
     print(f"Windows saving proofs passed ({args.stops} forced stops, {args.races} races).", flush=True)
 
