@@ -272,6 +272,11 @@ fn fence_filename(info: str) -> str {
         if d[i]=='=' { i=0; break }
         i+=1
     }
+    let after=i
+    if after<d.len() && info[after..info.len()].trim().starts_with("{{") {
+        let title=example_caption(info,after)
+        if title!="" { return title }
+    }
     let bare=""
     let filename=""
     let tab=""
@@ -297,8 +302,8 @@ fn fence_filename(info: str) -> str {
                 }
                 continue
             }
-            tab_title=key=="tabTitle"
-            name=key=="title" || key=="filename" || key=="fileName" || key=="file"
+            tab_title=key=="tabTitle" || key=="tab"
+            name=key=="title" || key=="caption" || key=="filename" || key=="fileName" || key=="file"
             i+=1
         }
         while i<d.len() && d[i]<=32 { i+=1 }
@@ -317,6 +322,7 @@ fn fence_filename(info: str) -> str {
         if tab_title { tab=value.clone() }
         if name && filename=="" { filename=value.clone() }
     }
+    if filename=="" && tab=="" { filename=example_caption(info,after) }
     if filename=="" { filename=bare }
     if tab=="" || tab==filename { filename } else if filename=="" { tab } else { "$tab · $filename" }
 }

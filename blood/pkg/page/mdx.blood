@@ -851,3 +851,40 @@ fn heading_identifier(d: [u8]) -> Option<text.Span> {
     }
     .Some(text.Span { from:start,to:end })
 }
+
+/// Some documentation tools put a short heading directly after the
+/// language. Leave lowercase highlighter switches and expressions alone.
+fn example_caption(info: str,after: u64) -> str {
+    if after>=info.len() || info.len()>512 { return "" }
+    let tail=info[after..info.len()].trim()
+    if tail.starts_with("{{") && tail.ends_with("}}") {
+        let object=tail[2..tail.len()-2].trim()
+        for key in ["filename:", "title:"] {
+            if !object.starts_with(key) { continue }
+            let value=object[key.len()..object.len()].trim()
+            if value.len()<3 || (value.byte(0)!=34 && value.byte(0)!=39) { return "" }
+            let end=std.bytes.find_byte(std.bytes.of_str(value),1,value.len(),value.byte(0))
+            if end>=value.len() { return "" }
+            let rest=value[end+1..value.len()].trim()
+            if rest=="" || rest.starts_with(",") { return scalar(value[0..end+1].clone(),false) }
+        }
+        return ""
+    }
+    let named=tail.starts_with("name=")
+    if named { tail=tail[5..tail.len()].trim() }
+    if tail=="" { return "" }
+    let first=tail.byte(0)
+    if !named && (first<'A' || first>'Z') && (first<'0' || first>'9') &&
+        tail!="example" && tail!="curl" && tail!="cURL" && tail!="npm" && tail!="pnpm" && tail!="yarn" && tail!="bun" &&
+        !tail.contains(" ") && !tail.contains("/") { return "" }
+    let end=0u64
+    for part in tail.split(" ") {
+        if part.contains("=") || part.starts_with("{") || part=="copy" || part=="showLineNumbers" || part=="twoslash" || part=="live" { break }
+        for b in std.bytes.of_str(part) {
+            if b==34 || b==39 || b==96 || b=='<' || b=='>' || b=='[' || b==']' || b=='{' || b=='}' || b==92 { return "" }
+        }
+        end+=part.len()+1
+    }
+    if end<=1 || end>129 || tail.starts_with("/") { return "" }
+    tail[0..end-1].trim().clone()
+}

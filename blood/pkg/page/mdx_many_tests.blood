@@ -35,3 +35,19 @@ test "MDX heading identifiers and front matter references remain readable" {
     let other=page_words("## Example `{#a}`\n\n## Prefix \\{#b\\} then more\n\nPlain \\{#c\\}\n\n## Keep \\{#two words\\}",true)?
     assert other.contains("{#a}") && other.contains("{#b} then more") && other.contains("{#c}") && other.contains("{#two words}")
 }
+
+test "MDX named fences distinguish example labels from highlighter options" {
+    assert fence_filename("tsx tab=\"app/docs/[[...slug]]/page.tsx\"")=="app/docs/[[...slug]]/page.tsx"
+    assert fence_filename("ts Example")=="Example"
+    assert fence_filename("py Before")=="Before"
+    assert fence_filename("py Audio input")=="Audio input"
+    assert fence_filename("bash cURL")=="cURL"
+    assert fence_filename("python Python/Flask")=="Python/Flask"
+    assert fence_filename("ts List groups icon=\"group\"")=="List groups"
+    assert fence_filename("SnackPlayer name=My simple example")=="My simple example"
+    assert fence_filename("tsx {{ filename: 'routes.tsx', mark: [1,2] }}")=="routes.tsx"
+    assert fence_filename("ts caption='Quick start'")=="Quick start"
+    for meta in ["ts twoslash","ts no-transpile","ts {2} copy","js ins={2}","ts \"match this\"","tsx name={makeName()}","ts live=true","js config-tabs","ts showLineNumbers","py disableCopy","diff hideClipboard"] {
+        assert fence_filename(meta)==""
+    }
+}
