@@ -336,7 +336,8 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 if n>1 && component_label(mut r,t,d,facts.components) { return }
                 if n>1 {
                     let at=r.out.here()
-                    r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
+                    let name=if end==d.len()-2 { component_words(d[1..n]) } else { std.text.from_utf8_lossy(d[1..n]) }
+                    r.out.add(name,t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
                     if end==d.len()-2 && (facts.components.compact || facts.components.expand) { r.out.add(" unavailable",t.from+n,0,Look { to:0,bits:CAPTION | MUTED }) }
                     if n<end {
                         if facts.components.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
@@ -749,6 +750,13 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
         return map
     } else { out.pieces.push(Piece { part: .Code { filename,language: if diagram { "Diagram exceeds the size limit" } else { rules.fence_label(language) }, first: leaf.from == from, last }, from: 0, to: here }) }
+    if tree.options.mdx && leaf.from==from && live_example(info) && !info.contains(" sandbox=") {
+        let caption=Shown.new()
+        caption.add("Interactive example · source only",from,0,Look { to:0,bits:CAPTION | MUTED })
+        caption.pieces.push(Piece { from:0,to:caption.here(),part:.Text })
+        caption.append_leaf(move out,from,leaf.from,0,0,"")
+        return caption
+    }
     if tree.options.mdx && leaf.from==from && info.contains(" sandbox=") {
         let begin=info.find(" sandbox=") ?? { return out }
         let span=literal(std.bytes.of_str(info),begin+8,info.len()) ?? { return out }
@@ -1020,7 +1028,8 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
                 }
             }
         } else {
-            r.out.add(d[1..end],t.from+1,end-1,quiet)
+            let name=if f.body==f.end { component_words(d[1..end]) } else { std.text.from_utf8_lossy(d[1..end]) }
+            r.out.add(name,t.from+1,end-1,quiet)
             if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
             if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,quiet) }
         }

@@ -69,3 +69,22 @@ test "MDX imported fences keep one code block across layout slices" {
     assert parts>1 && start==1 && finish==1
     assert code==body.trim() && s.plain(0,s.here()).contains(body.trim())
 }
+
+test "MDX inactive examples identify the media and keep titles and children" {
+    let raw="<YouTube id='Guide123' title='Booking' />\n\n<iframe src='https://media.example.org/show?query=private' title='Stage'></iframe>\n\n<InteractiveExample label='Try this' component={run()} />\n\n<SandpackEmbed>Read **before** boarding.</SandpackEmbed>\n\n<Video src='/movies/walk.mp4' caption='Go here' />\n\n<TravelTimeGrid label='Summer' />"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        for word in ["YouTube video","Guide123","Booking","media.example.org","Stage","Interactive example","Try this","Read before boarding.","walk.mp4","Go here","Travel time grid","Summer","unavailable"] {
+            assert s.contains(word)
+        }
+        assert !s.contains("private") && !s.contains("run()") && !s.contains("TravelTimeGrid")
+    }
+}
+
+test "MDX live fence labels keep the original example intact" {
+    let raw="```tsx live\n<Demo />\n```\n\n```js title='A live example'\nhello()\n```"
+    let s=page_words(raw,true)?
+    assert s.contains("Interactive example") && s.contains("<Demo />") && s.contains("hello()")
+    assert !page_words("```tsx live=false\ncall()\n```",true)?.contains("Interactive example")
+    assert !page_words("```tsx title='A live example'\ncall()\n```",true)?.contains("Interactive example")
+}
