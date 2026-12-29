@@ -367,7 +367,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     if !copy {
                         let st=mermaid.Style.light()
                         st.font_pt=16.0
-                        let d=diagram.render(raw,st,mermaid.HeadlessMeasure {})
+                        let d=diagram.render(raw,st,ChartMeasure.Html)
                         if d.error=="" {
                             out.push(diagram.svg(d,st).replace("<svg ","<svg class=\"mermaid\" "))
                         }
