@@ -55,20 +55,21 @@ if win:
     def capture(window):
         # Sample the visible client DC, excluding title bar, caret in the
         # Find field and all other windows. Do not ask the app to repaint.
-        handle=ui.gui.GetDC(window)
+        origin=ui.gui.ClientToScreen(window,(20,42))
+        handle=ui.gui.GetDC(0)
         src=win32ui.CreateDCFromHandle(handle)
         dest=src.CreateCompatibleDC()
         image=win32ui.CreateBitmap()
         image.CreateCompatibleBitmap(src,630,112)
         old=dest.SelectObject(image)
         try:
-            dest.BitBlt((0,0),(630,112),src,(20,42),ui.con.SRCCOPY)
+            dest.BitBlt((0,0),(630,112),src,origin,ui.con.SRCCOPY)
             pixels=image.GetBitmapBits(True)
         finally:
             if old: dest.SelectObject(old)
             dest.DeleteDC()
             ui.gui.DeleteObject(image.GetHandle())
-            ui.gui.ReleaseDC(window,handle)
+            ui.gui.ReleaseDC(0,handle)
         return Image.frombytes("RGB",(630,112),pixels,"raw","BGRX").getchannel("R")
 else:
     from Xlib import X, Xatom, error
@@ -105,10 +106,14 @@ def launch(profile):
     # Use the same placement in every trial. Windows otherwise cascades
     # the default position farther down the desktop on successive launches.
     (profile/"state").write_text("window = 8 6 820 580\n")
-    start=clock()
-    proc=subprocess.Popen([exe,path],env=env,cwd=profile,stderr=subprocess.DEVNULL)
+    if win: env["SIMPLEMD_WINE_TIMING"]="1"
+    log=profile/"trace"
+    with log.open("w") as output:
+        start=clock()
+        proc=subprocess.Popen([exe,path],env=env,cwd=profile,stderr=output)
     try:
         window=None
+        hist=None
         while clock()-start<15_000_000_000:
             assert proc.poll() is None,proc.returncode
             if window is None:
@@ -135,7 +140,9 @@ def launch(profile):
         if window is not None:
             print("Window",ui.title(window),ui.size(window),"active",ui.active(window),flush=True)
             if win:
-                print("Bounds",ui.gui.GetWindowRect(window),flush=True)
+                print("Bounds",ui.gui.GetWindowRect(window),"uncovered",ui.uncovered(window,(20,42,650,154)),
+                      "observed pixels",(sum(hist[:115]),sum(hist[210:])) if hist else None,flush=True)
+                print(log.read_text(errors="replace")[-600:],flush=True)
         raise AssertionError(("No visible heading",window))
     except BaseException:
         proc.kill()

@@ -113,11 +113,13 @@ static int mods() {
            (GetKeyState(VK_MENU) < 0 ? 4 : 0);
 }
 static void paint(Surface &s, HDC dc) {
-    if (s.pixels.size() != 4ULL * s.w * s.h)
-        return;
+    // A menu or resize can change the client dimensions between submission
+    // and WM_PAINT. Keep the completed frame visible until its replacement.
+    if (s.pixels.empty()) return;
+    int width=s.pixels.width,height=s.pixels.height;
     BITMAPINFO info{};
-    info.bmiHeader = {sizeof(BITMAPINFOHEADER), s.w, -s.h, 1, 32, BI_RGB};
-    int rows = SetDIBitsToDevice(dc, 0, 0, s.w, s.h, 0, 0, 0, s.h, s.pixels.data(), &info, DIB_RGB_COLORS);
+    info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
+    int rows = SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, s.pixels.data(), &info, DIB_RGB_COLORS);
     if (timing && rows == s.h && s.submitted) {
         if (!s.painted) fprintf(stderr, "first frame\n");
         if (s.input && s.submitted >= s.input) {
