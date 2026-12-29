@@ -36,3 +36,10 @@ for layout in (92, 193):
         ("palette", notes, [*right, "menu 36", "type Copy Code", "to 50 12", "click",
                             "focused-reader {0}", "picker-query", "menu 40", "clipboard-is # Coast"]),
     ])
+    for tag in (50, 51, 59, 84, 70, 71):
+        steps = [*right, f"menu {tag}", "source-bytes #␠Coast"]
+        if tag in (50, 51, 59, 84):
+            steps += ["writing-select 2 2", "type X", "source-bytes #␠XCoast", "menu 54",
+                      "source-bytes #␠Coast", "menu 109", "source-bytes #␠Hill"]
+        prove([(f"edit{tag}", notes, steps)])
+    prove([("outline", notes, [*right, "menu 34", "outline-is 1", "source-bytes #␠Coast"])])

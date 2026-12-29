@@ -1096,6 +1096,18 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if d.panes[k].picker.kind!=0 && !d.panes[k].picker.docked { d.panes[k].dismiss_picker() }
             return d.tab_order(k,tag)
         }
+        // The second reader borrows a page. Only its own tab can edit the note.
+        if d.panes[k].split.focused && (tag==EDIT || tag==SOURCE || tag==LIVE || tag==SIDE ||
+            tag==REPLACE || tag==GOTO || tag==OUTLINE) {
+            let j=d.pane_of(d.panes[k].split.id,0) ?? { return }
+            d.panes[k].focus_reader(false)
+            d.panes[k].split.clear()
+            d.panes[k].needs_fit=true
+            d.panes[j].focus_reader(false)
+            d.select_tab(j)
+            if tag==EDIT && d.panes[j].editor.client!=0 { return }
+            return d.command(papers,tag,d.panes[j].host,jobs)
+        }
         if (tag==REPLACE || tag==GOTO) && d.panes[k].editor.client==0 {
             if !d.panes[k].can_edit_reading(d.office) { return }
             d.panes[k].editor.commands.push(SOURCE)
