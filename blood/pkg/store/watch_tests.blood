@@ -60,6 +60,8 @@ priv layer BusyWatch(busy: Shared<std.sync.Mutex<bool>>): Disk {
     fn remove_version(_path: str, _expected: Identity) {}
     fn remove(_path: str) {}
     fn sync(_dir: str) {}
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
         let is_busy = Shared.with_mutex(busy) { mut b => b }
         if is_busy { fail .Busy }

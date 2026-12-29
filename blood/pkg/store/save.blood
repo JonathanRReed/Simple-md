@@ -177,9 +177,20 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     let dir = folder(base.resolved)
     let tmp = "$dir/simplemd-conflict-${Disk.nonce()}"
     let data = encoded(shot)?
-    let notice = stage(tmp, data, .Some(base))?
+    let notice = stage(tmp, data, .Some(base)) catch {
+        Problem.Busy => {
+            let lk = try Disk.lock_dir(dir)
+            defer { if lk is .Ok(lock) { Disk.unlock_dir(lock) } }
+            let current = open(base.path)?
+            if !unchanged(current, base) { fail .Conflict(base.path.clone()) }
+            fail .Busy
+        }
+        e => fail e
+    }
     let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
+    let dir_lock = try Disk.lock_dir(dir)
+    defer { if dir_lock is .Ok(lock) { Disk.unlock_dir(lock) } }
     let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
     if !unchanged(current, base) {
         if (try Disk.remove_version(tmp, staged.id)) is .Ok(_) { fail .Conflict(base.path.clone()) }

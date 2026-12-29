@@ -64,6 +64,8 @@ pub shareable service Disk {
     fn remove_version(path: str, expected: Identity) fails { Problem }
     fn remove(path: str) fails { Problem }
     fn sync(dir: str) fails { Problem }
+    fn lock_dir(dir: str) -> i32 fails { Problem }
+    fn unlock_dir(fd: i32)
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem }
 }
 

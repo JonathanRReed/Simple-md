@@ -82,6 +82,8 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
     fn sync(_dir: str) fails { Problem } {
         Shared.with_mutex(m) { mut s => tick(mut s)?; s.stable = s.target.clone(); s.flushed = s.temp.clone() }
     }
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
         Shared.with_mutex(m) { mut s =>
             tick(mut s)?

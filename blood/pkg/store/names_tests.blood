@@ -91,6 +91,8 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
         }
     }
     fn sync(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut v => v.tick()? } }
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
         Shared.with_mutex(m) { mut v =>
             v.tick()?

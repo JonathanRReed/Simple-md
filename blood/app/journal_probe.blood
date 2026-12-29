@@ -111,6 +111,12 @@ priv layer Interrupted(calls: std.sync.Shared<std.sync.Mutex<u64>>, at: u64): st
     fn sync(dir: str) fails { store.Problem } {
         provide { store.Mac } { store.Disk.sync(dir)? }
     }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.lock_dir(dir)? }
+    }
+    fn unlock_dir(fd: i32) {
+        provide { store.Mac } { store.Disk.unlock_dir(fd) }
+    }
     fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
         provide { store.Mac } { store.Disk.read(path, follow, limit)? }
     }

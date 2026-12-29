@@ -73,6 +73,8 @@ priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk
         }
     }
     fn sync(_dir: str) {}
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> store.File fails { store.Problem } {
         std.sync.Shared.with_mutex(m) { mut d =>
             let i = d.find(path) ?? { fail store.Problem.Missing }
