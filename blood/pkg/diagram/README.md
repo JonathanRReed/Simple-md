@@ -150,11 +150,10 @@ the source. A family count alone says little about document coverage.
 | venn-beta | Two or three equal sets, or two sized sets without an intersection |
 | cynefin-beta | Named domains, quoted items and a list of transitions |
 | wardley-beta | Anchors, components with coordinates and dependencies |
-| railroad-beta, railroad-ebnf-beta, railroad-peg-beta | Sequences, grouped choices, optional paths and repetitions |
+| railroad-beta, railroad-ebnf-beta, railroad-peg-beta, railroad-abnf-beta | Sequences, grouped choices, optional paths and repetitions |
 
 The [mapping tests](data_tests.blood) also cover unsupported headers and
-resource syntax. ZenUML, c4-beta and ABNF railroad
-grammars return an error with the source line.
+resource syntax. ZenUML and c4-beta return an error with the source line.
 
 The page adapter maps literal label runs to source for selection and search.
 It passes the authored accessibility description to the picture when available.
@@ -203,9 +202,9 @@ the [fixture audit](fidelity.tsv), even when the omission is intentional.
 | `style`, `classDef`, `class`, `:::`, class diagram `cssClass` | Honored in part | Flowchart, class, ER, state, block and requirement nodes accept fills, strokes, widths, text color and bold weight. Direct paint takes priority. Groups accept a subset of the same colors. Selectors, inheritance, combined classes and inline typography are incomplete. |
 | `fill`, `stroke`, `color`, `border`, `stroke-width`, `font-weight`, `stroke-dasharray` | Honored in part | RGB, named and hex colors, simple solid borders, numeric widths, bold and a fixed dash pattern on box outlines. Arbitrary dash patterns and custom shape outlines are incomplete. |
 | `linkStyle` with zero-based indexes or `default` | Honored in part | Graph lines, normal arrowheads and captions use stroke, width, dash and text colors. Curve interpolation, edge classes and CSS cascades are incomplete. |
-| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. The background and edge label background accept overrides. Sequence notes use secondary colors. Groups use tertiary colors. Series and family-specific variables remain incomplete. |
+| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. On dark pages, the page color takes precedence over a diagram background. Light pages accept background overrides. Sequence notes use secondary colors. Groups use tertiary colors. Series and family-specific variables remain incomplete. |
 | `fontSize`, `nodeSpacing`, `rankSpacing` | Honored in part | Bounded numeric inputs with optional px suffix. Minimum gaps, dense layouts and family-specific measurements can override them. |
-| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. Without a theme the reader supplies its own colors. Neo, Redux and the colored variants have separate approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
+| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. The reader supplies its own colors by default. Dark pages use dark variants or the page palette. Neo, Redux and the colored variants have separate approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
 | `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | Ignored, and the diagram still draws. The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
 | `layout`, `defaultRenderer`, ELK, Dagre, grid placements, gaps, stacking, line hops, alignment, corner radius and layout seeds | Not honored | The engine has its own placement algorithms. Explicit directions work where listed below. The engine does not reproduce other layout engines. |
 | `useMaxWidth`, viewport height and responsive scaling | Not wanted | The reader owns zoom and horizontal scrolling. The fit test measures a separate 720 by 480 point panel. |
@@ -251,7 +250,7 @@ substitution and display scale need separate checks in the reader.
 | Venn | Two or three equal sets and labeled overlaps. Two disjoint sets can specify sizes. | Weighted intersections and more than three sets |
 | Cynefin | Named domains, quoted items and a list of transitions | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
 | Wardley | Anchors, component positions, pipelines and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
-| Railroad | Named constructors, EBNF and PEG sequences, grouped choices and loops | ABNF, ungrouped EBNF choices, escape sequences and custom symbols |
+| Railroad | Named constructors, EBNF and PEG sequences, grouped choices and loops, ABNF numeric terminals and simple repeats | Bounded ABNF repeats, ungrouped EBNF choices, escape sequences and custom symbols |
 
 ## Content checks
 
@@ -435,3 +434,31 @@ I kept those scores and counted both ways on the same output.
 Pele's fit estimate uses its SVG viewBox and text sizes, with a 16-point
 default. Both sides use the same 720 by 480 panel. The estimates do not
 measure the native reader.
+
+### Third round
+
+I froze [the next 150](fourth/third4.tsv) and [the 30 review numbers](fourth/pairs3.txt)
+at `5ccb83d9`. On the new sample, `0a3afac0` drew 139 and Pele drew 150.
+I preferred Pele in 19 of 30 shuffled pairs. These are my own choices after
+seeing both themes. I could recognize some rendering styles.
+
+| New sample | Blood clean | Pele clean |
+| --- | ---: | ---: |
+| Original check | 91 | 92 |
+| Geometry alone | 125 | 92 |
+| Geometry and nine-point fit for both | 91 | 73 |
+
+The [label check](fourth/labels.py) reads a folder of saved `sheet-*.mmd`
+files with their adjacent probe JSON, Pele model and all three SVGs.
+Run `python3 fourth/labels.py DIRECTORY ...` after generating the outputs.
+The checker reports labels missing from the scene or either SVG theme.
+It accepts a line error with no labels and two empty exports as a marked
+fallback. Run `python3 fourth/label_tests.py` for the quoted-colon and
+wrapping regressions.
+
+This check caught the cut-off quadrant name and two missing titles in the
+previous release probe. On all five samples it found no missing normalized
+labels in the new drawings. It checks distinct alphanumeric content, ignores
+punctuation and cannot prove correct placement, repetition or completeness
+when both parsers miss a declaration. Keep the occurrence and geometry
+checks as separate evidence.
