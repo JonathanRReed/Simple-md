@@ -86,10 +86,12 @@ uint32_t sm_asset(const uint8_t *root, size_t n, const uint8_t *relative, size_t
         return 0;
     unsigned i = 0;
     for (; parts[i + 1]; i++) {
-        if (mkdirat(dir, parts[i], 0755) && errno != EEXIST) {
+        bool made = !mkdirat(dir, parts[i], 0755);
+        if (!made && errno != EEXIST) {
             close(dir);
             return 0;
         }
+        if (made) fsync(dir);
         int next = openat(dir, parts[i], O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY);
         close(dir);
         if (next < 0)
@@ -97,9 +99,10 @@ uint32_t sm_asset(const uint8_t *root, size_t n, const uint8_t *relative, size_t
         dir = next;
     }
     int fd = openat(dir, parts[i], O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    close(dir);
-    if (fd < 0)
+    if (fd < 0) {
+        close(dir);
         return 0;
+    }
     while (size) {
         ssize_t wrote = write(fd, bytes, size);
         if (wrote < 0 && errno == EINTR)
@@ -109,5 +112,13 @@ uint32_t sm_asset(const uint8_t *root, size_t n, const uint8_t *relative, size_t
         bytes += wrote;
         size -= wrote;
     }
-    return !close(fd) && !size;
+    // The note that links to this picture is flushed when it is saved, so the picture goes first.
+    bool whole = !size && !fsync(fd);
+    whole = !close(fd) && whole;
+    // The file is ours: O_EXCL made it above.
+    if (!whole)
+        unlinkat(dir, parts[i], 0);
+    fsync(dir);
+    close(dir);
+    return whole;
 }

@@ -50,7 +50,9 @@ uint32_t sm_asset(const uint8_t *root,size_t n,const uint8_t *relative,size_t le
         if (dir<0) return 0;
         for (NSUInteger i=0;i+1<parts.count;i++) {
             const char *name=[parts[i] fileSystemRepresentation];
-            if (mkdirat(dir,name,0755) && errno!=EEXIST) { close(dir); return 0; }
+            BOOL made=!mkdirat(dir,name,0755);
+            if (!made && errno!=EEXIST) { close(dir); return 0; }
+            if (made) fsync(dir);
             int next=openat(dir,name,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
             close(dir);
             if (next<0) return 0;
@@ -66,9 +68,13 @@ uint32_t sm_asset(const uint8_t *root,size_t n,const uint8_t *relative,size_t le
             if (wrote<=0) break;
             at+=wrote;
         }
-        BOOL whole=close(fd)==0 && at==size;
+        // The note that links to this picture is flushed when it is saved, so the picture goes first.
+        // Some network volumes only know the plain flush.
+        BOOL whole=at==size && (!fcntl(fd,F_FULLFSYNC) || !fsync(fd));
+        whole=close(fd)==0 && whole;
         // The file is ours: O_EXCL made it above.
         if (!whole) unlinkat(dir,name,0);
+        fsync(dir);
         close(dir);
         return whole;
     }
