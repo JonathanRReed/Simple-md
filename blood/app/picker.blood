@@ -316,6 +316,15 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         if d.panes[k].web.action!="" {
             picker.items.push(Choice { title:d.panes[k].web.action.clone(),hint:"This file",tag:LOAD_PICTURES })
         }
+        if d.panes[k].editor.conflict {
+            picker.items.push(Choice { title:"Compare Versions",hint:"This file",tag:COMPARE })
+            picker.items.push(Choice { title:"Keep My Edits",hint:"This file",tag:KEEP })
+            picker.items.push(Choice { title:"Use Disk Version",hint:"This file",tag:ACCEPT })
+        }
+        if d.panes[k].missing {
+            picker.items.push(Choice { title:"Recreate File",hint:"This file",tag:RECREATE })
+            picker.items.push(Choice { title:"Save As…",hint:"This file",tag:SAVE_AS })
+        }
         for r in d.office.settings.recent { picker.file(r.path,0) }
         let state=d.menu_for(k)
         if state.editing && paper_of(papers,d.panes[k].id) is .Some(i) {

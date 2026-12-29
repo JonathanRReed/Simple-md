@@ -83,6 +83,7 @@ fn Desk.refuse_scheme(mut d:Desk,now:u64) needs { Mac,ui.WindowHost,page.Shaper 
 }
 
 fn Desk.open_scheme(mut d:Desk,url:str,now:u64) needs { Mac,ui.WindowHost,page.Shaper } {
+    if d.office.quitting { return }
     let target=open_url(url,host_directory()) ?? { return d.refuse_scheme(now) }
     if d.office.scheme_requests.len()>=16 || ((d.office.headless || d.office.testing) &&
         (d.office.guard=="" || Mac.allowed(d.office.guard,target.path)==0)) { return d.refuse_scheme(now) }

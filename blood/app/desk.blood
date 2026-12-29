@@ -162,6 +162,7 @@ pub fn Desk.open_file(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<
 }
 
 fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, window: bool) needs { ui.WindowHost, Mac, page.Shaper } {
+    if d.office.quitting { return }
     for i in 0..d.panes.len() {
         if d.panes[i].path == path && (d.panes[i].ready || d.panes[i].checking || d.panes[i].sleeping_pin) {
             if !d.panes[i].editor.authorized {
@@ -379,6 +380,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 o.settings.pin(p.path, false)
                 o.settings.pin(n.path, true)
             } else { p.pinned = o.settings.pins.contains(n.path) }
+            if p.path != "" { o.settings.rename_recent(p.path, n.path); o.list_recent() }
             p.path = n.path.clone()
             p.resolved = n.resolved.clone()
             p.identity = .Some(n.id.clone())
@@ -1382,7 +1384,7 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
         return true
     }
     if d.office.logs == "" { return false }
-    if d.panes[k].locked && !(d.panes[k].missing && (tag == RECREATE || tag == SAVE_AS)) {
+    if d.panes[k].locked && !((d.panes[k].missing && (tag == RECREATE || tag == SAVE_AS)) || (d.panes[k].editor.conflict && (tag == COMPARE || tag == SAVE_AS))) {
         if (tag >= EDIT && tag <= MOVE) || (tag >= ROW_ABOVE && tag <= 168) ||
             tag == 77 || tag == 78 || tag == REVERT || tag == SIDE || tag == RECREATE || tag == COMMENT ||
             (tag == PASTE && !d.panes[k].find.focus) {

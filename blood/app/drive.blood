@@ -1039,6 +1039,35 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             let rejected = !d.stdin_page(launch, mut papers)
             return rejected
         }
+        "changes-count" => {
+            let p: view Pane = d.panes[k]
+            return p.page.marks.len() == n.to_u64() && (n != 0.0 || p.page.word_marks.is_empty())
+        }
+        "palette-banner" => {
+            let g: view Picker = d.panes[k].picker
+            if g.kind != PALETTE || g.rows.len() <= n.to_u64() { return false }
+            for j in 0..n.to_u64() { if g.items[g.rows[j]].host == 0 { return false } }
+            let item: view Choice = g.items[g.rows[n.to_u64()]]
+            return item.hint == "This file" && item.title == b
+        }
+        "drop-and-close" => {
+            if !d.office.headless { return false }
+            let path = input_path(rest)
+            if path == "" { return false }
+            let full = if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }
+            d.panes[k].drop_image(full)
+            d.command(papers, CLOSE_TAB, host, jobs)
+            return true
+        }
+        "quit-rejects-open" => {
+            if !d.office.headless { return false }
+            let before = d.panes.len()
+            let path = input_path(rest)
+            let full = if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }
+            d.command(papers, QUIT, host, jobs)
+            d.open_file(full, host, jobs)
+            return d.panes.len() == before
+        }
         "feed-limits" => {
             let f: view Feed=d.office.feed
             return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000

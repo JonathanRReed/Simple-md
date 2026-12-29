@@ -27,6 +27,7 @@ struct Editor {
     active: bool = false
     clean: bool = false
     edited: bool = false
+    conflict: bool = false
     correction: Option<text.Span> = .None
     spelling: bool = true
     errors: Vec<text.Span> = []
@@ -265,7 +266,9 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     for p in mut d.panes {
         if p.output_job is .Some(_) { p.output(d.office) }
         if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
-        if p.locked && !p.editor.commands.is_empty() && !(p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) {
+        if p.locked && !p.editor.commands.is_empty() &&
+            !((p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) ||
+              (p.editor.conflict && p.editor.commands.len() == 1 && (p.editor.commands[0] == COMPARE || p.editor.commands[0] == SAVE_AS))) {
             p.editor.commands.clear()
             p.editor.allow_autosave = false
             p.editor.at = .None
@@ -284,6 +287,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
         if closing && !p.closing && !p.editor.closing && attention == 0 { attention = p.id }
         p.editor.edited = !s.saved() || p.editor.marked.at!=ui.MAC_NONE || !p.editor.recovery.is_empty() || s.incoming is .Some(_)
+        p.editor.conflict = s.incoming is .Some(_)
         if before != p.editor.edited { p.tab_changed = true }
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
@@ -570,7 +574,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.tell("Still saving. Choose Stop Waiting or Save As in File.")
             return 50
         }
-        if !p.editor.commands.is_empty() || s.rebinding() {
+        if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || s.rebinding() {
             p.closing = false
             p.editor.closing = true
             return 5
