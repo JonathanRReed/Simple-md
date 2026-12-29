@@ -334,11 +334,10 @@ test "a pre-swap conflict removes the temporary file and a post-swap conflict si
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
-        let expected_path = base.resolved.clone()
         match try save(base, shot) {
             .Err(.Conflict(kept)) => {
                 // The staging file was removed, so Conflict must name the existing target, not a deleted path.
-                assert kept == expected_path
+                assert kept == path
                 assert open(kept)?.bytes == std.bytes.of_str("external edit")
             }
             _ => assert false
