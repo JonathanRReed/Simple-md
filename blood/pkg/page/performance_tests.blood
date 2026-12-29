@@ -194,3 +194,141 @@ test "local prose edits and heading shifts keep repeated blocks and update the t
         }
     }
 }
+
+// The nine edits from render-work change more than a word in a paragraph.
+// Even a block kept from the previous frame must agree with a fresh tree.
+test "performance cross-block edits bypass prose growth and agree with a fresh parse" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let base=""
+        for i in 0..12 { base.push("## Heading $i\n\nBody paragraph $i with [maybe][ref].\n\n") }
+        let six="Body paragraph 6 with [maybe][ref]."
+        let five="Body paragraph 5 with [maybe][ref]."
+        for (prefix,old,change) in [
+            ("",six.clone(),"Body paragraph 6.\n\n[ref]: https://resolved.example"),
+            ("",six.clone(),"Body paragraph 6[^1].\n\n[^1]: Footnote body."),
+            ("---\ntitle: Before\n---\n\n","Before","After"),
+            ("","","---\ntitle: Added\n---\n\n"),
+            ("","## Heading 6","## Heading 2"),
+            ("## Foo\n\n## Foo 1\n\n","## Foo 1","## Bar"),
+            ("",five.clone(),"```ts\nconst unclosed = 1;"),
+            ("",five.clone(),"Body paragraph 5\n================"),
+            ("",five.clone(),"<details>\n<summary>Open</summary>")
+        ] {
+            let raw="$prefix$base## Foo\n"
+            let at=if old=="" { 0u64 } else { raw.find(old)? }
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.stretch(560.0,6000.0)
+            while !p.settle(tree,doc.text()) {}
+            let delta=doc.replace(at,at+old.len(),change)?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            defer next.close()
+            assert !p.grow_prose(next,doc.text(),delta,changes)
+            p.edited(next,doc.text(),delta,changes)
+            while !p.settle(next,doc.text()) {}
+            let bytes=doc.text().bytes(0,doc.text().len())
+            let full=markdown.parse(bytes,markdown.Options.github())
+            defer full.close()
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            fresh.stretch(560.0,6000.0)
+            while !fresh.settle(full,doc.text()) {}
+            assert entries(p.index)==entries(fresh.index)
+            let a=next.headings_in(bytes)
+            let b=full.headings_in(bytes)
+            assert a.len()==b.len()
+            for j in 0..a.len() {
+                assert a[j].anchor==b[j].anchor && a[j].from==b[j].from && a[j].title==b[j].title
+            }
+            let changed=Summary.new()
+            let expected=Summary.new()
+            while !changed.done { changed.step(next,doc.text()) }
+            while !expected.done { expected.step(full,doc.text()) }
+            assert changed.title_of("File.md")==expected.title_of("File.md")
+            assert p.blocks.len()==fresh.blocks.len() && p.blocks.len()>0
+            for i in 0..p.blocks.len() {
+                let one:view Shown=p.blocks[i].laid.shown
+                let two:view Shown=fresh.blocks[i].laid.shown
+                assert p.blocks[i].place==fresh.blocks[i].place && portrait(p.blocks[i])==portrait(fresh.blocks[i])
+                assert std.bytes.eq(one.text.view_of(),two.text.view_of()) && one.looks==two.looks
+                assert one.links.len()==two.links.len()
+                for j in 0..one.links.len() {
+                    assert one.links[j].url==two.links[j].url && one.links[j].note==two.links[j].note &&
+                        one.links[j].at==two.links[j].at && one.links[j].to==two.links[j].to
+                }
+            }
+        }
+    }
+}
+
+// Keep the nested JavaScript page alive across another worker's plain render.
+// Synchronize between fragments rather than relying on the two jobs racing.
+priv fn pending_fence(started:std.sync.Channel<bool>,resume:std.sync.Channel<bool>) -> bool {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="<Panel>\n\n```js\nconst pier = 42\n```\n\n```js\nconst pier = 42\n```\n\n</Panel>"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {}) catch { _ => {
+            let _=started.send(false)
+            return false
+        } }
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("note.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let looks:Vec<Look>=[]
+        let count=0u64
+        for i in 0..p.index.count {
+            let f=p.index.at(i)
+            if f.entry.kind!=markdown.CODE.to_u8() { continue }
+            let leaf=p.around(tree,doc.text(),f).me.leaf
+            let shown=p.read(tree,doc.text(),f,leaf)
+            if count==0 {
+                looks=shown.looks.clone()
+                let _=started.send(true)
+                let _=resume.recv() catch { _ => return false }
+            } else if looks!=shown.looks || shown.plain(0,shown.here())!="const pier = 42" { return false }
+            count+=1
+        }
+        if count==0 { let _=started.send(false) }
+        count==2 && looks.len()>1 && looks[0].ink!=0
+    }
+}
+
+test "performance plain rendering while another page has a pending highlighted fragment" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    let raw="```text\nconst pier = 42\n```"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.github())
+    defer tree.close()
+    let ready:std.sync.Channel<bool>=std.sync.Channel.new(1)
+    let resume:std.sync.Channel<bool>=std.sync.Channel.new(1)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let pending=fork { pending_fence(ready,resume) }
+            let started=ready.recv() catch { _ => false }
+            let plain=false
+            provide { Even(state) } {
+                let p=new_page(tree,doc.text())
+                defer p.forget_all()
+                while !p.settle(tree,doc.text()) {}
+                let s:view Shown=p.blocks[0].laid.shown
+                plain=s.looks.len()==1 && s.looks[0].ink==0 && s.plain(0,s.here())=="const pier = 42"
+            }
+            let _=resume.send(true)
+            let colored=std.tasks.Task.join_ok(move pending)
+            assert started && plain && colored
+        }
+    }
+    std.sync.Channel.close_drain(move ready) { move _ => () }
+    std.sync.Channel.close_drain(move resume) { move _ => () }
+}
