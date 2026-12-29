@@ -324,6 +324,21 @@ test "changing only capitalization preserves the inode and bytes" {
     }
 }
 
+test "relocation succeeds when Windows path differs only in folder capitalization or 8.3 short name" {
+    if std.os.target_os() != 2u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-wincase")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        std.sys.Fs.create_dir("$root/MixedFolder")?
+        std.sys.write_text("$root/MixedFolder/before.md","hello")?
+        let base = open("$root/mixedfolder/before.md")?
+        let moved = relocate(base,"$root/MixedFolder/after.md")?
+        assert moved.bytes == std.bytes.of_str("hello")
+        assert (try open("$root/MixedFolder/before.md")) is .Err(.Missing)
+    }
+}
+
 priv struct DriveFile { name: str, bytes: Vec<u8>, inode: u64 }
 priv struct DriveFs {
     next: u64 = 10

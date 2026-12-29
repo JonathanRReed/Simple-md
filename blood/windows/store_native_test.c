@@ -278,6 +278,84 @@ static int test_case_rename_short_path(void) {
     return 0;
 }
 
+static int test_reader_direct_flag(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], sub[MAX_PATH], wfile[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd direct folder %08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(sub, MAX_PATH, L"%ls\\MixedSubDir", dir);
+    if (!CreateDirectoryW(sub, NULL)) { RemoveDirectoryW(dir); return 1; }
+    swprintf(wfile, MAX_PATH, L"%ls\\Note.md", sub);
+    char file_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wfile, -1, file_u8, sizeof file_u8, NULL, NULL);
+    for (int i = 0; file_u8[i]; i++) if (file_u8[i] == '\\') file_u8[i] = '/';
+    int cfd = smd_create(file_u8, strlen(file_u8));
+    if (cfd < 0) { RemoveDirectoryW(sub); RemoveDirectoryW(dir); return 1; }
+    smd_write(cfd, "abc", 3);
+    smd_flush(cfd);
+    smd_close(cfd);
+
+    // 1. 8.3 short path (on real NTFS) + different folder capitalization must report direct (target[len+1] == 1).
+    wchar_t short_dir[MAX_PATH];
+    DWORD sn = GetShortPathNameW(dir, short_dir, MAX_PATH);
+    if (!sn || sn >= MAX_PATH) wcscpy(short_dir, dir);
+    wchar_t wshort[MAX_PATH];
+    swprintf(wshort, MAX_PATH, L"%ls\\mixedsubdir\\note.md", short_dir);
+    char short_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wshort, -1, short_u8, sizeof short_u8, NULL, NULL);
+    Identity id;
+    char target[4096];
+    memset(target, 0, sizeof target);
+    int rfd = smd_reader(short_u8, strlen(short_u8), 1, &id, target, sizeof target);
+    int short_direct = (rfd >= 0) ? (int)(unsigned char)target[strlen(target) + 1] : -1;
+    if (rfd >= 0) smd_close(rfd);
+
+    // 2. Relative path must NOT report direct (target[len+1] == 0).
+    wchar_t prev_cwd[32768];
+    DWORD prev_len = GetCurrentDirectoryW(32768, prev_cwd);
+    SetCurrentDirectoryW(sub);
+    memset(target, 0, sizeof target);
+    int rel_fd = smd_reader("Note.md", 7, 1, &id, target, sizeof target);
+    int rel_direct = (rel_fd >= 0) ? (int)(unsigned char)target[strlen(target) + 1] : -1;
+    if (rel_fd >= 0) smd_close(rel_fd);
+    if (prev_len > 0 && prev_len < 32768) SetCurrentDirectoryW(prev_cwd);
+
+    // 3. Directory junction must NOT report direct (target[len+1] == 0).
+    int junc_direct = 0;
+    wchar_t junc[MAX_PATH];
+    swprintf(junc, MAX_PATH, L"%ls\\JuncDir", dir);
+    wchar_t cmd[2048];
+    swprintf(cmd, 2048, L"cmd /c mklink /J \"%ls\" \"%ls\" >NUL 2>&1", junc, sub);
+    if (_wsystem(cmd) == 0) {
+        DWORD ja = GetFileAttributesW(junc);
+        if (ja != INVALID_FILE_ATTRIBUTES && (ja & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            wchar_t wjfile[MAX_PATH];
+            swprintf(wjfile, MAX_PATH, L"%ls\\Note.md", junc);
+            char jfile_u8[1024];
+            WideCharToMultiByte(CP_UTF8, 0, wjfile, -1, jfile_u8, sizeof jfile_u8, NULL, NULL);
+            memset(target, 0, sizeof target);
+            int jfd = smd_reader(jfile_u8, strlen(jfile_u8), 1, &id, target, sizeof target);
+            junc_direct = (jfd >= 0) ? (int)(unsigned char)target[strlen(target) + 1] : -1;
+            if (jfd >= 0) smd_close(jfd);
+        }
+        RemoveDirectoryW(junc);
+    }
+
+    DeleteFileW(wfile);
+    RemoveDirectoryW(sub);
+    RemoveDirectoryW(dir);
+
+    if (short_direct != 1 || rel_direct != 0 || junc_direct != 0) {
+        fprintf(stderr, "FAIL reader_direct_flag: short=%d (want 1) rel=%d (want 0) junc=%d (want 0)\n",
+                short_direct, rel_direct, junc_direct);
+        return 1;
+    }
+    printf("PASS reader_direct_flag\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--publish-loop") == 0) {
         char c;
@@ -292,6 +370,7 @@ int main(int argc, char **argv) {
     failed += test_drive_root_elsewhere();
     failed += test_remove_readonly_held();
     failed += test_case_rename_short_path();
+    failed += test_reader_direct_flag();
     failed += test_ntfs_metadata_inheritance_and_ads();
     return failed ? 1 : 0;
 }
