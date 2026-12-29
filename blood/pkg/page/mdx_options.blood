@@ -107,3 +107,36 @@ fn media_name(value: str) -> str {
     let parts=value.split("/")
     if parts.is_empty() { "" } else { short(parts[parts.len()-1],64) }
 }
+
+fn theme_asset(path: str) -> bool {
+    if path.len()<2 || path.len()>2048 || !path.starts_with("/") || path.byte(1)=='.' || !relative_asset(path[1..path.len()]) { return false }
+    // This is one URL, never a list of candidates or a density descriptor.
+    for b in std.bytes.of_str(path) { if b<=32 || b==',' || b==127 { return false } }
+    true
+}
+
+/// Match the complete literal pair. The optional wrapper is syntax only.
+fn theme_pair(raw: str) -> Option<(str,str)> {
+    if raw.len()>8192 { return .None }
+    let d=std.bytes.of_str(raw)
+    let i=0u64
+    if !take_byte(d,mut i,'{') { return .None }
+    let light=""
+    let dark=""
+    for j in 0..2 {
+        if j>0 && !take_byte(d,mut i,',') { return .None }
+        let key=word(d,mut i)
+        if !take_byte(d,mut i,':') { return .None }
+        let wrapper=word(d,mut i)
+        if wrapper!="" && (wrapper!="useBaseUrl" || !take_byte(d,mut i,'(')) { return .None }
+        space(d,mut i)
+        if i>=d.len() || (d[i]!=39 && d[i]!=34) { return .None }
+        let path=quoted_data(d,mut i) ?? { return .None }
+        if !theme_asset(path) || (wrapper!="" && !take_byte(d,mut i,')')) { return .None }
+        if key=="light" { light=path.clone() }
+        if key=="dark" { dark=path.clone() }
+    }
+    let _=take_byte(d,mut i,',')
+    if !take_byte(d,mut i,'}') || i!=d.len() || light=="" || dark=="" { return .None }
+    .Some((move light,move dark))
+}

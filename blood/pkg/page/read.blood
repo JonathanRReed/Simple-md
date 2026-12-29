@@ -494,6 +494,7 @@ priv fn picture_of(t: Tag, move sources: Vec<PictureSource>) -> Thing {
 // Keep the approved address. Reuse the ordinary image sizing rules
 // without promoting a JSX expression or srcset to a second source.
 priv fn mdx_image(mut r: Reader,d: [u8],label: Caption,from: u64,len: u64) {
+    if label.dark_image!="" { r.sources.push(PictureSource { media:"(prefers-color-scheme:dark)",candidates:label.dark_image.clone() }) }
     let (tag,_)=read_tag(d)
     let image=Tag { name:"img",close:false,attributes:[
         ("src",label.image.clone()),("alt",label.alt.clone()),

@@ -172,3 +172,26 @@ test "MDX prose starting with export cannot absorb the next fenced example" {
     let s=page_words(raw,true)?
     assert s.contains("default export") && s.contains("Keep this.") && s.contains("run: send") && s.contains("After.")
 }
+
+test "MDX light and dark image alternatives require complete local literals" {
+    let raw="<Image srcLight='/img/white.png' srcDark='/img/black.png' alt='Map' />\n\n<Image src={{light:'/img/l.png',dark:'/img/d.png'}} />\n\n<ThemedImage sources={{ dark: useBaseUrl('/img/night.png'), light: useBaseUrl('/img/day.png'), }} />\n\n<Image src={{light:'/img/a.png',dark:fetchPicture()}} />\n\n<Image src={{light:'//remote/a',dark:'/img/b.png'}} />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let paths: Vec<str>=[]
+    for f in c.frames {
+        if c.captions.get_view(f.start) is .Some(label) && label.image!="" {
+            let r=new_reader(markdown.Options.for_path("trip.mdx"))
+            mdx_image(mut r,doc.text().bytes(f.start,f.body),label,f.start,f.body-f.start)
+            let .Picture { address,sources,.. }=r.out.items[0].thing else { assert false; return }
+            paths.push(picture_choice(sources,address,false,500.0,500.0))
+            paths.push(picture_choice(sources,address,true,500.0,500.0))
+        }
+    }
+    assert paths.len()==6
+    assert paths[0]=="/img/white.png" && paths[1]=="/img/black.png"
+    assert paths[2]=="/img/l.png" && paths[3]=="/img/d.png"
+    assert paths[4]=="/img/day.png" && paths[5]=="/img/night.png"
+}

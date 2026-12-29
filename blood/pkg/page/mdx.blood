@@ -46,6 +46,7 @@ struct Caption {
     items: Vec<str> = []
     columns: u64 = 0
     image: str = ""
+    dark_image: str = ""
     alt: str = ""
     number: u64 = 0
     tab: str = ""
@@ -253,6 +254,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
             if (key=="items" && (r.name=="Tabs" || r.name=="CodeTabs")) || (key=="buttonLabels" && r.name=="TabGroup") { c.items=tab_items(std.bytes.of_str(raw)) }
+            if (key=="src" || key=="sources") && (r.name=="Image" || r.name=="ThemedImage") && raw.starts_with("{") {
+                if theme_pair(raw) is .Some(pair) {
+                    c.image=pair.0.clone()
+                    c.dark_image=pair.1.clone()
+                }
+            }
             if (key=="src" || (key=="img" && r.name=="Image")) && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
                 else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
@@ -300,6 +307,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
+            if r.name=="Image" && (key=="srcLight" || key=="srcDark") && theme_asset(value) {
+                if key=="srcLight" { c.image=value.clone() } else { c.dark_image=value.clone() }
+            }
             if (key=="id" || key=="videoId" || key=="youTubeId") &&
                 (r.name=="YouTube" || r.name=="YoutubeVideo" || r.name=="YoutubeIframe" || r.name=="LogSource") {
                 c.hint=short(value,64)
@@ -397,7 +407,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 _ => 1
             }
         }
-        if r.name=="Image" || r.name=="Frame" || r.name=="img" {
+        if r.name=="Image" || r.name=="ThemedImage" || r.name=="Frame" || r.name=="img" {
             if key=="src" { c.image = value.clone() }
             if key=="alt" { c.alt = value.clone() }
         }
@@ -647,7 +657,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let card = card_node(r.name) && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
-        let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
+        let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image" || (r.name=="ThemedImage" && label.image!="")
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
