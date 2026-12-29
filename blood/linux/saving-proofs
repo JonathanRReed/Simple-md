@@ -60,7 +60,7 @@ if [ -d /dev/shm ] && [ -w /dev/shm ]; then
 fi
 
 if [ -n "$app_exe" ]; then
-    for proof in cli_stdin_drafts unsaved_close shared_note watch_save recovered rename_watch draft_limit follow_save other_note_undo mixed_kills folder_stall watch_profile watch_lock_parity watch_settle_parity watch_words_git_parity; do
+    for proof in cli_stdin_drafts stream_draft missing_reader picture_flush typed_while_naming unsaved_close shared_note watch_save recovered rename_watch draft_limit follow_save other_note_undo mixed_kills folder_stall watch_profile watch_lock_parity watch_settle_parity watch_words_git_parity; do
         echo "=== Linux app saving proof: $proof ==="
         python3 -B "app/proof/$proof.py" "$app_exe"
     done

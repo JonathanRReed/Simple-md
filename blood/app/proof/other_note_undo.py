@@ -61,7 +61,7 @@ def case(way, end):
                     else:
                         to = note if way == "rewrite" else root/"incoming"
                         to.write_bytes(b"mineone\ntwo\nthree\nfour\ntheirs\n")
-                        if way == "replace": to.rename(note)
+                        if way == "replace": to.replace(note)
                     (root/".writer-done").touch()
                 if end == "kill" and "copied [settled" in line: child.kill()
             child.wait(timeout=30)
