@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <time.h>
+#include <signal.h>
 
 typedef struct {
     int fd;
@@ -468,6 +469,26 @@ static void put_back_exclusive(int dir, const char *p) {
 
 // Detach the public name before checking it. Unlink only inside a private
 // directory. If a new file won the race, put it back without replacing one.
+// Another program can still be writing to this version through a file it opened earlier. Its last
+// words would go into a file without a name. Give it a moment to finish, so the comparison after
+// this sees them. Linux refuses a read lease while anyone has the file open for writing.
+static void wait_for_writer(int dir, const char *name) {
+    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return;
+    // The signal for a lost lease would end the app. This one is ignored.
+    fcntl(fd, F_SETSIG, SIGURG);
+    for (int i = 0; i < 50; i++) {
+        if (!fcntl(fd, F_SETLEASE, F_RDLCK)) {
+            fcntl(fd, F_SETLEASE, F_UNLCK);
+            break;
+        }
+        // Not our file, or a disk without leases: nothing to go by.
+        if (errno != EAGAIN) break;
+        nanosleep(&(struct timespec){.tv_nsec = 5000000}, NULL);
+    }
+    close(fd);
+}
+
 int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     char p[PATH_MAX], tmp[PATH_MAX];
     if (!path(p, s, n)) return -8;
@@ -486,6 +507,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
             // Destination is a fresh private 0700 directory that cannot contain "old".
             moved = renameat(AT_FDCWD, p, dir, "old");
         }
+        if (!moved) wait_for_writer(dir, "old");
         if (moved) {
             rc = error();
         } else if (fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||

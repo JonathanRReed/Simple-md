@@ -29,6 +29,23 @@ def patient(doc):
 def read(p):
     try: return p.read_bytes()
     except FileNotFoundError: return b''
+def held(root):
+    """A program that opened the note earlier is halfway through writing it when the app saves."""
+    if not sys.platform.startswith('linux'): return
+    for _ in range(40):
+        doc=root/'doc'
+        with doc.open('wb',buffering=0) as f, subprocess.Popen([exe,'race',doc,'1'],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
+            f.write(b'first half')
+            p.stdin.write(b'.')
+            p.stdin.flush()
+            time.sleep(rng.uniform(0,.1))
+            f.write(b', second half')
+            f.close()
+            status=p.stdout.readline().split()[0]
+        files=[x.read_bytes() for x in root.iterdir()]
+        assert any(b'second half' in b for b in files),(status,files)
+        for x in root.iterdir(): x.unlink()
+    print('40 saves while another program was halfway through writing',flush=True)
 def race(root,rounds,allowed=()):
     doc=root/'doc'
     totals=collections.Counter()
@@ -75,4 +92,5 @@ def race(root,rounds,allowed=()):
     return totals
 if __name__=='__main__':
     kills()
+    with tempfile.TemporaryDirectory() as td:held(Path(td))
     with tempfile.TemporaryDirectory() as td:race(Path(td),3200)

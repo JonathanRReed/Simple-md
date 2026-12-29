@@ -169,3 +169,191 @@ pub fn merge(base: str, local: str, disk: str) -> Merge {
     for k in pos..rows.len() { out.push(rows[k]) }
     .Clean(out)
 }
+
+/// Neither inside a character nor inside a CRLF.
+pub fn boundary(value: str, at: u64) -> bool {
+    value.is_char_boundary(at) && !(at > 0 && at < value.len() && value.byte(at-1) == 13 && value.byte(at) == 10)
+}
+
+/// From this many pieces on, only whole blocks of lines are replaced. Every piece costs time on the page.
+priv const PIECES: u64 = 1000
+/// Above this size, lines are no longer compared one by one.
+priv const COMPARED: u64 = 8_000_000
+
+priv struct Pieces { old: str, next: str, base: u64, a: Vec<u64>, b: Vec<u64>, out: Vec<text.Change> }
+
+priv fn line_start(s: str, at: u64) -> bool {
+    if at == 0 { return true }
+    let c = s.byte(at-1)
+    c == '\n' || (c == '\r' && (at == s.len() || s.byte(at) != '\n'))
+}
+
+/// Where each line starts, and the end.
+priv fn starts(s: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    for i in 1..s.len() { if line_start(s, i) { out.push(i) } }
+    out.push(s.len())
+    out
+}
+
+priv fn Pieces.push(mut p: Pieces, from: u64, to: u64, value: str) {
+    if from == to && !p.out.is_empty() {
+        let last = p.out.len()-1
+        // Two insertions in one place are one.
+        if p.out[last].from == p.base+from && p.out[last].to == p.base+to { p.out[last].text.push(value); return }
+    }
+    p.out.push(text.Change { from: p.base+from, to: p.base+to, text: value.clone() })
+}
+
+/// Whole lines, cut into blocks that keep their relative place.
+priv fn Pieces.blocks(mut p: Pieces, a: u64, b: u64, c: u64, d: u64, most: u64) {
+    let m = b-a
+    let n = d-c
+    if m == 0 && n == 0 { return }
+    let k = std.num.max(std.num.min(std.num.min(m, n), if p.out.len() < PIECES { most } else { 1 }), 1)
+    for i in 0..k {
+        let from = p.a[a+m*i/k]
+        let to = p.a[a+m*(i+1)/k]
+        let value = p.next[p.b[c+n*i/k]..p.b[c+n*(i+1)/k]].clone()
+        if p.old[from..to] != value { p.push(from, to, value) }
+    }
+}
+
+/// Still the same line for its reader: emptied, or a quarter of the shorter one unchanged at its ends.
+priv fn similar(old: str, next: str) -> bool {
+    let a = old.trim_end()
+    let b = next.trim_end()
+    let n = std.num.min(a.len(), b.len())
+    if n == 0 { return b.is_empty() }
+    let i: u64 = 0
+    while i < n && a.byte(i) == b.byte(i) { i += 1 }
+    let j: u64 = 0
+    while i+j < n && a.byte(a.len()-1-j) == b.byte(b.len()-1-j) { j += 1 }
+    (i+j)*4 >= n
+}
+
+priv fn Pieces.alike(p: Pieces, a: u64, c: u64) -> bool {
+    similar(p.old[p.a[a]..p.a[a+1]], p.next[p.b[c]..p.b[c+1]])
+}
+
+priv fn Pieces.lines(mut p: Pieces, a: u64, b: u64, c: u64, d: u64) {
+    let x = a
+    let y = c
+    while x < b && y < d && p.out.len() < PIECES && p.alike(x, y) { p.words(x, y); x += 1; y += 1 }
+    let tail: u64 = 0
+    while x+tail < b && y+tail < d && p.out.len()+tail < PIECES && p.alike(b-1-tail, d-1-tail) { tail += 1 }
+    p.blocks(x, b-tail, y, d-tail, PIECES/4)
+    for i in 0..tail { p.words(b-tail+i, d-tail+i) }
+}
+
+/// Only the words that differ in one line.
+priv fn Pieces.words(mut p: Pieces, a: u64, c: u64) {
+    let from = p.a[a]
+    let was = pieces(p.old[from..p.a[a+1]])
+    let now = pieces(p.next[p.b[c]..p.b[c+1]])
+    let hunks = differences(was, now)
+    if hunks.len() > 100 || p.out.len() >= PIECES { p.blocks(a, a+1, c, c+1, 1); return }
+    let i: u64 = 0
+    for w in hunks {
+        while i < w.start { from += was[i].len(); i += 1 }
+        let new = pieces(w.value)
+        if new.len() <= 100 && p.out.len() < PIECES && paired(was[w.start..w.end], new) {
+            for word in new {
+                if was[i] != word {
+                    let r = respell(was[i], word)
+                    p.push(from+r.from, from+r.to, r.text)
+                }
+                from += was[i].len()
+                i += 1
+            }
+        } else {
+            let start = from
+            while i < w.end { from += was[i].len(); i += 1 }
+            p.push(start, from, w.value)
+        }
+    }
+}
+
+/// Trim common bytes of one word without cutting a character. A cursor in front of it stays there.
+priv fn respell(old: str, next: str) -> text.Change {
+    // A CRLF is never cut.
+    if kind(old.byte(0)) == 2 { return text.Change { from: 0, to: old.len(), text: next.clone() } }
+    let n = std.num.min(old.len(), next.len())
+    let from = 0u64
+    while from < n && old.byte(from) == next.byte(from) { from += 1 }
+    while !old.is_char_boundary(from) || !next.is_char_boundary(from) { from -= 1 }
+    let a = old.len()
+    let b = next.len()
+    while a > from && b > from && old.byte(a-1) == next.byte(b-1) { a -= 1; b -= 1 }
+    while !old.is_char_boundary(a) || !next.is_char_boundary(b) || a == 0 { a += 1; b += 1 }
+    text.Change { from, to: a, text: next[from..b].clone() }
+}
+
+priv fn kind(c: u8) -> u8 { if c == '\r' || c == '\n' { 2 } else if blank(c) { 1 } else { 0 } }
+
+/// Words, the space between them and line endings, each on its own.
+priv fn pieces(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let start = i
+        let k = kind(s.byte(i))
+        i += 1
+        if k == 2 { if s.byte(start) == '\r' && i < s.len() && s.byte(i) == '\n' { i += 1 } }
+        else { while i < s.len() && kind(s.byte(i)) == k { i += 1 } }
+        out.push(s[start..i].clone())
+    }
+    out
+}
+
+/// As many pieces as before, each of its own kind.
+priv fn paired(was: [str], now: [str]) -> bool {
+    if was.len() != now.len() { return false }
+    for i in 0..was.len() { if kind(was[i].byte(0)) != kind(now[i].byte(0)) { return false } }
+    true
+}
+
+/// What to replace in `old` to get `next`, in order, in positions of `old`. Equal lines and
+/// words stay out of it, so a cursor there keeps its place. A line that has little left of
+/// what it was is replaced whole, so a cursor in it goes to the end of the new lines, never into them.
+pub fn changes(old: str, next: str) -> Vec<text.Change> {
+    let n = std.num.min(old.len(), next.len())
+    let from = 0u64
+    while from < n && old.byte(from) == next.byte(from) { from += 1 }
+    while !line_start(old, from) || !line_start(next, from) { from -= 1 }
+    let a = old.len()
+    let b = next.len()
+    while a > from && b > from && old.byte(a-1) == next.byte(b-1) { a -= 1; b -= 1 }
+    while a < old.len() && !(line_start(old, a) && line_start(next, b)) { a += 1; b += 1 }
+    let p = Pieces { old: old[from..a].clone(), next: next[from..b].clone(), base: from, a: [], b: [], out: [] }
+    p.a = starts(p.old)
+    p.b = starts(p.next)
+    let rows = p.a.len()-1
+    let news = p.b.len()-1
+    if p.old.is_empty() || p.next.is_empty() { p.push(0, p.old.len(), p.next.clone()); return p.out }
+    if p.old.len()+p.next.len() > COMPARED { p.blocks(0, rows, 0, news, PIECES); return p.out }
+    let left: Vec<str> = []
+    let right: Vec<str> = []
+    for i in 0..rows { left.push(p.old[p.a[i]..p.a[i+1]].clone()) }
+    for i in 0..news { right.push(p.next[p.b[i]..p.b[i+1]].clone()) }
+    let hunks = differences(left, right)
+    let group = hunks.len()/PIECES+1
+    // Lines outside a hunk are the same, so both sides move on together.
+    let done: u64 = 0
+    let there: u64 = 0
+    let i: u64 = 0
+    while i < hunks.len() {
+        let x = hunks[i].start
+        let y = there+x-done
+        there = y
+        done = x
+        let last = std.num.min(i+group, hunks.len())
+        while i < last {
+            there += hunks[i].start-done+hunks[i].count
+            done = hunks[i].end
+            i += 1
+        }
+        if group == 1 { p.lines(x, done, y, there) } else { p.blocks(x, done, y, there, 1) }
+    }
+    p.out
+}
