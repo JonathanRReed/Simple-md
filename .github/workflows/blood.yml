@@ -294,7 +294,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang rsync binutils acl attr fonts-dejavu-core poppler-utils \
-            libgtk-3-0t64 libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common
+            libgtk-3-0t64 libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
+            libgtk-3-dev libpoppler-glib-dev libcurl4-openssl-dev libenchant-2-dev strace
       - name: Fetch locked Blood packages
         if: steps.cache-pkgs.outputs.cache-hit != 'true'
         working-directory: blood
