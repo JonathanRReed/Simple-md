@@ -43,3 +43,10 @@ for layout in (92, 193):
                       "source-bytes #␠Coast", "menu 109", "source-bytes #␠Hill"]
         prove([(f"edit{tag}", notes, steps)])
     prove([("outline", notes, [*right, "menu 34", "outline-is 1", "source-bytes #␠Coast"])])
+
+prefix = "This full line has enough words before the "
+wide = ["open {1}", "size 1060 640", "menu 92", "move-split 20", "ratio 20", "at-right Harbor"]
+prove([
+    ("wide", [prefix + "Harbor to reach across.", "Hill"], [*wide, "click 2", "menu 10", "clipboard-is Harbor"]),
+    ("link", [prefix + "[Harbor](link-1.md) to reach across.", "Hill"], [*wide, "hover-is link-1.md"]),
+])

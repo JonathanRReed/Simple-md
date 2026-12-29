@@ -606,7 +606,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
         }
         p.page.mouse = if y >= down { .Some((x, y - down)) } else { .None }
         if y >= down {
-            if x > p.column() - 16.0 { over = 1 } else {
+            if x > p.page.width - 16.0 { over = 1 } else {
                 over = 2 + (p.page.first + 1) * 4
                 match p.page.under(x, y - down) {
                     .Link { url, note, .. } => {
@@ -741,7 +741,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
         p.drag=.RailDrag { start:y,moved:false }
         return
     }
-    if x > p.column() - 16.0 {
+    if x > p.page.width - 16.0 {
         if p.page.knob() is .Some(r) {
             let inside = at >= r.y && at < r.y + r.h
             p.drag = .Knob { at: if inside { at - r.y } else { r.h / 2.0 } }
