@@ -16,6 +16,7 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
     p.tab_focus=0
     p.divider_focus=false
     p.split.adjust=false
+    p.split.switched=false
     p.split.dragging=false
     p.selected = false
     p.suspended = true

@@ -20,3 +20,5 @@ for layout in (92, 193):
             "focused-reader {2}", "find-focus 0", "menu 14", "find-query boat", "match 0 0"])])
     prove([("third", ["Spare", "Coast", "Hill"], ["open {1}", "open {2}", f"menu {layout}", "menu 93",
             "menu 185", "focused-reader {1}", "at Spare", "at-right Coast", "menu 117", "clipboard-is {1}"])])
+    prove([("last", ["Coast", "Hill", "Spare"], ["open {1}", f"menu {layout}", "menu 93",
+            "open {2}", "menu 188", "focused-reader {0}", "menu 188", "source-bytes Spare"])])
