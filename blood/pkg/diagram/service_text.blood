@@ -72,8 +72,14 @@ fn service_runs<M: mermaid.TextMeasure>(mut d: Drawing,src: str,m: M) {
         let l = lines[i]
         let at = ranges[i]
         if last!=at.start {
-            let row = src[at.start..at.end]
+            let row = src[at.start..at.end].clone()
             if d.kind=="architecture-beta" { t = service_title(before(after(row,"["),"]"),markdown) }
+            else if d.kind=="timeline" {
+                t = service_title(row.replace("`",""),true)
+                // Timeline headings occupy a single line. Replacing a break
+                // with one space preserves the byte positions of styled runs.
+                t.plain=t.plain.replace("\n"," ")
+            }
             else if row.contains("`") { t = service_title(row,true) }
             else { t = ServiceTitle {} }
             last = at.start

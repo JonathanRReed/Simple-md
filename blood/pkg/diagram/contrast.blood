@@ -1,0 +1,51 @@
+namespace diagram
+
+priv fn side_of(a: mermaid.Pt,b: mermaid.Pt,p: mermaid.Pt) -> f32 {
+    (a.x-p.x)*(b.y-p.y)-(b.x-p.x)*(a.y-p.y)
+}
+
+priv fn covers_point(t: mermaid.SceneTri,p: mermaid.Pt) -> bool {
+    let a=side_of(t.a,t.b,p)
+    let b=side_of(t.b,t.c,p)
+    let c=side_of(t.c,t.a,p)
+    (a>=0.0 && b>=0.0 && c>=0.0 || a<=0.0 && b<=0.0 && c<=0.0) && a+b+c!=0.0
+}
+
+// Resolve fills in paint order, including translucent boxes and polygon
+// interiors. A caption can be inside a group other than its edge's owner.
+fn caption_contrast(mut s: mermaid.Scene,page: color.Rgba,flow: bool) {
+    // A plain graph already resolved each node's own solid fill in annotate.
+    if flow && s.subgraphs.is_empty() && (for l in s.labels {
+        if l.group.to_u64()>=s.nodes.len() || l.is_edge_label { break false }
+    } else { true }) { return }
+    let order: Vec<u64>=[]
+    for k in 0u64..4 {
+        for i in 0..s.fills.len() {
+            let layer=match s.fills[i] {
+                .Rect { layer,.. }=>layer,
+                .Tris { layer,.. }=>layer
+            }
+            if layer==k.to_u8() { order.push(i) }
+        }
+    }
+    for label in mut s.labels {
+        let x=match label.align { .Left=>label.x, .Center=>label.x+label.w/2.0, .Right=>label.x+label.w }
+        let y=label.y+label.h/2.0
+        let p=mermaid.Pt.new(x,y)
+        let bg=page
+        for i in order {
+            match s.fills[i] {
+                .Rect { x:u,y:v,w,h,color:c,.. }=>{
+                    if x>=u && x<=u+w && y>=v && y<=v+h { bg=over_page(c,bg) }
+                },
+                .Tris { from,len,color:c,.. }=>{
+                    for j in from.to_u64()..from.to_u64()+len.to_u64() {
+                        if covers_point(s.tris[j],p) { bg=over_page(c,bg)
+                            break }
+                    }
+                }
+            }
+        }
+        label.color=ink(label.color,bg)
+    }
+}

@@ -3,7 +3,18 @@ namespace diagram
 // Indented file trees and cause lists share a stack of ancestor rows.
 // A new level must belong to the preceding row.
 fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    // Configuration items are not tree nodes and have no parent slot.
+    let config = std.mem.take(mut d.items)
+    outline_rows(mut d,a,st,m)
+    for item in config { d.items.push(item.clone()) }
+}
+
+priv fn outline_rows<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let tree = d.kind=="treeView-beta"
+    let highlights: Set<u64> = Set.new()
+    let descriptions: Vec<str> = []
+    let column: f32 = 0.0
+    let root_indent: u64 = 0
     let stack: Vec<u64> = []
     let indents: Vec<u64> = []
     let parents: Vec<u64> = []
@@ -15,13 +26,42 @@ fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.St
     for i in 1..a.rows.len() {
         let row = a.rows[i]
         let indent = row.indent+if flat && i>1 { 1 } else { 0 }
-        let text = if tree { unquote(row.text) } else { row.text.clone() }
+        let text = if tree { unquote(row.text) } else { timeline_text(row.text) }
         if tree && i==1 && text.starts_with("title ") {
             title = after(text," ")
             continue
         }
+        if tree {
+            // Box drawing characters occupy one column, regardless of
+            // their UTF-8 byte count. Keep description text out of the path.
+            if text.contains("├──") || text.contains("└──") {
+                let lead = before(text.replace("└──","├──"),"├──")
+                if !lead.replace("│","").trim().is_empty() {
+                    problem(mut d,row.at.line,"expected tree branches before the name")
+                    return
+                }
+                let prefix = text.replace("└──","├──")
+                indent+=std.text.char_count(prefix[0..prefix.find("├──") ?? 0])+4
+                text = after(prefix,"├──")
+            }
+            let desc = after(text," ##")
+            text = before(text," ##")
+            if text.contains(" icon(") && text.ends_with(")") {
+                let icon = before(after(text," icon("),")")
+                if !block_id(icon) { problem(mut d,row.at.line,"expected a local icon name")
+                    return }
+                text = before(text," icon(")
+            }
+            if text.ends_with(" :::highlight") {
+                let _ = highlights.insert(d.items.len())
+                text = before(text," :::highlight")
+            }
+            text = unquote(text)
+            descriptions.push(desc)
+        }
+        if d.items.is_empty() { root_indent = indent }
         if text.is_empty() || text.contains("::") || text.contains("└") || text.contains("├") || text.contains("│") || text.contains("\\") ||
-            text.contains("@{") || text.contains("\"") || text.contains("`") || d.items.len()>=300 || seq_width(text,m,pt)>360.0 {
+            text.contains("@{") || text.contains("\"") || text.contains("`") || d.items.len()>=300 || seq_width(text,m,pt)>640.0 {
             problem(mut d,row.at.line,"expected a short plain name")
             return
         }
@@ -34,8 +74,8 @@ fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.St
             let _ = stack.pop() ?? 0
         }
         let level = stack.len()
-        if (!tree && ((level==0 && !d.items.is_empty()) || level>2)) || level>10 ||
-            (level==0 && !d.items.is_empty() && row.indent!=a.rows[if title.is_empty() { 1u64 } else { 2 }].indent) {
+        if (!tree && ((level==0 && !d.items.is_empty()) || (!flat && level>2))) || level>10 ||
+            (level==0 && !d.items.is_empty() && indent!=root_indent) {
             problem(mut d,row.at.line,"unsupported nesting")
             return
         }
@@ -45,6 +85,7 @@ fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.St
         indents.push(indent)
         parents.push(parent)
         depths.push(level)
+        if tree { column = std.num.max(column,level.to_f32()*26.0+seq_width(text,m,pt)+64.0) }
         d.items.push(Item { role:if tree { "file" } else { "cause" },at:row.at,text:text.clone(),id:"$index",target:"$parent" })
     }
     if d.items.is_empty() { problem(mut d,a.header,"expected an outline")
@@ -64,6 +105,13 @@ fn outline_chart<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.St
             let bottom = y+pt*0.68
             rule(mut d,x-26.0,top,x-26.0,bottom,st.node_border,false)
             rule(mut d,x-26.0,bottom,x-11.0,bottom,st.node_border,false)
+        }
+        if highlights.contains(i) {
+            box(mut d,x-12.0,y-3.0,column-x-2.0,row-2.0,st.cluster_fill,3.0)
+            d.scene.width=std.num.max(d.scene.width,column)
+        }
+        if !descriptions[i].is_empty() {
+            let _ = multiline(mut d,m,item.at,descriptions[i],column+seq_width(descriptions[i],m,pt)/2.0,y,st.muted,pt,1001+i.to_u32())
         }
         let folder = item.text.ends_with("/") || (i+1<items.len() && parents[i+1]==i)
         let c = if folder { series_color(0,luminance(st.surface)<0.3) } else { st.muted }
@@ -85,41 +133,65 @@ priv fn fishbone<M: mermaid.TextMeasure>(mut d: Drawing,depth: Vec<u64>,parents:
     let rows: u64 = 0
     let width: f32 = 140.0
     let items = std.mem.take(mut d.items)
-    for i in 1..items.len() {
-        if depth[i]==2 {
-            count[parents[i]]+=1
-            rows = std.num.max(rows,count[parents[i]])
+    let root:u64 = 0
+    let captions: Vec<Text> = []
+    let distance = Vec.filled(depth.len(),0u64)
+    let inset: f32 = 0.0
+    for i in 0..items.len() {
+        let t = measure(items[i].text,m,pt,pt*14.0)
+        if depth[i]<=1 { inset = std.num.max(inset,t.lines.len().to_f32()*pitch) }
+        captions.push(move t)
+        if i==0 { continue }
+        if depth[i]==1 { root = i }
+        else {
+            distance[i] = count[root]+1
+            count[root]+=captions[i].lines.len()
+            rows = std.num.max(rows,count[root])
         }
-        width = std.num.max(width,seq_width(items[i].text,m,pt)+88.0)
+        width = std.num.max(width,captions[i].w+88.0+(std.num.max(depth[i],2u64)-2).to_f32()*12.0)
     }
     let arm = pitch*(rows+1).to_f32()
-    let mid = arm+pitch+14.0
+    let mid = arm+inset+14.0
     let k: u64 = 0
     let x: f32 = 0.0
     let side: f32 = 1.0
+    let joints = Vec.filled(items.len(),mermaid.Pt {})
     for i in 1..items.len() {
         let it = items[i]
+        let label = std.text.join(captions[i].lines,"\n")
+        let half = captions[i].lines.len().to_f32()*pt*0.675
         if depth[i]==1 {
+            root = i
             side = if k%2==0 { -1.0 } else { 1.0 }
             x = width*((k/2)+1).to_f32()
             let c = series_color(k,luminance(st.surface)<0.3)
-            segment(mut d,x,mid,x-56.0,mid+side*arm,c)
-            let _ = multiline(mut d,m,it.at,it.text,x-width/2.0,mid+side*(arm+pitch/2.0)-pt*0.68,c,pt,i.to_u32())
+            let reach = pitch*(count[i]+1).to_f32()
+            segment(mut d,x,mid,x-56.0,mid+side*reach,c)
+            let _ = multiline(mut d,m,it.at,label,x-std.num.max(56.0,captions[i].w/2.0+12.0),mid+side*(reach+half+4.0)-half,c,pt,i.to_u32())
             k+=1
         } else {
-            let dy = pitch*(i-parents[i]).to_f32()
-            let u = x-56.0*dy/arm
+            let dy = pitch*(distance[i].to_f32()+(captions[i].lines.len()-1).to_f32()/2.0)
+            let u = x-56.0*dy/(pitch*(count[root]+1).to_f32())
             let y = mid+side*dy
-            rule(mut d,u-15.0,y,u,y,st.line,false)
-            let _ = multiline(mut d,m,it.at,it.text,u-20.0-seq_width(it.text,m,pt)/2.0,y-pt*0.68,st.text,pt,i.to_u32())
+            if depth[i]>2 {
+                let parent = joints[parents[i]]
+                u = parent.x
+                rule(mut d,u,parent.y,u,y,st.node_border,false)
+            }
+            // The whole subtree stays to the left of its slanted arm.
+            let join = if depth[i]==2 { x-56.0 } else { u-12.0 }
+            joints[i] = mermaid.Pt.new(join,y)
+            rule(mut d,join-6.0,y,u,y,st.line,false)
+            let _ = multiline(mut d,m,it.at,label,join-12.0-captions[i].w/2.0,y-half,st.text,pt,i.to_u32())
         }
     }
     let end = width*((k+1)/2).to_f32()+38.0
-    let w = seq_width(items[0].text,m,pt)+28.0
+    let w = captions[0].w+28.0
+    let h = captions[0].lines.len().to_f32()*pt*1.35
     segment(mut d,12.0,mid,end,mid,st.line)
     let _ = arrow(mut d.scene,mermaid.Pt.new(end,mid),true,-1.0,st.line)
-    box(mut d,end,mid-pitch/2.0,w,pitch,st.node_fill,6.0)
-    let _ = multiline(mut d,m,items[0].at,items[0].text,end+w/2.0,mid-pt*0.68,st.text,pt,0)
+    box(mut d,end,mid-h/2.0-6.0,w,h+12.0,st.node_fill,6.0)
+    let _ = multiline(mut d,m,items[0].at,std.text.join(captions[0].lines,"\n"),end+w/2.0,mid-h/2.0,st.text,pt,0)
     d.scene.width = end+w+14.0
     d.scene.height = mid*2.0
     d.items = move items

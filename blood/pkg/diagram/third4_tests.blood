@@ -1,0 +1,91 @@
+namespace diagram
+
+test "diagram.return lane stays parallel and islands stay separate" {
+    let d=example("flowchart LR\nA --> B --> C --> D\nD -->|again| A\nX --> Y --> Z")
+    assert(d.error.is_empty())
+    let edge=d.scene.edges[3]
+    let .Some(label)=edge.label_rect else { assert(false)
+        return }
+    for i in 2..edge.waypoints.len()-2 {
+        assert(std.f32.abs(edge.waypoints[i].y-label.center().y)<0.1)
+    }
+    for i in 0..4 {
+        for j in 4..7 { assert(d.scene.nodes[i].rect.bottom()+30.0<d.scene.nodes[j].rect.y) }
+    }
+}
+
+test "diagram.flow labels use two balanced lines" {
+    let st=mermaid.Style.light()
+    st.font_pt=16.0
+    let d=render("graph LR\nA[Generate Community Reports] --> B",st,mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty() && d.scene.nodes[0].lines.len()==2)
+}
+
+test "diagram.a multiline group heading reserves one rectangle" {
+    let d=example("flowchart LR\nInput --> A\nsubgraph Work[Review the proposed schedule for the next quarter]\nA --> B\nend")
+    assert(d.error.is_empty() && d.scene.subgraphs[0].title_lines.len()>=2)
+    let title=d.scene.subgraphs[0].title_rect
+    for stroke in d.scene.strokes {
+        if stroke.group==0 { continue }
+        let zone=mermaid.Rect.new(title.center().x-14.0,title.y-3.0,28.0,title.h+6.0)
+        assert(!hits(stroke.p0,stroke.p1,stroke.ctrl,zone,10))
+    }
+}
+
+test "diagram.self call text sits beside the loop" {
+    let d=example("sequenceDiagram\nparticipant Q\nQ->>Q: Check status")
+    assert(d.error.is_empty())
+    let l=d.scene.labels[0]
+    for s in d.scene.strokes {
+        if s.group==1000 { assert(l.x>s.p0.x && l.x>s.p1.x) }
+    }
+}
+
+test "diagram.box order minimizes unrelated crossings without changing message order" {
+    let d=example("sequenceDiagram\nbox First\nparticipant A\nend\nbox Idle\nparticipant B\nend\nbox Last\nparticipant C\nend\nA->>C: Send\nC-->>A: Done\n")
+    assert(d.error.is_empty())
+    assert(d.items[3].id=="A" && d.items[3].target=="C" && d.items[4].id=="C")
+    assert(d.items[1].id!="B")
+    drawn_words("sequenceDiagram\nloop test\nA->>B: Start;\nend;","Start")
+}
+
+test "diagram.dark canvas follows the page and two-day ticks fit" {
+    let st=mermaid.Style.dark()
+    st.font_pt=16.0
+    for body in ["gitGraph\ncommit id: \"Start\"","gantt\nPlan :2024-01-02, 17d","flowchart LR\nA --> B"] {
+        let d=render("---\nconfig:\n  theme: classic\n  themeVariables:\n    background: '#ffffff'\n---\n$body",st,mermaid.HeadlessMeasure {})
+        assert(d.line==0 && d.background==.Some(st.surface))
+        if d.kind=="gantt" { assert((d.scene.labels.filter { l => l.text.starts_with("2024-01-") }).len()==9) }
+    }
+}
+
+test "diagram.quoted quadrant delimiters and front matter titles" {
+    let d=example("quadrantChart\n\"Day: [A]:::late\": [0.2, 0.4]")
+    assert(d.line==0 && d.items[0].text=="Day: [A]:::late")
+    assert((d.scene.labels.filter { l => l.text=="Day: [A]:::late" }).len()==1)
+    drawn_words("---\ntitle: Protocol\n---\npacket\n0-15: \"Header\"","Protocol Header")
+    drawn_words("---\ntitle: Regions\n---\ncynefin-beta\ncomplex\n\"Test\"","Regions Test")
+    drawn_words("eventmodeling\ntf 01 evt Accounts.Updated","Accounts.Updated")
+    drawn_words("radar-beta\ntitle One<br>Two\naxis a[\"North<br>East\"], b, c\ncurve d{1,2,3}","One Two North East")
+}
+
+test "diagram.ABNF repetition and Wardley strategy" {
+    drawn_words("railroad-abnf-beta\nlist = [ item *( \",\" item ) ] ;\nitem = 1*DIGIT / other ;\nDIGIT = %x30-39 ;","list item DIGIT other %x30-39")
+    let d=example("wardley-beta\ncomponent Goods [0.7, 0.3] (buy) inertia")
+    assert(d.line==0 && d.items[0].target=="(buy) inertia")
+    assert(example("wardley-beta\ncomponent Goods [0.7, 0.3] (unknown)").line==2)
+}
+
+test "diagram.marker-only Gantt sections and HTML breaks retain text" {
+    drawn_words("gantt\nsection Gates\nReview :vert, r1, 2025-01-15, 0d\nsection Work\nShip :2025-01-16, 2d","Gates Review Work Ship")
+    let d = example("flowchart LR\nA[\"<b>Title</b><hr>Next</br>Last\"]")
+    assert(d.error=="" && d.scene.nodes[0].lines.len()==3)
+    assert(d.scene.nodes[0].lines[0]=="Title" && d.scene.nodes[0].lines[2]=="Last")
+}
+
+test "diagram.standard dotted and two-ended arrows share the next rank" {
+    let d=example("graph LR\nA --> B\nA -.-> C\nA <--> D\nA ----> E")
+    assert(d.error.is_empty())
+    for i in 1..4 { assert(d.scene.nodes[i].rank==1) }
+    assert(d.scene.nodes[4].rank>1)
+}

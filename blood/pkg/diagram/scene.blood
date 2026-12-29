@@ -42,7 +42,7 @@ priv fn measured_lines<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32,ba
             let next = if line.is_empty() { word.clone() } else { "$line $word" }
             let size = m.measure_line(next,font).w
             let over = if balance { size>limit || (size>wrap && size-wrap>wrap-width) } else { size>wrap }
-            if over && !line.is_empty() {
+            if over && !line.is_empty() && !(balance && line.ends_with(".") && line.len()<=3 && size<=limit+pt*2.0) {
                 t.lines.push(move line)
                 t.w = std.num.max(t.w,width)
                 line = word.clone()
@@ -54,24 +54,26 @@ priv fn measured_lines<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32,ba
         t.w = std.num.max(t.w,width)
     }
     if t.heading_lines==0 { t.heading_lines = t.lines.len() }
-    // The fixed probe assigns every glyph the width of a Latin letter.
-    // A CJK ideograph needs a full em, including in titles and notes.
-    if s.len()!=std.text.char_count(s) {
-        for line in t.lines {
-            let em: f32 = 0.0
-            let wide = false
-            for ch in line.chars() {
-                let code = ch.to_u64()
-                if (code>=0x2e80 && code<=0x9fff) || (code>=0xac00 && code<=0xd7af) || code>=0x1f300 {
-                    wide = true
-                    em+=1.0
-                } else { em+=0.6 }
-            }
-            if wide { t.w = std.num.max(t.w,em*pt) }
-        }
-    }
+    for line in t.lines { t.w=wide_width(line,pt,t.w) }
     t.h = t.pitch*t.lines.len().to_f32()
     t
+}
+
+// The headless measure gives each character a Latin advance. Keep the
+// native measure when it is larger, and reserve a full em for wide glyphs.
+fn wide_width(line: str,pt: f32,width: f32) -> f32 {
+    if line.len()==std.text.char_count(line) { return width }
+    let em:f32=0.0
+    let wide=false
+    for ch in line.chars() {
+        let code=ch.to_u64()
+        if (code>=0x2e80 && code<=0x9fff) || (code>=0xac00 && code<=0xd7af) ||
+           (code>=0xff01 && code<=0xff60) || code>=0x1f300 {
+            wide=true
+            em+=1.0
+        } else { em+=0.6 }
+    }
+    if wide { std.num.max(width,em*pt) } else { width }
 }
 
 fn text_runs(mut s: mermaid.Scene,t: Text,r: mermaid.Rect,group: u32,pt: f32,col: color.Rgba,edge: bool) {
@@ -209,7 +211,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             let v=e.to.index()
             for (a,z) in [(u,v),(v,u)] {
                 if fan[a]<4 { continue }
-                let limit=std.num.max(84.0,700.0/fan[a].to_f32()-48.0)
+                let limit=std.num.max(if n>=12 { 184.0f32 } else { 84.0 },700.0/fan[a].to_f32()-48.0)
                 let w=std.num.min(wrap[z],limit)
                 wrap[z]=w
             }
@@ -219,9 +221,19 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         let er = d.kind=="erDiagram"
         let limit: f32 = if deployment { 246.0 } else if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
         if forks { limit=wrap[node.id.index()] }
-        let t = measured_lines(node.label,m,st.font_pt,limit,g.state)
+        let t = measured_lines(node.label,m,st.font_pt,limit,g.state || g.flowchart)
+        if g.flowchart && limit>=180.0 && t.lines.len()>2 && !node.label.contains("\n") {
+            let wide = measured_lines(node.label,m,st.font_pt,limit*1.22,true)
+            if wide.lines.len()==2 { t=move wide }
+        }
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
+        if g.flowchart && node.shape==.Rect { r.h=std.num.max(r.h,t.h+20.0) }
+        if forks && n>=12 && node.shape==.Rect {
+            // Keep each returning branch on its own port even when the
+            // destination has a very short name.
+            r.w=std.num.max(r.w,16.0*std.num.min(16u64,fan[node.id.index()]).to_f32()+12.0)
+        }
         if d.kind=="requirementDiagram" { r.w = std.num.max(r.w,t.w+28.0)
             r.h = std.num.max(r.h,t.h+20.0) }
         if g.icons.lookup(node.key) is .Some(icon) {
@@ -312,7 +324,13 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         other.rects = b.rects.clone()
         other.tracks = b.tracks.clone()
     }
-    let packed = deployment && deployment_grid(mut b,g)
+    let lanes = false
+    if d.kind=="swimlane-beta" {
+        let grid = Placement { rects:b.rects.clone(),tracks:b.tracks.clone() }
+        lanes = lane_grid(mut grid,g,titles,st)
+        if lanes { b = move grid }
+    }
+    let packed = lanes || (deployment && deployment_grid(mut b,g))
     if !packed && !place(mut b,g,st) { return false }
     if (b.rects[n+base].w>700.0 || b.rects[n+base].h>820.0) && !packed && g.flexible {
         let original = g.dir
@@ -370,6 +388,36 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
                 area.x+=28.0
             }
         }
+        if (g.flowchart || d.kind=="agentflow-beta") && b.exits[n+i]>1 && r.w>t.w+36.0 {
+            // Put the heading above the least busy part of this face.
+            let best=std.u64.MAX
+            for x in [r.x+14.0,r.right()-14.0-t.w,r.center().x-t.w/2.0] {
+                let cost:u64=0
+                for edge in g.edges {
+                    let u=end_id(edge,true,n)
+                    let v=end_id(edge,false,n)
+                    for (node,other) in [(u,v),(v,u)] {
+                        if b.parent[node]!=n+i || b.rects[other].center().y>=r.y { continue }
+                        let px=b.rects[node].center().x
+                        if px>x-28.0 && px<x+t.w+28.0 { cost+=1 }
+                    }
+                }
+                if cost<best {
+                    best=cost
+                    area.x=x
+                    area.w=t.w
+                }
+            }
+        }
+        let stripe = lanes && sub.parent is .None
+        if stripe {
+            let h = g.dir==.Right || g.dir==.Left
+            let extent:f32 = 0.0
+            for j in 0..base {
+                if g.groups[j].parent is .None { extent=std.num.max(extent,if h { titles[j].w } else { titles[j].h }) }
+            }
+            area = if h { mermaid.Rect.new(r.x,r.y,extent+24.0,r.h) } else { mermaid.Rect.new(r.x,r.y,r.w,extent+24.0) }
+        } else if lanes { area.y=r.y+4.0 }
         d.scene.subgraphs.push(mermaid.LayoutSubgraph { id:sub.id,key:sub.key.clone(),title:sub.title.clone(),parent:sub.parent,rect:r,title_rect:area,title_lines:t.lines.clone() })
         if sub.key.starts_with("note-group-") { continue }
         if sub.key.starts_with("divider-id-") {
@@ -384,7 +432,11 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             tint.a = 0.14
             frame = over_page(tint,st.surface)
         }
-        if g.state || d.kind.starts_with("C4") || d.kind=="architecture-beta" {
+        if lanes {
+            if stripe { box(mut d,area.x,area.y,area.w,area.h,frame,0.0)
+                outline(mut d,area.x,area.y,area.w,area.h,st.cluster_border) }
+            outline(mut d,r.x,r.y,r.w,r.h,st.cluster_border)
+        } else if g.state || d.kind.starts_with("C4") || d.kind=="architecture-beta" {
             let depth: u64 = 0
             let parent = sub.parent
             while parent is .Some(id) {
@@ -488,7 +540,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     }
     if !g.ports.is_empty() { service_routes(mut d,b,g,st,captions) }
     else { route_graph(mut d,g,b,captions,st) }
+    let first_title=d.scene.labels.len()
     text_runs(mut d.scene,title,mermaid.Rect.new(0.0,st.padding,page.w,title.h),std.u32.MAX,st.font_pt,st.text,false)
+    for i in first_title..d.scene.labels.len() { d.scene.labels[i].font.weight=600 }
     true
 }
 

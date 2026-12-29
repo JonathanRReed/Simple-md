@@ -33,7 +33,21 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let points: u64 = 0
     let occupied: Vec<mermaid.Rect> = []
     let axes: Map<str,u64> = Map.new()
-    for row in a.rows {
+    let index:u64=0
+    while index<a.rows.len() {
+        let row=a.rows[index].clone()
+        index+=1
+        if row.text.starts_with("\"") && (row.text.find_from("\"",1) ?? row.text.len())==row.text.len() {
+            while index<a.rows.len() && row.text.len()<4096 {
+                let next=a.rows[index]
+                row.text.push(" ${next.text}")
+                row.at.end=next.at.end
+                index+=1
+                if next.text.contains("\"") { break }
+            }
+            if (row.text.find_from("\"",1) ?? row.text.len())==row.text.len() { problem(mut d,row.at.line,"expected closing quote")
+                return }
+        }
         let t = row.text.replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<sub>","").replace("</sub>","").replace("**","").replace("`","")
         let key = part(t)
         let v = after(t," ")
@@ -61,20 +75,26 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
             let pos = free_label(d,cx,if top { 42.0 } else { 432.0 },w,st.font_pt*1.35)
             caption(mut d,m,row.at,text,pos.x,pos.y,st.muted,true)
         } else if t.contains("[") {
-            let vs = values(t)
-            if before(t,":").is_empty() || !t.contains(":") || vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
+            // Only the colon before the coordinate pair is a delimiter.
+            let start = if t.starts_with("\"") { (t.find_from("\"",1) ?? t.len()) } else { 0u64 }
+            let split = t.find_from("[",start) ?? t.len()
+            let prefix = t[0..split].trim()
+            let vs = values(t[split..t.len()])
+            if !prefix.ends_with(":") || prefix.len()<2 || vs.len()!=2 || vs[0]<0.0 || vs[0]>1.0 || vs[1]<0.0 || vs[1]>1.0 {
                 problem(mut d,row.at.line,"expected [x,y] in the unit square")
                 break
             }
             let x = project(xs,vs[0])
             let y = project(ys,vs[1])
-            let name = unquote(before(t,":"))
-            let class_name = before(after(t,":::"),":")
+            let spec = prefix[0..prefix.len()-1].trim()
+            let class_at = spec.find_from(":::",std.num.min(start,spec.len())) ?? spec.len()
+            let name = unquote(spec[0..class_at].trim())
+            let class_name = after(spec[class_at..spec.len()],":::")
             let radius: f32 = 4.0
             let col = series_color(0,luminance(st.surface)<0.3)
             let stroke: Option<color.Rgba> = .None
             let width: f32 = 1.0
-            for props in [classes.get(class_name) ?? "",after(t,"]")] {
+            for props in [classes.get(class_name) ?? "",after(t[split..t.len()],"]")] {
                 for prop in declarations(props) {
                     let value = before(after(prop,":"),"px")
                     match before(prop,":") {

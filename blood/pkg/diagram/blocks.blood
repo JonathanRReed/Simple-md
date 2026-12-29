@@ -140,7 +140,11 @@ priv fn block_link<M: mermaid.TextMeasure>(mut d: Drawing,e: mermaid.FlowEdge,at
         b.shape = .Rect
         b.rect = sub.rect
     }
-    let h = a.rect.right()<b.rect.x || b.rect.right()<a.rect.x
+    // Diagonal neighbors may be separated on both axes. Leave enough
+    // space for the arrowhead before the curve turns across the box.
+    let dx = std.num.max(b.rect.x-a.rect.right(),a.rect.x-b.rect.right())
+    let dy = std.num.max(b.rect.y-a.rect.bottom(),a.rect.y-b.rect.bottom())
+    let h = dx>dy
     let sign: f32 = if along(a.rect.center(),h)<along(b.rect.center(),h) { 1.0 } else { -1.0 }
     let p = anchor(a.rect,a.shape,h,sign,0.0)
     let q = anchor(b.rect,b.shape,h,-sign,0.0)
@@ -225,7 +229,7 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
                 if k+1>=tokens.len() || tokens[k+1].kind!=.Arrow { k+=1 }
                 continue
             }
-            let grid = word=="block" || word.starts_with("block:")
+            let grid = word=="block" || word=="block-beta" || word.starts_with("block:")
             let spec = if grid { after(word,":") } else { word.clone() }
             let key = before(spec,":")
             let count = after(spec,":")

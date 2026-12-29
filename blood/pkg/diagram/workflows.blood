@@ -1,53 +1,233 @@
 namespace diagram
 
-// Small grammars share the graph renderer, but never pass arbitrary input
-// through the more permissive flowchart tokenizer.
-fn workflow(mut d: Drawing,mut a: Source) -> Graph {
-    let usecase = d.kind=="usecase-beta"
-    let lanes = d.kind=="swimlane-beta"
+// Swimlanes and agent flows use flowchart edges, but their node and
+// container declarations have a smaller grammar.
+fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
+    let agents = d.kind=="agentflow-beta"
     let dir = after(a.rows[0].text," ")
     let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
-    let g = Graph { dir:if usecase { .Right } else { direction(dir) } }
-    if !dir.is_empty() && (usecase || !dirs.contains(dir)) {
+    let f = Flow {}
+    f.graph.dir = direction(dir)
+    f.graph.flowchart = agents
+    if !dir.is_empty() && !dirs.contains(dir) {
         problem(mut d,a.header,"unsupported diagram direction")
-        return g
+        return f.graph
     }
-    let group: Option<mermaid.SubgraphId> = .None
-    let names: Set<str> = Set.new()
+    let rows = std.mem.take(mut a.rows)
+    let collapsed: Set<str> = Set.new()
+    let hidden: Set<str> = Set.new()
+    if agents {
+        for row in rows {
+            if row.text.contains("@{") && after(row.text,"@{").replace(" ","")=="view:\"collapsed\"}" {
+                let _ = collapsed.insert(before(row.text,"@{"))
+            }
+        }
+    }
+    let folds: Set<str> = Set.new()
+    let folding = false
+    for i in 1..rows.len() {
+        let r = rows[i]
+        let s = r.text
+        if s=="end" {
+            if folding { folding = false }
+            else { statement(mut f,mut a,mut d,src,r) }
+            if d.line>0 { break }
+            continue
+        }
+        if agents && collapsed.contains(before(s,"@{")) && s.contains("@{") && after(s,"@{").replace(" ","")=="view:\"collapsed\"}" { continue }
+        if agents && s=="global" {
+            let group = r.clone()
+            group.text = "subgraph global[Global]"
+            statement(mut f,mut a,mut d,src,group)
+            if d.line>0 { break }
+            continue
+        }
+        if agents && s.starts_with("connector ") {
+            let spec = after(s," ")
+            let key = before(spec,"[")
+            if !block_id(key) || f.graph.ids.contains(key) || !spec.ends_with("]") {
+                problem(mut d,r.at.line,"expected a named connector")
+                break
+            }
+            let id = vertex(mut f.graph,key,decoded(before(after(spec,"["),"]")))
+            f.graph.nodes[id].shape = .Stadium
+            a.sites.insert(key.clone(),r.at)
+            continue
+        }
+        if s.starts_with(if agents { "flow " } else { "subgraph " }) {
+            let spec = after(s," ")
+            let name = before(spec,"[")
+            if folding || !block_id(name) || f.groups.contains(name) || f.graph.ids.contains(name) || (spec.contains("[") && !spec.ends_with("]")) {
+                problem(mut d,r.at.line,"expected a unique group name")
+                break
+            }
+            if collapsed.contains(name) {
+                let _ = folds.insert(name.clone())
+                folding = true
+                let label = if spec.contains("[") { decoded(before(after(spec,"["),"]")) } else { name.clone() }
+                let id = vertex(mut f.graph,name,label)
+                f.graph.nodes[id].shape = .Subroutine
+                if !f.stack.is_empty() { f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1]) }
+                a.sites.insert(name.clone(),r.at)
+            } else {
+                let group = r.clone()
+                group.text = "subgraph $spec"
+                statement(mut f,mut a,mut d,src,group)
+            }
+            if d.line>0 { break }
+            continue
+        }
+        if !f.pending_edge.is_empty() { problem(mut d,r.at.line,"expected an arrow target on the same line")
+            break }
+        let ts = scan(s,r.at.start+r.indent,r.at.line,mut d)
+        if d.line>0 { break }
+        for j in 0..ts.len() {
+            let t = ts[j]
+            if t.kind==.Word {
+                if !block_id(t.text) || (j>0 && ts[j-1].kind!=.Arrow && ts[j-1].kind!=.Caption && ts[j-1].kind!=.Group) {
+                    problem(mut d,r.at.line,"expected a step or connection")
+                    break
+                }
+                if folding { let _ = hidden.insert(t.text.clone()) }
+                else if !agents && f.stack.is_empty() && !f.graph.ids.contains(t.text) && !f.groups.contains(t.text) && (j+1>=ts.len() || ts[j+1].kind!=.Shape) {
+                    problem(mut d,r.at.line,"expected a declared lane step")
+                    break
+                }
+            }
+        }
+        if d.line>0 { break }
+        if !folding { chain(mut f,mut a,ts,src,mut d) }
+        if d.line>0 { break }
+    }
+    if folds.len()!=collapsed.len() { problem(mut d,a.header,"expected a declared flow to collapse") }
+    if folding || !f.stack.is_empty() { problem(mut d,a.header,"expected end of group") }
+    if !f.pending_edge.is_empty() { problem(mut d,f.pending_edge[0].at.line,"expected an arrow target") }
+    for n in f.graph.nodes {
+        if hidden.contains(n.key) { problem(mut d,a.header,"connection to a hidden step") }
+    }
+    a.rows = move rows
+    resolve(mut f)
+    if !agents {
+        let loose=mermaid.SubgraphId.of(f.graph.groups.len())
+        let extra=false
+        for node in mut f.graph.nodes {
+            if node.subgraph is .None {
+                node.subgraph=.Some(loose)
+                extra=true
+            }
+        }
+        if extra { f.graph.groups.push(mermaid.Subgraph { id:loose,key:"default-lane",title:"" }) }
+    }
+    move f.graph
+}
+
+fn usecases(mut d: Drawing,mut a: Source) -> Graph {
+    let g = Graph { dir:.Right }
+    let boundary: Option<mermaid.SubgraphId> = .None
+    if a.rows[0].text!=d.kind { problem(mut d,a.header,"unsupported diagram direction")
+        return g }
     for i in 1..a.rows.len() {
         let row = a.rows[i]
         let line = row.at.line
-        let s = row.text
-        if s=="end" && group is .Some(_) {
-            group = .None
+        let s = row.text.clone()
+        if s.starts_with("direction ") {
+            let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
+            let dir = after(s," ")
+            if !dirs.contains(dir) { problem(mut d,line,"unsupported diagram direction")
+                break }
+            g.dir = direction(dir)
             continue
         }
-        if lanes && s.starts_with("subgraph ") {
-            let name = after(s," ")
-            if group is .Some(_) || !block_id(name) || !names.insert(name.clone()) || g.groups.len()>=100 {
-                problem(mut d,line,"expected a unique lane name")
+        if s.starts_with("systemBoundary ") && boundary is .None {
+            let title = unquote(after(s," "))
+            if title.is_empty() || g.groups.len()>=100 { problem(mut d,line,"expected a system name")
+                break }
+            let id = mermaid.SubgraphId.of(g.groups.len())
+            g.groups.push(mermaid.Subgraph { id,key:title.clone(),title })
+            boundary = .Some(id)
+            continue
+        }
+        if s=="end" && boundary is .Some(_) { boundary = .None
+            continue }
+        if s.starts_with("note for ") {
+            let spec = after(s,"note for ")
+            let host = part(spec)
+            let text = unquote(after(spec," "))
+            let .Some(target) = g.ids.lookup(host) else { problem(mut d,line,"expected a declared note target")
+                break }
+            if text.is_empty() || g.nodes.len()>=600 || g.edges.len()>=1500 { problem(mut d,line,"expected a short note")
+                break }
+            let name = "----note-$line-"
+            let id = vertex(mut g,name,text)
+            a.sites.insert(name,row.at)
+            connect(mut g,id,target,"..","")
+            a.edges.push(row.at)
+            a.edge_labels.push(row.at)
+            continue
+        }
+        if s.starts_with("json ") && s.contains("@{") && s.ends_with("}") {
+            let key = before(after(s," "),"@{")
+            let body = after(s,"@")
+            if !block_id(key) || g.ids.contains(key) || g.nodes.len()>=600 {
+                problem(mut d,line,"expected a unique data name")
                 break
             }
-            let id = mermaid.SubgraphId.of(g.groups.len())
-            group = .Some(id)
-            a.sites.insert(name.clone(),row.at)
-            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:name.clone() })
+            let id = vertex(mut g,key,key)
+            member(mut g,id,body)
+            a.sites.insert(key,row.at)
             continue
         }
-        let arrow = if s.contains(" --> ") { " --> " } else if usecase && s.contains(" -- ") { " -- " } else { "" }
+        let extra = ""
+        if s.contains("@{") && s.ends_with("}") {
+            let prop = before(after(s,"@{"),"}").replace(" ","")
+            s = before(s,"@{")
+            if prop=="type:package" {
+                let name = unquote(s)
+                let found = for group in mut g.groups {
+                    if group.key==name { group.title="«package»\n$name"
+                        break true }
+                } else { false }
+                if !found { problem(mut d,line,"unknown package boundary") }
+                continue
+            }
+            if prop=="business:true" { extra="«business»" }
+            else if prop=="type:hollow" { extra="«hollow»" }
+            else { problem(mut d,line,"unsupported use case property")
+                break }
+        }
+        let relation = ""
+        if s.contains(" --|> ") {
+            relation="inherits"
+            s=s.replace(" --|> "," --> ")
+        }
+        s=s.replace(" --- "," -- ")
+        if s.contains(" ..> : ") {
+            relation = part(after(s," ..> : "))
+            if relation!="include" && relation!="extend" { problem(mut d,line,"expected include or extend")
+                break }
+            s = s.replace(" ..> : $relation "," --> ")
+        }
+        let arrow = if s.contains(" --> ") { " --> " } else if s.contains(" -- ") { " -- " } else { "" }
         let ends: Vec<str> = if arrow.is_empty() { [s.clone()] } else { s.split(arrow) }
         if ends.len()>2 || g.edges.len()>=1500 { problem(mut d,line,"expected a single connection")
             break }
         let ids: Vec<u64> = []
         for term in ends {
-            let actor = usecase && term.starts_with("actor ")
+            let actor = term.starts_with("actor ")
             let body = if actor { after(term," ") } else { term.trim() }
-            let left = if usecase { "(" } else { "[" }
-            let right = if usecase { ")" } else { "]" }
+            let stereotype = ""
+            if body.contains(" <<") && body.ends_with(">>") {
+                stereotype = before(after(body," <<"),">>")
+                body = before(body," <<")
+            }
+            let round = body.contains("(") && !body.contains("[")
+            let left = if round { "(" } else { "[" }
+            let right = if round { ")" } else { "]" }
             let key = before(body,left)
             let label = before(after(body,left),right)
-            if !block_id(key) || names.contains(key) || (body!=key && (label.is_empty() || body!="$key$left$label$right")) ||
-                label.contains(left) || label.contains("\"") || label.contains("`") || label.contains(" --> ") {
+            let plain = unquote(label)
+            if !block_id(key) || (body!=key && (label.is_empty() || body!="$key$left$label$right")) ||
+                plain.contains(left) || plain.contains("\"") || label.contains("`") || label.contains(" --> ") {
                 problem(mut d,line,"unsupported node syntax")
                 return g
             }
@@ -57,25 +237,27 @@ fn workflow(mut d: Drawing,mut a: Source) -> Graph {
                     return g
                 }
             } else {
-                if g.nodes.len()>=600 || (usecase && ends.len()==2) || (lanes && group is .None) {
+                if g.nodes.len()>=600 || ends.len()==2 {
                     problem(mut d,line,"expected a declared endpoint")
                     return g
                 }
-                let id = vertex(mut g,key,if label.is_empty() { key } else { label })
-                g.nodes[id].subgraph = group
-                if usecase { g.nodes[id].shape = if actor { .Rounded } else { .Stadium } }
+                let id = vertex(mut g,key,if label.is_empty() { key } else { decoded(label) })
+                g.nodes[id].subgraph = boundary
+                if !extra.is_empty() { member(mut g,id,extra) }
+                if !stereotype.is_empty() { member(mut g,id,"«$stereotype»") }
+                g.nodes[id].shape = if actor { .Rounded } else if round { .Stadium } else { .Rect }
                 if actor { g.icons.insert(key.clone(),"person") }
                 a.sites.insert(key.clone(),row.at)
             }
             ids.push(g.ids.get(key) ?? 0)
         }
         if ids.len()==2 {
-            connect(mut g,ids[0],ids[1],arrow.trim(),"")
+            connect(mut g,ids[0],ids[1],if relation.is_empty() || relation=="inherits" { arrow.trim() } else { "..>" },relation)
             a.edges.push(row.at)
             a.edge_labels.push(row.at)
         }
     }
-    if group is .Some(_) { problem(mut d,a.header,"expected end of lane") }
+    if boundary is .Some(_) { problem(mut d,a.header,"expected end of system boundary") }
     g
 }
 
@@ -84,11 +266,53 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
     let g = Graph { dir:.Right }
     let last: Vec<u64> = [600,600,600]
     let dark = luminance(st.surface)<0.3
+    let data_blocks: Map<str,str> = Map.new()
+    let frames: Vec<u64> = []
+    let key = ""
+    let fields = ""
     for i in 1..a.rows.len() {
+        let r = a.rows[i]
+        if !key.is_empty() {
+            if r.text=="}" {
+                data_blocks.insert(std.mem.take(mut key),std.mem.take(mut fields))
+            } else {
+                if !fields.is_empty() { fields.push("\n") }
+                fields.push(r.text)
+                if fields.len()>4096 { problem(mut d,r.at.line,"event data too long")
+                    return g }
+            }
+        } else if r.text.starts_with("data ") && r.text.ends_with("{") {
+            key = before(after(r.text," "),"{")
+            if !block_id(key) || data_blocks.contains(key) {
+                problem(mut d,r.at.line,"expected a unique data name")
+                return g
+            }
+        } else { frames.push(i) }
+    }
+    if !key.is_empty() { problem(mut d,a.header,"expected } after the event data")
+        return g }
+    let expanded:u64 = 0
+    for i in frames {
         let row = a.rows[i]
-        let f = row.text.split(" ").filter { v => !v.is_empty() }
-        if i>600 || f.len()!=4 || f[0]!="tf" || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
-            problem(mut d,row.at.line,"expected tf, a frame number, a kind and an entity")
+        let body = before(row.text,"{")
+        let data = before(after(row.text,"{"),"}")
+        if row.text!=body && (data.is_empty() || !row.text.ends_with("}") || row.text.split("}").len()!=2 || data.contains("{")) {
+            problem(mut d,row.at.line,"expected one data block after the entity")
+            break
+        }
+        if body.contains("[[") && body.ends_with("]]") {
+            let name = before(after(body,"[["),"]]")
+            data = data_blocks.get(name) ?? { problem(mut d,row.at.line,"unknown data name")
+                return g }
+            body = before(body,"[[")
+        }
+        expanded+=data.len()
+        if expanded>262144 { problem(mut d,row.at.line,"event data limit exceeded")
+            return g }
+        let f = body.split(" ").filter { v => !v.is_empty() }
+        let reset = f.len()==6 && f[0]=="rf" && f[4]=="->>" && g.ids.contains(f[5])
+        if g.nodes.len()>=600 || (!reset && (f.len()!=4 || (f[0]!="tf" && f[0]!="timeframe"))) || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !alias_id(f[3]) {
+            problem(mut d,row.at.line,"expected a numbered frame with a kind, an entity and a valid reference")
             break
         }
         let lane: u64 = match f[2] {
@@ -99,11 +323,20 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
                 break }
         }
         let id = vertex(mut g,f[1],"${f[3]}\n${f[2]} ${f[1]}")
-        g.nodes[id].style.stroke = .Some(series_color(lane,dark))
+        if !data.is_empty() { member(mut g,id,data) }
+        let tone=series_color(lane,dark)
+        g.nodes[id].style.stroke = .Some(tone)
+        tone.a=if dark { 0.16 } else { 0.10 }
+        g.nodes[id].style.fill = .Some(over_page(tone,st.surface))
+        let _=g.bold.insert(f[1].clone())
         a.sites.insert(f[1].clone(),row.at)
         let prev: u64 = 600
         for k in 0u64..3 {
             if k!=lane && last[k]!=600 && (prev==600 || last[k]>prev) { prev = last[k] }
+        }
+        if reset {
+            prev = g.ids.get(f[5]) ?? 600
+            last = [600,600,600]
         }
         if prev!=600 {
             connect(mut g,prev,id,"-->","")

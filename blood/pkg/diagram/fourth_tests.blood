@@ -1,0 +1,137 @@
+namespace diagram
+
+test "diagram.continued flow arrows preserve source lines" {
+    let d = example("flowchart LR\nA -->|send|\n  %% target\n  B[Box] ~~~\n  C")
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    assert(d.scene.edges[1].line==.Invisible)
+    assert(d.scene.labels[1].text=="Box")
+    assert(d.labels[1].line==4)
+    assert(example("flowchart LR\nA -->").line==2)
+    assert(example("flowchart LR\nA -->\nend").line>0)
+}
+
+test "diagram.sequence headings and mixed case operations" {
+    let d = example("---\ntitle: Booking\n---\nsequenceDiagram\nA->>B: start\nActivate B\nNote Right of B: running\nB-->>A: reply\nDeactivate B")
+    assert(d.error.is_empty())
+    assert((d.scene.labels.filter { l => l.text=="Booking" }).len()==1)
+    assert((d.items.filter { i => i.role=="node" }).len()==2)
+}
+
+test "diagram.generic class after reference" {
+    let d = example("classDiagram\nA --> Cache\nCache : +clear()\nclass Cache~Value~")
+    assert(d.error.is_empty())
+    assert((d.scene.labels.filter { l => l.text=="Cache<Value>" }).len()==1)
+    assert((d.scene.labels.filter { l => l.text=="+clear()" }).len()==1)
+}
+
+test "diagram.multiple arrows attach to the outline" {
+    for shape in ["{{Finish}}","((Finish))","[/Finish/]","[\\Finish/]"] {
+        let d = example("flowchart LR\nA & B & C & D & E --> Z$shape")
+        assert(d.error.is_empty() && d.scene.edges.len()==5)
+        let tips: Vec<f32> = []
+        for e in d.scene.edges {
+            let tip = e.waypoints[e.waypoints.len()-1]
+            for other in tips { assert(std.f32.abs(tip.y-other)>2.0) }
+            tips.push(tip.y)
+        }
+    }
+}
+
+test "diagram.wide sequences wrap prose without changing the message" {
+    let text = "Please check the contents of the current remote directory"
+    let src = "sequenceDiagram\nA->>B: $text\nB->>C: $text\nC->>D: $text"
+    let d = example(src)
+    let wide = example(src.replace(": Please",": nowrap:Please"))
+    assert(d.error.is_empty() && wide.error.is_empty())
+    assert(d.scene.width<wide.scene.width && d.scene.height>wide.scene.height)
+    assert(d.items[4].text==text && wide.items[4].text==text)
+}
+
+test "diagram.rejected input discards partial pictures" {
+    let d = example("railroad-ebnf-beta\nfirst = \"yes\";\nsecond =")
+    assert(d.line==3 && !d.error.is_empty())
+    assert(svg(d,mermaid.Style.light()).is_empty())
+    assert(d.scene.labels.is_empty() && d.scene.strokes.is_empty() && d.labels.is_empty())
+}
+
+test "diagram.nested grid aliases numeric services and minute durations" {
+    drawn_words("block-beta\ncolumns 2\nblock-beta\ncolumns 1\nA B\nend\nC","A B C")
+    drawn_words("architecture-beta\nservice 8x(server)[Server]\nservice db(database)[Data]\n8x:R -- L:db","Server Data")
+    assert(finish("15min",0.0)==finish("15m",0.0))
+    assert(finish("2minmin",0.0) is .None)
+}
+
+test "diagram.radar sizes the key and Sankey respects hidden totals" {
+    let src = "radar-beta\naxis East, West, North"
+    for i in 0..12 { src.push("\ncurve item$i{2,1,3}") }
+    let d = example(src)
+    assert(d.error.is_empty() && d.items.len()==15)
+    for label in d.scene.labels { assert(label.y+label.h<=d.scene.height) }
+    let s = example("---\nconfig:\n  sankey:\n    showValues: false\n---\nsankey\nWater,Ice,10")
+    assert(s.error.is_empty() && s.scene.labels[0].text=="Water")
+}
+
+test "diagram.named workflow groups and decisions" {
+    let d = example("agentflow-beta LR\nflow team[\"Desk\"]\nA[Ready]@{ shape: decision } --> B[Go]@{ shape: tool }\nend\nflow log[\"Log\"]\nC[Details]\nend\nlog@{ view: \"collapsed\" }\nB --> log")
+    assert(d.error.is_empty() && d.scene.nodes.len()==3 && d.scene.edges.len()==2)
+    assert(d.scene.nodes[0].shape==.Diamond && d.scene.nodes[1].shape==.Subroutine)
+    let lane = example("swimlane-beta TB\nsubgraph Desk\nA(Start)\nsubgraph Team\nB[Review]\nC[Send]\nend\nend\nA --> B --> C")
+    assert(lane.error.is_empty() && lane.scene.subgraphs.len()==2 && lane.scene.edges.len()==2)
+    drawn_words("usecase-beta\nactor Buyer\nA[\"Pay now\"]\nBuyer --> A","Buyer Pay now")
+}
+
+test "diagram.event data and explicit prior frames" {
+    let d = example("eventmodeling\ntf 01 evt Saved { id: string }\ntf 02 ui View\nrf 03 rmo List ->> 01")
+    assert(d.error.is_empty() && d.scene.edges.len()==2 && d.scene.edges[1].from.index()==0)
+    assert((d.scene.labels.filter { l => l.text=="id: string" }).len()==1)
+    assert(example("eventmodeling\nrf 03 rmo List ->> 01").line==2)
+}
+
+test "diagram.refuse missing groups and connections to hidden steps" {
+    assert(example("agentflow-beta\nA[Prepare]\nB@{ view: \"collapsed\" }").line>0)
+    assert(example("agentflow-beta\nflow F\nA[Prepare]\nend\nF@{ view: \"collapsed\" }\nA --> B").line>0)
+}
+
+test "diagram.outline metadata stays separate from parent indices" {
+    let tree = example("---\nconfig:\n  treeView:\n    showIcons: true\n---\ntreeView-beta\n├── root/\n│   ├── edit.ts :::highlight icon(ts) ## editor\n│   └── view.ts")
+    assert(tree.error.is_empty() && tree.items[2].target=="0")
+    assert((tree.scene.labels.filter { l => l.text=="editor" }).len()==1)
+    let d = example("ishikawa\nDelay\nSchedule\n  Change\n    Meeting\n      Overrun\n  Traffic")
+    assert(d.error.is_empty() && d.items[4].target=="3" && d.items[5].target=="1")
+}
+
+test "diagram.region aliases and named transitions" {
+    drawn_words("venn-beta\nset a[\"Red\"]\nset b[\"Blue\"]\nunion a,b[\"Purple\"]","Red Blue Purple")
+    drawn_words("cynefin-beta\ncomplex\n  \"Search\"\nclear\n  \"Use\"\ncomplex --> clear : \"Learned\"","Search Use Learned")
+    assert(example("cynefin-beta\ncomplex\ncomplex --> middle").line==3)
+    drawn_words("wardley-beta\nanchor Start [0.9,0.50]\nanchor Finish [0.9,0.63]","Start Finish")
+}
+
+test "diagram.railroad alternatives loops and quoted commas" {
+    drawn_words("railroad-ebnf-beta\nrow = first, { \",\" , ( apple | pear ) }, [ last ];\nfirst = ? a long,\n special sequence ?;","row , apple pear last long, special")
+    drawn_words("railroad-peg-beta\nCode <- Letter (Digit / Letter)* ;","Code Letter Digit")
+    assert(example("railroad-ebnf-beta\nrule = { missing;").line==2)
+    assert(example("railroad-peg-beta\nrule <- a / ;").line==2)
+}
+
+test "diagram.stadium self loop reserves room for its multiline caption" {
+    let d = example("flowchart TD\nA([Available]) -->|retry after the job finishes processing| A\nA --> B([Taken])")
+    assert(d.error.is_empty() && d.scene.edges[0].self_loop)
+    let .Some(r) = d.scene.edges[0].label_rect else { assert(false)
+        return }
+    assert(r.x>d.scene.nodes[0].rect.right())
+}
+
+test "diagram.quoted bidirectional captions do not become nodes" {
+    let d = example("graph BT\nA<--\"Send -- reply\"-->B")
+    assert(d.error.is_empty() && d.scene.nodes.len()==2 && d.scene.edges.len()==1)
+    assert(d.scene.edges[0].head_from==.Normal && d.scene.edges[0].head_to==.Normal)
+    assert(d.scene.edges[0].label_lines[0]=="Send -- reply")
+}
+
+test "diagram.previously declared group can be nested by reference" {
+    let d = example("graph TD\nsubgraph Child\nA --> B\nend\nsubgraph Parent\nChild\nC\nend\nC --> Child")
+    assert(d.error.is_empty() && d.scene.subgraphs[1].parent==.Some(mermaid.SubgraphId.of(0)))
+    assert(d.scene.subgraphs[0].rect.contains_rect(d.scene.subgraphs[1].rect,0.1))
+    assert(example("graph TD\nsubgraph Cycle\nCycle\nend").line>0)
+}

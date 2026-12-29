@@ -1,14 +1,30 @@
 namespace diagram
 
-// Two equal sets or five named domains. Explicit weights or transitions
-// need a different layout, so refuse them before emitting a partial chart.
+// Keep set identifiers separate from the headings printed in each region.
 fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let venn = d.kind=="venn-beta"
+    if venn && (a.rows.filter { r => r.text.starts_with("set ") && r.text.contains(":") }).len()==2 {
+        sized_sets(mut d,a,st,m)
+        return
+    }
+    if venn && (a.rows.filter { r => r.text.starts_with("set ") }).len()==3 {
+        triple_venn(mut d,a,st,m)
+        return
+    }
     let names: Vec<str> = if venn { [] } else { ["complex","complicated","chaotic","clear","confusion"] }
+    let headings = names.clone()
+    let transitions: Vec<Item> = []
     let entries: Vec<Vec<Item>> = Vec.filled(5,[])
     let active: u64 = 5
     let seen: Set<str> = Set.new()
     let title = ""
+    let title_at=a.rows[0].at
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            title=unquote(after(item.text,":"))
+            title_at=item.at
+        }
+    }
     let pt = st.font_pt
     let pitch = pt*1.5
     for i in 1..a.rows.len() {
@@ -16,37 +32,65 @@ fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         let s = r.text
         if i==1 && s.starts_with("title ") {
             title = after(s," ")
+            title_at=r.at
             continue
         }
         if venn && s.starts_with("set ") && names.len()<2 {
-            let key = after(s," ")
-            if !block_id(key) || !seen.insert(key.clone()) || seq_width(key,m,pt)>120.0 {
+            let .Some(set) = named_axis(after(s," "),r.at) else {
+                problem(mut d,r.at.line,"expected a set name and optional quoted label")
+                return
+            }
+            let key = set.id.clone()
+            if !seen.insert(key.clone()) || seq_width(set.text,m,pt)>120.0 {
                 problem(mut d,r.at.line,"expected a short unique set name")
                 return
             }
             active = names.len()
             names.push(key)
+            headings.push(set.text.clone())
             continue
         }
         if venn && s.starts_with("union ") && names.len()==2 && active==1 {
-            let ids = after(s," ").split(",")
+            let ids = before(after(s," "),"[").split(",")
+            let label = ""
+            if s.contains("[") {
+                let .Some(area) = named_axis("area[${after(s,"[")}",r.at) else {
+                    problem(mut d,r.at.line,"expected a quoted intersection label")
+                    return
+                }
+                label = area.text.clone()
+                if seq_width(label,m,pt)>104.0 { problem(mut d,r.at.line,"intersection label too wide")
+                    return }
+            }
             if ids.len()!=2 || !seen.contains(ids[0].trim()) || !seen.contains(ids[1].trim()) || ids[0].trim()==ids[1].trim() {
                 problem(mut d,r.at.line,"expected the two named sets")
                 return
             }
             active = 2
             names.push("")
+            headings.push(label)
             continue
         }
         if !venn && names.contains(s) && seen.insert(s.clone()) {
             for k in 0..names.len() { if names[k]==s { active = k } }
             continue
         }
+        if !venn && s.contains("-->") && !s.starts_with("\"") {
+            let from = before(s,"-->")
+            let to = before(after(s,"-->"),":")
+            let label = unquote(after(s,":"))
+            if !names.contains(from) || !names.contains(to) || transitions.len()>=100 || seq_width(label,m,pt)>600.0 {
+                problem(mut d,r.at.line,"expected a transition between named domains")
+                return
+            }
+            transitions.push(Item { role:"edge",id:from,target:to,at:r.at,text:label })
+            continue
+        }
         let raw = if venn && s.starts_with("text ") { after(s," ") } else if !venn { s.clone() } else { "" }
         let label = unquote(raw)
-        let limit: f32 = if !venn { 262.0 } else if active==2 { 92.0 } else { 152.0 }
+        let limit: f32 = if !venn { 4096.0 } else if active==2 { 92.0 } else { 152.0 }
         if active>=names.len() || !raw.starts_with("\"") || !raw.ends_with("\"") || label.is_empty() || label.contains("\"") ||
-            label.contains("\\") || seq_width(label,m,pt)>limit || (entries[active].len()+2).to_f32()*pitch>158.0 {
+            label.contains("\\") || seq_width(label,m,pt)>limit || entries[active].len()>=100 || (venn && (entries[active].len()+2).to_f32()*pitch>158.0) {
             problem(mut d,r.at.line,"expected a short quoted item in a region")
             return
         }
@@ -58,7 +102,23 @@ fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     }
     d.scene.width = 660.0
     d.scene.height = if venn { 408.0 } else { 588.0 }
-    caption(mut d,m,a.rows[1].at,title,330.0,8.0,st.text,true)
+    caption(mut d,m,title_at,title,330.0,8.0,st.text,true)
+    let heights = [166.0f32,166.0,166.0]
+    if !venn {
+        for i in 0..entries.len() {
+            let h = pitch+12.0
+            for item in mut entries[i] {
+                let lines = measure(item.text,m,pt,286.0)
+                if lines.w>286.0 { problem(mut d,item.at.line,"domain item too wide")
+                    return }
+                item.text = std.text.join(lines.lines,"\n")
+                h+=pitch*lines.lines.len().to_f32()
+            }
+            let row:u64 = if i==4 { 1 } else if i<2 { 0 } else { 2 }
+            heights[row]=std.num.max(heights[row],h)
+        }
+        d.scene.height = 90.0+heights[0]+heights[1]+heights[2]
+    }
     let dark = luminance(st.surface)<0.3
     for i in 0..names.len() {
         let c = series_color(i,dark)
@@ -76,16 +136,155 @@ fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             y = 222.0-(entries[i].len()+1).to_f32()*pitch/2.0
         } else {
             x = if i==4 { 330.0 } else if i%2==0 { 170.0 } else { 490.0 }
-            y = if i==4 { 224.0 } else if i<2 { 50.0 } else { 398.0 }
+            let row:u64 = if i==4 { 1 } else if i<2 { 0 } else { 2 }
+            y = 50.0
+            for j in 0..row { y+=heights[j]+8.0 }
             let shade = over_page(color.Rgba { r:c.r,g:c.g,b:c.b,a:0.14 },st.surface)
-            box(mut d,x-156.0,y,312.0,166.0,shade,10.0)
+            box(mut d,x-156.0,y,312.0,heights[row],shade,10.0)
             y+=8.0
         }
-        caption(mut d,m,a.rows[0].at,names[i],x,y,st.text,true)
+        caption(mut d,m,a.rows[0].at,headings[i],x,y,st.text,true)
         for item in entries[i] {
             y+=pitch
-            caption(mut d,m,item.at,item.text,x,y,st.text,false)
+            for line in item.text.split("\n") {
+                caption(mut d,m,item.at,line,x,y,st.text,false)
+                y+=pitch
+            }
+            y-=pitch
             d.items.push(item.clone())
         }
     }
+    // Put the transitions below the domains so even diagonal links
+    // leave the central list readable.
+    let top = d.scene.height
+    for edge in transitions {
+        let mid = top+pt*0.68
+        let width = pt*9.0
+        caption(mut d,m,edge.at,edge.id,width/2.0+8.0,top,st.text,false)
+        segment(mut d,width+10.0,mid,width+42.0,mid,st.line)
+        let _ = arrow(mut d.scene,mermaid.Pt.new(width+46.0,mid),true,-1.0,st.line)
+        caption(mut d,m,edge.at,edge.target,width*1.5+50.0,top,st.text,false)
+        caption(mut d,m,edge.at,edge.text,width*2.0+64.0+seq_width(edge.text,m,pt)/2.0,top,st.muted,false)
+        d.items.push(edge.clone())
+        top+=pitch+6.0
+    }
+    d.scene.height = std.num.max(d.scene.height,top)
+}
+
+// The seven disjoint regions of three equal circles, indexed by membership.
+priv fn triple_venn<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let ids:Map<str,u64> = Map.new()
+    let names = Vec.filled(8,"")
+    let palette:Map<str,mermaid.NodeStyle> = Map.new()
+    let set_keys:Vec<str> = []
+    let sites = Vec.filled(8,a.rows[0].at)
+    let title = ""
+    let title_at=a.rows[0].at
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            title=unquote(after(item.text,":"))
+            title_at=item.at
+        }
+    }
+    let active:u64 = 0
+    for i in 1..a.rows.len() {
+        let r = a.rows[i]
+        let s = r.text
+        if s.starts_with("title ") { title = after(s," ")
+            continue }
+        let body = after(s," ")
+        if s.starts_with("style ") {
+            palette.insert(part(body),paint(after(body," ")))
+            continue
+        }
+        if s.starts_with("set ") {
+            let .Some(set) = named_axis(body,r.at) else { problem(mut d,r.at.line,"expected an unweighted set")
+                return }
+            if ids.contains(set.id) { problem(mut d,r.at.line,"duplicate set")
+                return }
+            active = 1u64<<ids.len()
+            ids.insert(set.id.clone(),active)
+            set_keys.push(set.id.clone())
+            names[active] = set.text.clone()
+        } else if s.starts_with("union ") {
+            active = 0
+            for key in before(body,"[").split(",") {
+                let bit = ids.get(key.trim()) ?? 0
+                if bit==0 || (active&bit)!=0 { problem(mut d,r.at.line,"expected distinct named sets")
+                    return }
+                active=active|bit
+            }
+            if active!=3 && active!=5 && active!=6 && active!=7 { problem(mut d,r.at.line,"expected two or three sets")
+                return }
+            if body.contains("[") { names[active] = unquote(before(after(body,"["),"]")) }
+        } else if active!=0 && s.starts_with("text ") && names[active].is_empty() {
+            names[active] = unquote(body)
+        } else { problem(mut d,r.at.line,"expected a set or overlap")
+            return }
+        sites[active] = r.at
+    }
+    d.scene.width = 660.0
+    d.scene.height = 568.0
+    caption(mut d,m,title_at,title,330.0,8.0,st.text,true)
+    for i in 0u64..3 {
+        let x = [230.0f32,430.0,330.0][i]
+        let y = if i==2 { 384.0f32 } else { 210.0 }
+        let style=palette.get(set_keys[i]) ?? mermaid.NodeStyle {}
+        let c=style.fill ?? series_color(i,luminance(st.surface)<0.3)
+        let fill=c
+        fill.a=0.18
+        box(mut d,x-160.0,y-160.0,320.0,320.0,fill,160.0)
+        ring(mut d,x,y,160.0,style.stroke ?? c)
+    }
+    for i in 1u64..8 {
+        let x=[0.0f32,175.0,485.0,330.0,330.0,232.0,428.0,330.0][i]
+        let y=[0.0f32,169.0,169.0,144.0,437.0,321.0,321.0,258.0][i]
+        if seq_width(names[i],m,st.font_pt)>86.0 { problem(mut d,sites[i].line,"overlap label too wide")
+            return }
+        caption(mut d,m,sites[i],names[i],x,y,st.text,true)
+    }
+}
+
+// Without an authored intersection, the sets are disjoint. Areas carry
+// the weights. Call out a minimum display radius whenever it changes one.
+priv fn sized_sets<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
+    let sets:Vec<Item> = []
+    let maximum:f64 = 0.0
+    for i in 1..a.rows.len() {
+        let r=a.rows[i]
+        if r.text.starts_with("title ") { continue }
+        let id=before(after(r.text," "),":")
+        let raw=after(r.text,":")
+        let value=std.num.parse_f64(raw) ?? 0.0
+        if !r.text.starts_with("set ") || !block_id(id) || !(value>0.0 && value<=1e150) ||
+            (!sets.is_empty() && sets[0].id==id) {
+            problem(mut d,r.at.line,"expected two distinct positive set sizes without an intersection")
+            return
+        }
+        maximum=std.num.max(maximum,value)
+        sets.push(Item { role:"set",at:r.at,id,text:raw,values:[value] })
+    }
+    if sets.len()!=2 { problem(mut d,a.header,"expected two sized sets")
+        return }
+    let x:f32=16.0
+    for i in 0..sets.len() {
+        let item=sets[i]
+        let scaled=120.0*std.f32.sqrt((item.values[0]/maximum).to_f32())
+        let radius=std.num.max(30.0,scaled)
+        let c=series_color(i,luminance(st.surface)<0.3)
+        let shade=c
+        shade.a=0.18
+        let note=if scaled<30.0 { "Minimum display size" } else { "" }
+        let width=std.num.max(radius*2.0,std.num.max(seq_width(item.id,m,st.font_pt),seq_width(note,m,st.font_pt))+14.0)
+        let mid=x+width/2.0
+        box(mut d,mid-radius,176.0-radius,2.0*radius,2.0*radius,shade,radius)
+        ring(mut d,mid,176.0,radius,c)
+        caption(mut d,m,item.at,item.id,mid,176.0-st.font_pt*0.675,st.text,true)
+        if !note.is_empty() { caption(mut d,m,item.at,note,mid,186.0+radius,st.muted,false) }
+        x+=width+24.0
+        d.items.push(item.clone())
+    }
+    d.scene.width=x
+    d.scene.height=316.0
+    heading(mut d,a,st,m)
 }

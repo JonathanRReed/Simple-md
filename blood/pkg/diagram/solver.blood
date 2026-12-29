@@ -168,7 +168,7 @@ fn shortcut(mut p: Paper,lines: Vec<mermaid.Stroke>,start: u64,from: u64,to: u64
     let h = if lines[start].kind==.Line { lines[start].p0.y==lines[start].p1.y } else { lines[start].p0.y==lines[start].ctrl.y }
     let run = std.f32.abs(along(direct.p0,h)-along(direct.p1,h))
     let rise = std.f32.abs(along(direct.p0,!h)-along(direct.p1,!h))
-    if rise>run*0.65 { return start }
+    if rise>run*0.65 || (rise>12.0 && run<140.0) { return start }
     direct.kind = .Line
     if !lane_free(mut p,direct,from,to) { return start }
     keep(mut p,direct)
@@ -187,8 +187,17 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     let n = s.nodes.len()
     let base = s.subgraphs.len()
     for node in s.nodes { if !reserve(mut p,node.rect) { return false } }
+    let titles = Vec.filled(base,false)
     for l in s.labels {
         let id = l.group.to_u64()
+        if id<base && (d.kind=="flowchart" || d.kind=="graph") {
+            if !titles[id] {
+                let area=s.subgraphs[id].title_rect
+                if !reserve(mut p,mermaid.Rect.new(l.x-5.0,area.y-4.0,l.w+10.0,area.h+8.0)) { return false }
+                titles[id]=true
+            }
+            continue
+        }
         if id>=base && id<base+n {
             let r = s.nodes[id-base].rect
             if !r.contains_rect(mermaid.Rect.new(l.x,l.y,l.w,l.h),0.5) { return false }
@@ -229,6 +238,13 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     if branch {
         for e in s.edges { p.ports.push((e.waypoints[0],e.waypoints[e.waypoints.len()-1])) }
     }
+    let flow = d.kind=="flowchart" || d.kind=="graph"
+    let fallback = flow || d.kind=="swimlane-beta"
+    let tree = n>=12 && flow
+    let incoming = Vec.filled(if tree { n } else { 0 },0u64)
+    if tree {
+        for e in s.edges { if e.to_subgraph is .None { incoming[e.to.index()]+=1 } }
+    }
     let cursor: u64 = 0
     while cursor<s.strokes.len() {
         let stroke = s.strokes[cursor]
@@ -245,7 +261,9 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         // A decision diamond needs curved exits on both branches so
         // either caption can be traced back to the same junction.
         let decision = from<n && s.nodes[from].shape==.Diamond && e.label_rect is .Some(_)
-        if !branch && !decision && !e.self_loop && ((d.kind.starts_with("C4") && !e.reversed) || d.kind=="flowchart" || d.kind=="graph") {
+        let bypass = base==0 && (d.kind=="flowchart" || d.kind=="graph") && (e.reversed || e.waypoints.len()>=7) &&
+            e.waypoints[0].x!=e.waypoints[e.waypoints.len()-1].x && e.waypoints[0].y!=e.waypoints[e.waypoints.len()-1].y
+        if !branch && !decision && !bypass && !(tree && to<n && incoming[to]>=4) && !e.self_loop && ((d.kind.starts_with("C4") && !e.reversed) || d.kind=="flowchart" || d.kind=="graph") {
             let next = shortcut(mut p,s.strokes,cursor-1,from,to)
             if next>=cursor { cursor = next
                 continue }
@@ -264,13 +282,22 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
                 } else {
                     let whole = stroke
                     whole.p1 = next.p1
-                    if !detour(mut p,whole) { return false }
+                    if !detour(mut p,whole) {
+                        // The layout already reserved a route through each rank.
+                        // Keep both halves when no cleaner local reroute fits.
+                        if !fallback { return false }
+                        keep(mut p,stroke)
+                        keep(mut p,next)
+                    }
                 }
                 continue
             }
         }
         if clear { keep(mut p,stroke) }
-        else if !detour(mut p,stroke) { return false }
+        else if !detour(mut p,stroke) {
+            if !fallback { return false }
+            keep(mut p,stroke)
+        }
     }
     if d.kind=="architecture-beta" { round_elbows(mut p) }
     s.strokes = move p.lines

@@ -91,8 +91,9 @@ record declaration and relation sites during parsing. The old word index
 is gone. Some ranges still identify a whole statement. Repeated members
 with identical text can share a site, and generated runs can use the header.
 `title` and `description` carry accessibility metadata. On error, inspect
-`line` and `error`. A syntax error can leave a prefix drawing. Show the source and error
-instead of rendering that prefix.
+`line` and `error`. Show the source and error together. The parser can retain
+nodes for diagnostics. A failed drawing has no paint operations and
+`diagram.svg` returns an empty string.
 
 The input cap is 262144 bytes, 8192 lines, 16384 bytes per line and 4096
 nonempty statement rows. Graphs allow 600 nodes and 1500 edges. The layout allows
@@ -114,8 +115,8 @@ markers. Its calendar
 loop has a 50000-day work budget. Some point and relation label searches scan
 earlier labels and have quadratic worst cases within the caps.
 
-Journey accepts plain steps, optional people, section headings and integer
-scores from 1 to 5. Block grids default to automatic columns. Each nested grid
+Journey keeps each original integer score. It plots scores outside 1 to 5
+at the nearest endpoint and labels the adjustment beside the step. Block grids default to automatic columns. Each nested grid
 can set its own column count. Spaces and spans occupy grid slots.
 C4 accepts context, container, component, deployment and dynamic headers.
 It supports named boundaries, deployment nodes, dotted aliases, forward
@@ -125,7 +126,7 @@ Architecture supports junctions, mixed axes, captions between dashes,
 group endpoints, row and column hints within one group and local symbols.
 Unknown architecture icons get a local placeholder and their name. The renderer never loads an icon pack. Layered and Dagre architecture requests rank services by graph depth and retain the declared ports.
 Requirements support forward references, directions, class styles and
-properties. Radar accepts three to eight axes, up to four curves in axis
+properties. Radar accepts three to eight axes, up to 32 curves in axis
 order and a positive maximum. Treemap accepts quoted positive leaves
 with up to eight levels of named groups.
 
@@ -139,21 +140,20 @@ the source. A family count alone says little about document coverage.
 | --- | --- |
 | json | One object with one scalar property per line, up to 32768 bytes |
 | yaml | Indented plain mappings without aliases, tags or imports |
-| treeView-beta | Indented file and directory names with an optional title |
-| ishikawa, ishikawa-beta | An effect, causes and one level of details |
-| info | The header alone identifies the local renderer |
+| treeView-beta | Indented names, tree branches, descriptions and highlighted rows |
+| ishikawa, ishikawa-beta | An effect and its causes. When they share the same indentation, details can nest. |
+| info | The header and optional showInfo identify the local renderer |
 | usecase-beta | Actors, named use cases and plain associations |
-| agentflow-beta | Simple named steps with square labels and directed links |
-| swimlane-beta | Named subgraphs and plain steps with directed links |
-| eventmodeling | Numbered tf frames with a kind and an entity |
-| venn-beta | Two equal sets with quoted text and an optional intersection |
-| cynefin-beta | Named domains and quoted items |
+| agentflow-beta | Named steps, common shapes, groups and collapsed groups |
+| swimlane-beta | Nested subgraphs, shapes and chained links |
+| eventmodeling | Numbered tf frames, data blocks and rf references to earlier frames |
+| venn-beta | Two or three equal sets, or two sized sets without an intersection |
+| cynefin-beta | Named domains, quoted items and a list of transitions |
 | wardley-beta | Anchors, components with coordinates and dependencies |
-| railroad-ebnf-beta | Named sequences of literals and references |
+| railroad-beta, railroad-ebnf-beta, railroad-peg-beta, railroad-abnf-beta | Sequences, grouped choices, optional paths and repetitions |
 
 The [mapping tests](data_tests.blood) also cover unsupported headers and
-resource syntax. ZenUML, c4-beta and non-EBNF railroad
-grammars return an error with the source line.
+resource syntax. ZenUML and c4-beta return an error with the source line.
 
 The page adapter maps literal label runs to source for selection and search.
 It passes the authored accessibility description to the picture when available.
@@ -202,9 +202,9 @@ the [fixture audit](fidelity.tsv), even when the omission is intentional.
 | `style`, `classDef`, `class`, `:::`, class diagram `cssClass` | Honored in part | Flowchart, class, ER, state, block and requirement nodes accept fills, strokes, widths, text color and bold weight. Direct paint takes priority. Groups accept a subset of the same colors. Selectors, inheritance, combined classes and inline typography are incomplete. |
 | `fill`, `stroke`, `color`, `border`, `stroke-width`, `font-weight`, `stroke-dasharray` | Honored in part | RGB, named and hex colors, simple solid borders, numeric widths, bold and a fixed dash pattern on box outlines. Arbitrary dash patterns and custom shape outlines are incomplete. |
 | `linkStyle` with zero-based indexes or `default` | Honored in part | Graph lines, normal arrowheads and captions use stroke, width, dash and text colors. Curve interpolation, edge classes and CSS cascades are incomplete. |
-| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. The background and edge label background accept overrides. Sequence notes use secondary colors. Groups use tertiary colors. Series and family-specific variables remain incomplete. |
+| `themeVariables` | Honored in part | Simple hex and named values for primaryColor, mainBkg, primaryBorderColor, nodeBorder, primaryTextColor, textColor, lineColor, clusterBkg and clusterBorder affect elements using those palette entries. Nested groups use a separate tint. On dark pages, the page color takes precedence over a diagram background. Light pages accept background overrides. Sequence notes use secondary colors. Groups use tertiary colors. Series and family-specific variables remain incomplete. |
 | `fontSize`, `nodeSpacing`, `rankSpacing` | Honored in part | Bounded numeric inputs with optional px suffix. Minimum gaps, dense layouts and family-specific measurements can override them. |
-| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. Without a theme the reader supplies its own colors. Neo, Redux and the colored variants have separate approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
+| `theme`, `look`, `handDrawnSeed` | Honored in part | Front matter and init directives select default, dark, neutral, forest or base. The reader supplies its own colors by default. Dark pages use dark variants or the page palette. Neo, Redux and the colored variants have separate approximate palettes. Hand-drawn strokes keep their endpoints and use a repeatable seed. |
 | `fontFamily`, `themeCSS`, `htmlLabels: true` | Not wanted | Ignored, and the diagram still draws. The page sets the appearance and font. The painter draws text and paths. It cannot apply a browser stylesheet, load a font or host HTML. |
 | `layout`, `defaultRenderer`, ELK, Dagre, grid placements, gaps, stacking, line hops, alignment, corner radius and layout seeds | Not honored | The engine has its own placement algorithms. Explicit directions work where listed below. The engine does not reproduce other layout engines. |
 | `useMaxWidth`, viewport height and responsive scaling | Not wanted | The reader owns zoom and horizontal scrolling. The fit test measures a separate 720 by 480 point panel. |
@@ -237,20 +237,20 @@ substitution and display scale need separate checks in the reader.
 | Quadrant | Axis and quadrant names, coordinates, point classes, inline radius, color, stroke width and stroke color | Label offsets and canvas configuration |
 | Radar | Axes, curves, maximum, ticks, circular graticule and visible legend | Other graticules, scale factors, curve tension, strokes, opacity, fonts, legend placement and margins |
 | Treemap | Nested group headings, totals and proportional areas. The canvas grows to fit small labels. | Extreme weight ratios, custom class colors, format strings and padding |
-| Sankey | Weighted flows to adjacent stages and totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
+| Sankey | Weighted flows, bypasses below intermediate stages and optional totals | linkColor, nodeAlignment, labelStyle, node colors, dimensions, value format and spacing |
 | Packet | Contiguous 32-bit rows, inclusive ranges, relative +N lengths and multiline field labels | Configurable bit order, row length, numbering, block colors and font settings |
 | Kanban | Column and card order, assigned names, tickets and priorities on cards | Priority colors, active ticket links, alternate card shapes and column width |
-| Tree view | Indentation and title | Highlight classes, icon maps, icon overrides, line and label settings |
-| Ishikawa | Effect, causes and one level of details | Deeper hierarchies, custom spacing and colors |
+| Tree view | Indentation, title, descriptions and highlight | Other classes, icon maps, icon overrides, line and label settings |
+| Ishikawa | Causes at the same indentation as the effect can have nested details | Custom spacing and colors |
 | Info | Local renderer identification | Upstream runtime information does not describe this app. |
 | Use case | Actors, named cases and basic associations | Per-element colors, edge IDs, styles, animation and length |
-| Agent flow | Simple steps, labels and directed connections | Specialized shapes, layout algorithms, curves, theme keys, connector metadata and animation |
-| Swimlane | Named groups and plain steps | Full lane positioning, handoff decorations and styling |
-| Event modeling | Numbered frames and entity labels | Swimlane layout and custom frame styles |
-| Venn | Two equal sets and a labeled intersection | Custom set sizes, regions, styles and more sets |
-| Cynefin | Named domains and quoted items | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
-| Wardley | Anchors, component positions and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
-| Railroad | Named EBNF sequences | PEG, ABNF, grouped choices, custom symbol styles and theme configuration |
+| Agent flow | Grouped steps, labels, decisions and directed connections | Other shapes, layout algorithms, curves, theme keys, connector metadata and animation |
+| Swimlane | Aligned bands, handoffs and chained steps | Complex nesting, handoff decorations and styling |
+| Event modeling | Numbered frames, data and references | Swimlane layout and custom frame styles |
+| Venn | Two or three equal sets and labeled overlaps. Two disjoint sets can specify sizes. | Weighted intersections and more than three sets |
+| Cynefin | Named domains, quoted items and a list of transitions | Domain fills, dimensions, descriptions, boundary and arrow styling, seed and typography |
+| Wardley | Anchors, component positions, pipelines and dependencies | Stage widths, dual labels, label offsets, evolution and custom canvas size |
+| Railroad | Named constructors, EBNF and PEG sequences, grouped choices and loops, ABNF numeric terminals and simple repeats | Bounded ABNF repeats, ungrouped EBNF choices, escape sequences and custom symbols |
 
 ## Content checks
 
@@ -386,3 +386,79 @@ done
 uv run --offline --python "$HOME/.local/bin/python3.12" --with shapely --with svg.path --with pillow python -B replay.py score open closed
 .run/native --damage .run/open-*.mmd .run/closed-*.mmd
 ```
+
+## Fourth public comparison
+
+I froze [the first sample](fourth/first.tsv), [development cases](fourth/develop.tsv)
+and [the final sample](fourth/last.tsv) at `1051c7a1`. Each row gives the split,
+family, project, repository license, pinned URL, zero-based block number and
+SHA-256 of the source bytes. For a standalone Mermaid file the block number is
+zero. The 450 hashes are distinct. Each sample has 150 cases across Pele's
+33 families. I reserved one place per family and allocated the other 117 in
+proportion to the mix in 437 distinct Markdown diagrams from public projects.
+The mix favors infrastructure and developer tools. The rarer families include
+examples from Mermaid's own test suites.
+
+| Sample | Blood drawn | Blood clean | Pele drawn | Pele clean | Blood word flags |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First, before changes | 132 | 77 | 150 | 68 | 7 |
+| First, after changes | 149 | 97 | 150 | 68 | 1 |
+| Final, once | 137 | 92 | 150 | 79 | 13 |
+
+The Linux probe at `9c666b98` drew 24 families in the final sample. Pele drew
+all 33. The [geometry check](geometry.py) counts text below nine points when
+fitted to a 720 by 480 panel. The [word check](words.py) counts occurrences
+Pele showed that Blood missed in paired drawings. It can flag line breaks,
+dates on different tick intervals and markup. Neither check establishes that
+a picture conveys the whole source.
+
+### Second round
+
+The previous final sample became development material. At `e5417e77` I froze
+[150 more examples](fourth/second4.tsv) in the same proportions and chose
+[20 pairs](fourth/pairs.txt) by seed before any renderer changes. On Linux,
+`70c959be` drew all 450 previous examples. In the new sample, run once,
+Blood drew 144 across 28 families and Pele drew 150 across 33. I preferred
+Pele in 14 of the 20 pairs after viewing both themes. Blood missed two
+titles and cut off a quoted point label at its colon.
+
+The original checker applies the nine-point fit rule only to Blood.
+I kept those scores and counted both ways on the same output.
+
+| New sample | Blood clean | Pele clean |
+| --- | ---: | ---: |
+| Original check | 109 | 72 |
+| Geometry alone | 140 | 72 |
+| Geometry and nine-point fit for both | 109 | 59 |
+
+Pele's fit estimate uses its SVG viewBox and text sizes, with a 16-point
+default. Both sides use the same 720 by 480 panel. The estimates do not
+measure the native reader.
+
+### Third round
+
+I froze [the next 150](fourth/third4.tsv) and [the 30 review numbers](fourth/pairs3.txt)
+at `5ccb83d9`. On the new sample, `0a3afac0` drew 139 and Pele drew 150.
+I preferred Pele in 19 of 30 shuffled pairs. These are my own choices after
+seeing both themes. I could recognize some rendering styles.
+
+| New sample | Blood clean | Pele clean |
+| --- | ---: | ---: |
+| Original check | 91 | 92 |
+| Geometry alone | 125 | 92 |
+| Geometry and nine-point fit for both | 91 | 73 |
+
+The [label check](fourth/labels.py) reads a folder of saved `sheet-*.mmd`
+files with their adjacent probe JSON, Pele model and all three SVGs.
+Run `python3 fourth/labels.py DIRECTORY ...` after generating the outputs.
+The checker reports labels missing from the scene or either SVG theme.
+It accepts a line error with no labels and two empty exports as a marked
+fallback. Run `python3 fourth/label_tests.py` for the quoted-colon and
+wrapping regressions.
+
+This check caught the cut-off quadrant name and two missing titles in the
+previous release probe. On all five samples it found no missing normalized
+labels in the new drawings. It checks distinct alphanumeric content, ignores
+punctuation and cannot prove correct placement, repetition or completeness
+when both parsers miss a declaration. Keep the occurrence and geometry
+checks as separate evidence.

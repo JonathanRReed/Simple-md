@@ -338,3 +338,105 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
     }
     point(p.horizontal,along_size,across)
 }
+
+// Keep the reserved slots for a bypass on one axis if its neighbors
+// allow it. Respect the order on every rank, including other bypasses.
+fn flow_columns(mut p: Plane,real: u64,size: mermaid.Pt) -> mermaid.Pt {
+    if real<2 || p.edges.is_empty() { return size }
+    let simple = for layer in p.layers { if layer.len()>1 { break false } } else { true }
+    if simple { return size }
+    // A single chain with feedback has one forward slot per rank.
+    // Put the shortest returns next to it, so outer ones can pass
+    // the inner captions without weaving through the chain.
+    let chain=true
+    let span:f32=0.0
+    for layer in p.layers {
+        let count:u64=0
+        for id in layer {
+            let node=p.nodes[id]
+            if node.returning { continue }
+            count+=1
+            span=std.num.max(span,node.across+2.0*node.apron)
+        }
+        if count!=1 { chain=false
+            break }
+    }
+    if chain {
+        let returns:Vec<(u64,u64)> = []
+        for i in 0..p.edges.len() {
+            let e=p.edges[i]
+            if e.reverse && !e.middle.is_empty() { returns.push((e.middle.len(),i)) }
+        }
+        if returns.len()>=2 && returns.len()<=8 {
+            returns.sort()
+            for v in mut p.nodes { v.x=span/2.0 }
+            for (_,i) in returns {
+                let w:f32=0.0
+                for k in p.edges[i].middle { w=std.num.max(w,p.nodes[k].across) }
+                span+=28.0+w/2.0
+                for k in p.edges[i].middle { p.nodes[k].x=span }
+                span+=w/2.0
+            }
+            return point(p.horizontal,along(size,p.horizontal),span)
+        }
+    }
+    let prior=Vec.filled(p.nodes.len(),std.u64.MAX)
+    let next=prior.clone()
+    for layer in p.layers {
+        for j in 1..layer.len() {
+            prior[layer[j]]=layer[j-1]
+            next[layer[j-1]]=layer[j]
+        }
+    }
+    for e in p.edges {
+        if e.middle.len()<3 { continue }
+        let lo:f32=0.0
+        let hi=along(size,!p.horizontal)
+        let target:f32=0.0
+        for i in e.middle {
+            let v=p.nodes[i]
+            let half=v.across/2.0
+            target+=v.x
+            if prior[i]!=std.u64.MAX {
+                let a=p.nodes[prior[i]]
+                lo=std.num.max(lo,a.x+a.across/2.0+a.apron+half+16.0)
+            } else { lo=std.num.max(lo,half) }
+            if next[i]!=std.u64.MAX {
+                let z=p.nodes[next[i]]
+                hi=std.num.min(hi,z.x-z.across/2.0-half-16.0)
+            } else { hi=std.num.min(hi,along(size,!p.horizontal)-half) }
+        }
+        if hi<lo { continue }
+        let center=std.num.clamp(target/e.middle.len().to_f32(),lo,hi)
+        for i in e.middle { p.nodes[i].x=center }
+    }
+
+    // Connected components include dummy vertices for labels and bends.
+    // Move each component as a unit to preserve every local clearance.
+    let seen=Vec.filled(p.nodes.len(),false)
+    let queue:Vec<u64>=[]
+    let offset:f32=0.0
+    for root in 0..real {
+        if seen[root] { continue }
+        queue.clear()
+        queue.push(root)
+        seen[root]=true
+        let at:u64=0
+        let left:f32=1e15
+        let right:f32=0.0
+        while at<queue.len() {
+            let v=p.nodes[queue[at]]
+            at+=1
+            left=std.num.min(left,v.x-v.across/2.0)
+            right=std.num.max(right,v.x+v.across/2.0+v.apron)
+            for id in v.up { if !seen[id] { queue.push(id)
+                seen[id]=true } }
+            for id in v.down { if !seen[id] { queue.push(id)
+                seen[id]=true } }
+        }
+        if queue.len()==p.nodes.len() { return size }
+        for id in queue { p.nodes[id].x+=offset-left }
+        offset+=right-left+52.0
+    }
+    point(p.horizontal,along(size,p.horizontal),offset-52.0)
+}

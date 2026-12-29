@@ -19,6 +19,7 @@ struct Event {
     op: str = ""
     number: str = ""
     wrap: bool = false
+    nowrap: bool = false
     tint: Option<color.Rgba> = .None
 }
 
@@ -69,8 +70,8 @@ fn seq_text(s: str) -> str {
 }
 
 fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
-    let t = r.text
-    let cmd = part(t)
+    let t = if r.text.ends_with(";") && !r.text.contains("#") && !r.text.contains("&") { r.text[0..r.text.len()-1].trim() } else { r.text.clone() }
+    let cmd = part(t).lower()
     let body = after(t," ")
     let at = r.at
     if cmd=="autonumber" {
@@ -127,21 +128,26 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
         return
     }
     if cmd=="title" || cmd=="title:" { d.title = body.clone()
-        q.events.push(Event { at,kind:"title",text:body.clone() })
+        q.events.push(Event { at,kind:"title",text:clean(body) })
         return }
     if cmd=="properties" || cmd=="links" || cmd=="link" { return }
     let head = before(t,":")
     let body_text = after(t,":")
     let text = seq_text(body_text)
-    if cmd=="note" || cmd=="Note" || cmd=="NOTE" {
-        let mode = part(after(head," "))
-        let who = if mode=="over" { after(head,"over ") } else { after(head," of ") }
+    if cmd=="note" {
+        let mode = part(after(head," ")).lower()
+        let tail = after(after(head," ")," ")
+        if mode!="over" && ((mode!="right" && mode!="left") || part(tail).lower()!="of") {
+            problem(mut d,at.line,"expected over, left of or right of")
+            return
+        }
+        let who = if mode=="over" { tail.clone() } else { after(tail," ") }
         let ids = who.split(",")
         if who.is_empty() { problem(mut d,at.line,"expected note participants")
             return }
         let src = actor(mut q,ids[0].trim(),at)
         let dst = actor(mut q,ids[ids.len()-1].trim(),at)
-        q.events.push(Event { at,kind:"note",src,dst,op:mode.clone(),text:move text })
+        q.events.push(Event { at,kind:"note",src,dst,op:mode.clone(),text:move text,nowrap:body_text.starts_with("nowrap:") })
         return
     }
     let .Some(span) = message_op(head) else { problem(mut d,at.line,"expected a message arrow")
@@ -155,11 +161,16 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
     let op = head[span.start..span.end].clone()
     let num = if q.numbered { decimal(std.f64.round(q.counter*1000000.0)/1000000.0) } else { "" }
     if q.numbered { q.counter+=q.step }
-    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num,wrap:body_text.starts_with("wrap:") })
+    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num,wrap:body_text.starts_with("wrap:"),nowrap:body_text.starts_with("nowrap:") })
 }
 
 fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let q = Sequence {}
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            q.events.push(Event { at:item.at,kind:"title",text:clean(after(item.text,":")) })
+        }
+    }
     for key in ["diagramMarginX","diagramMarginY"] {
         let .Some(value) = a.options.lookup(key) else { continue }
         let .Some(n) = number(value) else { continue }
@@ -177,6 +188,7 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     if q.actors.is_empty() { problem(mut d,a.header,"expected a participant")
         return }
     if !q.frames.is_empty() { problem(mut d,a.rows[a.rows.len()-1].at.line,"expected end") }
+    order_boxes(mut q)
     for p in q.actors { d.items.push(Item { role:"node",at:p.at,id:p.id.clone(),text:p.name.clone() }) }
     for k in 0..q.events.len() {
         let e = q.events[k]
@@ -201,5 +213,93 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         let _ = multiline(mut d,m,item.at,text,8.0+w/2.0,y+6.0,st.text,st.font_pt,2900)
         d.scene.height = y+st.font_pt*1.35+22.0
         d.scene.width = std.num.max(d.scene.width,w+16.0)
+    }
+}
+
+// Only move complete participant boxes. Preserve the declaration order
+// inside every box and leave the ordered list of messages untouched.
+priv fn order_boxes(mut q: Sequence) {
+    let n=q.actors.len()
+    if n<3 || n>96 { return }
+    let boxes:Vec<(u64,u64)>=[]
+    let owner=Vec.filled(n,n)
+    for event in q.events {
+        if event.kind!="box" { continue }
+        if event.src>=event.dst || event.dst>n { return }
+        for k in event.src..event.dst {
+            if owner[k]!=n { return }
+            owner[k]=boxes.len()
+        }
+        boxes.push((event.src,event.dst))
+    }
+    if boxes.is_empty() { return }
+    for i in 0..n {
+        if owner[i]==n {
+            owner[i]=boxes.len()
+            boxes.push((i,i+1))
+        }
+    }
+    let position=Vec.filled(boxes.len(),0u64)
+    let order:Vec<u64>=[]
+    for i in 0..n {
+        let idx=owner[i]
+        let (start,_)=boxes[idx]
+        if start==i {
+            position[idx]=order.len()
+            order.push(idx)
+        }
+    }
+    let changed=false
+    for _ in 0..4 {
+        let improved=false
+        for i in 1..order.len() {
+            let a=order[i-1]
+            let b=order[i]
+            let gain:i64=0
+            for e in q.events {
+                if e.kind!="message" { continue }
+                let x=owner[e.src]
+                let y=owner[e.dst]
+                if x==y || (x==a && y==b) || (x==b && y==a) { continue }
+                if x==a || y==a {
+                    let other=if x==a { y } else { x }
+                    gain+=if position[other]>i { 1 } else { -1 }
+                }
+                if x==b || y==b {
+                    let other=if x==b { y } else { x }
+                    gain+=if position[other]<i-1 { 1 } else { -1 }
+                }
+            }
+            if gain>0 {
+                order[i-1]=b
+                order[i]=a
+                position[a]=i
+                position[b]=i-1
+                improved=true
+                changed=true
+            }
+        }
+        if !improved { break }
+    }
+    if !changed { return }
+    let actors=std.mem.take(mut q.actors)
+    let index=Vec.filled(n,0u64)
+    for j in order {
+        let (start,end)=boxes[j]
+        for i in start..end {
+            index[i]=q.actors.len()
+            q.actors.push(actors[i].clone())
+        }
+    }
+    for e in mut q.events {
+        if e.kind=="box" {
+            e.dst=index[e.dst-1]+1
+            e.src=index[e.src]
+        } else if e.kind=="message" || e.kind=="note" {
+            e.src=index[e.src]
+            e.dst=index[e.dst]
+        } else if e.kind=="activate" || e.kind=="deactivate" || e.kind=="create" || e.kind=="destroy" {
+            e.src=index[e.src]
+        }
     }
 }

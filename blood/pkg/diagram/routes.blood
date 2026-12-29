@@ -55,14 +55,16 @@ fn anchor(r: mermaid.Rect,shape: mermaid.NodeShape,h: bool,sign: f32,delta: f32)
             extent+=std.f32.sqrt(std.num.max(0.0,radius*radius-bend*bend))-radius
         },
         .Asymmetric => {
-            offset = 0.0
-            if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w) }
+            if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w)*(1.0-std.f32.abs(offset)/cross) }
         }
         .Trapezoid | .TrapezoidAlt | .Parallelogram | .ParallelogramAlt => {
-            if h { offset = 0.0 }
-            if h { extent-=0.5*std.num.min(r.h*0.25,r.w*0.2) }
+            if h {
+                let top = shape==.Trapezoid || (shape==.Parallelogram && sign<0.0) || (shape==.ParallelogramAlt && sign>0.0)
+                let slope: f32 = if top { -1.0 } else { 1.0 }
+                extent-=0.5*std.num.min(r.h*0.25,r.w*0.2)*(1.0+slope*offset/cross)
+            }
         }
-        .Hexagon => { offset = 0.0 }
+        .Hexagon => { if h { extent-=std.num.min(r.h*0.28,r.w*0.25)*std.f32.abs(offset)/cross } }
     }
     point(h,along(p,h)+sign*extent,along(p,!h)+offset)
 }
@@ -148,7 +150,14 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         }
         let r = b.rects[index/4]
         let across = if index%4>=2 { r.h } else { r.w }
-        let step = std.num.min(if g.multiplicities && face.len()>=3 { 44.0 } else { 16.0 },std.num.max(across*0.45,across-16.0)/std.num.max(1.0,(face.len()-1).to_f32()))
+        // Distribute ports inside the interval anchor() can actually use.
+        // Clamping a wider fan afterwards stacks its outer arrowheads.
+        let span = std.num.max(across*0.45,across-16.0)
+        if index/4<n {
+            let shape = g.nodes[index/4].shape
+            if shape!=.Rect && shape!=.Rounded && shape!=.Subroutine { span = across*0.45 }
+        }
+        let step = std.num.min(if g.multiplicities && face.len()>=3 { 44.0 } else { 16.0 },span/std.num.max(1.0,(face.len()-1).to_f32()))
         for k in 0..face.len() {
             let (_,idx) = face[k]
             offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step
@@ -233,6 +242,32 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let boundary = if h { if sign>0.0 { r.right() } else { r.x } } else if sign>0.0 { r.bottom() } else { r.y }
     let node = b.rects[id]
     let face = if h { if sign>0.0 { node.right() } else { node.x } } else if sign>0.0 { node.bottom() } else { node.y }
+    if !h && g.flowchart {
+        // A top or bottom port faces its own column. Cross there when
+        // the column is clear instead of routing every port to one edge.
+        let title=s.subgraphs[parent-g.nodes.len()].title_rect
+        let clear=for child in b.children[parent] {
+            if child==id { continue }
+            let other=b.rects[child]
+            if other.x<=v+4.0 && other.right()>=v-4.0 && (other.center().y-face)*sign>0.0 { break false }
+        } else { true }
+        if clear && (boundary-u)*sign>0.0 {
+            let lane=v
+            if sign<0.0 && title.h>0.0 && v>title.x-8.0 && v<title.right()+8.0 {
+                lane=if v<title.center().x { title.x-12.0 } else { title.right()+12.0 }
+            }
+            if lane>r.x+4.0 && lane<r.right()-4.0 {
+                if lane!=v {
+                    let turn=title.bottom()+6.0
+                    if u>turn { bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
+                        u=turn }
+                    else { lane=v }
+                }
+                bend(mut s,h,u,lane,boundary,lane,stroke.group,stroke)
+                return point(h,boundary,lane)
+            }
+        }
+    }
     if (boundary-face)*sign<group_padding(b,parent)+6.0 { return p }
     if h {
         // Unequal widths alone do not justify a trip around the group.
@@ -241,7 +276,15 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
             let other = b.rects[sibling]
             if other.y<=v && other.bottom()>=v && (other.center().x-face)*sign>0.0 { break false }
         } else { true }
-        if open { return p }
+        if open {
+            // Finish crossing the group before bending to the outer
+            // label. A diagonal here can cut back through earlier rows.
+            if g.flowchart && t.reverse && (boundary-u)*sign>24.0 {
+                bend(mut s,h,u,v,boundary,v,stroke.group,stroke)
+                return point(h,boundary,v)
+            }
+            return p
+        }
     }
     // Leave the bounding rectangle before turning past a sloping face.
     if (face-u)*sign>0.1 {
@@ -254,15 +297,24 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     lanes[slot]+=1
     // Use the nearer free corridor. Its upper lane sits below the
     // title, above every child, with the same inset as the lower lane.
-    let top = h && v<node.center().y && (lanes[slot]==1 || (!g.icons.is_empty() && node.y<r.center().y))
+    let top = h && (if g.flowchart { v<r.center().y } else { v<node.center().y && (lanes[slot]==1 || (!g.icons.is_empty() && node.y<r.center().y)) })
     let lane = if top {
-        let edge = r.bottom()
-        for child in b.children[parent] { edge = std.num.min(edge,b.rects[child].y) }
-        edge-10.0
+        // Use the gap above this row when it reaches the boundary.
+        // The top of the whole group may lie behind another rank.
+        let edge = node.y
+        for child in b.children[parent] {
+            let other = b.rects[child]
+            if other.bottom()>=node.y-10.0 && other.y<edge { edge = other.y }
+        }
+        if g.flowchart {
+            for child in b.children[parent] { edge=std.num.min(edge,b.rects[child].y) }
+            edge-inset
+        } else { edge-10.0 }
     } else if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
     let reach: f32 = if !h && sign<0.0 && !g.icons.is_empty() {
         if lanes[slot]%2==1 { 12.0 } else { 36.0 }
     } else if lanes[slot]%2==1 { 30.0 } else { 12.0 }
+    if h && g.flowchart { reach=10.0 }
     let turn = u+sign*std.num.min(reach,std.f32.abs(boundary-u)/2.0)
     bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
     bend(mut s,h,turn,lane,boundary,lane,stroke.group,stroke)
@@ -299,6 +351,11 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             if e.to_subgraph is .None { fan[e.to.index()]+=1 }
         }
     }
+    let join = (d.kind=="flowchart" || d.kind=="graph") && n>=12
+    let incoming = Vec.filled(if join { n } else { 0 },0u64)
+    if join {
+        for e in g.edges { if e.to_subgraph is .None { incoming[e.to.index()]+=1 } }
+    }
     let offsets = ports(g,b)
     let loops = Vec.filled(base,0u64)
     let lanes = Vec.filled(g.groups.len()*3,0u64)
@@ -306,6 +363,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
     for i in 0..g.edges.len() {
         let e = g.edges[i]
+        if d.kind=="swimlane-beta" && b.children.is_empty() && lane_corner(mut d,g,b,i,text[i],st) { continue }
         let t = b.tracks[i].clone()
         let u = end_id(e,true,n)
         let v = end_id(e,false,n)
@@ -333,8 +391,8 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let col = style.stroke ?? st.line
         let stroke = mermaid.Stroke { p0:start,p1:end,group,kind:.Line,color:col,
             width:style.stroke_width ?? (if e.line==.Thick { 2.5 } else { st.stroke_width }),
-            dash_period:if e.line==.Dotted || (style.dashed ?? false) { 5.0 } else { 0.0 } }
-        if !t.looped && t.points.len()>1 { align_track(mut t,start,end) }
+            dash_period:if e.line==.Dotted || (style.dashed ?? false) { 10.0 } else { 0.0 } }
+        if !t.looped && t.points.len()>1 && (!g.flowchart || !g.groups.is_empty()) { align_track(mut t,start,end) }
         let r = t.label
         let has = r.h>0.0 && e.line!=.Invisible
         if e.line!=.Invisible {
@@ -342,6 +400,19 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             let er = d.kind=="erDiagram"
             let first = cap(mut d,e.head_from,start,side,sign,col,relation_space(before(op,"--"),er))
             let last = cap(mut d,e.head_to,end,side,back,col,relation_space(after(op,"--"),er))
+            // When a branch leaves one slope and bends across the nose
+            // of a diamond, first take it clear of the entire outline.
+            if !t.looped && !t.points.is_empty() && u<n && g.nodes[u].shape==.Diamond {
+                let face = b.rects[u]
+                let delta = along(t.points[0],!h)-along(first,!h)
+                if delta*a<0.0 {
+                    let tip = along(face.center(),h)+sign*((if h { face.w } else { face.h })/2.0+2.0)
+                    if (tip-along(first,h))*sign>0.0 && (along(t.points[0],h)-tip)*sign>2.0 {
+                        bend(mut d.scene,h,along(first,h),along(first,!h),tip,along(first,!h),group,stroke)
+                        first = point(h,tip,along(first,!h))
+                    }
+                }
+            }
             if g.multiplicities && !t.looped && std.f32.abs(along(end,h)-along(start,h))>=100.0 {
                 // Leave a short straight stem for a number beside the marker.
                 let stem=std.num.max(26.0,st.font_pt*1.5+8.0)
@@ -406,6 +477,9 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                 path.push(q)
             } else {
                 let entry = last
+                let stem = join && v<n && incoming[v]>=4 && t.points.len()>1 && g.groups.is_empty() &&
+                    (along(last,h)-along(t.points[t.points.len()-1],h))*sign>12.0
+                if stem { last=point(h,along(last,h)-sign*9.0,along(last,!h)) }
                 if !g.groups.is_empty() {
                     current = group_exit(mut d.scene,b,g,t,u,first,sign,stroke,mut lanes)
                     last = group_exit(mut d.scene,b,g,t,v,last,back,stroke,mut lanes)
@@ -481,6 +555,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     stroke.p1 = last
                     d.scene.strokes.push(stroke)
                 } else { bend(mut d.scene,h,along(current,h),along(current,!h),along(last,h),along(last,!h),group,stroke) }
+                if stem { bend(mut d.scene,h,along(last,h),along(last,!h),along(entry,h),along(entry,!h),group,stroke) }
             }
             path.push(point(side,along(end,side)+back*20.0,along(end,!side)))
         }

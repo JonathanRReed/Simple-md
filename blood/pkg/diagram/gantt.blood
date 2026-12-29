@@ -18,6 +18,20 @@ fn date(s: str) -> Option<f64> {
 
 fn finish(s: str,start: f64) -> Option<f64> {
     if date(s) is .Some(v) { return .Some(v) }
+    if s.ends_with("y") {
+        let years = std.num.parse_i64(s[0..s.len()-1]) ?? { return .None }
+        if years<0 || years>9999 { return .None }
+        let day = std.f64.floor(start)
+        let parts = iso(day.to_i64()).split("-")
+        if parts.len()!=3 { return .None }
+        let year = (std.num.parse_i64(parts[0]) ?? 0)+years
+        let next = date("$year-${parts[1]}-${parts[2]}") ?? {
+            if parts[1]!="02" || parts[2]!="29" { return .None }
+            date("$year-02-28") ?? { return .None }
+        }
+        return .Some(next+(start-day))
+    }
+    if s.ends_with("min") { if number(s[0..s.len()-3]) is .Some(v) { return .Some(start+v*(1.0/1440.0)) } }
     if s.ends_with("ms") { if number(before(s,"ms")) is .Some(v) { return .Some(start+v/86400000.0) } }
     if s.ends_with("s") { if number(s[0..s.len()-1]) is .Some(v) { return .Some(start+v/86400.0) } }
     if s=="0" { return .Some(start) }
@@ -144,14 +158,30 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         let needed = width.to_f64()*(hi-lo)/length
         if needed<limit.to_f64() { span = std.num.max(span,needed.to_f32()+0.25) }
     }
+    // A single row of weekly labels needs more width than the default
+    // plot. Use real calendar months for medium-term release plans.
+    if cal.months==0 && cal.every==0 && cal.seconds==0 && cal.millis==0 && hi-lo>=365.0 && hi-lo<=540.0 {
+        cal.months=2
+    }
+    let step = calendar_step(cal,hi-lo)
+    if step==7.0 || cal.months>0 || (step==2.0 && hi-lo>=12.0) {
+        let gap = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
+        let interval = if cal.months>0 { 28.0*cal.months.to_f64() } else { step }
+        span = std.num.max(span,std.num.min(1040.0,gap*((hi-lo)/interval).to_f32()))
+    }
     let axis = Scale { lo,hi,origin:gutter,span }
     // Reuse lanes within each section. Include outside labels in the
     // reserved interval so even short tasks can share a row safely.
     let lanes: Vec<f32> = []
     let base: u64 = 0
     let ti: u64 = 0
+    let section_open = false
     for task in mut tasks {
         if task.role=="section" {
+            // A section with only vertical markers still needs a row
+            // for its heading, even in compact mode.
+            if section_open && lanes.len()==base { lanes.push(0.0) }
+            section_open=true
             base = lanes.len()
             task.group = base.to_u32()
             continue
@@ -173,6 +203,7 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         lanes[row] = end+pad
         task.group = row.to_u32()
     }
+    if section_open && lanes.len()==base { lanes.push(0.0) }
     let bottom = 50.0+lanes.len().to_f32()*40.0
     d.scene.width = gutter+span+80.0
     d.scene.height = bottom+50.0

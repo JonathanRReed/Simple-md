@@ -1,0 +1,101 @@
+namespace diagram
+
+test "diagram.round two durations and clamped scores" {
+    let leap = date("2024-02-29") ?? 0.0
+    assert(finish("1y",leap)==date("2025-02-28"))
+    assert(finish("4y",leap)==date("2028-02-29"))
+    let d = example("journey\nA: 1000000000: Me,\nB: -1000000000:")
+    assert(d.error.is_empty() && d.items[1].values[0]== -1000000000.0)
+    assert((d.scene.labels.filter { l => l.text.contains("shown at") }).len()==2)
+    for l in d.scene.labels { assert(l.y>=0.0 && l.y+l.h<d.scene.height) }
+    drawn_words("info\nshowInfo","SimpleMD")
+    let flow = example("flowchart TD\nA <-.Other work.-> B")
+    assert(flow.error.is_empty() && flow.scene.edges.len()==1)
+    assert(flow.scene.edges[0].head_from==.Normal && flow.scene.edges[0].head_to==.Normal)
+}
+
+test "diagram.class roles with spaces bind to the following entity" {
+    let d = example("classDiagram\nWorker \"1\" *--> \"main queue 1\" Queue")
+    assert(d.error.is_empty() && d.scene.nodes[1].key=="Queue")
+    assert((d.scene.labels.filter { l => l.text=="main queue 1" }).len()==1)
+}
+
+test "diagram.three set membership and wrapped domain text" {
+    assert(example("venn-beta\nset A\nset B\nset C\nunion A,D").line==5)
+    drawn_words("venn-beta\nset A\nset B\nset C\nunion A,C[\"AC\"]\nunion A,B,C[\"All\"]\nstyle C fill:#123456","A B C AC All")
+    drawn_words("cynefin-beta\ncomplex\n  \"A sentence that needs more room than one line of the domain can give it\"","sentence room line domain")
+}
+
+test "diagram.grouped agents boundaries and referenced data" {
+    assert(example("eventmodeling\ntimeframe 1 ui Buy [[Missing]]").line==2)
+    drawn_words("agentflow-beta\nconnector x[\"Client\"]\nglobal\na[Rule]\nend\nx --> a","Client Rule")
+    drawn_words("usecase-beta\nactor Jane <<Human>>\nsystemBoundary \"Desk\"\na(Read)\nb(View)\nend\nJane --> a\na ..> : include b","Jane Desk Read View include Human")
+    drawn_words("eventmodeling\ntimeframe 1 command Buy [[Order]]\ndata Order {\nprice: money\n}","Buy price money")
+    drawn_words("wardley-beta\ncomponent Store [0.4,0.7]\npipeline Store {\ncomponent Buy [0.2]\n}","Store Buy")
+}
+
+test "diagram.railroad named constructors are bounded and complete" {
+    drawn_words("railroad-beta\nword = sequence(terminal(\"open\"),optional(choice(nonterminal(\"id\"),special(\"any\"))));","word open id any")
+    assert(example("railroad-beta\nword = unknown(\"x\");").line==2)
+    assert(example("railroad-beta\nword = optional(terminal(\"x\"),terminal(\"y\"));").line==2)
+}
+
+test "diagram.sequence spacing keeps message type size" {
+    let style = mermaid.Style.light()
+    style.font_pt = 16.0
+    let src = "sequenceDiagram\n${"A->>B: Please load the latest version of this file\nB-->>C: Here is the updated copy of the document\n".repeat(8)}"
+    let d=render(src,style,mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty() && d.scene.width<1000.0 && d.scene.height<800.0)
+    for l in d.scene.labels { assert(l.font.size_pt>=16.0) }
+}
+
+test "diagram.rows share the full process width and align handoffs" {
+    let d=example("swimlane-beta LR\nsubgraph Sales\nx[Quote]\ny[Send]\nend\nsubgraph Client\nz[Read]\nend\nx --> y --> z")
+    assert(d.error.is_empty() && d.scene.subgraphs.len()==2)
+    let a=d.scene.subgraphs[0].rect
+    let b=d.scene.subgraphs[1].rect
+    assert(a.x==b.x && a.w==b.w && a.bottom()==b.y)
+    assert(d.scene.nodes[1].rect.center().x==d.scene.nodes[2].rect.center().x)
+}
+
+test "diagram.large forks allow full phrases and parallel arrivals" {
+    let src="flowchart TD\n"
+    for i in 0..6 { src.push("Start --> A$i[Ask for the next available record] --> B$i --> End\n") }
+    let d=example(src)
+    assert(d.error.is_empty() && d.scene.nodes[1].lines.len()<=3)
+    let tips:Vec<f32>=[]
+    for e in d.scene.edges {
+        if d.scene.nodes[e.to.index()].key!="End" { continue }
+        let x=e.waypoints[e.waypoints.len()-1].x
+        for other in tips { assert(std.f32.abs(other-x)>10.0) }
+        tips.push(x)
+    }
+    assert(tips.len()==6)
+}
+
+test "diagram.timeline styles replace literal markup and escaped newlines break rows" {
+    let d=example("timeline TD\ntitle **Notes**\nsection **Travel**\n_tomorrow_ : <b>Leave</b> <i>now</i><br>H<sub>2</sub>O")
+    assert(d.error.is_empty())
+    for l in d.scene.labels {
+        assert(!l.text.contains("<") && !l.text.contains("*") && !l.text.contains("_"))
+    }
+    assert((d.scene.labels.filter { l => l.text=="Leave" && l.font.weight==700 }).len()==1)
+    assert((d.scene.labels.filter { l => l.text=="now" && l.font.italic }).len()==1)
+    let f=example("graph TD\nA[\"First\\nSecond\"] --> B")
+    assert(f.scene.nodes[0].lines.len()==2 && f.scene.nodes[0].lines[1]=="Second")
+}
+
+test "diagram.weekly ticks and highlight extents" {
+    let d=example("gantt\nDates :2013-01-01, 42d")
+    assert((d.scene.labels.filter { l => l.text=="2013-02-10" }).len()==1)
+    let tree=example("treeView-beta\nDocuments/ :::highlight")
+    assert(tree.line==0)
+    for f in tree.scene.fills { if f is .Rect { x,w,.. } { assert(x+w<=tree.scene.width) } }
+}
+
+test "diagram.sized sets flag the minimum radius" {
+    let d = example("venn-beta\nset A:1000000\nset B:1")
+    assert(d.line==0 && d.items[1].values[0]==1.0)
+    assert((d.scene.labels.filter { l => l.text=="Minimum display size" }).len()==1)
+    drawn_words("usecase-beta\nactor A@{ business: true }\nactor B\nA --|> B\nnote for B \"Other\"","A B Other inherits")
+}

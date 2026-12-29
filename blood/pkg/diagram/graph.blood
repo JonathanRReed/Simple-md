@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    flowchart: bool = false
     layered_services: bool = false
     service_icon: f32 = 20.0
     service_padding: Option<f32> = .None
@@ -34,7 +35,31 @@ struct Graph {
 
 fn clean(text: str) -> str {
     if !text.contains("<") && !text.contains("&") { return unquote(text) }
-    unquote(text).replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+    let s=unquote(text).replace("<BR />","\n").replace("<BR/>","\n").replace("<BR>","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&nbsp;"," ").replace("&quot;","\"").replace("&apos;","'").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+    if !s.contains("&#") { return s }
+    let result=""
+    let start:u64=0
+    for i in 0..s.len() {
+        if s.byte(i)!=38 || !starts(s,i,"&#") { continue }
+        let j=i+2
+        let hex=starts(s,j,"x") || starts(s,j,"X")
+        if hex { j+=1 }
+        let radix:u64=if hex { 16 } else { 10 }
+        let value:u64=0
+        while j<s.len() && j-i<10 {
+            let b=s.byte(j).to_u64()
+            let digit=if b>=48 && b<=57 { b-48 } else if hex && b>=65 && b<=70 { b-55 }
+                else if hex && b>=97 && b<=102 { b-87 } else { break }
+            value=value*radix+digit
+            j+=1
+        }
+        if !starts(s,j,";") || value<32 || value>1114111 || (value>=55296 && value<=57343) { continue }
+        result.push(s[start..i])
+        std.text.push_scalar(mut result,value.to_u32())
+        start=j+1
+    }
+    result.push(s[start..s.len()])
+    result
 }
 
 fn vertex(mut g: Graph,key: str,label: str) -> u64 {
@@ -63,6 +88,18 @@ fn graph_layout<M: mermaid.TextMeasure>(move g: Graph,mut d: Drawing,a: Source,s
         if node.style.fill is .Some(fill) && fill.a<1.0 {
             node.style.fill = .Some(over_page(fill,if node.subgraph is .Some(_) { st.cluster_fill } else { st.surface }))
         }
+        // Preserve authored state text by moving its fill just far enough
+        // toward the contrasting pole, e.g. white lettering on bright red.
+        if g.state && node.style.text_color is .Some(fg) && node.style.fill is .Some(authored) && ink(fg,authored)!=fg {
+            let bg = authored
+            let tint = ink(bg,fg)
+            tint.a = 0.06
+            for _ in 0..24 {
+                bg = over_page(tint,bg)
+                if ink(fg,bg)==fg { break }
+            }
+            node.style.fill = .Some(bg)
+        }
         if node.label.len()>4096 || (node.label.contains("\n") && node.label.split("\n").len()>64) { problem(mut d,a.header,"expected a shorter label")
             return }
     }
@@ -87,7 +124,13 @@ fn entity(mut g: Graph,s: str) -> u64 {
     let alias = before(after(before(s,"{"),"["),"]")
     let text = if alias.is_empty() { if name.contains("~") { "$key<${before(after(name,"~"),"~")}>" } else { name.clone() } } else { alias.clone() }
     let i = vertex(mut g,key,text)
-    if !alias.is_empty() { g.nodes[i].label = clean(alias) }
+    // A note or relationship can introduce the bare ID before its declaration.
+    if !alias.is_empty() || name.contains("~") {
+        let old = g.nodes[i].label
+        let cut = old.find("\n") ?? old.len()
+        let heading = clean(text)
+        g.nodes[i].label = "$heading${old[cut..old.len()]}"
+    }
     i
 }
 
@@ -181,7 +224,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let id = mermaid.SubgraphId.of(g.groups.len())
             let parent: Option<mermaid.SubgraphId> = if ns.is_empty() { .None } else { .Some(ns[ns.len()-1]) }
             a.sites.insert(name.clone(),at)
-            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move label,parent })
+            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:clean(label),parent })
             ns.push(id)
             continue
         }
@@ -225,6 +268,21 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
                 if words.is_empty() { problem(mut d,at.line,"expected ER cardinalities and two entities")
                     break }
             }
+        }
+        if !er && words.len()>=4 && s.contains("\"") && !s.starts_with("class ") {
+            // A multiplicity may include a role and a count in one pair of quotes.
+            let joined: Vec<str> = []
+            let open = false
+            for word in words {
+                if open {
+                    joined[joined.len()-1].push(" $word")
+                    if word.ends_with("\"") { open = false }
+                } else {
+                    joined.push(word.clone())
+                    open = word.starts_with("\"") && !word.ends_with("\"")
+                }
+            }
+            words = move joined
         }
         if words.is_empty() { continue }
         let rel = words.len()>=3 && (words[1].contains("-") || words[1].contains("..") || (words.len()>=4 && words[1].starts_with("\"")))

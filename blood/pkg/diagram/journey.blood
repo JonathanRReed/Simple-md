@@ -1,10 +1,14 @@
 namespace diagram
 
-// Each column carries its own people. A repeated name needs no color key.
+// Each step has a column. Continue long journeys in panels with the same scale.
 fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let size = st.font_pt
     let step = size*1.4+10.0
-    let width: f32 = 116.0
+    let width: f32 = 102.0
+    let actors_by_name:Map<str,u64> = Map.new()
+    let names:Vec<str> = []
+    let legend:f32=0.0
+    let tallest:f32=0.0
     let tasks: Vec<Item> = []
     let section = ""
     let section_at = a.rows[0].at
@@ -26,7 +30,7 @@ fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         if t.starts_with("section ") && !pending {
             section = after(t," ")
             section_at = r.at
-            width = std.num.max(width,seq_width(section,m,size)+28.0)
+            width = std.num.max(width,seq_width(section,m,size)+18.0)
             pending = true
             continue
         }
@@ -35,108 +39,112 @@ fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             problem(mut d,r.at.line,"expected a journey step, score and optional people")
             return
         }
-        let score = std.num.parse_u64(fields[1].trim()) ?? 0
-        if score<1 || score>5 { problem(mut d,r.at.line,"expected a score from 1 to 5")
+        let score = std.num.parse_i64(fields[1].trim()) ?? { problem(mut d,r.at.line,"expected an integer journey score")
             return }
+        let plotted = std.num.clamp(score,1i64,5i64)
         let actors: Vec<str> = []
         if fields.len()==3 {
             for name in fields[2].split(",") {
-                if name.trim().is_empty() { problem(mut d,r.at.line,"expected a person")
-                    return }
-                actors.push(name.trim())
+                if name.trim().is_empty() { continue }
+                let actor=name.trim()
+                if !actors_by_name.contains(actor) {
+                    actors_by_name.insert(actor.clone(),names.len())
+                    names.push(actor.clone())
+                    legend+=seq_width(actor,m,size)+36.0
+                }
+                actors.push(actor.clone())
             }
             people = true
         }
         let who = std.text.join(actors,", ")
         let text = fields[0].trim()
-        width = std.num.max(width,std.num.max(seq_width(text,m,size),seq_width(who,m,size))+28.0)
+        if plotted!=score { text.push(" ($score shown at $plotted)") }
+        let label=measure(text,m,size,164.0)
+        tallest=std.num.max(tallest,label.h)
+        width=std.num.max(width,std.num.max(label.w,actors.len().to_f32()*15.0)+24.0)
         tasks.push(Item { role:"step",at:r.at,id:section.clone(),text:move text,target:move who,values:[score.to_f64()] })
         sections.push(section_at)
         pending = false
     }
     if tasks.is_empty() || pending { problem(mut d,section_at.line,"expected a journey step")
         return }
-    let total = tasks.len().to_f32()*width
-    if total+84.0>700.0 {
-        journey_rows(mut d,a,tasks,sections,!title.is_empty(),st,m)
-        return
+    let panels=tasks.len()>8
+    if panels {
+        for task in tasks { width=std.num.max(width,seq_width(task.target,m,size)+24.0) }
     }
-    let left = std.num.max(42.0,(seq_width(title,m,size)-total)/2.0+16.0)
-    let top: f32 = if title.is_empty() { 12.0 } else { 16.0+step }
-    let row = if section.is_empty() { top } else { top+step+5.0 }
-    let plot = row+(if people { 2.0 } else { 1.0 })*step+22.0
-    d.scene.width = total+left*2.0
-    d.scene.height = plot+5.0*step
+    let count=if panels { std.num.max(1u64,(620.0/width).to_u64()) } else { tasks.len() }
+    let total=count.to_f32()*width
+    let left=std.num.max(38.0,(std.num.max(legend,seq_width(title,m,size))-total)/2.0+12.0)
+    let top:f32=if title.is_empty() { 12.0 } else { 16.0+step }
+    d.scene.width=total+left*2.0
     heading(mut d,a,st,m)
-    for score in 1u64..6 {
-        let y = plot+(5-score).to_f32()*step
-        caption(mut d,m,a.rows[0].at,"$score",left-19.0,y-size*0.675,st.muted,false)
-        rule(mut d,left,y,left+total,y,st.node_border,true)
-    }
-    let start = left
-    let last = mermaid.Pt {}
-    for i in 0..tasks.len() {
-        let task = tasks[i]
-        let x = left+i.to_f32()*width
-        let cx = x+width/2.0
-        if i+1==tasks.len() || sections[i+1].line!=sections[i].line {
-            if !task.id.is_empty() {
-                box(mut d,start,top,x+width-start-4.0,step,st.line,4.0)
-                caption(mut d,m,sections[i],task.id,(start+x+width)/2.0,top+5.0,ink(st.surface,st.line),true)
+    let dark=luminance(st.surface)<0.25
+    let guide=st.line
+    guide.a=if dark { 0.12 } else { 0.24 }
+    let band=over_page(guide,st.surface)
+    let index_h=if panels { step } else { 0.0f32 }
+    let first:u64=0
+    while first<tasks.len() {
+        let stop=std.num.min(first+count,tasks.len())
+        let row=if section.is_empty() { top } else { top+step+5.0 }
+        let card=index_h+tallest+14.0+if !people { 0.0f32 } else if panels { step+16.0 } else { 20.0 }
+        let plot=row+card+24.0
+        for score in 1u64..6 {
+            let y=plot+(5-score).to_f32()*step
+            caption(mut d,m,a.rows[0].at,"$score",left-17.0,y-size*0.675,st.muted,false)
+            box(mut d,left,y-0.5,(stop-first).to_f32()*width-6.0,1.0,band,0.0)
+        }
+        let start=first
+        while start<stop {
+            let end=start+1
+            while end<stop && sections[end].line==sections[start].line { end+=1 }
+            if !tasks[start].id.is_empty() {
+                let x=left+(start-first).to_f32()*width
+                let span=(end-start).to_f32()*width-6.0
+                box(mut d,x,top,span,step,band,4.0)
+                caption(mut d,m,sections[start],tasks[start].id,x+span/2.0,top+5.0,st.text,true)
             }
-            start = x+width
+            start=end
         }
-        box(mut d,x,row,width-4.0,plot-row-22.0,st.node_fill,4.0)
-        caption(mut d,m,task.at,task.text,cx,row+5.0,st.text,false)
-        if !task.target.is_empty() { caption(mut d,m,task.at,task.target,cx,row+step+5.0,st.muted,false) }
-        let y = plot+(5.0-task.values[0].to_f32())*step
-        if i>0 {
-            segment(mut d,last.x,last.y,cx,y,st.text)
-            let j = d.scene.strokes.len()-1
-            d.scene.strokes[j].group = 2000+i.to_u32()
-            d.scene.strokes[j].width = 2.0
+        let last=mermaid.Pt {}
+        for i in first..stop {
+            let task=tasks[i]
+            let x=left+(i-first).to_f32()*width
+            let cx=x+(width-6.0)/2.0
+            box(mut d,x,row,width-6.0,card,st.node_fill,4.0)
+            if panels { caption(mut d,m,task.at,"${i+1}",cx,row+6.0,st.muted,true) }
+            let label=measure(task.text,m,size,164.0)
+            let _=multiline(mut d,m,task.at,std.text.join(label.lines,"\n"),cx,row+index_h+7.0+(tallest-label.h)/2.0,st.text,size,0)
+            if !task.target.is_empty() {
+                let actors=task.target.split(", ")
+                for j in 0..actors.len() {
+                    let px=cx+(j.to_f32()-(actors.len()-1).to_f32()/2.0)*15.0
+                    box(mut d,px-5.0,row+index_h+tallest+11.0,10.0,10.0,series_color(actors_by_name.get(actors[j]) ?? 0,dark),5.0)
+                }
+                if panels { caption(mut d,m,task.at,task.target,cx,row+index_h+tallest+25.0,st.muted,false) }
+            }
+            let y=plot+(5.0-std.num.clamp(task.values[0],1.0,5.0).to_f32())*step
+            if i>first {
+                rule(mut d,last.x,last.y,cx,y,st.line,false)
+                d.scene.strokes[d.scene.strokes.len()-1].group=2000+i.to_u32()
+            }
+            box(mut d,cx-5.0,y-5.0,10.0,10.0,st.line,5.0)
+            ring(mut d,cx,y,4.5,st.line)
+            last=mermaid.Pt.new(cx,y)
+            d.items.push(task.clone())
         }
-        d.scene.fills.push(.Rect { x:cx-6.0,y:y-6.0,w:12.0,h:12.0,radius:6.0,corners:.Rounded,color:st.text,layer:2 })
-        last = mermaid.Pt.new(cx,y)
-        d.items.push(task.clone())
+        top=plot+5.0*step
+        first=stop
     }
-}
-
-// The scale has five fixed positions. Turning it across the page gives
-// long lists room for both the task and its participants.
-priv fn journey_rows<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,tasks: Vec<Item>,sections: Vec<Range>,title: bool,st: mermaid.Style,m: M) {
-    let pt=st.font_pt
-    let left:f32=352.0
-    let step:f32=64.0
-    let top:f32=if title { pt*2.0+12.0 } else { 8.0 }
-    d.scene.width=640.0
-    heading(mut d,a,st,m)
-    for i in 0..5 {
-        caption(mut d,m,a.rows[0].at,"${i+1}",left+i.to_f32()*step,top,st.muted,false)
-    }
-    let y=top+pt*1.5+8.0
-    let last=mermaid.Pt {}
-    for i in 0..tasks.len() {
-        let task=tasks[i]
-        if !task.id.is_empty() && (i==0 || sections[i].line!=sections[i-1].line) {
-            let name=measure(task.id,m,pt,280.0)
-            box(mut d,12.0,y,300.0,name.h+12.0,st.node_fill,4.0)
-            let _=multiline(mut d,m,sections[i],std.text.join(name.lines,"\n"),162.0,y+6.0,st.text,pt,0)
-            y+=name.h+16.0
+    if !panels && !names.is_empty() {
+        let x=(d.scene.width-legend)/2.0
+        for i in 0..names.len() {
+            let w=seq_width(names[i],m,size)
+            box(mut d,x+4.0,top+size*0.675-5.0,10.0,10.0,series_color(i,dark),5.0)
+            caption(mut d,m,a.rows[0].at,names[i],x+20.0+w/2.0,top,st.text,false)
+            x+=w+36.0
         }
-        let text=measure(task.text,m,pt,280.0)
-        let who=measure(task.target,m,pt,280.0)
-        let h=text.h+who.h+18.0
-        let _=multiline(mut d,m,task.at,std.text.join(text.lines,"\n"),162.0,y+9.0,st.text,pt,0)
-        let _=multiline(mut d,m,task.at,std.text.join(who.lines,"\n"),162.0,y+9.0+text.h,st.muted,pt,0)
-        let x=left+(task.values[0].to_f32()-1.0)*step
-        let mid=y+h/2.0
-        rule(mut d,left,mid,left+4.0*step,mid,st.node_border,true)
-        if i>0 { segment(mut d,last.x,last.y,x,mid,st.text) }
-        d.scene.fills.push(.Rect { x:x-5.0,y:mid-5.0,w:10.0,h:10.0,radius:5.0,corners:.Rounded,color:st.text,layer:2 })
-        last=mermaid.Pt.new(x,mid)
-        y+=h
-        d.items.push(task.clone())
+        top+=step
     }
-    d.scene.height=y+10.0
+    d.scene.height=top
 }

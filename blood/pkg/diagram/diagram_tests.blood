@@ -340,7 +340,10 @@ test "diagram.journey scores and people" {
         assert(d.items[0].target=="Me, Cat" && d.items[1].values[0]==1.0)
         assert(d.scene.labels.len()==d.labels.len())
     }
-    for bad in ["journey\nTea: 6", "journey\nsection Empty", "journey\nTask: 2: A: B", "journey\nA:1\nunknown"] {
+    let marked = example("journey\nTea: 6")
+    assert(marked.error.is_empty() && marked.items[0].values[0]==6.0)
+    assert((marked.scene.labels.filter { l => l.text.contains("6") && l.text.contains("5") }).len()==1)
+    for bad in ["journey\nsection Empty", "journey\nTask: 2: A: B", "journey\nA:1\nunknown"] {
         assert(example(bad).line>0)
     }
 }
@@ -435,7 +438,18 @@ test "diagram.sankey keeps direction and relative thickness" {
     let a = d.scene.tris[0]
     let b = d.scene.tris[64]
     assert(std.f32.abs((a.b.y-a.a.y)-2.0*(b.b.y-b.a.y))<0.01)
-    for bad in ["A,B,1\nB,A,1","a,b,-1","a,b","a,b,1\nb,c,1\na,c,1"] {
+    let skip = example("sankey\na,b,1\nb,c,1\na,c,1")
+    assert(skip.error.is_empty() && skip.items.len()==3 && skip.scene.labels.len()==3)
+    assert(skip.items[2].id=="a" && skip.items[2].target=="c" && skip.items[2].values[0]==1.0)
+    assert(skip.scene.labels[0].text=="a  2" && skip.scene.labels[2].text=="c  2")
+    let pieces = skip.scene.tris
+    assert(pieces.len()==320)
+    let bypass = pieces[192]
+    assert(bypass.a.y>skip.scene.labels[1].y+skip.scene.labels[1].h+140.0)
+    assert(bypass.a.x<pieces[63].c.x && pieces[255].c.x>pieces[64].a.x)
+    assert(std.f32.abs((bypass.b.y-bypass.a.y)-(pieces[0].b.y-pieces[0].a.y))<0.01)
+    assert(pieces[191].c==bypass.b && pieces[255].c==pieces[256].b)
+    for bad in ["A,B,1\nB,A,1","a,b,-1","a,b"] {
         assert(example("sankey\n$bad").line>0)
     }
 }

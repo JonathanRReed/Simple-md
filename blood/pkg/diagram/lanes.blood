@@ -1,0 +1,191 @@
+namespace diagram
+
+// Place steps in first-use order. A handoff shares the current column
+// when the other lane is free. A return never moves a step already placed.
+fn lane_grid(mut b: Placement,g: Graph,titles: Vec<Text>,st: mermaid.Style) -> bool {
+    let n = g.nodes.len()
+    let base = g.groups.len()
+    let root = n+base
+    if n==0 || base==0 { return false }
+    let h = g.dir==.Right || g.dir==.Left
+    let flip = g.dir==.Left || g.dir==.Up
+    let lane = Vec.filled(base,0u64)
+    let count:u64 = 0
+    let header:f32 = 0.0
+    let band:f32 = 0.0
+    let inset:f32 = 0.0
+    for i in 0..base {
+        if g.groups[i].parent is .Some(p) {
+            if p.index()>=i || g.groups[p.index()].parent is .Some(_) { return false }
+            lane[i]=lane[p.index()]
+            inset=std.num.max(inset,titles[i].h+18.0)
+        } else {
+            lane[i]=count
+            count+=1
+            header=std.num.max(header,if h { titles[i].w } else { titles[i].h })
+        }
+        band=std.num.max(band,if h { titles[i].h } else { titles[i].w })
+    }
+    header+=24.0
+    // Place the implicit lane at the entrance instead of sending its
+    // first connection back across every named lane.
+    if g.groups[base-1].key=="default-lane" && g.groups[base-1].title.is_empty() {
+        for slot in mut lane { slot=(slot+1)%count }
+    }
+    let owners:Vec<u64> = []
+    let widest:f32 = 0.0
+    for i in 0..n {
+        let .Some(id) = g.nodes[i].subgraph else { return false }
+        owners.push(lane[id.index()])
+        let r=b.rects[i]
+        widest=std.num.max(widest,if h { r.w } else { r.h })
+        band=std.num.max(band,if h { r.h } else { r.w })
+    }
+    let gap:f32 = 58.0
+    let cross:f32 = 68.0
+    for t in b.tracks {
+        gap=std.num.max(gap,36.0+if h { t.label.w } else { t.label.h })
+        cross=std.num.max(cross,48.0+if h { t.label.h } else { t.label.w })
+    }
+    band+=cross+inset*2.0
+    let stages=Vec.filled(n,std.u64.MAX)
+    let next=Vec.filled(count,0u64)
+    for e in g.edges {
+        if e.from_subgraph is .Some(_) || e.to_subgraph is .Some(_) || e.from==e.to { return false }
+        let u=e.from.index()
+        let v=e.to.index()
+        if stages[u]==std.u64.MAX {
+            stages[u]=next[owners[u]]
+            next[owners[u]]+=1
+        }
+        if stages[v]==std.u64.MAX {
+            stages[v]=std.num.max(stages[u],next[owners[v]])
+            next[owners[v]]=stages[v]+1
+        }
+    }
+    let columns:u64 = 0
+    for i in 0..n {
+        if stages[i]==std.u64.MAX { stages[i]=next[owners[i]]
+            next[owners[i]]+=1 }
+        columns=std.num.max(columns,stages[i]+1)
+    }
+    let pad=st.padding
+    let full=header+(widest+gap)*columns.to_f32()
+    let span=band*count.to_f32()
+    b.rects[root]=mermaid.Rect.new(0.0,0.0,(if h { full } else { span })+pad*2.0,(if h { span } else { full })+pad*2.0)
+    b.parent=Vec.filled(root,root)
+    b.ranks=Vec.filled(root,0u32)
+    for i in 0..n {
+        let col=if flip { columns-stages[i]-1 } else { stages[i] }
+        let u=pad+header+(col.to_f32()+0.5)*(widest+gap)
+        let v=pad+(owners[i].to_f32()+0.5)*band
+        b.rects[i]=at_center(b.rects[i],point(h,u,v))
+        b.ranks[i]=col.to_u32()
+    }
+    for i in 0..base {
+        let v=pad+lane[i].to_f32()*band
+        let r=if h { mermaid.Rect.new(pad,v,full,band) } else { mermaid.Rect.new(v,pad,band,full) }
+        if g.groups[i].parent is .Some(_) {
+            let x=r.right()
+            let y=r.bottom()
+            let right=r.x
+            let bottom=r.y
+            for j in 0..n {
+                if g.nodes[j].subgraph!=.Some(g.groups[i].id) { continue }
+                let cell=b.rects[j]
+                x=std.num.min(x,cell.x)
+                y=std.num.min(y,cell.y)
+                right=std.num.max(right,cell.right())
+                bottom=std.num.max(bottom,cell.bottom())
+            }
+            if right<=x { return false }
+            let w=std.num.max(right-x,titles[i].w)+22.0
+            r=mermaid.Rect.new((x+right-w)/2.0,y-inset,w,bottom-y+inset+10.0)
+        }
+        b.rects[n+i]=r
+    }
+    let bypass=Vec.filled(count,0u64)
+    for i in 0..g.edges.len() {
+        let e=g.edges[i]
+        let a=b.rects[e.from.index()].center()
+        let z=b.rects[e.to.index()].center()
+        let mid=middle(a,z)
+        let axis=if owners[e.from.index()]==owners[e.to.index()] { h } else { !h }
+        b.tracks[i].horizontal=axis
+        b.tracks[i].container=root
+        let run=std.f32.abs(along(a,axis)-along(z,axis))
+        let clearance:f32=0.0
+        if axis==h && run>1.5*(widest+gap) {
+            let row=owners[e.from.index()]
+            let side:f32=if bypass[row]%2==0 { -1.0 } else { 1.0 }
+            bypass[row]+=1
+            let delta=side*(band/2.0-cross/4.0)
+            mid=point(h,along(mid,h),along(mid,!h)+delta)
+            clearance=(run-widest-gap)/2.0
+        }
+        if axis!=h && b.tracks[i].label.h>0.0 {
+            let label=b.tracks[i].label
+            let direction:f32=if along(z,axis)>along(a,axis) { 1.0 } else { -1.0 }
+            let inset=(if axis { label.w } else { label.h })/2.0+4.0
+            mid=point(axis,along(mid,axis)+direction*inset,along(mid,!axis))
+        }
+        b.tracks[i].points.push(mid)
+        b.tracks[i].clearance.push(clearance)
+        b.tracks[i].label=at_center(b.tracks[i].label,mid)
+    }
+    true
+}
+
+// A step that moves to the next lane and the next column needs one turn.
+// Exit along the time axis and enter across the shared boundary.
+fn lane_corner(mut d: Drawing,g: Graph,b: Placement,i: u64,t: Text,st: mermaid.Style) -> bool {
+    let e=g.edges[i]
+    let h=g.dir==.Right || g.dir==.Left
+    let u=e.from.index()
+    let v=e.to.index()
+    if e.from_subgraph is .Some(_) || e.to_subgraph is .Some(_) || e.line==.Invisible { return false }
+    let a=b.rects[u]
+    let z=b.rects[v]
+    let dx=along(z.center(),h)-along(a.center(),h)
+    let dy=along(z.center(),!h)-along(a.center(),!h)
+    if std.f32.abs(dx)<1.0 || std.f32.abs(dy)<1.0 { return false }
+    let s:f32=if dx>0.0 { 1.0 } else { -1.0 }
+    let back:f32=if dy>0.0 { -1.0 } else { 1.0 }
+    let start=anchor(a,g.nodes[u].shape,h,s,0.0)
+    let end=anchor(z,g.nodes[v].shape,!h,back,0.0)
+    let elbow=point(h,along(end,h),along(start,!h))
+    for j in 0..g.nodes.len() {
+        if j==u || j==v { continue }
+        let r=b.rects[j]
+        if hits(start,elbow,middle(start,elbow),r,1) || hits(elbow,end,middle(elbow,end),r,1) { return false }
+    }
+    for j in 0..b.tracks.len() {
+        let r=b.tracks[j].label
+        if i==j || r.h==0.0 { continue }
+        if hits(start,elbow,middle(start,elbow),r,1) || hits(elbow,end,middle(elbow,end),r,1) { return false }
+    }
+    let group=(g.groups.len()+g.nodes.len()+i).to_u32()
+    let p=cap(mut d,e.head_from,start,h,s,st.line,0.0)
+    let q=cap(mut d,e.head_to,end,!h,back,st.line,0.0)
+    let pen=mermaid.Stroke { kind:.Line,p0:p,p1:elbow,width:st.stroke_width,color:st.line,group,dash_period:if e.line==.Dotted { 10.0 } else { 0.0 } }
+    d.scene.strokes.push(pen)
+    pen.p0=elbow
+    pen.p1=q
+    let label:Option<mermaid.Rect> = .None
+    if t.h>0.0 {
+        let r=at_center(b.tracks[i].label,middle(elbow,q))
+        let half=(if h { r.h } else { r.w })/2.0+2.0
+        let mid=along(r.center(),!h)
+        let axis=along(q,h)
+        pen.p1=point(h,axis,mid+back*half)
+        d.scene.strokes.push(pen)
+        pen.p0=point(h,axis,mid-back*half)
+        pen.p1=q
+        label=.Some(r)
+        box(mut d,r.x,r.y,r.w,r.h,st.surface,2.0)
+        text_runs(mut d.scene,t,r,group,st.edge_font_pt,st.text,true)
+    }
+    d.scene.strokes.push(pen)
+    d.scene.edges.push(mermaid.LayoutEdge { id:e.id,from:e.from,to:e.to,line:e.line,head_from:e.head_from,head_to:e.head_to,reversed:false,self_loop:false,waypoints:[start,elbow,end],label_rect:label,label_lines:t.lines.clone() })
+    true
+}

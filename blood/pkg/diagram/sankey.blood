@@ -63,7 +63,13 @@ priv fn flow_fields(row: str) -> Vec<str> {
 }
 
 fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
-    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind || a.rows.len()<2 || a.rows.len()>301 {
+    let totals = true
+    for item in d.items {
+        if item.role!="config" { problem(mut d,item.at.line,"unsupported Sankey link")
+            return }
+        if item.text.starts_with("showValues:") { totals = after(item.text,":")!="false" }
+    }
+    if !a.styles.is_empty() || a.rows[0].text!=d.kind || a.rows.len()<2 || a.rows.len()>301 {
         problem(mut d,a.header,"expected a Sankey header and 1 to 300 flows")
         return
     }
@@ -105,12 +111,6 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         if pass+1==nodes.len() { problem(mut d,a.header,"expected an acyclic flow")
             return }
     }
-    for link in links {
-        if nodes[link.b].rank!=nodes[link.a].rank+1 {
-            problem(mut d,a.header,"expected flows between adjacent columns")
-            return
-        }
-    }
     let sums = Vec.filled<f64>(ranks,0.0)
     let rows = Vec.filled<u64>(ranks,0)
     let max_sum: f64 = 0.0
@@ -122,7 +122,7 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         rows[k]+=1
         max_sum = std.num.max(max_sum,sums[k])
         height = std.num.max(height,rows[k].to_f32()*space)
-        let label = "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}"
+        let label = if totals { "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}" } else { node.name.clone() }
         gap = std.num.max(gap,seq_width(label,m,st.font_pt)+30.0)
     }
     let scale = 280.0/max_sum
@@ -139,22 +139,43 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         top[k] = node.left+h
     }
     let dark = luminance(st.surface)<0.3
+    // A long flow gets a continuous lane below the intervening columns.
+    // Bend only in the gaps at either end. Keep the same scale throughout.
+    let bottom = height+304.0
     for link in links {
         let h = (link.value*scale).to_f32()
-        if !(h>=0.5 && h<=281.0) { problem(mut d,a.header,"flow too small to show")
+        if !(h>0.0 && h<=281.0) { problem(mut d,a.header,"flow too small to show")
             return }
-        ribbon(mut d,nodes[link.a].x+6.0,nodes[link.a].right,nodes[link.b].x-6.0,nodes[link.b].left,h,series_color(link.a,dark))
+        let from = nodes[link.a]
+        let to = nodes[link.b]
+        let c = series_color(link.a,dark)
+        if from.right+h==from.right || to.left+h==to.left {
+            problem(mut d,from.at.line,"flow below drawing precision")
+            return
+        }
+        if to.rank==from.rank+1 {
+            ribbon(mut d,from.x+6.0,from.right,to.x-6.0,to.left,h,c)
+        } else {
+            if bottom+h==bottom { problem(mut d,from.at.line,"flow below drawing precision")
+                return }
+            let x = from.x+gap/2.0
+            let u = to.x-gap/2.0
+            ribbon(mut d,from.x+6.0,from.right,x,bottom,h,c)
+            ribbon(mut d,x,bottom,u,bottom,h,c)
+            ribbon(mut d,u,bottom,to.x-6.0,to.left,h,c)
+            bottom+=h+4.0
+        }
         nodes[link.a].right+=h
         nodes[link.b].left+=h
     }
     d.scene.width = gap*ranks.to_f32()
-    d.scene.height = height+304.0
+    d.scene.height = bottom
     for i in 0..nodes.len() {
         let node = nodes[i]
         let h = (std.num.max(node.incoming,node.outgoing)*scale).to_f32()
         let y = std.num.max(node.left,node.right)-h
         box(mut d,node.x-6.0,y,12.0,h,series_color(i,dark),1.0)
-        let label = "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}"
+        let label = if totals { "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}" } else { node.name.clone() }
         let _ = multiline(mut d,m,node.at,label,node.x,y-st.font_pt*1.9,st.text,st.font_pt,0)
     }
 }

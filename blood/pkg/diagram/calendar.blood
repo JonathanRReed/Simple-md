@@ -118,6 +118,12 @@ fn stamp(pattern: str,day: i64) -> str {
 
 fn moment(c: Calendar,s: str) -> Option<f64> {
     let token = s.trim()
+    // A yearless ordinal has no clock dependency. Day 001 is the epoch.
+    if c.format=="DDDD" || c.format=="DDD" {
+        let day=std.num.parse_u64(token) ?? { return .None }
+        if day<1 || day>366 { return .None }
+        return .Some((day-1).to_f64())
+    }
     if c.format=="ss" || c.format=="SSS" {
         if number(token) is .Some(n) { return .Some(n/if c.format=="ss" { 86400.0 } else { 86400000.0 }) }
     }
@@ -152,6 +158,10 @@ fn display_date(c: Calendar,v: f64) -> str {
     let ms = (std.f64.round(v*86400000.0).to_i64()%1000+1000)%1000
     let fraction = if ms<100 { "0${padded(ms)}" } else { "$ms" }
     let spec = c.pattern.replace("%A",weekday).replace("%a",weekday[0..3]).replace("%B",full[month-1]).replace("%I",padded((hour+11)%12+1)).replace("%p",if hour<12 { "AM" } else { "PM" }).replace("%L",fraction)
+    if spec.contains("%j") {
+        let ordinal=day-(date("${parts[0]}-01-01") ?? 0.0).to_i64()+1
+        spec=spec.replace("%j",if ordinal<100 { "0${padded(ordinal)}" } else { "$ordinal" })
+    }
     stamp(spec,day).replace("%H",padded(clock/3600)).replace("%M",padded((clock/60)%60)).replace("%S",padded(clock%60)).replace("%s","$seconds").replace("%y",yy).replace("%b",names[month-1])
 }
 
@@ -190,7 +200,7 @@ fn grid<M: mermaid.TextMeasure>(mut d: Drawing,c: Calendar,axis: Scale,bottom: f
     if c.months>0 {
         let parts = iso(start).split("-")
         let month = (std.num.parse_i64(parts[0]) ?? 1970)*12+(std.num.parse_i64(parts[1]) ?? 1)-1
-        let first = month+(c.months-month%c.months)%c.months
+        let first = if c.months==2 { month } else { month+(c.months-month%c.months)%c.months }
         let last: f32 = -1000.0
         for i in 0u64..4096 {
             let n = first+i.to_i64()*c.months

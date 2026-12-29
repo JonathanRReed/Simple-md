@@ -5,6 +5,8 @@ struct Flow {
     groups: Map<str,u64> = Map.new()
     stack: Vec<mermaid.SubgraphId> = []
     previous: Vec<u64> = []
+    pending_edge: Vec<Token> = []
+    reparented: bool = false
     named: Set<str> = Set.new()
     classes: Map<str,mermaid.NodeStyle> = Map.new()
     bold: Set<str> = Set.new()
@@ -90,8 +92,13 @@ fn shape(name: str) -> mermaid.NodeShape {
 fn decoded(text: str) -> str {
     if text.is_empty() { return "" }
     if text.starts_with("\"`") && text.ends_with("`\"") { return clean(service_title(text,true).plain) }
-    let s = clean(unquote(text)).replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
-    if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
+    let s = clean(unquote(text)).replace("\\n","\n").replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
+    if s.contains("<") {
+        s=s.replace("</br>","\n").replace("<hr>","\n").replace("<hr/>","\n").replace("<align=left>","").replace("</align>","")
+        for tag in ["b","i","em","strong","sub","sup","u","s","ins"] {
+            if s.contains("<$tag>") && s.contains("</$tag>") { s=s.replace("<$tag>","").replace("</$tag>","") }
+        }
+    }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
     if text.contains("`") && s.contains("_") {
         let words = s.split(" ")
@@ -183,7 +190,33 @@ fn group(mut f: Flow,mut a: Source,ts: Vec<Token>,mut pos: u64,src: str,mut d: D
         if !f.stack.is_empty() && f.graph.nodes[id].subgraph is .None {
             f.graph.nodes[id].subgraph = .Some(f.stack[f.stack.len()-1])
         }
-        if spec {
+        if spec && d.kind=="agentflow-beta" {
+            let label = if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") { at } else {
+                let site = node_spec(mut f.graph.nodes[id],ts[pos],src)
+                pos+=1
+                site
+            }
+            if pos<ts.len() && ts[pos].kind==.Shape && src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
+                let meta = ts[pos].text
+                let form = unquote(after(meta,"shape:"))
+                if !meta.starts_with("shape:") { problem(mut d,at.line,"expected an agent shape")
+                    return [] }
+                f.graph.nodes[id].shape = match form {
+                    "input"=>.Parallelogram,
+                    "decision"=>.Diamond,
+                    "action"=>.Hexagon,
+                    "tool"=>.Subroutine,
+                    "task"=>.Rect,
+                    "refdoc"=>{ f.graph.outlines.insert(key.clone(),"lined-doc")
+                        .Rect },
+                    _=>{ problem(mut d,at.line,"unsupported agent shape: $form")
+                        return [] }
+                }
+                pos+=1
+            }
+            a.sites.insert(key.clone(),Range { start:at.start,end:ts[pos-1].at.end,line:at.line })
+            a.node_labels.insert(key.clone(),label)
+        } else if spec {
             if src[ts[pos].at.start..ts[pos].at.end].starts_with("@{") {
                 let name = unquote(before(after(ts[pos].text,"shape:"),","))
                 if (name=="image" || ts[pos].text.contains("img:")) && !ts[pos].text.contains("label:") {
@@ -273,6 +306,13 @@ fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
                 at.end = ts[i].at.end
                 i+=1
             }
+            // Retain the operator and optional caption, with their original
+            // byte offsets. The target can follow comments on another line.
+            if i==ts.len() {
+                let start = if ts[i-1].kind==.Caption { i-2 } else { i-1 }
+                for k in start..i { f.pending_edge.push(ts[k].clone()) }
+                break
+            }
             let next = group(mut f,mut a,ts,mut i,src,mut d)
             if next.is_empty() { problem(mut d,at.line,"expected an arrow target")
                 return }
@@ -288,7 +328,11 @@ fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
                     if op.contains("=") { f.graph.edges[k].line = .Thick }
                     if op.starts_with("x") { f.graph.edges[k].head_from = .Cross }
                     if op.ends_with("x") { f.graph.edges[k].head_to = .Cross }
-                    if op.len()>3 { f.graph.edges[k].minlen = std.num.min(8u64,op.len()-2).to_u8() }
+                    // Dots and a second arrowhead are part of the
+                    // standard operator. Only extra shaft marks add ranks.
+                    let normal:u64 = if op.starts_with("<") || op.starts_with("x") || op.starts_with("o") { 4 } else { 3 }
+                    if op.contains(".") && op.ends_with(">") { normal+=1 }
+                    if op.len()>normal { f.graph.edges[k].minlen = std.num.min(8u64,op.len()-normal+1).to_u8() }
                     a.edges.push(at)
                     a.edge_labels.push(label)
                 }
@@ -303,6 +347,26 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
     let t = r.text
     let key = part(t)
     let rest = after(t," ")
+    if !f.pending_edge.is_empty() {
+        if key=="direction" || key=="subgraph" || key=="end" || key=="class" || key=="classDef" || key=="style" {
+            problem(mut d,f.pending_edge[0].at.line,"expected an arrow target")
+            return
+        }
+        let ts = std.mem.take(mut f.pending_edge)
+        for t in scan(t,r.at.start+r.indent,r.at.line,mut d) { ts.push(t.clone()) }
+        if d.line==0 { chain(mut f,mut a,ts,src,mut d) }
+        return
+    }
+    if !f.stack.is_empty() && f.groups.lookup(t) is .Some(child) {
+        let parent = f.stack[f.stack.len()-1]
+        if f.graph.groups[child].parent is .Some(old) {
+            if old!=parent { problem(mut d,r.at.line,"subgraph already has a parent") }
+            return
+        }
+        f.graph.groups[child].parent = .Some(parent)
+        f.reparented = true
+        return
+    }
     if key=="direction" {
         if f.stack.is_empty() { f.graph.dir = direction(rest) }
         else { f.graph.groups[f.stack[f.stack.len()-1].index()].dir = .Some(direction(rest)) }
@@ -405,10 +469,45 @@ fn resolve(mut f: Flow) {
     f.graph.nodes = move kept
 }
 
+// A standalone reference can put an earlier group inside a later one.
+// Layout and fill order both require parents before their children.
+priv fn parent_order(mut f: Flow,mut d: Drawing,a: Source) {
+    let order: Vec<(u64,u64)> = []
+    for group in f.graph.groups {
+        let depth:u64 = 0
+        let parent = group.parent
+        while parent is .Some(id) {
+            depth+=1
+            if depth>=8 {
+                problem(mut d,location(a,group.key).line,"cyclic or deeply nested subgraphs")
+                return
+            }
+            parent = f.graph.groups[id.index()].parent
+        }
+        order.push((depth,group.id.index()))
+    }
+    order.sort()
+    let old = std.mem.take(mut f.graph.groups)
+    let ids = Vec.filled(old.len(),mermaid.SubgraphId.of(0))
+    for (_,k) in order {
+        let id = mermaid.SubgraphId.of(f.graph.groups.len())
+        let group = old[k].clone()
+        group.id = id
+        ids[k] = id
+        if group.parent is .Some(p) { group.parent = .Some(ids[p.index()]) }
+        f.groups.insert(group.key.clone(),id.index())
+        f.graph.groups.push(move group)
+    }
+    for node in mut f.graph.nodes {
+        if node.subgraph is .Some(p) { node.subgraph = .Some(ids[p.index()]) }
+    }
+}
+
 fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
     let f = Flow {}
+    f.graph.flowchart=true
     for prop in d.items {
-        if prop.role=="config" && prop.text.starts_with("title:") { f.graph.title = .Some(unquote(after(prop.text,":"))) }
+        if prop.role=="config" && prop.text.starts_with("title:") { f.graph.title = .Some(clean(after(prop.text,":"))) }
     }
     let rows = std.mem.take(mut a.rows)
     let pending: Option<Range> = .None
@@ -436,8 +535,13 @@ fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
         if d.line>0 { break }
     }
     if pending is .Some(at) { problem(mut d,at.line,"expected closing quote or brace") }
+    if !f.pending_edge.is_empty() { problem(mut d,f.pending_edge[0].at.line,"expected an arrow target") }
     if !f.stack.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected end") }
     a.rows = move rows
+    if f.reparented {
+        parent_order(mut f,mut d,a)
+        if d.line!=0 { return Graph {} }
+    }
     resolve(mut f)
     move f.graph
 }

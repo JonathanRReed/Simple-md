@@ -1,0 +1,119 @@
+namespace diagram
+
+test "diagram.group captions follow the innermost fill" {
+    let src="flowchart TD\nsubgraph Outer\nsubgraph Inner[\"Patrón&nbsp;1\"]\nA -->|Allocate| B\nend\nend\nstyle Outer fill:#fff\nstyle Inner fill:#102030"
+    for st in [mermaid.Style.light(),mermaid.Style.dark()] {
+        let d=render(src,st,mermaid.HeadlessMeasure {})
+        assert(d.error=="" && d.scene.subgraphs[1].title=="Patrón 1")
+        let count:u64=0
+        for label in d.scene.labels {
+            if label.text=="Patrón 1" || label.text=="Allocate" {
+                assert(luminance(label.color)>0.6)
+                count+=1
+            }
+            if label.text=="Outer" { assert(luminance(label.color)<0.45) }
+        }
+        assert(count==2)
+    }
+}
+
+test "diagram.wide self call clears the loop and next lifeline" {
+    let d=example("sequenceDiagram\nA->>B: start\nA->>C: long span\nA->>A: 自分にメッセージを送信\nC-->>A: end")
+    assert(d.error=="")
+    let l=d.scene.labels[2]
+    assert(l.w>=11.0*l.font.size_pt)
+    let a=d.scene.labels[4]
+    let b=d.scene.labels[6]
+    let c=d.scene.labels[8]
+    assert(l.x+l.w<b.x+b.w/2.0)
+    let msg=d.scene.labels[1]
+    assert(std.f32.abs(2.0*msg.x+msg.w-(a.x+a.w/2.0+c.x+c.w/2.0))<0.1)
+    for s in d.scene.strokes {
+        if s.group==1002 { assert(l.x>s.p0.x && l.x>s.p1.x) }
+    }
+}
+
+test "diagram.long calls leave one continuous activation" {
+    let d=example("sequenceDiagram\nA->>+B: Begin processing the newly received data\nB->>C: Save the complete payload in storage\nC-->>B: Receive the result of the request\nB-->>-A: Result")
+    assert(d.error=="")
+    let count:u64=0
+    for f in d.scene.fills {
+        if f is .Rect { w,h,layer:1,.. } && w==10.0 {
+            assert(h>75.0)
+            count+=1
+        }
+    }
+    assert(count==1)
+}
+
+test "diagram.cross ended links preserve their line and both markers" {
+    let d=example("flowchart LR\nA edge@x-. \"Missing\" .-x B\nB ==>|Heavy| C\nC -.-> D\nD --> E\nE ~~~ F")
+    assert(d.error=="" && d.scene.edges.len()==5)
+    assert(d.scene.edges[0].head_from==.Cross && d.scene.edges[0].head_to==.Cross)
+    let seen=Vec.filled(5,false)
+    for stroke in d.scene.strokes {
+        if stroke.group<6 { continue }
+        let i=stroke.group.to_u64()-6
+        assert((stroke.dash_period>0.0)==(i==0 || i==2))
+        assert((stroke.width>1.0)==(i==1))
+        seen[i]=true
+    }
+    assert(seen==[true,true,true,true,false])
+}
+
+test "diagram.ordinal calendar dates resolve later dependencies" {
+    let d=example("gantt\ndateFormat DDDD\naxisFormat %j\nReport :after task, 1d\nWork :task, 001, 2d")
+    assert(d.error=="")
+    assert(d.items[d.items.len()-2].values[0]==d.items[d.items.len()-1].values[1])
+    assert((d.scene.labels.filter { l=>l.text=="001" }).len()==1)
+    drawn_words("railroad-beta\ntitle Signed number\naccTitle: Number\ndigit = choice(terminal(\"0\"), terminal(\"1\"));","Signed number digit 0 1")
+}
+
+test "diagram.journey plots scores across the page with named people" {
+    let d=example("journey\nsection First\nFind the station: 4: Me\nBuy the tickets: 2: Me, Ann\nsection Next\nBoard: 5: Ann\nDepart: 3: Me\nArrive: 1: Ann\nLeave: 4: Me")
+    assert(d.error=="" && d.items.len()==6)
+    let lines=d.scene.strokes.filter { s=>s.group>=2000 }
+    assert(lines.len()==5 && lines[0].p0.y<lines[0].p1.y)
+    for line in lines { assert(line.p0.x<line.p1.x) }
+    for name in ["Me","Ann"] { assert((d.scene.labels.filter { l=>l.text==name }).len()==1) }
+}
+
+test "diagram.group arrivals enter above their respective columns" {
+    let d=example("flowchart TD\nsubgraph Group[Work]\nA[First attempt]\nB[Second attempt]\nC[Third attempt]\nend\nS --> A & B & C\nG -.-> A & B & C")
+    assert(d.error=="" && d.scene.edges.len()==6)
+    let r=d.scene.subgraphs[0].rect
+    for edge in d.scene.edges {
+        let target=d.scene.nodes[edge.to.index()].rect
+        let entered=false
+        for line in d.scene.strokes {
+            if line.group!=(d.scene.nodes.len()+d.scene.subgraphs.len()+edge.id.index()).to_u32() { continue }
+            if line.p1.y==r.y && line.p0.y>r.y {
+                assert(line.p1.x>=target.x && line.p1.x<=target.right())
+                entered=true
+            }
+        }
+        assert(entered)
+    }
+}
+
+test "diagram.feedback paths stay beside the chain" {
+    let d=example("flowchart TD\nA --> B --> C --> D --> E --> F\nE -->|check again| B\nF -->|retry| B")
+    assert(d.error=="")
+    let axis=d.scene.nodes[0].rect.center().x
+    for n in d.scene.nodes { assert(n.rect.center().x==axis) }
+    for i in 5..7 {
+        let edge=d.scene.edges[i]
+        let label=edge.label_rect ?? mermaid.Rect {}
+        assert(label.x>axis)
+        for j in 2..edge.waypoints.len()-2 {
+            assert(edge.waypoints[j].x==label.center().x)
+        }
+    }
+}
+
+test "diagram.multiline points and steps outside named lanes" {
+    drawn_words("quadrantChart\n\"Over\ntwo lines\": [0.4,0.6]","Over two lines")
+    drawn_words("swimlane-beta LR\nsubgraph Sales\nA[Quote]\nend\nStart([New lead]) --> A","Sales New lead Quote")
+    let d=example("sequenceDiagram\ntitle Get&nbsp;ready\nA->>B: Run &#x41; &amp; &#66;")
+    assert(d.error=="" && d.scene.labels[0].text=="Get ready" && d.scene.labels[1].text=="Run A & B")
+}
