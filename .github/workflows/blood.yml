@@ -811,6 +811,13 @@ jobs:
           set -euo pipefail
           (cd pkg/store && ../../bloodw test --engine native --release -k "store.")
           (cd pkg/session && ./alone test --engine native --release -k "session.")
+      - name: Run saving kills, writers halfway and races
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          (cd pkg/store/bench && ../../../bloodw build --release -o "$PWD/../../../build/storebench")
+          python3 -B -u pkg/store/bench/attack.py build/storebench
 
   macos-build:
     if: github.ref == 'refs/heads/blood'
