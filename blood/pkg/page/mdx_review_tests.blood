@@ -1,0 +1,10 @@
+namespace page
+
+test "MDX heading identifiers keep the words on a following underlined heading line" {
+    let raw="Alpha start {#one}\nsecond line of the title\n===\n\nBeta \\{#two\\}  \nmore title\n---\n\nAfter"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("Alpha start #one second line of the title")
+        assert s.contains("#two") && s.contains("more title") && s.contains("After") && !s.contains("===")
+    }
+}

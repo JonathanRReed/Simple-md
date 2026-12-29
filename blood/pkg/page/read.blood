@@ -661,10 +661,11 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
             last && t.from>from && t.from<to && src[t.from-from-1]<=32 {
             // The entry can include a following list or quote prefix.
             let line_end=std.bytes.find_byte(src,t.from-from,src.len(),10)
-            let tail=src[t.from-from..line_end]
+            let tail=trimmed(src[t.from-from..line_end])
             if heading_identifier(tail) is .Some(id) {
+                // An underlined heading can go on with another line.
                 show(mut r,tail[id.from..id.to],t.from,tail.len())
-                done=true
+                until=t.from+tail.len()
                 return
             }
         }
