@@ -523,3 +523,104 @@ test "reserve refuses byte counts that would overflow the 512 MiB draft quota" {
         assert (try Disk.reserve(dir, 536_870_913, -1)) is .Err(.DraftLimit)
     }
 }
+
+priv struct RetireRace {
+    bytes: Vec<u8>
+    next_bytes: Vec<u8>
+    claimed: bool = false
+    removed: bool = false
+    read_under_lock: bool = false
+}
+
+priv layer RaceDisk(state: std.sync.Shared<std.sync.Mutex<RetireRace>>): Disk {
+    fn track(_file: File) -> i32 { 1 }
+    fn locate(_fd: i32) -> str { "/logs/draft-race.smd" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn nonce() -> u64 { 1 }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            // Simulate a concurrent replacement completing right before the lock is claimed.
+            s.bytes = s.next_bytes.clone()
+            s.claimed = true
+        }
+        7
+    }
+    fn create(_path: str) -> i32 { 1 }
+    fn write(_fd: i32, _data: [u8]) {}
+    fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
+    fn flush(_fd: i32) {}
+    fn close(_fd: i32) {
+        std.sync.Shared.with_mutex(state) { mut s => s.claimed = false }
+    }
+    fn publish(_a: str, _b: str, _operation: Publish) {}
+    fn remove_version(_path: str, _expected: Identity) {}
+    fn remove(_path: str) {
+        std.sync.Shared.with_mutex(state) { mut s => s.removed = true }
+    }
+    fn sync(_dir: str) {}
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
+    fn read(path: str, _follow: bool, _limit: u64) -> File {
+        std.sync.Shared.with_mutex(state) { mut s =>
+            if s.claimed { s.read_under_lock = true }
+            File {
+                path: path.clone()
+                resolved: path.clone()
+                bytes: s.bytes.clone()
+                id: Identity { size: s.bytes.len(), links: 1, writable: 1, inode: 1 }
+            }
+        }
+    }
+}
+
+test "retire_stale_log rechecks the fingerprint under the lock before deleting" {
+    // 1. Simulated race: file changes between initial fingerprint check and claiming the lock.
+    let race = std.sync.Shared.new_mutex(RetireRace {
+        bytes: std.bytes.of_str("old-stale-draft")
+        next_bytes: std.bytes.of_str("newer-draft-content")
+    })
+    defer std.sync.Shared.release_mutex(move race)
+    provide { RaceDisk(race) } {
+        let .Some(fp) = draft_fingerprint("/logs/draft-race.smd") else { assert false; return }
+        assert (try retire_stale_log("/logs/draft-race.smd", .Some(fp))) is .Err(.Conflict(_))
+    }
+    std.sync.Shared.with_mutex(race) { mut s =>
+        assert s.read_under_lock
+        assert !s.removed
+    }
+
+    // 2. Real filesystem: modified or replaced file stays; matching file is removed.
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-retire-fp")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = "${std.r#test.TempDir.path(td)}/log"
+        Disk.secure(dir)?
+        let log = "$dir/draft-1.smd"
+        let fd = Disk.create(log)?
+        Disk.write(fd, b"first-version")?
+        Disk.flush(fd)?
+        Disk.close(fd)?
+        let .Some(fp1) = draft_fingerprint(log) else { assert false; return }
+
+        // Replace with newer content after fingerprinting.
+        let replacement = "$dir/draft-1-new.smd"
+        let fd2 = Disk.create(replacement)?
+        Disk.write(fd2, b"second-version")?
+        Disk.flush(fd2)?
+        Disk.close(fd2)?
+        Disk.publish(replacement, log, .Swap)?
+        Disk.remove(replacement)?
+
+        assert (try retire_stale_log(log, .Some(fp1))) is .Err(.Conflict(_))
+        assert std.sys.Fs.read(log)? == b"second-version"
+
+        let .Some(fp2) = draft_fingerprint(log) else { assert false; return }
+        retire_stale_log(log, .Some(fp2))?
+        assert drafts(dir)?.is_empty()
+        // Already missing succeeds cleanly.
+        retire_stale_log(log, .Some(fp2))?
+    }
+}

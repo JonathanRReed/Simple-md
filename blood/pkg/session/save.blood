@@ -441,7 +441,7 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
             let bytes: Vec<u8> = []
             s.text().read_file() { part => bytes.push_bytes(part) }
             if now.bytes != bytes || now.id.links != 1 { fail .Conflict(s.log.clone()) }
-            store.retire_stale_log(s.log)?
+            store.retire_stale_log(s.log, .None)?
         }
         return
     }

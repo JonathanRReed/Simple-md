@@ -714,11 +714,15 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
         if store.draft_fingerprint(path) is .Some((len, h1, h2)) {
             let leaf = name_of(path)
             if d.office.settings.is_retired_draft(leaf, len, h1, h2) {
-                if (try store.retire_stale_log(path)) is .Ok(_) {
-                    d.office.settings.unretire_draft(leaf, len, h1, h2)
-                    d.office.settings.save()
+                match try store.retire_stale_log(path, .Some((len, h1, h2))) {
+                    .Ok(_) => {
+                        d.office.settings.unretire_draft(leaf, len, h1, h2)
+                        d.office.settings.save()
+                        continue
+                    }
+                    .Err(.Conflict(_)) => ()
+                    .Err(_) => continue
                 }
-                continue
             }
         }
         let draft = store.recover(path) catch { e => {
