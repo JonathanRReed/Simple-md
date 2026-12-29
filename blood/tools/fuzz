@@ -476,7 +476,10 @@ def make_seed_journal(exe: Path, td: Path, timeout: float) -> tuple[bytes, list[
     check_proc(res, "make_seed_journal", {0})
     drafts = list((root / ".drafts").glob("draft-*.smd"))
     assert len(drafts) == 1, drafts
-    return drafts[0].read_bytes(), revs
+    data = drafts[0].read_bytes()
+    # Remove the seed note so even an exact header-only truncation recovers instead of auto-clearing against disk.
+    note.unlink()
+    return data, revs
 
 
 def run_journal_case(
