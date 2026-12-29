@@ -770,18 +770,81 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
         if (!SetFileInformationByHandle(dst_h, FileBasicInfo, &bi, sizeof bi)) rc |= SMD_MODE;
     }
 
-    // Copy DACL from source without widening permissions on failure.
+    // Copy owner and DACL from source without breaking NTFS inheritance or widening permissions on failure.
+    PSID src_owner = NULL, dst_owner = NULL;
     PACL src_dacl = NULL;
-    PSECURITY_DESCRIPTOR src_sd = NULL;
-    DWORD sec_rc = GetSecurityInfo(src, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &src_dacl, NULL, &src_sd);
-    if (sec_rc == ERROR_SUCCESS && src_dacl) {
-        if (SetSecurityInfo(dst_h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                            NULL, NULL, src_dacl, NULL) != ERROR_SUCCESS) {
-            rc |= SMD_ACL;
+    PSECURITY_DESCRIPTOR src_sd = NULL, dst_sd = NULL;
+    DWORD sec_rc = GetSecurityInfo(src, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                   &src_owner, NULL, &src_dacl, NULL, &src_sd);
+    if (sec_rc == ERROR_SUCCESS) {
+        if (src_owner &&
+            GetSecurityInfo(dst_h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &dst_owner, NULL, NULL, NULL, &dst_sd) == ERROR_SUCCESS &&
+            dst_owner && !EqualSid(src_owner, dst_owner)) {
+            if (SetSecurityInfo(dst_h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, src_owner, NULL, NULL, NULL) != ERROR_SUCCESS)
+                rc |= SMD_OWNER;
         }
-    } else if (sec_rc != ERROR_SUCCESS && sec_rc != ERROR_NOT_SUPPORTED && sec_rc != ERROR_CALL_NOT_IMPLEMENTED) {
+        if (rc & SMD_OWNER) {
+            // Owner changed; keep the private DACL from smd_create rather than widening access.
+            rc |= SMD_ACL;
+        } else if (src_dacl) {
+            SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+            DWORD sd_rev = 0;
+            int protected_dacl = !GetSecurityDescriptorControl(src_sd, &ctrl, &sd_rev) || (ctrl & SE_DACL_PROTECTED);
+            if (protected_dacl) {
+                if (SetSecurityInfo(dst_h, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                    NULL, NULL, src_dacl, NULL) != ERROR_SUCCESS) {
+                    rc |= SMD_ACL;
+                }
+            } else {
+                // Source inherits permissions from its parent directory. Apply only explicit (non-inherited)
+                // ACEs with UNPROTECTED_DACL_SECURITY_INFORMATION so NTFS preserves inheritance cleanly.
+                ACL_SIZE_INFORMATION asi;
+                ACL_REVISION_INFORMATION ari;
+                DWORD acl_rev = ACL_REVISION;
+                if (GetAclInformation(src_dacl, &ari, sizeof ari, AclRevisionInformation))
+                    acl_rev = ari.AclRevision;
+                if (!GetAclInformation(src_dacl, &asi, sizeof asi, AclSizeInformation)) {
+                    rc |= SMD_ACL;
+                } else {
+                    DWORD exp_bytes = sizeof(ACL);
+                    for (DWORD i = 0; i < asi.AceCount; i++) {
+                        LPVOID ace = NULL;
+                        if (GetAce(src_dacl, i, &ace)) {
+                            ACE_HEADER *hdr = (ACE_HEADER *)ace;
+                            if (!(hdr->AceFlags & INHERITED_ACE)) exp_bytes += hdr->AceSize;
+                        }
+                    }
+                    PACL exp_acl = (PACL)malloc(exp_bytes);
+                    if (!exp_acl || !InitializeAcl(exp_acl, exp_bytes, acl_rev)) {
+                        rc |= SMD_ACL;
+                    } else {
+                        int add_ok = 1;
+                        for (DWORD i = 0; i < asi.AceCount; i++) {
+                            LPVOID ace = NULL;
+                            if (GetAce(src_dacl, i, &ace)) {
+                                ACE_HEADER *hdr = (ACE_HEADER *)ace;
+                                if (!(hdr->AceFlags & INHERITED_ACE)) {
+                                    if (!AddAce(exp_acl, acl_rev, MAXDWORD, ace, hdr->AceSize)) {
+                                        add_ok = 0;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if (!add_ok || SetSecurityInfo(dst_h, SE_FILE_OBJECT,
+                                                       DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+                                                       NULL, NULL, exp_acl, NULL) != ERROR_SUCCESS) {
+                            rc |= SMD_ACL;
+                        }
+                    }
+                    free(exp_acl);
+                }
+            }
+        }
+    } else if (sec_rc != ERROR_NOT_SUPPORTED && sec_rc != ERROR_CALL_NOT_IMPLEMENTED) {
         rc |= SMD_ACL;
     }
+    if (dst_sd) LocalFree(dst_sd);
     if (src_sd) LocalFree(src_sd);
 
 done:
