@@ -15,17 +15,26 @@ priv fn init_repo(dir: str) needs { std.sys.Process } fails { std.sys.IoError, s
     git_exec(dir, ["config", "commit.gpgsign", "false"])?
 }
 
+priv fn outside_dir(root: str) -> (str, bool) needs { Native, Disk, std.sys.Fs } fails { std.sys.IoError } {
+    if resolve_git_dirs("$root/probe.md") is .None { return (root.clone(), false) }
+    let ext = "/tmp/sm-git-outside-${Disk.nonce()}"
+    std.sys.Fs.make_dir_all(ext)?
+    (ext, true)
+}
+
 test "git baseline reads HEAD cleanly without writing state, supports literal names, and names all failures" {
     provide { std.sys.Host, Native, Mac } {
         let td = std.r#test.TempDir.with_prefix("store-git-basic")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
+        let (out_root, owned_out) = outside_dir(root)?
+        defer { if owned_out { let _: Option<()> = try run("rm", ["-rf", out_root.clone()]) } }
 
         // WATCH-49: empty path and outside-repo file.
         let cache = GitCache {}
         let (b_empty, _) = cache.read("")
         assert b_empty == .Unavailable("Save the file in a Git repository first.")
-        let outside = "$root/outside.md"
+        let outside = "$out_root/outside.md"
         std.sys.write_text(outside, "hello")?
         let (b_out, _) = cache.read(outside)
         assert b_out == .Unavailable("This file is not in a Git repository.")
@@ -150,7 +159,9 @@ test "git hardening blocks global config, partial clone ssh, ext transport, bare
         assert (try open(pwn_cfg)) is .Err(.Missing)
 
         // WATCH-53: embedded bare repository tracked as ordinary files is refused by safe.bareRepository=explicit.
-        let bare = "$root/embedded.git"
+        let (bare_root, owned_bare) = outside_dir(root)?
+        defer { if owned_bare { let _: Option<()> = try run("rm", ["-rf", bare_root.clone()]) } }
+        let bare = "$bare_root/embedded.git"
         std.sys.Fs.make_dir_all("$bare/objects")?
         std.sys.Fs.make_dir_all("$bare/refs/heads")?
         std.sys.write_text("$bare/HEAD", "ref: refs/heads/main\n")?
@@ -331,14 +342,16 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         assert b_tree is .Unavailable(_)
 
         // Hostile `.git` pointer file or symlink pointing to another repo must be refused.
-        let victim = "$root/victim"
+        let (vic_root, owned_vic) = outside_dir(root)?
+        defer { if owned_vic { let _: Option<()> = try run("rm", ["-rf", vic_root.clone()]) } }
+        let victim = "$vic_root/victim"
         std.sys.Fs.make_dir_all(victim)?
         std.sys.write_text("$victim/.git", "gitdir: $repo/.git\n")?
         std.sys.write_text("$victim/note.md", "local\n")?
         let (b_escape, _) = cache.read("$victim/note.md")
         assert b_escape is .Unavailable(_)
 
-        let sym_victim = "$root/sym-victim"
+        let sym_victim = "$vic_root/sym-victim"
         std.sys.Fs.make_dir_all(sym_victim)?
         run("ln", ["-s", "$repo/.git", "$sym_victim/.git"])?
         std.sys.write_text("$sym_victim/note.md", "local\n")?
