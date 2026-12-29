@@ -86,6 +86,30 @@ static void change_section(Surface &s,int index) {
     if (s.sheet.motion) SetTimer(s.hwnd,902,16,nullptr);
     post(9,20,index);
 }
+static void change_setting(u64 host,const Setting *opt,int dir) {
+    int field=opt->field;
+    if (field==LOGIN_ROW) { command(host,311); return; }
+    if (field==DEFAULT_ROW) { post(23,1,0); return; }
+    int next=next_setting(opt,setting_value(field,preferences,default_state),dir);
+    if (field==10 || field==18 || field==19)
+        post(9,field,0,next==1 && field!=19?"system-ui":opt->values[next]);
+    else post(9,field,next);
+}
+static void settings_key(Surface &s,u64 host,int key,int mods) {
+    if (key==VK_ESCAPE) { s.settings=false; return; }
+    if (key==VK_TAB) { change_section(s,(s.sheet.section+(mods&2?3:1))%4); return; }
+    if (key==VK_UP || key==VK_DOWN) {
+        move_setting(&s.sheet,key==VK_UP?-1:1,preferences,default_state);
+        return;
+    }
+    const Setting *rows[12];
+    int count=setting_rows(s.sheet.section,rows,default_state);
+    if (!s.sheet.cursor || s.sheet.cursor>count) return;
+    auto opt=rows[s.sheet.cursor-1];
+    if (setting_disabled(opt->field,preferences,default_state)) return;
+    if (key==VK_RETURN || key==VK_SPACE || ((key==VK_LEFT || key==VK_RIGHT) && opt->field<LOGIN_ROW))
+        change_setting(host,opt,key==VK_LEFT?-1:1);
+}
 static void settings(Surface &s,u64 host,Canvas *c,int mx,int my) {
     const Setting *rows[12];
     int count=setting_rows(s.sheet.section,rows,default_state);
@@ -119,6 +143,7 @@ static void settings(Surface &s,u64 host,Canvas *c,int mx,int my) {
             else if (font>=0 && !font_names[font].empty()) value=font_names[font];
             else if (val<6 && opt->values[val]) value=label(opt->values[val]);
             if (!(i%2)) c->fill(x+8,row,w-16,step,c->bar);
+            if (s.sheet.cursor==i+1) c->fill(x+8,row+2,3,step-4,c->accent);
             c->text(x+18,row,w-210,step,label(opt->label),disabled?c->muted:c->ink);
             if (!disabled && field!=DEFAULT_ROW) {
                 c->text(x+w-185,row,20,step,L"‹",c->accent);
@@ -126,11 +151,8 @@ static void settings(Surface &s,u64 host,Canvas *c,int mx,int my) {
             }
             c->text(x+w-162,row,126,step,value,disabled?c->muted:c->accent);
         } else if (!disabled && my>=row && my<row+step) {
-            if (field==LOGIN_ROW) { command(host,311); return; }
-            if (field==DEFAULT_ROW) { post(23,1,0); return; }
-            int next=next_setting(opt,val,mx<x+w-162?-1:1);
-            if (font>=0) post(9,field,0,next==1 && field!=19?"system-ui":opt->values[next]);
-            else post(9,field,next);
+            s.sheet.cursor=i+1;
+            change_setting(host,opt,mx<x+w-162?-1:1);
         }
     }
 }

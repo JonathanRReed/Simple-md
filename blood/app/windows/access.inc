@@ -91,18 +91,22 @@ struct Range final : ITextRangeProvider {
         return S_OK;
     }
 };
-struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvider {
+struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvider,
+                        IRawElementProviderFragment, IRawElementProviderFragmentRoot {
     std::atomic<ULONG> refs{1};
     HWND hwnd;
     u64 host, focus, box;
     DWORD thread = GetCurrentThreadId();
     bool editing;
     wstring text;
+    vector<Voice> voices;
+    double scale=1;
     Document(HWND window, u64 id, const wstring &labels, u64 item) : hwnd(window), host(id), focus(item) {
         auto source = editor_text(host);
         box = editor_document(host);
         editing = source != nullptr;
         text = source ? *source : labels;
+        if (auto s=surface(host)) { voices=s->voices; scale=s->scale; }
     }
     bool current() const {
         if (thread != GetCurrentThreadId() || !IsWindow(hwnd) || u64(GetWindowLongPtrW(hwnd, GWLP_USERDATA)) != host)
@@ -126,6 +130,8 @@ struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvide
         *p = nullptr;
         if (id == IID_IUnknown || id == __uuidof(IRawElementProviderSimple))
             *p = static_cast<IRawElementProviderSimple *>(this);
+        if (id == __uuidof(IRawElementProviderFragment)) *p = static_cast<IRawElementProviderFragment *>(this);
+        if (id == __uuidof(IRawElementProviderFragmentRoot)) *p = static_cast<IRawElementProviderFragmentRoot *>(this);
         if (id == __uuidof(ITextProvider)) *p = static_cast<ITextProvider *>(this);
         if (id == __uuidof(IInvokeProvider) && focus) *p = static_cast<IInvokeProvider *>(this);
         if (!*p) return E_NOINTERFACE;
@@ -162,13 +168,32 @@ struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvide
             v->lVal = editing ? UIA_EditControlTypeId : UIA_DocumentControlTypeId;
         } else if (prop == UIA_HasKeyboardFocusPropertyId || prop == UIA_IsKeyboardFocusablePropertyId) {
             v->vt = VT_BOOL;
-            v->boolVal = prop == UIA_IsKeyboardFocusablePropertyId || GetFocus() == hwnd ? VARIANT_TRUE : VARIANT_FALSE;
+            v->boolVal = prop == UIA_IsKeyboardFocusablePropertyId || (!focus && ::GetFocus() == hwnd) ? VARIANT_TRUE : VARIANT_FALSE;
         } else if (prop == UIA_NamePropertyId) {
             v->vt = VT_BSTR;
             v->bstrVal = SysAllocString(editing ? L"Markdown editor" : L"Markdown document");
         }
         return S_OK;
     }
+    HRESULT STDMETHODCALLTYPE Navigate(NavigateDirection dir, IRawElementProviderFragment **out) override;
+    HRESULT STDMETHODCALLTYPE GetRuntimeId(SAFEARRAY **out) override { *out=nullptr; return S_OK; }
+    HRESULT STDMETHODCALLTYPE get_BoundingRectangle(UiaRect *out) override {
+        RECT r;
+        if (!GetWindowRect(hwnd,&r)) return E_FAIL;
+        *out={double(r.left),double(r.top),double(r.right-r.left),double(r.bottom-r.top)};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY **out) override { *out=nullptr; return S_OK; }
+    HRESULT STDMETHODCALLTYPE SetFocus() override {
+        if (!current()) return E_FAIL;
+        ::SetFocus(hwnd);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot **out) override {
+        *out=this; AddRef(); return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE ElementProviderFromPoint(double x,double y,IRawElementProviderFragment **out) override;
+    HRESULT STDMETHODCALLTYPE GetFocus(IRawElementProviderFragment **out) override;
     HRESULT STDMETHODCALLTYPE get_DocumentRange(ITextRangeProvider **out) override {
         *out = new Range(this,0,text.size());
         return S_OK;
@@ -211,6 +236,7 @@ struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvide
         return S_OK;
     }
 };
+#include "fragments.inc"
 Range::Range(Document *owner, int start, int end) : doc(owner), a(start), b(end) { doc->AddRef(); }
 Range::~Range() { doc->Release(); }
 bool Range::stop(int i, TextUnit unit) {
@@ -312,6 +338,18 @@ extern "C" u64 blood_ui_a11y_update(u64 host, const A11yNode *nodes, u64 count, 
     string words;
     if (!spoken_labels(nodes,count,bytes,n,&words,append_words)) return 0;
     s->labels=wide(words.data(),words.size());
+    s->voices.clear();
+    std::map<u64,std::pair<float,float>> offsets;
+    for (u64 i=0;i<count;i++) {
+        auto node=nodes[i];
+        auto parent=offsets.find(node.parent);
+        if (parent!=offsets.end()) {
+            node.x+=parent->second.first;
+            node.y+=parent->second.second;
+        }
+        offsets[node.id]={node.x,node.y};
+        if (node.label_len) s->voices.push_back({node,wide(bytes+node.label_at,node.label_len)});
+    }
     s->focus = focus;
     return 1;
 }

@@ -10,7 +10,8 @@ typedef uint64_t (*UiEditorRequest)(uint64_t, uint64_t, uint64_t, uint64_t, uint
 #include "gtk.inc"
 
 typedef struct {
-    int w, h, z;
+    int w, h;
+    float z;
     uint8_t *pixels;
     bool light, visible;
     Native x;
@@ -31,7 +32,7 @@ uint64_t blood_ui_open(uint64_t w, uint64_t h, const uint8_t *title, uint64_t n,
     // Tests of the font package link ui without the document app.
     if (!headless && !sml_closed) return 0;
     if (!headless) init_display();
-    unsigned z = headless ? (kind & UI_WINDOW_SCALE_1X ? 1 : 2) : scale();
+    float z = headless ? (kind & UI_WINDOW_SCALE_1X ? 1 : 2) : scale();
     if (!w || !h || w > 16384 / z || h > 16384 / z) return 0;
     for (unsigned i = 1; i <= UI_MAX_WINDOWS; i++)
         if (!surfaces[i]) {

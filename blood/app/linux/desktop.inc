@@ -228,6 +228,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
     c->sheet.motion=sm_reduce_motion()?0:motion_ms;
     if (open) {
         c->settings=true;
+        c->sheet.cursor=0;
         c->sheet.section=section<4?section:0;
         c->sheet.previous=0;
     }
@@ -384,8 +385,7 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
         sml_refresh(host);
     }
     if (c->settings) {
-        if (kind == 7 && key == 27) c->settings = false;
-        if (kind == 7 && key == 9) section(c,(c->sheet.section+(mods&2?3:1))%4);
+        if (kind == 7) settings_key(c,key,mods);
         if (kind == 4 && key == 1) settings(c, NULL, x, y);
         if (kind == 7 || kind == 4) sml_refresh(host);
         return 1;

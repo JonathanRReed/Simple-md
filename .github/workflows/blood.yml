@@ -4,6 +4,15 @@ on:
   push:
     branches: [blood]
   workflow_dispatch:
+    inputs:
+      check_upgrade:
+        description: Install, update and remove both portable packages
+        type: boolean
+        default: false
+      repeat_callers:
+        description: Repeat the Mac terminal proof 30 times
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +33,8 @@ env:
 # - Physical display, audio/sound, hardware printer, and real desktop session checks
 #   (macOS Finder Quick Look registration, VoiceOver, real IME candidate windows,
 #   multi-monitor DPI, Linux desktop tray/portal mail handoff/physical print,
-#   Windows Explorer drag-drop/Narrator/real IME/print dialog/system default picker):
-#   hosted runners have no interactive user desktop, sound device, or physical printer.
+#   Windows Narrator/real IME/print dialog/system default picker):
+#   a hosted desktop cannot verify real displays, audio hardware or physical printers.
 # - Interactive macOS window-driving proofs (blood/tools/proofs): require an active
 #   logged-in Aqua desktop session and accessibility permissions unavailable on CI.
 # - pkg/store, pkg/session, and saving proofs: excluded while separate work is active there.
@@ -104,6 +113,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: blood/build/simplemd-blood-linux-x86_64.tar.gz
+
+      - name: Get the previous portable build's source
+        if: inputs.check_upgrade
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 25fdde40ed72915a8a5550802326a8101db258a5
+          path: previous
+          sparse-checkout: blood
+          persist-credentials: false
+      - name: Build the earlier package for the upgrade test
+        if: inputs.check_upgrade
+        working-directory: previous/blood
+        run: |
+          ./linux/package
+      - name: Keep the previous package for the desktop job
+        if: inputs.check_upgrade
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: previous-linux
+          path: previous/blood/build/simplemd-blood-linux-x86_64.tar.gz
+          retention-days: 1
+          if-no-files-found: error
 
   linux-tests:
     if: github.ref == 'refs/heads/blood'
@@ -309,6 +340,30 @@ jobs:
             blood/build/services.exe
             blood/build/provider.exe
             blood/build/windows-find.exe
+
+      - name: Get the previous portable build's source
+        if: inputs.check_upgrade
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 25fdde40ed72915a8a5550802326a8101db258a5
+          path: previous
+          sparse-checkout: blood
+          persist-credentials: false
+      - name: Build the earlier package for the upgrade test
+        if: inputs.check_upgrade
+        working-directory: previous/blood
+        run: |
+          ./windows/emit-app
+          ./windows/build
+          ./windows/package build/simplemd.exe
+      - name: Keep the previous package for the desktop job
+        if: inputs.check_upgrade
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: previous-windows
+          path: previous/blood/build/SimpleMD-Blood-Wine.zip
+          retention-days: 1
+          if-no-files-found: error
 
   windows-proofs:
     name: Windows headless proofs ${{ matrix.shard }}
@@ -589,3 +644,173 @@ jobs:
           if-no-files-found: ignore
           retention-days: 5
           path: blood/build/darwin-proofs
+
+  macos-callers:
+    name: Repeated Mac terminal checks
+    if: github.event_name == 'workflow_dispatch' && inputs.repeat_callers
+    needs: macos-build
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-macos-arm64
+          path: blood/build
+      - name: Repeat the reader and terminal proof with a fresh profile each time
+        working-directory: blood
+        env:
+          SIMPLEMD_BLOOD_CALLER_TRACE: '1'
+        run: |
+          set -euo pipefail
+          tar -xzf build/simplemd-blood-macos-arm64.tar.gz -C build
+          exe="$PWD/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+          failed=0
+          for trial in {1..30}; do
+            echo "Trial $trial"
+            python3 -B app/proof/callers.py "$exe" || failed=$((failed+1))
+          done
+          echo "$failed failures in 30 trials"
+          test "$failed" -eq 0
+
+  linux-window:
+    name: Linux packaged window
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-linux-x86_64
+          path: blood/build
+      - name: Install the desktop and input tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth openbox xdotool xclip python3-pil python3-xlib libgtk-3-0t64 \
+            python3-gi python3-psutil python3-pyatspi gir1.2-gtk-3.0 at-spi2-core dbus-x11 xsettingsd \
+            desktop-file-utils ibus ibus-gtk3 ibus-libpinyin ibus-mozc fonts-noto-cjk \
+            libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
+            fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji
+          tar -xzf build/simplemd-blood-linux-x86_64.tar.gz -C build
+      - name: Work in a normal window on a private X server
+        run: |
+          SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 -Bu app/proof/desktop.py build/simplemd-blood/bin/simplemd-blood
+          '
+      - name: Exercise the Linux desktop and system input services
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          export SIMPLEMD_XVFB=1
+          exe="$PWD/build/simplemd-blood/bin/simplemd-blood"
+          status=0
+          for proof in app/proof/keyboard_desktop.py linux/app-access.py linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py; do
+            echo "=== $proof ==="
+            timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- bash -ec '
+              if [[ "$1" == app/proof/* ]]; then
+                openbox --sm-disable &
+                trap "kill $!" EXIT
+                sleep 1
+              fi
+              /usr/bin/python3 -Bu "$1" "$2"
+            ' bash "$proof" "$exe" || status=1
+          done
+          exit "$status"
+      - name: Measure visible Linux starts and typing
+        if: ${{ !cancelled() }}
+        run: |
+          SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 -Bu app/proof/desktop_timing.py build/simplemd-blood/bin/simplemd-blood
+          '
+      - name: Download the previous portable package
+        if: inputs.check_upgrade
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: previous-linux
+          path: blood/build/previous
+      - name: Verify installation, replacement and removal
+        if: inputs.check_upgrade
+        run: |
+          SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 -Bu app/proof/portable.py
+          '
+      - name: Keep the Linux window pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-desktop
+          path: blood/build/linux-desktop
+          retention-days: 7
+          if-no-files-found: error
+
+  windows-window:
+    name: Windows packaged window
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: blood
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-windows-x64
+          path: blood/build
+      - name: Work in a normal window on the Windows desktop
+        run: |
+          python -m pip install --quiet pillow pywin32 psutil
+          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' build
+          python -Bu app/proof/desktop.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
+      - name: Exercise the Windows desktop and system input services
+        if: ${{ !cancelled() }}
+        run: |
+          $status = 0
+          foreach ($proof in 'app/proof/keyboard_desktop.py','windows/desktop_checks.py','app/proof/by_type.py') {
+            Write-Host "=== $proof ==="
+            python -Bu $proof 'build\SimpleMD Blood\SimpleMD Blood.exe'
+            if ($LASTEXITCODE -ne 0) { $status = 1 }
+          }
+          exit $status
+      - name: Measure visible Windows starts and typing
+        if: ${{ !cancelled() }}
+        run: python -Bu app/proof/desktop_timing.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
+      - name: Download the previous portable package
+        if: inputs.check_upgrade
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: previous-windows
+          path: blood/build/previous
+      - name: Verify installation, replacement and removal
+        if: inputs.check_upgrade
+        run: python -Bu app/proof/portable.py
+      - name: Keep the Windows window pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-desktop
+          path: blood/build/windows-desktop
+          retention-days: 7
+          if-no-files-found: error

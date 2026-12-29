@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
     def finished(p,code=0):
         result=p.wait(timeout=10)
         err=p.stderr.read()
+        if os.getenv("SIMPLEMD_BLOOD_CALLER_TRACE") and b"Reopened caller slot" in err:
+            print("Observed successful reopen after concurrent creation",flush=True)
         assert result==code and b"FAILED" not in err,(result,code,err[-600:])
         return err
     for missing, expected in [("gone.md","File not found"),("missing/gone.md","Parent folder not found")]:

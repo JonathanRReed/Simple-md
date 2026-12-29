@@ -81,7 +81,7 @@ void sm_open_panel(void) {
     uint64_t host = sm_key();
     uint64_t xid = sml_xid(host);
     if (!xid || !getenv("DBUS_SESSION_BUS_ADDRESS")) {
-        g_autofree char *path=choose_file(NULL,NULL,"md mdx markdown mdown mkd txt");
+        g_autofree char *path=choose_file(NULL,NULL,"md mdx markdown mdown mkd txt",false);
         if (path) post(2,0,host,path);
         return;
     }

@@ -16,6 +16,10 @@ struct FindPanel {
     int match=0;
     wstring issue;
 };
+struct Voice {
+    A11yNode node;
+    wstring label;
+};
 struct Surface {
     FindPanel find;
     SettingsPanel sheet{};
@@ -25,11 +29,13 @@ struct Surface {
     int w, h;
     float scale;
     FramePixels pixels;
+    bool initial_show = false;
     bool visible = false, zen = false, menu_dirty = false, sidebar = false;
     HWND hwnd = nullptr;
     float minw = 0, minh = 0;
     u32 high = 0;
     wstring labels;
+    vector<Voice> voices;
     u64 focus = 0;
     bool polling = false, painted = false;
     u64 input = 0, submitted = 0;
@@ -59,18 +65,62 @@ extern "C" void unavailable(const char *);
 #include "desktop.inc"
 #include "folders.inc"
 #include "services.inc"
+
+// Only activation and New Window cross this boundary. File arguments stay
+// in the process that parsed them. Keep disposable profiles independent.
+static constexpr wchar_t reopen_class[]=L"SimpleMDBlood.Reopen";
+static constexpr UINT reopen_message=WM_APP+1;
+static wstring reopen_profile() {
+    return environment_path(L"SIMPLEMD_BLOOD_HOME");
+}
+static LRESULT CALLBACK activation(HWND hwnd,UINT msg,WPARAM action,LPARAM data) {
+    if (msg==reopen_message && (action==1 || action==2)) {
+        post(4,int(action),0);
+        return 1;
+    }
+    return DefWindowProcW(hwnd,msg,action,data);
+}
+static void register_activation() {
+    WNDCLASSW cls{};
+    cls.lpfnWndProc=activation;
+    cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=reopen_class;
+    if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return;
+    CreateWindowExW(0,reopen_class,reopen_profile().c_str(),0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,nullptr);
+}
 extern "C" {
-void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
+u32 sm_window_request(u32 action) {
+    auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,reopen_class,reopen_profile().c_str());
+    if (!receiver || !action || action>2) return 0;
+    DWORD_PTR sent=0;
+    return SendMessageTimeoutW(receiver,reopen_message,action,0,SMTO_ABORTIFHUNG,2000,&sent) && sent==1;
+}
+void unavailable(const char *what) {
+    fprintf(stderr, "%s isn't available on Windows yet.\n", what);
+    fflush(stderr);
+}
 void sm_start(u32 testing) {
     timing = getenv("SIMPLEMD_WINE_TIMING") != nullptr;
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
     offscreen = testing == 2;
+    if (!testing) register_activation();
     if (user_desktop()) SetCurrentProcessExplicitAppUserModelID(app_id);
     if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
 }
 bool sm_private_pictures() { return offscreen || getenv("SIMPLEMD_BLOOD_HOME") || getenv("SIMPLEMD_BLOOD_EDIT_ONLY"); }
 void sm_wake() { SetEvent(bell); }
 void sm_pump(double seconds) {
+    if (!offscreen) {
+        // No visible window polls the queue while the app is in the background.
+        if (!pending() && seconds>0)
+            MsgWaitForMultipleObjectsEx(1,&bell,DWORD(std::min(seconds*1000,86400000.)),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        MSG msg;
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        return;
+    }
     if (seconds <= 0) return;
     // On Windows Sleep(1) and Sleep(10) can both take a full 15.6 ms tick.
     // Keep the offscreen driver's requested waits without changing system resolution.
@@ -125,8 +175,8 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
         z = GetDeviceCaps(dc, LOGPIXELSX) / 96.f;
         ReleaseDC(nullptr, dc);
         const char *scale = getenv("SIMPLEMD_BLOOD_SCALE");
-        if (scale && (!strcmp(scale, "1") || !strcmp(scale, "2")))
-            z = scale[0] - '0';
+        if (scale && !strcmp(scale,"1.5")) z = 1.5f;
+        else if (scale && (!strcmp(scale,"1") || !strcmp(scale,"2"))) z = scale[0] - '0';
     }
     if (!w || !h || w > 16384 / z || h > 16384 / z || w * h * z * z > 64000000)
         return 0;
@@ -136,6 +186,7 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
     s.h = h * z;
     s.scale = z;
     s.visible = !(kind & UI_WINDOW_START_HIDDEN);
+    s.initial_show = s.visible;
     if (!headless && !create_window(s, serial)) {
         windows.erase(serial);
         return 0;
@@ -176,13 +227,20 @@ u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
 void present(u64 host) {
     auto s = surface(host);
     if (timing && s) s->submitted = blood_ui_now_ns();
-    if (s && s->hwnd)
+    if (s && s->hwnd) {
         InvalidateRect(s->hwnd, nullptr, FALSE);
+        if (s->initial_show && !s->pixels.empty()) {
+            s->initial_show = false;
+            ShowWindow(s->hwnd, SW_SHOW);
+            UpdateWindow(s->hwnd);
+        }
+    }
 }
 u64 blood_ui_set_visible(u64 id, u64 visible) {
     auto s = surface(id);
     if (!s)
         return 0;
+    s->initial_show = false;
     if (s->hwnd)
         ShowWindow(s->hwnd, visible ? SW_SHOW : SW_HIDE);
     s->visible = visible;
@@ -509,6 +567,7 @@ void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size
     s->sheet.motion=sm_reduce_motion()?0:motion;
     if (open) {
         s->settings=true;
+        s->sheet.cursor=0;
         s->sheet.section=section<4?section:0;
         s->sheet.previous=0;
     }
