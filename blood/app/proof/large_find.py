@@ -27,6 +27,8 @@ matches 2 matches
 pattern stop([0-9])
 matches 2 matches
 replace-all found$1
+reader-idle
+recount-complete
 matches 0 matches
 scan-budget
 menu 79

@@ -35,15 +35,15 @@ def install(stage):
     # Record explicit boundaries right before and right after the user clicks close_choice.
     patch(
         "app/editor.blood",
-        'let choice = if o.headless && !o.headless_close_choices.is_empty() {',
+        'let choice = o.headless_close_choices[0]',
         '''Mac.mark_point(1)
-            let choice = if o.headless && !o.headless_close_choices.is_empty() {''',
+    let choice = o.headless_close_choices[0]''',
     )
     patch(
         "app/editor.blood",
-        'if choice == 2 { discard = .Some(rev) }',
-        '''Mac.mark_point(2)
-            if choice == 2 { discard = .Some(rev) }''',
+        'let _ = try o.headless_close_choices.remove(0)',
+        '''let _ = try o.headless_close_choices.remove(0)
+    Mac.mark_point(2)''',
     )
 
     c_rel = "pkg/store/native/linux.c" if is_linux else "pkg/store/native/files.c"

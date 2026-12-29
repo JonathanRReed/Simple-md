@@ -7,7 +7,8 @@ import tempfile
 from PIL import Image, ImageChops
 
 assert os.environ["MAC_SLOT_HELD"]
-with tempfile.TemporaryDirectory() as tmp:
+# Outside this checkout. Otherwise Git finds this repository, where the build folder is ignored.
+with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     root = Path(tmp).resolve()/"session-proof"
     repo = root/"Project"
     repo.mkdir(parents=True)
