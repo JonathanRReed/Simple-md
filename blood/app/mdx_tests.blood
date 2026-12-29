@@ -76,3 +76,14 @@ test "late MDX imports never land in another, edited, missing or replaced docume
         assert !p.accepts_imports(3,"/site/doc.mdx",id.clone())
     }
 }
+
+test "MDX content and src roots keep local precedence for documentation imports" {
+    let snippet=page.Include { at:0,file:"/snippets/map.mdx" }
+    let content=import_paths(snippet,"apps/docs/content/guide/","apps/docs/")
+    assert content[0]=="apps/docs/snippets/map.mdx" && content.contains("apps/docs/content/snippets/map.mdx")
+    assert import_paths(snippet,"src/topic/","").contains("src/snippets/map.mdx")
+    assert !import_paths(snippet,"notes/","").contains("src/snippets/map.mdx")
+    assert !import_paths(page.Include { at:0,file:"/snippets/run.ts" },"src/","").contains("src/snippets/run.ts")
+    let part=page.Include { at:0,file:"reference/trip.mdx",area:"includes" }
+    assert import_paths(part,"website/content/posts/","").contains("website/content/partials/reference/trip.mdx")
+}

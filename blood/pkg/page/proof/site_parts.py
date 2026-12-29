@@ -1,0 +1,48 @@
+"""An empty include, an absent one, and a populated one must stay distinct."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from lxml import html
+
+assert os.environ["MAC_SLOT_HELD"]
+with TemporaryDirectory() as d:
+    root = Path(d)
+    (root / ".git").mkdir()
+    (root / ".git/HEAD").write_text("ref: refs/heads/main\n")
+    for folder in ("src", "content", "website/content"):
+        base = root / folder
+        note = base / "topic/guide.mdx"
+        note.parent.mkdir(parents=True)
+        (base / "snippets").mkdir()
+        (base / "snippets/part.mdx").write_text("Train **station**")
+        (base / "partials").mkdir()
+        (base / "partials/empty.mdx").touch()
+        (base / "partials/caption.mdx").write_text("Go west")
+        raw = """import Part from '/snippets/part.mdx'
+
+Start
+
+<Part />
+
+@include "caption.mdx"
+
+@include "empty.mdx"
+
+@include "absent.mdx"
+
+Finish"""
+        note.write_text(raw)
+        dest = base / "out.html"
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root / "profile"), SIMPLEMD_BLOOD_EDIT_ONLY=d)
+        subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=3)
+        assert note.read_text() == raw
+        article = html.parse(str(dest)).xpath("//article")[0]
+        for node in article.xpath(".//details"):
+            node.drop_tree()
+        text = article.text_content()
+        for word in ("Train station", "Go west", "Empty file", "Missing absent.mdx", "Finish"):
+            assert word in text, (folder, word, text[:280])
+            text = text.partition(word)[2]
+print("Site snippets, partials, empty files and missing files passed")

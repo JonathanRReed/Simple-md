@@ -65,6 +65,13 @@ fn snippet_file(path: str) -> bool {
     false
 }
 
+pub fn Include.empty_file(mut item: Include) {
+    let out=Shown.new()
+    out.add("Empty file · ${item.file}",0,0,Look { to:0,bits:CAPTION | MUTED })
+    out.pieces.push(Piece { imported:true,part:.Text,from:0,to:out.here() })
+    item.preview=.Some(move out)
+}
+
 pub fn Include.snippet(mut item: Include,raw: [u8]) {
     let out=Shown.new()
     if item.tag!="" || item.area=="original" {
