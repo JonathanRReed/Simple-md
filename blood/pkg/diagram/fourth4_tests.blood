@@ -68,3 +68,12 @@ test "diagram.ordinal calendar dates resolve later dependencies" {
     assert((d.scene.labels.filter { l=>l.text=="001" }).len()==1)
     drawn_words("railroad-beta\ntitle Signed number\naccTitle: Number\ndigit = choice(terminal(\"0\"), terminal(\"1\"));","Signed number digit 0 1")
 }
+
+test "diagram.journey plots scores across the page with named people" {
+    let d=example("journey\nsection First\nFind the station: 4: Me\nBuy the tickets: 2: Me, Ann\nsection Next\nBoard: 5: Ann\nDepart: 3: Me\nArrive: 1: Ann\nLeave: 4: Me")
+    assert(d.error=="" && d.items.len()==6)
+    let lines=d.scene.strokes.filter { s=>s.group>=2000 }
+    assert(lines.len()==5 && lines[0].p0.y<lines[0].p1.y)
+    for line in lines { assert(line.p0.x<line.p1.x) }
+    for name in ["Me","Ann"] { assert((d.scene.labels.filter { l=>l.text==name }).len()==1) }
+}
