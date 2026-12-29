@@ -400,6 +400,7 @@ pub struct MenuState {
     watch: bool = false
     waiting: bool = false
     missing: bool = false
+    damaged: bool = false
     locked: bool = false
     following: bool = false
     changed: bool = false
@@ -483,7 +484,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         }
     }
     Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
-    Mac.state(SAVE_AS,if !now.locked || now.missing { 1 } else { 0 },0)
+    Mac.state(SAVE_AS,if !now.damaged && (!now.locked || now.missing) { 1 } else { 0 },0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)

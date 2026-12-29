@@ -34,6 +34,7 @@ pub struct Office {
     other_files: Vec<str> = []
     closed: Vec<str> = []
     guard: str = ""
+    last_folder: str = ""
     logs: str = ""
     tab_file: str = ""
     recorded: bool = false
@@ -184,6 +185,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
             return
         }
         d.panes[0].editor.authorized = true
+        if path.starts_with("/") { d.office.last_folder = folder_of(path) }
         d.panes[0].begin_read(d.office.settings, path)
         return
     }
@@ -194,6 +196,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         k = d.pane_of(id, 0) ?? { return }
     }
     d.panes[k].editor.authorized = true
+    if path.starts_with("/") { d.office.last_folder = folder_of(path) }
     d.panes[k].read(d.office.settings, path, jobs)
 }
 
@@ -239,7 +242,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         p.copying = false
         if n.error is .Some(e) { p.tell(session.reason(e)) }
         else if n.turn == p.turn && n.path == p.path { p.check_at = 1 }
-        else { p.tell("Saved ${name_of(n.path)}.") }
+        else { o.last_folder = folder_of(n.path); p.tell("Saved ${name_of(n.path)}.") }
         n.close()
         return false
     }
@@ -943,6 +946,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
+        out.damaged = d.panes[k].damaged
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)

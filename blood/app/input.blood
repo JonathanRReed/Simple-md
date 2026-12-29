@@ -1327,6 +1327,7 @@ fn Pane.toggle_read_task(mut p: Pane, o: Office, papers: Vec<Paper>, start: u64,
     let i=paper_of(papers,p.id) ?? { return }
     let at=page.selected_task(papers[i].syntax(),papers[i].content(),start,end) ?? { return }
     p.editor.at=.Some(at)
+    p.editor.allow_autosave=true
     p.editor.commands.push(SOURCE)
     p.editor.commands.push(TASK)
     p.editor.commands.push(EDIT)

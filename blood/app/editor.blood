@@ -11,6 +11,7 @@ struct ModePlace {
 struct Editor {
     mode_place: Option<ModePlace> = .None
     entering_source: bool = false
+    allow_autosave: bool = false
     waiting: bool = false
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
@@ -214,6 +215,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
         return "Draft: $draft    Disk: $disk    File > Compare Versions"
     }
     if s.failure is .Some(e) { return "${session.reason(e)}  ⌘S to retry." }
+    if s.read_only() { return session.reason(.ReadOnly) }
     if s.notice != (store.Notice {}) { return "Saved, but some permissions, tags or file details could not be copied." }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
@@ -365,7 +367,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 continue
             }
             if o.headless { continue }
-            let (path, existing) = save_name(if s.path == "" { o.guard.clone() } else { folder_of(s.path) }, suggestion(s.path,tag))
+            let (path, existing) = save_name(save_folder(s.path, o.last_folder, o.home, o.guard), suggestion(s.path,tag))
             if path == "" { continue }
             if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
@@ -388,7 +390,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 request.approved = .Some(move target)
             }
             if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
-        } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
+        } else if p.editor.client != 0 {
+            p.edit_command(mut s, mut o, tag, now)
+            if tag == TASK && p.editor.allow_autosave {
+                p.editor.allow_autosave = false
+                s.allow_autosave()
+            }
+        }
     }
     if s.saved() && s.path != "" { p.editor.authorized = true }
     if s.failure == .Some(.Busy) && !s.failed_destination() && p.check_at == 0 && !s.checking {
@@ -403,11 +411,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         if p.editor.draft == "" || s.saved() { s.record_path() }
         p.editor.draft = ""
+        if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {
             p.page.room.folder = folder_of(s.path)
             p.page.forget_all()
             p.dirty = true
-            if p.path != "" { p.tell("Check relative links and images in the new folder.") }
+            if p.path != "" && has_relative_resources(source_string(s.text(), 0, s.text().len())) {
+                p.tell("Check relative links and images in the new folder.")
+            }
         }
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
@@ -454,7 +465,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
-    let words = if p.editor.client == 0 && p.editor.clean && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
+    let words = if p.editor.client == 0 && p.editor.clean && !s.read_only() && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
         if p.editor.waiting && !s.only_checking(now) {
@@ -479,9 +490,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             } else if s.failure is .Some(e) {
                 p.tell(session.reason(e))
                 if !o.headless {
+                    let rev = s.rev()
                     let choice = Mac.save_problem(s.path,session.reason(e),if s.missing { 1 } else { 0 })
                     if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
-                        io.seal_revision(s,.Some(s.rev())) catch { err => { p.tell(session.reason(err)); return 50 } }
+                        io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
                         p.closing = true
                         o.quitting = quitting
                         return 0

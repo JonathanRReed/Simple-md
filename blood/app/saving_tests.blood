@@ -3,7 +3,19 @@ namespace app
 test "saving suggests Markdown names and compares changed lines in UTF16 units" {
     assert suggestion("",SAVE_AS) == "Untitled.md"
     assert suggestion("/a/Intro.MDX",DUPLICATE) == "Intro copy.MDX"
+    assert suggestion("/a/Intro.mdx",SAVE_AS) == "Intro.mdx"
     assert suggestion("/a/Intro",SAVE_AS) == "Intro.md"
+    assert suggestion("/a/.hidden",SAVE_AS) == ".hidden.md"
+    assert save_folder("/notes/doc.md", "/prev", "/Users/a", "/guard") == "/notes"
+    assert save_folder("", "/prev", "/Users/a", "/guard") == "/prev"
+    assert save_folder("", "", "/Users/a", "/guard") == "/guard"
+    assert save_folder("", "", "/Users/a", "") == "/Users/a/Documents"
+    for text in ["[link](../note.md)", "![image](assets/a.png)", "[ref]: images/a.png", "<img src=\"./a.png\">", "<a href='sub/b.md'>x</a>"] {
+        assert has_relative_resources(text)
+    }
+    for text in ["plain text", "[link](https://example.org)", "![image](/a.png)", "[link](#same)", "[mail](mailto:a@b.c)"] {
+        assert !has_relative_resources(text)
+    }
     assert comparison_ranges("first","first").is_empty()
     assert comparison_ranges("a\nold\nc\nlast","a\n🐾\nc\n終") == [2,5,7,8]
     assert comparison_ranges("a\nb","a\r\nb") == [0,3]
