@@ -301,3 +301,10 @@ test "draft count and byte limits keep older work and allow a replacement at cap
         assert oldest.revision() == d.rev() && drafts(dir)?.len() == 1
     }
 }
+
+test "a draft names an absolute path, with a drive only on Windows" {
+    let windows = std.os.target_os() == 2u8
+    assert valid_path("") && valid_path("/Trip.md")
+    assert valid_path("C:/Trip.md") == windows && valid_path("d:\\Trip.md") == windows
+    for bad in ["Trip.md","C:","C:Trip.md","1:/Trip.md","/a\u{0}b"] { assert !valid_path(bad) }
+}
