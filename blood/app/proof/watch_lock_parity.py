@@ -10,12 +10,16 @@ assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
 
 
+def write_lf(path: Path, text: str):
+    path.write_bytes(text.encode("utf-8"))
+
+
 def run(root, steps, on_line=None, autosave=False):
     home = root / "home"
     home.mkdir(exist_ok=True)
-    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n")
+    write_lf((home / "config"), f"autosave = {'true' if autosave else 'false'}\n")
     script = root / "steps"
-    script.write_text(steps.replace("@", str(root)))
+    write_lf(script, steps.replace("@", str(root)))
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
     with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True) as child:
         out = []
@@ -38,7 +42,7 @@ def run(root, steps, on_line=None, autosave=False):
 
 def lock_messages(root):
     note = root / "note.md"
-    note.write_text("alpha\n")
+    write_lf(note, "alpha\n")
     # 1. Untitled tab refuses lock.
     rc, log = run(root, "menu 3\nmenu 44\nsay\nmenu 7\nquit?\n")
     assert rc == 0 and "Open a saved file in Read first." in log, (rc, log)
@@ -60,12 +64,12 @@ def lock_messages(root):
 def clean_hidden_tab_closes_after_external_rewrite(root):
     hidden = root / "hidden.md"
     active = root / "active.md"
-    hidden.write_text("first\n")
-    active.write_text("front\n")
+    write_lf(hidden, "first\n")
+    write_lf(active, "front\n")
     rc, log = run(
         root,
         f"open {hidden}\nopen {active}\nsay\nwait-for-writer\nsay\nsay\nsay\nmenu 7\nquit?\n",
-        on_line=("file active.md", lambda: hidden.write_text("rewritten externally\n")),
+        on_line=("file active.md", lambda: write_lf(hidden, "rewritten externally\n")),
     )
     assert rc == 0, (rc, log)
     assert hidden.read_text() == "rewritten externally\n"
@@ -74,11 +78,11 @@ def clean_hidden_tab_closes_after_external_rewrite(root):
 
 def change_navigation_wraps_and_clears(root):
     note = root / "changes.md"
-    note.write_text("a\n\nb\n\nc\n\nd\n")
+    write_lf(note, "a\n\nb\n\nc\n\nd\n")
 
     def rewrite():
         tmp = root / "tmp"
-        tmp.write_text("A\n\nb\n\nc\n\nD\n")
+        write_lf(tmp, "A\n\nb\n\nc\n\nD\n")
         tmp.replace(note)
 
     rc, log = run(
@@ -95,7 +99,7 @@ def change_navigation_wraps_and_clears(root):
 def locked_scheme_line_jump_and_atomic_replace(root):
     # 1. Scheme line jump on a locked tab retains Read mode and jumps to the target line (LOCK-07).
     long_note = root / "long.md"
-    long_note.write_text("# Coast\n\n" + "Water\n\n" * 100 + "# Arrival\n\nPort\n")
+    write_lf(long_note, "# Coast\n\n" + "Water\n\n" * 100 + "# Arrival\n\nPort\n")
     url = "simplemd-blood://open?path=" + quote(str(long_note), safe="") + "&line=203"
     rc, log = run(
         root,
@@ -106,11 +110,11 @@ def locked_scheme_line_jump_and_atomic_replace(root):
 
     # 2. Locked tab accepts an external atomic replacement without enabling source edits (LOCK-06, LOCK-11, LOCK-14).
     watched = root / "watched.md"
-    watched.write_text("first\n")
+    write_lf(watched, "first\n")
 
     def atomic_replace():
         tmp = root / "swap.tmp"
-        tmp.write_text("second\n")
+        write_lf(tmp, "second\n")
         tmp.replace(watched)
 
     rc, log = run(

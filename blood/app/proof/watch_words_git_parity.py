@@ -10,13 +10,17 @@ assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
 
 
+def write_lf(path: Path, text: str):
+    path.write_bytes(text.encode("utf-8"))
+
+
 def run(root, steps, actions=None, autosave=False):
     """actions: list of (trigger_substring, fn[, touch_done]) executed in order."""
     home = root / "home"
     home.mkdir(exist_ok=True)
-    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n", encoding="utf-8", newline="\n")
+    write_lf((home / "config"), f"autosave = {'true' if autosave else 'false'}\n")
     script = root / "steps"
-    script.write_text(steps.replace("@", str(root)), encoding="utf-8", newline="\n")
+    write_lf(script, steps.replace("@", str(root)), encoding="utf-8", newline="\n")
     env = dict(
         os.environ,
         SIMPLEMD_BLOOD_HOME=str(home),
@@ -64,7 +68,7 @@ def git(cwd, *args):
 
 def atomic_write(path, content):
     tmp = path.parent / f".tmp-ext-{path.name}-{time.time_ns()}"
-    tmp.write_text(content, encoding="utf-8", newline="\n")
+    write_lf(tmp, content)
     os.replace(tmp, path)
 
 
@@ -74,7 +78,7 @@ def removal_popup_copy_restore_escape_and_lock(root):
     note = root / "words.md"
     before = "Alpha beta gamma delta epsilon.\n\nSecond paragraph unchanged.\n"
     after = "Alpha replaced gamma epsilon.\n\nSecond paragraph unchanged.\n"
-    note.write_text(before)
+    write_lf(note, before)
     steps = (
         f"open {note}\n"
         "private-paste ready\n"
@@ -131,7 +135,7 @@ def removal_popup_copy_restore_escape_and_lock(root):
 
     # Restore must refuse without corrupting bytes when the file changed on disk after the popup opened.
     stale = root / "stale.md"
-    stale.write_text("One old three.\n", encoding="utf-8", newline="\n")
+    write_lf(stale, "One old three.\n")
     stale_steps = (
         f"open {stale}\n"
         "private-paste step1\n"
@@ -193,9 +197,9 @@ def change_navigation_keys_and_offscreen_read_and_split(root):
     # WATCH-93 (offscreen change counts & jump in Read and split preview).
     note = root / "long.md"
     other = root / "other.md"
-    other.write_text("# Other\n\nCompanion tab for split preview.\n")
+    write_lf(other, "# Other\n\nCompanion tab for split preview.\n")
     paras = [f"Paragraph {i:03d} with steady prose for scrolling verification." for i in range(1, 91)]
-    note.write_text("\n\n".join(paras) + "\n")
+    write_lf(note, "\n\n".join(paras) + "\n")
 
     modified = list(paras)
     modified[0] = "Paragraph 001 with CHANGED top prose for scrolling verification."
@@ -253,8 +257,8 @@ def watch_unrelated_streaming_and_unavailable(root):
     sibling = root / "unrelated.md"
     moved_away = root / "temp-moved.md"
 
-    visible.write_text("Visible start.\n", encoding="utf-8", newline="\n")
-    hidden.write_text("Hidden start.\n", encoding="utf-8", newline="\n")
+    write_lf(visible, "Visible start.\n")
+    write_lf(hidden, "Hidden start.\n")
 
     steps = (
         f"open {hidden}\n"
@@ -293,7 +297,7 @@ def watch_unrelated_streaming_and_unavailable(root):
 
     def write_sibling():
         done.unlink(missing_ok=True)
-        sibling.write_text("Unrelated noise in the same directory.\n")
+        write_lf(sibling, "Unrelated noise in the same directory.\n")
 
     def stream_both():
         done.unlink(missing_ok=True)
@@ -311,11 +315,11 @@ def watch_unrelated_streaming_and_unavailable(root):
     def delete_and_write_sibling():
         done.unlink(missing_ok=True)
         visible.rename(moved_away)
-        (root / "another-sibling.md").write_text("Must not be adopted as visible.md.\n", encoding="utf-8", newline="\n")
+        write_lf((root / "another-sibling.md"), "Must not be adopted as visible.md.\n")
 
     def recreate_visible():
         done.unlink(missing_ok=True)
-        moved_away.write_text(moved_away.read_text(encoding="utf-8") + "restored\n", encoding="utf-8", newline="\n")
+        write_lf(moved_away, moved_away.read_text(encoding="utf-8") + "restored\n", encoding="utf-8", newline="\n")
         moved_away.rename(visible)
 
     code, out = run(
@@ -343,16 +347,16 @@ def git_head_compare_toggle_reasons_and_move_reset(root):
     repo.mkdir()
     git(repo, "init", "-b", "main")
     tracked = repo / "tracked.md"
-    tracked.write_text("Heading\n\nOriginal committed sentence here.\n")
+    write_lf(tracked, "Heading\n\nOriginal committed sentence here.\n")
     git(repo, "add", "tracked.md")
     git(repo, "commit", "-m", "init")
 
     # Modify tracked.md in working tree before opening (single-word edit for exact 1/1/1 counts).
-    tracked.write_text("Heading\n\nUpdated committed sentence here.\n")
+    write_lf(tracked, "Heading\n\nUpdated committed sentence here.\n")
     untracked = repo / "untracked.md"
-    untracked.write_text("Not committed yet.\n")
+    write_lf(untracked, "Not committed yet.\n")
     outside = root / "outside.md"
-    outside.write_text("Outside any git repository.\n")
+    write_lf(outside, "Outside any git repository.\n")
     moved = repo / "moved.md"
 
     git_dir_before = sorted(str(p.relative_to(repo / ".git")) for p in (repo / ".git").rglob("*"))

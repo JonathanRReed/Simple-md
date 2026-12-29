@@ -10,13 +10,17 @@ assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
 
 
+def write_lf(path: Path, text: str):
+    path.write_bytes(text.encode("utf-8"))
+
+
 def run(root, steps, actions=None, autosave=False):
     """actions: list of (trigger_substring, fn) executed in order; each touches .writer-done."""
     home = root / "home"
     home.mkdir(exist_ok=True)
-    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n", encoding="utf-8", newline="\n")
+    write_lf((home / "config"), f"autosave = {'true' if autosave else 'false'}\n")
     script = root / "steps"
-    script.write_text(steps.replace("@", str(root)), encoding="utf-8", newline="\n")
+    write_lf(script, steps.replace("@", str(root)), encoding="utf-8", newline="\n")
     env = dict(
         os.environ,
         SIMPLEMD_BLOOD_HOME=str(home),
@@ -52,7 +56,7 @@ def locked_recreate_and_save_as(root):
     # LOCK-03: locked note refuses forced save, allows explicit Recreate after deletion,
     # and allows Save As to another path when missing/deleted without touching original.
     note = root / "locked.md"
-    note.write_text("protected body\n")
+    write_lf(note, "protected body\n")
     copy_path = root / "locked-copy.md"
     steps = (
         f"open {note}\n"
@@ -85,22 +89,22 @@ def locked_recreate_and_save_as(root):
 def case_and_unicode_watch(root):
     # WATCH-63: real app sm_watch detects writes via case variant (macOS/Windows) and Unicode names (all systems).
     note = root / "case_note.md"
-    note.write_text("before\n", encoding="utf-8", newline="\n")
+    write_lf(note, "before\n")
     upper = root / ("CASE_NOTE.MD" if sys.platform != "linux" else "case_note.md")
     rc, log = run(
         root,
         f"open {note}\nprivate-paste go\nsay\nwait-for-writer\n" + "say\n" * 6 + "source-bytes after-case␊\nmenu 7\nquit?\n",
-        actions=[("copied [go]", lambda: upper.write_text("after-case\n", encoding="utf-8", newline="\n"))],
+        actions=[("copied [go]", lambda: write_lf(upper, "after-case\n"))],
     )
     assert rc == 0 and "FAILED" not in log, (rc, log)
 
     nfc = root / "caf\u00e9.md"
     nfd = root / ("cafe\u0301.md" if sys.platform == "darwin" else "caf\u00e9.md")
-    nfc.write_text("before\n", encoding="utf-8", newline="\n")
+    write_lf(nfc, "before\n")
     rc, log = run(
         root,
         f"open {nfc}\nprivate-paste go\nsay\nwait-for-writer\n" + "say\n" * 6 + "source-bytes after-nfd␊\nmenu 7\nquit?\n",
-        actions=[("copied [go]", lambda: nfd.write_text("after-nfd\n", encoding="utf-8", newline="\n"))],
+        actions=[("copied [go]", lambda: write_lf(nfd, "after-nfd\n"))],
     )
     assert rc == 0 and "FAILED" not in log, (rc, log)
 
@@ -110,8 +114,8 @@ def settle_empty_partial_and_rapid(root):
     # 1. Hidden tab during a 50 ms truncate-and-write pause never opens the prefix.
     hidden = root / "hidden.md"
     front = root / "front.md"
-    hidden.write_text("initial\n")
-    front.write_text("front\n")
+    write_lf(hidden, "initial\n")
+    write_lf(front, "front\n")
 
     def paused_prefix_write():
         with open(hidden, "wb") as f:
@@ -132,7 +136,7 @@ def settle_empty_partial_and_rapid(root):
 
     # 2. Visible tab: truncate to empty -> 30 ms -> partial UTF-8 -> 30 ms -> valid final text.
     vis = root / "visible.md"
-    vis.write_text("start\n")
+    write_lf(vis, "start\n")
 
     def empty_then_partial_then_valid():
         vis.write_bytes(b"")
@@ -150,7 +154,7 @@ def settle_empty_partial_and_rapid(root):
 
     # 3. Truly emptied file settles after 80 ms to 0 bytes (WATCH-66).
     emp = root / "empty.md"
-    emp.write_text("nonempty\n")
+    write_lf(emp, "nonempty\n")
     rc, log = run(
         root,
         f"open {emp}\nprivate-paste go\nsay\nwait-for-writer\n" + "say\n" * 10 + "source-bytes \nmenu 7\nquit?\n",
@@ -160,11 +164,11 @@ def settle_empty_partial_and_rapid(root):
 
     # 4. Rapid rewrites end on exact final text (WATCH-71, 67, 77).
     rapid = root / "rapid.md"
-    rapid.write_text("rev-0\n", encoding="utf-8", newline="\n")
+    write_lf(rapid, "rev-0\n")
 
     def burst():
         for i in range(1, 20):
-            rapid.write_text(f"rev-{i}\n", encoding="utf-8", newline="\n")
+            write_lf(rapid, f"rev-{i}\n")
             time.sleep(0.004)
 
     rc, log = run(
@@ -178,7 +182,7 @@ def settle_empty_partial_and_rapid(root):
 def invalid_utf8_preserves_local_edits(root):
     # WATCH-70: invalid UTF-8 external write never replaces local edits automatically.
     note = root / "dirty.md"
-    note.write_text("base\n")
+    write_lf(note, "base\n")
     rc, log = run(
         root,
         f"open {note}\nmenu 51\ntype local-\nprivate-paste go\nsay\nwait-for-writer\n"
@@ -194,8 +198,8 @@ def recreated_hidden_and_reverted(root):
     # WATCH-79: recreated hidden file settles before acceptance.
     hidden = root / "reborn.md"
     front = root / "front.md"
-    hidden.write_text("first\n")
-    front.write_text("front\n")
+    write_lf(hidden, "first\n")
+    write_lf(front, "front\n")
 
     def recreate_paused():
         with open(hidden, "wb") as f:
@@ -221,12 +225,12 @@ def recreated_hidden_and_reverted(root):
 
     # WATCH-80: change reverted before acceptance settles cleanly back to original.
     rev = root / "reverted.md"
-    rev.write_text("steady\n", encoding="utf-8", newline="\n")
+    write_lf(rev, "steady\n")
 
     def write_then_revert():
-        rev.write_text("transient\n", encoding="utf-8", newline="\n")
+        write_lf(rev, "transient\n")
         time.sleep(0.015)
-        rev.write_text("steady\n", encoding="utf-8", newline="\n")
+        write_lf(rev, "steady\n")
 
     rc, log = run(
         root,
@@ -243,7 +247,7 @@ def post_save_new_inode_and_retargeted_symlink(root):
     # WATCH-83: immediately after saving (new inode), an in-place append (no directory change)
     # is detected by sm_watch on the new inode.
     note = root / "saved.md"
-    note.write_text("base\n", encoding="utf-8", newline="\n")
+    write_lf(note, "base\n")
 
     def inplace_append():
         with open(note, "a", encoding="utf-8", newline="\n") as f:
@@ -268,8 +272,8 @@ def post_save_new_inode_and_retargeted_symlink(root):
     dir_b.mkdir()
     a_file = dir_a / "a.md"
     b_file = dir_b / "b.md"
-    a_file.write_text("from-a\n", encoding="utf-8", newline="\n")
-    b_file.write_text("from-b\n", encoding="utf-8", newline="\n")
+    write_lf(a_file, "from-a\n")
+    write_lf(b_file, "from-b\n")
     link = root / "sym.md"
     os.symlink(a_file, link)
 
@@ -280,7 +284,7 @@ def post_save_new_inode_and_retargeted_symlink(root):
 
     def atomic_replace_b():
         tmp = dir_b / "b.tmp"
-        tmp.write_text("from-b-v2\n", encoding="utf-8", newline="\n")
+        write_lf(tmp, "from-b-v2\n")
         tmp.replace(b_file)
 
     rc, log = run(
@@ -306,8 +310,8 @@ def focus_one_second_and_unread_while_away(root):
     # - Updates arriving while away stay unread on return.
     t1 = root / "tab1.md"
     t2 = root / "tab2.md"
-    t1.write_text("v0\n")
-    t2.write_text("other\n")
+    write_lf(t1, "v0\n")
+    write_lf(t2, "other\n")
     done = root / ".writer-done"
 
     rc, log = run(
@@ -330,8 +334,8 @@ def focus_one_second_and_unread_while_away(root):
         "private-paste check-unread\nsay\n"
         "menu 7\nquit?\n",
         actions=[
-            ("copied [edit1]", lambda: t1.write_text("v1\n"), True),
-            ("copied [edit-away]", lambda: t1.write_text("v2\n"), False),
+            ("copied [edit1]", lambda: write_lf(t1, "v1\n"), True),
+            ("copied [edit-away]", lambda: write_lf(t1, "v2\n"), False),
         ],
     )
     assert rc == 0 and "FAILED" not in log, (rc, log)
