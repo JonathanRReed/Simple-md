@@ -69,7 +69,7 @@ fn measure_commands(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>
         let submit = ui.WindowHost.now_ns()
         finished(host)
         let end = ui.WindowHost.now_ns()
-        let color = page.solid(page.mix(0xff9600,desk.panes[2].theme.back,12),255)
+        let color = page.solid(page.mix(0xff9600,desk.panes[2].theme.back,if desk.panes[2].theme.dark { 21 } else { 28 }),255)
         let shown = for q in desk.panes[2].stage.seen.quads {
             if q.fill==color && q.at.y>0.0 && q.at.y<desk.panes[2].h { break true }
         } else { false }

@@ -283,7 +283,7 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
     for k in p.matches_in(b.place, b.place + size) {
         let m = p.matches[k]
         let now = k == p.match_now
-        let pct: u32 = if now { if p.theme.dark { 32 } else { 28 } } else { if p.theme.dark { 15 } else { 14 } }
+        let pct: u32 = if now { if p.theme.dark { 21 } else { 28 } } else { if p.theme.dark { 15 } else { 14 } }
         p.paint_range(b, y, clips, shifts, m.from, m.to, solid(if now { mix(0xff9600,p.theme.back,pct) } else { mix(0xffd500,p.theme.back,pct) },OPAQUE), false, mut out)
     }
     if p.picked is .Some(range) {
