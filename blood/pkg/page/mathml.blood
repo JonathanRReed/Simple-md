@@ -156,5 +156,7 @@ pub fn mathml(source:str,display:bool) -> str {
         body.push("<mspace width=\"2em\"></mspace><mtext>$label</mtext>")
     }
     let mode=if display { "block" } else { "inline" }
-    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"$mode\"><semantics><mrow>$body</mrow><annotation encoding=\"application/x-tex\">${math_text(source)}</annotation></semantics></math>"
+    // GitHub excludes the lines that separate display TeX from its delimiters.
+    let tex=if display { source.trim() } else { source.clone() }
+    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"$mode\"><semantics><mrow>$body</mrow><annotation encoding=\"application/x-tex\">${math_text(tex)}</annotation></semantics></math>"
 }
