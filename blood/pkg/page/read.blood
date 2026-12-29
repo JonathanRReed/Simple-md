@@ -306,6 +306,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let key=std.text.from_utf8_lossy(d[1..d.len()-1]).trim()
                 let mapped=key.contains(".map") || key.contains(". map")
                 let value: Option<str>=if mapped { mapped_text(facts.components.values,std.bytes.of_str(key)) }
+                    else if key.starts_with("frontMatter.") { facts.components.values.lookup("frontmatter.${key[12..key.len()]}") }
                     else if key.starts_with(":") { .None } else { facts.components.values.lookup(key) }
                 if !mapped && value is .None && (key.starts_with("'") || key.starts_with("\"")) {
                     let literal=scalar(key,false)
@@ -602,7 +603,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
-        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, writing)
+        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, last, writing)
         markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors, plain_code, facts.components)
         markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
         markdown.HTML => read_html(tree, src, facts, from, to)
@@ -616,7 +617,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     }
 }
 
-priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, writing: bool) -> Shown {
+priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, last: bool, writing: bool) -> Shown {
     let r = new_reader(tree.options)
     r.writing=writing
     if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
@@ -654,6 +655,15 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
             return
         }
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
+        if tree.options.mdx && leaf.kind==markdown.HEADING && (t.kind==markdown.ESCAPE || t.kind==markdown.MDX_EXPRESSION) &&
+            last && t.from>from && t.from<to && src[t.from-from-1]<=32 {
+            let tail=src[t.from-from..src.len()]
+            if heading_identifier(tail) is .Some(id) {
+                show(mut r,tail[id.from..id.to],t.from,tail.len())
+                done=true
+                return
+            }
+        }
         if tree.options.mdx && t.kind==markdown.HARD_BREAK && (ends_open(r) || t.to==to) { return }
         let a = std.num.max(t.from, from)
         let b = std.num.min(t.to, to)

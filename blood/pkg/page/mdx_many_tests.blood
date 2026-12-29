@@ -24,3 +24,14 @@ test "MDX root pictures only try conventional asset folders" {
         assert !project_asset(path)
     }
 }
+
+test "MDX heading identifiers and front matter references remain readable" {
+    let raw="---\ndescription: Take a train\n---\n\n{frontMatter.description}\n\n## Stop here \\{#first-stop\\}\n\n## Stop again \\{#second-stop}\n\n## Last {#third-stop}\n\nNext."
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("Take a train") && !s.contains("frontMatter") && !s.contains("{") && !s.contains("}")
+        assert s.contains("Stop here #first-stop") && s.contains("Stop again #second-stop") && s.contains("Last #third-stop") && s.contains("Next.")
+    }
+    let other=page_words("## Example `{#a}`\n\n## Prefix \\{#b\\} then more\n\nPlain \\{#c\\}\n\n## Keep \\{#two words\\}",true)?
+    assert other.contains("{#a}") && other.contains("{#b} then more") && other.contains("{#c}") && other.contains("{#two words}")
+}

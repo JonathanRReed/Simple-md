@@ -835,3 +835,19 @@ pub fn Page.mdx_picture(p: Page, at: u64) -> str {
     if p.facts.components.captions.get_view(at) is .Some(label) { return label.image.clone() }
     ""
 }
+
+/// A heading can end in {#id} with either brace escaped. Preserve the
+/// identifier as #id and map it to the entire suffix when copying source.
+fn heading_identifier(d: [u8]) -> Option<text.Span> {
+    let start=if d.starts_with("\\{#") { 2u64 } else if d.starts_with("{#") { 1u64 } else { return .None }
+    let end=d.len()
+    while end>0 && d[end-1]<=32 { end-=1 }
+    if end<=start+2 || d[end-1]!='}' { return .None }
+    end-=1
+    if d[end-1]==92 { end-=1 }
+    if end<=start+1 { return .None }
+    for b in d[start+1..end] {
+        if (b<'a' || b>'z') && (b<'A' || b>'Z') && (b<'0' || b>'9') && b!='-' && b!='_' && b!='.' && b!=':' { return .None }
+    }
+    .Some(text.Span { from:start,to:end })
+}
