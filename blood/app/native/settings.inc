@@ -272,7 +272,7 @@ static void refitGeneral(void) {
         @"Wrap source lines",@"Line numbers",@"Check spelling",@"Edit in",@"Paper size",
         @"Font",@"Line height",@"Column width",@"Open files in",@"Files in this folder",
         @"Autosave",@"Open Quickly",@"Always show document info",@"Writing font",@"Code font",@"Always load remote pictures",@"Show in menu bar",
-        @"Writing size",@"Writing line height",@"Writing width",@"Code size",@"Code line height",@"Code width",@"Outline depth"];
+        @"Writing size",@"Writing line height",@"Writing width",@"Code size",@"Code line height",@"Code width",@"Outline depth",@"Tab position"];
     NSArray *themes = @[@"Editorial",@"GitHub",@"Solarized",@"Contrast"];
     NSMutableArray *prose=[@[@"Charter",@"System",@"Georgia",@"Times New Roman",@"Helvetica"] mutableCopy];
     NSMutableArray *code=[@[@"ui-monospace",@"Menlo",@"Monaco",@"Courier New",@"Courier"] mutableCopy];
@@ -284,7 +284,7 @@ static void refitGeneral(void) {
     NSDictionary *choices = @{@0:@[@"System",@"Light",@"Dark"],@1:themes,@2:themes,@3:@[@"Editorial",@"GitHub"],
         @8:@[@"Live Preview",@"Side by Side",@"Source"],@9:@[@"Automatic",@"A4",@"Letter"],
         @10:prose,@18:prose,@19:code,
-        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"Everywhere"]};
+        @13:@[@"Tabs",@"Windows"],@16:@[@"This project",@"Everywhere"],@29:@[@"Top",@"Sidebar"]};
     NSMutableArray *fields = [NSMutableArray array];
     _values = [NSMutableDictionary dictionary];
     NSStackView *body = [NSStackView stackViewWithViews:@[]];
@@ -330,15 +330,15 @@ static void refitGeneral(void) {
     ]];
     _groups = groups;
     for (NSStackView *group in _groups) [body addArrangedSubview:group];
-    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0,0,2,2,2,2,2,2,0};
-    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@22,@23,@24,@19,@25,@26,@27,@6,@7,@17,@13,@14,@16,@28,@9,@21,@20]) {
+    const int section[] = {1,1,1,1,2,3,3,3,3,0,2,2,2,0,0,3,0,0,2,2,0,0,2,2,2,2,2,2,0,0};
+    for (NSNumber *key in @[@0,@1,@2,@3,@10,@4,@11,@12,@8,@15,@5,@18,@22,@23,@24,@19,@25,@26,@27,@6,@7,@17,@13,@29,@14,@16,@28,@9,@21,@20]) {
         NSInteger i=key.integerValue;
         NSStackView *group = _groups[section[i]];
         NSControl *field;
         NSTextField *label = [NSTextField labelWithString:labels[i]];
         NSStackView *row = [NSStackView stackViewWithViews:@[label,[NSView new]]];
         [row.heightAnchor constraintEqualToConstant:i==1 || i==2 ? 38 : 29].active = YES;
-        if (i<=3 || i==8 || i==13) {
+        if (i<=3 || i==8 || i==13 || i==29) {
             field = [NSSegmentedControl segmentedControlWithLabels:choices[key] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
             field.controlSize=NSControlSizeSmall;
             [field.widthAnchor constraintLessThanOrEqualToConstant:346].active = YES;
@@ -363,7 +363,7 @@ static void refitGeneral(void) {
         field.action=@selector(change:);
         [fields addObject:field];
         [row addArrangedSubview:field];
-        if (i<=3 || i==8 || i==13) {
+        if (i<=3 || i==8 || i==13 || i==29) {
             NSLayoutConstraint *width=[field.widthAnchor constraintEqualToAnchor:row.widthAnchor multiplier:0.70];
             width.priority=NSLayoutPriorityDefaultHigh;
             width.active=YES;

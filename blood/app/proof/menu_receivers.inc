@@ -3,10 +3,37 @@
 #include <assert.h>
 @interface TestWindow : NSObject
 @property id attachedSheet, delegate;
-@property NSUInteger closes;
+@property NSUInteger closes, shown;
+@property NSRect frame;
+@property NSButton *close,*zoom;
+@property (getter=isDocumentEdited) BOOL documentEdited;
+@property NSView *contentView, *initialFirstResponder;
+@property NSString *title;
+@property NSColor *backgroundColor;
+@property NSAppearance *appearance;
+@property NSSize contentMinSize;
+@property NSInteger collectionBehavior, tabbingMode;
+@property BOOL releasedWhenClosed;
 @end
 @implementation TestWindow
-- (instancetype)initWithContentRect:(NSRect)rect styleMask:(NSUInteger)mask backing:(NSBackingStoreType)store defer:(BOOL)defer { abort(); }
+- (instancetype)initWithContentRect:(NSRect)rect styleMask:(NSUInteger)mask backing:(NSBackingStoreType)store defer:(BOOL)defer {
+    if (!(self=[super init])) return nil;
+    _contentView=[[NSView alloc] initWithFrame:rect];
+    _frame=rect;
+    return self;
+}
+- (NSButton *)standardWindowButton:(NSWindowButton)which {
+    return which==NSWindowCloseButton ? self.close : self.zoom;
+}
+- (BOOL)makeFirstResponder:(id)sender { return YES; }
+- (void)center {}
+- (void)makeKeyAndOrderFront:(id)sender { self.shown++; }
+- (NSScreen *)screen { return nil; }
+- (BOOL)isVisible { return NO; }
+- (void)setFrame:(NSRect)frame display:(BOOL)display {
+    self.frame=frame;
+    self.contentView.frame=NSMakeRect(0,0,NSWidth(frame),NSHeight(frame));
+}
 - (void)performClose:(id)sender { self.closes++; }
 - (void)becomeKeyWindow {}
 - (BOOL)performKeyEquivalent:(NSEvent *)event { return NO; }
@@ -17,9 +44,10 @@
 @property TestWindow *keyWindow,*modalWindow;
 @property NSString *received;
 @property NSArray *selection;
-@property int settingsRequests;
 @end
 @implementation TestDesktop
+- (NSAppearance *)effectiveAppearance { return [NSAppearance appearanceNamed:NSAppearanceNameAqua]; }
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)date inMode:(NSString *)mode dequeue:(BOOL)remove { return nil; }
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)first { assert(event.type==NSEventTypeApplicationDefined && !first); }
 - (void)record:(SEL)action {
     assert(!self.received);
@@ -46,6 +74,7 @@
 @implementation TestPanel
 - (void)beginWithCompletionHandler:(void (^)(NSModalResponse))reply { reply(self.result); }
 @end
+static TestWindow *tabWindow;
 static TestPanel *panel;
 static TestDesktop *recorder;
 #undef NSApp

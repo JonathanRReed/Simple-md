@@ -48,6 +48,54 @@ static void checkPanels(void) {
                [[recorder.selection.firstObject path] isEqual:path]);
     }
 }
+static void checkCompactTabs(void) {
+    TestWindow *win=[[TestWindow alloc] initWithContentRect:NSMakeRect(0,0,420,400) styleMask:0 backing:0 defer:NO];
+    NSView *frame=[[NSView alloc] initWithFrame:win.frame];
+    [frame addSubview:win.contentView];
+    NSView *strip=[[NSView alloc] initWithFrame:NSMakeRect(0,368,420,32)];
+    [frame addSubview:strip];
+    win.close=[[NSButton alloc] initWithFrame:NSMakeRect(14,8,14,14)];
+    win.zoom=[[NSButton alloc] initWithFrame:NSMakeRect(54,8,14,14)];
+    [strip addSubview:win.close];
+    [strip addSubview:win.zoom];
+    tabWindow=win;
+    sm_tabs(9876,2,2,0xffffff,0,0);
+    NSString *first=@"/Generated/First.md",*second=@"/Generated/Tuesday departures and connections for the north crossing schedule.md";
+    sm_tab(9876,1,(const uint8_t *)first.UTF8String,strlen(first.UTF8String),0,NULL,0);
+    sm_tab(9876,2,(const uint8_t *)second.UTF8String,strlen(second.UTF8String),1,NULL,0);
+    sm_toolbar(9876,0,1,1);
+    SmTabs *bar=tabsFor((id)win);
+    assert(bar.superview==strip && NSWidth(bar.bounds)>0 && NSWidth(bar.bounds)<340);
+    NSRect selected=[bar tabRect:1];
+    assert(NSEqualRects(selected,[bar visibleTab:1]));
+    for (int reveal=0;reveal<2;reveal++) {
+        if (reveal) {
+            sm_zen(9876,1);
+            assert(bar.hidden && strip.hidden);
+            sm_zen(9876,0);
+        }
+        assert(!bar.hidden && !strip.hidden && NSEqualRects(selected,[bar visibleTab:1]));
+        assert(bar.tabs[1].edited && win.documentEdited);
+        NSRect slot=[bar actionSlot:1];
+        assert(NSContainsRect(selected,slot));
+        NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+            pixelsWide:(NSInteger)NSWidth(bar.bounds)*2 pixelsHigh:56 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+            isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        rep.size=bar.bounds.size;
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+        [bar drawRect:bar.bounds];
+        [NSGraphicsContext restoreGraphicsState];
+        NSString *label=bar.tabs[1].caption;
+        assert([label containsString:@"…"] && [label hasSuffix:@"dule.md"]);
+        CGFloat room=NSWidth(selected)-(NSWidth(selected)<104 ? 24 : 28);
+        assert([label sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12]}].width<=room);
+        NSInteger x=(NSInteger)(2*NSMidX(slot));
+        assert([rep colorAtX:x y:28].brightnessComponent<[rep colorAtX:x+10 y:28].brightnessComponent);
+    }
+    tabWindow=nil;
+}
+
 void sm_menu_probe(uint32_t step) {
     @autoreleasepool {
         if (!step) {
@@ -58,10 +106,20 @@ void sm_menu_probe(uint32_t step) {
             return;
         }
         assert(recorder && !orders.count);
-        if (step==2) {
-            assert(recorder.settingsRequests==1);
-            recorder=nil;
-            fprintf(stderr,"Detached menus passed\n");
+        if (step>=2) {
+            assert(((TestWindow *)(id)preferences.window).shown==1);
+            NSSegmentedControl *field=(id)preferences.fields[29];
+            assert([field.accessibilityLabel isEqual:@"Tab position"]);
+            assert([[field labelForSegment:0] isEqual:@"Top"] && [[field labelForSegment:1] isEqual:@"Sidebar"]);
+            if (step==4) {
+                assert(field.selectedSegment==0);
+                recorder=nil;
+                fprintf(stderr,"Detached menus passed\n");
+                return;
+            }
+            assert(field.selectedSegment==(step==2 ? 0 : 1));
+            field.selectedSegment=step==2 ? 1 : 0;
+            assert([field sendAction:field.action to:field.target]);
             return;
         }
         privateFind=NO;
@@ -81,6 +139,7 @@ void sm_menu_probe(uint32_t step) {
         assert([find_item(recorder.mainMenu,184).title isEqual:@"Close Other Tabs"]);
         assert([find_item(recorder.mainMenu,185).title isEqual:@"Close Tabs to the Right"]);
         checkPanels();
+        checkCompactTabs();
         privateFind=YES;
         TestWindow *doc=[TestWindow new];
         recorder.keyWindow=doc;
@@ -118,6 +177,7 @@ void sm_menu_probe(uint32_t step) {
         assert(!prefs.closes && [prefs performKeyEquivalent:chord(@"w",cmd)] && prefs.closes==1);
         [target closeTab:g_close_menu_item];
         assert(prefs.closes==2 && !orders.count);
+        holdFonts=YES;
         recorder.keyWindow=nil;
         assert([[statusMenu itemAtIndex:0].title isEqual:@"Settings…"]);
         [statusMenu performActionForItemAtIndex:0];
