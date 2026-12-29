@@ -194,7 +194,6 @@ fn Desk.advance_close_queue(mut d: Desk) needs { Mac, ui.WindowHost, page.Shaper
             let _ = try d.office.close_queue.remove(0)
             continue
         }
-        if !d.panes[k].selected { d.select_tab(k) }
         d.close_tab(k)
         if !d.panes[k].closing && !d.panes[k].editor.closing {
             let _ = try d.office.close_queue.remove(0)
