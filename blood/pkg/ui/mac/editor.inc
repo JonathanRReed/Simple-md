@@ -15,10 +15,8 @@ uint64_t blood_ui_editor_attach(uint64_t host, uint64_t box, const void *bytes, 
         s->metal_view = v;
     }
     if (!v || (box && v.editorBox)) return 0;
-    NSString *initial = box ? [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] : nil;
-    if (box && !initial) return 0;
-    v.buffer = box ? [[UiEditorBuffer alloc] initWithCapacity:initial.length] : nil;
-    if (box) [v.buffer appendString:initial];
+    if (box && n && !bytes) return 0;
+    v.buffer = box ? [[UiEditorBuffer alloc] initWithUTF8Bytes:(const uint8_t *)bytes length:(size_t)n] : nil;
     if (box && !v.buffer) return 0;
     v.editorRequest = box ? callback : NULL;
     v.editorBox = box;
