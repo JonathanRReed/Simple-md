@@ -122,6 +122,7 @@ pub struct Pane {
     git_generation: u64 = 0
     git_last_good: Option<Vec<u8>> = .None
     git_head_stamp: str = ""
+    git_watch: Option<store.GitHeadWatch> = .None
     changes_seen_since: u64 = 0
     changes_seen_ready: bool = false
     settle_id: Option<store.Identity> = .None

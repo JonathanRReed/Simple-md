@@ -4,6 +4,7 @@ namespace app
 pub enum Job {
     Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8> }
     Move { pane: u64, turn: u64, from: str, to: str, expected: store.Identity }
+    GitHead { pane: u64, turn: u64, path: str }
     Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
@@ -20,6 +21,8 @@ pub linear struct News {
     moved: bool = false
     moved_unsynced: bool = false
     resolved: str = ""
+    git_head: Option<store.GitBaseline> = .None
+    git_gen: u64 = 0
     error: Option<store.Problem> = .None
     pub pane: u64
     pub turn: u64
@@ -71,9 +74,17 @@ priv fn trouble_of(p: store.Problem) -> Trouble {
 
 /// Does jobs until there are no more.
 pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, ChartInk, mactext.Pixels, Bell, std.tasks.Tasks } {
+    let git_cache = store.GitCache {}
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         match job {
+            .GitHead { pane, turn, path } => {
+                let n = news(pane, turn, path)
+                let (baseline, gen) = git_cache.read(path)
+                n.git_head = .Some(move baseline)
+                n.git_gen = gen
+                tell(move n, out)
+            }
             .Copy { pane,turn,path,bytes } => {
                 let n = news(pane,turn,path)
                 n.copied = true

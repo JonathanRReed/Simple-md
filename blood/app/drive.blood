@@ -8,7 +8,7 @@ namespace app
 @derive(Copy)
 struct Driver { linked_top: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
-fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
     let held_output: Option<Output> = .None
     settle(id, mut papers, jobs, news, io)
@@ -238,7 +238,7 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
 }
 
 /// Rounds until nothing has come for a while and no document is awaited, for 5 seconds at most.
-fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs } {
+fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs } {
     let quiet: u64 = 0
     let end = ui.WindowHost.now_ns() + 5_000_000_000
     let short = steps_for_probe(id)
@@ -268,7 +268,7 @@ fn Desk.waits(d: Desk) -> bool {
     false
 }
 
-fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, std.sys.Stdio } {
+fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Stdio } {
     if what=="hidden-launch" { return d.office.headless && d.office.background && d.panes.is_empty() }
     if what=="reopen" && d.office.headless {
         d.reopen(rest=="new-window")
@@ -1102,6 +1102,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return true
         }
+        "git-state" => {
+            let p: view Pane = d.panes[k]
+            let actual = "${p.git_compare} ${p.page.marks.len()} ${p.page.word_marks.len()} ${p.page.removals.len()} [${p.git_reason}]"
+            if actual != rest {
+                std.sys.Stdio.eprintln("Git state [$actual] expected [$rest]")
+                return false
+            }
+            return true
+        }
         "layout-options" => {
             let state=d.menu_for(k)
             let p: view Pane=d.panes[k]
@@ -1865,7 +1874,7 @@ priv fn steps_for_probe(id: u64) -> bool {
 }
 
 priv fn play_keys(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool)
-    -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+    -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs, std.sys.Stdio } {
     if !steps_for_probe(id) || papers.len() != 1 || papers[0].content().len() != 0 { return 2 }
     for i in 0u64..32 {
         let desk = std.hot.box_take<Desk>(id)

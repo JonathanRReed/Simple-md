@@ -1470,6 +1470,34 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.dirty = true
         return
     }
+    if tag == GIT_COMPARE {
+        if !p.ready || p.editor.client != 0 { return }
+        if p.git_compare {
+            // Return to watch mode with current changes seen (WATCH-23).
+            p.git_compare = false
+            p.git_reason = ""
+            p.git_last_good = .None
+            p.git_watch = .None
+            p.changes = page.ChangesOnDisk {}
+            p.page.changed = .None
+            p.page.marks.clear()
+            p.page.word_marks.clear()
+            p.page.removals.clear()
+            p.page.mark_index = .None
+            p.removal_popup = .None
+            p.dirty = true
+            return
+        }
+        if p.path == "" {
+            p.git_reason = "Save the file in a Git repository first."
+            p.tell(p.git_reason)
+            return
+        }
+        p.git_compare = true
+        p.git_reason = ""
+        let _ = jobs.send(.GitHead { pane: p.id, turn: p.turn, path: p.path.clone() })
+        return
+    }
     if tag == MARK_SEEN {
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None

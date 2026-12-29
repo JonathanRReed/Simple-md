@@ -178,6 +178,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.git_reason = ""
         p.git_last_good = .None
         p.git_head_stamp = ""
+        p.git_watch = .None
         p.editor.client = id
         if s.tree().options.mdx { p.page.expand_components() }
         p.page.height = p.room()
@@ -474,6 +475,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         p.git_reason = ""
         p.git_last_good = .None
         p.git_head_stamp = ""
+        p.git_watch = .None
         if p.pinned {
             o.settings.pin(p.path,false)
             o.settings.pin(s.path,true)
