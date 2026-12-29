@@ -101,3 +101,29 @@ import Two from '@/components/Note.mdx'
     text = article.text_content()
     assert text.count("Early arrival") == 2 and "substitutions unavailable" in text and "run()" not in text
     print("Partial text survived. No expression supplied a substitution.")
+
+    note = root / "content/topic/prose.mdx"
+    note.write_text("""Now prepare the example and
+export your handler as the **default export**. It's a module.
+
+Keep this.
+
+```ts title="handler.ts"
+import { send } from 'post'
+import { api } from '@site/api'
+
+interface Example {
+  command: string
+}
+
+const a = { run: send }
+```
+
+After.""")
+    dest = root / "prose.html"
+    subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=3)
+    article = html.parse(str(dest)).xpath("//article")[0]
+    blocks = article.xpath(".//pre/code")
+    assert len(blocks) == 1 and "const a = { run: send }" in blocks[0].text_content()
+    assert "Keep this." in article.text_content() and "After." in article.text_content()
+    print("Prose containing the word export left the next example intact.")

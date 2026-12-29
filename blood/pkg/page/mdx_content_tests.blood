@@ -157,3 +157,18 @@ test "MDX media summaries retain a child filename, a title and a safe video iden
     assert s.contains("boarding.mp4") && s.contains("YouTube video") && s.contains("abc_123-xyz")
     assert !s.contains("discard") && !s.contains("require(") && !s.contains("fetchLink")
 }
+
+test "MDX multiline comments and tags cannot spill trailing pieces into prose" {
+    let raw="Before.\n\n{/*\nHidden opening\n\nHidden closing.\n*/}\n\nKeep one.\n\n<Code code={`first()\n\nsecond()`} />\n\nKeep two.\n\nexport const page = async () => {\n  const a = 1\n\n  return hidden(a)\n}\n\nKeep three."
+    let s=page_words(raw,false)?
+    assert !s.contains("Hidden") && !s.contains("*/}") && !s.contains("hidden(") && !s.contains("`}")
+    for word in ["Before.","Keep one.","first()","second()","Keep two.","Keep three."] { assert s.contains(word) }
+    let escaped=page_words("```mdx\n{/* example\n\nliteral */}\n```\n\nOutside.",true)?
+    assert escaped.contains("{/* example") && escaped.contains("literal */}") && escaped.contains("Outside.")
+}
+
+test "MDX prose starting with export cannot absorb the next fenced example" {
+    let raw="Now prepare the example and\nexport your handler as the **default export**. It's a module.\n\nKeep this.\n\n```ts\nimport { send } from 'post'\n\nconst a = { run: send }\n```\n\nAfter."
+    let s=page_words(raw,true)?
+    assert s.contains("default export") && s.contains("Keep this.") && s.contains("run: send") && s.contains("After.")
+}

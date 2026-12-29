@@ -450,6 +450,13 @@ priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,ki
     if to<=from || to-from>65536 { return }
     if std.bytes.find_byte(d,from,to,10)<to || std.bytes.find_byte(d,from,to,13)<to {
         c.multiline.insert(from,markdown.Token { kind,from,to,value:0 })
+        // Markdown can split a complete MDX token into paragraphs at a
+        // blank line. Keep the scanner's boundaries, including an exact
+        // stop before any author text following the token.
+        if std.bytes.find(d,from,to,"\n\n")<to || std.bytes.find(d,from,to,"\r\n\r\n")<to {
+            c.cuts.push(from)
+            c.cuts.push(to)
+        }
     }
 }
 
@@ -491,6 +498,17 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     let parent: u64 = 0
     for r in spans.ranges {
         out.markup_end=std.num.max(out.markup_end,r.end)
+        if r.kind=="esm" {
+            // "export your handler" can be prose. An apostrophe in that
+            // sentence must never extend a declaration across a real fence.
+            let raw=source[r.start..r.end]
+            if raw.len()<=65536 && (raw.starts_with("export const ") || raw.starts_with("export function ") ||
+                raw.starts_with("export async function ") || raw.starts_with("export default function ")) &&
+                std.bytes.find(raw,0,raw.len(),"```")==raw.len() && std.bytes.find(raw,0,raw.len(),"~~~")==raw.len() {
+                out.remember_lines(source,r.start,r.end,markdown.MDX_ESM)
+            }
+            continue
+        }
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
             if r.kind=="expression-flow" && (!out.files.is_empty() || !out.sources.is_empty()) && r.end>r.start+2 && r.end-r.start<=132 {
                 let key=std.text.from_utf8_lossy(source[r.start+1..r.end-1]).trim()
@@ -792,6 +810,12 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         if t.kind==markdown.MDX_ESM { esm = true }
         else if t.kind<128 && t.kind!=markdown.PREFIX && t.kind!=markdown.SPACE && t.kind!=markdown.HARD_BREAK &&
             t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }
+    }
+    if info.multiline.get_view(from) is .Some(full) && full.kind==markdown.MDX_ESM &&
+        full.to<=to && trimmed(src[full.to-from..src.len()]).is_empty() {
+        esm=true
+        only=true
+        stop=to
     }
     if !esm || !only { return .None }
     if stop<to && trimmed(src[stop-from..src.len()]).is_empty() { stop=to }

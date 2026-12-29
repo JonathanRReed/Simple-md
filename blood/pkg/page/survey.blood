@@ -300,6 +300,9 @@ fn Survey.divide(mut s: Survey,mut c: Components,len: u64) {
             if a>=stop && kind==markdown.PARA && j>0 && c.tables.contains(a) {
                 table_end=c.frames[j-1].after
             }
+            if a>=stop && kind==markdown.PARA && c.multiline.get_view(a) is .Some(full) && full.to>end {
+                table_end=std.num.max(table_end,full.to)
+            }
             let card = j>0 && c.frames[j-1].start==a && c.frames[j-1].card && kind==markdown.PARA
             if a>=stop {
                 if !parts.is_empty() { c.grids.insert(first,std.mem.take(mut parts)) }
