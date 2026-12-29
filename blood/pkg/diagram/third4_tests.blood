@@ -68,3 +68,10 @@ test "diagram.quoted quadrant delimiters and front matter titles" {
     drawn_words("eventmodeling\ntf 01 evt Accounts.Updated","Accounts.Updated")
     drawn_words("radar-beta\ntitle One<br>Two\naxis a[\"North<br>East\"], b, c\ncurve d{1,2,3}","One Two North East")
 }
+
+test "diagram.ABNF repetition and Wardley strategy" {
+    drawn_words("railroad-abnf-beta\nlist = [ item *( \",\" item ) ] ;\nitem = 1*DIGIT / other ;\nDIGIT = %x30-39 ;","list item DIGIT other %x30-39")
+    let d=example("wardley-beta\ncomponent Goods [0.7, 0.3] (buy) inertia")
+    assert(d.line==0 && d.items[0].target=="(buy) inertia")
+    assert(example("wardley-beta\ncomponent Goods [0.7, 0.3] (unknown)").line==2)
+}

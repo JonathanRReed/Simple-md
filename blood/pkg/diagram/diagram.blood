@@ -55,11 +55,11 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
     st.limits.max_edges = 1500
     if d.kind=="json" || d.kind=="yaml" { data_chart(mut d,a,st,m)
         return d }
-    if d.kind=="zenuml" || d.kind=="c4-beta" || d.kind=="railroad-abnf-beta" {
+    if d.kind=="zenuml" || d.kind=="c4-beta" {
         problem(mut d,a.header,"unsupported diagram syntax: ${d.kind}")
         return d
     }
-    let grammar = d.kind=="railroad-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="railroad-peg-beta"
+    let grammar = d.kind=="railroad-abnf-beta" || d.kind=="railroad-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="railroad-peg-beta"
     let regions_chart = d.kind=="wardley-beta" || grammar || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
         if (d.items.filter { item => item.role=="link" }).len()>0 || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {

@@ -34,7 +34,14 @@ priv fn rail_tokens(s: str,peg: bool) -> Vec<str> {
                 if b<128 && b!=95 && b!=45 && (b<48 || b>57) && (b<65 || b>90) && (b<97 || b>122) { break }
                 i+=1
             }
-        } else if c>=128 { return [] }
+        } else if c==37 {
+            // Numeric ABNF terminals, including hexadecimal ranges.
+            while i<s.len() {
+                let b=s.byte(i)
+                if (b<48 || b>57) && (b<65 || b>90) && (b<97 || b>122) && b!=45 && b!=46 { break }
+                i+=1
+            }
+        }
         out.push(s[start..i].clone())
         if out.len()>256 { return [] }
     }
@@ -63,16 +70,16 @@ priv fn rail_group(mut nodes: Vec<Rail>,kind: str,children: Vec<u64>) -> u64 {
     nodes.len()-1
 }
 
-priv fn rail_expr<M: mermaid.TextMeasure>(mut nodes: Vec<Rail>,ts: Vec<str>,mut i: u64,close: str,depth: u64,peg: bool,m: M,pt: f32) -> Option<u64> {
+priv fn rail_expr<M: mermaid.TextMeasure>(mut nodes: Vec<Rail>,ts: Vec<str>,mut i: u64,close: str,depth: u64,peg: bool,abnf: bool,m: M,pt: f32) -> Option<u64> {
     if depth>8 { return .None }
     let branches: Vec<u64> = []
     let run: Vec<u64> = []
     let comma = false
     while i<ts.len() && ts[i]!=close {
-        let t = ts[i]
+        let t = ts[i].clone()
         i+=1
-        if t==(if peg { "/" } else { "|" }) {
-            if run.is_empty() || comma || (!peg && depth==0) { return .None }
+        if t==(if peg || abnf { "/" } else { "|" }) {
+            if run.is_empty() || comma || (!peg && !abnf && depth==0) { return .None }
             branches.push(rail_group(mut nodes,"sequence",run))
             run.clear()
             continue
@@ -82,19 +89,28 @@ priv fn rail_expr<M: mermaid.TextMeasure>(mut nodes: Vec<Rail>,ts: Vec<str>,mut 
             comma = true
             continue
         }
+        let prefix = ""
+        if abnf && (t=="*" || (t=="1" && i<ts.len() && ts[i]=="*")) {
+            prefix=if t=="1" { "plus" } else { "repeat" }
+            if t=="1" { i+=1 }
+            if i==ts.len() { return .None }
+            t=ts[i].clone()
+            i+=1
+        }
         let id:u64 = 0
         if t=="(" || (!peg && (t=="[" || t=="{")) {
             let end = if t=="(" { ")" } else if t=="[" { "]" } else { "}" }
-            id = rail_expr(mut nodes,ts,mut i,end,depth+1,peg,m,pt) ?? { return .None }
+            id = rail_expr(mut nodes,ts,mut i,end,depth+1,peg,abnf,m,pt) ?? { return .None }
             if t!="(" { id = rail_group(mut nodes,if t=="[" { "optional" } else { "repeat" },[id]) }
         } else {
             let literal = t.starts_with("\"") || t.starts_with("'")
             let special = t.starts_with("?") && !peg
+            let numeric = abnf && (t.starts_with("%x") || t.starts_with("%d") || t.starts_with("%b")) && t.len()>2
             let operator = if peg { t=="!" || t=="&" || t=="." } else { t=="-" }
-            if !literal && !special && !operator && !block_id(t) { return .None }
+            if !literal && !special && !numeric && !operator && !block_id(t) { return .None }
             let text = if literal || special { t[1..t.len()-1].trim() } else { t.clone() }
             if text.is_empty() { return .None }
-            let kind = if literal { "terminal" } else if special { "special" } else if operator { "operator" } else { "name" }
+            let kind = if literal || numeric { "terminal" } else if special { "special" } else if operator { "operator" } else { "name" }
             id = nodes.len()
             nodes.push(Rail { kind,w:seq_width(text,m,pt)+28.0,h:pt*1.4+16.0,text })
         }
@@ -103,6 +119,7 @@ priv fn rail_expr<M: mermaid.TextMeasure>(mut nodes: Vec<Rail>,ts: Vec<str>,mut 
             id = rail_group(mut nodes,mode,[id])
             i+=1
         }
+        if !prefix.is_empty() { id=rail_group(mut nodes,prefix,[id]) }
         run.push(id)
         comma = false
     }
@@ -206,11 +223,12 @@ priv fn constructor<M: mermaid.TextMeasure>(mut nodes: Vec<Rail>,ts: Vec<str>,mu
 
 fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let peg = d.kind=="railroad-peg-beta"
+    let abnf = d.kind=="railroad-abnf-beta"
     let sep = if peg { "<-" } else { "=" }
     let y:f32 = 14.0
     let seen: Set<str> = Set.new()
     let i:u64 = 1
-    if a.rows.len()<2 || a.rows.len()>301 || (peg && !a.rows[1].text.contains(sep)) {
+    if a.rows.len()<2 || a.rows.len()>301 || ((peg || abnf) && !a.rows[1].text.contains(sep)) {
         problem(mut d,a.header,"unsupported diagram syntax: expected named grammar rules")
         return
     }
@@ -233,7 +251,7 @@ fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         let nodes: Vec<Rail> = []
         let pos:u64 = 0
         let result = if d.kind=="railroad-beta" { constructor(mut nodes,ts,mut pos,0,m,st.font_pt) }
-            else { rail_expr(mut nodes,ts,mut pos,"",0,peg,m,st.font_pt) }
+            else { rail_expr(mut nodes,ts,mut pos,"",0,peg,abnf,m,st.font_pt) }
         if pos!=ts.len() { problem(mut d,at.line,"expected a complete grammar rule")
             return }
         let .Some(root) = result else {

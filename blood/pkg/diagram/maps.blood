@@ -44,6 +44,14 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         let kind = part(s)
         let key = before(after(s," "),"[")
         let raw = before(after(s,"["),"]")
+        let suffix=after(s,"]")
+        let heavy=suffix=="inertia" || suffix.ends_with(" inertia")
+        let strategy=if heavy { before(suffix,"inertia") } else { suffix.clone() }
+        let method:u64=match strategy {
+            ""=>0,"(build)"=>1,"(buy)"=>2,"(outsource)"=>3,"(market)"=>4,
+            _=>{ problem(mut d,r.at.line,"unknown sourcing strategy")
+                return }
+        }
         let y = number(before(raw,",")) ?? -1.0
         let x = number(after(raw,",")) ?? -1.0
         let id = key.clone()
@@ -55,7 +63,7 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             x = number(raw) ?? -1.0
         }
         if (kind!="anchor" && kind!="component") || !block_id(key) || points.contains(id) || points.len()>=100 ||
-            !s.ends_with("]") || s.split("]").len()!=2 || x<0.0 || x>1.0 || y<0.0 || y>1.0 {
+            s.split("]").len()!=2 || x<0.0 || x>1.0 || y<0.0 || y>1.0 {
             problem(mut d,r.at.line,"expected a component with visibility and evolution in range")
             return
         }
@@ -83,15 +91,23 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             hi=std.num.max(hi,p.x)
         }
         let color = series_color(if kind=="anchor" { 1 } else { 0 },luminance(st.surface)<0.3)
+        if method>0 {
+            let shade=series_color(method-1,luminance(st.surface)<0.3)
+            box(mut d,p.x-10.0,p.y-10.0,20.0,20.0,shade,10.0)
+            ring(mut d,p.x,p.y,10.0,st.line)
+            color=st.surface
+        }
+        if heavy { box(mut d,p.x+13.0,p.y-6.0,3.0,12.0,st.line,0.0) }
         box(mut d,p.x-5.0,p.y-5.0,10.0,10.0,color,5.0)
         caption(mut d,m,r.at,key,label.center().x,label.y,st.text,false)
-        d.items.push(Item { at:r.at,role:kind,id,text:key,values:[y,x] })
+        d.items.push(Item { at:r.at,role:kind,id,text:key,target:suffix,values:[y,x] })
     }
     if !pipeline.is_empty() { problem(mut d,a.header,"expected } after the pipeline")
         return }
     if points.is_empty() { problem(mut d,a.header,"expected components")
         return }
     for stroke in d.scene.strokes {
+        if stroke.kind==.Arc { continue }
         for label in labels {
             let r = label
             r.h-=18.0
