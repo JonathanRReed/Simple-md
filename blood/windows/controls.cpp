@@ -3,6 +3,26 @@
 #include <cassert>
 int main() {
 #ifndef BEFORE
+    offscreen=true;
+    sm_status_menu(1,2,1,2);
+    auto menu=status_popup();
+    assert(GetMenuItemID(menu,0)==97 && GetMenuItemID(menu,6)==311 && GetMenuItemID(menu,7)==7);
+    assert(GetMenuState(menu,311,MF_BYCOMMAND)&MF_CHECKED);
+    assert(GetMenuState(GetSubMenu(menu,4),202,MF_BYCOMMAND)&MF_CHECKED);
+    assert(GetMenuState(GetSubMenu(menu,5),101,MF_BYCOMMAND)&MF_CHECKED);
+    DestroyMenu(menu);
+    status_select(202,1);
+    status_select(101,1);
+    status_select(2,1);
+    status_select(97,1);
+    Order o;
+    assert(sm_take(&o,nullptr,0) && o.kind==9 && o.tag==8 && o.host==2);
+    assert(sm_take(&o,nullptr,0) && o.kind==9 && o.tag==0 && o.host==1);
+    assert(sm_take(&o,nullptr,0) && o.kind==4 && o.tag==2);
+    assert(sm_take(&o,nullptr,0) && o.kind==1 && o.tag==97 && o.host==1);
+    sm_status_menu(0,0,0,0);
+    assert(!status_enabled);
+    offscreen=false;
     for (size_t offset=0;offset<16;offset++) for (size_t n=0;n<=129;n++) {
         vector<u8> bytes(16+offset+4*n);
         for (size_t i=0;i<bytes.size();i++) bytes[i]=u8(i*37);

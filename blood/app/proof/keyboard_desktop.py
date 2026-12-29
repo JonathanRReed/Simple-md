@@ -80,8 +80,7 @@ def verify_keys():
 
 def settings():
     fields=[
-        ["show-document-info","open-in","folder-files","open-quickly-scope","outline-rail-levels","paper-size","remote-images"]+
-        ([] if win else ["menu-bar-icon"]),
+        ["show-document-info","open-in","folder-files","open-quickly-scope","outline-rail-levels","paper-size","remote-images","menu-bar-icon"],
         ["appearance","theme-light","theme-dark","reading-style"],
         ["reading-font-family","reading-font-size","reading-line-height","content-width",
          "writing-font-family","writing-font-size","writing-line-height","writing-content-width",

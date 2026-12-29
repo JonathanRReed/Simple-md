@@ -65,6 +65,7 @@ extern "C" void unavailable(const char *);
 #include "desktop.inc"
 #include "folders.inc"
 #include "services.inc"
+#include "status.inc"
 #include "saving.inc"
 
 // Only activation and New Window cross this boundary. File arguments stay
@@ -518,7 +519,7 @@ void sm_recent(const u8 *paths,size_t n,const u8 *labels,size_t count,int clear)
     building=last;
 }
 // The desk also sends this update before the settings menu first opens.
-void sm_status_menu(u32,u32 mode,u32 theme,u32 login) {
+void sm_status_menu(u32 enabled,u32 mode,u32 theme,u32 login) {
     static u32 handler;
     if (login_state!=login || handler!=default_state) {
         handler=default_state;
@@ -528,9 +529,14 @@ void sm_status_menu(u32,u32 mode,u32 theme,u32 login) {
     }
     preferences[0]=theme;
     preferences[8]=mode;
+    update_status(enabled!=0);
 }
 u32 sm_menu_proof(u32 which,u32 index,const u8 *title,size_t n,int tag,u32 enabled) {
     if (!offscreen) return 0;
+    if (status_enabled && which==2 && index<ARRAYSIZE(status_actions))
+        return status_actions[index].tag==tag && wide(title,n)==status_actions[index].label;
+    if (status_enabled && which==3 && index<3 && tag==8)
+        return preferences[8]==index && wide(title,n)==label(mode_labels[index+1]);
     if (which==4 && index<3 && tag==0)
         return preferences[0]==index && wide(title,n)==themes[index];
     if (which!=0 || recent_section<0 || index>=menus[recent_section].items.size()) return 0;

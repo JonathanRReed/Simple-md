@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
     linux=sys.platform=="linux" and not win
     if sys.platform=="linux" or win:
         # Keep the Cocoa rows below. Check the menu actually offered by each port.
-        tray=[] if not linux else [
+        tray=[
             "native-row 2 0 97 Settings…","native-row 2 1 2 New Window","native-row 2 2 3 New File","native-row 2 3 1 Open…",
             "native-row 3 2 8 Source","native-row 2 6 7 Quit SimpleMD Blood"]
         sep="\\" if win else "/"
