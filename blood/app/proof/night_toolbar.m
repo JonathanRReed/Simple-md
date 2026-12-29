@@ -123,6 +123,9 @@ int main(int argc,const char *argv[]) {
         key(bar.modes,126,59);
         key(bar.modes,119,51);
         key(bar.modes,115,187);
+        choose(bar.reading,8);
+        choose(bar.reading,9);
+        choose(bar.reading,48);
         choose(bar.reading,97);
         choose(bar.layout,194);
         choose(bar.layout,92);
