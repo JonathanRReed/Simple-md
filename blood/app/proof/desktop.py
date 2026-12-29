@@ -120,7 +120,8 @@ def exercise(path,second,config,log):
     height=min(700,int(mh/scale)//2*2)
     assert width>=420 and height>=320,(width,height)
     target=(round(width*scale),round(height*scale))
-    wait(lambda: "night ferry" in ui.title(window).lower()) if win else None
+    if win:
+        wait(lambda: "night ferry" in ui.title(window).lower())
     print("Initial client",ui.size(window),"requested scale",scale,flush=True)
     if win or ui.size(window)!=target:
         ui.resize(window,*target)
@@ -199,6 +200,7 @@ def exercise(path,second,config,log):
     time.sleep(.35)
     picture("16-resize")
     mode(3,"17-dark-source")
+    key("ctrl","End")
     key("ctrl","Home")
     ui.type_text("unsaved")
     time.sleep(.3)
@@ -249,7 +251,7 @@ for scale in (1,1.5):
         path.write_bytes(note.encode())
         second.write_bytes(b"# Island map\n\nSouth landing.")
         env=dict(os.environ,HOME=str(root),SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_SCALE=str(scale),
-                 SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_DESKTOP_TRACE="1",GSETTINGS_BACKEND="memory",LANG="C.UTF-8")
+                 SIMPLEMD_BLOOD_EDIT_ONLY=str(root),GSETTINGS_BACKEND="memory",LANG="C.UTF-8")
         env.pop("DBUS_SESSION_BUS_ADDRESS",None)
         log=root/"desktop.log"
         window=None

@@ -25,6 +25,7 @@ struct Surface {
     int w, h;
     float scale;
     FramePixels pixels;
+    bool initial_show = false;
     bool visible = false, zen = false, menu_dirty = false, sidebar = false;
     HWND hwnd = nullptr;
     float minw = 0, minh = 0;
@@ -136,6 +137,7 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
     s.h = h * z;
     s.scale = z;
     s.visible = !(kind & UI_WINDOW_START_HIDDEN);
+    s.initial_show = s.visible;
     if (!headless && !create_window(s, serial)) {
         windows.erase(serial);
         return 0;
@@ -176,13 +178,20 @@ u64 blood_ui_read_pixels(u64 id, u8 *out, u64 cap) {
 void present(u64 host) {
     auto s = surface(host);
     if (timing && s) s->submitted = blood_ui_now_ns();
-    if (s && s->hwnd)
+    if (s && s->hwnd) {
         InvalidateRect(s->hwnd, nullptr, FALSE);
+        if (s->initial_show) {
+            s->initial_show = false;
+            ShowWindow(s->hwnd, SW_SHOW);
+            UpdateWindow(s->hwnd);
+        }
+    }
 }
 u64 blood_ui_set_visible(u64 id, u64 visible) {
     auto s = surface(id);
     if (!s)
         return 0;
+    s->initial_show = false;
     if (s->hwnd)
         ShowWindow(s->hwnd, visible ? SW_SHOW : SW_HIDE);
     s->visible = visible;

@@ -245,6 +245,11 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         return 0;
                     }
         }
+        // The shared editor uses Command+Up/Down for document edges.
+        if ((m & 1) && editor_document(host)) {
+            if (key == UI_KEY_HOME) key = UI_KEY_UP;
+            if (key == UI_KEY_END) key = UI_KEY_DOWN;
+        }
         if (key) {
             event(s, 7, m, key);
             return 0;
@@ -329,7 +334,5 @@ static bool create_window(Surface &s, u64 host) {
         return false;
     DragAcceptFiles(s.hwnd, TRUE);
     update_menu(s);
-    if (s.visible)
-        ShowWindow(s.hwnd, SW_SHOW);
     return true;
 }
