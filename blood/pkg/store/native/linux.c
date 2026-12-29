@@ -23,8 +23,9 @@ typedef struct {
 } TrackedFd;
 
 static pthread_mutex_t track_lock = PTHREAD_MUTEX_INITIALIZER;
-static TrackedFd tracked_fds[128];
+static TrackedFd *tracked_fds;
 static size_t tracked_count;
+static size_t tracked_cap;
 
 static void track_add(int fd, uint64_t device, uint64_t inode) {
     pthread_mutex_lock(&track_lock);
@@ -36,9 +37,17 @@ static void track_add(int fd, uint64_t device, uint64_t inode) {
             return;
         }
     }
-    if (tracked_count < sizeof tracked_fds / sizeof tracked_fds[0]) {
-        tracked_fds[tracked_count++] = (TrackedFd){fd, device, inode};
+    if (tracked_count == tracked_cap) {
+        size_t next = tracked_cap ? tracked_cap * 2 : 128;
+        TrackedFd *grown = realloc(tracked_fds, next * sizeof *grown);
+        if (!grown) {
+            pthread_mutex_unlock(&track_lock);
+            return;
+        }
+        tracked_fds = grown;
+        tracked_cap = next;
     }
+    tracked_fds[tracked_count++] = (TrackedFd){fd, device, inode};
     pthread_mutex_unlock(&track_lock);
 }
 
