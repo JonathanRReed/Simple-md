@@ -40,6 +40,14 @@ if [ "$1" = --unsigned ]; then
     extension BloodThumbnail Thumbnail.plist "$src/Thumbnail.swift" "$src/ThumbnailCard.swift"
     exit 0
 fi
+if grep -q '^#define SM_UPDATE_ROOT ' "$here/shared/update_config.h"; then
+    mkdir -p "$app/Contents/Frameworks"
+    cp "$(brew --prefix libsodium)/lib/libsodium.dylib" "$app/Contents/Frameworks/libsodium.dylib"
+    xcrun clang -O2 -fobjc-arc -mmacosx-version-min=15.0 -framework AppKit -framework Security \
+        "$here/native/Apply.m" -o "$app/Contents/MacOS/Apply"
+    codesign --force --sign - "$app/Contents/Frameworks/libsodium.dylib"
+    codesign --force --sign - "$app/Contents/MacOS/Apply"
+fi
 codesign --force --sign - "$app" 2>/dev/null
 codesign --verify --strict "$app"
 du -sh "$app"

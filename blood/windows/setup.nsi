@@ -2,6 +2,7 @@ Unicode true
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !include LogicLib.nsh
+!include FileFunc.nsh
 !include x64.nsh
 !define APP "SimpleMD Blood"
 !define ID "com.jonathanrreed.simplemd-blood"
@@ -24,6 +25,19 @@ AutoCloseWindow true
 !macroend
 Function .onInit
   !insertmacro init
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/WAITPID=" $1
+  ${IfNot} ${Errors}
+    System::Call 'kernel32::OpenProcess(i 0x100000,i 0,i r1)p.r2'
+    ${If} $2 != 0
+      System::Call 'kernel32::WaitForSingleObject(p r2,i 60000)i.r3'
+      System::Call 'kernel32::CloseHandle(p r2)'
+      ${If} $3 != 0
+        Abort "SimpleMD Blood is still running."
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 Function un.onInit
   !insertmacro init
@@ -78,6 +92,12 @@ fail:
   Abort "Close SimpleMD Blood and try installing again."
 success:
   Delete "$INSTDIR\reader.old"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/REOPEN" $1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\SimpleMD Blood.exe" --new-window'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -108,6 +128,7 @@ Section "Uninstall"
   !insertmacro removeType mdown
   !insertmacro removeType mkd
   !insertmacro removeType mdx
+  Delete "$INSTDIR\pending-update.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   MessageBox MB_OK "Your documents stayed in place. Settings and recovery drafts are in .config\simplemd-blood under your home folder unless you set XDG_CONFIG_HOME." /SD IDOK

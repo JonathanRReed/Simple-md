@@ -129,6 +129,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0
+    let install:u32=0
     let io = session.Pool.new()
     let guard = local_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? "")
     scope {
@@ -140,6 +141,11 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             let state=Mac.login_item(0)
             d.office.login.observe(state)
             d.office.login.requested=.Some(settings.prefs.login)
+            if !launch.wait && !launch.stream && Mac.update_enabled()!=0 {
+                d.office.settings.update.packaged=true
+                d.office.settings.update.signed=true
+                d.office.settings.update.metadata=true
+            }
             d.office.associations.native=true
             d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000)
         }
@@ -215,6 +221,9 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             }
         }
         let end = std.hot.box_into_inner<Desk>(id)
+        if steps.is_none() && end.office.quitting && end.panes.is_empty() && end.office.cleanup_error=="" {
+            install=end.office.settings.update.handoff()
+        }
         if end.office.cleanup_error!="" {
             std.sys.Stdio.eprintln("simplemd-blood: ${end.office.cleanup_error}")
         }
@@ -239,6 +248,11 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
     std.sync.Channel.release(move jobs)
     std.sync.Channel.close(news)
     std.sync.Channel.close_drain(move news) { move n => n.close() }
+    // Only a normal return after the existing quit and cleanup path can reach this point.
+    if code==0 && !launch.failed && install!=0 && Mac.update_install(install-1)==0 {
+        std.sys.Stdio.eprintln("SimpleMD Blood could not start the update.")
+        code=1
+    }
     code
 }
 

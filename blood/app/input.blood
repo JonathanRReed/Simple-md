@@ -1401,6 +1401,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if tag == PALETTE || tag == QUICK || tag == SIBLINGS || tag == TASKS { return d.pick(k, tag, papers) }
     }
     match tag {
+        CHECK_UPDATE | INSTALL_UPDATE => {
+            d.office.update_request=tag
+            return
+        }
         LOGIN_ITEM => {
             let wanted= !d.office.login.registered && !d.office.login.approval
             d.login_change(wanted)

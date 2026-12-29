@@ -67,3 +67,16 @@ test "update staging requires settlement, handles cleanup and handoff failures, 
     assert inst.handoff_mac(mut u, true, false) == .ArmedAfterError
     assert inst.cleanup_done && inst.armed && inst.fallback_ms == 10_000
 }
+
+test "only a verified download can pass to cleanup, with restart only after confirmation" {
+    for status in 0..13u32 {
+        let u=Update { packaged:true,signed:true,metadata:true }
+        u.observe(status)
+        assert u.handoff()==(if status==4 { 1 } else { 0 })
+        assert !u.prepare(12,false)
+        assert u.prepare(12,true)==(status==4)
+        assert u.handoff()==(if status==4 { 2 } else { 0 })
+        u.signed=false
+        assert u.handoff()==0
+    }
+}

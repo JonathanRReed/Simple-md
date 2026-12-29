@@ -25,6 +25,7 @@ Package {
         }
         macos: Link {
             c_sources: ["native/app.m", "native/chart.m"]
+            libs: ["curl"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
             frameworks: ["AppKit", "ServiceManagement", "UniformTypeIdentifiers", "Security", "PDFKit", "ImageIO", "CoreGraphics", "CoreText"]
         }

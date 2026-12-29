@@ -186,6 +186,10 @@ fn MenuBook.menu_again(mut b: MenuBook, label: str) { b.item(-11, label, "", 0) 
 
 pub fn build_menus(editable: bool) needs { Mac } {
     for entry in menu_book(editable).entries {
+        if entry.tag==SETTINGS && Mac.update_enabled()!=0 {
+            Mac.item(CHECK_UPDATE,"Check for Updates…","",0)
+            if std.os.target_os()!=1u8 { Mac.item(INSTALL_UPDATE,"Restart to Install Update…","",32) }
+        }
         if entry.tag == -10 { Mac.menu(entry.label, entry.position, entry.keys) }
         else if entry.tag == -11 { Mac.menu_again(entry.label) }
         else { Mac.item(entry.tag, entry.label, entry.key, entry.keys) }

@@ -14,7 +14,11 @@ trap 'rm -rf "$tmp"' EXIT
 zip=SimpleMD-Blood.zip
 dmg=SimpleMD-Blood.dmg
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
-    codesign --force --timestamp --options runtime --sign "$BLOOD_SIGN_IDENTITY" "$app"
+    for file in "$app/Contents/Frameworks/libsodium.dylib" "$app/Contents/MacOS/Apply" "$app"; do
+        if [[ -e "$file" ]]; then
+            codesign --force --timestamp --options runtime --sign "$BLOOD_SIGN_IDENTITY" "$file"
+        fi
+    done
     codesign --verify --strict "$app"
     ditto -c -k --keepParent "$app" "$tmp/app.zip"
     xcrun notarytool submit "$tmp/app.zip" --keychain-profile "${BLOOD_NOTARY_PROFILE:?}" --wait

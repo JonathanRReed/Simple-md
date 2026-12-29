@@ -6,6 +6,8 @@ pub struct Desk { pub panes: Vec<Pane>, pub office: Office }
 
 /// What all windows share.
 pub struct Office {
+    update_request:i32=0
+    update_label:str=""
     scheme_requests:Vec<(u64,Opening)>=[]
     link_warning_until:u64=0
     home:str=""
@@ -835,8 +837,9 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     let next = std.num.min(picture_wait,std.num.min(editing, d.serve(mut papers, jobs)))
     if quit_requested && d.panes.is_empty() { d.office.quitting=true }
     d.update_menus()
+    let update_wait=d.updates(papers,jobs)
     std.hot.box_put<Desk>(box_id, move d)
-    next
+    std.num.min(next,update_wait)
 }
 
 fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News>) needs { ui.WindowHost, Mac, page.Shaper, store.Native, store.Disk } {

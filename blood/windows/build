@@ -5,6 +5,9 @@ ir=${1:-build/windows-app}
 exe=${2:-build/simplemd.exe}
 mkdir -p "$exe.obj"
 objects=()
+if grep -q '^#define SM_UPDATE_ROOT ' app/shared/update_config.h; then
+    objects+=("${MINGW_SODIUM:?set MINGW_SODIUM}/lib/libsodium.a" -lwintrust)
+fi
 for file in app/windows/*.c app/windows/*.cpp pkg/store/native/windows.c pkg/store/native/git_windows.c; do
     obj="$exe.obj/${file##*/}.o"
     objects+=("$obj")

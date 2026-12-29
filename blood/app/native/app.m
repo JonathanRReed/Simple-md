@@ -1248,3 +1248,5 @@ extern void blood_ui_editor_resume(uint64_t,uint64_t,uint64_t);
 uint64_t sm_park(uint64_t host) { return blood_ui_editor_park(host); }
 void sm_resume(uint64_t host,uint64_t key,uint64_t box) { blood_ui_editor_resume(host,key,box); }
 #include "cli.inc"
+
+#include "../shared/update.h"

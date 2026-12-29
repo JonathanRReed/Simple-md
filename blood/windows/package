@@ -38,6 +38,8 @@ while pos < rel_off + rel_sz:
 imports = re.findall(r"DLL Name: (.+)",info)
 system = """advapi32 bcrypt comdlg32 crypt32 dwmapi dwrite gdi32 gdiplus imm32 iphlpapi kernel32 msvcrt ole32
 oleaut32 shell32 shlwapi api-ms-win-core-synch-l1-2-0 user32 ws2_32""".split()
+if "#define SM_UPDATE_ROOT " in Path("app/shared/update_config.h").read_text():
+    system.append("wintrust")
 assert imports and all(name.lower() in {lib+".dll" for lib in system} for name in imports), imports
 name = "SimpleMD Blood"
 output = Path("build/SimpleMD-Blood-Wine.zip")

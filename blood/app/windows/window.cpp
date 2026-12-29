@@ -627,3 +627,5 @@ extern "C" void sm_probe_pin(u64 host, int index, const u8 *data, size_t n) {
     if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     post(16, index, host, ok ? string((const char *)data, n) : "");
 }
+
+#include "../shared/update.h"

@@ -95,3 +95,5 @@ int32_t sm_stdin_chunk(uint8_t *out, size_t cap) {
 #include "portal.inc"
 
 #include "review.inc"
+
+#include "../shared/update.h"

@@ -22,9 +22,9 @@ int main(int argc,char **argv) {
     printf("%d %d\n",result,downloads);
     assert(result==atoi(argv[5]));
     if(result==SM_READY) {
-        assert(downloads==1 && sm_matches(&pkg));
+        assert(downloads==1 && sm_package_matches(&pkg));
         pkg.bytes[0]^=1;
-        assert(!sm_matches(&pkg));
+        assert(!sm_package_matches(&pkg));
         free(pkg.bytes);
     } else if(result==SM_AVAILABLE) {
         assert(!downloads && !pkg.bytes && strstr(pkg.url,"/0.10.0/simplemd-blood-linux-x86_64.deb"));

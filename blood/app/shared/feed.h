@@ -11,7 +11,7 @@ enum { SM_IDLE, SM_CHECKING, SM_DOWNLOADING, SM_CURRENT, SM_READY, SM_AVAILABLE,
        SM_OFFLINE, SM_INVALID, SM_OLDER, SM_TIMEOUT, SM_REDIRECT, SM_BAD_PACKAGE, SM_ERROR };
 enum { SM_MAC, SM_WIN, SM_LINUX };
 static const char *const sm_platform[]={"macos-arm64","windows-x64","linux-x86_64"};
-static const char *const sm_asset[]={"SimpleMD-Blood.zip","SimpleMD-Blood-Setup.exe","simplemd-blood-linux-x86_64.deb"};
+static const char *const sm_update_asset[]={"SimpleMD-Blood.zip","SimpleMD-Blood-Setup.exe","simplemd-blood-linux-x86_64.deb"};
 
 typedef struct {
     char version[32], url[1024];
@@ -114,7 +114,7 @@ static int sm_get(const char *url,SmResponse *r,long timeout_ms) {
     return result==CURLE_OK && status==200?SM_IDLE:SM_ERROR;
 }
 
-static int sm_matches(const SmPackage *pkg) {
+static int sm_package_matches(const SmPackage *pkg) {
     unsigned char digest[32];
     return pkg->bytes && !sm_hash(digest,pkg->bytes,pkg->size) && !memcmp(digest,pkg->hash,32);
 }
@@ -128,14 +128,14 @@ static int sm_fetch(const char *base,const char *key,const char *current,unsigne
     if(status) return status;
     status=sm_feed(data,feed.used,key,current,platform,pkg);
     if(status!=SM_AVAILABLE) return status;
-    if(snprintf(pkg->url,sizeof pkg->url,"%s/%s/%s",base,pkg->version,sm_asset[platform])>=(int)sizeof pkg->url) return SM_INVALID;
+    if(snprintf(pkg->url,sizeof pkg->url,"%s/%s/%s",base,pkg->version,sm_update_asset[platform])>=(int)sizeof pkg->url) return SM_INVALID;
     if(platform==SM_LINUX) return SM_AVAILABLE;
     progress(SM_DOWNLOADING);
     pkg->bytes=(unsigned char *)malloc(pkg->size);
     if(!pkg->bytes) return SM_ERROR;
     SmResponse file={pkg->bytes,0,pkg->size};
     status=sm_get(pkg->url,&file,timeout_ms);
-    if(!status && file.used==pkg->size && sm_matches(pkg)) return SM_READY;
+    if(!status && file.used==pkg->size && sm_package_matches(pkg)) return SM_READY;
     free(pkg->bytes);
     pkg->bytes=NULL;
     return status?status:SM_BAD_PACKAGE;

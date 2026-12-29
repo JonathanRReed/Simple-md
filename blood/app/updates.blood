@@ -1,9 +1,9 @@
 namespace app
 
-// Release builds supply the verified package and metadata. No transport or
-// installer is shipped here, so the app leaves both actions out of the menu.
+const CHECK_UPDATE:i32=328
+const INSTALL_UPDATE:i32=329
 @derive(Copy,Eq)
-enum UpdateStage { Idle, Checking, Current, Offline, Failed, Downloading, Ready, Preparing }
+enum UpdateStage { Idle, Checking, Current, Offline, Failed, Downloading, Ready, Preparing, Available }
 
 @derive(Copy,Eq)
 struct Update {
@@ -14,6 +14,7 @@ struct Update {
     manual:bool=false
     started:u64=0
     previous:u64=0
+    error:u32=0
 }
 
 fn Update.busy(u:Update) -> bool {
@@ -40,7 +41,8 @@ fn Update.label(u:Update,now:u64) -> str {
         .Checking => if u.manual && now.saturating_sub(u.started)>=1 { "Checking for updates…" } else { "Checking…" }
         .Current => "Up to Date"
         .Offline => "You're offline."
-        .Failed => "Could not update SimpleMD Blood."
+        .Available => "View Available Update…"
+        .Failed => update_error(u.error)
         .Downloading => "Downloading…"
         .Ready => "Ready to Install"
         .Preparing => "Preparing to Restart…"
@@ -105,4 +107,79 @@ fn UpdateInstall.handoff_mac(mut i: UpdateInstall, mut u: Update, cleanup_ok: bo
 
 fn UpdateInstall.quit_failed(mut i: UpdateInstall, mut u: Update) {
     i.stage_failed(mut u)
+}
+
+fn update_error(code:u32) -> str {
+    match code {
+        7 => "The update list could not be verified."
+        8 => "This update is older than your copy."
+        9 => "The update server took too long to respond."
+        10 => "The update server redirected the request."
+        11 => "The download did not match the signed update."
+        _ => "SimpleMD Blood could not check for updates."
+    }
+}
+
+// Values match the transport results in shared/feed.h.
+fn Update.observe(mut u:Update,status:u32) {
+    u.error=status
+    u.stage=match status {
+        1 => .Checking
+        2 => .Downloading
+        3 => .Current
+        4 => .Ready
+        5 => .Available
+        6 => .Offline
+        _ => .Failed
+    }
+}
+
+fn Update.handoff(u:Update) -> u32 {
+    if !u.packaged || !u.signed || !u.metadata { return 0 }
+    if u.stage==.Preparing { 2 } else if u.stage==.Ready { 1 } else { 0 }
+}
+
+fn Desk.updates(mut d:Desk,papers:Vec<Paper>,jobs:std.sync.Channel<Job>) -> u64
+    needs { Mac,ui.WindowHost,page.Shaper,std.sys.Fs } {
+    let u=d.office.settings.update
+    if !u.metadata || d.office.headless || d.office.testing { return IDLE }
+    let now=Mac.seconds()
+    let request=d.office.update_request
+    d.office.update_request=0
+    let prompt=false
+    if u.stage==.Preparing && !d.office.quitting { u.stage=.Ready }
+    if !d.office.quitting {
+        if u.stage==.Checking || u.stage==.Downloading {
+            u.observe(Mac.update_status())
+            prompt=u.stage==.Ready || u.stage==.Available
+            if u.stage==.Failed || u.stage==.Offline || (u.manual && u.stage==.Current) {
+                d.background_notice(u.label(now))
+            }
+        } else if request==INSTALL_UPDATE || (request==CHECK_UPDATE && u.stage==.Available) {
+            prompt=u.stage==.Ready || u.stage==.Available
+            if !prompt { d.background_notice("Choose Check for Updates first.") }
+        } else if u.check(now,request==CHECK_UPDATE,d.office.settings.prefs.automatic_updates) {
+            d.office.settings.update=u
+            if d.office.logs=="" || !d.office.settings.save_checked() ||
+                Mac.update_start(folder_of(d.office.logs),if u.manual { 1 } else { 0 })==0 {
+                u.stage=.Failed
+                u.error=0
+                if u.manual { d.background_notice(u.label(now)) }
+            }
+        }
+        if prompt && Mac.update_prompt()!=0 && u.prepare(now,true) {
+            d.command(papers,QUIT,Mac.key(),jobs)
+            if !d.office.quitting { u.stage=.Ready }
+        }
+    }
+    d.office.settings.update=u
+    let label=u.label(now)
+    if d.office.update_label!=label {
+        Mac.update_label(label)
+        Mac.state(CHECK_UPDATE,if u.busy() || u.stage==.Ready { 0 } else { 1 },0)
+        Mac.state(INSTALL_UPDATE,if u.stage==.Ready { 1 } else { 0 },0)
+        d.office.update_label=label
+    }
+    if u.busy() { 100 } else if u.stage==.Ready || !d.office.settings.prefs.automatic_updates { IDLE }
+    else { std.num.min(IDLE,1000*std.num.max(1u64,86_400u64.saturating_sub(now.saturating_sub(u.previous)))) }
 }

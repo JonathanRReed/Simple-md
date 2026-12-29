@@ -2,7 +2,7 @@
 // the same bounded descriptor path as local images, without a base URL.
 #include <curl/curl.h>
 #include "optional.h"
-#define TRANSFER_API(F) F(curl_easy_cleanup) F(curl_easy_getinfo) F(curl_easy_init) F(curl_easy_setopt) F(curl_multi_add_handle) F(curl_multi_cleanup) F(curl_multi_info_read) F(curl_multi_init) F(curl_multi_perform) F(curl_multi_poll) F(curl_multi_remove_handle) F(curl_slist_append) F(curl_slist_free_all)
+#define TRANSFER_API(F) F(curl_easy_cleanup) F(curl_easy_getinfo) F(curl_easy_init) F(curl_easy_perform) F(curl_easy_setopt) F(curl_multi_add_handle) F(curl_multi_cleanup) F(curl_multi_info_read) F(curl_multi_init) F(curl_multi_perform) F(curl_multi_poll) F(curl_multi_remove_handle) F(curl_slist_append) F(curl_slist_free_all)
 SERVICE(transfer,"libcurl.so.4",TRANSFER_API)
 
 #include <arpa/inet.h>
