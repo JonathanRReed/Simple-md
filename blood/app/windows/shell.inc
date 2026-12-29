@@ -162,8 +162,9 @@ extern "C" u64 blood_ui_set_ime_cursor(u64 host, const UiImeCursor *cursor, u64 
 static string board_file;
 extern "C" u32 sm_allowed(const u8 *, size_t, const u8 *, size_t);
 extern "C" u32 sm_test_image(const u8 *p, size_t n, u32 dialog) {
-    auto guard = getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
-    if (!offscreen || !guard || !sm_allowed((const u8 *)guard, strlen(guard), p, n)) return 0;
+    auto wguard = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    auto guard = utf8(wguard.data(), wguard.size());
+    if (!offscreen || guard.empty() || !sm_allowed((const u8 *)guard.data(), guard.size(), p, n)) return 0;
     (dialog ? panel : board_file).assign((const char *)p, n);
     return 1;
 }
@@ -247,7 +248,8 @@ extern "C" u64 sm_prepare_drag(const u8 *, size_t, u32 html, u8 *out, size_t cap
     html_panel = html;
     if (sm_output_proof()) {
         static unsigned count;
-        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        auto wfolder = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+        string folder = utf8(wfolder.data(), wfolder.size());
         return copy_bytes(folder+"/prepared"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++count)+(html?".html":".pdf"),out,cap);
     }
     return copy_bytes(html ? "Export.html" : "Export.pdf", out, cap);
@@ -256,7 +258,8 @@ extern "C" u64 sm_export_panel(const u8 *dir, size_t n, const u8 *file, size_t m
     if (sm_output_proof()) {
         static unsigned calls;
         fprintf(stderr,"prepared: %.*s in %.*s filter %s\n",int(m),file,int(n),dir,html_panel?"public.html":"com.adobe.pdf");
-        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        auto wfolder = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+        string folder = utf8(wfolder.data(), wfolder.size());
         return copy_bytes(folder+"/result"+std::to_string(++calls)+(html_panel?".html":".pdf"),out,cap);
     }
     auto path = html_panel ? choose_file(L"HTML\0*.html\0", L"html") : choose_file(L"PDF\0*.pdf\0", L"pdf");

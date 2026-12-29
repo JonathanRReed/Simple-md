@@ -179,6 +179,7 @@ fn Pane.focus_reader(mut p: Pane,right: bool) {
 fn Pane.right_command(p: Pane,tag: i32) -> bool {
     p.split.focused && (tag==COPY || tag==COPY_SOURCE || tag==COPY_RICH || tag==COPY_HTML || tag==COPY_LINK || tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) || tag==ALL ||
         tag==FIND || tag==FIND_SELECTED || tag==REGEX || tag==NEXT || tag==PREVIOUS ||
+        tag==COPY_CODE || tag==WRAP_CODE || tag==COPY_TSV ||
         tag==FOLD || tag==FOLD_ALL || tag==UNFOLD || tag==UNFOLD_ALL || tag==PASTE || tag==TOP || tag==BOTTOM || tag==SECTION)
 }
 
@@ -267,6 +268,12 @@ fn Pane.reader_titles(mut p:Pane) needs { page.Shaper } {
     }
 }
 
+// A reader borrowed from another window has no tab in this strip.
+fn Desk.focused_tab(d:Desk,k:u64) -> u64 {
+    if d.panes[k].split.focused && d.pane_of(d.panes[k].split.id,0) is .Some(j) && d.panes[j].host==d.panes[k].host { return j }
+    k
+}
+
 fn Desk.replace_reader(mut d:Desk,closing:u64) needs { Mac,ui.WindowHost,page.Shaper } {
     let host=d.panes[closing].host
     let owner=d.pane_of(0,host) ?? { return }
@@ -275,10 +282,12 @@ fn Desk.replace_reader(mut d:Desk,closing:u64) needs { Mac,ui.WindowHost,page.Sh
     for j in d.tab_indices(host) {
         if j==owner || d.panes[j].id==peer || !d.panes[j].ready || d.panes[j].part ||
             d.panes[j].editor.client!=0 || d.panes[j].closing || d.panes[j].split.id!=0 { continue }
+        let right=d.panes[owner].split.focused
+        d.panes[owner].focus_reader(false)
         if closing==owner {
             let split=std.mem.replace(mut d.panes[owner].split,Split {})
             d.panes[j].split=move split
-            d.panes[j].split.focused=false
+            d.panes[j].focus_reader(right)
             d.panes[j].needs_fit=true
             d.select_tab(j)
         } else {

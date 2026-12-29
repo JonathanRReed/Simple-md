@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (profile/"state").write_text(state)
         (profile/"config").write_text("autosave=false\nreading-font-family=Georgia\ncontent-width=61\nreading-line-height=1.72\n")
         steps.write_text("\n".join(commands))
-        env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu",**extra)
+        env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu",**{k:str(v) for k,v in extra.items()})
         p=subprocess.run([sys.argv[1],"--headless-drive",steps,*args],env=env,capture_output=True,text=True,timeout=15)
         assert not p.returncode,(name,p.stderr[-450:])
     run("orders",["source-bytes Next","menu 108","source-bytes Start","menu 109","source-bytes Next"],

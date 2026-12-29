@@ -15,8 +15,8 @@ printf '\n```\n' >>"$work/note.md"
 for mode in light dark; do
   "$bin" --headless-render "$work/note.md" "$work/$mode.pdf" --pdf --theme "$mode" >"$work/$mode.txt"
   pdftoppm -scale-to 780 -png "$work/$mode.pdf" "$work/$mode"
-  if [ "$(uname -s)" = Linux ]; then
-    python3 - "$work/$mode.pdf" >"$work/$mode.body" <<'PYTHON'
+  if [ "$(uname -s)" != Darwin ]; then
+    "${PYTHON:-python3}" - "$work/$mode.pdf" >"$work/$mode.body" <<'PYTHON'
 import fitz,sys
 with fitz.open(sys.argv[1]) as pdf:
     assert len(pdf)>1
@@ -33,12 +33,16 @@ PYTHON
   pdfimages -list "$work/$mode.pdf" | head -5
 done
 cmp "$work/light-1.png" "$work/dark-1.png"
-if [ "$(uname -s)" = Linux ]; then
+if [ "$(uname -s)" != Darwin ]; then
   cmp "$work/light.body" "$work/dark.body"
   for light in "$work"/light-*.png; do cmp "$light" "$work/dark-${light##*-}"; done
   exit 0
 fi
-READER_OUT="$work" READER_FILE="$work/note.md" bun spikes/page/reference.ts >"$work/old.log" 2>&1
+if [ -n "${BLOOD_REFERENCE_APP:-}" ]; then
+  mkdir -p "$HOME/.t3/projects/simple-md-blood"
+  ln -s "$BLOOD_REFERENCE_APP" "$HOME/.t3/projects/simple-md-blood/old-app"
+fi
+READER_OUT="$work" READER_FILE="$work/note.md" bun spikes/page/reference.ts >"$work/old.log" 2>&1 || { cat "$work/old.log"; exit 1; }
 for mode in light dark; do
   magick "$work/old-$mode.png" -resize x780 "$work/$mode-1.png" -gravity North +append -resize 1080x -strip "$work/print-$mode.png"
 done

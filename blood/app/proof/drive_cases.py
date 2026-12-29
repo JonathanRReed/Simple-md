@@ -31,8 +31,12 @@ def prove(cases, *, state=None):
                 path.write_bytes(body.encode())
                 paths.append(path)
             steps.write_text("\n".join([f"open {paths[0]}", *actions]).format(*paths))
-            run = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env,
-                                 capture_output=True, text=True, timeout=15)
+            try:
+                run = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env,
+                                     capture_output=True, text=True, timeout=15)
+            except subprocess.TimeoutExpired:
+                print("Timed out in", name, flush=True)
+                raise
             for path, body in zip(paths, notes):
                 assert path.read_bytes() == body.encode(), path
             if run.returncode:

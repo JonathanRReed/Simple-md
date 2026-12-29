@@ -1,0 +1,584 @@
+name: SimpleMD Blood CI
+
+on:
+  push:
+    branches: [blood]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: '0.0.23'
+  BLOOD_DIR: 'blood-0.0.23-f3fc22cb0'
+  BLOOD_LINUX_SHA256: '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a'
+  BLOOD_MACOS_SHA256: 'f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355'
+  BLOOD_NO_VERDICT_CACHE: '1'
+  MAC_SLOT_HELD: 'ci'
+
+# Not run on GitHub-hosted runners:
+# - Physical display, audio/sound, hardware printer, and real desktop session checks
+#   (macOS Finder Quick Look registration, VoiceOver, real IME candidate windows,
+#   multi-monitor DPI, Linux desktop tray/portal mail handoff/physical print,
+#   Windows Explorer drag-drop/Narrator/real IME/print dialog/system default picker):
+#   hosted runners have no interactive user desktop, sound device, or physical printer.
+# - Interactive macOS window-driving proofs (blood/tools/proofs): require an active
+#   logged-in Aqua desktop session and accessibility permissions unavailable on CI.
+# - pkg/store, pkg/session, and saving proofs: excluded while separate work is active there.
+# - pkg/ui GPU/window tests: require a hardware graphics context.
+
+jobs:
+  linux-build:
+    if: github.ref == 'refs/heads/blood'
+    name: Linux build and package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set Blood root
+        run: echo "SIMPLEMD_BLOOD_ROOT=$RUNNER_TEMP/simplemd-blood-root" >> "$GITHUB_ENV"
+      - name: Cache Blood compiler
+        id: cache-compiler
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/toolchain/${{ env.BLOOD_DIR }}
+          key: blood-compiler-${{ env.BLOOD_VERSION }}-linux-x86_64-${{ env.BLOOD_LINUX_SHA256 }}
+      - name: Install pinned Blood compiler
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          dest="$SIMPLEMD_BLOOD_ROOT/toolchain/$BLOOD_DIR/bin"
+          mkdir -p "$dest"
+          archive="$RUNNER_TEMP/blood-linux.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz" -o "$archive"
+          echo "${BLOOD_LINUX_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$dest"
+          rm -f "$archive"
+          "$dest/blood" --version
+      - name: Cache Blood packages
+        id: cache-pkgs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/cache/pkgs
+          key: blood-pkgs-linux-${{ hashFiles('blood/package.lock', 'blood/app/alone.lock') }}
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang rsync binutils desktop-file-utils xdg-utils dbus-daemon \
+            libgtk-3-dev libpoppler-glib-dev libcurl4-openssl-dev libenchant-2-dev \
+            libicu-dev libpango1.0-dev libcairo2-dev libharfbuzz-dev libfreetype-dev \
+            libfontconfig-dev libgdk-pixbuf-2.0-dev
+      - name: Fetch locked Blood packages
+        if: steps.cache-pkgs.outputs.cache-hit != 'true'
+        working-directory: blood
+        run: |
+          mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+      - name: Check workspace and app
+        working-directory: blood
+        run: |
+          ./bloodw check
+          ./app/alone check app
+      - name: Build and package Linux archive
+        working-directory: blood
+        run: ./linux/package
+      - name: Run Linux native service and control checks
+        working-directory: blood
+        run: |
+          ./linux/check-services
+          ./linux/check-controls
+      - name: Upload Linux package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: simplemd-blood-linux-x86_64
+          if-no-files-found: error
+          retention-days: 7
+          path: blood/build/simplemd-blood-linux-x86_64.tar.gz
+
+  linux-tests:
+    if: github.ref == 'refs/heads/blood'
+    name: Linux package and app tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set Blood root
+        run: echo "SIMPLEMD_BLOOD_ROOT=$RUNNER_TEMP/simplemd-blood-root" >> "$GITHUB_ENV"
+      - name: Cache Blood compiler
+        id: cache-compiler
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/toolchain/${{ env.BLOOD_DIR }}
+          key: blood-compiler-${{ env.BLOOD_VERSION }}-linux-x86_64-${{ env.BLOOD_LINUX_SHA256 }}
+      - name: Install pinned Blood compiler
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          dest="$SIMPLEMD_BLOOD_ROOT/toolchain/$BLOOD_DIR/bin"
+          mkdir -p "$dest"
+          archive="$RUNNER_TEMP/blood-linux.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz" -o "$archive"
+          echo "${BLOOD_LINUX_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$dest"
+          rm -f "$archive"
+      - name: Cache Blood packages
+        id: cache-pkgs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/cache/pkgs
+          key: blood-pkgs-linux-${{ hashFiles('blood/package.lock', 'blood/app/alone.lock') }}
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang rsync binutils \
+            libgtk-3-dev libpoppler-glib-dev libcurl4-openssl-dev libenchant-2-dev \
+            libicu-dev libpango1.0-dev libcairo2-dev libharfbuzz-dev libfreetype-dev \
+            libfontconfig-dev libgdk-pixbuf-2.0-dev
+      - name: Fetch locked Blood packages
+        if: steps.cache-pkgs.outputs.cache-hit != 'true'
+        working-directory: blood
+        run: |
+          mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+      - name: Run package and app tests
+        working-directory: blood
+        run: ./linux/tests
+
+  linux-proofs:
+    name: Linux headless proofs ${{ matrix.shard }}
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download Linux package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-linux-x86_64
+          path: blood/build
+      - name: Install Linux runtime and proof tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth xdg-utils python3-pil python3-fitz \
+            imagemagick vim-nox time poppler-utils hunspell-en-us \
+            fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji fonts-noto-cjk \
+            libgtk-3-0t64 libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
+            clang pkg-config libgdk-pixbuf-2.0-dev libcurl4-openssl-dev
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/magick" <<'SH'
+          #!/bin/sh
+          if [ "$1" = compare ]; then shift; exec compare "$@"; fi
+          exec convert "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/bin/magick"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Unpack and run Linux headless proofs
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          dir="$PWD/build/Café 夜 final"
+          mkdir -p "$dir"
+          tar -C "$dir" -xzf build/simplemd-blood-linux-x86_64.tar.gz
+          exe="$dir/simplemd-blood/bin/simplemd-blood"
+          status=0
+          if [ "${{ matrix.shard }}" = "1/2" ]; then
+            python3 -B linux/pdf.py "$exe" || status=1
+            python3 -B linux/app-spelling.py "$exe" || status=1
+          fi
+          xvfb-run -a -s '-screen 0 2200x1900x24' python3 -B linux/app-proofs "$exe" --shard "${{ matrix.shard }}" || status=1
+          exit "$status"
+      - name: Upload Linux proof logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-proof-logs-${{ strategy.job-index }}
+          if-no-files-found: ignore
+          retention-days: 5
+          path: blood/build/linux-proofs
+
+  windows-build:
+    if: github.ref == 'refs/heads/blood'
+    name: Windows x64 cross-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set Blood root
+        run: |
+          echo "SIMPLEMD_BLOOD_ROOT=$RUNNER_TEMP/simplemd-blood-root" >> "$GITHUB_ENV"
+          echo "MINGW_CURL=$RUNNER_TEMP/simplemd-blood-root/cache/mingw-curl" >> "$GITHUB_ENV"
+      - name: Cache Blood compiler
+        id: cache-compiler
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/toolchain/${{ env.BLOOD_DIR }}
+          key: blood-compiler-${{ env.BLOOD_VERSION }}-linux-x86_64-${{ env.BLOOD_LINUX_SHA256 }}
+      - name: Install pinned Blood compiler
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          dest="$SIMPLEMD_BLOOD_ROOT/toolchain/$BLOOD_DIR/bin"
+          mkdir -p "$dest"
+          archive="$RUNNER_TEMP/blood-linux.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz" -o "$archive"
+          echo "${BLOOD_LINUX_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$dest"
+          rm -f "$archive"
+      - name: Cache Blood packages
+        id: cache-pkgs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/cache/pkgs
+          key: blood-pkgs-linux-${{ hashFiles('blood/package.lock', 'blood/app/alone.lock') }}
+      - name: Install Windows cross-build tools
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
+            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev cmake rsync python3-pil dpkg-dev
+      - name: Cache static MinGW libcurl
+        id: cache-curl
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/cache/mingw-curl
+          key: mingw-curl-ubuntu2404-${{ hashFiles('blood/windows/build-curl') }}
+      - name: Build static MinGW libcurl from Ubuntu curl source
+        if: steps.cache-curl.outputs.cache-hit != 'true'
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          src_parent="$RUNNER_TEMP/curl-src"
+          mkdir -p "$src_parent"
+          (cd "$src_parent" && apt-get source curl)
+          curl_dir=$(find "$src_parent" -maxdepth 1 -mindepth 1 -type d -name 'curl-*' | head -n 1)
+          test -n "$curl_dir"
+          ./windows/build-curl "$curl_dir"
+      - name: Fetch locked Blood packages
+        if: steps.cache-pkgs.outputs.cache-hit != 'true'
+        working-directory: blood
+        run: |
+          mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+      - name: Emit IR, cross-build, and package Windows x64 ZIP
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          ./windows/emit-app
+          ./windows/build
+          ./windows/package build/simplemd.exe
+          x86_64-w64-mingw32-g++ -std=c++17 -O2 -static windows/services.cpp -o build/services.exe \
+            -lshell32 -lole32 -luuid -lshlwapi
+          x86_64-w64-mingw32-g++ -std=c++17 -I"$MINGW_CURL/include" -Wall -Werror -static \
+            windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp \
+            -o build/provider.exe "$MINGW_CURL/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -lwindowscodecs \
+            -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -lole32 -luuid -lshlwapi -lgdi32 -lws2_32 -lbcrypt
+      - name: Upload Windows x64 package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: simplemd-blood-windows-x64
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            blood/build/SimpleMD-Blood-Wine.zip
+            blood/build/services.exe
+            blood/build/provider.exe
+
+  windows-proofs:
+    name: Windows headless proofs ${{ matrix.shard }}
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - name: Preserve byte-exact fixtures and scripts
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download Windows x64 package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-windows-x64
+          path: blood/build
+      - name: Install Windows proof tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --quiet pillow pymupdf
+          choco install -y --no-progress poppler
+          if (-not (Get-Command magick -ErrorAction SilentlyContinue)) {
+            choco install -y --no-progress imagemagick
+          }
+          $shimDir = Join-Path $env:RUNNER_TEMP 'shims'
+          New-Item -ItemType Directory -Force -Path $shimDir | Out-Null
+          $py = (Get-Command python).Source
+          $pyUnix = $py -replace '\\', '/'
+          Set-Content -Path (Join-Path $shimDir 'python3') -Value "#!/bin/sh`nexec `"$pyUnix`" `"`$@`"" -NoNewline
+          Set-Content -Path (Join-Path $shimDir 'python3.cmd') -Value "@`"$py`" %*"
+          Add-Content -Path $env:GITHUB_PATH -Value $shimDir
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\Program Files\Git\usr\bin'
+          $popplerBin = Get-ChildItem -Path 'C:\ProgramData\chocolatey\lib\poppler' -Recurse -Filter 'pdftotext.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($popplerBin) {
+            Add-Content -Path $env:GITHUB_PATH -Value $popplerBin.DirectoryName
+          }
+      - name: Unpack in a folder with space and accent and run Windows proofs
+        shell: pwsh
+        working-directory: blood
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $PWD 'build\Café 夜 final'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' $dest
+          $exe = Join-Path $dest 'SimpleMD Blood\SimpleMD Blood.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
+          $status = 0
+          if ('${{ matrix.shard }}' -eq '1/3') {
+            Write-Host '=== windows/services.exe ==='
+            $env:SIMPLEMD_BLOOD_TEST_SERVICES = '1'
+            & '.\build\services.exe'
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAIL services.exe ($LASTEXITCODE)"; $status = 1 }
+            Remove-Item Env:SIMPLEMD_BLOOD_TEST_SERVICES -ErrorAction SilentlyContinue
+            Write-Host '=== windows/provider.exe ==='
+            & '.\build\provider.exe'
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAIL provider.exe ($LASTEXITCODE)"; $status = 1 }
+          }
+          python -B windows/run-proofs.py $exe --shard '${{ matrix.shard }}'
+          if ($LASTEXITCODE -ne 0) { $status = 1 }
+          exit $status
+      - name: Upload Windows proof logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-proof-logs-${{ strategy.job-index }}
+          if-no-files-found: ignore
+          retention-days: 5
+          path: blood/build/windows-proofs
+
+  macos-tests:
+    if: github.ref == 'refs/heads/blood'
+    name: macOS check, package and app tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set Blood root
+        run: echo "SIMPLEMD_BLOOD_ROOT=$RUNNER_TEMP/simplemd-blood-root" >> "$GITHUB_ENV"
+      - name: Cache Blood compiler
+        id: cache-compiler
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/toolchain/${{ env.BLOOD_DIR }}
+          key: blood-compiler-${{ env.BLOOD_VERSION }}-macos-arm64-${{ env.BLOOD_MACOS_SHA256 }}
+      - name: Install pinned Blood compiler
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          dest="$SIMPLEMD_BLOOD_ROOT/toolchain/$BLOOD_DIR/bin"
+          mkdir -p "$dest"
+          archive="$RUNNER_TEMP/blood-macos.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-macos-arm64.tar.gz" -o "$archive"
+          echo "${BLOOD_MACOS_SHA256}  ${archive}" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$dest"
+          rm -f "$archive"
+          "$dest/blood" --version
+      - name: Cache Blood packages
+        id: cache-pkgs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/cache/pkgs
+          key: blood-pkgs-macos-${{ hashFiles('blood/package.lock', 'blood/app/alone.lock') }}
+      - name: Fetch locked Blood packages
+        if: steps.cache-pkgs.outputs.cache-hit != 'true'
+        working-directory: blood
+        run: |
+          mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+      - name: Check workspace and app
+        working-directory: blood
+        run: |
+          ./bloodw check
+          ./app/alone check app
+      - name: Run package and app tests
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          blood_dir="$PWD"
+          status=0
+          echo "=== pkg/text ==="
+          (cd pkg/text && "$blood_dir/bloodw" test --engine native ./*_tests.blood) || status=1
+          echo "=== pkg/markdown/bench ==="
+          "$blood_dir/bloodw" test --engine native pkg/markdown/bench/examples_tests.blood || status=1
+          echo "=== pkg/code ==="
+          work="$blood_dir/build/mac-tests"
+          mkdir -p "$work"
+          rsync -a --delete --exclude build pkg/code/ "$work/code/"
+          (
+            cd "$work/code"
+            mkdir -p build
+            "$blood_dir/bloodw" build codebench.main --release --opt 3 -o build/bench
+            names=(samples/*)
+            ./build/bench "${names[@]##*/}" >/dev/null
+            echo "code passed ${#names[@]} samples"
+          ) || status=1
+          small="$SIMPLEMD_BLOOD_ROOT/cache/alone/$(printf %s "$blood_dir/app" | shasum | cut -c1-12)"
+          for p in markdown page diagram paint mactext; do
+            echo "=== pkg/$p ==="
+            (cd "$small" && "$blood_dir/bloodw" test --engine native pkg/"$p"/*_tests.blood) || status=1
+          done
+          echo "=== app ==="
+          ./app/alone test -k app. || status=1
+          exit "$status"
+
+  macos-build:
+    if: github.ref == 'refs/heads/blood'
+    name: macOS build and detached native checks
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set Blood root
+        run: echo "SIMPLEMD_BLOOD_ROOT=$RUNNER_TEMP/simplemd-blood-root" >> "$GITHUB_ENV"
+      - name: Cache Blood compiler
+        id: cache-compiler
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/toolchain/${{ env.BLOOD_DIR }}
+          key: blood-compiler-${{ env.BLOOD_VERSION }}-macos-arm64-${{ env.BLOOD_MACOS_SHA256 }}
+      - name: Install pinned Blood compiler
+        if: steps.cache-compiler.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          dest="$SIMPLEMD_BLOOD_ROOT/toolchain/$BLOOD_DIR/bin"
+          mkdir -p "$dest"
+          archive="$RUNNER_TEMP/blood-macos.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-macos-arm64.tar.gz" -o "$archive"
+          echo "${BLOOD_MACOS_SHA256}  ${archive}" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$dest"
+          rm -f "$archive"
+      - name: Cache Blood packages
+        id: cache-pkgs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/simplemd-blood-root/cache/pkgs
+          key: blood-pkgs-macos-${{ hashFiles('blood/package.lock', 'blood/app/alone.lock') }}
+      - name: Fetch locked Blood packages
+        if: steps.cache-pkgs.outputs.cache-hit != 'true'
+        working-directory: blood
+        run: |
+          mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
+          ./bloodw pkg fetch
+          ./app/alone pkg fetch
+      - name: Build macOS app bundle
+        working-directory: blood
+        run: |
+          ./app/build-app
+          "build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" --version
+      - name: Run detached macOS native checks without a window
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          ./app/proof/services
+          xcrun clang -std=c23 -fobjc-arc -framework Cocoa app/proof/night_toolbar.m -o build/night_toolbar
+          ./build/night_toolbar
+          xcrun clang -std=c23 -fobjc-arc -framework Cocoa app/proof/find_layout.m -o build/find_layout
+          ./build/find_layout
+          xcrun clang -fobjc-arc -framework PDFKit -framework CoreGraphics app/proof/read_pdf.m -o build/read_pdf
+      - name: Archive macOS bundle and PDF verifier
+        working-directory: blood/build
+        run: tar -czf simplemd-blood-macos-arm64.tar.gz "SimpleMD Blood.app" read_pdf
+      - name: Upload macOS build artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: simplemd-blood-macos-arm64
+          if-no-files-found: error
+          retention-days: 7
+          path: blood/build/simplemd-blood-macos-arm64.tar.gz
+
+  macos-proofs:
+    name: macOS headless proofs ${{ matrix.shard }}
+    needs: macos-build
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download macOS build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-macos-arm64
+          path: blood/build
+      - name: Install macOS proof tools
+        run: |
+          brew install poppler imagemagick
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow pymupdf
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      # The print comparison renders the existing app from a disposable copy.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: matrix.shard == '2/2'
+        with:
+          bun-version: '1.4.5'
+      - name: Prepare the print comparison
+        if: matrix.shard == '2/2'
+        run: |
+          set -euo pipefail
+          cp -R app "$RUNNER_TEMP/reference"
+          (cd "$RUNNER_TEMP/reference" && bun install --frozen-lockfile --ignore-scripts)
+          npm install --prefix "$RUNNER_TEMP/reference-tools" --ignore-scripts playwright-core@1.65.2
+          echo "BLOOD_REFERENCE_APP=$RUNNER_TEMP/reference" >> "$GITHUB_ENV"
+          echo "PW=$RUNNER_TEMP/reference-tools/node_modules/playwright-core/index.mjs" >> "$GITHUB_ENV"
+          echo "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
+      - name: Unpack and run macOS headless proofs
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          tar -xzf build/simplemd-blood-macos-arm64.tar.gz -C build
+          exe="$PWD/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood"
+          python3 -B linux/app-proofs "$exe" --shard "${{ matrix.shard }}"
+      - name: Upload macOS proof logs on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-proof-logs-${{ strategy.job-index }}
+          if-no-files-found: ignore
+          retention-days: 5
+          path: blood/build/darwin-proofs

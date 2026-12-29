@@ -28,16 +28,28 @@ static bool identify(HANDLE h, Identity *id) {
            u64(!(info.dwFileAttributes & FILE_ATTRIBUTE_READONLY))};
     return true;
 }
-static HANDLE reader(const char *p, size_t n) {
+static HANDLE reader(const char *p, size_t n, bool follow = false) {
     if (!n || n > 32767 || memchr(p, 0, n))
         return INVALID_HANDLE_VALUE;
     auto path = wide(p, n);
     std::replace(path.begin(), path.end(), L'\\', L'/');
     // The app uses slash paths. Accept local files on the current drive.
+    if (path.size() >= 3 && path[1] == ':' && path[2] == '/' && iswalpha(path[0])) {
+        wchar_t cwd[32768];
+        DWORD cn = GetCurrentDirectoryW(32768, cwd);
+        if (cn < 3 || cn >= 32768 || towupper(path[0]) != towupper(cwd[0]))
+            return INVALID_HANDLE_VALUE;
+        path.erase(0, 2);
+    }
     if (path.empty() || path.find(L':') != wstring::npos || path.find(L"//") == 0)
         return INVALID_HANDLE_VALUE;
+    DWORD attrs = GetFileAttributesW(path.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_DIRECTORY);
+        return INVALID_HANDLE_VALUE;
+    }
     return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                       FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+                       follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 }
 static std::mutex lock;
 static std::map<int, vector<u8>> memory;
@@ -64,9 +76,10 @@ extern "C" {
 int smd_reader(const char *p, size_t n, int follow, Identity *id, char *out, size_t cap) {
     if (n >= cap)
         return -8;
-    HANDLE h = reader(p, n);
+    HANDLE h = reader(p, n, follow);
     if (h == INVALID_HANDLE_VALUE) {
         DWORD err = GetLastError();
+        if (err == ERROR_DIRECTORY) return -7;
         return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND ? -1 : -2;
     }
     if (!identify(h, id)) {
@@ -106,7 +119,7 @@ int smd_load(int fd, const char *p, size_t n, const Identity *id, char *out, siz
         out += got;
         len -= got;
     }
-    HANDLE named = reader(p, n);
+    HANDLE named = reader(p, n, true);
     if (named == INVALID_HANDLE_VALUE)
         return -6;
     Identity a, b;
@@ -175,8 +188,22 @@ extern "C" int sm_config_watch(const u8 *path, size_t n) {
     return ok ? 1 : -1;
 }
 extern "C" u64 sm_config_target(const u8 *path, size_t n, u8 *out, size_t cap) {
-    if (!n || n > cap || sm_config_watch(path, n) < 0)
-        return 0;
-    memcpy(out, path, n);
-    return n;
+    if (!n || n > cap) return 0;
+    auto name = wide(path,n);
+    auto attrs = GetFileAttributesW(name.c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        HANDLE h = reader((const char *)path,n,true);
+        if (h == INVALID_HANDLE_VALUE) return 0;
+        Identity info;
+        bool ok = identify(h,&info) && info.links == 1 && info.size < 1000000;
+        auto real = same_volume(final_path(h));
+        CloseHandle(h);
+        if (!ok || real.empty()) return 0;
+        auto home = env_local(L"HOME");
+        if (home.empty()) home = env_local(L"USERPROFILE");
+        auto legacy = home + L"/.config/simplemd/";
+        if (!home.empty() && !_wcsnicmp(real.c_str(),legacy.c_str(),legacy.size())) return 0;
+        return copy_bytes(utf8(real.data(),real.size()),out,cap);
+    }
+    return sm_config_watch(path,n) < 0 ? 0 : copy_bytes(string((const char *)path,n),out,cap);
 }

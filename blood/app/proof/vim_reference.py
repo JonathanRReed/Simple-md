@@ -31,10 +31,10 @@ def vim(raw,s):
         path=Path(t)/'raw'
         path.write_bytes(raw.encode())
         cmd=s.replace('"','\\"').replace('<','\\<')
-        args=['vim','-u','NONE','-es','-i','NONE','-n','-c','edit ++ff=dos '+str(path),'-c','set nofixendofline','-c','normal! gg0']
+        args=['vim','-u','NONE','-es','-i','NONE','-n','-c','set encoding=utf-8','-c','edit ++ff=dos ++enc=utf-8 raw','-c','set nofixendofline','-c','normal! gg0']
         for part in cmd.split('|'):
             args+=['-c','execute "normal! '+part+'"']
-        subprocess.run(args+['-c','wq!'],check=True,capture_output=True,timeout=4)
+        subprocess.run(args+['-c','wq!'],check=True,cwd=t,timeout=4)
         return path.read_bytes().decode()
 def compare():
     raw='one two 😀\r\nred fox\r\none end'

@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "file://other"+str(notes[2]),notes[3].as_uri(),notes[5].as_uri(),notes[4].as_uri(),
           steps_text="menu 194\nchoices First.md|Test %20.md|NoExtension|Last.txt")
     check(notes[1].as_uri(),steps_text="source-bytes Test␠%20.md")
-    check("file://localhost"+str(notes[3]),steps_text="source-bytes NoExtension")
+    check(notes[3].as_uri().replace("file:///","file://localhost/"),steps_text="source-bytes NoExtension")
     base="simplemd://open?path="
     path=quote(str(notes[0]),safe="")
     url=base+path

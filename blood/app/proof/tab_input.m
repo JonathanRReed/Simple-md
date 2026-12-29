@@ -13,9 +13,11 @@ static NSWindow *current(void) { return nil; }
 static uint64_t host_of(NSWindow *w) { assert(!w); return 1; }
 static NSMenuItem *find_item(NSMenu *m,int tag) { (void)m;(void)tag;return nil; }
 static NSString *text_of(const uint8_t *raw,size_t n) { (void)raw;(void)n;return @""; }
-static int received;
+static int received, activations, closes, lastClosed;
 static void add(int kind,int tag,uint64_t host,NSString *text) {
     (void)host;
+    if (kind==10) activations++;
+    if (kind==11) { closes++; lastClosed=tag; }
     if (kind==21 || kind==22) { assert(tag==1 && [text isEqual:@"2"]); received=kind; }
 }
 #include "../native/tabs.inc"
@@ -23,6 +25,7 @@ static void add(int kind,int tag,uint64_t host,NSString *text) {
 @property NSPoint locationInWindow;
 @property CGFloat scrollingDeltaX,scrollingDeltaY;
 @property BOOL hasPreciseScrollingDeltas;
+@property NSInteger buttonNumber;
 @property NSEventModifierFlags modifierFlags;
 @end
 @implementation Mouse
@@ -73,7 +76,7 @@ static void captions(Detached *bar) {
 }
 
 static NSData *paint(Detached *bar) {
-    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:760 pixelsHigh:56
+    NSBitmapImageRep *image=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)(2*NSWidth(bar.bounds)) pixelsHigh:56
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     image.size=bar.bounds.size;
     [NSGraphicsContext saveGraphicsState];
@@ -85,6 +88,77 @@ static NSData *paint(Detached *bar) {
     return [NSData dataWithBytes:image.bitmapData length:image.bytesPerRow*image.pixelsHigh];
 }
 
+// The inactive strip sends exactly one close request, even for a pin.
+// The desk decides whether that request can close the document.
+static void middleClick(Detached *bar, Mouse *mouse) {
+    bar.selected=2;
+    bar.pins=1;
+    bar.tabs[0].pinned=YES;
+    mouse.buttonNumber=2;
+    for (NSUInteger i=0;i<2;i++) {
+        activations=closes=0;
+        mouse.locationInWindow=NSMakePoint(NSMidX([bar tabRect:i]),14);
+        [bar otherMouseDown:(id)mouse];
+        assert(!activations && closes==1 && lastClosed==(int)bar.tabs[i].number && bar.selected==2);
+    }
+    mouse.buttonNumber=0;
+    bar.pins=0;
+    bar.tabs[0].pinned=NO;
+    bar.selected=0;
+}
+
+static void insideSlot(NSData *blank, NSData *painted, NSRect slot) {
+    const uint32_t *a=blank.bytes,*b=painted.bytes;
+    NSUInteger changed=0;
+    for (NSUInteger i=0;i<760*56;i++) {
+        if (a[i]==b[i]) continue;
+        assert(NSPointInRect(NSMakePoint((i%760+0.5)/2,(i/760+0.5)/2),slot));
+        changed++;
+    }
+    assert(changed>12);
+}
+
+// Draw at 90 points per tab. A full-size name and the production caption
+// must paint identical pixels once we replace the file with that caption.
+static void ordinaryNames(Detached *bar) {
+    SmTab *tab=bar.tabs[0];
+    bar.pins=0;
+    bar.selected=0;
+    bar.hover=NSNotFound;
+    bar.offset=0;
+    bar.highContrast=NO;
+    NSFont *font=[NSFont systemFontOfSize:12];
+    NSDictionary *style=@{NSFontAttributeName:font};
+    for (NSString *name in @[@"WWWWiii.md",@"WWWWWiii.md",@"miss-13-ceiling.md",
+                             @"Cabin under the hill.md",@"WW🐋Wiii.md",@"Ferry schedules e\u0301abc.md"]) {
+        tab.path=[@"/Generated" stringByAppendingPathComponent:name];
+        tab.accessibilityLabel=name;
+        [bar setFrameSize:NSMakeSize(300,28)];
+        assert(bar.width==90);
+        NSData *actual=paint(bar);
+        NSString *caption=tab.caption;
+        assert([name sizeWithAttributes:style].width>66);
+        if (name.length<=10) { assert([caption isEqual:name]); continue; }
+        NSRange gap=[caption rangeOfString:@"…"];
+        assert(gap.location!=NSNotFound);
+        assert([name hasPrefix:[caption substringToIndex:gap.location]]);
+        NSString *tail=[caption substringFromIndex:NSMaxRange(gap)];
+        assert([name hasSuffix:tail] && tail.length>=7);
+        assert([name rangeOfComposedCharacterSequenceAtIndex:name.length-tail.length].location==name.length-tail.length);
+        assert([caption sizeWithAttributes:style].width<=66);
+        assert([tab.accessibilityLabel isEqual:name]);
+        tab.path=[@"/Generated" stringByAppendingPathComponent:caption];
+        tab.accessibilityLabel=caption;
+        assert([actual isEqual:paint(bar)]);
+        tab.path=[@"/Generated" stringByAppendingPathComponent:name];
+        tab.accessibilityLabel=name;
+        [bar setFrameSize:NSMakeSize(2280,28)];
+        (void)paint(bar);
+        assert([tab.caption isEqual:name]);
+    }
+    [bar setFrameSize:NSMakeSize(380,28)];
+}
+
 static void targets(Detached *bar, Mouse *mouse) {
     for (int i=0;i<4;i++) {
         bar.highContrast=i>=2;
@@ -92,6 +166,18 @@ static void targets(Detached *bar, Mouse *mouse) {
         bar.paper=i%2 ? NSColor.blackColor : NSColor.whiteColor;
         [bar mouseExited:(id)mouse];
         NSData *rest=paint(bar);
+        NSRect slot=[bar actionSlot:0];
+        assert(NSEqualRects(slot,NSMakeRect(3,5,18,18)));
+        bar.tabs[0].edited=YES;
+        NSData *dot=paint(bar);
+        insideSlot(rest,dot,slot);
+        mouse.locationInWindow=NSMakePoint(40,14);
+        [bar mouseMoved:(id)mouse];
+        NSData *close=paint(bar);
+        insideSlot(rest,close,slot);
+        assert(![dot isEqual:close]);
+        bar.tabs[0].edited=NO;
+        assert([close isEqual:paint(bar)]);
         mouse.locationInWindow=NSMakePoint(365,14);
         [bar mouseMoved:(id)mouse];
         assert(![rest isEqual:paint(bar)]);
@@ -147,7 +233,9 @@ int main(void) {
             [bar mouseUp:(id)mouse];
             assert(!bar.dragging && !bar.pressed && received==(action==0 ? 0 : action==1 ? 21 : 22));
         }
+        middleClick(bar,mouse);
         targets(bar,mouse);
+        ordinaryNames(bar);
         captions(bar);
         puts("Dominant axis, Control, exact midpoint, Escape and release passed.");
     }

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from fixtures import nonregular
 import sys
 
 assert os.environ["MAC_SLOT_HELD"]
@@ -17,9 +18,9 @@ with tempfile.TemporaryDirectory() as tmp:
         config = home/"config"
         text = "reading-font-size=24\nzen-mode=true\nvim=on\nautosave=off\n"
         if kind=="fifo":
-            os.mkfifo(config)
+            nonregular(config)
         elif kind=="large":
-            config.write_text(text.ljust(1_000_000))
+            config.write_text(text.ljust(1_000_000), newline="")
         elif kind=="link":
             (root/"target").write_text(text)
             config.symlink_to(root/"target")

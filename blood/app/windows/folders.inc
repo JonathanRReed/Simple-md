@@ -32,8 +32,7 @@ static char *rules_file(const wstring &file, DWORD limit, size_t &size) {
 // Never invoke a command in a project. Inspect marker names and enumerate
 // ordinary local files only. Skip hidden folders, junctions and other volumes.
 static wstring project(wstring dir, bool &astro) {
-    auto guard = getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
-    auto limit = guard ? wide(guard, strlen(guard)) : wstring{};
+    auto limit = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
     for (int i = 0; i < 32 && local(dir); ++i) {
         if (!limit.empty() && dir != limit && dir.find(limit + L"/") != 0) break;
         DWORD a = GetFileAttributesW(dir.c_str());
@@ -87,8 +86,12 @@ struct Walk {
         do {
             if (!left || cancelled) break;
             --left;
-            if (*f.cFileName == '.' || (f.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
-                                                            FILE_ATTRIBUTE_REPARSE_POINT))) continue;
+            if (*f.cFileName == '.' || (f.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
+            // Folder Files includes note aliases. Never descend into junctions
+            // or include aliases in a project-wide search.
+            if ((f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                (direction == INT_MIN || (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+                 f.dwReserved0 != IO_REPARSE_TAG_SYMLINK)) continue;
             wstring name = f.cFileName, file = dir + L"/" + name;
             if (name.find_first_of(L"\r\n") != wstring::npos || file.size() > 2700) continue;
             auto ext = PathFindExtensionW(name.c_str());
@@ -158,21 +161,23 @@ struct Walk {
             if (everywhere && left && !cancelled) {
                 send(18);
                 names.clear();
-                const char *guard=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+                auto wguard=env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+                auto guard_utf8=utf8(wguard.data(),wguard.size());
                 const char *sample=getenv("SIMPLEMD_BLOOD_TEST_SPOTLIGHT");
-                if (guard && sample) {
+                if (!guard_utf8.empty() && sample) {
                     std::istringstream rows(sample);
                     string path;
                     while (left && !cancelled && std::getline(rows,path)) {
                         --left;
-                        if (!search_candidate(path.c_str(),guard)) continue;
-                        auto file=wide(path.data(),path.size());
-                        if (!local(file)) continue;
+                        auto file=same_volume(wide(path.data(),path.size()));
+                        if (file.empty()) continue;
+                        auto norm=utf8(file.data(),file.size());
+                        if (!search_candidate(norm.c_str(),guard_utf8.c_str())) continue;
                         auto flags=GetFileAttributesW(file.c_str());
                         if (flags!=INVALID_FILE_ATTRIBUTES && !(flags & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
                             names.push_back(file);
                     }
-                } else if (!guard && !getenv("SIMPLEMD_BLOOD_HOME")) {
+                } else if (!getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && !getenv("SIMPLEMD_BLOOD_HOME")) {
                     wchar_t home[32768];
                     DWORD n=GetEnvironmentVariableW(L"USERPROFILE",home,32768);
                     if (n && n<32768) {

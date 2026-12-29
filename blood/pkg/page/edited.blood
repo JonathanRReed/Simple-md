@@ -30,6 +30,8 @@ pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content
         }
     }
     p.refresh(tree, now, delta, changes, false)
+    // A replacement can remove the top block before the next preview layout.
+    p.first=std.num.min(p.first,p.index.count.saturating_sub(1))
 }
 
 /// A letter inserted inside code or a plain table cell cannot move a
@@ -210,10 +212,7 @@ priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta:
     let part=changes.parts[0]
     if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
     let here=p.index.holding(e.at)
-    // Earlier components have no offsets to move. Any edit that can
-    // reach a component or a declaration still goes through the index.
-    if tree.options.mdx && (p.facts.components.problem!="" || here.from<p.facts.components.markup_end ||
-        here.from<p.facts.components.declarations_end) { return false }
+    if tree.options.mdx && !p.facts.components.plain_edit(here.from,e.at) { return false }
     if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | NOTED | GONE)!=COUNTS ||
         here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
         part.old.to>here.from+here.entry.len || part.now.to!=part.old.to+1 { return false }
@@ -228,6 +227,15 @@ priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta:
     tree.tokens(e.at,e.at+1) { t => if t.kind==markdown.TEXT && t.from<e.at { ok=true } }
     if !ok { return false }
 
+    if tree.options.mdx && here.from<p.facts.components.markup_end {
+        let c=std.mem.replace(mut p.facts.components,Components {})
+        for frame in mut c.frames {
+            if frame.end>e.at { frame.end+=1; frame.after+=1 }
+        }
+        for cut in mut c.cuts { if cut>e.at { cut+=1 } }
+        c.markup_end+=1
+        p.facts.components=move c
+    }
     p.index.resize(here.i,here.entry.len+1)
     p.len=now.len()
     if !p.facts.marks.is_empty() {
@@ -253,4 +261,22 @@ priv fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta:
         p.blocks.push(b)
     }
     true
+}
+
+// After the last opening tag of an ordinary callout, only closing offsets
+// and slice boundaries move. Tabs, cards and directives keep other positions.
+priv fn Components.plain_edit(c:Components,from:u64,at:u64) -> bool {
+    if c.problem!="" || from<c.declarations_end { return false }
+    if from>=c.markup_end { return true }
+    if c.frames.is_empty() || c.frames.len()>64 || c.cuts.len()>256 ||
+        !c.rows.is_empty() || !c.multiline.is_empty() || !c.directives.is_empty() ||
+        !c.headings.is_empty() || !c.grids.is_empty() || !c.silent.is_empty() { return false }
+    let inside=false
+    for f in c.frames {
+        if f.body>from { return false }
+        if f.after<=from { continue }
+        if !f.framed || f.fold || f.card || f.grid || f.accent==0 || f.end<=at { return false }
+        inside=true
+    }
+    inside
 }

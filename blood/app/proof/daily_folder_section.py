@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (notes/"image.png").touch()
     config=home/"config"
     steps=root/"steps"
-    config.write_text("tab-style = sidebar\n")
+    config.write_text("tab-style = sidebar\n",newline="")
     def run(*actions):
         steps.write_text("\n".join([f"open {paths[0]}",f"open {paths[1]}","sidebar 180","choices Harbor.md|Pier.md",*actions]))
         result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
@@ -34,13 +34,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "folder-files-collapsed = true" in config.read_text()
     run("folder-section closed","click",rows,"folder-choice Bay.md","click","source-bytes Bay")
     assert "folder-files-collapsed = false" in config.read_text()
-    config.write_text("tab-style = sidebar\nfolder-files = false\n")
+    config.write_text("tab-style = sidebar\nfolder-files = false\n",newline="")
     run("folder-section none")
     full="tab-style = sidebar\n#".ljust(999999,"x")
-    config.write_text(full)
+    config.write_text(full,newline="")
     run(rows,"click","notice-is Could not save the config.",rows)
     assert config.read_text()==full
-    config.write_text("tab-style = sidebar\n")
+    config.write_text("tab-style = sidebar\n",newline="")
     for i in range(320): (notes/f"Map {i}.md").touch()
     run("folder-choice Open Quickly…","click","type Map 319","choices Map 319.md")
     print("Saved and rejected disclosure changes, files only and folder selection passed")

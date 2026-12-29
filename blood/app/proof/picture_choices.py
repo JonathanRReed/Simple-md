@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from fixtures import unreadable
 
 assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
@@ -52,11 +53,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert chip(path)==blocked,path[:40]
     denied = folder/"denied.png"
     shutil.copyfile(folder/"a,b.png",denied)
-    denied.chmod(0)
-    try:
-        assert not os.access(denied,os.R_OK) and chip("denied.png")==blocked
-    finally:
-        denied.chmod(0o600)
+    with unreadable(denied):
+        assert chip("denied.png")==blocked
     # A long query exercises the URL limit without exceeding the OS path limit.
     exact = "gone.png?"+"𐐨"*4091+"a"
     assert len(exact.encode("utf-16-le")) == 8192*2

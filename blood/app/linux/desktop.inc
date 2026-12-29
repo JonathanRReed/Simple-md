@@ -145,10 +145,6 @@ void sm_menu_again(const uint8_t *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     if (!building || !n) return;
     int code = m ? g_unichar_tolower(g_utf8_get_char((char *)key)) : 0;
-    if (tag == 194) {
-        code = 'b';
-        keys = 5;
-    }
     if (tag == 101) {
         code = 'w';
         keys = 1;

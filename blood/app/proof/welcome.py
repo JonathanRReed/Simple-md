@@ -9,7 +9,7 @@ assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     steps=root/"steps"
-    modifier = "Ctrl+" if sys.platform == "linux" else "⌘"
+    modifier = "Ctrl+" if sys.platform in ("linux", "win32") else "⌘"
     steps.write_text(f"""info-has Drop a Markdown file
 info-has {modifier}N
 info-has {modifier}O

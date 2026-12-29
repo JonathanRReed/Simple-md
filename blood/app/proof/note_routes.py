@@ -18,7 +18,7 @@ with TemporaryDirectory() as tmp:
     home.write_text("# Index\n\n[License](LICENSE)\n\n[Sheet](sheet.csv)\n\n[Map](/map#harbor)")
     (notes/"LICENSE").write_text("Terms")
     (notes/"sheet.csv").write_text("Item,Price")
-    suffix = "%" if os.getenv("SIMPLEMD_WINE_CLI") else "?"
+    suffix = "%" if (sys.platform == "win32" or os.getenv("SIMPLEMD_WINE_CLI")) else "?"
     code = "%25" if suffix=="%" else "%3F"
     peer = notes/f"Water #1{suffix}.md"
     peer.write_text("First\n\n" + "Along the coast.\n\n"*75 + "# Harbor\n\nBoats")
