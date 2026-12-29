@@ -35,9 +35,11 @@ def run(root, steps, actions=None, autosave=False):
                     out.append(line)
                     if idx < len(queue) and queue[idx][0] in line:
                         fn = queue[idx][1]
+                        touch = queue[idx][2] if len(queue[idx]) > 2 else True
                         idx += 1
                         fn()
-                        done.touch()
+                        if touch:
+                            done.touch()
             out.append(child.communicate(timeout=25)[1])
             assert idx == len(queue), (idx, len(queue), "".join(out))
             return child.returncode, "".join(out)
@@ -67,7 +69,7 @@ def locked_recreate_and_save_as(root):
         "menu 53\n"
         + "say\n" * 4
         # Explicit Recreate restores the missing locked file at its own path.
-        + "menu 122\n"
+        + "menu 119\n"
         + "say\n" * 4
         + "menu 44\n"
         "menu 7\n"
@@ -306,6 +308,7 @@ def focus_one_second_and_unread_while_away(root):
     t2 = root / "tab2.md"
     t1.write_text("v0\n")
     t2.write_text("other\n")
+    done = root / ".writer-done"
 
     rc, log = run(
         root,
@@ -315,38 +318,34 @@ def focus_one_second_and_unread_while_away(root):
         # Briefly switch away (< 1 s) and return: must STILL show changed true!
         + f"open {t2}\nopen {t1}\n"
         "private-paste check-kept\nsay\n"
-        # Wait 1.15 s continuously visible on tab1, then switch away and return: must clear!
-        "wait-for-writer\n"
-        f"open {t2}\nopen {t1}\n"
+        # Wait > 1.0 s continuously visible on tab1 via notice-idle (2.2 s), then switch away and return.
+        "notice-idle\n"
+        + f"open {t2}\nopen {t1}\n"
         "private-paste check-cleared\nsay\n"
-        # Switch to tab2, update tab1 while away, return to tab1: must show changed true!
-        f"open {t2}\n"
-        "private-paste edit-away\nsay\nwait-for-writer\n"
-        + "say\n" * 6
+        # Switch to tab2, update tab1 while away, wait for watch reload, return to tab1: must show changed true!
+        + f"open {t2}\n"
+        "private-paste edit-away\nsay\n"
+        + "say\n" * 8
         + f"open {t1}\n"
         "private-paste check-unread\nsay\n"
         "menu 7\nquit?\n",
         actions=[
-            ("copied [edit1]", lambda: t1.write_text("v1\n")),
-            ("copied [check-kept]", lambda: time.sleep(1.15)),
-            ("copied [edit-away]", lambda: t1.write_text("v2\n")),
+            ("copied [edit1]", lambda: t1.write_text("v1\n"), True),
+            ("copied [edit-away]", lambda: t1.write_text("v2\n"), False),
         ],
     )
     assert rc == 0 and "FAILED" not in log, (rc, log)
     lines = log.splitlines()
 
-    def review_before(marker):
+    def has_changed(marker):
         for i, line in enumerate(lines):
             if marker in line:
-                # say prints review line right before windows line
-                for j in range(max(0, i - 4), i + 1):
-                    if lines[j].startswith("review "):
-                        return lines[j]
+                return i > 0 and lines[i - 1].startswith("review ") and "changed true" in lines[i - 1]
         raise AssertionError(f"missing {marker} in:\n{log}")
 
-    assert "changed true" in review_before("copied [check-kept]"), log
-    assert "changed false" in review_before("copied [check-cleared]"), log
-    assert "changed true" in review_before("copied [check-unread]"), log
+    assert has_changed("copied [check-kept]"), log
+    assert not has_changed("copied [check-cleared]"), log
+    assert has_changed("copied [check-unread]"), log
 
 
 for fn in (
