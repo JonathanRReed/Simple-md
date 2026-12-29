@@ -105,7 +105,7 @@ linear struct Write {
     held: bool = false
     shot: text.Snapshot
     base: Option<store.File>
-    earlier: Vec<(store.File, bool)> = []
+    earlier: Vec<Earlier> = []
     path: str
 }
 

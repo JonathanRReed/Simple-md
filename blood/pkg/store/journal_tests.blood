@@ -638,7 +638,7 @@ test "a marked record gives the words before it back, unless Undo already did" {
                 let j = begin("$root/log", "", shot)?
                 defer j.close()?
                 let gone = record(doc, doc.replace(5, 15, "")?)?
-                gone.taken()
+                gone.taken("﻿top\r\nend\r\n")
                 j.append([move gone])?
                 if undone {
                     let undo = doc.undo() ?? { assert false; return }

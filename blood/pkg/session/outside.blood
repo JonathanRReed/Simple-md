@@ -4,7 +4,7 @@ struct Sample {
     ticket: u64
     rev: u64
     base: Option<store.File>
-    earlier: Vec<(store.File, bool)>
+    earlier: Vec<Earlier>
     result: Result<Comparison, store.Problem>
 }
 
@@ -14,22 +14,35 @@ struct Comparison {
     saved: bool = false
     changes: Vec<text.Change> = []
     bom: Option<bool> = .None
-    robbed: bool = false
+    /// The older text the other program had read, if it took the user's words out of the file.
+    robbed: Option<str> = .None
+}
+
+/// A text the file had before in this session.
+struct Earlier {
+    file: store.File
+    /// The user's own save replaced it.
+    mine: bool
+    /// The next one after it was dropped.
+    gap: bool = false
 }
 
 // A longer note keeps no earlier texts. Together they stay below about twice this.
 priv const REMEMBERED: u64 = 2_000_000
 
-/// Keep a text that is no longer in the file. With many, every second one of the older ones goes.
+/// Keep a text that is no longer in the file. With many, every second one of the older half goes.
 fn Session.remember(mut s: Session, move file: store.File, mine: bool) {
     if file.bytes.len() > REMEMBERED { s.earlier.clear(); return }
-    s.earlier.push((move file, mine))
+    s.earlier.push(Earlier { file: move file, mine })
     let size = 0u64
-    for item in s.earlier { size += item.0.bytes.len() }
-    if s.earlier.len() < 16 && size < 2*REMEMBERED { return }
-    for i in [9u64, 7, 5, 3, 1] {
-        if i+1 >= s.earlier.len() { continue }
-        if s.earlier[i].1 { s.earlier[i-1].1 = true }
+    for e in s.earlier { size += e.file.bytes.len() }
+    if s.earlier.len() < 64 && size < 2*REMEMBERED { return }
+    let i = std.num.max(2,s.earlier.len()/2)
+    while i > 1 {
+        i -= 1
+        if i % 2 == 0 || i+1 >= s.earlier.len() { continue }
+        s.earlier[i-1].mine = s.earlier[i-1].mine || s.earlier[i].mine
+        s.earlier[i-1].gap = true
         let _ = try s.earlier.remove(i)
     }
 }
@@ -43,22 +56,33 @@ priv fn distance(changes: [text.Change]) -> u64 {
 /// Another program read the note, the user saved more words, and then it wrote its older version
 /// back. Its text is then closer to a text from before those words than to the last one.
 /// A program that read those words and changed them is closer to the last one.
-fn robs(earlier: [(store.File, bool)], last: str, disk: str) -> bool {
+/// The answer is the text it had read.
+fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     let gone = store.changes(last, disk)
-    let removes = false
-    for c in gone { if !last[c.from..c.to].trim().is_empty() { removes = true; break } }
-    if !removes { return false }
+    if !removes(last, gone) { return .None }
     let nearest = distance(gone)
-    let found = false
+    let found: Option<u64> = .None
     let mine = false
-    for i in 0..earlier.len() {
-        let (file, own) = earlier[earlier.len()-1-i]
-        mine = mine || own
-        let old = std.text.from_utf8_slice(file.bytes) catch { _ => continue }
+    for n in 0..earlier.len() {
+        let i = earlier.len()-1-n
+        mine = mine || earlier[i].mine
+        let old = std.text.from_utf8_slice(earlier[i].file.bytes) catch { _ => continue }
         let far = distance(store.changes(old, disk))
-        if far < nearest { nearest = far; found = mine }
+        if far < nearest { nearest = far; found = if mine { .Some(i) } else { .None } }
     }
-    found
+    let .Some(i) = found else { return .None }
+    let read = std.text.from_utf8_slice(earlier[i].file.bytes) catch { _ => return .None }
+    // The text it really had read may be one that was dropped. Then the one before that is
+    // the safe answer: this one already has words that the other program never saw.
+    if i > 0 && earlier[i-1].gap && removes(read, store.changes(read, disk)) {
+        read = std.text.from_utf8_slice(earlier[i-1].file.bytes) catch { _ => return .None }
+    }
+    .Some(read.clone())
+}
+
+priv fn removes(old: str, changes: [text.Change]) -> bool {
+    for c in changes { if !old[c.from..c.to].trim().is_empty() { return true } }
+    false
 }
 
 /// The UI sends only a snapshot and ownership of the old baseline.
@@ -87,6 +111,9 @@ fn Session.hold(mut s: Session) {
     s.offer()
 }
 
+/// The last step on this page is another program's older text over the user's saved words.
+pub fn Session.words_taken(s: Session) -> bool { !s.robbed.is_empty() && s.robbed[s.robbed.len()-1] == s.doc.state() }
+
 fn Session.offer(mut s: Session) {
     if s.held && s.incoming is .None { if s.base is .Some(f) { s.incoming = .Some(f.clone()) } }
 }
@@ -104,7 +131,7 @@ fn inspect(move job: Write) -> Sample needs { store.Disk } {
     Sample { ticket, rev: shot.rev, base: move base, earlier: move earlier, result: move result }
 }
 
-fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [(store.File, bool)], held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
+fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
     let file = store.open(base.path)?
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
@@ -196,7 +223,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         let after = text.Selection { anchor: carried(s.text(), changes, now_at.anchor), head: carried(s.text(), changes, now_at.head) }
         let action = Action.Edit { changes, kind: .Other, after: .Some(after) }
         update = apply_file(mut s, move action, now, bom, robbed) catch { _ => fail .Encoding }
-        if robbed { s.robbed.push(s.doc.state()) }
+        if robbed is .Some(_) { s.robbed.push(s.doc.state()) }
         s.taken.push(s.doc.state())
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
@@ -237,6 +264,25 @@ pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> ne
     move update
 }
 
+/// The file got newer text while the question about rescued words was open. That text goes into
+/// the page too, and the question stays.
+fn Session.join(mut s: Session, move latest: store.File, now: u64) -> Option<Update> fails { store.Problem } {
+    let .Some(f) = s.incoming else { fail .Sequence }
+    let was = std.text.from_utf8(f.bytes) catch { _ => fail .Encoding }
+    let disk = std.text.from_utf8(latest.bytes) catch { _ => fail .Encoding }
+    let bytes = std.bytes.Bytes.new()
+    s.text().read_file() { part => bytes.push_bytes(part) }
+    let local = bytes.to_str() catch { _ => fail .Encoding }
+    let next = store.merge_both(was, local, disk)
+    let old: u64 = if s.text().file().bom { 3 } else { 0 }
+    let bom = next.starts_with("﻿")
+    let start: u64 = if bom { 3 } else { 0 }
+    let changes = store.changes(local[old..local.len()], next[start..next.len()])
+    s.incoming = .Some(move latest)
+    if changes.is_empty() { return .None }
+    apply_file(mut s, .Edit { changes, kind: .Other, after: .None }, now, .Some(bom), .None) catch { _ => fail .Encoding }
+}
+
 fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs { store.Disk } fails { store.Problem } {
     if s.checking || s.started is .Some(_) || s.alternate is .Some(_) { fail .Busy }
     let .Some(f) = s.incoming else { fail .Sequence }
@@ -254,6 +300,7 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
         if latest != f {
             if latest.resolved == f.resolved && latest.id.links == 1 && !latest.bytes.contains(0) && std.bytes.is_valid_utf8(latest.bytes) {
                 let path = f.path.clone()
+                if s.rescued && !disk { return s.join(move latest, now)? }
                 s.incoming = .Some(move latest)
                 fail .Conflict(path)
             }
@@ -267,12 +314,13 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
         let offset: u64 = if bom { 3 } else { 0 }
         let change = text.Change { from: 0, to: s.text().len(), text: raw[offset..raw.len()].clone() }
         let action = Action.Edit { changes: [move change], kind: .Other, after: .Some(text.Selection {}) }
-        update = apply_file(mut s, move action, now, .Some(bom), false) catch { _ => fail .Encoding }
+        update = apply_file(mut s, move action, now, .Some(bom), .None) catch { _ => fail .Encoding }
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
     // Keeping this version settles only the changes it does not contain.
     while s.held && !disk && !s.taken.is_empty() && s.taken[s.taken.len()-1] > s.back { let _ = try s.taken.pop() }
     s.held = false
+    s.rescued = false
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None

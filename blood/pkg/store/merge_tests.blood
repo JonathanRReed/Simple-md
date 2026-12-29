@@ -145,3 +145,23 @@ test "changes stay few and exact when every line of a file is new, moved or repe
         }
     }
 }
+
+test "merge_both keeps both texts where both sides changed the same place" {
+    for (base, local, disk, want) in [
+        // One side only, and two places.
+        ("a\nb\nc\n", "a\nmine\nb\nc\n", "a\nb\nc\ntheirs\n", "a\nmine\nb\nc\ntheirs\n"),
+        // The same place: the disk's text first.
+        ("a\n\nc\n", "a\nmine\n\nc\n", "a\ntheirs\n\nc\n", "a\ntheirs\nmine\n\nc\n"),
+        ("a\r\nc\r\n", "a\r\nmy c\r\n", "a\r\nc of them\r\n", "a\r\nc of them\r\nmy c\r\n"),
+        // The last line has no end.
+        ("a\nc", "a\nmy c", "a\nc of them", "a\nc of them\nmy c"),
+        // One text already holds the other.
+        ("a\nc\n", "a\nmine\n", "a\nb\nmine\n", "a\nb\nmine\n"),
+        // A deletion never takes the other side's words along.
+        ("a\nb\nc\n", "a\nc\n", "a\nb and more\nc\n", "a\nb and more\nc\n"),
+        ("a\nb\nc\n", "a\nb and more\nc\n", "a\nc\n", "a\nb and more\nc\n"),
+        ("", "mine\n", "theirs\n", "theirs\nmine\n"),
+        ("﻿a\n", "﻿my a\n", "﻿a b\n", "﻿a b\nmy a\n")] {
+        assert merge_both(base, local, disk) == want
+    }
+}

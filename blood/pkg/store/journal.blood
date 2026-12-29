@@ -49,7 +49,7 @@ priv fn valid_path(path: str) -> bool {
 }
 
 pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk } fails { Problem } {
-    checkpoint(dir,path,shot,-1)?
+    checkpoint(dir,path,shot,-1,"")?
 }
 
 /// Serialize the size check and append only. Release before the full disk flush.
@@ -59,19 +59,21 @@ priv fn write_draft(dir: str, fd: i32, bytes: [u8], replacing: i32) needs { Disk
     Disk.write(fd,bytes)?
 }
 
-fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32) -> Journal needs { Disk } fails { Problem } {
+/// A draft with words that came back also names the text the file held when they did.
+fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32, held: str) -> Journal needs { Disk } fails { Problem } {
     if !valid_path(path) { fail .InvalidPath }
     Disk.secure(dir)?
     let log = child_path(dir, "draft-${Disk.nonce()}.smd")
     let base = encoded(shot)?
     let header = std.bytes.Bytes.new()
     let literal = !shot.text().file().bom && std.bytes.starts_with(base,b"\xEF\xBB\xBF")
-    header.push_u64_le(if literal { MAGIC+1 } else { MAGIC })
+    header.push_u64_le(if literal { MAGIC+1 } else if held != "" { MAGIC+2 } else { MAGIC })
     header.push_u64_le(shot.rev)
     header.push_u64_le(path.len())
     header.push_u64_le(base.len())
     header.push_str(path)
     header.push_bytes(base)
+    if held != "" && !literal { header.push_u64_le(held.len()); header.push_str(held) }
     let hash = checksum(MAGIC, header)
     header.push_u64_le(hash)
     let fd = Disk.create(log)?
@@ -95,11 +97,14 @@ pub struct Record {
 // No valid source offset can have this value either.
 const TAKEN: u64 = std.u64.MAX - 1
 
-/// Mark the moment another program wrote an older version over words that were already saved.
-pub fn Record.taken(mut r: Record) {
-    let mark = std.bytes.Bytes.new()
-    for value in [TAKEN, 0, 0] { mark.push_u64_le(value) }
-    r.body.push_bytes(mark.view_of())
+/// Mark the moment another program wrote over words that were already saved, because it knew
+/// only this older text.
+pub fn Record.taken(mut r: Record, read: str) {
+    let body = std.bytes.Bytes.new()
+    for value in [TAKEN, 0, read.len()] { body.push_u64_le(value) }
+    body.push_str(read)
+    body.push_bytes(r.body)
+    r.body = std.bytes.Bytes.into_vec(move body)
 }
 
 /// On the editing thread, copy only the inserted spans. Send in revision order.
@@ -206,7 +211,7 @@ pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { D
 /// can't be removed yet. That is tried again until the journal closes.
 pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     if shot.source != j.source || shot.rev < j.rev { fail .Sequence }
-    let next = checkpoint(folder(j.path),path,shot,j.fd)?
+    let next = checkpoint(folder(j.path),path,shot,j.fd,"")?
     let Journal { fd, path: log, hash, rev, length, .. } = move next
     let old = j.fd
     let prior = j.path.clone()

@@ -34,10 +34,12 @@ pub linear struct Session {
     // back a version without that text, so the user has to choose.
     priv taken: Vec<u64> = []
     priv held: bool = false
-    // Texts this file had before, oldest first. True when the user's own save replaced one.
-    priv earlier: Vec<(store.File, bool)> = []
+    // Texts this file had before, oldest first.
+    priv earlier: Vec<Earlier> = []
     // The states right after an older version came back over the user's saved words.
     priv robbed: Vec<u64> = []
+    // The page holds words that came back at the start, and the question is still open.
+    priv rescued: bool = false
     // Where Undo and Redo stopped before that choice.
     priv back: u64 = 0
     pub log: str
@@ -108,10 +110,12 @@ pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
     let _ = try draft.bring_back()
     let path = draft.path.clone()
     let incoming: Option<store.File> = if draft.disk is .Ok(file) { .Some(file.clone()) } else { .None }
+    let rescued = draft.rescued
     let (doc, j) = draft.restart(dir)?
     doc.mark_saved(std.u64.MAX)
     let s = connect(move doc, .None, false, io, move j, path.clone(), path)?
     s.incoming = move incoming
+    s.rescued = rescued
     move s
 }
 
@@ -158,10 +162,10 @@ priv fn marks(p: Place) -> Vec<text.Selection> {
     [p.selection, text.Selection { anchor: p.top, head: p.down.to_bits().to_u64() }]
 }
 
-priv fn record(mut s: Session, delta: text.Delta, robbed: bool) {
+priv fn record(mut s: Session, delta: text.Delta, robbed: Option<str>) {
     if s.log_error is .Some(_) && !s.destination.pending() { return }
     let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
-    if robbed { item.taken() }
+    if robbed is .Some(read) { item.taken(read) }
     match s.records.try_send(.Edit(move item)) {
         .Ok(_) => {}
         .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
@@ -201,10 +205,10 @@ fn letter(c: text.Content, at: u64) -> u64 {
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
     if action is .Edit { changes, .. } { for c in changes { if c.text.contains("\0") { fail .Nul } } }
-    apply_file(mut s, move action, now, .None, false)?
+    apply_file(mut s, move action, now, .None, .None)?
 }
 
-fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>, robbed: bool) -> Option<Update> fails { text.Refused } {
+fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>, robbed: Option<str>) -> Option<Update> fails { text.Refused } {
     let cost = 0u64
     let replayed = false
     let delta = match move action {

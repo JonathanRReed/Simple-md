@@ -537,7 +537,9 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 continue
             } }
             if u is .Some(update) { p.changed(s, old.text(), update) }
-            if tag == KEEP { let _ = s.save(io, now, "") }
+            // The file got newer text meanwhile. It is on the page now, and the question stays.
+            if s.incoming is .Some(newer) { p.tell(session.reason(.Conflict(newer.path.clone()))) }
+            else if tag == KEEP { let _ = s.save(io, now, "") }
         }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             let close_saving = p.editor.closing && (tag == SAVE || tag == SAVE_AS)

@@ -1,6 +1,6 @@
 namespace session
 
-priv enum Event { User(str), Program(str), Undo, Mine, Theirs }
+priv enum Event { User(str), Unsaved(str), Program(str), Undo, Mine, Theirs }
 
 /// The user's next text, typed and saved.
 priv fn write_own(mut s: Session, w: Workers, next: str, now: u64) needs { store.Disk } fails { store.Problem, text.Refused } {
@@ -9,8 +9,13 @@ priv fn write_own(mut s: Session, w: Workers, next: str, now: u64) needs { store
     assert s.save(w,now+1,"") && s.receive_now(w) && s.saved()
 }
 
-/// What the recovery folder gives back after the steps and a quit.
 priv fn after_quit(steps: [Event]) -> Option<str> needs { store.Disk, std.sys.Fs, std.sys.Env } fails { store.Problem, std.sys.IoError, std.Malformed, text.Refused } {
+    next_start(steps,"")?
+}
+
+/// What the recovery folder gives back after the steps and a quit. Before the next start the
+/// file gets the later text, if there is one.
+priv fn next_start(steps: [Event], later: str) -> Option<str> needs { store.Disk, std.sys.Fs, std.sys.Env } fails { store.Problem, std.sys.IoError, std.Malformed, text.Refused } {
     let td = std.r#test.TempDir.with_prefix("written-back")?
     defer std.r#test.TempDir.close_quiet(move td)
     let root = std.r#test.TempDir.path(td)
@@ -25,6 +30,10 @@ priv fn after_quit(steps: [Event]) -> Option<str> needs { store.Disk, std.sys.Fs
         now += 5000
         match step {
             .User(next) => write_own(mut s,w,next,now)?
+            .Unsaved(next) => {
+                let old = std.text.from_utf8_lossy(s.text().bytes(0,s.text().len()))
+                let _ = s.apply(.Edit { changes: store.changes(old,next), kind: .Other, after: .None },now)?
+            }
             .Program(next) => {
                 std.sys.write_text(path,next)?
                 assert s.check_disk(w)
@@ -40,6 +49,7 @@ priv fn after_quit(steps: [Event]) -> Option<str> needs { store.Disk, std.sys.Fs
     w.finish()
     w.drain()?
     s.check_closed(w)?
+    if later != "" { std.sys.write_text(path,later)?; last = later.clone() }
     let logs = store.drafts("$root/log")?
     if logs.is_empty() { return .None }
     assert logs.len() == 1
@@ -61,14 +71,28 @@ test "words that an older version took out of the file wait for the next start" 
         assert after_quit([.User("$mine"),.Program("$old"),.User("later\n$old")])? == .Some("later\n$mine")
         // Twice in a row, in two places.
         assert after_quit([.User("$mine"),.Program("$old"),.User("${old}below\n"),.Program("$old")])? == .Some("${mine}below\n")
-        // The words are at the same place as the program's own. Undo would show the same page.
-        assert after_quit([.User("$mine"),.Program("top\nother\n\nend\n")])? == .Some("$mine")
-        // Not the last text the program could have read, but an older one.
-        let steps: Vec<Event> = [.User("$mine")]
-        let long = mine.clone()
-        for i in 0..20 { long.push("line $i\n"); steps.push(.User(long.clone())) }
-        steps.push(.Program("$mine"))
-        assert after_quit(steps)? == .Some(long)
+        // The words are at the same place as the program's own. Both stay.
+        assert after_quit([.User("$mine"),.Program("top\nother\n\nend\n")])? == .Some("top\nother\nmy words\n\nend\n")
+        assert after_quit([.User("$mine"),.Program("${old}more\n")])? == .Some("${mine}more\n")
+        // Typed again at the same place, and taken again.
+        assert after_quit([.User("$mine"),.Program("$old"),.User("top\nnew words\n\nend\n"),.Program("$old")])? == .Some("top\nnew words\nmy words\n\nend\n")
+        // The program emptied the file for a moment.
+        assert after_quit([.User("$mine"),.Program(""),.Program("$old")])? == .Some("$mine")
+        // Not the last text the program could have read, but any older one, also when the app
+        // no longer keeps them all.
+        for back in [0u64, 1, 2, 3, 30, 77, 78, 100, 148] {
+            let steps: Vec<Event> = []
+            let long = "top\n"
+            let read = ""
+            for i in 0u64..150 {
+                if i == back { read = long.clone() }
+                long = "${long[0..4]}line $i.\n${long[4..long.len()]}"
+                steps.push(.User(long.clone()))
+            }
+            steps.push(.Program(read))
+            let draft = after_quit(steps)? ?? ""
+            for i in 0u64..150 { assert draft.contains("line $i.") }
+        }
     }
 }
 
@@ -88,7 +112,7 @@ test "a program that knew the user's words, or an answer, leaves no draft" {
 
 /// The program may have read any earlier text of this session, and may add a line of its own.
 @timeout(ms: 120000)
-test "after any history every word the user saved is in the file or in the draft" {
+test "after any history the draft holds every saved word and all that the file holds now" {
     provide { std.sys.Host, store.Native, store.Mac } {
         let rng = 40127u64
         let offered = 0u64
@@ -110,11 +134,109 @@ test "after any history every word the user saved is in the file or in the draft
             let back = texts[next(mut rng,texts.len()-1)].clone()
             if next(mut rng,3) == 0 { back.push("added at last\n") }
             steps.push(.Program(back.clone()))
-            let draft = after_quit(steps)?
-            let shown = draft.clone() ?? back.clone()
+            let took = for word in words { if !back.contains(word) { break true } } else { false }
+            if next(mut rng,3) == 0 { words.push("not saved\n"); steps.push(.Unsaved("not saved\n$back")) }
+            // Later the file goes on: a new line, or a word in an old one.
+            let later = ""
+            let grown = next(mut rng,3)
+            if grown > 0 {
+                let at = next(mut rng,back.len()+1)
+                while at > 0 && back.byte(at-1) != '\n' { at -= 1 }
+                later = "${back[0..at]}later${if grown == 1 { "\n" } else { " " }}${back[at..back.len()]}"
+            }
+            let draft = next_start(steps,later)?
+            let shown = draft.clone() ?? (if grown > 0 { later.clone() } else { back.clone() })
             if draft is .Some(_) { offered += 1 }
-            for word in words { if !shown.contains(word) { std.sys.Stdio.eprintln("round $round lost $word: $back"); assert false } }
+            // With words taken, nothing the file holds now may be missing either.
+            if took { for line in (if grown > 0 { later } else { back }).split("\n") { words.push(line.clone()) } }
+            for word in words { if !shown.contains(word) { std.sys.Stdio.eprintln("round $round lost $word: $back | $later | $shown"); assert false } }
         }
         assert offered > 40
+    }
+}
+
+priv fn robbed_steps(unsaved: bool) -> Vec<Event> {
+    let old = "top\n\nend\n"
+    let steps: Vec<Event> = [.User("top\nmy words\n\nend\n"),.Program("$old")]
+    if unsaved { steps.push(.Unsaved("typed\n$old")) }
+    steps
+}
+
+/// The file goes on after the words were taken. The draft then holds that newer text and the words.
+test "words come back into what the file holds at the next start" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let mine = "top\nmy words\n\nend\n"
+        for unsaved in [false, true] {
+            let typed = if unsaved { "typed\n" } else { "" }
+            // In another place, in the same place, and in the line itself.
+            assert next_start(robbed_steps(unsaved),"${old}later\n")? == .Some("$typed${mine}later\n")
+            assert next_start(robbed_steps(unsaved),"top\nlater\n\nend\n")? == .Some("${typed}top\nlater\nmy words\n\nend\n")
+            assert next_start(robbed_steps(unsaved),"top of all\n\nend\n")? == .Some("${typed}top of all\nmy words\n\nend\n")
+            // Rewritten from top to bottom.
+            let all = next_start(robbed_steps(unsaved),"another\ntext\n")? ?? ""
+            assert all.contains("another\ntext\n") && all.contains("my words") && all.contains(typed)
+        }
+        // The words are in the file again.
+        assert next_start([.User("$mine"),.Program("$old")],"$mine")? == .Some("$mine")
+        assert next_start([.User("$mine"),.Program("$old")],"${mine}later\n")? == .Some("${mine}later\n")
+        // The program goes on in a row, so the file is newer than what it wrote first.
+        assert next_start([.User("$mine"),.Program("$old"),.Program("${old}a\n")],"${old}a\nb\n")? == .Some("${mine}a\nb\n")
+    }
+}
+
+/// Newer text can still come into the file before the user answers, or after a crash without an answer.
+test "the answer about words that came back never costs newer text" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for keep in [true, false] {
+            let td = std.r#test.TempDir.with_prefix("written-late")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let old = "top\n\nend\n"
+            std.sys.write_text(path,old)?
+            {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                write_own(mut s,w,"top\nmy words\n\nend\n",1)?
+                std.sys.write_text(path,old)?
+                assert s.check_disk(w)
+                answer(mut s,w,5)?
+                assert s.words_taken()
+                w.finish()
+                w.drain()?
+                s.check_closed(w)?
+            }
+            // Each start finds one more line in the file. The first one ends without an answer.
+            let file = "$old"
+            for start in 1u64..=2 {
+                file.push("start $start\n")
+                std.sys.write_text(path,file)?
+                let logs = store.drafts("$root/log")?
+                assert logs.len() == 1
+                let w = Workers.new()
+                defer w.close()?
+                let s = resume("$root/log",store.recover(logs[0])?,w)?
+                defer s.close()
+                let page = "top\nmy words\n\nend\n${file[9..file.len()]}"
+                assert s.text().bytes(0,999) == std.bytes.of_str(page) && s.incoming is .Some(_) && !s.saved()
+                if start == 2 {
+                    file.push("before the answer\n")
+                    std.sys.write_text(path,file)?
+                    if keep {
+                        assert s.choose(false,10)? is .Some(_) && s.incoming is .Some(_) && !s.save(w,11,"")
+                        page.push("before the answer\n")
+                        assert s.text().bytes(0,999) == std.bytes.of_str(page) && std.sys.Fs.read_text(path)? == file
+                    } else { assert (try s.choose(true,10)) is .Err(.Conflict(_)) }
+                    let _ = s.choose(!keep,20)?
+                    if keep { assert s.save(w,21,"") && s.receive_now(w) }
+                    assert s.saved() && std.sys.Fs.read_text(path)? == (if keep { page } else { file })
+                }
+                w.finish()
+                w.drain()?
+            }
+        }
     }
 }

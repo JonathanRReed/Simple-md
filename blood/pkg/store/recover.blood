@@ -26,7 +26,6 @@ priv fn replay(mut doc: text.Document, body: [u8]) fails { Problem } {
             context.bom = .Some(gone == 1)
             continue
         }
-        if from == TAKEN && i == body.len() && gone == 0 && n == 0 { continue }
         if n > body.len() - i || from > doc.text().len() || gone > doc.text().len() - from { fail .Corrupt }
         let value = std.text.from_utf8_slice(body[i..i + n]) catch { _ => fail .Corrupt }
         changes.push(text.Change { from, to: from + gone, text: value })
@@ -63,26 +62,36 @@ pub linear struct Draft {
     pub rev: u64
     pub torn: bool
     pub disk: Result<File, Problem>
-    // The page just before and just after an older version came back over the user's words.
+    // For each time words were taken: the text the other program had read, and the page with the words.
     priv taken: Vec<(str, str)> = []
+    /// The words came back into this draft. What the file gets later must not get lost for them.
+    pub rescued: bool = false
+    // The page right after the last time, or the text the file held when the words came back.
+    priv after: str = ""
+    // The file still holds what the page showed at some moment since then.
+    priv known: bool = false
     priv lock: i32
     priv log: str
 }
 
-/// Another program wrote an older version over the user's words, and Undo did not bring them back
-/// before the end. Put them back into the draft, beside what came later. Where both changed the
-/// same place, the draft is the version from just before that moment.
+/// Another program wrote an older text over the user's words, and Undo did not bring them back
+/// before the end. Put them into what the file holds now, as an outside change goes into an
+/// edited note. Where both changed the same place, both texts stay.
 pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
     let taken = std.mem.take(mut d.taken)
-    if taken.is_empty() { return }
+    if taken.is_empty() && !d.rescued { return }
     let last = whole(d.doc)?
     let next = last.clone()
-    for i in 0..taken.len() {
-        let (before, after) = taken[taken.len()-1-i].clone()
-        match merge(after, before, next) {
-            .Clean(value) => next = value
-            .Conflict { .. } => { if next == last { next = before } }
+    if d.disk is .Ok(f) {
+        if (try std.text.from_utf8_slice(f.bytes)) is .Ok(now) {
+            if !d.known { next = merge_both(d.after, last, now) }
+            d.after = now.clone()
         }
+    }
+    d.rescued = true
+    for i in 0..taken.len() {
+        let (read, mine) = taken[taken.len()-1-i].clone()
+        next = merge_both(read, mine, next)
     }
     if next == last { return }
     let old: u64 = if d.doc.text().file().bom { 3 } else { 0 }
@@ -166,42 +175,66 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let b = file.bytes.view_of()
     if b.len() < 40 { fail .Corrupt }
     let literal = number(b,0) == MAGIC+1
-    if !literal && number(b,0) != MAGIC { fail .Corrupt }
+    let rescued = number(b,0) == MAGIC+2
+    if !literal && !rescued && number(b,0) != MAGIC { fail .Corrupt }
     let rev = number(b, 8)
     let p = number(b, 16)
     let n = number(b, 24)
     if p >= 4096 || p > b.len() || n > LIMIT || p + n + 40 > b.len() { fail .Corrupt }
     let at = 32 + p + n
+    let after = ""
+    if rescued {
+        let held = number(b, at)
+        if held > b.len() - at - 8 || b.len() - at - 8 - held < 8 { fail .Corrupt }
+        after = std.text.from_utf8_slice(b[at + 8..at + 8 + held]) catch { _ => fail .Corrupt }
+        at += 8 + held
+    }
     let hash = checksum(MAGIC, b[0..at])
     if hash != number(b, at) { fail .Corrupt }
     let path = std.text.from_utf8_slice(b[32..32 + p]) catch { _ => fail .Corrupt }
     if !valid_path(path) { fail .Corrupt }
-    let doc = text.Document.open(file.bytes.slice(32 + p, at), text.Options { literal_bom: literal }) catch { _ => fail .Corrupt }
+    let doc = text.Document.open(file.bytes.slice(32 + p, 32 + p + n), text.Options { literal_bom: literal }) catch { _ => fail .Corrupt }
     errdefer doc.close()
     at += 8
+    let disk = try open(path)
+    let now: Vec<u8> = if disk is .Ok(f) { f.bytes.clone() } else { [] }
     let taken: Vec<(str, str)> = []
+    let known = rescued && (std.bytes.of_str(after) == now || std.bytes.of_str(whole(doc)?) == now)
     while b.len() - at >= 16 {
         let size = number(b, at)
         if size > b.len() - at - 16 { break }
         let end = at + 8 + size
         hash = checksum(hash, b[at..end])
         if hash != number(b, end) { break }
-        let mark = size >= 48 && number(b, end - 24) == TAKEN
-        let before = if mark { whole(doc)? } else { "" }
-        if rev == std.u64.MAX || (try replay(mut doc, b[at + 8..end])) is .Err(_) { break }
-        if mark { taken.push((before, whole(doc)?)) }
+        let body = b[at + 8..end]
+        let mark = size >= 24 && number(body, 0) == TAKEN
+        let read = ""
+        let mine = ""
+        if mark {
+            let n = number(body, 16)
+            if n > size - 24 { break }
+            read = std.text.from_utf8_slice(body[24..24 + n]) catch { _ => break }
+            mine = whole(doc)?
+            body = body[24 + n..body.len()]
+        }
+        if rev == std.u64.MAX || (try replay(mut doc, body)) is .Err(_) { break }
+        if mark {
+            taken.push((read, mine))
+            after = whole(doc)?
+            known = std.bytes.of_str(after) == now
+        }
         // Undo went back past that moment, so the user has seen the words again.
         else {
             let size = doc.text().len() + (if doc.text().file().bom { 3u64 } else { 0u64 })
-            while !taken.is_empty() && size == taken[taken.len()-1].0.len() && whole(doc)? == taken[taken.len()-1].0 { let _ = try taken.pop() }
+            while !taken.is_empty() && size == taken[taken.len()-1].1.len() && whole(doc)? == taken[taken.len()-1].1 { let _ = try taken.pop() }
+            if (rescued || !taken.is_empty()) && size == now.len() && std.bytes.of_str(whole(doc)?) == now { known = true }
         }
         at = end + 8
         rev += 1
     }
     // Merging would take a leading U+FEFF that is text for the file's mark.
     if literal { taken.clear() }
-    let disk = try open(path)
-    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, taken: move taken, lock, log: log.clone() }
+    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, taken: move taken, rescued, after, known, lock, log: log.clone() }
 }
 
 /// Transfer the reconstructed document and its undo history. Keep the recovery file until
@@ -215,11 +248,11 @@ pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails 
 
 /// Keep the old lock until the successor's header and directory are durable.
 pub fn Draft.restart(move d: Draft, dir: str) -> (text.Document, Journal) needs { Disk } fails { Problem } {
-    let Draft { doc, path, lock, log, torn, .. } = move d
+    let Draft { doc, path, lock, log, torn, rescued, after, .. } = move d
     errdefer doc.close()
     let shot = doc.snapshot()
     defer shot.close()
-    let j = checkpoint(dir,path,shot,lock) catch { e => { Disk.close(lock)?; fail e } }
+    let j = checkpoint(dir,path,shot,lock,if rescued { after } else { "" }) catch { e => { Disk.close(lock)?; fail e } }
     if !torn { j.replaces(lock, log); return (move doc, move j) }
     errdefer { let _ = try j.close() }
     set_aside(lock, log) catch { e => {
