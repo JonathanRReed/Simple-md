@@ -283,7 +283,7 @@ test "occupied replacement staging file is never reused or deleted" {
     }
 }
 
-priv layer PreSwapRace: Disk needs { Native, std.sys.Fs } {
+priv layer PreSwapRace(fail_cleanup: bool): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
     fn elsewhere(_file: File) -> bool { false }
@@ -303,14 +303,17 @@ priv layer PreSwapRace: Disk needs { Native, std.sys.Fs } {
     fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
     fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
     fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a,b,operation)? } }
-    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        if fail_cleanup { fail .Busy }
+        provide { Mac } { Disk.remove_version(path,expected)? }
+    }
     fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
     fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { provide { Mac } { Disk.read(path, follow, limit)? } }
 }
 
 test "a pre-swap conflict removes the temporary file and a post-swap conflict sibling fits beside a 255-byte name" {
-    provide { std.sys.Host, Native, PreSwapRace } {
+    provide { std.sys.Host, Native, PreSwapRace(false) } {
         let td = std.r#test.TempDir.with_prefix("preswap-clean")?
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
@@ -321,9 +324,37 @@ test "a pre-swap conflict removes the temporary file and a post-swap conflict si
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
-        assert (try save(base, shot)) is .Err(.Conflict(_))
+        match try save(base, shot) {
+            .Err(.Conflict(kept)) => {
+                // The staging file was removed, so Conflict must name the existing target, not a deleted path.
+                assert kept == path
+                assert open(kept)?.bytes == std.bytes.of_str("external edit")
+            }
+            _ => assert false
+        }
         assert std.sys.Fs.read_text(path)? == "external edit"
         assert std.sys.Fs.list(root)?.len() == 1
+    }
+    provide { std.sys.Host, Native, PreSwapRace(true) } {
+        let td = std.r#test.TempDir.with_prefix("preswap-kept")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "original")?
+        let base = open(path)?
+        let doc = text.Document.open(std.bytes.of_str("local edit"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        match try save(base, shot) {
+            .Err(.Conflict(kept)) => {
+                // When removing the staging file fails, Conflict still names the retained sibling.
+                assert kept.ends_with("/simplemd-conflict-88")
+                assert open(kept)?.bytes == std.bytes.of_str("local edit")
+            }
+            _ => assert false
+        }
+        assert std.sys.Fs.read_text(path)? == "external edit"
     }
     provide { std.sys.Host, Native, Interleave(1) } {
         let td = std.r#test.TempDir.with_prefix("long-sibling")?
