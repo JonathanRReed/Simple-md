@@ -217,10 +217,16 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.changes = page.ChangesOnDisk {}
     p.removal_popup = .None
     p.pending_restore = .None
+    p.changes_hash = 0
+    p.changes_len = 0
     p.git_compare = false
     p.git_reason = ""
     p.git_last_good = .None
     p.git_head_stamp = ""
+    p.git_pending_stamp = ""
+    p.git_pending_at = 0
+    p.git_poll_at = 0
+    p.git_polling = false
     p.git_watch = .None
     p.changes_seen_since = 0
     p.changes_seen_ready = false
@@ -260,34 +266,67 @@ priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
     let _ = jobs.send(.Read { pane: p.id, turn: p.turn, path: p.path.clone(), measures: m, know: if p.missing || p.reread { .None } else { p.identity.clone() } })
 }
 
+fn content_hash(c: text.Content) -> u64 {
+    let h = 14695981039346656037u64
+    c.read_file() { part =>
+        for b in part {
+            h = (h ^ b.to_u64()).wrapping_mul(1099511628211u64)
+        }
+    }
+    h
+}
+
 /// Takes what a worker brings. True when there is a new document.
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper, store.Native, store.Disk } {
+    if n.git_polled && n.git_head is .None {
+        p.git_polling = false
+        if n.turn == p.turn && p.git_compare {
+            p.git_head_stamp = n.git_stamp.clone()
+            p.git_pending_stamp = n.git_pending_stamp.clone()
+            p.git_pending_at = n.git_pending_at
+        }
+        n.close()
+        return false
+    }
     if n.git_head is .Some(baseline) {
+        p.git_polling = false
         if n.turn == p.turn && p.git_compare {
             match baseline {
                 .Available(head_bytes) => {
                     p.git_reason = ""
                     p.git_generation = n.git_gen
+                    p.git_head_stamp = n.git_stamp.clone()
+                    p.git_pending_stamp = ""
+                    p.git_pending_at = 0
                     p.git_last_good = .Some(head_bytes.clone())
                     if paper_of(papers, p.id) is .Some(i) {
-                        let skip: u64 = if head_bytes.len() >= 3 && head_bytes[0] == 239 && head_bytes[1] == 187 && head_bytes[2] == 191 { 3 } else { 0 }
-                        let head_tree = markdown.parse(head_bytes.view_of()[skip..head_bytes.len()], markdown.Options.for_path(p.path))
-                        defer head_tree.close()
-                        p.changes.compare_baseline(head_bytes.view_of(), papers[i].content(), .Some(head_tree), .Some(papers[i].syntax()))
+                        if head_bytes.len() <= page.MAX_WORD_DIFF_DOC_BYTES {
+                            let skip: u64 = if head_bytes.len() >= 3 && head_bytes[0] == 239 && head_bytes[1] == 187 && head_bytes[2] == 191 { 3 } else { 0 }
+                            let head_tree = markdown.parse(head_bytes.view_of()[skip..head_bytes.len()], markdown.Options.for_path(p.path))
+                            defer head_tree.close()
+                            p.changes.compare_baseline(head_bytes.view_of(), papers[i].content(), .Some(head_tree), .Some(papers[i].syntax()))
+                        } else {
+                            p.changes.compare_baseline(head_bytes.view_of(), papers[i].content(), .None, .None)
+                        }
                         p.page.changed = p.changes.span
                         p.page.marks = std.mem.take(mut p.changes.marks)
                         p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                         p.page.removals = std.mem.take(mut p.changes.removals)
+                        p.changes_hash = content_hash(papers[i].content())
+                        p.changes_len = papers[i].content().len()
                         p.page.mark_index = .None
                         p.removal_popup = .None
                         if p.page.marks.is_empty() { p.tell("No changes") }
                     }
-                    if p.git_watch is .None { p.git_watch = store.GitHeadWatch.start(p.path) }
                     p.dirty = true
                 }
                 .Unavailable(why) => {
                     p.git_compare = false
                     p.git_reason = why.clone()
+                    p.git_head_stamp = ""
+                    p.git_pending_stamp = ""
+                    p.git_pending_at = 0
+                    p.git_poll_at = 0
                     p.git_watch = .None
                     p.tell(why.clone())
                     p.dirty = true
@@ -458,10 +497,14 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     if at is .Some(i) {
                         if p.ready && !p.part && !part && p.identity is .Some(_) {
                             if p.git_compare && p.git_last_good is .Some(head_bytes) {
-                                let skip: u64 = if head_bytes.len() >= 3 && head_bytes[0] == 239 && head_bytes[1] == 187 && head_bytes[2] == 191 { 3 } else { 0 }
-                                let head_tree = markdown.parse(head_bytes.view_of()[skip..head_bytes.len()], markdown.Options.for_path(p.path))
-                                defer head_tree.close()
-                                p.changes.compare_baseline(head_bytes.view_of(), new.text(), .Some(head_tree), .Some(t))
+                                if head_bytes.len() <= page.MAX_WORD_DIFF_DOC_BYTES {
+                                    let skip: u64 = if head_bytes.len() >= 3 && head_bytes[0] == 239 && head_bytes[1] == 187 && head_bytes[2] == 191 { 3 } else { 0 }
+                                    let head_tree = markdown.parse(head_bytes.view_of()[skip..head_bytes.len()], markdown.Options.for_path(p.path))
+                                    defer head_tree.close()
+                                    p.changes.compare_baseline(head_bytes.view_of(), new.text(), .Some(head_tree), .Some(t))
+                                } else {
+                                    p.changes.compare_baseline(head_bytes.view_of(), new.text(), .None, .None)
+                                }
                             } else {
                                 p.changes.accept_trees(papers[i].doc.text(), new.text(), .Some(papers[i].tree), .Some(t))
                             }
@@ -488,6 +531,8 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.page.marks = std.mem.take(mut p.changes.marks)
                     p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                     p.page.removals = std.mem.take(mut p.changes.removals)
+                    p.changes_hash = content_hash(papers[i].content())
+                    p.changes_len = papers[i].content().len()
                     p.removal_popup = .None
                     p.watch_retry_at = 0
                     p.watch_delay_ms = 0
@@ -1019,21 +1064,27 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 Mac.watch(p.id.to_i32(), p.path)
             }
         } else { p.watch_retry_at = 0; p.watch_delay_ms = 0 }
-        if p.git_compare && p.ready && !p.checking && p.editor.client == 0 {
-            let prev_watch = std.mem.replace(mut p.git_watch, .None)
-            p.git_watch = match move prev_watch {
-                .Some(w) => {
-                    let watch = w
-                    if watch.poll(now / 1_000_000) {
-                        let _ = jobs.send(.GitHead { pane: p.id, turn: p.turn, path: p.path.clone() })
-                    }
-                    if watch.pending_at != 0 {
-                        wait = std.num.min(wait, watch.pending_at.saturating_sub(now / 1_000_000) + 1)
-                    }
-                    .Some(move watch)
-                }
-                .None => .None
+        if p.git_compare && p.ready && !p.checking && !p.git_polling && p.editor.client == 0 && p.path != "" {
+            let now_ms = now / 1_000_000
+            let due = if p.git_pending_at != 0 { p.git_pending_at * 1_000_000 } else { p.git_poll_at }
+            if due == 0 {
+                p.git_poll_at = now + 150_000_000
+            } else if now >= due {
+                p.git_polling = true
+                p.git_poll_at = now + 150_000_000
+                let _ = jobs.send(.GitPoll {
+                    pane: p.id, turn: p.turn, path: p.path.clone(),
+                    stamp: p.git_head_stamp.clone(), pending_stamp: p.git_pending_stamp.clone(),
+                    pending_at: p.git_pending_at, now_ms
+                })
+            } else {
+                wait = std.num.min(wait, due.saturating_sub(now) / 1_000_000 + 1)
             }
+        } else if !p.git_compare {
+            p.git_poll_at = 0
+            p.git_pending_at = 0
+            p.git_pending_stamp = ""
+            p.git_polling = false
         }
         if !p.editor.active && !p.checking && !p.part && p.following && p.path != "" {
             if p.follow_poll_at == 0 { p.follow_poll_at = now + 4_000_000_000 }
@@ -1048,7 +1099,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let returning = visible && p.suspended
         p.suspended = !visible
         if returning {
-            if p.changes_seen_ready && p.page.changed is .Some(_) {
+            if p.git_compare { p.git_poll_at = 1 }
+            if !p.git_compare && p.changes_seen_ready && p.page.changed is .Some(_) {
                 p.changes = page.ChangesOnDisk {}
                 p.page.changed = .None
                 p.page.marks.clear()
@@ -1056,16 +1108,18 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 p.page.removals.clear()
                 p.page.mark_index = .None
                 p.removal_popup = .None
+                p.changes_hash = 0
+                p.changes_len = 0
                 p.dirty = true
             }
             p.changes_seen_ready = false
             p.changes_seen_since = 0
         }
-        if focused && p.page.changed is .Some(_) {
+        if focused && !p.git_compare && p.page.changed is .Some(_) {
             if p.changes_seen_since == 0 { p.changes_seen_since = now }
             else if now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 { p.changes_seen_ready = true }
         } else {
-            if p.changes_seen_since != 0 && p.page.changed is .Some(_) && now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 {
+            if !p.git_compare && p.changes_seen_since != 0 && p.page.changed is .Some(_) && now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 {
                 p.changes_seen_ready = true
             }
             p.changes_seen_since = 0

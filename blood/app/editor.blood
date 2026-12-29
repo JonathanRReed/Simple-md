@@ -310,24 +310,36 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
     }
     if std.mem.take(mut p.pending_restore) is .Some(rem) {
-        if !p.locked && p.editor.marked.at == ui.MAC_NONE && rem.replace_from <= rem.replace_to && rem.replace_to <= s.text().len() {
-            let old = s.snapshot()
-            defer old.close()
-            let edit = session.Action.Edit {
-                changes: [text.Change { from: rem.replace_from, to: rem.replace_to, text: rem.text.clone() }]
-                kind: .Other
-                after: .Some(text.Selection.caret(rem.replace_from + rem.text.len()))
-            }
-            if (try s.apply(move edit, now)) is .Ok(.Some(u)) {
-                p.changed(s, old.text(), u)
-                p.changes = page.ChangesOnDisk {}
-                p.page.changed = .None
-                p.page.marks.clear()
-                p.page.word_marks.clear()
-                p.page.removals.clear()
-                p.page.mark_index = .None
-                p.removal_popup = .None
-                p.tell("Restored removed text.")
+        if !p.locked && p.editor.marked.at == ui.MAC_NONE {
+            let cur_len = s.text().len()
+            let cur_hash = content_hash(s.text())
+            let ok = rem.can_restore && !rem.restore_text.is_empty() &&
+                rem.replace_from <= rem.replace_to && rem.replace_to <= cur_len &&
+                cur_len == p.changes_len && cur_hash == p.changes_hash &&
+                s.text().bytes(rem.replace_from, rem.replace_to) == std.bytes.of_str(rem.expected_text)
+            if !ok {
+                p.tell("Text changed since this removal.")
+            } else {
+                let old = s.snapshot()
+                defer old.close()
+                let edit = session.Action.Edit {
+                    changes: [text.Change { from: rem.replace_from, to: rem.replace_to, text: rem.restore_text.clone() }]
+                    kind: .Other
+                    after: .Some(text.Selection.caret(rem.replace_from + rem.restore_text.len()))
+                }
+                if (try s.apply(move edit, now)) is .Ok(.Some(u)) {
+                    p.changed(s, old.text(), u)
+                    p.changes = page.ChangesOnDisk {}
+                    p.page.changed = .None
+                    p.page.marks.clear()
+                    p.page.word_marks.clear()
+                    p.page.removals.clear()
+                    p.page.mark_index = .None
+                    p.removal_popup = .None
+                    p.changes_hash = 0
+                    p.changes_len = 0
+                    p.tell("Restored removed text.")
+                }
             }
         }
     }
@@ -503,6 +515,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.page.marks = std.mem.take(mut p.changes.marks)
                 p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                 p.page.removals = std.mem.take(mut p.changes.removals)
+                p.changes_hash = content_hash(s.text())
+                p.changes_len = s.text().len()
                 p.page.mark_index = .None
                 p.removal_popup = .None
                 if p.following { p.jump(true) }

@@ -5,6 +5,7 @@ pub enum Job {
     Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8> }
     Move { pane: u64, turn: u64, from: str, to: str, expected: store.Identity }
     GitHead { pane: u64, turn: u64, path: str }
+    GitPoll { pane: u64, turn: u64, path: str, stamp: str, pending_stamp: str, pending_at: u64, now_ms: u64 }
     Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
@@ -23,6 +24,10 @@ pub linear struct News {
     resolved: str = ""
     git_head: Option<store.GitBaseline> = .None
     git_gen: u64 = 0
+    git_polled: bool = false
+    git_stamp: str = ""
+    git_pending_stamp: str = ""
+    git_pending_at: u64 = 0
     error: Option<store.Problem> = .None
     pub pane: u64
     pub turn: u64
@@ -83,6 +88,34 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                 let (baseline, gen) = git_cache.read(path)
                 n.git_head = .Some(move baseline)
                 n.git_gen = gen
+                n.git_stamp = store.git_stamp_of(path) ?? ""
+                n.git_polled = true
+                tell(move n, out)
+            }
+            .GitPoll { pane, turn, path, stamp, pending_stamp, pending_at, now_ms } => {
+                let n = news(pane, turn, path)
+                n.git_polled = true
+                let cur = store.git_stamp_of(path) ?? ""
+                if cur == stamp {
+                    n.git_stamp = stamp
+                    n.git_pending_stamp = ""
+                    n.git_pending_at = 0
+                } else if pending_at == 0 || cur != pending_stamp {
+                    n.git_stamp = stamp
+                    n.git_pending_stamp = cur
+                    n.git_pending_at = now_ms + store.HEAD_WATCH_DEBOUNCE_MS
+                } else if now_ms >= pending_at {
+                    let (baseline, gen) = git_cache.read(path)
+                    n.git_head = .Some(move baseline)
+                    n.git_gen = gen
+                    n.git_stamp = cur
+                    n.git_pending_stamp = ""
+                    n.git_pending_at = 0
+                } else {
+                    n.git_stamp = stamp
+                    n.git_pending_stamp = pending_stamp
+                    n.git_pending_at = pending_at
+                }
                 tell(move n, out)
             }
             .Copy { pane,turn,path,bytes } => {
@@ -102,6 +135,10 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                                 n.path = at_target.path.clone()
                                 n.resolved = at_target.resolved.clone()
                                 n.id = at_target.id
+                                n.moved_unsynced = true
+                            } else if (try store.open(from)) is .Err(.Missing) {
+                                n.path = to.clone()
+                                n.resolved = to.clone()
                                 n.moved_unsynced = true
                             }
                         }
