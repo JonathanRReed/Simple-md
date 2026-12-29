@@ -156,7 +156,10 @@ priv fn file_node(name: str) -> bool {
 }
 
 priv fn card_node(name: str) -> bool {
-    name=="Card" || name=="LinkCard" || name=="BoxLink" || name=="DocsCard"
+    match name {
+        "Card" | "LinkCard" | "BoxLink" | "DocsCard" | "QuickstartCard" | "LinkRow" | "ORCard" | "CourseVideoBanner" => true
+        _ => false
+    }
 }
 
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
@@ -295,6 +298,14 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if r.name=="Attribution" && (key=="url" || key=="href") && literal_site(value) {
                 c.choices.push(Choice { label:value.clone(),href:value.clone() })
             }
+            if r.name=="ViewContractCodeButton" && key=="link" && literal_site(value) {
+                c.choices.push(Choice { label:"Source code",href:value.clone() })
+            }
+            if r.name=="QuickstartCard" {
+                if key=="name" { c.title=.Some(span) }
+                if key=="link" && literal_site(value) { c.href=value.clone() }
+                if key=="image" && value.starts_with("/") && !value.starts_with("//") { c.image=value.clone() }
+            }
             let snippet=r.name=="CodeSnippet" || r.name=="CodeSnippets" || r.name=="Snippet"
             if (r.name=="Include" && (key=="name" || key=="path" || key=="src")) ||
                 (snippet && (key=="path" || key=="src" || key=="file")) {
@@ -333,6 +344,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" || key=="teaser" || key=="supportingText" || key=="manual" { c.description=.Some(span) }
         if key=="alt" && r.name=="Screenshot" { c.description=.Some(span) }
+        if key=="desc" && r.name=="LinkRow" { c.description=.Some(span) }
         if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
         if key=="name" && file_node(r.name) { c.title=.Some(span) }
         if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
@@ -359,6 +371,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         key=""
     }
     if version_only && c.hint!="" { c.preview="Since" }
+    if r.name=="ViewContractCodeButton" && c.hint!="" && !c.choices.is_empty() {
+        c.choices[0].label="Source code · ${c.hint}"
+    }
     if r.name=="APIInstallSection" && c.hint=="" && c.choices.is_empty() {
         if values.get_view("frontmatter.packageName") is .Some(package_name) { c.hint=package_name.to_owned() }
     }

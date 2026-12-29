@@ -289,7 +289,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let _ = inline_tag(mut r,Tag { name:"kbd",close:d[1]=='/',attributes:[] },t.from,d.len())
                 return
             }
-            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Card>") || d==std.bytes.of_str("</LinkCard>") || d==std.bytes.of_str("</DocsCard>")) {
+            if kind==markdown.MDX_TAG && d.starts_with("</") && d.len()>3 && card_node(std.text.from_utf8_lossy(d[2..d.len()-1])) {
                 if !r.worn.is_empty() && r.worn[r.worn.len()-1].name=="card" {
                     let w = r.worn.pop() ?? { return }
                     r.out.links[w.link.to_u64()-1].to = r.out.here()

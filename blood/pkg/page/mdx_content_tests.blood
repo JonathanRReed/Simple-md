@@ -11,3 +11,26 @@ test "MDX record tables show literal models and parameter descriptions in order"
         assert !label.contains("PARTIAL") && label.contains("unavailable")
     }
 }
+
+test "MDX link rows and guide cards keep the written destination and description" {
+    let raw="<LinkRow href='/plan' title='Plan' desc='Visit in May' />\n\n<QuickstartCard name='Tours' link='https://example.org/tour' image='/img/tour.png' />\n\n<ORCard title='North' url='/north' description='Take a bus' />\n\n<CourseVideoBanner title='Hike' href='https://example.org/hike' />\n\n<ViewContractCodeButton name='Route' link='https://example.org/code' />"
+    let s=page_words(raw,true)?
+    assert s.contains("Plan") && s.contains("Visit in May") && s.contains("Tours") && s.contains("North") && s.contains("Take a bus") && s.contains("Hike") && s.contains("Route")
+    assert !s.contains("unavailable")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let links: Vec<str>=[]
+    for f in c.frames {
+        if c.captions.get_view(f.start) is .Some(label) {
+            if label.href!="" { links.push(label.href.clone()) }
+            for item in label.choices { links.push(item.href.clone()) }
+        }
+    }
+    assert links.len()==5 && links[0]=="/plan" && links[1]=="https://example.org/tour" && links[2]=="/north"
+    assert links[3]=="https://example.org/hike" && links[4]=="https://example.org/code"
+    let unknown=page_words("<ViewContractCodeButton link={run()} />",true)?
+    assert unknown.contains("unavailable") && !unknown.contains("run()")
+}
