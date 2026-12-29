@@ -345,6 +345,7 @@ fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) -> bool 
     d.panes[k].stdin_name = launch.stdin_name.clone()
     d.panes[k].suggested_folder = suggested
     d.panes[k].locked = launch.stream || too_large
+    d.panes[k].stdin_recoverable = !launch.stream && launch.content!=""
     if launch.stream { d.office.feed.pane=id; d.panes[k].following=true }
     d.panes[k].show(papers[i],move read,.None,false)
     if launch.stream {

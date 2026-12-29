@@ -276,6 +276,47 @@ with tempfile.TemporaryDirectory() as tmp:
     assert read_drafts(g2b) == []
     print("2. Typed stdin close (Save, Save As cancel, Cancel, Don't Save, autosave on) passed.", flush=True)
 
+    # A finished stream is the only copy of its text: close asks and quit keeps it.
+    d2c = root / "stream_close"
+    g2c = d2c / "guard"
+    g2c.mkdir(parents=True)
+    out2c = g2c / "stream-saved.md"
+    run_drive(
+        d2c,
+        [
+            "reader-idle",
+            "feed 11 1",
+            "close-choice cancel",
+            "menu 101",
+            "reader-idle",
+            "close-asked Save changes to “stdin.md”?",
+            "tab-count 1",
+            "source-bytes Stream body",
+            "close-choice save",
+            f"panel {pstr(out2c)}",
+            "menu 101",
+            "reader-idle",
+            "close-asked Save changes to “stdin.md”?",
+            "tab-count 0",
+        ],
+        args=["--follow", "-"],
+        stdin_bytes=b"Stream body",
+        guard=g2c,
+    )
+    assert out2c.read_bytes() == b"Stream body"
+    assert read_drafts(g2c) == []
+    g2d = d2c / "guard-quit"
+    g2d.mkdir()
+    run_drive(
+        d2c,
+        ["reader-idle", "feed 11 1", "menu 7", "close-asked", "quit?"],
+        args=["--follow", "-"],
+        stdin_bytes=b"Stream body",
+        guard=g2d,
+    )
+    assert read_drafts(g2d) == [b"Stream body"], read_drafts(g2d)
+    print("2b. A finished stream asks on close and is kept on quit.", flush=True)
+
     # ------------------------------------------------------------------
     # 3. Bound draft to a file that doesn't exist, autosave ON:
     #    - Asks "Save changes to “new-draft.md”?"
