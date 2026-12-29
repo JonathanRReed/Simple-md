@@ -82,9 +82,26 @@ static bool reader_child(void) {
 int32_t sm_wait_ticket(const uint8_t *path, size_t n) {
     struct stat st;
     g_autofree char *file = g_strndup((char *)path, n);
-    if (stat(file, &st))
+    g_autofree char *key = NULL;
+    if (!stat(file, &st)) {
+        key = g_strdup_printf("%lu-%lu", (unsigned long)st.st_dev, (unsigned long)st.st_ino);
+    } else if (errno == ENOENT) {
+        if (!lstat(file, &st))
+            return -1;
+        g_autofree char *dir = g_path_get_dirname(file);
+        g_autofree char *base = g_path_get_basename(file);
+        if (!dir || !*dir || !base || !*base || stat(dir, &st) || !S_ISDIR(st.st_mode))
+            return -1;
+        uint64_t h = 14695981039346656037ULL;
+        for (const unsigned char *q = (const unsigned char *)base; *q; ++q) {
+            h ^= *q;
+            h *= 1099511628211ULL;
+        }
+        key = g_strdup_printf("draft-%lu-%lu-%016llx", (unsigned long)st.st_dev, (unsigned long)st.st_ino,
+                              (unsigned long long)h);
+    } else {
         return -1;
-    g_autofree char *key = g_strdup_printf("%lu-%lu", st.st_dev, st.st_ino);
+    }
     int fd = lease(key);
     if (fd < 0)
         return -1;

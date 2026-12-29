@@ -73,16 +73,41 @@ u32 reader() {
 extern "C" int32_t sm_wait_ticket(const u8 *raw,size_t n) {
     auto path=wide(raw,n);
     if (!local(path)) return -1;
-    HANDLE file=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
-                            nullptr,OPEN_EXISTING,0,nullptr);
-    if (file==INVALID_HANDLE_VALUE) return -1;
-    BY_HANDLE_FILE_INFORMATION info;
-    bool ok=GetFileInformationByHandle(file,&info);
-    CloseHandle(file);
-    if (!ok) return -1;
+    auto open_p=win_open_path(path);
     wchar_t name[128];
-    swprintf(name,128,L"Local\\SimpleMDBlood-%08lx-%08lx%08lx",info.dwVolumeSerialNumber,
-             info.nFileIndexHigh,info.nFileIndexLow);
+    HANDLE file=CreateFileW(open_p.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                            nullptr,OPEN_EXISTING,0,nullptr);
+    if (file!=INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION info;
+        bool ok=GetFileInformationByHandle(file,&info);
+        CloseHandle(file);
+        if (!ok) return -1;
+        swprintf(name,128,L"Local\\SimpleMDBlood-%08lx-%08lx%08lx",info.dwVolumeSerialNumber,
+                 info.nFileIndexHigh,info.nFileIndexLow);
+    } else if (GetLastError()==ERROR_FILE_NOT_FOUND) {
+        if (GetFileAttributesW(open_p.c_str())!=INVALID_FILE_ATTRIBUTES) return -1;
+        auto sep=path.rfind(L'/');
+        if (sep==wstring::npos || sep+1>=path.size()) return -1;
+        wstring parent=win_open_path(parent_of(path));
+        wstring leaf=path.substr(sep+1);
+        HANDLE dh=CreateFileW(parent.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                              nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+        if (dh==INVALID_HANDLE_VALUE) return -1;
+        BY_HANDLE_FILE_INFORMATION dinfo;
+        bool ok=GetFileInformationByHandle(dh,&dinfo) && (dinfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        CloseHandle(dh);
+        if (!ok) return -1;
+        uint64_t h=14695981039346656037ULL;
+        for (wchar_t c : leaf) {
+            wchar_t lc=towlower(c);
+            h ^= (uint64_t)(uint16_t)lc;
+            h *= 1099511628211ULL;
+        }
+        swprintf(name,128,L"Local\\SimpleMDBlood-D-%08lx-%08lx%08lx-%016llx",dinfo.dwVolumeSerialNumber,
+                 dinfo.nFileIndexHigh,dinfo.nFileIndexLow,(unsigned long long)h);
+    } else {
+        return -1;
+    }
     if (!child()) {
         auto h=OpenMutexW(SYNCHRONIZE|MUTEX_MODIFY_STATE,FALSE,name);
         if (h) { peers.push_back(h); return 0; }
