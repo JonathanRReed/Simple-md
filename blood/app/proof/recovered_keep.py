@@ -52,9 +52,10 @@ class Case:
     def answer(self, change, *after):
         """Bring the note back, change its file while the question is open, then answer it."""
         asked = self.guard / "asked.png"
+        # Not once it is there: Windows refuses while the app is still writing it.
+        asked.unlink(missing_ok=True)
         with self.start(["reader-idle", "edited 1", f"shot {asked}", "wait-for-writer", KEEP, "reader-idle", *after]) as p:
             self.until(p, asked)
-            asked.unlink()
             change()
             (self.guard / ".writer-done").touch()
             rc = p.wait(timeout=20)
