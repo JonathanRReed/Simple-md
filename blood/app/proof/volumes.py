@@ -45,7 +45,7 @@ def roots(work):
             subprocess.run(["subst",other,"/d"],check=True)
 
 
-with tempfile.TemporaryDirectory() as tmp, roots(Path(tmp)) as (a,b):
+with tempfile.TemporaryDirectory() as tmp, roots(Path(tmp).resolve()) as (a,b):
     root = Path(tmp)
     steps = root/"steps"
     first, second = a/"Plan.md", b/"Plan.md"
