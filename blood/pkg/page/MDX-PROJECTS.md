@@ -251,3 +251,13 @@ showed slower MDX edits, so I kept the neighboring layouts for edits
 inside plain words and reused the surrounding frames when measuring
 a paragraph. The timing doesn't cover Mac input, display latency or
 every possible edit. I opened no Mac windows and did no Mac builds.
+
+## Third draw
+
+The 50 project pages above are development cases now. Before opening
+any new pages, I kept the same full-content rule and the same sampling
+filters. The selector's `--next` list takes the first ten eligible new
+repositories with five distinct paths each, also skipping repeated
+commits from renamed repositories. It rejects the previous blob IDs.
+I count a missing diagram, code caption, explanation, version, imported
+example or live panel as a loss. A label alone cannot pass.

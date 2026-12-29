@@ -9,7 +9,8 @@ from urllib.parse import unquote
 
 assert os.environ["MAC_SLOT_HELD"]
 page = Path("pkg/page")
-manifest = page / "mdx-projects.tsv"
+another = sys.argv[1:] == ["--next"]
+manifest = page / ("mdx-next.tsv" if another else "mdx-projects.tsv")
 if manifest.exists():
     raise FileExistsError(manifest)
 repos = """
@@ -70,16 +71,81 @@ repos = """
     auth0/docs
     ionic-team/capacitor-docs
 """.split()
+if another:
+    repos = """
+        langfuse/langfuse-docs
+        openai/openai-agents-python
+        jotai/jotai
+        pmndrs/jotai
+        pmndrs/zustand
+        pmndrs/drei
+        react-spring/react-spring
+        reduxjs/redux-toolkit
+        tailwindlabs/headlessui
+        oven-sh/bun
+        vitejs/vite
+        formbricks/formbricks
+        vercel/next-learn
+        withastro/astro
+        appwrite/website
+        resend/react-email
+        inngest/website
+        firecrawl/firecrawl-docs
+        elevenlabs/elevenlabs-docs
+        planetscale/docs
+        localstack/docs
+        opensearch-project/documentation-website
+        aws-amplify/docs
+        capacitor-community/http
+        ionic-team/capacitor-docs
+        remix-run/remix
+        remix-run/react-router
+        solidjs/solid-docs
+        solidjs/solid-start
+        cloudflare/workers-sdk
+        graphql/graphql.github.io
+        auth0/docs
+        nextui-org/nextui
+        heroui-inc/heroui
+        hashicorp/terraform-docs-common
+        elastic/kibana-docs
+        eslint-community/eslint-plugin-n
+        vercel/platforms
+        jquense/yup
+        sanity-io/sanity
+        prisma/prisma
+        tensorchord/pgvecto.rs
+        strapi/documentation
+        mantinedev/ui.mantine.dev
+        tabler/tabler-icons
+        unocss/unocss
+        clerk/javascript
+        medusajs/documentation
+        knipjs/knip
+        zeromq/zeromq.org
+        googleapis/google-cloud-node
+        algolia/instantsearch
+        apache/airflow-site
+        stackblitz/webcontainer-docs
+        facebook/relay
+        facebook/react-native
+        facebook/flipper
+        babel/website
+        webpack/webpack.js.org
+    """.split()
 prior = defaultdict(list)
 for name in ("mdx-components", "mdx-read", "mdx-sites", "mdx-static", "../markdown/mdx"):
     for row in (page / (name + ".tsv")).read_text().splitlines():
         _, repo, sha, path = row.split("\t")
         prior[repo, sha].append(unquote(path))
 used = set()
-for line in (page / "mdx-pages.tsv").read_text().splitlines():
-    repo, rev, path, blob = line.split("\t")
-    used.add(blob)
-    prior[repo, rev].append(path)
+pinned = set()
+for name in (["mdx-pages", "mdx-projects"] if another else ["mdx-pages"]):
+    for line in (page / (name + ".tsv")).read_text().splitlines():
+        repo, rev, path, blob = line.split("\t")
+        pinned.add(repo)
+        used.add(blob)
+        prior[repo, rev].append(path)
 
 
 def tree(repo, sha, sizes):
@@ -119,7 +185,7 @@ def tree(repo, sha, sizes):
 
 
 for (repo, sha), paths in prior.items():
-    if repo in {line.split("\t")[0] for line in (page / "mdx-pages.tsv").read_text().splitlines()}:
+    if repo in pinned:
         continue
     files = tree(repo, sha, False)
     for path in paths:
@@ -134,6 +200,8 @@ for repo in repos:
         files = tree(repo, sha, True)
     except (subprocess.CalledProcessError, IndexError):
         print(repo, "inaccessible", file=sys.stderr)
+        continue
+    if sha in {row.split("\t")[1] for row in rows} or any(rev==sha for _,rev in prior):
         continue
     chosen = {}
     for path in sorted(files, key=lambda p: hashlib.sha256(p.encode()).digest()):

@@ -13,16 +13,16 @@ from lxml import html
 from static import inspect
 
 
-def rows(new):
-    if not new:
+def rows(new, another=False):
+    if not new and not another:
         for i, line in enumerate(Path("pkg/page/mdx-static.tsv").read_text().splitlines()):
             split, repo, rev, path = line.split("\t")
             if split == "dev":
                 yield "d" + str(i), repo, rev, path, None
-    name = "mdx-projects" if new else "mdx-pages"
+    name = "mdx-next" if another else "mdx-projects" if new else "mdx-pages"
     for i, line in enumerate(Path(f"pkg/page/{name}.tsv").read_text().splitlines()):
         repo, rev, path, blob = line.split("\t")
-        yield ("n" if new else "p") + str(i), repo, rev, path, blob
+        yield ("h" if another else "n" if new else "p") + str(i), repo, rev, path, blob
 
 
 def git(folder, *args):
@@ -88,14 +88,15 @@ if __name__ == "__main__":
     ap.add_argument("target", type=Path)
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--new", action="store_true")
+    ap.add_argument("--next", action="store_true")
     ap.add_argument("--isolated", action="store_true")
     args = ap.parse_args()
     binary = args.binary.resolve(strict=True)
     target = args.target.resolve()
     projects = args.projects.resolve()
-    files = list(rows(args.new))
+    files = list(rows(args.new, args.next))
     repos = {r: c for _, r, c, _, _ in files}
-    assert len(files) == (50 if args.new else 80)
+    assert len(files) == (50 if args.new or args.next else 80)
     if args.fetch:
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(fetch, repos.items()))
