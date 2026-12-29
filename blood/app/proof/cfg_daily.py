@@ -84,37 +84,56 @@ with tempfile.TemporaryDirectory() as tmp:
         "typography 40 1",
     ])
 
-    # 3. CFG-20: System accent drives reader focus outline AND 12% selection tint in Read & Editor.
-    home20 = root / "cfg20"
-    home20.mkdir()
-    idle_png = root / "idle.png"
-    ring_png = root / "ring.png"
-    run_drive(home20, [
-        f"open {notes}/Alpha.md",
-        "menu 24",
-        f"shot {idle_png}",
-        "menu 51",
-        "menu 187",
-        "in-read",
-        f"shot {ring_png}",
-        "menu 13",
-        "selection-tint",
-        "menu 51",
-        "writing-select 0 5",
-        "selection-tint",
-    ], extra_env={"SIMPLEMD_BLOOD_TEST_ACCENT": "1"})
-    idle = Image.open(idle_png).convert("RGB")
-    ring = Image.open(ring_png).convert("RGB")
-    w, h = ring.size
-    # Accent 0xc04012 = (192, 64, 18) must appear on the focus ring border pixels.
-    accent_hits = 0
-    for x, y in [(1, h // 2), (w - 2, h // 2), (w // 2, 1), (w // 2, h - 2),
-                 (2, h // 2), (w - 3, h // 2), (w // 2, 2), (w // 2, h - 3)]:
-        r, g, b = ring.getpixel((x, y))
-        # Blended or exact accent has R strongly > G > B and differs from idle paper.
-        if r - b >= 80 and r > g > b:
-            accent_hits += 1
-    assert accent_hits >= 4, f"Expected system accent 0xc04012 on focus ring, got {accent_hits} hits"
+    # 3. CFG-20: Tab shows the reader outline. Clicking the page clears it.
+    # The system accent still colors selections and the high contrast outline.
+    def check_ring(path, paper, ink, points):
+        with Image.open(path) as shot:
+            image = shot.convert("RGB")
+        w, h = image.size
+        scale = w // 860
+        assert scale > 0 and (w, h) == (860 * scale, 700 * scale)
+        for inset in range((points + 1) * scale):
+            color = ink if inset < points * scale else paper
+            right, bottom = w - inset, h - inset
+            edges = [(inset, inset, right, inset + 1), (inset, bottom - 1, right, bottom),
+                     (inset, inset, inset + 1, bottom), (right - 1, inset, right, bottom)]
+            for edge in edges:
+                actual = image.crop(edge).getextrema()
+                assert actual == tuple((c, c) for c in color), (path, edge, color, actual)
+
+    for high in (False, True):
+        home20 = root / f"cfg20-{high}"
+        home20.mkdir()
+        idle, keyboard, mouse, back = [home20 / f"{name}.png" for name in ("idle", "tab", "click", "back")]
+        env = {"SIMPLEMD_BLOOD_TEST_ACCENT": "1"}
+        if high:
+            env["SIMPLEMD_BLOOD_TEST_CONTRAST"] = "1"
+        run_drive(home20, [
+            f"open {notes}/Alpha.md",
+            "menu 24",
+            f"shot {idle}",
+            "key 9 0",
+            f"shot {keyboard}",
+            "to 160 160",
+            "click",
+            f"shot {mouse}",
+            "menu 51",
+            "menu 187",
+            "in-read",
+            f"shot {back}",
+            "menu 13",
+            "selection-tint",
+            "menu 51",
+            "writing-select 0 5",
+            "selection-tint",
+        ], extra_env=env)
+        # Light paper with the link color #26557d at 140/255 in linear light.
+        paper = (255, 255, 255) if high else (249, 246, 240)
+        ink = (192, 64, 18) if high else (177, 182, 188)
+        for image in (idle, mouse):
+            check_ring(image, paper, paper, 2)
+        for image in (keyboard, back):
+            check_ring(image, paper, ink, 2 if high else 1)
 
     # 4. CFG-10 (every invalid line listed with line numbers in headless Settings details),
     #    CFG-133 (fractional rendering) & CFG-139 (Settings command 97 in headless drive).
