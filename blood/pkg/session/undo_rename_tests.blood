@@ -252,3 +252,23 @@ test "after accepting a conflicting disk version, a later atomic replacement sti
         w.drain()?
     }
 }
+
+test "lowercase Windows drive letter still tracks external renames" {
+    if std.os.target_os() != 2u8 { return }
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lower-drive")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "hello")?
+        let base = store.open(path)?
+        let lower_path = "${base.resolved[0..1].lower()}${base.resolved[1..base.resolved.len()]}"
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(lower_path)?), false, w)?
+        defer s.close()
+        assert s.tracked() is .Some(_)
+        w.finish()
+        w.drain()?
+    }
+}
