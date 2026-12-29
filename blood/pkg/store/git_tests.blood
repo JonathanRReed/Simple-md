@@ -86,59 +86,67 @@ test "git hardening blocks global config, partial clone ssh, ext transport, bare
         git_exec(repo, ["commit", "-q", "-m", "v1"])?
 
         // WATCH-54: fake git dumps argv + env; verify minimal env and all mandatory hardening flags.
-        let dump = "$root/dump.txt"
-        let fake_env = "$root/fake-env-git.sh"
-        std.sys.write_text(fake_env, "#!/bin/sh\nprintf '%s\\n' \"$$@\" > \"$dump\"\nenv >> \"$dump\"\nprintf 'v1\\n'\n")?
-        run("chmod", ["700", fake_env.clone()])?
-        let res_env = read_git_head_with(git_realpath(note) ?? note, fake_env, 2000, MAX_GIT_BYTES)
-        assert res_env == .Available(std.bytes.of_str("v1\n"))
-        let dumped = std.sys.Fs.read_text(dump)?
-        assert dumped.contains("--no-pager")
-        assert dumped.contains("--no-lazy-fetch")
-        assert dumped.contains("safe.bareRepository=explicit")
-        assert dumped.contains("core.fsmonitor=false")
-        assert dumped.contains("core.hooksPath=/dev/null")
-        assert dumped.contains("protocol.allow=never")
-        assert dumped.contains("core.attributesFile=/dev/null")
-        assert dumped.contains("GIT_NO_LAZY_FETCH=1")
-        assert dumped.contains("GIT_ALLOW_PROTOCOL=")
-        assert dumped.contains("GIT_NO_REPLACE_OBJECTS=1")
-        assert dumped.contains("GIT_TERMINAL_PROMPT=0")
-        assert dumped.contains("GIT_OPTIONAL_LOCKS=0")
-        assert dumped.contains("GIT_CONFIG_NOSYSTEM=1")
-        assert dumped.contains("GIT_CONFIG_GLOBAL=/dev/null")
-        assert dumped.contains("GIT_ATTR_NOSYSTEM=1")
+        if std.os.target_os() != 2u8 {
+            let dump = "$root/dump.txt"
+            let fake_env = "$root/fake-env-git.sh"
+            std.sys.write_text(fake_env, "#!/bin/sh\nprintf '%s\\n' \"$$@\" > \"$dump\"\nenv >> \"$dump\"\nprintf 'v1\\n'\n")?
+            run("chmod", ["700", fake_env.clone()])?
+            let res_env = read_git_head_with(git_realpath(note) ?? note, fake_env, 2000, MAX_GIT_BYTES)
+            assert res_env == .Available(std.bytes.of_str("v1\n"))
+            let dumped = std.sys.Fs.read_text(dump)?
+            assert dumped.contains("--no-pager")
+            assert dumped.contains("--no-lazy-fetch")
+            assert dumped.contains("safe.bareRepository=explicit")
+            assert dumped.contains("core.fsmonitor=false")
+            assert dumped.contains("core.hooksPath=/dev/null")
+            assert dumped.contains("protocol.allow=never")
+            assert dumped.contains("core.attributesFile=/dev/null")
+            assert dumped.contains("GIT_NO_LAZY_FETCH=1")
+            assert dumped.contains("GIT_ALLOW_PROTOCOL=")
+            assert dumped.contains("GIT_NO_REPLACE_OBJECTS=1")
+            assert dumped.contains("GIT_TERMINAL_PROMPT=0")
+            assert dumped.contains("GIT_OPTIONAL_LOCKS=0")
+            assert dumped.contains("GIT_CONFIG_NOSYSTEM=1")
+            assert dumped.contains("GIT_CONFIG_GLOBAL=/dev/null")
+            assert dumped.contains("GIT_ATTR_NOSYSTEM=1")
+        }
 
         // WATCH-51: missing git binary disables HEAD cleanly.
         let cache = GitCache {}
         let (b_miss, _) = cache.read_with(note, "$root/no-such-git", 2000, MAX_GIT_BYTES)
         assert b_miss == .Unavailable("Git is unavailable.")
 
-        // WATCH-56: older git rejecting --no-lazy-fetch fails closed and never retries.
-        let calls = "$root/old-calls"
-        let old_git = "$root/old-git.sh"
-        std.sys.write_text(old_git, "#!/bin/sh\necho x >> \"$calls\"\necho 'unknown option: no-lazy-fetch' >&2\nexit 129\n")?
-        run("chmod", ["700", old_git.clone()])?
-        let (b_old, _) = cache.read_with(note, old_git, 2000, MAX_GIT_BYTES)
-        assert b_old == .Unavailable("This Git version cannot safely read HEAD. Update Git to use change highlights.")
-        assert std.sys.Fs.read_text(calls)? == "x\n"
-
-        // WATCH-51, 61, 100: timed-out git is killed and slow refresh preserves last good text.
-        let (b_ok, gen_ok) = cache.read(note)
-        assert b_ok == .Available(std.bytes.of_str("v1\n")) && gen_ok == 1
-        // Commit v2 so cache stamp changes, then refresh through a hanging git binary (200 ms timeout).
-        std.sys.write_text(note, "v2\n")?
-        git_exec(repo, ["add", "note.md"])?
-        git_exec(repo, ["commit", "-q", "-m", "v2"])?
-        let slow_git = "$root/slow-git.sh"
-        std.sys.write_text(slow_git, "#!/bin/sh\nsleep 5\n")?
-        run("chmod", ["700", slow_git.clone()])?
-        let (b_kept, gen_kept) = cache.read_with(note, slow_git, 200, MAX_GIT_BYTES)
-        assert b_kept == .Available(std.bytes.of_str("v1\n")) && gen_kept == gen_ok
-        // Fresh cache with no prior text disables HEAD with timeout message.
         let fresh = GitCache {}
-        let (b_to, _) = fresh.read_with(note, slow_git, 200, MAX_GIT_BYTES)
-        assert b_to == .Unavailable("Git did not respond within 2 seconds.")
+        if std.os.target_os() != 2u8 {
+            // WATCH-56: older git rejecting --no-lazy-fetch fails closed and never retries.
+            let calls = "$root/old-calls"
+            let old_git = "$root/old-git.sh"
+            std.sys.write_text(old_git, "#!/bin/sh\necho x >> \"$calls\"\necho 'unknown option: no-lazy-fetch' >&2\nexit 129\n")?
+            run("chmod", ["700", old_git.clone()])?
+            let (b_old, _) = cache.read_with(note, old_git, 2000, MAX_GIT_BYTES)
+            assert b_old == .Unavailable("This Git version cannot safely read HEAD. Update Git to use change highlights.")
+            assert std.sys.Fs.read_text(calls)? == "x\n"
+
+            // WATCH-51, 61, 100: timed-out git is killed and slow refresh preserves last good text.
+            let (b_ok, gen_ok) = cache.read(note)
+            assert b_ok == .Available(std.bytes.of_str("v1\n")) && gen_ok == 1
+            // Commit v2 so cache stamp changes, then refresh through a hanging git binary (200 ms timeout).
+            std.sys.write_text(note, "v2\n")?
+            git_exec(repo, ["add", "note.md"])?
+            git_exec(repo, ["commit", "-q", "-m", "v2"])?
+            let slow_git = "$root/slow-git.sh"
+            std.sys.write_text(slow_git, "#!/bin/sh\nsleep 5\n")?
+            run("chmod", ["700", slow_git.clone()])?
+            let (b_kept, gen_kept) = cache.read_with(note, slow_git, 200, MAX_GIT_BYTES)
+            assert b_kept == .Available(std.bytes.of_str("v1\n")) && gen_kept == gen_ok
+            // Fresh cache with no prior text disables HEAD with timeout message.
+            let (b_to, _) = fresh.read_with(note, slow_git, 200, MAX_GIT_BYTES)
+            assert b_to == .Unavailable("Git did not respond within 2 seconds.")
+        } else {
+            std.sys.write_text(note, "v2\n")?
+            git_exec(repo, ["add", "note.md"])?
+            git_exec(repo, ["commit", "-q", "-m", "v2"])?
+        }
 
         // WATCH-50: malicious global config in HOME is ignored.
         let fake_home = "$root/bad-home"
@@ -253,7 +261,7 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         std.sys.Fs.make_dir_all(repo)?
         init_repo(repo)?
 
-        // Prepare normal note, dash-prefixed notes, newline note, replaced object, and a directory in HEAD.
+        // Prepare normal note, dash-prefixed notes, newline note (POSIX), replaced object, and a directory in HEAD.
         let note = "$repo/note.md"
         let dash = "$repo/-dash.md"
         let ddash = "$repo/--opt.md"
@@ -263,10 +271,14 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         std.sys.write_text(note, "clean-v1\n")?
         std.sys.write_text(dash, "dash-v1\n")?
         std.sys.write_text(ddash, "ddash-v1\n")?
-        std.sys.write_text(nl, "nl-v1\n")?
         std.sys.write_text(adir_file, "inside\n")?
         std.sys.write_text("$repo/.gitattributes", "*.md filter=evil diff=evil\n")?
-        git_exec(repo, ["add", "--", "note.md", "-dash.md", "--opt.md", "line1\nline2.md", "adir/inside.md", ".gitattributes"])?
+        if std.os.target_os() != 2u8 {
+            std.sys.write_text(nl, "nl-v1\n")?
+            git_exec(repo, ["add", "--", "note.md", "-dash.md", "--opt.md", "line1\nline2.md", "adir/inside.md", ".gitattributes"])?
+        } else {
+            git_exec(repo, ["add", "--", "note.md", "-dash.md", "--opt.md", "adir/inside.md", ".gitattributes"])?
+        }
         git_exec(repo, ["commit", "-q", "-m", "initial"])?
 
         // Create a git replace object for note.md (must be ignored via GIT_NO_REPLACE_OBJECTS=1).
@@ -290,9 +302,15 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
 
         // Plant a hostile executable `git` inside the note's own folder.
         let pwn = "$root/pwn-marker"
-        let local_git = "$repo/git"
-        std.sys.write_text(local_git, "#!/bin/sh\ntouch \"$pwn\"\necho HIJACKED\n")?
-        run("chmod", ["700", local_git.clone()])?
+        if std.os.target_os() == 2u8 {
+            std.sys.write_text("$repo/git.exe", "MZ-hostile-git")?
+            std.sys.write_text("$repo/git.cmd", "@echo HIJACKED > \"$pwn\"\r\n")?
+            std.sys.write_text("$repo/git.bat", "@echo HIJACKED > \"$pwn\"\r\n")?
+        } else {
+            let local_git = "$repo/git"
+            std.sys.write_text(local_git, "#!/bin/sh\ntouch \"$pwn\"\necho HIJACKED\n")?
+            run("chmod", ["700", local_git.clone()])?
+        }
 
         // Arm .git/config and an included config with every dangerous command hook/filter/textconv/alias.
         let evil_inc = "$root/evil-include.cfg"
@@ -302,18 +320,21 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
 
         // Replace directory `adir` on disk with a regular file named `adir`:
         // HEAD:./adir is a tree, NOT a blob, so read must refuse instead of returning a tree listing.
-        run("rm", ["-rf", "$repo/adir"])?
+        std.sys.Fs.remove("$repo/adir/inside.md")?
+        std.sys.Fs.remove("$repo/adir")?
         std.sys.write_text("$repo/adir", "now a file\n")?
 
         // Verify sanitized env pins PATH=/usr/bin:/bin and HOME=/var/empty (never caller PATH/HOME).
-        let dump = "$root/env-dump.txt"
-        let fake_env = "$root/dump-env.sh"
-        std.sys.write_text(fake_env, "#!/bin/sh\nenv > \"$dump\"\nprintf 'clean-v1\\n'\n")?
-        run("chmod", ["700", fake_env.clone()])?
-        let _ = read_git_head_with(git_realpath(note) ?? note, fake_env, 2000, MAX_GIT_BYTES)
-        let env_txt = std.sys.Fs.read_text(dump)?
-        assert env_txt.contains("PATH=/usr/bin:/bin\n")
-        assert env_txt.contains("HOME=/var/empty\n")
+        if std.os.target_os() != 2u8 {
+            let dump = "$root/env-dump.txt"
+            let fake_env = "$root/dump-env.sh"
+            std.sys.write_text(fake_env, "#!/bin/sh\nenv > \"$dump\"\nprintf 'clean-v1\\n'\n")?
+            run("chmod", ["700", fake_env.clone()])?
+            let _ = read_git_head_with(git_realpath(note) ?? note, fake_env, 2000, MAX_GIT_BYTES)
+            let env_txt = std.sys.Fs.read_text(dump)?
+            assert env_txt.contains("PATH=/usr/bin:/bin\n")
+            assert env_txt.contains("HOME=/var/empty\n")
+        }
 
         // Read normal, dash-prefixed, and newline-named files cleanly without running anything.
         let cache = GitCache {}
@@ -323,8 +344,10 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         assert b_dash == .Available(std.bytes.of_str("dash-v1\n"))
         let (b_ddash, _) = cache.read(ddash)
         assert b_ddash == .Available(std.bytes.of_str("ddash-v1\n"))
-        let (b_nl, _) = cache.read(nl)
-        assert b_nl == .Available(std.bytes.of_str("nl-v1\n"))
+        if std.os.target_os() != 2u8 {
+            let (b_nl, _) = cache.read(nl)
+            assert b_nl == .Available(std.bytes.of_str("nl-v1\n"))
+        }
 
         // Tree object in HEAD must NOT be returned as file text.
         let (b_tree, _) = cache.read("$repo/adir")
@@ -338,12 +361,14 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         let (b_escape, _) = cache.read("$victim/note.md")
         assert b_escape is .Unavailable(_)
 
-        let sym_victim = "$root/sym-victim"
-        std.sys.Fs.make_dir_all(sym_victim)?
-        run("ln", ["-s", "$repo/.git", "$sym_victim/.git"])?
-        std.sys.write_text("$sym_victim/note.md", "local\n")?
-        let (b_sym_escape, _) = cache.read("$sym_victim/note.md")
-        assert b_sym_escape is .Unavailable(_)
+        if std.os.target_os() != 2u8 {
+            let sym_victim = "$root/sym-victim"
+            std.sys.Fs.make_dir_all(sym_victim)?
+            run("ln", ["-s", "$repo/.git", "$sym_victim/.git"])?
+            std.sys.write_text("$sym_victim/note.md", "local\n")?
+            let (b_sym_escape, _) = cache.read("$sym_victim/note.md")
+            assert b_sym_escape is .Unavailable(_)
+        }
 
         // Submodule with legitimate `.git` pointer into parent `.git/modules/` still works.
         let sub_src = "$root/sub-src"

@@ -75,14 +75,13 @@ priv fn parse_symbolic_ref(head: str) -> Option<str> {
 }
 
 priv fn join_path(base: str, rel: str) -> str {
-    if rel.starts_with("/") { return rel.clone() }
-    if base == "/" { return "/$rel" }
-    "$base/$rel"
+    if abs_path(rel) { return rel.clone() }
+    child_path(base, rel)
 }
 
 priv fn basename_of(path: str) -> str {
     let i = path.len()
-    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    while i > 0 && !is_sep(path.byte(i - 1)) { i -= 1 }
     path[i..path.len()].clone()
 }
 
@@ -91,7 +90,7 @@ priv fn is_trusted_git_pointer(cur: str, dot_git: str, git_dir: str) -> bool nee
     if read_small_text(join_path(git_dir, "gitdir")) is .Some(back) {
         let back_real = git_realpath(back) ?? back
         let dot_real = git_realpath(dot_git) ?? dot_git
-        if back_real == dot_real { return true }
+        if same_path(back_real, dot_real) { return true }
     }
     // Legitimate submodule: `<git_dir>` lives inside an ancestor's `.git/modules/`.
     let anc = folder(cur)
@@ -121,7 +120,7 @@ priv fn resolve_git_dirs(canonical: str) -> Option<GitDirs> needs { Native, Disk
             let expected_dot = join_path(cur_real, ".git")
             let dot_real = git_realpath(dot_git) ?? ""
             // Refuse a `.git` symlink that points elsewhere.
-            if dot_real != expected_dot { return .None }
+            if !same_path(dot_real, expected_dot) { return .None }
             // Check whether `.git` is a gitdir pointer file (worktree/submodule) or a directory.
             let git_dir = if read_small_text(dot_git) is .Some(content) {
                 if content.starts_with("gitdir: ") {
@@ -229,14 +228,19 @@ priv fn trim_trailing_newlines(bytes: [u8]) -> str {
 
 priv fn relative_to_root(root: str, canonical: str) -> Option<str> {
     if root.is_empty() { return .None }
-    let clean_root = if root.ends_with("/") && root.len() > 1 { root[0..root.len() - 1] } else { root }
-    if !canonical.starts_with(clean_root) { return .None }
-    if canonical.len() <= clean_root.len() { return .None }
-    let rest = if clean_root == "/" {
-        canonical[1..canonical.len()]
+    let root_n = norm_win_path(root)
+    let canon_n = norm_win_path(canonical)
+    let is_drive_root = root_n.len() == 3 && drive_path(root_n)
+    let clean_root = if root_n.ends_with("/") && root_n.len() > 1 && !is_drive_root {
+        root_n[0..root_n.len() - 1]
+    } else { root_n }
+    if !canon_n.starts_with(clean_root) { return .None }
+    if canon_n.len() <= clean_root.len() { return .None }
+    let rest = if clean_root == "/" || is_drive_root {
+        canon_n[clean_root.len()..canon_n.len()]
     } else {
-        if canonical.byte(clean_root.len()) != '/' { return .None }
-        canonical[clean_root.len() + 1..canonical.len()]
+        if canon_n.byte(clean_root.len()) != '/' { return .None }
+        canon_n[clean_root.len() + 1..canon_n.len()]
     }
     if rest.is_empty() || rest == ".." || rest.starts_with("../") || rest.starts_with("/") { return .None }
     if rest == ".git" || rest.starts_with(".git/") { return .None }
@@ -250,7 +254,7 @@ pub fn read_git_head_with(canonical: str, prog: str, timeout_ms: u64, max_bytes:
     let dir = folder(canonical)
     let base = basename_of(canonical)
     // Reject files directly inside a `.git` folder before spawning git.
-    if canonical.contains("/.git/") || base == ".git" {
+    if canonical.contains("/.git/") || canonical.contains("\\.git\\") || base == ".git" {
         return .Unavailable("This file is outside the Git repository.")
     }
     // Validate the enclosing `.git` directory/pointer before spawning git so hostile `.git`

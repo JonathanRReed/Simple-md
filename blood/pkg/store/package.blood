@@ -7,7 +7,7 @@ Package {
     ffi: Ffi {
         symbols: ["smd_*"]
         macos: Link { c_sources: ["native/files.c", "native/git.c"] }
-        linux: Link { c_sources: ["native/linux.c"] }
-        windows: Link { c_sources: ["native/windows.c"] }
+        linux: Link { c_sources: ["native/linux.c", "native/git.c"] }
+        windows: Link { c_sources: ["native/windows.c", "native/git_windows.c"] }
     }
 }

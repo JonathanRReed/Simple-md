@@ -42,8 +42,13 @@ int64_t smd_stat_stamp(const char *s, size_t n, char *out, size_t cap) {
     struct stat st;
     if (!copy_cstr(p, sizeof p, s, n)) return -8;
     if (stat(p, &st)) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+#ifdef __APPLE__
     int64_t mns = (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
     int64_t cns = (int64_t)st.st_ctimespec.tv_sec * 1000000000LL + st.st_ctimespec.tv_nsec;
+#else
+    int64_t mns = (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+    int64_t cns = (int64_t)st.st_ctim.tv_sec * 1000000000LL + st.st_ctim.tv_nsec;
+#endif
     int written = snprintf(out, cap, "%llu:%llu:%u:%lld:%lld:%lld",
         (unsigned long long)st.st_dev, (unsigned long long)st.st_ino,
         (unsigned)st.st_uid, (long long)st.st_size, (long long)mns, (long long)cns);

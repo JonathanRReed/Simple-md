@@ -5,7 +5,7 @@ ir=${1:-build/windows-app}
 exe=${2:-build/simplemd.exe}
 mkdir -p "$exe.obj"
 objects=()
-for file in app/windows/*.c app/windows/*.cpp pkg/store/native/windows.c; do
+for file in app/windows/*.c app/windows/*.cpp pkg/store/native/windows.c pkg/store/native/git_windows.c; do
     obj="$exe.obj/${file##*/}.o"
     objects+=("$obj")
     if [[ $file == *.c ]]; then
@@ -14,4 +14,4 @@ for file in app/windows/*.c app/windows/*.cpp pkg/store/native/windows.c; do
         x86_64-w64-mingw32-g++ -std=c++17 -I"$curl/include" -O2 -Wall -Werror -c "$file" -o "$obj"
     fi
 done
-SIMPLEMD_APP_RESOURCES=1 "$(dirname "$0")/link" "$ir" "$exe" "${objects[@]}" -mwindows "$curl/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -ldwrite -lole32 -lwindowscodecs -lshlwapi -lgdi32 -luuid
+SIMPLEMD_APP_RESOURCES=1 "$(dirname "$0")/link" "$ir" "$exe" "${objects[@]}" -mwindows "$curl/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -ldwrite -lole32 -lwindowscodecs -lshlwapi -lgdi32 -luuid -ladvapi32

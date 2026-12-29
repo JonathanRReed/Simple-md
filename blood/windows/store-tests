@@ -135,24 +135,29 @@ def build_suite(target: str):
         cwd=ws,
     )
     win_obj = work / "windows.o"
-    subprocess.run(
-        [
-            "clang-18",
-            "--target=x86_64-w64-windows-gnu",
-            "-std=gnu17",
-            "-O2",
-            "-Wall",
-            "-Werror",
-            "-c",
-            str(root / "pkg/store/native/windows.c"),
-            "-o",
-            str(win_obj),
-        ],
-        check=True,
-    )
+    git_obj = work / "git_windows.o"
+    for src, obj in (
+        (root / "pkg/store/native/windows.c", win_obj),
+        (root / "pkg/store/native/git_windows.c", git_obj),
+    ):
+        subprocess.run(
+            [
+                "clang-18",
+                "--target=x86_64-w64-windows-gnu",
+                "-std=gnu17",
+                "-O2",
+                "-Wall",
+                "-Werror",
+                "-c",
+                str(src),
+                "-o",
+                str(obj),
+            ],
+            check=True,
+        )
     exe = work / f"{target}-tests.exe"
     subprocess.run(
-        [str(root / "windows/link"), str(ir), str(exe), str(win_obj), "-ladvapi32"],
+        [str(root / "windows/link"), str(ir), str(exe), str(win_obj), str(git_obj), "-ladvapi32"],
         check=True,
         cwd=root,
     )
@@ -180,9 +185,11 @@ def build_bench():
         cwd=root / "pkg/store/bench",
     )
     win_obj = work / "windows.o"
+    git_obj = work / "git_windows.o"
     par_obj = work / "parent_windows.o"
     for src, obj in (
         (root / "pkg/store/native/windows.c", win_obj),
+        (root / "pkg/store/native/git_windows.c", git_obj),
         (root / "pkg/store/bench/native/parent_windows.c", par_obj),
     ):
         subprocess.run(
@@ -202,7 +209,7 @@ def build_bench():
         )
     exe = work / "storebench.exe"
     subprocess.run(
-        [str(root / "windows/link"), str(ir), str(exe), str(win_obj), str(par_obj), "-ladvapi32"],
+        [str(root / "windows/link"), str(ir), str(exe), str(win_obj), str(git_obj), str(par_obj), "-ladvapi32"],
         check=True,
         cwd=root,
     )

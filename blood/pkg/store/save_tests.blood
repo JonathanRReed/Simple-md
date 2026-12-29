@@ -344,66 +344,79 @@ test "a clean read-only UTF-8 file can move without writing its contents" {
         let path = "$root/readonly.md"
         let exact = "﻿heading\r\nline\rlast"
         std.sys.write_text(path, exact)?
-        run("chmod", ["444", path.clone()])?
+        if std.os.target_os() == 2u8 { run("attrib", ["+R", path.replace("/", "\\")])? }
+        else { run("chmod", ["444", path.clone()])? }
         let base = open(open(path)?.resolved)?
         assert base.id.writable == 0
         let moved = relocate(base, "$root/moved.md")?
         assert moved.bytes == std.bytes.of_str(exact)
-        assert moved.id.inode == base.id.inode && moved.id.mode == 292
+        assert moved.id.inode == base.id.inode && (std.os.target_os() == 2u8 || moved.id.mode == 292)
         assert (try open(path)) is .Err(.Missing)
         // A symlink or invalid UTF-8 file is still refused.
         let bad = "$root/bad.md"
         std.sys.Fs.write(bad, [255u8, 254, 65, 0])?
         assert (try relocate(open(open(bad)?.resolved)?, "$root/bad2.md")) is .Err(.Encoding)
-        let link = "$root/link.md"
-        run("ln", ["-s", moved.resolved.clone(), link.clone()])?
-        assert (try relocate(open(link)?, "$root/link2.md")) is .Err(.Unsupported)
-        // A uchg-locked file is refused with ReadOnly and stays intact.
-        let locked = "$root/locked.md"
-        std.sys.write_text(locked, "locked-text")?
-        run("chflags", ["uchg", locked.clone()])?
-        let base_locked = open(open(locked)?.resolved)?
-        let res_locked = try relocate(base_locked, "$root/locked2.md")
-        run("chflags", ["nouchg", locked.clone()])?
-        assert res_locked is .Err(.ReadOnly)
-        assert open(locked)?.bytes == std.bytes.of_str("locked-text")
-        assert (try open("$root/locked2.md")) is .Err(.Missing)
-        // Read-only source or target parent directory refuses move of a 0444 file.
-        let ro_src = "$root/ro-src"
-        let ro_dst = "$root/ro-dst"
-        std.sys.Fs.make_dir_all(ro_src)?
-        std.sys.Fs.make_dir_all(ro_dst)?
-        let f_src = "$ro_src/a.md"
-        std.sys.write_text(f_src, "dir-ro")?
-        run("chmod", ["444", f_src.clone()])?
-        let b_src = open(open(f_src)?.resolved)?
-        run("chmod", ["500", ro_src.clone()])?
-        let r_src = try relocate(b_src, "$root/a-out.md")
-        run("chmod", ["700", ro_src.clone()])?
-        run("chmod", ["600", f_src.clone()])?
-        assert r_src is .Err(.ReadOnly) && open(f_src)?.bytes == std.bytes.of_str("dir-ro")
-        let f_dst = "$root/b.md"
-        std.sys.write_text(f_dst, "dst-ro")?
-        run("chmod", ["444", f_dst.clone()])?
-        let b_dst = open(open(f_dst)?.resolved)?
-        run("chmod", ["500", ro_dst.clone()])?
-        let r_dst = try relocate(b_dst, "$ro_dst/b.md")
-        run("chmod", ["700", ro_dst.clone()])?
-        run("chmod", ["600", f_dst.clone()])?
-        assert r_dst is .Err(.ReadOnly) && open(f_dst)?.bytes == std.bytes.of_str("dst-ro")
-        // Case-only rename of a 0444 file preserves mode, inode, and bytes, and occupied target is refused.
+        if std.os.target_os() != 2u8 {
+            let link = "$root/link.md"
+            run("ln", ["-s", moved.resolved.clone(), link.clone()])?
+            assert (try relocate(open(link)?, "$root/link2.md")) is .Err(.Unsupported)
+        }
+        // A uchg-locked file is refused with ReadOnly and stays intact (macOS).
+        if std.os.target_os() == 1u8 {
+            let locked = "$root/locked.md"
+            std.sys.write_text(locked, "locked-text")?
+            run("chflags", ["uchg", locked.clone()])?
+            let base_locked = open(open(locked)?.resolved)?
+            let res_locked = try relocate(base_locked, "$root/locked2.md")
+            run("chflags", ["nouchg", locked.clone()])?
+            assert res_locked is .Err(.ReadOnly)
+            assert open(locked)?.bytes == std.bytes.of_str("locked-text")
+            assert (try open("$root/locked2.md")) is .Err(.Missing)
+        }
+        // Read-only source or target parent directory refuses move of a 0444 file (POSIX).
+        if std.os.target_os() != 2u8 {
+            let ro_src = "$root/ro-src"
+            let ro_dst = "$root/ro-dst"
+            std.sys.Fs.make_dir_all(ro_src)?
+            std.sys.Fs.make_dir_all(ro_dst)?
+            let f_src = "$ro_src/a.md"
+            std.sys.write_text(f_src, "dir-ro")?
+            run("chmod", ["444", f_src.clone()])?
+            let b_src = open(open(f_src)?.resolved)?
+            run("chmod", ["500", ro_src.clone()])?
+            let r_src = try relocate(b_src, "$root/a-out.md")
+            run("chmod", ["700", ro_src.clone()])?
+            run("chmod", ["600", f_src.clone()])?
+            assert r_src is .Err(.ReadOnly) && open(f_src)?.bytes == std.bytes.of_str("dir-ro")
+            let f_dst = "$root/b.md"
+            std.sys.write_text(f_dst, "dst-ro")?
+            run("chmod", ["444", f_dst.clone()])?
+            let b_dst = open(open(f_dst)?.resolved)?
+            run("chmod", ["500", ro_dst.clone()])?
+            let r_dst = try relocate(b_dst, "$ro_dst/b.md")
+            run("chmod", ["700", ro_dst.clone()])?
+            run("chmod", ["600", f_dst.clone()])?
+            assert r_dst is .Err(.ReadOnly) && open(f_dst)?.bytes == std.bytes.of_str("dst-ro")
+        }
+        // Case-only rename of a read-only file preserves mode, inode, and bytes, and occupied target is refused.
         let case_src = "$root/case.md"
         std.sys.write_text(case_src, "case-ro")?
-        run("chmod", ["444", case_src.clone()])?
+        if std.os.target_os() == 2u8 { run("attrib", ["+R", case_src.replace("/", "\\")])? }
+        else { run("chmod", ["444", case_src.clone()])? }
         let b_case = open(open(case_src)?.resolved)?
         let m_case = relocate(b_case, "$root/Case.md")?
-        assert m_case.resolved.ends_with("/Case.md") && m_case.id.mode == 292 && m_case.id.inode == b_case.id.inode
+        assert m_case.resolved.ends_with("/Case.md") && (std.os.target_os() == 2u8 || m_case.id.mode == 292) && m_case.id.inode == b_case.id.inode
         let occ = "$root/occ.md"
         std.sys.write_text(occ, "keep-occ")?
         let r_occ = try relocate(m_case, occ)
-        run("chmod", ["600", "$root/Case.md"])?
+        if std.os.target_os() == 2u8 {
+            run("attrib", ["-R", "$root/Case.md".replace("/", "\\")])?
+            run("attrib", ["-R", moved.resolved.replace("/", "\\")])?
+        } else {
+            run("chmod", ["600", "$root/Case.md"])?
+            run("chmod", ["600", moved.resolved.clone()])?
+        }
         assert r_occ is .Err(.Occupied) && open(occ)?.bytes == std.bytes.of_str("keep-occ")
-        run("chmod", ["600", moved.resolved.clone()])?
     }
 }
 

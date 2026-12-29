@@ -272,17 +272,29 @@ test "permission-only changes update read_only in both directions and restore sa
             let worker = fork { w.save_files() }
             defer std.tasks.Task.join_ok(move worker)
             defer w.finish()
-            let c1 = std.sys.command("chmod")
-            for a in ["444", path.clone()] { std.sys.arg(mut c1, a) }
-            let _ = std.sys.Process.run(c1)?
+            if std.os.target_os() == 2u8 {
+                let c1 = std.sys.command("attrib")
+                for a in ["+R", path.replace("/", "\\")] { std.sys.arg(mut c1, a) }
+                let _ = std.sys.Process.run(c1)?
+            } else {
+                let c1 = std.sys.command("chmod")
+                for a in ["444", path.clone()] { std.sys.arg(mut c1, a) }
+                let _ = std.sys.Process.run(c1)?
+            }
             assert s.check_disk(w)
             let _ = s.outside(w, 10, true)?
             assert s.read_only() && s.saved()
             let _ = s.insert("after", .Other, 20)?
             assert s.save(w, 30, "") && s.receive(w, true) && s.failure == .Some(.ReadOnly)
-            let c2 = std.sys.command("chmod")
-            for a in ["644", path.clone()] { std.sys.arg(mut c2, a) }
-            let _ = std.sys.Process.run(c2)?
+            if std.os.target_os() == 2u8 {
+                let c2 = std.sys.command("attrib")
+                for a in ["-R", path.replace("/", "\\")] { std.sys.arg(mut c2, a) }
+                let _ = std.sys.Process.run(c2)?
+            } else {
+                let c2 = std.sys.command("chmod")
+                for a in ["644", path.clone()] { std.sys.arg(mut c2, a) }
+                let _ = std.sys.Process.run(c2)?
+            }
             assert s.check_disk(w)
             let _ = s.outside(w, 40, true)?
             assert !s.read_only() && s.failure is .None
