@@ -24,8 +24,8 @@ with tempfile.TemporaryDirectory() as tmp:
         guard = root / "guard"
         guard.mkdir(parents=True)
         first, gone, south = guard / "Atlas.md", guard / "Gone.md", guard / "South.md"
-        first.write_text("[Gone](Gone.md)\n", encoding="utf-8")
-        gone.write_text("Gone body\n\n[South](South.md)\n", encoding="utf-8")
+        first.write_bytes(b"[Gone](Gone.md)\n")
+        gone.write_bytes(b"Gone body\n\n[South](South.md)\n")
         south.write_text("South body", encoding="utf-8")
         ready = root / "ready.png"
         steps = root / "steps"

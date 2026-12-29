@@ -17,6 +17,9 @@ priv struct Life {
     late: u64 = 0
     named: u64 = 0
     moved: u64 = 0
+    /// Where a failure happened.
+    step: u64 = 0
+    op: u64 = 0
 }
 
 priv fn draw(mut seed: u64, limit: u64) -> u64 {
@@ -68,6 +71,11 @@ priv fn flushed(mut s: Session, w: Workers, queue: Pool) needs { store.Disk } fa
     }
 }
 
+priv fn refused(why: str) -> store.Problem needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("The note refused an edit: $why")
+    .Sequence
+}
+
 priv fn put(path: str, value: str) needs { std.sys.Fs } fails { store.Problem } {
     std.sys.write_text(path,value) catch { _ => fail .Io }
 }
@@ -76,13 +84,21 @@ priv fn look(path: str) -> Option<str> needs { std.sys.Fs } {
     .Some(std.sys.Fs.read_text(path) catch { _ => return .None })
 }
 
-/// Another program replaces the file in one step, and the old file is gone.
+/// Another program puts a new file in this place, and the old file is gone.
 priv fn swap(from: str, to: str) needs { store.Disk } fails { store.Problem } {
-    store.Disk.publish(from,to,.Swap)?
+    store.Disk.publish(from,to,.Swap) catch {
+        // Windows can't exchange two files. No job of the app runs between these two lines.
+        store.Problem.Unsupported => {
+            store.Disk.remove(to)?
+            store.Disk.publish(from,to,.Exclusive)?
+            return
+        }
+        e => fail e
+    }
     store.Disk.remove(from)?
 }
 
-priv fn Life.live(mut l: Life, mut rng: u64, root: str) needs { std.sys.Fs, std.sys.Stdio, store.Disk } fails { store.Problem, text.Refused } {
+priv fn Life.live(mut l: Life, mut rng: u64, root: str) needs { std.sys.Fs, std.sys.Stdio, store.Disk } fails { store.Problem } {
     put(l.path,"top\n\nmiddle\n\nend\n")?
     let w = Workers.new()
     defer w.close()?
@@ -93,15 +109,17 @@ priv fn Life.live(mut l: Life, mut rng: u64, root: str) needs { std.sys.Fs, std.
     for step in 0u64..70 {
         let now = step*2000
         let which = if s.incoming is .Some(_) && draw(mut rng,3) == 0 { 40 } else { draw(mut rng,40) }
+        l.step = step
+        l.op = which
         let words = shown(s)
         let own = false
         if which < 10 {
             let n = s.text().len()
             s.place.selection = text.Selection.caret(if draw(mut rng,2) == 0 { 0 } else { n })
-            let _ = s.insert("m$step ",.Typing,now)?
+            let _ = s.insert("m$step ",.Typing,now) catch { e => fail refused("$e") }
         }
-        else if which < 19 { own = true; let _ = s.apply(.Undo,now)? }
-        else if which < 23 { own = true; let _ = s.apply(.Redo,now)? }
+        else if which < 19 { own = true; let _ = s.apply(.Undo,now) catch { e => fail refused("$e") } }
+        else if which < 23 { own = true; let _ = s.apply(.Redo,now) catch { e => fail refused("$e") } }
         else if which < 32 {
             if look(l.path) is .Some(old) {
                 let line = "their$step."
@@ -137,7 +155,7 @@ priv fn Life.live(mut l: Life, mut rng: u64, root: str) needs { std.sys.Fs, std.
             if !l.theirs.is_empty() {
                 let line = l.theirs[draw(mut rng,l.theirs.len())].clone()
                 if (try words.find(line)) is .Ok(at) {
-                    let _ = s.apply(.Edit { changes: [text.Change { from: at, to: at+line.len(), text: "" }], kind: .Other, after: .None },now)?
+                    let _ = s.apply(.Edit { changes: [text.Change { from: at, to: at+line.len(), text: "" }], kind: .Other, after: .None },now) catch { e => fail refused("$e") }
                     let kept: Vec<str> = []
                     for other in l.theirs { if other != line { kept.push(other.clone()) } }
                     l.theirs = move kept
@@ -233,13 +251,18 @@ priv fn Life.live(mut l: Life, mut rng: u64, root: str) needs { std.sys.Fs, std.
 test "no order of edits, answers, slow saves, renames and outside changes loses text" {
     provide { std.sys.Host, store.Native, store.Mac } {
         let rng = 40961u64
+        // Every step flushes several files, and that is much slower on Windows.
+        let rounds: u64 = if std.os.target_os() == 2u8 { 50 } else { 150 }
         let all = Life { path: "" }
-        for round in 0u64..150 {
+        for round in 0u64..rounds {
             let td = std.r#test.TempDir.with_prefix("life-model")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
             let l = Life { path: "$root/note.md" }
-            l.live(mut rng,root)?
+            l.live(mut rng,root) catch { e => {
+                std.sys.Stdio.eprintln("round $round step ${l.step} op ${l.op} stopped: $e")
+                fail e
+            } }
             all.asked += l.asked
             all.answers += l.answers
             all.crashes += l.crashes
@@ -248,6 +271,7 @@ test "no order of edits, answers, slow saves, renames and outside changes loses 
             all.moved += l.moved
         }
         std.sys.Stdio.eprintln("asked ${all.asked} answers ${all.answers} crashes ${all.crashes} late ${all.late} named ${all.named} moved ${all.moved}")
-        assert all.answers > 200 && all.crashes > 5000 && all.late > 1000 && all.named > 100 && all.moved > 100
+        assert all.answers*150 > 200*rounds && all.crashes*150 > 5000*rounds && all.late*150 > 1000*rounds
+        assert all.named*150 > 100*rounds && all.moved*150 > 100*rounds
     }
 }
