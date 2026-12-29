@@ -116,7 +116,19 @@ with tempfile.TemporaryDirectory() as tmp:
             accent_hits += 1
     assert accent_hits >= 4, f"Expected system accent 0xc04012 on focus ring, got {accent_hits} hits"
 
-    # 4. CFG-133 (fractional rendering) & CFG-139 (Settings command 97 in headless drive).
+    # 4. CFG-10 (every invalid line listed with line numbers in headless Settings details),
+    #    CFG-133 (fractional rendering) & CFG-139 (Settings command 97 in headless drive).
+    home10 = root / "cfg10"
+    home10.mkdir()
+    (home10 / "config").write_text(
+        "autosave = maybe\nreading-font-size = 19\nbroken\nvim = nope\n"
+    )
+    run_drive(home10, [
+        f"open {notes}/Alpha.md",
+        "notice-is 3 config problems. Line 1: Expected true or false for autosave.",
+        "config-details 3 config problems. Line 1: Expected true or false for autosave. | Line 3: Expected key = value. | Line 4: Expected true or false for vim.",
+    ])
+
     home133 = root / "cfg133"
     home133.mkdir()
     (home133 / "config").write_text(
@@ -155,4 +167,4 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "612 x 792" in subprocess.check_output(["pdfinfo", pdf_letter], text=True)
     assert not (fake_home / ".config").exists()
 
-print("Headless CFG proof passed (CFG-03, CFG-17, CFG-20, CFG-53, CFG-118, CFG-133, CFG-139)")
+print("Headless CFG proof passed (CFG-03, CFG-10, CFG-17, CFG-20, CFG-53, CFG-118, CFG-133, CFG-139)")
