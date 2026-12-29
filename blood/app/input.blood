@@ -1352,7 +1352,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     }
     if tag == SECTION || tag == OUTLINE_SECTION {
         if !p.ready || p.part || p.editor.client != 0 { return }
-        let i = paper_of(papers,p.id) ?? { return }
+        let i = paper_of(papers,p.reader_id()) ?? { return }
         let at = p.page.source_of(p.page.reading().0)
         if tag == OUTLINE_SECTION {
             let picked = std.mem.take(mut p.outline.context) ?? { return }
