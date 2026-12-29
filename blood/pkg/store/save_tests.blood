@@ -553,3 +553,27 @@ test "long paths beyond 1024 bytes open, save, watch and journal on Linux and Wi
         assert draft.path == path && draft.doc.text().bytes(0, 10) == std.bytes.of_str("deeper")
     }
 }
+
+test "tracked descriptor table grows beyond 128 entries for elsewhere checks on Linux" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-track-grow")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let fds: Vec<i32> = []
+        let target_file: Option<File> = .None
+        for i in 0u64..140 {
+            let p = "$root/f$i.md"
+            std.sys.write_text(p, "a")?
+            let f = open(p)?
+            let fd = Disk.track(f.clone())?
+            fds.push(fd)
+            if i == 135 { target_file = .Some(move f) }
+        }
+        defer { for i in 0..fds.len() { let _ = try Disk.close(fds[i]) } }
+        let .Some(f135) = move target_file else { assert false; return }
+        assert Disk.elsewhere(f135)
+        Disk.remove(f135.path)?
+        assert !Disk.elsewhere(f135)
+    }
+}
