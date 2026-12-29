@@ -28,10 +28,10 @@ stay distinct in a narrow window.
 | Open external links (`http`/`https`/`mailto`) & Show in folder | Yes | Yes (`xdg` / `FileManager1`) | Yes (`ShellExecuteW` / Explorer select) |
 | Drag-and-drop files & images, clipboard (plain + rich HTML), Find & Replace | Yes | Yes (literal replace) | Yes (literal replace) |
 | Spelling | Yes (NSSpellChecker + autocorrect) | Yes (Enchant, no autocorrect) | Yes (Win32 SpellChecker / word list, no autocorrect) |
-| Go to Line dialog (`sm_edit_prompt`) | Yes | Yes (GTK dialog) | Not built (returns unavailable) |
-| Share menu (`sm_share`) | Yes (AppKit Share Sheet) | Yes (`xdg-desktop-portal` Email) | Not built (returns unavailable) |
+| Go to Line dialog (`sm_edit_prompt`) | Yes | Yes (GTK dialog) | Yes (Ctrl+G, Enter or Escape) |
+| Share menu (`sm_share`) | Yes (AppKit Share Sheet) | Yes (`xdg-desktop-portal` Email) | Saved local files on systems with the Windows Share sheet. The live sheet still needs a Windows check. |
 | System Dictionary lookup (`sm_look_up`) | Yes (AppKit Look Up) | Unavailable (macOS-only service) | Unavailable (macOS-only service) |
-| Finder Quick Look preview & thumbnail, macOS Dock / status menu | Yes | Status icon (GTK tray); no Finder/Dock | No Finder/Dock/tray status icon |
+| Finder Quick Look preview & thumbnail, macOS Dock / status menu | Yes | GTK status icon. No Finder or Dock. | Optional notification icon and menu. No Finder or Dock. |
 | Native focus ring on note | Thin, keyboard-only (Tab / keyboard Read) | Thin, keyboard-only (Tab / keyboard Read) | Thin, keyboard-only (Tab / keyboard Read) |
 
 ## Mac
@@ -113,8 +113,20 @@ process tree on timeout or overflow, and the same mandatory hardening
 flags as macOS and Linux.
 
 The editor exposes UTF-16 text ranges to UI Automation and accepts IME
-composition via IMM32 and TSF. Go to Line (`sm_edit_prompt`), Share
-(`sm_share`), and Dictionary (`sm_look_up`) are not built on Windows.
+composition via IMM32 and TSF. Ctrl+G opens Go to Line. In the editor's
+Find field it advances to the next match. F3 also finds the next match.
+In Settings, turn on Status icon to put SimpleMD beside the clock.
+Click the icon to hide or reveal the window. Right-click for the menu.
+
+[Windows supports sending from unpackaged Win32 apps](https://learn.microsoft.com/en-us/windows/apps/develop/windows-integration/integrate-sharesheet-send).
+SimpleMD uses `IDataTransferManagerInterop` with the current window and
+passes one [shell file object](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-idataobjectprovider-setdataobject).
+It doesn't register a receiving app or require an account. The context
+menu offers Share for a saved file when the service is available.
+Save edits first. Wine tests cover the shell object and a simulated
+request. They can't confirm delivery through the Windows Share sheet.
+
+Windows has no equivalent of the Mac Dictionary action in this build.
 Hands-on tests on physical Windows 10/11 machines are still needed for
 real IME candidate windows, Narrator, per-monitor DPI, and physical
 printers.
@@ -123,7 +135,10 @@ printers.
 
 Both Linux and Windows share [app/shared](app/shared) for picture
 storage (128 MiB bank), image budgets, page coordinates, progress
-deadlines, reader labels, settings definitions, and project filters.
+deadlines, reader labels, settings controls, and project filters.
+Settings uses 28-point controls on both desktops. In short windows,
+Previous and Next page through the rows. The Up and Down keys follow
+the selected row across pages.
 The fallback directory walk stops at 20,000 entries or six levels and
 skips hidden directories and links.
 
