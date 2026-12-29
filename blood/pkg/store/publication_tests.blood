@@ -334,10 +334,11 @@ test "a pre-swap conflict removes the temporary file and a post-swap conflict si
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
+        let expected_path = base.resolved.clone()
         match try save(base, shot) {
             .Err(.Conflict(kept)) => {
                 // The staging file was removed, so Conflict must name the existing target, not a deleted path.
-                assert kept == path
+                assert kept == expected_path
                 assert open(kept)?.bytes == std.bytes.of_str("external edit")
             }
             _ => assert false
@@ -375,7 +376,8 @@ test "a pre-swap conflict removes the temporary file and a post-swap conflict si
         name.push(".md")
         let path = "$root/$name"
         std.sys.write_text(path, "before")?
-        let tmp = "$root/simplemd-conflict-42"
+        let want = if std.os.target_os() == 2u8 { "simplemd-old-42" } else { "simplemd-conflict-42" }
+        let tmp = "$root/$want"
         std.sys.write_text("$tmp.other", "foreign")?
         let d = text.Document.open(std.bytes.of_str("after"), text.Options {})?
         defer d.close()
@@ -383,8 +385,8 @@ test "a pre-swap conflict removes the temporary file and a post-swap conflict si
         defer shot.close()
         match try save(open(path)?, shot) {
             .Err(.Conflict(kept)) => {
-                let tail = kept[root.len() + 1..kept.len()]
-                assert tail.len() <= 255 && tail == "simplemd-conflict-42"
+                let tail = basename_of(kept)
+                assert tail.len() <= 255 && tail == want
             }
             _ => assert false
         }
