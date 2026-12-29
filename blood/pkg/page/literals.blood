@@ -146,6 +146,7 @@ pub struct Include {
     pub symbol: str = ""
     pub url: str = ""
     doc_kind: str = ""
+    display: str = ""
     pub tag: str = ""
     before: Option<str> = .None
     after: str = ""
@@ -192,7 +193,7 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
         }
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
             if f.components.includes[i].binding!=item.binding || f.components.includes[i].area!=item.area ||
-                f.components.includes[i].symbol!=item.symbol || f.components.includes[i].doc_kind!=item.doc_kind { continue }
+                f.components.includes[i].symbol!=item.symbol || f.components.includes[i].doc_kind!=item.doc_kind || f.components.includes[i].display!=item.display { continue }
             if item.binding!="" {
                 f.components.includes[i].data=item.data.clone()
                 item.data.for_each { key,value => f.components.values.insert(key.clone(),value.clone()) }

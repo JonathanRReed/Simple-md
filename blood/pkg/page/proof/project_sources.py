@@ -92,10 +92,11 @@ export namespace Trip {
 """)
     refs = ["Trip:class", "Trip.book:member(1)", "Trip#book:member(1)", "Trip.Settings:interface"]
     raw = "\n\n".join(f'<DocBlock canonicalReference="@local/guide!{ref}" />' for ref in refs)
+    raw = raw.replace('Trip.book:member(1)"', 'Trip.book:member(1)" displayName="Trip.reserve"')
     a = render("descriptions", raw + '\n\n<FunctionDetails canonicalReference="@local/guide!Trip.wrong:member(1)" />')
     text = a.text_content()
     pos = 0
-    for word in ["Journeys by train.", "const t = new Trip()", "Book from a station.", "Book this ticket.", "Ticket preferences.", "A valid city."]:
+    for word in ["Journeys by train.", "const t = new Trip()", "Trip.reserve", "Book from a station.", "Book this ticket.", "Ticket preferences.", "A valid city."]:
         assert word in text[pos:], (word, text[:420])
         pos = text.index(word, pos) + len(word)
     assert a.xpath(".//strong[text()='train']") and a.xpath(".//pre/code")

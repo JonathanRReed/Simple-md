@@ -423,7 +423,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let imported=out.files.lookup(r.name) ?? label.file.clone()
         if out.includes.len()<32 && (r.name=="DocBlock" || r.name=="FunctionDetails" || r.name=="InterfaceDetails") && source[r.end-2]=='/' {
             let (tag,_)=read_tag(source[r.start..r.end])
-            if api_request(tag.get("canonicalreference"),r.start,r.end-r.start) is .Some(request) {
+            if api_request(tag.get("canonicalreference"),r.start,r.end-r.start,tag.get("displayname")) is .Some(request) {
                 out.by_start.insert(r.start,out.includes.len())
                 out.includes.push(move request)
                 out.cuts.push(r.start)

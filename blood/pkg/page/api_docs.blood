@@ -2,7 +2,7 @@ namespace page
 
 // The module and qualified symbol are identifiers, not filesystem paths.
 // Only the worker translates this key to a short list of local source files.
-fn api_request(reference: str,at: u64,extent: u64) -> Option<Include> {
+fn api_request(reference: str,at: u64,extent: u64,display: str = "") -> Option<Include> {
     if reference.len()>384 { return .None }
     let bang=reference.find("!") ?? { return .None }
     let colon=reference.find(":") ?? { return .None }
@@ -28,7 +28,14 @@ fn api_request(reference: str,at: u64,extent: u64) -> Option<Include> {
         let i=0u64
         if part=="" || word(std.bytes.of_str(part),mut i)!=part { return .None }
     }
-    .Some(Include { at,extent,file:"$path${parts[0]}",area:"api",symbol:symbol.clone(),doc_kind:kind.clone() })
+    let title=display!="" && display.len()<=192
+    for b in std.bytes.of_str(display) {
+        if !letter(b) && !(b>='0' && b<='9') && b!='.' && b!='_' && b!='$' && b!='#' && b!=' ' {
+            title=false
+            break
+        }
+    }
+    .Some(Include { at,extent,display:if title { display.clone() } else { symbol.clone() },file:"$path${parts[0]}",area:"api",symbol:symbol.clone(),doc_kind:kind.clone() })
 }
 
 priv fn declaration(line: str) -> (str,str) {
@@ -109,7 +116,7 @@ pub fn Include.documentation(item: Include,source: str) -> str {
         let (kind,name)=declaration(line)
         if kind=="class" || kind=="namespace" && scope=="" { scope=name.clone() }
         if pending!="" && kind==want && name==target && (parts.len()==1 || scope==owner) {
-            result="### ${item.symbol}\n\n$pending"
+            result="### ${item.display}\n\n$pending"
             if kind!="interface" || line.ends_with("{}") { break }
             fields=true
         }
