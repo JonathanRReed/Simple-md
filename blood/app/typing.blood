@@ -332,7 +332,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
         }
         INSERT_IMAGE => {
             if s.path=="" || !p.editor.authorized || !allowed(o,s.path) || s.tracked() is .None {
-                return p.tell("Save the document before inserting an image.")
+                return p.tell_action("Save the document before inserting an image.")
             }
             let out: [u8;8192]=[0;8192]
             let n=Mac.image_path(folder_of(s.path),mut out)

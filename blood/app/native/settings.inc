@@ -79,6 +79,13 @@ uint32_t sm_default_action(uint32_t action) {
 
 @interface SmSettingsWindow : NSWindow
 @end
+static double stepperIncrement(NSInteger i) {
+    return (i==11 || i==23 || i==26) ? 5 : 1;
+}
+static double stepperMax(NSInteger i) {
+    return (i==11 || i==23 || i==26) ? 150 : i==28 ? 5 : i==27 ? 160 : (i==12 || i==24) ? 120 : 30;
+}
+
 @implementation SmSettingsWindow
 - (void)becomeKeyWindow {
     [super becomeKeyWindow];
@@ -358,9 +365,8 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
             [field.widthAnchor constraintLessThanOrEqualToConstant:346].active = YES;
         } else if (i==4 || i==11 || i==12 || i>=22) {
             NSStepper *step = [NSStepper new];
-            BOOL height=i==11 || i==23 || i==26;
-            step.maxValue = height ? 150 : i==28 ? 5 : i==27 ? 160 : (i==12 || i==24) ? 120 : 30;
-            step.increment = height ? 5 : 1;
+            step.maxValue = stepperMax(i);
+            step.increment = stepperIncrement(i);
             step.valueWraps = NO;
             field = step;
             _values[key] = [NSTextField labelWithString:@""];

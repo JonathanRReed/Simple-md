@@ -1001,6 +1001,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "menu-has-path" => return d.menu_for(k).has_path == (rest == "1")
         "feed-renders-max" => return d.office.feed.renders >= 1 && d.office.feed.renders <= n.to_u64()
+        "notice-ms-range" => {
+            let p: view Pane = d.panes[k]
+            if p.toast == "" || p.toast_until == 0 { return false }
+            let left = p.toast_until.saturating_sub(ui.WindowHost.now_ns()) / 1_000_000
+            return left >= n.to_u64() && left <= m.to_u64()
+        }
         "open-scheme" => {
             if !d.office.headless || d.office.guard=="" { return false }
             d.open_scheme(b,n.to_u64())

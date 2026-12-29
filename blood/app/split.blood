@@ -57,7 +57,7 @@ fn Desk.split_reader(mut d: Desk, k: u64, papers: Vec<Paper>, stacked: bool) nee
         d.panes[k].fit(papers)
         return
     }
-    d.panes[k].tell("Open a second document to split the window.")
+    d.panes[k].tell_action("Open a second document to split the window.")
 }
 
 fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {

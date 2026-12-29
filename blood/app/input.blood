@@ -16,6 +16,13 @@ pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
     p.dirty = true
 }
 
+pub fn Pane.tell_action(mut p: Pane, words: str) needs { ui.WindowHost } {
+    p.toast = words.clone()
+    p.announce=true
+    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,true)*1_000_000
+    p.dirty = true
+}
+
 /// Shows a document that came from a worker. `same` says that the text was there already.
 pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Option<(u64, f32)>, same: bool) needs { page.Shaper } {
     let picked: Option<(u64, u64)> = .None

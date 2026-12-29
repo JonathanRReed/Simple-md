@@ -53,6 +53,17 @@ int main(void) {
             assert([sysFiltered[i - 1] localizedStandardCompare:sysFiltered[i]] != NSOrderedDescending);
         }
         puts("Font locale ordering, exclusions, 16 MiB limit and 15s timeout constant passed (CFG-131)");
+
+        // CFG-133: Verify stepper increments (1 for sizes/widths/outline depth; 5 hundredths = 0.05 for line heights).
+        for (NSNumber *k in @[@4, @12, @22, @24, @25, @27, @28]) {
+            assert(stepperIncrement(k.integerValue) == 1.0);
+        }
+        for (NSNumber *k in @[@11, @23, @26]) {
+            assert(stepperIncrement(k.integerValue) == 5.0);
+            assert(stepperMax(k.integerValue) == 150.0);
+        }
+        assert(stepperMax(28) == 5.0);
+        puts("Stepper increments (1 for sizes/widths/depth, 0.05 for line heights) passed (CFG-133)");
     }
     return 0;
 }
