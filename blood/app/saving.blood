@@ -96,6 +96,7 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
         if id.writable != 0 && id.links == 1 { return false }
     }
     p.editor.commands.clear()
+    p.editor.allow_autosave = false
     if p.damaged || p.part || !p.ready || o.headless || (p.locked && !p.missing) { return true }
     let i = paper_of(papers,p.id) ?? { return true }
     let path = p.path.clone()

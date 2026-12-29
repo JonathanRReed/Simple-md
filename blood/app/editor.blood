@@ -87,9 +87,9 @@ fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
 
 fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
-    if p.locked { p.tell("Unlock review to edit this file."); p.editor.commands.clear(); p.editor.at = .None; return }
-    if p.part || (!p.path.is_empty() && !p.ready) { p.tell("Read only while loading."); p.editor.commands.clear(); return }
-    if p.path != "" && !p.editor.authorized { p.tell("Open this file directly to edit it."); p.editor.commands.clear(); return }
+    if p.locked { p.tell("Unlock review to edit this file."); p.editor.commands.clear(); p.editor.allow_autosave = false; p.editor.at = .None; return }
+    if p.part || (!p.path.is_empty() && !p.ready) { p.tell("Read only while loading."); p.editor.commands.clear(); p.editor.allow_autosave = false; return }
+    if p.path != "" && !p.editor.authorized { p.tell("Open this file directly to edit it."); p.editor.commands.clear(); p.editor.allow_autosave = false; return }
     let base: Option<store.File> = .None
     if !p.path.is_empty() {
         if !allowed(o,p.path) { fail .ReadOnly }
@@ -247,12 +247,13 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
         if p.locked && !p.editor.commands.is_empty() && !(p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) {
             p.editor.commands.clear()
+            p.editor.allow_autosave = false
             p.editor.at = .None
             p.tell("Unlock review to edit this file.")
         }
         if !p.selected && !p.editor.active { continue }
         if !p.editor.active && !p.editor.commands.is_empty() {
-            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
+            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); p.editor.allow_autosave = false; continue } }
         }
         if !p.editor.active { continue }
         if p.editor.client != 0 { p.paused_tail = false }
@@ -391,13 +392,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             }
             if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
         } else if p.editor.client != 0 {
+            let rev = s.rev()
             p.edit_command(mut s, mut o, tag, now)
             if tag == TASK && p.editor.allow_autosave {
                 p.editor.allow_autosave = false
-                s.allow_autosave()
+                if s.rev() != rev { s.allow_autosave() }
             }
         }
     }
+    p.editor.allow_autosave = false
     if s.saved() && s.path != "" { p.editor.authorized = true }
     if s.failure == .Some(.Busy) && !s.failed_destination() && p.check_at == 0 && !s.checking {
         p.check_at = (now + 150)*1_000_000

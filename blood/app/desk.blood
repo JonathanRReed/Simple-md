@@ -213,6 +213,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.changes = page.ChangesOnDisk {}
     p.missing = false
     p.locked = false
+    p.editor.allow_autosave = false
     p.launch_line = 0
     p.stdin_name = ""
     p.paused_tail = false
