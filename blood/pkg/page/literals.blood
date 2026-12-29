@@ -82,11 +82,37 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
+    // Keep absolute filesystem paths out of the reader. A site-root
+    // reference is resolved only by the project's descriptor walk.
+    let raw=path.ends_with("?raw")
+    let request=if raw { path[0..path.len()-4].clone() } else { path.clone() }
+    let file=if request.starts_with("./") { request[2..request.len()].clone() } else { request.clone() }
+    let leaf=file.clone()
+    let parent=file.starts_with("../")
+    let rooted=file.starts_with("/")
+    if rooted { leaf=file[1..file.len()].clone() }
+    else if parent {
+        let offset=0u64
+        while file[offset..file.len()].starts_with("../") { offset+=3 }
+        leaf=file[offset..file.len()].clone()
+    }
+    let safe=(rooted || parent || request.starts_with("./")) && !(parent && request.starts_with("./")) && !leaf.starts_with(".") && relative_asset(leaf)
     if types {
-        if path.starts_with("./") && path.ends_with(".ts") && relative_asset(path) && c.includes.len()<32 {
+        if safe && !raw && file.ends_with(".ts") && c.includes.len()<32 {
             c.by_start.insert(at,c.includes.len())
-            c.includes.push(Include { at,file:path[2..path.len()].clone(),area:"type",binding:name.clone() })
+            c.includes.push(Include { at,file:file.clone(),area:"type",binding:name.clone() })
         }
+        return
+    }
+    if safe && (raw || file.ends_with(".ts")) && snippet_file(leaf) {
+        // A source binding is text, never the implementation of a tag.
+        if !parent && !rooted && raw { c.files.insert(name.clone(),file.clone()) }
+        else { c.sources.insert(name.clone(),file.clone()) }
+        return
+    }
+    if raw { return }
+    if safe && rooted && (file.ends_with(".mdx") || file.ends_with(".md")) {
+        c.files.insert(name.clone(),file.clone())
         return
     }
     if path.starts_with("@mdx/") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) {
@@ -95,34 +121,13 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     }
     // A leading parent segment is only a request. The worker resolves
     // it relative to the document and refuses any climb above the grant.
-    if path.starts_with("../") {
-        let rest=path.clone()
-        while rest.starts_with("../") { rest=rest[3..rest.len()].clone() }
-        if rest.starts_with(".") || !relative_asset(rest) { return }
-        if rest.ends_with(".md") || rest.ends_with(".mdx") { c.files.insert(name.clone(),path.clone()) }
-        else if rest.ends_with(".tsx") || rest.ends_with(".jsx") { c.modules.insert(name.clone(),path.clone()) }
-        else if rest.ends_with(".png") || rest.ends_with(".jpeg") || rest.ends_with(".jpg") || rest.ends_with(".svg") ||
-            rest.ends_with(".webp") || rest.ends_with(".gif") { c.pictures.insert(name.clone(),path.clone()) }
-        return
-    }
-    if !path.starts_with("./") { return }
-    // Only the literal ?raw suffix selects source text. Never interpret
-    // query options or resolve an ordinary script import as a snippet.
-    if path.ends_with("?raw") {
-        let code=path[2..path.len()-4]
-        if !code.starts_with(".") && relative_asset(code) && snippet_file(code) {
-            c.files.insert(name.clone(),code.clone())
-        }
-        return
-    }
-    if !relative_asset(path) { return }
-    let file=path[2..path.len()]
+    if !safe || rooted { return }
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {
         c.files.insert(name.clone(),file.clone())
     } else if ext.ends_with(".tsx") || ext.ends_with(".jsx") || (!ext.contains(".") && ext!="") {
         c.modules.insert(name.clone(),file.clone())
-    } else if ext.ends_with(".json") && c.includes.len()<32 {
+    } else if !parent && ext.ends_with(".json") && c.includes.len()<32 {
         c.by_start.insert(at,c.includes.len())
         c.includes.push(Include { at,file:file.clone(),binding:name.clone() })
     } else if ext.ends_with(".svg") || ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {

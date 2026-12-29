@@ -53,6 +53,7 @@ struct TabRow { triggers: Map<str,str> = Map.new(), items: Vec<str> = [], code: 
 
 struct Components {
     files: Map<str,str> = Map.new()
+    sources: Map<str,str> = Map.new()
     modules: Map<str,str> = Map.new()
     templates: Vec<Include> = []
     by_template: Map<u64,u64> = Map.new()
@@ -142,7 +143,7 @@ priv fn file_node(name: str) -> bool {
     }
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,values: Map<str,str>) -> u32 {
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
     if color==0 {
         c.preview=preview_name(r.name)
@@ -162,7 +163,8 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
-                if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
+                if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
+                else if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
                 else if raw.len()<=16384 && raw.starts_with("\"") {
                     let snippet: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
                     if snippet is .Some(text) { c.excerpt=text.clone() }
@@ -343,10 +345,10 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     for r in spans.ranges {
         out.markup_end=std.num.max(out.markup_end,r.end)
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
-            if r.kind=="expression-flow" && !out.files.is_empty() && r.end>r.start+2 && r.end-r.start<=132 {
+            if r.kind=="expression-flow" && (!out.files.is_empty() || !out.sources.is_empty()) && r.end>r.start+2 && r.end-r.start<=132 {
                 let key=std.text.from_utf8_lossy(source[r.start+1..r.end-1]).trim()
-                if out.files.get_view(key) is .Some(path) && snippet_file(path) {
-                    let file=path.to_owned()
+                let file=out.sources.lookup(key) ?? (out.files.lookup(key) ?? "")
+                if file!="" && snippet_file(file) {
                     out.include_file(r,file)
                 }
             }
@@ -376,7 +378,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             }
         }
         let label = Caption {}
-        let color = caption(mut label,r,source,out.pictures,out.files,out.values)
+        let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
         let imported=out.files.lookup(r.name) ?? label.file.clone()
         if imported!="" && source[r.end-2]=='/' { out.include_file(r,imported) }
         if r.name=="Step" && parent>0 {
