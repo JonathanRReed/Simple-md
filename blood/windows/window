@@ -66,13 +66,13 @@ for z in [2] if system_scale else [1, 2]:
             WINEDEBUG="-all",
             SIMPLEMD_WINE_TRACE="1",
             SIMPLEMD_BLOOD_SCALE=str(z),
-            SIMPLEMD_BLOOD_HOME=str(profile),
+            SIMPLEMD_BLOOD_HOME="Z:"+str(profile),
         )
         if system_scale:
             env.pop("SIMPLEMD_BLOOD_SCALE", None)
         with log.open("w") as output:
             proc = sp.Popen(
-                ["wine", exe, note], env=env, stdout=output, stderr=sp.STDOUT
+                ["wine", exe, "Z:"+str(note)], env=env, stdout=output, stderr=sp.STDOUT
             )
         try:
             wid = run(
@@ -98,6 +98,18 @@ for z in [2] if system_scale else [1, 2]:
                 str(400 * z + menu),
             )
             time.sleep(0.35)
+            # Ctrl+G must switch a reader to Source, focus the line field
+            # and return focus to the editor after either Escape or Enter.
+            for number,finish in [("4","Escape"),("3","Return")]:
+                key("ctrl+g")
+                dialog=run("xdotool","search","--onlyvisible","--sync","--name","^Go to Line$").splitlines()[0]
+                run("xdotool","windowfocus",dialog)
+                key(number,finish)
+                assert run("xdotool","getwindowfocus")==wid
+            key("x")
+            assert copy() == original.decode().replace("## Day 0", "x## Day 0", 1)
+            key("ctrl+z","ctrl+alt+0")
+            assert note.read_bytes()==original
             top = frame()
             click(440, 400, 5)
             moved = frame()

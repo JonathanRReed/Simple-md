@@ -32,6 +32,7 @@ static void post(u32 kind, int tag, u64 id, string text = {}) {
 }
 #include <shlwapi.h>
 #include "shell.inc"
+#include "line.inc"
 static void command(u64 host, int tag) {
     if (tag>=firstRecent && size_t(tag-firstRecent)<recent.size()) post(2,0,host,recent[tag-firstRecent]);
     else if (tag>0) post(1,tag,host);
@@ -241,6 +242,9 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 command(host, 52);
                 return 0;
             }
+            // Find owns Ctrl+G while its field is open. Elsewhere map
+            // Control to the command book's Mac Control modifier.
+            if (key == 'g' && m == 1) m = 8;
             if (key == 9)
                 m = (m & 2) | 8;
             for (auto &section : menus)

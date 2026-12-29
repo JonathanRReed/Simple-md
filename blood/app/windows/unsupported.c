@@ -21,10 +21,6 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                       float y) {
     return 0;
 }
-uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
-    unavailable("This dialog");
-    return 0;
-}
 uint64_t smt_crossings(unsigned id, unsigned i, unsigned from, unsigned to, float top, float bottom,
                        float *out, uint64_t cap) {
     return 0;
