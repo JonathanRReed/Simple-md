@@ -94,6 +94,23 @@ fn decoded(text: str) -> str {
     if text.starts_with("\"`") && text.ends_with("`\"") { return clean(service_title(text,true).plain) }
     let s = clean(unquote(text)).replace("\\n","\n").replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
     if s.contains("<") {
+        // Ignore span attributes. Only the text between the tags is drawn.
+        if s.contains("</span>") {
+            let out=""
+            let start:u64=0
+            while start<s.len() {
+                let open=s.find_from("<span",start) ?? { break }
+                let end=s.find_from(">",open+5) ?? { break }
+                let close=s.find_from("</span>",end+1) ?? { break }
+                if end==open+5 || whitespace(s.byte(open+5)) {
+                    out.push(s[start..open])
+                    out.push(s[end+1..close])
+                } else { out.push(s[start..close+7]) }
+                start=close+7
+            }
+            out.push(s[start..s.len()])
+            s=move out
+        }
         s=s.replace("</br>","\n").replace("<hr>","\n").replace("<hr/>","\n").replace("<align=left>","").replace("</align>","")
         for tag in ["b","i","em","strong","sub","sup","u","s","ins"] {
             if s.contains("<$tag>") && s.contains("</$tag>") { s=s.replace("<$tag>","").replace("</$tag>","") }
@@ -346,7 +363,11 @@ fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
 fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
     let t = r.text
     let key = part(t)
+    if key=="end;" { key="end" }
     let rest = after(t," ")
+    if (key=="direction" || key=="subgraph") && rest.ends_with(";") {
+        rest=rest[0..rest.len()-1].trim()
+    }
     if !f.pending_edge.is_empty() {
         if key=="direction" || key=="subgraph" || key=="end" || key=="class" || key=="classDef" || key=="style" {
             problem(mut d,f.pending_edge[0].at.line,"expected an arrow target")

@@ -35,7 +35,7 @@ fn token(s: str,base: u64,line: u64,kind: Kind,i: u64,j: u64,lo: u64,hi: u64) ->
 }
 
 fn arrow_start(s: str,i: u64) -> bool {
-    starts(s,i,"--") || starts(s,i,"-.") || starts(s,i,"==") || starts(s,i,"~~") ||
+    starts(s,i,"--") || starts(s,i,"-.") || starts(s,i,".->") || starts(s,i,"==") || starts(s,i,"~~") ||
     starts(s,i,"<--") || starts(s,i,"<==") || starts(s,i,"<-.") || starts(s,i,"o--") || starts(s,i,"x--") || starts(s,i,"x-.") || starts(s,i,"o-.") || starts(s,i,"x==") || starts(s,i,"o==")
 }
 
