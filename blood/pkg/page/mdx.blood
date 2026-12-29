@@ -193,6 +193,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
             support|=c.option(r.name,key,raw)
+            if r.name=="source" && key=="src" && raw.len()>17 && raw.starts_with("require(") && raw.ends_with(").default") {
+                let path=scalar(raw[8..raw.len()-9].trim(),false)
+                if path.starts_with("@site/static/") && relative_asset(path) { c.hint=media_name(path) }
+            }
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
                 if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
                 else if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
@@ -300,14 +304,14 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 (r.name=="YouTube" || r.name=="YoutubeVideo" || r.name=="YoutubeIframe" || r.name=="LogSource") {
                 c.hint=short(value,64)
             }
-            if (key=="src" || key=="url") && (r.name=="video" || r.name=="Video" || r.name=="audio" || r.name=="iframe" || r.name=="embed") {
-                let host=site_host(value)
-                if host!="" { c.hint=host }
-                else if !value.contains(":") && !value.contains("?") && !value.contains("#") && !value.contains("\\") && !value.starts_with("//") {
-                    let parts=value.split("/")
-                    if !parts.is_empty() { c.hint=short(parts[parts.len()-1],64) }
+            if (key=="src" || key=="url") && (r.name=="source" || r.name=="video" || r.name=="Video" || r.name=="audio" || r.name=="iframe" || r.name=="embed") {
+                c.hint=media_name(value)
+                if c.hint.starts_with("YouTube · ") {
+                    c.preview="YouTube video unavailable offline"
+                    c.hint=c.hint["YouTube · ".len()..c.hint.len()].clone()
                 }
             }
+            if key=="aria-label" && (r.name=="video" || r.name=="audio" || r.name=="iframe") { c.description=.Some(span) }
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
             if key=="command" && (r.name=="PackageManagerCommand" || r.name=="PackageManagerTabs" || r.name=="Command") { c.excerpt=value.clone() }
             if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" ||
@@ -522,6 +526,16 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let label = Caption {}
         let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        if r.name=="source" && parent>0 && label.hint!="" {
+            let at=out.frames[parent-1].start
+            if out.captions.remove(at) is .Some(container) {
+                if container.hint=="" && (container.preview=="Video unavailable offline" || container.preview=="Audio unavailable offline") {
+                    container.hint=label.hint.clone()
+                }
+                out.captions.insert(at,move container)
+            }
+            label.hint=""
+        }
         // A named icon is often the only content of a link. Pass its
         // literal name through the normal inline path so the link survives.
         if r.name=="Icon" && source[r.end-2]=='/' && label.title is .None && label.description is .None {

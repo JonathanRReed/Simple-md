@@ -149,3 +149,11 @@ test "MDX partial paths stay literal and distinguish unresolved substitutions" {
     assert c.includes.len()==2 && c.includes[0].file=="/_partials/setup.mdx"
     assert c.includes[1].area=="original" && c.includes[1].file=="/_partials/notice.md"
 }
+
+test "MDX media summaries retain a child filename, a title and a safe video identifier" {
+    let raw="<video controls aria-label='Line map'>\n<source src='/videos/route-demo.mp4' type='video/mp4' />\nAlternative text\n</video>\n\n<video><source src={require('@site/static/video/boarding.mp4').default} /></video>\n\n<iframe src='https://www.youtube.com/embed/abc_123-xyz?tracking=discard' />\n\n<video><source src={fetchLink()} /></video>"
+    let s=page_words(raw,true)?
+    assert s.contains("Line map") && s.contains("route-demo.mp4") && s.contains("Alternative text")
+    assert s.contains("boarding.mp4") && s.contains("YouTube video") && s.contains("abc_123-xyz")
+    assert !s.contains("discard") && !s.contains("require(") && !s.contains("fetchLink")
+}
