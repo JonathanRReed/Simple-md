@@ -264,16 +264,30 @@ int smd_private(const char *s, size_t n) {
     struct stat st;
     if (!path(p,s,n) || p[0] != '/') return -8;
     if (mkdir(p,0700) && errno != EEXIST) return error();
-    if (lstat(p,&st)) return error();
-    // A restore or copy can open our own folder to others. Close it again.
-    if (S_ISDIR(st.st_mode) && st.st_uid == geteuid() && st.st_mode & 077) {
-        int fd = open(p,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-        if (fd < 0) return error();
-        int bad = fchmod(fd,0700) || fstat(fd,&st);
-        close(fd);
-        if (bad) return error();
+    int fd = open(p,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (fd < 0) return error();
+    int rc = 0;
+    if (fstat(fd,&st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) { rc = -2; goto done; }
+    // A restore, copy or parent ACL can open our own folder to others. Close it again.
+    if ((st.st_mode & 077) && fchmod(fd,0700)) { rc = error(); goto done; }
+    acl_t inherited = acl_get_fd(fd);
+    if (inherited) {
+        acl_free(inherited);
+        acl_t empty = acl_init(0);
+        int bad = !empty || acl_set_fd(fd,empty);
+        if (empty) acl_free(empty);
+        if (bad) { rc = -2; goto done; }
+        acl_t check = acl_get_fd(fd);
+        if (check) { acl_free(check); rc = -2; goto done; }
+        if (errno != ENOENT && errno != ENOTSUP) { rc = error(); goto done; }
+    } else if (errno != ENOENT && errno != ENOTSUP) {
+        rc = error();
+        goto done;
     }
-    return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) ? 0 : -2;
+    if (fstat(fd,&st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) rc = -2;
+done:
+    close(fd);
+    return rc;
 }
 int smd_claim(const char *s, size_t n) {
     char p[PATH_MAX];
@@ -283,6 +297,9 @@ int smd_claim(const char *s, size_t n) {
     if (fd < 0) return error();
     if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() ||
         st.st_nlink != 1 || (st.st_mode & 077)) { close(fd); return -2; }
+    acl_t acl = acl_get_fd(fd);
+    if (acl) { acl_free(acl); close(fd); return -2; }
+    if (errno != ENOENT && errno != ENOTSUP) { int e = error(); close(fd); return e; }
     return fd;
 }
 
