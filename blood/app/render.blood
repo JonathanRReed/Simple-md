@@ -18,6 +18,8 @@ pub struct RenderJob {
     pub caret: Option<u64> = .None
     pub side: bool = false
     previous: str = ""
+    show_deleted: bool = false
+    popup: bool = false
     picker: i32 = 0
     tabs: Vec<str> = []
     query: str = ""
@@ -66,8 +68,15 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
     if job.previous != "" {
         let before = std.sys.Fs.read(job.previous)?
         let after = doc.text().bytes(0,doc.text().len())
-        p.changed = page.changed_span(before,after)
-        p.marks = page.change_marks(before,after)
+        let skip: u64 = if before.len() >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191 { 3 } else { 0 }
+        let before_tree = markdown.parse(before.view_of()[skip..before.len()], markdown.Options.for_path(job.file))
+        defer before_tree.close()
+        let diff = page.diff_document_changes(before.view_of(), after.view_of(), .Some(before_tree), .Some(tree))
+        p.changed = diff.span
+        p.marks = move diff.marks
+        p.word_marks = move diff.word_marks
+        p.removals = move diff.removals
+        p.show_deleted = job.show_deleted
     }
     if job.scroll > 0.0 {
         let _ = p.settle(tree, doc.text())
@@ -138,9 +147,28 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
             photos.put(host, w.path, w.w, w.h, d)
         }
     }
+    if !showing && job.previous != "" {
+        let dummy: Vec<Press> = []
+        let all = box(0.0, 0.0, job.width, job.height)
+        draw_removals(mut s, p, p.theme, 0.0, 0.0, all, mut dummy)
+        draw_offscreen_pills(mut s, p, p.theme, 0.0, width, 0.0, job.height, all, mut dummy)
+        if job.popup && !p.removals.is_empty() {
+            let rem = p.removals[0].clone()
+            let anchor_x = p.left
+            let anchor_y = 52.0f32
+            for (idx, chip, dot) in p.visible_removals() {
+                if idx == 0 {
+                    anchor_x = if p.show_deleted { chip.x } else { dot.x + 20.0 }
+                    anchor_y = if p.show_deleted { chip.y + chip.h } else { dot.y + dot.h }
+                    break
+                }
+            }
+            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor_x, anchor_y, 0.0, width, 0.0, job.height, all, mut dummy)
+        }
+    }
     if job.picker != 0 {
         let picker = Picker { kind: job.picker, query: job.query.clone() }
-        if job.picker == PALETTE { picker.commands(true, MenuState { page: true, reader: true, saved: true, watch: true }) }
+        if job.picker == PALETTE { picker.commands(true, MenuState { page: true, reader: true, saved: true, watch: true, changed: true, has_removals: true }) }
         else {
             picker.file(job.file, host)
             for path in job.tabs { picker.file(path, 0) }

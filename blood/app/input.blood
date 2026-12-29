@@ -748,7 +748,30 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.find.search.exact = !p.find.search.exact
                 p.look_for()
             }
+            .OpenRemoval { index } => {
+                if index < p.page.removals.len() {
+                    p.removal_popup = .Some(p.page.removals[index].clone())
+                    p.dirty = true
+                }
+            }
+            .CopyRemoval => p.copy_removal(mut o)
+            .RestoreRemoval => { let _ = p.restore_removal(o) }
+            .JumpChangeAbove => {
+                if paper_of(papers, p.id) is .Some(i) {
+                    if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), true) is .Some(_) { p.dirty = true }
+                }
+            }
+            .JumpChangeBelow => {
+                if paper_of(papers, p.id) is .Some(i) {
+                    if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), false) is .Some(_) { p.dirty = true }
+                }
+            }
         }
+        return
+    }
+    if p.removal_popup is .Some(_) && !p.removal_bounds.holds(x, y) {
+        p.removal_popup = .None
+        p.dirty = true
         return
     }
     let down = p.down()

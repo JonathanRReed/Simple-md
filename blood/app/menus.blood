@@ -329,7 +329,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(PREV_CHANGE, "Previous Change", "\u{F700}", CMD | ALT)
     book.item(MARK_SEEN, "Mark Seen", "M", CMD | SHIFT)
     book.item(SHOW_DELETED, "Show Deleted", "", 0)
-    book.item(GIT_COMPARE, "Compare with Git HEAD", "", 0)
+    book.item(GIT_COMPARE, "Compare with Last Commit", "", 0)
     book.item(FOLLOW, "Follow Tail", "", 0)
     book.item(CHECK_LINKS, "Check Local Links", "", 0)
     book.item(TASKS, "Tasks", "", 0)

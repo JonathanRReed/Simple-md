@@ -115,6 +115,11 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .Close => "Close Find"
                 .Pattern => "Regular Expression"
                 .Exact => "Match Case"
+                .OpenRemoval { .. } => "Show Removed Text"
+                .CopyRemoval => "Copy Removed Text"
+                .RestoreRemoval => "Restore Removed Text"
+                .JumpChangeAbove => "Previous Change"
+                .JumpChangeBelow => "Next Change"
             }
             out.push(Control { label, role:.Button, at:b.at, disabled:b.disabled })
         }

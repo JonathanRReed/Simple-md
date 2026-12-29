@@ -118,6 +118,7 @@ pub struct Pane {
     summary: page.Summary = page.Summary.new()
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
     removal_popup: Option<page.Removal> = .None
+    removal_bounds: page.Rect = page.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pending_restore: Option<page.Removal> = .None
     changes_hash: u64 = 0
     changes_len: u64 = 0
@@ -175,7 +176,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern }
+pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index: u64 }, CopyRemoval, RestoreRemoval, JumpChangeAbove, JumpChangeBelow }
 
 const BUTTON_OVER:u64 = 1_000_000_000_000
 pub struct Press { pub at: page.Rect, pub act: Act, disabled:bool=false }
@@ -327,6 +328,26 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
+    if p.ready && p.editor.client==0 && p.source_view.is_none() {
+        draw_removals(mut p.stage, p.page, p.theme, p.left(), down, all, mut p.buttons)
+        draw_offscreen_pills(mut p.stage, p.page, p.theme, p.left(), p.column(), down, p.h, all, mut p.buttons)
+        if p.removal_popup is .Some(rem) {
+            let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&
+                (if p.identity is .Some(id) { id.writable != 0 && id.links == 1 } else { false })
+            let anchor_x = p.left() + p.page.left
+            let anchor_y = down + 52.0
+            for (idx, chip, dot) in p.page.visible_removals() {
+                if p.page.removals[idx].at == rem.at && p.page.removals[idx].text == rem.text {
+                    anchor_x = p.left() + if p.page.show_deleted { chip.x } else { dot.x + 20.0 }
+                    anchor_y = down + if p.page.show_deleted { chip.y + chip.h } else { dot.y + dot.h }
+                    break
+                }
+            }
+            p.removal_bounds = draw_removal_popup(mut p.stage, p.theme, rem, can_r, anchor_x, anchor_y, p.left(), p.column(), down, p.h, all, mut p.buttons)
+        } else {
+            p.removal_bounds = box(0.0, 0.0, 0.0, 0.0)
+        }
+    }
     if p.ready && p.outline.open { p.stage.opacity=p.motion.side.opacity; p.draw_outline(); p.stage.opacity=255 }
     if p.find.open { p.draw_find(all, ink, muted) }
     let chip = if p.toast!="" { p.toast.clone() } else if p.hover!="" { p.hover.clone() }
@@ -480,4 +501,90 @@ priv fn Pane.draw_chip(mut p:Pane,chip:str,muted:u32,all:page.Rect) needs { page
         p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),6.0),true)
         let _=p.stage.say(chip,x+9.0,y+16.0,CAPTION,400,muted,r,true)
     }
+}
+
+fn draw_removals(mut stage: Stage, pg: page.Page, theme: page.Theme, left: f32, down: f32, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
+    if pg.removals.is_empty() { return }
+    let del_ink = page.solid(theme.keyword, 255)
+    let strike_ink = page.solid(theme.keyword, 185)
+    for (idx, chip_raw, dot_raw) in pg.visible_removals() {
+        let chip = box(left + chip_raw.x, down + chip_raw.y, chip_raw.w, chip_raw.h)
+        let dot = box(left + dot_raw.x, down + dot_raw.y, dot_raw.w, dot_raw.h)
+        if pg.show_deleted && chip.y + chip.h > down && chip.y < all.h {
+            let label = stage.fitted(pg.removals[idx].inline, std.num.max(chip.w - 14.0, 12.0), 12.0, 400, del_ink)
+            let tw = stage.say(label, chip.x + 7.0, chip.y + 14.0, 12.0, 400, del_ink, chip, false)
+            if tw > 0.0 {
+                stage.quad(plain(box(chip.x + 7.0, chip.y + 10.0, tw, 1.0), chip, strike_ink, 0, 0.0), false)
+            }
+            buttons.push(Press { at: chip, act: .OpenRemoval { index: idx } })
+        }
+        if dot.y + dot.h > down && dot.y < all.h {
+            buttons.push(Press { at: dot, act: .OpenRemoval { index: idx } })
+        }
+    }
+}
+
+fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, left: f32, col_w: f32, down: f32, h: f32, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
+    let (above, below) = pg.offscreen_changes()
+    let link = page.solid(theme.link, 255)
+    let bg = page.solid(theme.code_back, 255)
+    let edge = page.solid(theme.rule, 255)
+    if above > 0 {
+        let label = "↑ $above"
+        let w = stage.measure(label, 12.0, 500, link) + 18.0
+        let r = box(left + col_w - w - 16.0, down + 10.0, w, 24.0)
+        stage.quad(plain(r, all, bg, edge, 12.0), true)
+        let _ = stage.say(label, r.x + 9.0, r.y + 16.0, 12.0, 500, link, r, true)
+        buttons.push(Press { at: r, act: .JumpChangeAbove })
+    }
+    if below > 0 {
+        let label = "↓ $below"
+        let w = stage.measure(label, 12.0, 500, link) + 18.0
+        let r = box(left + col_w - w - 16.0, h - 46.0, w, 24.0)
+        stage.quad(plain(r, all, bg, edge, 12.0), true)
+        let _ = stage.say(label, r.x + 9.0, r.y + 16.0, 12.0, 500, link, r, true)
+        buttons.push(Press { at: r, act: .JumpChangeBelow })
+    }
+}
+
+fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, can_restore: bool, anchor_x: f32, anchor_y: f32, col_left: f32, col_w: f32, top_y: f32, win_h: f32, all: page.Rect, mut buttons: Vec<Press>) -> page.Rect needs { page.Shaper } {
+    let max_width = std.num.max(196.0, std.num.min(340.0, col_w - 32.0))
+    let ink = page.solid(theme.ink, 255)
+    let link = page.solid(theme.link, 255)
+    let body = if rem.inline != "" { rem.inline.clone() } else { rem.text.replace("\n", " ") }
+    let single_w = stage.measure(body, 13.5, 400, ink)
+    let width = std.num.clamp(single_w + 28.0, 196.0, max_width)
+    let font = page.Shaper.font("sans", 13.5, 400, 0)
+    let lines: Vec<page.Line> = []
+    let id = page.Shaper.shape(std.bytes.of_str(body), [page.Run { to: body.len().to_u32(), font: font.id, rgba: ink }], width - 24.0, 0.0, 0, mut lines)
+    stage.said.push(Said { text: body, size: 13.5, weight: 400, rgba: ink, id, width, used: true, query: "removal" })
+    let count = std.num.min(lines.len(), 4)
+    let body_h = std.num.max(count.to_f32() * 19.0, 19.0)
+    let bar_h = 34.0f32
+    let height = 12.0 + body_h + 10.0 + 1.0 + bar_h
+    let x = std.num.clamp(anchor_x, col_left + 16.0, std.num.max(col_left + 16.0, col_left + col_w - width - 16.0))
+    let y = if anchor_y + 8.0 + height <= win_h - 16.0 { anchor_y + 8.0 } else { std.num.max(top_y + 12.0, anchor_y - height - 24.0) }
+    let panel = box(x, y, width, height)
+    stage.quad(plain(panel, all, page.solid(theme.code_back, 255), page.solid(theme.rule, 255), CORNER), true)
+    for i in 0..count {
+        stage.words(page.Words { text: id, line: i.to_u32(), x: x + 12.0, base: y + 25.0 + i.to_f32() * 19.0, clip: panel }, true)
+    }
+    let rule_y = y + height - bar_h - 1.0
+    stage.quad(plain(box(x + 1.0, rule_y, width - 2.0, 1.0), panel, page.solid(theme.rule, 180), 0, 0.0), true)
+    let right = x + width - 10.0
+    let btn_y = rule_y + 6.0
+    if can_restore {
+        let rw = stage.measure("Restore", 12.5, 500, link) + 18.0
+        let rr = box(right - rw, btn_y, rw, 24.0)
+        stage.quad(plain(rr, panel, page.solid(theme.link, 24), page.solid(theme.link, 120), 5.0), true)
+        let _ = stage.say("Restore", rr.x + 9.0, rr.y + 16.0, 12.5, 500, link, rr, true)
+        buttons.push(Press { at: rr, act: .RestoreRemoval })
+        right = rr.x - 8.0
+    }
+    let cw = stage.measure("Copy", 12.5, 500, ink) + 18.0
+    let cr = box(right - cw, btn_y, cw, 24.0)
+    stage.quad(plain(cr, panel, page.solid(theme.back, 255), page.solid(theme.rule, 255), 5.0), true)
+    let _ = stage.say("Copy", cr.x + 9.0, cr.y + 16.0, 12.5, 500, ink, cr, true)
+    buttons.push(Press { at: cr, act: .CopyRemoval })
+    panel
 }
