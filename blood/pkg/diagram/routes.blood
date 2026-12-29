@@ -320,6 +320,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
     for it in d.items { if it.role=="relation" { rels.push(it.text.replace(".","-")) } }
     for i in 0..g.edges.len() {
         let e = g.edges[i]
+        if d.kind=="swimlane-beta" && b.children.is_empty() && lane_corner(mut d,g,b,i,text[i],st) { continue }
         let t = b.tracks[i].clone()
         let u = end_id(e,true,n)
         let v = end_id(e,false,n)

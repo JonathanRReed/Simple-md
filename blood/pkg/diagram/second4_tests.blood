@@ -48,3 +48,12 @@ test "diagram.sequence spacing keeps message type size" {
     assert(d.error.is_empty() && d.scene.width<1000.0 && d.scene.height<800.0)
     for l in d.scene.labels { assert(l.font.size_pt>=16.0) }
 }
+
+test "diagram.rows share the full process width and align handoffs" {
+    let d=example("swimlane-beta LR\nsubgraph Sales\nx[Quote]\ny[Send]\nend\nsubgraph Client\nz[Read]\nend\nx --> y --> z")
+    assert(d.error.is_empty() && d.scene.subgraphs.len()==2)
+    let a=d.scene.subgraphs[0].rect
+    let b=d.scene.subgraphs[1].rect
+    assert(a.x==b.x && a.w==b.w && a.bottom()==b.y)
+    assert(d.scene.nodes[1].rect.center().x==d.scene.nodes[2].rect.center().x)
+}

@@ -312,7 +312,13 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         other.rects = b.rects.clone()
         other.tracks = b.tracks.clone()
     }
-    let packed = deployment && deployment_grid(mut b,g)
+    let lanes = false
+    if d.kind=="swimlane-beta" {
+        let grid = Placement { rects:b.rects.clone(),tracks:b.tracks.clone() }
+        lanes = lane_grid(mut grid,g,titles,st)
+        if lanes { b = move grid }
+    }
+    let packed = lanes || (deployment && deployment_grid(mut b,g))
     if !packed && !place(mut b,g,st) { return false }
     if (b.rects[n+base].w>700.0 || b.rects[n+base].h>820.0) && !packed && g.flexible {
         let original = g.dir
@@ -370,6 +376,15 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
                 area.x+=28.0
             }
         }
+        let stripe = lanes && sub.parent is .None
+        if stripe {
+            let h = g.dir==.Right || g.dir==.Left
+            let extent:f32 = 0.0
+            for j in 0..base {
+                if g.groups[j].parent is .None { extent=std.num.max(extent,if h { titles[j].w } else { titles[j].h }) }
+            }
+            area = if h { mermaid.Rect.new(r.x,r.y,extent+24.0,r.h) } else { mermaid.Rect.new(r.x,r.y,r.w,extent+24.0) }
+        } else if lanes { area.y=r.y+4.0 }
         d.scene.subgraphs.push(mermaid.LayoutSubgraph { id:sub.id,key:sub.key.clone(),title:sub.title.clone(),parent:sub.parent,rect:r,title_rect:area,title_lines:t.lines.clone() })
         if sub.key.starts_with("note-group-") { continue }
         if sub.key.starts_with("divider-id-") {
@@ -384,7 +399,11 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             tint.a = 0.14
             frame = over_page(tint,st.surface)
         }
-        if g.state || d.kind.starts_with("C4") || d.kind=="architecture-beta" {
+        if lanes {
+            if stripe { box(mut d,area.x,area.y,area.w,area.h,frame,0.0)
+                outline(mut d,area.x,area.y,area.w,area.h,st.cluster_border) }
+            outline(mut d,r.x,r.y,r.w,r.h,st.cluster_border)
+        } else if g.state || d.kind.starts_with("C4") || d.kind=="architecture-beta" {
             let depth: u64 = 0
             let parent = sub.parent
             while parent is .Some(id) {
