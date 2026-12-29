@@ -201,19 +201,21 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         }
     }
     let forks=flow && (for degree in fan { if degree>=4 { break true } } else { false })
-    let wrap=Vec.filled(if forks { n } else { 0 },232.0f32)
+    let wrap=Vec.filled(if forks { n } else { 0 },std.num.max(232.0f32,st.font_pt*16.0))
     if forks {
         // On wide forks give the captions a share of the column, keeping
         // each word intact. Chains retain the ordinary width.
+        let outgoing=Vec.filled(n,0u64)
+        for e in g.edges { if e.from_subgraph is .None { outgoing[e.from.index()]+=1 } }
         for e in g.edges {
             if e.from_subgraph is .Some(_) || e.to_subgraph is .Some(_) { continue }
             let u=e.from.index()
             let v=e.to.index()
-            for (a,z) in [(u,v),(v,u)] {
-                if fan[a]<4 { continue }
-                let limit=std.num.max(if n>=12 { 184.0f32 } else { 84.0 },700.0/fan[a].to_f32()-48.0)
-                let w=std.num.min(wrap[z],limit)
-                wrap[z]=w
+            // Incoming and outgoing branches occupy different ranks.
+            for (count,z) in [(outgoing[u],v),(fan[v]-outgoing[v],u)] {
+                if count<4 { continue }
+                let limit=std.num.max(if n>=12 { 184.0f32 } else { 140.0 },700.0/count.to_f32()-32.0)
+                wrap[z]=std.num.min(wrap[z],limit)
             }
         }
     }
@@ -221,6 +223,10 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         let er = d.kind=="erDiagram"
         let limit: f32 = if deployment { 246.0 } else if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
         if forks { limit=wrap[node.id.index()] }
+        // Dense method lists need room for parameters and the return type.
+        // A short class can afford to wrap an occasional long signature.
+        if g.table && !er && node.label.split("\n").len()>=5 { limit=st.font_pt*56.0 }
+        if flow && !forks && node.shape==.Rect { limit=std.num.max(limit,st.font_pt*16.0) }
         let t = measured_lines(node.label,m,st.font_pt,limit,g.state || g.flowchart)
         if g.flowchart && limit>=180.0 && t.lines.len()>2 && !node.label.contains("\n") {
             let wide = measured_lines(node.label,m,st.font_pt,limit*1.22,true)
@@ -309,7 +315,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     b.rects.push(mermaid.Rect.new(0.0,0.0,title.w,if title.h>0.0 { title.h+16.0 } else { 0.0 }))
     for edge in g.edges {
         let t = measure(edge.label ?? "",m,st.edge_font_pt,if d.kind=="architecture-beta" { 132.0 } else if deployment { 145.0 } else if tight && (g.nodes[edge.from.index()].subgraph is .None || g.nodes[edge.to.index()].subgraph is .None) { 90.0 }
-            else if tight { 164.0 } else { 200.0 })
+            else if tight { 164.0 } else if g.flowchart { st.edge_font_pt*21.0 } else { 200.0 })
         if dense {
             t.pitch = st.font_pt*1.1
             t.h = t.pitch*t.lines.len().to_f32()
