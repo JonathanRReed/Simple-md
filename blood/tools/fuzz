@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from html.parser import HTMLParser
 import os
 from pathlib import Path
 import random
@@ -315,6 +316,32 @@ def run_render_case(exe: Path, seed: int, idx: int, timeout: float, canary: Cana
         check_proc(res, f"render:{idx} {name}", {0, 1, 2, 3})
 
 
+class _HtmlSafetyCheck(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.bad: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in ("script", "iframe", "object", "embed", "base"):
+            self.bad.append(f"tag:<{t}>")
+        for k, v in attrs:
+            kl = k.lower()
+            if kl.startswith("on"):
+                self.bad.append(f"attr:{kl}")
+            if v and kl in ("href", "src", "xlink:href", "action", "formaction"):
+                vl = v.strip().lower()
+                if vl.startswith(("javascript:", "vbscript:", "data:text/html")):
+                    self.bad.append(f"url:{kl}={vl[:30]}")
+
+
+def check_html_safe(html_bytes: bytes, label: str) -> None:
+    p = _HtmlSafetyCheck()
+    p.feed(html_bytes.decode("utf-8", "replace"))
+    if p.bad:
+        raise AssertionError(f"UNSAFE HTML {label}: {p.bad[:5]}")
+
+
 def run_export_case(exe: Path, seed: int, idx: int, timeout: float, canary: CanaryServer) -> None:
     rng = random.Random((seed * 1000033) ^ (idx * 7919 + 2))
     with tempfile.TemporaryDirectory(prefix="smd-fuzz-e-") as td:
@@ -339,10 +366,7 @@ def run_export_case(exe: Path, seed: int, idx: int, timeout: float, canary: Cana
             raise AssertionError(f"HANG export:{idx} (seed={seed}, fmt={fmt}, file={name}) > {timeout}s")
         check_proc(res, f"export:{idx} {fmt} {name}", {0, 1, 2, 3})
         if fmt == "html" and res.returncode == 0 and out.exists():
-            html = out.read_bytes().lower()
-            bad = (b"<script", b'href="javascript:', b"href='javascript:", b'src="javascript:', b"onload=", b"onerror=", b"onclick=")
-            if any(tok in html for tok in bad):
-                raise AssertionError(f"UNSAFE HTML export:{idx} (seed={seed}): executable tag/handler leaked")
+            check_html_safe(out.read_bytes(), f"export:{idx} (seed={seed})")
 
 
 def gen_hostile_config(rng: random.Random, canary_url: str) -> bytes:
