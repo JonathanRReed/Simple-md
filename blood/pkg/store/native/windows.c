@@ -767,6 +767,46 @@ static int same_file_by_path(const wchar_t *a, const wchar_t *b) {
 // Windows has no atomic two-file exchange syscall (unlike macOS RENAME_SWAP and Linux RENAME_EXCHANGE).
 // Returning -5 (Unsupported) for op==1 makes shared store.save take its step_in() path using
 // exclusive MoveFileExW (without MOVEFILE_REPLACE_EXISTING), which never overwrites another writer.
+// Publish a closed regular file into a free destination without any TOCTOU window:
+// CreateHardLinkW enforces destination non-existence atomically in the kernel on both
+// NTFS and POSIX link() under Wine. Pre-check DELETE access so a sharing violation on x
+// fails cleanly before creating a second link, and fall back to MoveFileExW only for
+// volumes without hard links, open files held by us, directories, or read-only files.
+static int move_exclusive_atomic(const wchar_t *x, const wchar_t *y) {
+    int try_link = 0;
+    HANDLE xh = CreateFileW(x, FILE_READ_ATTRIBUTES | DELETE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (xh == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION ||
+            e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
+            return win_error(e);
+    } else {
+        BY_HANDLE_FILE_INFORMATION fi;
+        if (GetFileInformationByHandle(xh, &fi)) {
+            uint64_t dev = (uint64_t)fi.dwVolumeSerialNumber;
+            uint64_t ino = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+            DWORD block = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_READONLY;
+            if (!(fi.dwFileAttributes & block) && !slot_has_open(dev, ino))
+                try_link = 1;
+        }
+        CloseHandle(xh);
+    }
+    if (try_link) {
+        if (CreateHardLinkW(y, x, NULL)) {
+            if (DeleteFileW(x)) return 0;
+            // Once y is linked, never retry or unlink y; report failure so caller preserves both.
+            return win_error(GetLastError());
+        }
+        DWORD err = GetLastError();
+        if (err != ERROR_NOT_SUPPORTED && err != ERROR_INVALID_FUNCTION)
+            return win_error(err);
+    }
+    if (MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH)) return 0;
+    return win_error(GetLastError());
+}
+
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     wchar_t x[32768], y[32768];
     if (!to_wide_path(a, an, x, 32768, 0) || !to_wide_path(b, bn, y, 32768, 0)) return -8;
@@ -801,23 +841,7 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
         MoveFileExW(mid, x, MOVEFILE_WRITE_THROUGH);
         return win_error(err);
     }
-    // For our own closed staging files (.simplemd-* and simplemd-conflict-*), publish via
-    // CreateHardLinkW + DeleteFileW so destination-existence is enforced atomically by the
-    // filesystem/kernel (both NTFS and POSIX link() under Wine) with zero TOCTOU window.
-    const wchar_t *xleaf = wcsrchr(x, L'\\');
-    xleaf = xleaf ? xleaf + 1 : x;
-    if (!wcsncmp(xleaf, L".simplemd-", 10) || !wcsncmp(xleaf, L"simplemd-conflict-", 18)) {
-        if (CreateHardLinkW(y, x, NULL)) {
-            if (DeleteFileW(x)) return 0;
-            // Once y is linked, never retry or unlink y; report failure so caller preserves both.
-            return win_error(GetLastError());
-        }
-        DWORD err = GetLastError();
-        if (err != ERROR_NOT_SUPPORTED && err != ERROR_INVALID_FUNCTION)
-            return win_error(err);
-    }
-    if (MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH)) return 0;
-    return win_error(GetLastError());
+    return move_exclusive_atomic(x, y);
 }
 
 int smd_remove(const char *s, size_t n) {
@@ -1182,11 +1206,11 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
         }
         if (match) {
             if (!DeleteFileW(tmp_old)) {
-                MoveFileExW(tmp_old, wpath, MOVEFILE_WRITE_THROUGH);
+                move_exclusive_atomic(tmp_old, wpath);
                 rc = -6;
             }
         } else {
-            MoveFileExW(tmp_old, wpath, MOVEFILE_WRITE_THROUGH);
+            move_exclusive_atomic(tmp_old, wpath);
             rc = -6;
         }
     }
