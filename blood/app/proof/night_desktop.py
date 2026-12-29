@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tray=[] if not linux else [
             "native-row 2 0 97 Settings…","native-row 2 1 2 New Window","native-row 2 2 3 New File","native-row 2 3 1 Open…",
             "native-row 3 2 8 Source","native-row 2 6 7 Quit SimpleMD Blood"]
-        drive("menu",[],["native-menus","native-row 0 0 0 Plan.md · one/draft","native-row 0 1 0 Plan.md · two/draft",
+        sep="\\" if win else "/"
+        drive("menu",[],["native-menus",f"native-row 0 0 0 Plan.md · one{sep}draft",f"native-row 0 1 0 Plan.md · two{sep}draft",
             *tray,"native-row 4 1 0 Light",
             "login-state 0 0","menu 311","login-state 1 1","login-refuse 1","menu 311","login-state 1 2",
             "notice-is Could not change Launch at Login.","menu 25","native-row 4 2 0 Dark","login-state 1 2","login-refuse 0","menu 311","login-state 0 3",

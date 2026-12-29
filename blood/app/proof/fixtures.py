@@ -6,8 +6,8 @@ import sys
 
 
 def desk_path(path):
-    """The state file stores slash paths on the current volume."""
-    return path.as_posix()[2:] if sys.platform == "win32" else str(path)
+    """State files always include the drive on Windows."""
+    return path.as_posix()
 
 
 @contextmanager

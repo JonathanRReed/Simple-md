@@ -10,7 +10,7 @@ python3 - "$tmp" <<'PY'
 import sys
 from pathlib import Path
 d = Path(sys.argv[1])
-state_path = d.as_posix()[2:] if sys.platform == "win32" else str(d)
+state_path = d.as_posix()
 body = "Line of ordinary text.\n\n" * 22000
 (d/"note.md").write_text(body + "lastword\n",newline="")
 (d/"binary.md").write_text(body + "\x00",newline="")

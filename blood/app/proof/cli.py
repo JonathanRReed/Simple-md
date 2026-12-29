@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     if win:
         cwd = root/("sub"*24)
         cwd.mkdir()
-        units = 32768 - len((cwd.as_posix()[2:]+"/").encode("utf-16-le"))//2
+        units = 32768 - len((cwd.as_posix()+"/").encode("utf-16-le"))//2
         limit = "x"*(units%2) + "🙂"*(units//2)
         check("a"*(units+1),code=2,error="32768",cwd=cwd)
     check(limit,code=1,cwd=cwd)

@@ -17,9 +17,8 @@ proof = Path("app/proof")
 logs = Path("build/windows-proofs")
 logs.mkdir(exist_ok=True, parents=True)
 # A temporary note under the checkout inherits the checkout's project root.
-# Use a sibling on the same drive so ../outside.png really is outside.
+# Keep fixtures outside the checkout, even if the runner chooses another drive.
 tmp_base = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "win-tmp"
-assert tmp_base.drive.lower() == exe.drive.lower()
 tmp_base.mkdir(exist_ok=True, parents=True)
 
 names = re.search(
@@ -86,6 +85,8 @@ def run(name):
             tail = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
             print(f"{status} {name}\n" + "\n".join(f"  | {line}" for line in tail), flush=True)
         else:
+            if name == "volumes":
+                print(log_path.read_text(encoding="utf-8"), flush=True)
             print(status, name, flush=True)
         return status == "PASS"
 
