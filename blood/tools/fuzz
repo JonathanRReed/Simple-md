@@ -339,9 +339,10 @@ def run_export_case(exe: Path, seed: int, idx: int, timeout: float, canary: Cana
             raise AssertionError(f"HANG export:{idx} (seed={seed}, fmt={fmt}, file={name}) > {timeout}s")
         check_proc(res, f"export:{idx} {fmt} {name}", {0, 1, 2, 3})
         if fmt == "html" and res.returncode == 0 and out.exists():
-            html = out.read_bytes()
-            if b"<script" in html.lower() or b"javascript:" in html.lower():
-                raise AssertionError(f"UNSAFE HTML export:{idx} (seed={seed}): script/javascript leaked")
+            html = out.read_bytes().lower()
+            bad = (b"<script", b'href="javascript:', b"href='javascript:", b'src="javascript:', b"onload=", b"onerror=", b"onclick=")
+            if any(tok in html for tok in bad):
+                raise AssertionError(f"UNSAFE HTML export:{idx} (seed={seed}): executable tag/handler leaked")
 
 
 def gen_hostile_config(rng: random.Random, canary_url: str) -> bytes:
@@ -545,8 +546,6 @@ def run_driver_case(exe: Path, seed: int, idx: int, timeout: float, canary: Cana
                 mode_tag = rng.choice([51, 59, 84, 187])
                 actions.append(f"menu {mode_tag}")
                 in_edit = mode_tag != 187
-                if in_edit:
-                    actions.append("reader-idle")
             elif op in (3, 4, 5):
                 # Edit at a valid character boundary (never split \r\n)
                 if not in_edit:
@@ -579,23 +578,20 @@ def run_driver_case(exe: Path, seed: int, idx: int, timeout: float, canary: Cana
                     redo_stack.clear()
                     model = new_model
             elif op == 6 and in_edit:
-                # Undo (only track exact stack when single-token steps are isolated; disable model check if grouped)
-                # To keep plain model exact without depending on typing-merge heuristics, break undo grouping first
-                # via Save or mode toggle when testing undo, OR test Save + verify + Undo + Redo!
-                actions.append("menu 52")  # Save ends undo step cleanly!
-                actions.append("reader-idle")
+                # Save ends undo grouping cleanly, then test Undo + Redo roundtrip back to exact model
+                actions.append("menu 52")
                 if undo_stack:
-                    actions.append("menu 54")  # Undo
-                    actions.append("reader-idle")
-                    actions.append("menu 55")  # Redo back to exact model!
-                    actions.append("reader-idle")
+                    actions.extend(["menu 54", "menu 55"])
             elif op == 7:
-                # Find & dismiss
+                # Find & dismiss in Read mode (so `type` targets the Find bar, not the editor buffer)
+                if in_edit:
+                    actions.append("menu 187")
+                    in_edit = False
                 q = rng.choice(["Alpha", "Beta", "Start", "missing"])
                 actions.extend(["menu 14", f"type {q}", "menu 15", "key 27 0"])
             elif op == 8:
                 # Save
-                actions.extend(["menu 52", "reader-idle"])
+                actions.append("menu 52")
             else:
                 actions.append("scroll -200")
 
