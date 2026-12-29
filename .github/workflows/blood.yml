@@ -646,7 +646,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb xauth openbox xdotool xclip python3-pil python3-xlib libgtk-3-0t64 \
-            python3-gi python3-pyatspi gir1.2-gtk-3.0 at-spi2-core dbus-x11 xsettingsd \
+            python3-gi python3-psutil python3-pyatspi gir1.2-gtk-3.0 at-spi2-core dbus-x11 xsettingsd \
             desktop-file-utils ibus ibus-gtk3 ibus-libpinyin ibus-mozc fonts-noto-cjk \
             libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
             fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji
@@ -678,6 +678,15 @@ jobs:
             ' bash "$proof" "$exe" || status=1
           done
           exit "$status"
+      - name: Measure visible Linux starts and typing
+        if: ${{ !cancelled() }}
+        run: |
+          SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 -Bu app/proof/desktop_timing.py build/simplemd-blood/bin/simplemd-blood
+          '
       - name: Keep the Linux window pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -707,7 +716,7 @@ jobs:
           path: blood/build
       - name: Work in a normal window on the Windows desktop
         run: |
-          python -m pip install --quiet pillow pywin32
+          python -m pip install --quiet pillow pywin32 psutil
           python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' build
           python -Bu app/proof/desktop.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
       - name: Exercise the Windows desktop and system input services
@@ -720,6 +729,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { $status = 1 }
           }
           exit $status
+      - name: Measure visible Windows starts and typing
+        if: ${{ !cancelled() }}
+        run: python -Bu app/proof/desktop_timing.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
       - name: Keep the Windows window pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
