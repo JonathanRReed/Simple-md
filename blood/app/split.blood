@@ -268,6 +268,12 @@ fn Pane.reader_titles(mut p:Pane) needs { page.Shaper } {
     }
 }
 
+// A reader borrowed from another window has no tab in this strip.
+fn Desk.focused_tab(d:Desk,k:u64) -> u64 {
+    if d.panes[k].split.focused && d.pane_of(d.panes[k].split.id,0) is .Some(j) && d.panes[j].host==d.panes[k].host { return j }
+    k
+}
+
 fn Desk.replace_reader(mut d:Desk,closing:u64) needs { Mac,ui.WindowHost,page.Shaper } {
     let host=d.panes[closing].host
     let owner=d.pane_of(0,host) ?? { return }

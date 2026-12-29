@@ -1112,9 +1112,11 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if tag == CLOSE_OTHERS || tag == CLOSE_RIGHT {
-            for i in 0..d.panes.len() {
-                if i == k || (tag == CLOSE_RIGHT && i < k) { continue }
-                if d.panes[i].host == host && !d.panes[i].pinned { d.close_tab(i) }
+            let active=d.focused_tab(k)
+            let close=tag==CLOSE_OTHERS
+            for i in d.tab_indices(host) {
+                if i==active { close=true; continue }
+                if close && !d.panes[i].pinned { d.close_tab(i) }
             }
             return
         }
