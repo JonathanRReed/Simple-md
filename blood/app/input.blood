@@ -517,7 +517,15 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         if (p.rail.focus.is_some() || ev.a==63241) && ev.mods&13==0 {
             if paper_of(papers,p.id) is .Some(i) && p.rail_key(papers[i],ev.a,ev.mods&2!=0 || ev.a==25) { return }
         }
-        if (ev.a==9 || ev.a==25) && ev.mods & 13==0 && p.focus_note(ev.mods & 2!=0 || ev.a==25) { return }
+        if (ev.a==9 || ev.a==25) && ev.mods & 13==0 {
+            if p.focus_note(ev.mods & 2!=0 || ev.a==25) { return }
+            if !p.reader_focus {
+                p.reader_focus=true
+                p.reader_accent=Mac.accent()
+                p.dirty=true
+                return
+            }
+        }
         if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
             if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0,jobs) }
         }
@@ -1294,6 +1302,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         SETTINGS => {
+            if d.pane_of(0, host) is .Some(i) && d.panes[i].reader_focus {
+                d.panes[i].reader_focus = false
+                d.panes[i].dirty = true
+            }
             if !d.office.headless { d.office.settings.show(true) }
             if d.office.associations.clock is .Some(now) { d.office.associations.ask(now) }
             return

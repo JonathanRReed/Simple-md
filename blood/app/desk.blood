@@ -738,7 +738,15 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     d.command(papers,o.tag,host,jobs)
                 }
             }
-            ORDER_MENU => d.command(papers, o.tag, o.host, jobs)
+            ORDER_MENU => {
+                if o.tag != 0 { d.command(papers, o.tag, o.host, jobs) }
+                if path == "pointer" {
+                    if d.pane_of(0, o.host) is .Some(k) && d.panes[k].reader_focus {
+                        d.panes[k].reader_focus = false
+                        d.panes[k].dirty = true
+                    }
+                }
+            }
             ORDER_OPEN => {
                 if native_text_path(path) { d.open_file(path,o.host,jobs) }
                 else if !path.is_empty() {

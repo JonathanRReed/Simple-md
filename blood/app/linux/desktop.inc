@@ -343,7 +343,6 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
             }
             x += m->width;
         }
-        if (width - x > 170) caption(cr, "Saving unavailable", width - 150, 16, 144, 12, 450, c->muted);
         if (bar(c) > 32) {
             TabLayout l=strip(c);
             int w=l.width,count=l.count;
@@ -421,8 +420,10 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
                 Item it = g_array_index(c->menu->items, Item, c->scroll + row);
                 if (it.path)
                     post(2, 0, host, it.path);
-                else if (it.enabled)
-                    command(c, it.tag);
+                else if (it.enabled) {
+                    if (kind == 4) post(1, it.tag, host, "pointer");
+                    else command(c, it.tag);
+                }
             }
             c->menu = NULL;
         }
@@ -439,12 +440,13 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             if (c->toolbar && x>=l.modes) {
                 if (l.compact) mode_menu(c,l.modes);
                 else for (int j=0;j<4;j++) if (x<l.modes+mode_edges[j+1]) {
-                    if (!j || c->writable) command(c,mode_commands[j]);
+                    if (!j || c->writable) post(1, mode_commands[j], host, "pointer");
                     break;
                 }
-            } else if (x>=l.modes-32) command(c,3);
+            } else if (x>=l.modes-32) post(1, 3, host, "pointer");
             else if (x>=0 && i<l.first+l.count && i<(int)c->tabs->len) {
                 Tab tab = g_array_index(c->tabs, Tab, i);
+                post(1, 0, host, "pointer");
                 post(x % w > w - 30 || key == 2 ? 11 : 10, tab.id, host, NULL);
             }
         }

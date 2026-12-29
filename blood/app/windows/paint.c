@@ -51,7 +51,7 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
     // Pixels outside the new page must not contain the previous editor frame.
     if (qn && (quads[0].rect[2]*z < width || quads[0].rect[3]*z < height))
         memset(pixels, 0, size);
-    PaintItem *list = calloc(qn + sn + np + ni * 2 + 1, sizeof(PaintItem));
+    PaintItem *list = calloc(qn + sn + np + ni * 10 + 1, sizeof(PaintItem));
     if (!list)
         return 0;
     for (int over = 0; over < 2; over++) {
@@ -87,27 +87,76 @@ uint64_t blood_ui_present_frame(uint64_t host, const QuadInst *quads, uint64_t q
         }
         for (unsigned i = 0; i < ni; i++) {
             IconRun q = icons[i];
-            if ((q.kind >> 7) != over || q.byte_len != 9 || (uint64_t)q.byte_off + 9 > len ||
-                memcmp(names + q.byte_off, "checkmark", 9))
+            if ((q.kind >> 7) != over || (uint64_t)q.byte_off + q.byte_len > len)
                 continue;
+            const char *nm = (const char *)(names + q.byte_off);
+            size_t nl = q.byte_len;
             blood_f16x4 color = {q.rgba[0] / 255.f, q.rgba[1] / 255.f, q.rgba[2] / 255.f, q.rgba[3] / 255.f};
-            PaintItem v = item(3, q.rect, q.clip, color, z);
-            float x = v.x, y = v.y;
-            v.radius = .076f * v.w;
-            v.x = x + .14f * v.w;
-            v.y = y + .52f * v.h;
-            v.ex = x + .42f * v.w;
-            v.ey = y + .8f * v.h;
-            v.cx = (v.x + v.ex) / 2;
-            v.cy = (v.y + v.ey) / 2;
-            list[n++] = v;
-            v.x = v.ex;
-            v.y = v.ey;
-            v.ex = x + .88f * v.w;
-            v.ey = y + .2f * v.h;
-            v.cx = (v.x + v.ex) / 2;
-            v.cy = (v.y + v.ey) / 2;
-            list[n++] = v;
+            PaintItem base = item(3, q.rect, q.clip, color, z);
+            float x = base.x, y = base.y, w = base.w, h = base.h;
+            float stroke = .085f * (w < h ? w : h);
+            if (stroke < 1.0f) stroke = 1.0f;
+            #define SEG(x0, y0, x1, y1) do { \
+                PaintItem v = base; \
+                v.radius = stroke; \
+                v.x = x + (x0) * w; v.y = y + (y0) * h; \
+                v.ex = x + (x1) * w; v.ey = y + (y1) * h; \
+                v.cx = (v.x + v.ex) * 0.5f; v.cy = (v.y + v.ey) * 0.5f; \
+                list[n++] = v; \
+            } while (0)
+            if (nl == 9 && !memcmp(nm, "checkmark", 9)) {
+                stroke = .076f * w;
+                SEG(.14f, .52f, .42f, .80f);
+                SEG(.42f, .80f, .88f, .20f);
+            } else if (nl == 5 && !memcmp(nm, "xmark", 5)) {
+                SEG(.22f, .22f, .78f, .78f);
+                SEG(.78f, .22f, .22f, .78f);
+            } else if (nl == 10 && !memcmp(nm, "chevron.up", 10)) {
+                SEG(.18f, .64f, .50f, .32f);
+                SEG(.50f, .32f, .82f, .64f);
+            } else if (nl == 12 && !memcmp(nm, "chevron.down", 12)) {
+                SEG(.18f, .36f, .50f, .68f);
+                SEG(.50f, .68f, .82f, .36f);
+            } else if (nl == 12 && !memcmp(nm, "chevron.left", 12)) {
+                SEG(.64f, .18f, .32f, .50f);
+                SEG(.32f, .50f, .64f, .82f);
+            } else if (nl == 13 && !memcmp(nm, "chevron.right", 13)) {
+                SEG(.36f, .18f, .68f, .50f);
+                SEG(.68f, .50f, .36f, .82f);
+            } else if (nl == 10 && !memcmp(nm, "textformat", 10)) {
+                // Crisp "Aa" glyph strokes for the Find case-sensitivity button.
+                SEG(.06f, .82f, .28f, .18f);
+                SEG(.28f, .18f, .50f, .82f);
+                SEG(.14f, .60f, .42f, .60f);
+                SEG(.60f, .46f, .88f, .46f);
+                SEG(.88f, .46f, .88f, .82f);
+                SEG(.88f, .60f, .60f, .62f);
+                SEG(.60f, .62f, .60f, .80f);
+                SEG(.60f, .80f, .88f, .80f);
+            } else if (nl == 15 && !memcmp(nm, "magnifyingglass", 15)) {
+                SEG(.18f, .42f, .42f, .18f);
+                SEG(.42f, .18f, .66f, .42f);
+                SEG(.66f, .42f, .42f, .66f);
+                SEG(.42f, .66f, .18f, .42f);
+                SEG(.60f, .60f, .86f, .86f);
+            } else if (nl == 6 && !memcmp(nm, "folder", 6)) {
+                SEG(.10f, .22f, .42f, .22f);
+                SEG(.42f, .22f, .52f, .34f);
+                SEG(.52f, .34f, .90f, .34f);
+                SEG(.90f, .34f, .90f, .80f);
+                SEG(.90f, .80f, .10f, .80f);
+                SEG(.10f, .80f, .10f, .22f);
+            } else if ((nl == 8 && !memcmp(nm, "doc.text", 8)) ||
+                       (nl == 17 && !memcmp(nm, "square.and.pencil", 17))) {
+                SEG(.20f, .10f, .80f, .10f);
+                SEG(.80f, .10f, .80f, .90f);
+                SEG(.80f, .90f, .20f, .90f);
+                SEG(.20f, .90f, .20f, .10f);
+                SEG(.34f, .34f, .66f, .34f);
+                SEG(.34f, .54f, .66f, .54f);
+                SEG(.34f, .74f, .66f, .74f);
+            }
+            #undef SEG
         }
         for (unsigned i = 0; i < np; i++) {
             ImageInst q = images[i];

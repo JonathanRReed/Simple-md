@@ -1061,18 +1061,21 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "panel" => {
             if !d.office.headless { return false }
-            d.office.headless_panel = joined("/", host_path(rest))
+            let target = input_path(rest)
+            d.office.headless_panel = if std.os.target_os() == 2u8 { target } else { page.joined("/", target) }
             d.office.headless_existing = false
             return true
         }
         "approved-panel" => {
             if !d.office.headless { return false }
-            d.office.headless_panel = joined("/", host_path(rest))
+            let target = input_path(rest)
+            d.office.headless_panel = if std.os.target_os() == 2u8 { target } else { page.joined("/", target) }
             d.office.headless_existing = true
             return true
         }
         "panel-folder" => {
-            let expected = joined("/", host_path(rest))
+            let target = input_path(rest)
+            let expected = if std.os.target_os() == 2u8 { target } else { page.joined("/", target) }
             if d.office.headless_panel_folder != expected {
                 std.sys.Stdio.eprintln("Panel folder [${d.office.headless_panel_folder}] expected [$expected]")
                 return false

@@ -52,12 +52,13 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
             c->text(left+10,0,l.width-34,32,tab.second,c->ink);
             c->text(left+l.width-22,0,18,32,L"×",c->muted);
         } else if (x>=left && x<left+l.width) {
+            post(1,0,host,"pointer");
             post(x>=left+l.width-26?11:10,int(tab.first),host);
             return;
         }
     }
     if (c) c->text(l.modes-32,0,32,32,L"+",c->ink,true);
-    else if (x>=l.modes-32 && x<l.modes) command(host,3);
+    else if (x>=l.modes-32 && x<l.modes) post(1,3,host,"pointer");
     if (!s.toolbar) return;
     if (!c && l.compact && x>=l.modes) {
         HMENU menu=CreatePopupMenu();
@@ -67,7 +68,7 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
         ClientToScreen(s.hwnd,&at);
         int tag=TrackPopupMenu(menu,TPM_RETURNCMD,at.x,at.y,0,s.hwnd,nullptr);
         DestroyMenu(menu);
-        if (tag) command(host,tag);
+        if (tag) post(1,tag,host,"pointer");
         return;
     }
     for (int i=0;i<4;i++) {
@@ -78,7 +79,7 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
             if (i==s.mode) c->fill(left,3,width,26,c->back);
             c->text(left,0,width-(l.compact?14:0),32,label(mode_labels[i]),!i || s.writable?c->ink:c->muted,true);
             if (l.compact) for (int j=0;j<4;j++) c->fill(left+width-13+j,14+j,7-2*j,1,c->ink);
-        } else if (x>=left && x<left+width && (!i || s.writable)) command(host,mode_commands[i]);
+        } else if (x>=left && x<left+width && (!i || s.writable)) post(1,mode_commands[i],host,"pointer");
     }
 }
 static void change_section(Surface &s,int index) {

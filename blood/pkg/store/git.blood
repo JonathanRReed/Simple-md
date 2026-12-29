@@ -232,8 +232,8 @@ priv fn relative_to_root(root: str, canonical: str) -> Option<str> {
     let canon_n = norm_win_path(canonical)
     let is_drive_root = root_n.len() == 3 && drive_path(root_n)
     let clean_root = if root_n.ends_with("/") && root_n.len() > 1 && !is_drive_root {
-        root_n[0..root_n.len() - 1]
-    } else { root_n }
+        root_n[0..root_n.len() - 1].clone()
+    } else { root_n.clone() }
     if !canon_n.starts_with(clean_root) { return .None }
     if canon_n.len() <= clean_root.len() { return .None }
     let rest = if clean_root == "/" || is_drive_root {
