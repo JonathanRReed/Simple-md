@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp, roots(Path(tmp)) as (a,b):
         (folder/"Plan.md").write_text(word)
         (folder/"Peer.md").write_text("Peer"+word)
         (folder/"Index.md").write_text("[Peer](Peer.md)\n\n![Sky](Sky.png)",newline="")
-        (folder/".git").mkdir()
+        subprocess.run(["git","init","--quiet","--template="],cwd=folder,check=True)
     # Only the second folder has an image. A namesake on the first drive
     # cannot satisfy the render or the exported HTML checks.
     image = b/"Sky.png"
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as tmp, roots(Path(tmp)) as (a,b):
     drive("SimpleMD URL",b,["source-bytes West"],"simplemd://open?path="+quote(str(first),safe=""))
     drive("relative",b,["source-bytes East"],"Plan.md")
     drive("folder and search",a,["menu 37","type Peer","choices Peer.md","key 13 0","source-bytes PeerEast",
-          "menu 35","type Plan","choices Plan.md","key 13 0","source-bytes East"],second,guard=b)
+          "menu 37","menu 35","type Plan","picker-query Plan","choices Plan.md","key 13 0","source-bytes East"],second,guard=b)
     drive("links and picture",a,["reader-idle","inside-image",f"image-menu {image}","menu 200",
           f"clipboard-is {image.as_uri()}","context-target tab Peer.md","source-bytes PeerEast"],b/"Index.md",guard=b)
     drive("edit guard",a,["menu 51","in-read",f"open {second}","menu 51","writing-select 0 0",
