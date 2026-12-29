@@ -155,6 +155,10 @@ priv fn file_node(name: str) -> bool {
     }
 }
 
+priv fn card_node(name: str) -> bool {
+    name=="Card" || name=="LinkCard" || name=="BoxLink" || name=="DocsCard"
+}
+
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
     if color==0 {
@@ -201,6 +205,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                     // interactive controls in a fragment have no authority.
                     if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
                 }
+            }
+            if key=="example" && r.name=="ExampleCard" && raw.len()<=16384 {
+                let fields: Map<str,str>=Map.new()
+                read_data(mut fields,"example",std.bytes.of_str(raw))
+                // Keep a useful title but don't infer a URL from a site slug.
+                if fields.get_view("example.title") is .Some(title) { c.hint=title.to_owned() }
             }
             if key=="primaryButton" || key=="secondaryButton" {
                 let fields: Map<str,str>=Map.new()
@@ -318,11 +328,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         }
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" || key=="teaser" || key=="supportingText" || key=="manual" { c.description=.Some(span) }
+        if key=="alt" && r.name=="Screenshot" { c.description=.Some(span) }
         if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
         if key=="name" && file_node(r.name) { c.title=.Some(span) }
         if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
         if key=="icon" || (key=="name" && r.name=="Icon") { c.icon = .Some(span); c.extra=true }
-        else if (key=="href" || key=="url") && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
+        else if (key=="href" || key=="url") && card_node(r.name) { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
         else { c.extra = true }
         if key=="title" || key=="label" || tab_value {
@@ -552,7 +563,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
-        let card = (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") && (end<r.end || source[r.end-2]=='/')
+        let card = card_node(r.name) && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
         let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"

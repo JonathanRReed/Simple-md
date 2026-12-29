@@ -289,7 +289,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let _ = inline_tag(mut r,Tag { name:"kbd",close:d[1]=='/',attributes:[] },t.from,d.len())
                 return
             }
-            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Card>") || d==std.bytes.of_str("</LinkCard>")) {
+            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Card>") || d==std.bytes.of_str("</LinkCard>") || d==std.bytes.of_str("</DocsCard>")) {
                 if !r.worn.is_empty() && r.worn[r.worn.len()-1].name=="card" {
                     let w = r.worn.pop() ?? { return }
                     r.out.links[w.link.to_u64()-1].to = r.out.here()
@@ -974,7 +974,8 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     let f = c.frames[i-1]
     if f.start!=t.from || f.body!=t.to { return false }
     let label = c.captions.get_view(t.from) ?? { return false }
-    let pill = (d.starts_with("<Button ") && d[d.len()-2]=='/' && label.title is .Some(_)) || d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
+    let badge=d.starts_with("<Badge") && d.len()>6 && (d[6]<=32 || d[6]=='/' || d[6]=='>')
+    let pill = (d.starts_with("<Button ") && d[d.len()-2]=='/' && label.title is .Some(_)) || badge || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
     let unknown=!label.wrapper && !pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
     let at = r.out.here()
     if label.excerpt!="" && label.preview=="" {

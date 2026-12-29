@@ -120,3 +120,21 @@ test "MDX release metadata keeps versions and unrecognized fields visible" {
     let after=page_words("<VersionBadge version='3.0' title='New' />",true)?
     assert before.contains("3.0") && before.contains("New") && after.contains("3.0") && after.contains("New")
 }
+
+test "MDX documentation cards keep the link and example cards keep the literal title" {
+    let raw="<DocsCard title='City' href='https://example.org/city' description='Walk here' />\n\n<ExampleCard example={{title:'Trip',slug:'inland',advanced:true}} />\n\n<ExampleCard example={{title:'Computed',slug:getSlug()}} />"
+    let words=page_words(raw,true)?
+    assert words.contains("City") && words.contains("Walk here") && words.contains("Trip") && !words.contains("Computed")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let card=c.captions.get_view(0) ?? { assert false; return }
+    assert c.frames[0].card && card.href=="https://example.org/city"
+}
+
+test "MDX screenshot descriptions survive when the site generates the picture" {
+    let s=page_words("<Screenshot story='City/Routes' alt='Train lines' />",true)?
+    assert s.contains("Train lines") && s.contains("unavailable")
+}
