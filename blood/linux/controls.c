@@ -4,6 +4,8 @@
 void sm_wake(void) {}
 uint64_t sm_key(void) { return 1; }
 void sml_refresh(uint64_t host) {}
+uint64_t blood_ui_clipboard_read(uint64_t host,uint8_t *data,uint64_t n) { return 0; }
+uint64_t blood_ui_clipboard_write(uint64_t host,const uint8_t *data,uint64_t n) { return 0; }
 #ifndef BEFORE
 #include "../app/shared/settings_tests.h"
 #endif
@@ -72,7 +74,44 @@ int main(void) {
     sm_tab(1,1,NULL,0,0,(const uint8_t *)"Walk.md",7);
     assert(strip(c).count>=1);
     // File and View have the same letter count but different advances.
-    assert(menus[1].width<menus[3].width);
+    assert(c->titles[1].width<c->titles[3].width);
+    // Reuse immutable labels between paints. Rebuild at a new scale,
+    // including when a monitor changes the backing scale alone.
+    cairo_surface_t *surface=cairo_image_surface_create(CAIRO_FORMAT_RGB24,1720,132);
+    cairo_t *context=cairo_create(surface);
+    // A narrow window repaints after the wide one. A click on the wide
+    // window must still open the item under the pointer.
+    sm_menu((const uint8_t *)"Format",6,0,0);
+    sm_menu((const uint8_t *)"Table",5,0,0);
+    sm_menu((const uint8_t *)"Open Recent",11,0,0);
+    sm_attach(2);
+    Controls *other=controls(2);
+    other->width=420;
+    c->settings=false;
+    menu_bar(context,c);
+    int at=c->titles[7].x+c->titles[7].width/2;
+    menu_bar(context,other);
+    assert(sml_input(1,4,0,at,16,1,NULL,0));
+    assert(c->menu==&menus[7]);
+    c->menu=NULL;
+    sml_closed(2);
+    cairo_scale(context,2,2);
+    menu_bar(context,c);
+    cairo_identity_matrix(context);
+    PangoLayout *previous=g_object_ref(c->titles[0].label);
+    for (int pass=0;pass<3;pass++) {
+        if (pass==1) cairo_scale(context,1.5,1.5);
+        if (pass==2) cairo_surface_set_device_scale(surface,2,2);
+        menu_bar(context,c);
+        assert(c->titles[0].label!=previous);
+        g_object_unref(previous);
+        previous=g_object_ref(c->titles[0].label);
+        menu_bar(context,c);
+        assert(c->titles[0].label==previous);
+    }
+    g_object_unref(previous);
+    cairo_destroy(context);
+    cairo_surface_destroy(surface);
     SettingsPanel p={.height=398,.motion=160};
     select_section(&p,1,1000);
     assert(panel_height(&p,188,1000)==398 && panel_height(&p,188,1080)==293 && panel_height(&p,188,1160)==188);

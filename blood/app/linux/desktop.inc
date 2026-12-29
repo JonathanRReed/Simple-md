@@ -19,8 +19,11 @@ typedef struct {
 typedef struct {
     char *title;
     GArray *items;
-    int x, width;
 } Menu;
+typedef struct {
+    PangoLayout *label;
+    int x,width,height;
+} MenuTitle;
 static Menu menus[20], popup, *building;
 static int nmenus;
 #include "../shared/controls.h"
@@ -38,6 +41,9 @@ typedef struct {
     int mode, writable, toolbar;
     int width, height, first, hover, scroll, left, top, rows;
     Menu *menu;
+    MenuTitle titles[G_N_ELEMENTS(menus)];
+    double title_scale,device_scale;
+    unsigned title_serial;
     char *notice;
     GString *query, *replacement, *source;
     GArray *hits;
@@ -68,6 +74,7 @@ void sm_attach(uint64_t host) {
 void sml_closed(uint64_t host) {
     Controls *c = controls(host);
     if (!c) return;
+    for (unsigned i=0;i<G_N_ELEMENTS(c->titles);i++) g_clear_object(&c->titles[i].label);
     g_array_unref(c->tabs);
     g_array_unref(c->hits);
     g_string_free(c->query, TRUE);
@@ -278,25 +285,37 @@ static void caption(cairo_t *cr, const char *s, int x, int y, int width, int siz
 #include "settings.inc"
 static void menu_bar(cairo_t *cr,Controls *c) {
     if (!nmenus) return;
-    PangoLayout *titles[G_N_ELEMENTS(menus)];
-    int total=0,heights[G_N_ELEMENTS(menus)];
+    // Titles don't change as the editor types. Shape each one once per
+    // window and refresh it when the scale or installed fonts change.
+    cairo_matrix_t matrix;
+    cairo_get_matrix(cr,&matrix);
+    unsigned serial=pango_font_map_get_serial(pango_cairo_font_map_get_default());
+    double dx,dy;
+    cairo_surface_get_device_scale(cairo_get_target(cr),&dx,&dy);
+    bool refresh=c->title_scale!=matrix.xx || c->device_scale!=dx || c->title_serial!=serial;
+    c->device_scale=dx;
+    c->title_scale=matrix.xx;
+    c->title_serial=serial;
+    int total=0;
     for (int i=0;i<nmenus;i++) {
-        Menu *m=menus+i;
-        const char *name=!i?"SimpleMD":m==recent_menu?"Recent":m->title;
-        titles[i]=caption_layout(cr,name,13,i?450:650);
-        pango_layout_get_pixel_size(titles[i],&m->width,&heights[i]);
+        MenuTitle *m=&c->titles[i];
+        if (refresh) g_clear_object(&m->label);
+        if (!m->label) {
+            const char *name=!i?"SimpleMD":!strcmp(menus[i].title,"Open Recent")?"Recent":menus[i].title;
+            m->label=caption_layout(cr,name,13,i?450:650);
+        }
+        pango_layout_get_pixel_size(m->label,&m->width,&m->height);
         total+=m->width;
     }
     int gap=CLAMP((c->width-total-8)/nmenus,4,18),x=4;
     for (int i=0;i<nmenus;i++) {
-        Menu *m=menus+i;
+        MenuTitle *m=&c->titles[i];
         m->x=x;
         m->width+=gap;
-        if (c->menu==m) panel_box(cr,x,2,m->width,28,5,c->back);
+        if (c->menu==menus+i) panel_box(cr,x,2,m->width,28,5,c->back);
         color(cr,c->ink);
-        cairo_move_to(cr,x+gap/2,16-heights[i]/2);
-        pango_cairo_show_layout(cr,titles[i]);
-        g_object_unref(titles[i]);
+        cairo_move_to(cr,x+gap/2,16-m->height/2);
+        pango_cairo_show_layout(cr,m->label);
         x+=m->width;
     }
 }
@@ -450,8 +469,10 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
     }
     if (kind == 4 && y < bar(c)) {
         if (y < 32) {
-            for (int i = 0; i < nmenus; i++)
-                if (x >= menus[i].x && x < menus[i].x + menus[i].width) open_menu(c, menus + i, menus[i].x, 31);
+            for (int i=0;i<nmenus;i++) {
+                MenuTitle *m=&c->titles[i];
+                if (x>=m->x && x<m->x+m->width) open_menu(c,menus+i,m->x,31);
+            }
         } else {
             TabLayout l=strip(c);
             int w=l.width,i=l.first+x/w;
