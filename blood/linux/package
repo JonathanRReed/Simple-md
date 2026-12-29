@@ -27,7 +27,7 @@ ldd "$exe" > "$stage/dependencies"
 if grep 'not found' "$stage/dependencies"; then exit 1; fi
 "$app/SimpleMD" --version
 file="$PWD/build/$name-linux-x86_64.tar.gz"
-tar -czf "$file" --owner=0 --group=0 -C "$stage" "$name"
+tar -I 'gzip -9' -cf "$file" --owner=0 --group=0 -C "$stage" "$name"
 du -sb "$app"
 wc -c "$exe" "$file"
 sha256sum "$exe" "$file"
