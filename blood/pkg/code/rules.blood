@@ -4,6 +4,7 @@ namespace code
 pub struct Rules {
     priv slots: Vec<Entry>
     priv words: Vec<u8>
+    priv names: [u16;256] = [0;256]
 }
 
 @derive(Copy)
@@ -45,6 +46,7 @@ priv fn add(mut r: Rules, lang: u8, value: u8, list: str) {
         if i > start {
             let k = slot(lang, bytes[start..i])
             while r.slots[k].size != 0 { k = (k + 1) & MASK }
+            if lang==PLAIN && start==0 { r.names[value.to_u64()] = (k+1).to_u16() }
             r.slots[k] = Entry { lang: lang, value: value, size: (i - start).to_u8(), at: r.words.len().to_u32() }
             for b in bytes[start..i] { r.words.push(if folded(lang) { lower(b) } else { b }) }
         }
@@ -70,6 +72,15 @@ priv fn find(r: Rules, lang: u8, word: [u8]) -> u8 {
         }
         k = (k + 1) & MASK
     }
+}
+
+/// Show the first registered name for a fence alias. Keep filenames and unknown labels intact.
+pub fn Rules.fence_label(r: Rules, name: str) -> str {
+    let lang = find(r,PLAIN,name)
+    let slot = r.names[lang.to_u64()]
+    if slot==0 { return name.clone() }
+    let e = r.slots[slot.to_u64()-1]
+    std.text.from_utf8_lossy(r.words[e.at.to_u64()..e.at.to_u64()+e.size.to_u64()])
 }
 
 pub fn Rules.language(r: Rules, name: [u8]) -> u8 {
