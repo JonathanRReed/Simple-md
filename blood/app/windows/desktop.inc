@@ -37,6 +37,19 @@ static void command(u64 host, int tag) {
     if (tag>=firstRecent && size_t(tag-firstRecent)<recent.size()) post(2,0,host,recent[tag-firstRecent]);
     else if (tag>0) post(1,tag,host);
 }
+static const wchar_t *menu_title(const wstring &name) {
+    if (name==L"SimpleMD Blood") return L"SimpleMD";
+    if (name==L"Open Recent") return L"Recent";
+    return name.c_str();
+}
+static wstring menu_label(const Item &item) {
+    if (item.tag==15) return item.title+L"\tF3";
+    if (item.key<32 || item.key>=127 || (item.mods&9)==9 || !(item.mods&9)) return item.title;
+    auto title=item.title+L"\tCtrl+";
+    if (item.mods&4) title+=L"Alt+";
+    if (item.mods&2) title+=L"Shift+";
+    return title+wchar_t(towupper(item.key));
+}
 static void update_menu(Surface &s) {
     if (!s.hwnd)
         return;
@@ -49,9 +62,9 @@ static void update_menu(Surface &s) {
                 flags |= MF_GRAYED;
             if (item.checked)
                 flags |= MF_CHECKED;
-            AppendMenuW(popup, flags, item.tag, item.title.c_str());
+            AppendMenuW(popup, flags, item.tag, menu_label(item).c_str());
         }
-        AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, section.label.c_str());
+        AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, menu_title(section.label));
     }
     HMENU old = GetMenu(s.hwnd);
     SetMenu(s.hwnd, bar);
@@ -229,6 +242,12 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (s.settings) {
             settings_key(s,host,wp,m);
             InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
+        // Ctrl+G opens Go to Line outside the Find field. Keep Find Next
+        // reachable from the reader with the standard Windows F3 key.
+        if (wp==VK_F3 && !m) {
+            command(host,s.find.open?80:15);
             return 0;
         }
         if (s.find.open && find_key(s,host,wp,m)) return 0;

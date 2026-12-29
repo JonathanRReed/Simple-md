@@ -110,6 +110,11 @@ for z in [2] if system_scale else [1, 2]:
             assert copy() == original.decode().replace("## Day 0", "x## Day 0", 1)
             key("ctrl+z","ctrl+alt+0")
             assert note.read_bytes()==original
+            key("ctrl+f")
+            run("xdotool", "type", "--delay", "50", "pier")
+            key("F3")
+            assert "order 1 15 " in log.read_text()
+            key("Escape","ctrl+Home")
             top = frame()
             click(440, 400, 5)
             moved = frame()

@@ -313,7 +313,7 @@ static void draw_menu(cairo_t *cr, Controls *c) {
         if (c->hover == i) panel_box(cr,x+4,row,302,27,5,tint(c->back,c->accent,14));
         if (it.on) caption(cr, "✓", x + 7, row + 13, 16, 13, 600, c->accent);
         caption(cr, it.label, x + 25, row + 13, 180, 13, 450, it.enabled ? c->ink : c->muted);
-        if (it.key && it.key < 127) {
+        if (it.key && it.key < 127 && (it.mods&9)!=9) {
             char text[40];
             snprintf(text, sizeof text, "%s%s%s%c", it.mods & 9 ? "Ctrl+" : "", it.mods & 4 ? "Alt+" : "",
                      it.mods & 2 ? "Shift+" : "", g_ascii_toupper(it.key));

@@ -68,6 +68,7 @@ fn Picker.file(mut p: Picker, path: str, host: u64) {
 // Translate only displayed shortcut labels, never a path or note.
 fn shortcut_label(key: str) -> str {
     if std.os.target_os()==1u8 { return key.clone() }
+    if key.contains("⌘") && key.contains("⌃") { return "" }
     let label=""
     if key.contains("⌘") || key.contains("⌃") { label.push("Ctrl+") }
     if key.contains("⌥") { label.push("Alt+") }
@@ -78,6 +79,7 @@ fn shortcut_label(key: str) -> str {
 
 fn MenuEntry.hint(e: MenuEntry) -> str {
     if e.key == "" { return "" }
+    if std.os.target_os()==2u8 && e.tag==NEXT { return "F3" }
     let out = ""
     if e.keys & 8 != 0 { out.push("⌃") }
     if e.keys & 4 != 0 { out.push("⌥") }

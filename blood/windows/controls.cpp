@@ -8,6 +8,11 @@
 int main() {
 #ifndef BEFORE
     check_panel_layout();
+    assert(menu_title(L"SimpleMD Blood")==wstring(L"SimpleMD"));
+    assert(menu_title(L"Open Recent")==wstring(L"Recent"));
+    assert(menu_label({70,'g',8,L"Go to Line…",true,false})==L"Go to Line…\tCtrl+G");
+    assert(menu_label({15,'g',1,L"Find Next",true,false})==L"Find Next\tF3");
+    assert(menu_label({194,'s',9,L"Show Tab Sidebar",true,false})==L"Show Tab Sidebar");
     assert(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
     sharing::check_share(GetDesktopWindow());
     CoUninitialize();
