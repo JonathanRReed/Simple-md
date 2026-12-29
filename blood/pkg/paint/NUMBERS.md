@@ -100,6 +100,53 @@ unchanged won seven of seven pairs against the previous build by median.
 Its 10 KiB p95 went from 3.65 to 1.54 ms at load 4.86 to 8.23.
 A visible tab strip still gets its full layout.
 
+### Packaged launch on December 29
+
+The current reader missed both goals. Its median was 45.15 ms behind
+bare AppKit with existing settings and 60.64 ms behind with fresh
+settings. I measured 20 rounds per profile on the M4 Pro at one minute
+loads of 4.51 to 8.83. Each cell gives the median and p95 in ms.
+
+| Profile | 2da1cf08 | 08484968 | Bare AppKit |
+| --- | ---: | ---: | ---: |
+| Existing config | 136.59 / 165.12 | 135.01 / 160.45 | 89.86 / 106.87 |
+| Fresh profile | 135.14 / 169.49 | 149.79 / 173.17 | 89.15 / 105.91 |
+
+I reversed the order each round. Both stripped release bundles used
+CPU drawing, a private edit folder and a 1,300 byte note that repeats
+"The cabin stands beside the lake." Existing profiles had a config
+with `autosave=false`. Fresh profiles started without a directory.
+Bare AppKit drew one sentence in a borderless window. Every launch
+ran through `tools/when-free` with `IDLE_ONLY=1` inside `heavy`.
+
+I sampled the same Mac uptime clock before spawning each process
+and after the first successful submission with words, the transaction
+flush and the renderer completion check. These inactive windows skip
+Finder and activation. The probe can't see physical presentation.
+
+With existing settings the current reader won 10 pairs. With a fresh
+profile it won four. Creating and reading the config took 12.35 ms
+at the median, up from 0.88. The current build spent another 60.95 ms
+starting AppKit and 33.01 creating the window. The first flush took
+11.51 ms. Menu updates followed submission in both versions. The
+offscreen saving from moving menu work didn't carry over to windows.
+
+I tried reading bundle metadata and preferred languages while the
+reader loaded settings. In 20 window pairs per profile at load 5.35
+to 7.31, p95 rose from 183.07 to 200.38 ms with existing settings
+and from 186.79 to 197.77 with fresh settings. I dropped the change.
+The compiler refused a separate attempt to put settings on a worker
+because that path calls the Mac service that owns the window and file
+watches. I left the service and the settings write alone.
+
+In 20 window pairs at load 8.48 to 12.41, the first literal Find
+fell from 1.76 to 0.98 ms at the median and the first pattern from
+1.47 to 0.61. A second 5 MB note took 118.09 and 117.49 ms in 20
+window pairs at load 7.71 to 12.10. Offscreen, the same open cost
+an extra 5.43 ms per pair at load 3.43 to 4.20. The release bundle
+grew by 429,328 bytes between revisions. The 10 MiB Replace All
+check failed on both releases at the expected zero matches.
+
 ### Packaged launch
 
 I started the clock before spawning the packaged executable with a
