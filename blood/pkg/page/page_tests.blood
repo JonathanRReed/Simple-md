@@ -368,7 +368,7 @@ test "page paint draws change highlights, left gutter bars and empty-document de
         while !pe.settle(etree, empty.text()) {}
         pe.paint(mut pic)
         let has_deletion = false
-        for q in pic.quads {
+        for q in pic.over {
             if q.fill == solid(pe.theme.keyword, OPAQUE) { has_deletion = true }
         }
         assert has_deletion
