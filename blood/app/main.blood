@@ -203,11 +203,22 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let id = std.hot.box_new<Desk>(move d)
         if steps is .Some(s) { code = drive(s, id, mut papers, jobs, news, io) } else {
             let wait: u64 = 0
+            let tracing=std.sys.Env.var_non_empty("SIMPLEMD_DESKTOP_TRACE").is_some()
+            let last=std.u64.MAX
             loop {
                 wait = round(id, mut papers, jobs, news, io, wait)
+                if tracing {
+                    let current=std.hot.box_take<Desk>(id)
+                    if current.panes.len()!=last || current.office.quitting {
+                        last=current.panes.len()
+                        std.sys.Stdio.eprintln("Desktop panes $last quitting ${current.office.quitting}")
+                    }
+                    std.hot.box_put<Desk>(id,move current)
+                }
                 if is_over(id) { break }
             }
         }
+        if std.sys.Env.var_non_empty("SIMPLEMD_DESKTOP_TRACE").is_some() { std.sys.Stdio.eprintln("Left window loop") }
         let end = std.hot.box_into_inner<Desk>(id)
         if end.office.feed.error!="" {
             std.sys.Stdio.eprintln(end.office.feed.error)
@@ -222,10 +233,12 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         if std.tasks.Task.join_ok(move other) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move journal) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move second_log) is .Err(_) { code = 1 }
+        if std.sys.Env.var_non_empty("SIMPLEMD_DESKTOP_TRACE").is_some() { std.sys.Stdio.eprintln("Finishing workers") }
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)
     }
+    if std.sys.Env.var_non_empty("SIMPLEMD_DESKTOP_TRACE").is_some() { std.sys.Stdio.eprintln("Workers joined") }
     if (try io.close()) is .Err(_) { code = 1 }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.close(news)

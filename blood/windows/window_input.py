@@ -84,9 +84,15 @@ def size(win):
 
 
 def resize(win,w,h):
-    left,top,right,bottom=gui.GetWindowRect(win)
-    cw,ch=size(win)
-    gui.SetWindowPos(win,con.HWND_TOP,8,6,w+right-left-cw,h+bottom-top-ch,con.SWP_SHOWWINDOW)
+    # The system menu can wrap or be attached during the initial layout.
+    for attempt in range(3):
+        left,top,right,bottom=gui.GetWindowRect(win)
+        cw,ch=size(win)
+        print("Window",left,top,right,bottom,"client",cw,ch,"to",w,h,flush=True)
+        gui.SetWindowPos(win,con.HWND_TOP,8,6,w+right-left-cw,h+bottom-top-ch,con.SWP_SHOWWINDOW)
+        time.sleep(.18)
+        if size(win)==(w,h):
+            return
 
 
 def shot(win):

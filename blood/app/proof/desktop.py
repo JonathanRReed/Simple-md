@@ -120,9 +120,11 @@ def exercise(path,second,config,log):
     height=min(700,int(mh/scale)//2*2)
     assert width>=420 and height>=320,(width,height)
     target=(round(width*scale),round(height*scale))
+    wait(lambda: "night ferry" in ui.title(window).lower()) if win else None
     print("Initial client",ui.size(window),"requested scale",scale,flush=True)
     if win or ui.size(window)!=target:
         ui.resize(window,*target)
+        print("Resized client",ui.size(window),"target",target,flush=True)
         wait(lambda: ui.size(window)==target)
     first=time.monotonic()
     samples=0
@@ -220,8 +222,15 @@ def exercise(path,second,config,log):
     key("ctrl","z")
     edit_text(note)
     mode(0,"20-restored")
+    stage="quit"
     ui.key("ctrl","q")
-    assert proc.wait(timeout=8)==0
+    try:
+        assert proc.wait(timeout=8)==0
+    except subprocess.TimeoutExpired:
+        if not win:
+            print("Waiting threads",[(p.name,(p/"wchan").read_text()) for p in Path(f"/proc/{proc.pid}/task").iterdir()])
+        print("Window still visible",bool(ui.find(proc.pid)))
+        raise
     assert path.read_bytes()==note.encode() and second.read_bytes()==b"# Island map\n\nSouth landing."
     print("Quit with both original notes intact",flush=True)
 
@@ -240,7 +249,7 @@ for scale in (1,1.5):
         path.write_bytes(note.encode())
         second.write_bytes(b"# Island map\n\nSouth landing.")
         env=dict(os.environ,HOME=str(root),SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_SCALE=str(scale),
-                 SIMPLEMD_BLOOD_EDIT_ONLY=str(root),GSETTINGS_BACKEND="memory",LANG="C.UTF-8")
+                 SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_DESKTOP_TRACE="1",GSETTINGS_BACKEND="memory",LANG="C.UTF-8")
         env.pop("DBUS_SESSION_BUS_ADDRESS",None)
         log=root/"desktop.log"
         window=None
@@ -253,7 +262,7 @@ for scale in (1,1.5):
                 traceback.print_exc()
                 failures.append((scale,stage))
                 print(log.read_text(errors="replace")[-700:],flush=True)
-                if stage!="launch" and window and proc.poll() is None and ui.active(window):
+                if stage not in ("launch","quit") and window and proc.poll() is None and ui.active(window):
                     ui.shot(window).save(folder/"failure.png")
             finally:
                 if proc.poll() is None:
