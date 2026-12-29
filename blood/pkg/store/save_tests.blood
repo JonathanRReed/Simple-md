@@ -463,3 +463,55 @@ test "drive root folder, image import and equal paths on two drives" {
         }
     }
 }
+
+test "accents, emoji, trailing dots or spaces, reserved names and case pairs" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-names")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let d = text.Document.open(std.bytes.of_str("café 🌙"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let fancy = "$root/Café 📝.md"
+        create(fancy, shot)?
+        let _ = d.replace(0, 0, "ok ")?
+        let shot2 = d.snapshot()
+        defer shot2.close()
+        let _ = save(open(fancy)?, shot2)?
+        assert open(fancy)?.bytes == std.bytes.of_str("ok café 🌙")
+
+        if std.os.target_os() == 2u8 {
+            create("$root/note", shot)?
+            assert (try open("$root/note.")) is .Err(.InvalidPath)
+            assert (try open("$root/note ")) is .Err(.InvalidPath)
+            assert (try create("$root/fresh.", shot2)) is .Err(.InvalidPath)
+            assert (try create("$root/fresh ", shot2)) is .Err(.InvalidPath)
+            assert (try open("$root/fresh")) is .Err(.Missing)
+            for bad in ["$root/NUL.md", "$root/CON.md", "$root/aux", "$root/COM1.md", "$root/lpt9.txt",
+                        "é:/note.md", "$root/bad\nname.md", "\\\\server\\share\\a.md"] {
+                assert (try create(bad, shot)) is .Err(.InvalidPath)
+                assert (try open(bad)) is .Err(.InvalidPath)
+            }
+            assert open("$root/note")?.bytes == std.bytes.of_str("café 🌙")
+        } else {
+            create("$root/note", shot)?
+            create("$root/note.", shot2)?
+            create_bytes("$root/note ", b"trailing space")?
+            assert open("$root/note")?.bytes == std.bytes.of_str("café 🌙")
+            assert open("$root/note.")?.bytes == std.bytes.of_str("ok café 🌙")
+            assert open("$root/note ")?.bytes == b"trailing space"
+            let _ = save(open("$root/note.")?, shot)?
+            assert open("$root/note.")?.bytes == std.bytes.of_str("café 🌙")
+            assert open("$root/note ")?.bytes == b"trailing space"
+            if std.os.target_os() == 0u8 {
+                create("$root/Case.md", shot)?
+                create("$root/case.md", shot2)?
+                assert open("$root/Case.md")?.bytes == std.bytes.of_str("café 🌙")
+                assert open("$root/case.md")?.bytes == std.bytes.of_str("ok café 🌙")
+                assert (try relocate(open("$root/case.md")?, "$root/Case.md")) is .Err(.Occupied)
+                assert open("$root/Case.md")?.bytes == std.bytes.of_str("café 🌙")
+            }
+        }
+    }
+}
