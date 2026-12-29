@@ -43,7 +43,7 @@ __attribute__((visibility("hidden")))
     }
     NSString *label=[self labelForSegment:index];
     if (!label.length) return;
-    NSColor *ink=selected ? NSColor.whiteColor : (enabled ? NSColor.labelColor : NSColor.disabledControlTextColor);
+    NSColor *ink=selected ? (enabled ? NSColor.whiteColor : NSColor.labelColor) : (enabled ? NSColor.labelColor : NSColor.disabledControlTextColor);
     NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:11],NSForegroundColorAttributeName:ink};
     NSSize sz=[label sizeWithAttributes:attrs];
     NSRect text=NSMakeRect(frame.origin.x+floor((NSWidth(frame)-sz.width)*0.5),
@@ -138,6 +138,7 @@ __attribute__((visibility("hidden")))
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
+    syncedRevision=UINT64_MAX;
     _commands=@[@187,@59,@84,@51];
     _modes=[[SmModes alloc] initWithFrame:NSZeroRect];
     _modes.segmentCount=4;
