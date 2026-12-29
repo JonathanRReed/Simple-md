@@ -310,10 +310,23 @@ test "draft count and byte limits keep older work and allow a replacement at cap
         assert std.sys.Fs.read(oldest.path)? == original
         Disk.remove(sparse)?
         let huge = "$dir/draft-over.smd"
-        let cmd2 = std.sys.command("mkfile")
-        for arg in ["-n","536870913",huge.clone()] { std.sys.arg(mut cmd2,arg) }
-        let _ = std.sys.Process.run(cmd2)?
-        run("chmod", ["600", huge.clone()])?
+        if std.os.target_os() == 1u8 {
+            let cmd2 = std.sys.command("mkfile")
+            for arg in ["-n","536870913",huge.clone()] { std.sys.arg(mut cmd2,arg) }
+            let _ = std.sys.Process.run(cmd2)?
+            run("chmod", ["600", huge.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            let cmd2 = std.sys.command("truncate")
+            for arg in ["-s","536870913",huge.clone()] { std.sys.arg(mut cmd2,arg) }
+            let _ = std.sys.Process.run(cmd2)?
+            run("chmod", ["600", huge.clone()])?
+        } else {
+            let chunk = Vec.filled<u8>(8_388_608, 0)
+            let hfd = Disk.create(huge)?
+            defer { let _ = try Disk.close(hfd) }
+            for _ in 0u64..64 { Disk.write(hfd, chunk)? }
+            Disk.write(hfd, [0u8])?
+        }
         match try recover(huge) {
             .Ok(d) => { d.close()?; assert false }
             .Err(e) => assert e == .TooLarge

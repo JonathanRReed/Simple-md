@@ -249,7 +249,7 @@ static void box(cairo_t *cr, int x, int y, int w, int h, unsigned rgb) {
     cairo_rectangle(cr, x, y, w, h);
     cairo_fill(cr);
 }
-static void caption(cairo_t *cr, const char *s, int x, int y, int width, int size, int weight, unsigned ink) {
+static void caption_align(cairo_t *cr, const char *s, int x, int y, int width, int size, int weight, unsigned ink, PangoAlignment align) {
     if (width < 1) return;
     PangoLayout *p = label(cr, size, weight, 0);
     PangoFontDescription *d = pango_font_description_copy(pango_layout_get_font_description(p));
@@ -258,6 +258,7 @@ static void caption(cairo_t *cr, const char *s, int x, int y, int width, int siz
     pango_font_description_free(d);
     pango_layout_set_text(p, s, -1);
     pango_layout_set_width(p, width * PANGO_SCALE);
+    pango_layout_set_alignment(p, align);
     pango_layout_set_ellipsize(p, PANGO_ELLIPSIZE_END);
     pango_layout_set_single_paragraph_mode(p, TRUE);
     int h;
@@ -266,6 +267,9 @@ static void caption(cairo_t *cr, const char *s, int x, int y, int width, int siz
     cairo_move_to(cr, x, y - h / 2);
     pango_cairo_show_layout(cr, p);
     g_object_unref(p);
+}
+static void caption(cairo_t *cr, const char *s, int x, int y, int width, int size, int weight, unsigned ink) {
+    caption_align(cr, s, x, y, width, size, weight, ink, PANGO_ALIGN_LEFT);
 }
 static void panel(cairo_t *cr, Controls *c, int x, int y, int w, int h) {
     cairo_set_source_rgba(cr, 0, 0, 0, .13);

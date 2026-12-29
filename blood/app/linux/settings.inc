@@ -58,7 +58,7 @@ static void settings(Controls *c, cairo_t *cr, int mx, int my) {
         cairo_rectangle(cr,x,y,w,h);
         cairo_clip(cr);
         for (int i=0;i<4;i++)
-            caption(cr,sections[i],x+12+i*(w-40)/4,y+21,(w-40)/4-3,13,600,c->sheet.section==i?c->accent:c->ink);
+            caption_align(cr,sections[i],x+i*(w-40)/4,y+21,(w-40)/4,13,600,c->sheet.section==i?c->accent:c->ink,PANGO_ALIGN_CENTER);
         caption(cr,"×",x+w-30,y+20,26,20,400,c->muted);
     } else if (mx<x || mx>=x+w || my<y || my>=y+h || (my<y+40 && mx>=x+w-40)) {
         c->settings=false;
@@ -78,7 +78,6 @@ static void settings(Controls *c, cairo_t *cr, int mx, int my) {
             snprintf(number,sizeof number,"%d%s",val+opt->base,opt->suffix);
             text=number;
         } else if (font>=0 && fonts[font] && *fonts[font]) text=fonts[font];
-        else if (field==15) text=opt->values[0];
         else if (val<6) text=opt->values[val];
         if (cr) {
             if (!(i%2)) box(cr,x+8,row,w-16,step,c->bar);
