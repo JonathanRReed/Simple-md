@@ -391,29 +391,52 @@ static int test_private_dir_preserves_owner_access(void) {
 
     int dacl_ok = 1;
     if (!running_under_wine()) {
+        HANDLE tok = NULL;
+        TOKEN_USER *user = NULL;
+        DWORD need = 0;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+            GetTokenInformation(tok, TokenUser, NULL, 0, &need);
+            user = need ? (TOKEN_USER *)malloc(need) : NULL;
+            if (!user || !GetTokenInformation(tok, TokenUser, user, need, &need)) {
+                free(user);
+                user = NULL;
+            }
+            CloseHandle(tok);
+        }
         PACL dacl = NULL;
         PSECURITY_DESCRIPTOR sd = NULL;
         DWORD grc = GetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd);
-        if (grc != ERROR_SUCCESS || !dacl || !sd) {
+        if (!user || grc != ERROR_SUCCESS || !dacl || !sd) {
             dacl_ok = 0;
         } else {
             SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
             DWORD rev = 0;
             ACL_SIZE_INFORMATION asi;
             memset(&asi, 0, sizeof asi);
-            void *ace = NULL;
             if (!GetSecurityDescriptorControl(sd, &ctrl, &rev) || !(ctrl & SE_DACL_PROTECTED) ||
-                !GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation) || asi.AceCount != 1 ||
-                !GetAce(dacl, 0, &ace)) {
+                !GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation) || asi.AceCount == 0) {
                 dacl_ok = 0;
             } else {
-                ACE_HEADER *hdr = (ACE_HEADER *)ace;
-                if ((hdr->AceFlags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) !=
-                    (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE))
-                    dacl_ok = 0;
+                int has_inherit = 0;
+                for (DWORD i = 0; i < asi.AceCount; i++) {
+                    void *ace = NULL;
+                    if (!GetAce(dacl, i, &ace)) { dacl_ok = 0; break; }
+                    ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace;
+                    if (aa->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
+                        (aa->Header.AceFlags & INHERITED_ACE) ||
+                        !EqualSid((PSID)&aa->SidStart, user->User.Sid)) {
+                        dacl_ok = 0;
+                        break;
+                    }
+                    if ((aa->Header.AceFlags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) ==
+                        (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE))
+                        has_inherit = 1;
+                }
+                if (!has_inherit) dacl_ok = 0;
             }
             LocalFree(sd);
         }
+        free(user);
     }
 
     DeleteFileW(child);
