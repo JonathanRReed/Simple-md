@@ -1156,6 +1156,7 @@ fn Pane.opening_tick(mut p:Pane,now:u64) -> u64 {
         p.checking=false
         p.part=false
         p.ready=false
+        p.editor.status=""
         p.open_problem=.Some(.Broken)
         p.words=("Could not open ${name_of(p.path)}","The file took longer than 30 seconds to open.")
         p.dirty=true

@@ -984,7 +984,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 assert d.panes[k].opening_tick(start)==15000
                 assert d.panes[k].opening_tick(start+15_000_000_000)==15000 && d.panes[k].ready && d.panes[k].part
                 let _=d.panes[k].opening_tick(start+30_000_000_000)
-                assert !d.panes[k].checking && !d.panes[k].ready && !d.panes[k].part && d.panes[k].turn!=turn
+                assert !d.panes[k].checking && !d.panes[k].ready && !d.panes[k].part && d.panes[k].editor.status == "" && d.panes[k].turn!=turn
                 reply.problem=.Some(.Missing)
             } else if what=="stalled-read" {
                 let start=100u64
