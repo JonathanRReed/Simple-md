@@ -1033,6 +1033,12 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
 fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) -> u64 needs { ui.WindowHost, Mac, page.Shaper, std.sys.Fs, ui.MacTextHost, store.Disk, store.Native } {
     d.sweep(mut papers)
     d.poll_feed(mut papers)
+    // A page without a file keeps its text, so its links open beside it.
+    let beside: Vec<(u64,u64)> = []
+    for i in 0..d.panes.len() {
+        if d.panes[i].missing && d.panes[i].split.link is .Some(_) { beside.push((d.panes[i].id,d.panes[i].host)) }
+    }
+    for at in beside { if d.pane_of(at.0,0) is .Some(k) { d.open_link_tab(k,at.1,jobs) } }
     d.update_tabs(papers)
     d.sync_splits(papers)
     d.restore_sidebar(papers)

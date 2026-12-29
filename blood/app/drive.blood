@@ -1060,6 +1060,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         "chunk-limit" => return d.office.feed.largest==32768
         "stdin-location" => return d.panes[k].path=="" && d.panes[k].page.room.folder==""
         "edited" => return d.panes[k].editor.edited==(n!=0.0)
+        "missing" => return d.panes[k].missing==(n!=0.0)
         "stdin-recoverable" => return d.panes[k].stdin_recoverable==(n!=0.0)
         "stdin-open" => {
             if !d.office.headless { return false }

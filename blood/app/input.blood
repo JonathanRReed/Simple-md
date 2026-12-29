@@ -189,7 +189,7 @@ fn Pane.scroll_by(mut p: Pane, by: f32) {
 }
 
 // A link must not replace an active editor or grant permission to edit another file.
-priv fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if std.mem.take(mut d.panes[k].split.link) is .Some(link) {
         let id = d.open_window(host)
         if id==0 { return }
@@ -1020,7 +1020,8 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         if !note_name(file) { return p.tell("Only Markdown files open here: $file") }
         return p.tell("${name_of(file)} isn't there or can't be opened.")
     }
-    if p.split.routing || p.editor.active {
+    // A page whose file is gone is the only copy of its text, so it stays.
+    if p.split.routing || p.editor.active || p.missing {
         p.split.link = .Some(link)
         return
     }
@@ -1728,6 +1729,10 @@ fn Pane.travel(mut p: Pane, mut o: Office, papers: Vec<Paper>, back: bool, jobs:
     let to: Option<Stop> = .None
     if back { if (try p.back.pop()) is .Ok(s) { to = .Some(s) } } else { if (try p.ahead.pop()) is .Ok(s) { to = .Some(s) } }
     let s = to ?? { return p.tell(if back { "Nothing to go back to." } else { "Nothing to go forward to." }) }
+    if p.missing && s.path != p.path {
+        if back { p.back.push(s) } else { p.ahead.push(s) }
+        return p.tell("This file is missing. Save it before leaving this page.")
+    }
     if here is .Some(h) { if back { p.ahead.push(h) } else { p.back.push(h) } }
     p.go_to(mut o, papers, s.path, .Some((s.place, s.down)), jobs)
     if p.editor.active { p.preview_anchor(s.place); return }

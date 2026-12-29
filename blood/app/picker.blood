@@ -266,7 +266,7 @@ fn Picker.filter(mut p: Picker) {
 // A running editor owns its file, even between an edit and a save.
 fn Desk.neighbor(mut d: Desk, k: u64, path: str, separate: bool, papers: Vec<Paper>, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     let host = d.panes[k].host
-    if separate || d.panes[k].pinned || d.panes[k].editor.active || !d.panes[k].ready || d.panes[k].split.id != 0 {
+    if separate || d.panes[k].pinned || d.panes[k].editor.active || d.panes[k].missing || !d.panes[k].ready || d.panes[k].split.id != 0 {
         return d.open_in(path,host,jobs,false)
     }
     for p in d.panes {
