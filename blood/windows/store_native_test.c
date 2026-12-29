@@ -548,14 +548,50 @@ static int test_folder_lock_mutex_and_abandoned(void) {
     ULONGLONG rec_ms = GetTickCount64() - t2;
     if (recovered >= 0) smd_unlock_dir(recovered);
 
+    // Drive root C:/ must lock cleanly (\\?\C:\ has length 7).
+    int fd_root = smd_lock_dir("C:/", 3);
+    int root_dup = fd_root >= 0 ? smd_lock_dir("c:\\", 3) : -99;
+    if (fd_root >= 0) smd_unlock_dir(fd_root);
+
+    // Renaming a locked folder must still keep the same lock identity across the rename.
+    wchar_t dir1_ren[MAX_PATH];
+    swprintf(dir1_ren, MAX_PATH, L"%lssmd-LockDirRen-%08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    char d1_ren_u8[1024] = {0};
+    int ren_busy = -99, ren_after = -99;
+    int fd_ren = smd_lock_dir(d1_u8, strlen(d1_u8));
+    if (fd_ren >= 0 && MoveFileW(dir1, dir1_ren)) {
+        WideCharToMultiByte(CP_UTF8, 0, dir1_ren, -1, d1_ren_u8, sizeof d1_ren_u8, NULL, NULL);
+        ren_busy = smd_lock_dir(d1_ren_u8, strlen(d1_ren_u8));
+        smd_unlock_dir(fd_ren);
+        ren_after = smd_lock_dir(d1_ren_u8, strlen(d1_ren_u8));
+        if (ren_after >= 0) smd_unlock_dir(ren_after);
+        MoveFileW(dir1_ren, dir1);
+    } else if (fd_ren >= 0) {
+        smd_unlock_dir(fd_ren);
+    }
+
+    // smd_unlock_dir on a non-lock file fd must not close that file handle.
+    wchar_t probe_w[MAX_PATH];
+    swprintf(probe_w, MAX_PATH, L"%ls\\probe.md", dir2);
+    char probe_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, probe_w, -1, probe_u8, sizeof probe_u8, NULL, NULL);
+    int pfd = smd_create(probe_u8, strlen(probe_u8));
+    if (pfd >= 0) smd_unlock_dir(pfd);
+    int write_after_wrong_unlock = pfd >= 0 ? smd_write(pfd, "ok", 2) : -99;
+    if (pfd >= 0) smd_close(pfd);
+    DeleteFileW(probe_w);
+
     RemoveDirectoryW(dir1);
     RemoveDirectoryW(dir2);
 
     if (extra_files != 0 || fd2 < 0 || other_ms >= 250 || dup != -6 || dup_ms < 400 ||
-        th_rc != 0 || recovered < 0 || rec_ms >= 250) {
-        fprintf(stderr, "FAIL folder_lock: extra=%d fd2=%d other_ms=%llu dup=%d dup_ms=%llu th_rc=%lu rec=%d rec_ms=%llu\n",
+        th_rc != 0 || recovered < 0 || rec_ms >= 250 ||
+        fd_root < 0 || root_dup != -6 || ren_busy != -6 || ren_after < 0 ||
+        write_after_wrong_unlock != 0) {
+        fprintf(stderr, "FAIL folder_lock: extra=%d fd2=%d other_ms=%llu dup=%d dup_ms=%llu th_rc=%lu rec=%d rec_ms=%llu root=%d root_dup=%d ren_busy=%d ren_after=%d wrong_unlock=%d\n",
                 extra_files, fd2, (unsigned long long)other_ms, dup, (unsigned long long)dup_ms,
-                (unsigned long)th_rc, recovered, (unsigned long long)rec_ms);
+                (unsigned long)th_rc, recovered, (unsigned long long)rec_ms,
+                fd_root, root_dup, ren_busy, ren_after, write_after_wrong_unlock);
         return 1;
     }
     printf("PASS folder_lock_mutex_and_abandoned (other=%llums dup=%llums rec=%llums)\n",

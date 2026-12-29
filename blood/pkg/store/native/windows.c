@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <aclapi.h>
+#include <sddl.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -167,7 +168,19 @@ static HANDLE slot_take(int fd) {
     if (fd <= 0) return INVALID_HANDLE_VALUE;
     AcquireSRWLockExclusive(&slot_lock);
     HANDLE h = INVALID_HANDLE_VALUE;
-    if ((size_t)fd < slot_cap && slots[fd].h) {
+    if ((size_t)fd < slot_cap && slots[fd].h && !slots[fd].is_dir_lock) {
+        h = slots[fd].h;
+        slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    }
+    ReleaseSRWLockExclusive(&slot_lock);
+    return h;
+}
+
+static HANDLE slot_take_dir_lock(int fd) {
+    if (fd <= 0) return INVALID_HANDLE_VALUE;
+    AcquireSRWLockExclusive(&slot_lock);
+    HANDLE h = INVALID_HANDLE_VALUE;
+    if ((size_t)fd < slot_cap && slots[fd].h && slots[fd].is_dir_lock) {
         h = slots[fd].h;
         slots[fd] = (HandleSlot){NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     }
@@ -253,7 +266,7 @@ static int valid_win_components(const wchar_t *p, int allow_dots) {
 // trailing dots/spaces, and reserved Win32 device names are rejected so a path can never
 // silently alias another file, land on the wrong drive, or open a device.
 static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int require_abs) {
-    if (!n || n >= 32760 || memchr(s, 0, n)) return 0;
+    if (!s || !n || n >= 32760 || memchr(s, 0, n)) return 0;
     wchar_t raw[32768];
     int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, (int)n, raw, 32767);
     if (wlen <= 0 || wlen >= 32767) return 0;
@@ -310,7 +323,7 @@ static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int r
 static size_t handle_final_wide_path(HANDLE h, wchar_t *out, size_t cap) {
     if (cap < 10) return 0;
     DWORD n = GetFinalPathNameByHandleW(h, out, (DWORD)cap, FILE_NAME_NORMALIZED);
-    if (n > 7 && n < cap && out[0] == L'\\' && out[1] == L'\\' && out[2] == L'?' && out[3] == L'\\' &&
+    if (n >= 7 && n < cap && out[0] == L'\\' && out[1] == L'\\' && out[2] == L'?' && out[3] == L'\\' &&
         out[5] == L':' && out[6] == L'\\') {
         out[n] = 0;
         return (size_t)n;
@@ -1570,7 +1583,7 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
 
 static uint32_t sha_rotr(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
 
-static void sha256_bytes(const uint8_t *msg, size_t len, uint8_t out[32]) {
+static void sha256_block(uint32_t h[8], const uint8_t block[64]) {
     static const uint32_t k[64] = {
         0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
         0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -1581,42 +1594,50 @@ static void sha256_bytes(const uint8_t *msg, size_t len, uint8_t out[32]) {
         0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
         0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
     };
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++) {
+        const uint8_t *p = block + i * 4;
+        w[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    }
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = sha_rotr(w[i - 15], 7) ^ sha_rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = sha_rotr(w[i - 2], 17) ^ sha_rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = hh + S1 + ch + k[i] + w[i];
+        uint32_t S0 = sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        hh = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+}
+
+static void sha256_bytes(const uint8_t *msg, size_t len, uint8_t out[32]) {
     uint32_t h[8] = {
         0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
         0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
     };
     uint64_t bitlen = (uint64_t)len * 8ULL;
-    size_t padded = ((len + 9 + 63) / 64) * 64;
-    uint8_t *buf = (uint8_t *)calloc(1, padded);
-    if (!buf) { memset(out, 0, 32); return; }
-    if (len) memcpy(buf, msg, len);
-    buf[len] = 0x80;
-    for (int i = 0; i < 8; i++) buf[padded - 1 - i] = (uint8_t)(bitlen >> (8 * i));
-    for (size_t off = 0; off < padded; off += 64) {
-        uint32_t w[64];
-        for (int i = 0; i < 16; i++) {
-            const uint8_t *p = buf + off + i * 4;
-            w[i] = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-        }
-        for (int i = 16; i < 64; i++) {
-            uint32_t s0 = sha_rotr(w[i - 15], 7) ^ sha_rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            uint32_t s1 = sha_rotr(w[i - 2], 17) ^ sha_rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-        uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
-        for (int i = 0; i < 64; i++) {
-            uint32_t S1 = sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25);
-            uint32_t ch = (e & f) ^ ((~e) & g);
-            uint32_t t1 = hh + S1 + ch + k[i] + w[i];
-            uint32_t S0 = sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22);
-            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-            uint32_t t2 = S0 + maj;
-            hh = g; g = f; f = e; e = d + t1;
-            d = c; c = b; b = a; a = t1 + t2;
-        }
-        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+    size_t off = 0;
+    while (len - off >= 64) {
+        sha256_block(h, msg + off);
+        off += 64;
     }
-    free(buf);
+    uint8_t tail[128];
+    memset(tail, 0, sizeof tail);
+    size_t rem = len - off;
+    if (rem) memcpy(tail, msg + off, rem);
+    tail[rem] = 0x80;
+    size_t final_len = (rem + 9 <= 64) ? 64 : 128;
+    for (int i = 0; i < 8; i++) tail[final_len - 1 - i] = (uint8_t)(bitlen >> (8 * i));
+    sha256_block(h, tail);
+    if (final_len == 128) sha256_block(h, tail + 64);
     for (int i = 0; i < 8; i++) {
         out[i*4]   = (uint8_t)(h[i] >> 24);
         out[i*4+1] = (uint8_t)(h[i] >> 16);
@@ -1625,14 +1646,46 @@ static void sha256_bytes(const uint8_t *msg, size_t len, uint8_t out[32]) {
     }
 }
 
-// Session-local named mutex derived from a SHA-256 hash of the canonical folder path.
+static HANDLE open_dir_mutex(const wchar_t *suffix) {
+    wchar_t mname[96];
+    // Try Global\ first so services (Session 0) and other sessions share the lock.
+    // Grant Authenticated Users only SYNCHRONIZE | MUTEX_MODIFY_STATE (no WRITE_DAC/DELETE).
+    swprintf(mname, 96, L"Global\\simplemd-dir-%ls", suffix);
+    PSECURITY_DESCRIPTOR sd = NULL;
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, FALSE };
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(A;;0x00100001;;;AU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)",
+            SDDL_REVISION_1, &sd, NULL)) {
+        sa.lpSecurityDescriptor = sd;
+    }
+    HANDLE m = CreateMutexW(sd ? &sa : NULL, FALSE, mname);
+    if (!m && GetLastError() == ERROR_ACCESS_DENIED) {
+        m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, mname);
+    }
+    if (sd) LocalFree(sd);
+    if (m) return m;
+    // Restricted sandboxes / AppContainers may refuse Global\; fall back to session-local.
+    DWORD err = GetLastError();
+    if (err == ERROR_ACCESS_DENIED) {
+        swprintf(mname, 96, L"Local\\simplemd-dir-%ls", suffix);
+        m = CreateMutexW(NULL, FALSE, mname);
+        if (!m && GetLastError() == ERROR_ACCESS_DENIED)
+            m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, mname);
+    }
+    return m;
+}
+
+// Cross-session named mutex derived from SHA-256 of the directory's volume+inode identity
+// (or normalized canonical UTF-16 path when file index is unavailable).
 // No lock file on disk. Bounded 500 ms wait; WAIT_ABANDONED counts as obtained.
 int smd_lock_dir(const char *s, size_t n) {
-    wchar_t wdir[32768];
-    if (!to_wide_path(s, n, wdir, 32768, 0)) return -8;
+    wchar_t *wdir = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+    if (!wdir) return -9;
+    if (!to_wide_path(s, n, wdir, 32768, 0)) { free(wdir); return -8; }
     HANDLE dh = CreateFileW(wdir, FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    free(wdir);
     if (dh == INVALID_HANDLE_VALUE) return win_error(GetLastError());
     BY_HANDLE_FILE_INFORMATION info;
     memset(&info, 0, sizeof info);
@@ -1645,30 +1698,36 @@ int smd_lock_dir(const char *s, size_t n) {
         CloseHandle(dh);
         return -7;
     }
-    wchar_t final_w[32768];
-    size_t flen = handle_final_wide_path(dh, final_w, 32768);
-    CloseHandle(dh);
-    if (!flen || flen >= 32768) return -8;
-    const wchar_t *src = final_w;
-    size_t slen = flen;
-    if (slen >= 4 && src[0] == L'\\' && src[1] == L'\\' && src[2] == L'?' && src[3] == L'\\') {
-        src += 4;
-        slen -= 4;
-    }
-    wchar_t norm[32768];
-    if (slen >= 32768) return -8;
-    for (size_t i = 0; i < slen; i++) {
-        wchar_t c = src[i] == L'\\' ? L'/' : src[i];
-        norm[i] = towupper(c);
-    }
-    while (slen > 3 && norm[slen - 1] == L'/') slen--;
-    norm[slen] = 0;
-
-    char utf8_buf[65536];
-    int ulen = WideCharToMultiByte(CP_UTF8, 0, norm, (int)slen, utf8_buf, sizeof utf8_buf, NULL, NULL);
-    if (ulen <= 0) return -8;
     uint8_t digest[32];
-    sha256_bytes((const uint8_t *)utf8_buf, (size_t)ulen, digest);
+    if (info.nFileIndexHigh || info.nFileIndexLow) {
+        CloseHandle(dh);
+        uint8_t id_key[16];
+        id_key[0] = 'I'; id_key[1] = 'D'; id_key[2] = '1'; id_key[3] = 0;
+        memcpy(id_key + 4, &info.dwVolumeSerialNumber, 4);
+        memcpy(id_key + 8, &info.nFileIndexHigh, 4);
+        memcpy(id_key + 12, &info.nFileIndexLow, 4);
+        sha256_bytes(id_key, sizeof id_key, digest);
+    } else {
+        wchar_t *final_w = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+        if (!final_w) { CloseHandle(dh); return -9; }
+        size_t flen = handle_final_wide_path(dh, final_w, 32768);
+        CloseHandle(dh);
+        if (!flen || flen >= 32768) { free(final_w); return -8; }
+        wchar_t *src = final_w;
+        size_t slen = flen;
+        if (slen >= 4 && src[0] == L'\\' && src[1] == L'\\' && src[2] == L'?' && src[3] == L'\\') {
+            src += 4;
+            slen -= 4;
+        }
+        for (size_t i = 0; i < slen; i++) {
+            if (src[i] == L'\\') src[i] = L'/';
+        }
+        while (slen > 3 && src[slen - 1] == L'/') slen--;
+        src[slen] = 0;
+        CharUpperBuffW(src, (DWORD)slen);
+        sha256_bytes((const uint8_t *)src, slen * sizeof(wchar_t), digest);
+        free(final_w);
+    }
     uint64_t h1 = 0, h2 = 0;
     for (int i = 0; i < 8; i++) {
         h1 = (h1 << 8) | digest[i];
@@ -1681,18 +1740,14 @@ int smd_lock_dir(const char *s, size_t n) {
         return -6;
     }
     static const wchar_t hex[] = L"0123456789abcdef";
-    wchar_t mname[96];
-    const wchar_t *prefix = L"Local\\simplemd-dir-";
-    size_t plen = wcslen(prefix);
-    memcpy(mname, prefix, plen * sizeof(wchar_t));
+    wchar_t suffix[33];
     for (int i = 0; i < 16; i++) {
-        mname[plen + i * 2] = hex[(digest[i] >> 4) & 0xF];
-        mname[plen + i * 2 + 1] = hex[digest[i] & 0xF];
+        suffix[i * 2] = hex[(digest[i] >> 4) & 0xF];
+        suffix[i * 2 + 1] = hex[digest[i] & 0xF];
     }
-    mname[plen + 32] = 0;
+    suffix[32] = 0;
 
-    // Default NULL security attributes set bInheritHandle = FALSE so child processes never inherit it.
-    HANDLE m = CreateMutexW(NULL, FALSE, mname);
+    HANDLE m = open_dir_mutex(suffix);
     if (!m) return win_error(GetLastError());
     DWORD wr = WaitForSingleObject(m, 500);
     if (wr == WAIT_OBJECT_0 || wr == WAIT_ABANDONED) {
@@ -1715,7 +1770,7 @@ int smd_lock_dir(const char *s, size_t n) {
 
 int smd_unlock_dir(int fd) {
     if (fd <= 0) return 0;
-    HANDLE m = slot_take(fd);
+    HANDLE m = slot_take_dir_lock(fd);
     if (m == INVALID_HANDLE_VALUE) return 0;
     ReleaseMutex(m);
     return CloseHandle(m) ? 0 : win_error(GetLastError());
