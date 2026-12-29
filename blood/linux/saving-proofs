@@ -60,17 +60,15 @@ if [ -d /dev/shm ] && [ -w /dev/shm ]; then
 fi
 
 if [ -n "$app_exe" ]; then
-    for proof in cli_stdin_drafts stream_draft missing_reader picture_flush unsaved_close shared_note watch_save recovered rename_watch draft_limit follow_save other_note_undo mixed_kills watch_profile watch_lock_parity watch_settle_parity watch_words_git_parity; do
+    for proof in cli_stdin_drafts stream_draft missing_reader picture_flush typed_while_naming recovered_keep unsaved_close shared_note watch_save recovered rename_watch draft_limit follow_save other_note_undo mixed_kills watch_profile watch_lock_parity watch_settle_parity watch_words_git_parity; do
         echo "=== Linux app saving proof: $proof ==="
         python3 -B "app/proof/$proof.py" "$app_exe"
     done
     echo "=== Linux app loop_kills (200) ==="
     python3 -B app/proof/loop_kills.py "$app_exe" 200
-    # These two build their own app, so they also need the GTK headers.
-    for proof in folder_stall typed_while_naming; do
-        echo "=== Linux app saving proof: $proof ==="
-        python3 -B "app/proof/$proof.py" "$app_exe"
-    done
+    # This one builds its own app, so it also needs the GTK headers.
+    echo "=== Linux app saving proof: folder_stall ==="
+    python3 -B app/proof/folder_stall.py "$app_exe"
 fi
 
 echo "Linux saving proofs passed ($stops forced stops)."

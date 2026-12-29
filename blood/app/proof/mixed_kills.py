@@ -18,6 +18,7 @@ assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
 rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 60
 first = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+killed = 1 if sys.platform == "win32" else -signal.SIGKILL
 
 
 def read(log):
@@ -69,11 +70,11 @@ def attempt(seed):
                     child.kill()
                     break
             child.communicate(timeout=20)
-        assert seen == target and child.returncode == -signal.SIGKILL, (seed, child.returncode, "".join(log)[-400:])
+        assert seen == target and child.returncode == killed, (seed, child.returncode, "".join(log)[-400:])
         versions = [[note.read_text()] for note in notes]
         for log in (root/".drafts").glob("draft-*.smd"):
             raw = log.read_bytes()
-            owner, = [j for j, note in enumerate(notes) if str(note).encode() in raw]
+            owner, = [j for j, note in enumerate(notes) if str(note).encode() in raw or note.as_posix().encode() in raw]
             versions[owner].append(read(log))
         for j, found in enumerate(versions):
             states = ["".join(typed[j][:k])+f"note{j}" for k in range(len(typed[j])+1)]

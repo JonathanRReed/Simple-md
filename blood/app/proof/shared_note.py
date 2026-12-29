@@ -18,6 +18,23 @@ exe = Path(sys.argv[1]).resolve()
 rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 24
 
 
+def again(action):
+    """Windows refuses for a moment while the app holds the file or puts a new one in its place. An editor tries again."""
+    end = time.monotonic()+10
+    while True:
+        try: return action()
+        except (PermissionError, FileNotFoundError):
+            if sys.platform != "win32" or time.monotonic() > end: raise
+            time.sleep(.002)
+
+
+def append(note, line):
+    # Never make the file: an editor adds to the one it opened.
+    with note.open("r+b", buffering=0) as f:
+        f.seek(0, os.SEEK_END)
+        f.write(line)
+
+
 def drafts(root):
     found = b""
     for log in (root/".drafts").glob("draft-*.smd"):
@@ -57,14 +74,16 @@ def attempt(seed):
             while child.poll() is None and i < 60:
                 line = f"other{i:02}x\r\n".encode()
                 if seed % 2:
-                    with note.open("ab", buffering=0) as f:
-                        f.write(line)
+                    if sys.platform == "win32": again(lambda: append(note, line))
+                    else:
+                        with note.open("ab", buffering=0) as f:
+                            f.write(line)
                 else:
                     # Like an editor that saves atomically: read, add, replace.
-                    old = note.read_bytes()
+                    old = again(note.read_bytes)
                     (root/"swap").write_bytes(old+line)
-                    now = note.read_bytes()
-                    os.replace(root/"swap", note)
+                    now = again(note.read_bytes)
+                    again(lambda: os.replace(root/"swap", note))
                     # What the app wrote between that read and that replace is the writer's own doing.
                     lost_to_writer |= {w for w in mine if w in now and w not in old}
                 other.append(line.strip())

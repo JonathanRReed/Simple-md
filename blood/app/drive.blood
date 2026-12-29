@@ -223,6 +223,20 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
+        if what=="save-type" {
+            // The save starts in this one round. Its answer is only taken by a later one, so the words come between.
+            let d=std.hot.box_take<Desk>(id)
+            let sent=d.play(mut at,mut papers,"menu","52",jobs)
+            std.hot.box_put<Desk>(id,move d)
+            let _=round(id,mut papers,jobs,news,io,0)
+            d=std.hot.box_take<Desk>(id)
+            let running=d.panes[d.driver_pane()].path==""
+            let typed=d.play(mut at,mut papers,"type",rest,jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !sent || !typed || !running { std.sys.Stdio.eprintln("FAILED ${line}"); return 1 }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         // The measuring proofs look for this line.
         let d = std.hot.box_take<Desk>(id)
         let ok = d.play(mut at, mut papers, what, rest, jobs)
