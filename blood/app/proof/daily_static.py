@@ -16,7 +16,8 @@ assert '<a rel="noreferrer" href="https://example.invalid/guide">guide</a>' in a
 assert author.count("<a ")==1 and "dynamic" in author and not any(x in author for x in ["className","ignored","run()","target"]),author
 assert article(r'$`\sqrt{\$4}`$') == (
     '<p><math xmlns="http://www.w3.org/1998/Math/MathML" display="inline">'
-    '<msqrt><mrow><mi mathvariant="normal">$</mi><mn>4</mn></mrow></msqrt></math>'
+    '<semantics><mrow><msqrt><mrow><mi mathvariant="normal">$</mi><mn>4</mn></mrow></msqrt></mrow>'
+    r'<annotation encoding="application/x-tex">\sqrt{\$4}</annotation></semantics></math>'
     r'<code class="math-inline">\sqrt{\$4}</code></p>')
 
 

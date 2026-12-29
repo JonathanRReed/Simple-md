@@ -40,6 +40,7 @@ test "math.static exports keep the TeX structure and escape every text node" {
         let html=mathml(raw,true)
         assert html.contains(tag) && html.ends_with("</math>")
     }
+    assert mathml("\n x^2 \n",true).contains("encoding=\"application/x-tex\">x^2</annotation>")
     let text=mathml("\\text{<script>}",false)
     assert text.contains("&lt;script&gt;") && !text.contains("<script")
     assert mathml("\\href{bad}{x}",false)==""

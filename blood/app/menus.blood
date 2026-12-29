@@ -188,7 +188,9 @@ pub fn build_menus(editable: bool) needs { Mac } {
     }
 }
 
-fn menu_book(editable: bool) -> MenuBook {
+fn menu_book(editable: bool) -> MenuBook { platform_menu(editable,std.os.target_os()) }
+
+fn platform_menu(editable: bool,os: u8) -> MenuBook {
     let book = MenuBook {}
     book.menu_again("SimpleMD Blood")
     book.item(-1, "About SimpleMD Blood", "", 0)
@@ -309,6 +311,7 @@ fn menu_book(editable: bool) -> MenuBook {
         book.item(LIVE, "Live Preview", "1", CMD | ALT)
         book.item(SIDE, "Side by Side", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)
+        book.item(VIEW_SOURCE, "View Source", "", HIDDEN)
         book.item(LINE_NUMBERS, "Source Line Numbers", "", 0)
         book.item(FOLD, "Fold", "", 0)
         book.item(UNFOLD, "Unfold", "", 0)
@@ -330,7 +333,8 @@ fn menu_book(editable: bool) -> MenuBook {
     book.item(SORT_TABLE, "Sort Table by Column…", "", 0)
     book.item(COPY_TSV, "Copy Table as TSV", "", 0)
     book.item(SPLIT_READ, "Left and Right Panes", "\\", CMD)
-    book.item(TAB_LIST, "Show Tab Sidebar", "s", CMD | 8)
+    if os==0 { book.item(TAB_LIST,"Show Tab Sidebar","b",CMD | ALT) }
+    else { book.item(TAB_LIST,"Show Tab Sidebar","s",CMD | 8) }
     book.item(STACK_READ, "Top and Bottom Panes", "|", CMD | SHIFT)
     book.item(FOCUS_OTHER, "Focus Other Pane", "\u{F703}", CMD | ALT)
     book.item(ZEN, "Zen Mode", "J", CMD | SHIFT)
@@ -416,6 +420,8 @@ pub struct MenuState {
     tab_list: bool = false
     stacked: bool = false
     split: bool = false
+    inspectable: bool = false
+    inspecting: bool = false
     source: bool = false
     preview: bool = false
     reader: bool = false
@@ -429,6 +435,10 @@ pub struct MenuState {
     size: u32 = 19
     pub theme: u32 = 9
 }
+
+fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
+fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s.locked && s.reader && s.writable) }
+fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
 
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
@@ -445,11 +455,12 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(FIND_SELECTED,if now.picked { 1 } else { 0 },0)
     for tag in [CUT,PASTE,UNDO,REDO] { Mac.state(tag,if now.field || (!now.panel && !now.locked) { 1 } else { 0 },0) }
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
-    let writing=now.editing && !now.locked && !now.panel
+    Mac.state(VIEW_SOURCE,if now.inspectable && !now.panel { 1 } else { 2 },if now.inspecting { 1 } else { 0 })
+    let writing=now.can_write()
     for tag in [BOLD,ITALIC,LINK,HEADING,CODE,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN] {
         Mac.state(tag,if writing { 1 } else { 0 },0)
     }
-    Mac.state(TASK,if writing || (!now.panel && now.reader && now.writable) { 1 } else { 0 },0)
+    Mac.state(TASK,if now.can_toggle() { 1 } else { 0 },0)
     for tag in ROW_ABOVE..PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
     Mac.state(PLAIN_PASTE,if writing || now.field { 1 } else { 0 },0)
     for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
@@ -470,7 +481,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(STACK_READ,if now.reader { 1 } else { 0 },if now.stacked { 1 } else { 0 })
     Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
-    for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.source || now.reader { 1 } else { 0 },0) }
+    for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.can_fold() { 1 } else { 0 },0) }
     Mac.state(LOAD_PICTURES,if now.web { 1 } else { 0 },0)
     Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)

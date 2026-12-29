@@ -1,0 +1,103 @@
+namespace app
+
+// A locked document stays in the reader. No text client or writable session
+// is created. Only the source viewport, cursor and fold ranges change.
+const VIEW_SOURCE: i32 = 312
+
+@derive(Copy)
+struct SourceView {
+    revision: u64
+    head: u64
+    scroll: f32 = 0.0
+}
+
+fn Pane.close_source_view(mut p: Pane) needs { page.Shaper } {
+    if p.source_view.is_none() { return }
+    p.source_view=.None
+    p.editor.source.clear()
+    p.editor.source.folds.clear()
+    p.dirty=true
+}
+
+fn Pane.can_inspect(p: Pane) -> bool {
+    p.locked && p.ready && !p.part && p.split.id==0 && p.editor.client==0 &&
+        p.picker.kind==0 && !p.find.open && !p.outline.open
+}
+
+fn Pane.inspect_source(mut p: Pane, papers: Vec<Paper>, tag: i32) -> bool needs { page.Shaper } {
+    if tag==VIEW_SOURCE && p.source_view.is_none() {
+        if !p.can_inspect() { return true }
+        let at=p.page.source_of(p.page.reading().0)
+        p.editor.source.top=at
+        p.editor.source.folds.clear()
+        p.source_view=.Some(SourceView { revision:p.revision, head:at })
+        p.hover=""
+        p.note=NotePopup {}
+        p.dirty=true
+        return true
+    }
+    let .Some(viewer)=p.source_view else { return false }
+    if tag==FOLD || tag==UNFOLD || tag==FOLD_ALL || tag==UNFOLD_ALL {
+        let i=paper_of(papers,p.id) ?? { return true }
+        let c=papers[i].content()
+        let tree=papers[i].syntax()
+        if viewer.revision!=p.revision || viewer.head>c.len() { p.close_source_view(); return true }
+        if tag==FOLD_ALL { viewer.head=p.editor.source.fold_all(tree,c,viewer.head) }
+        else if tag==UNFOLD_ALL { p.editor.source.folds.clear() }
+        else if tag==UNFOLD { p.editor.source.unfold_heading(c,viewer.head) }
+        else if p.editor.source.fold_heading(tree,c,viewer.head) is .Some(head) { viewer.head=head }
+        p.source_view=.Some(viewer)
+        p.dirty=true
+        return true
+    }
+    p.close_source_view()
+    tag==VIEW_SOURCE || tag==READ_MODE
+}
+
+fn Pane.source_view_event(mut p: Pane,ev: ui.engine.HostEvent) needs { page.Shaper } {
+    let .Some(viewer)=p.source_view else { return }
+    if ev.kind==7 && ev.a==27 { return p.close_source_view() }
+    if ev.kind==4 {
+        let x=ev.a.to_f32()/16.0-p.left()
+        let y=ev.b.to_f32()/16.0-p.down()
+        if y>=0.0 && y<p.room() { viewer.head=p.editor.source.hit(x,y) }
+    }
+    if ev.kind==6 { viewer.scroll-=ev.b.to_f32()/16.0 }
+    if ev.kind==7 {
+        viewer.scroll+=match ev.a {
+            0xF700 => -p.editor.source.pitch
+            0xF701 => p.editor.source.pitch
+            0xF72C => -p.room()
+            0xF72D | 32 => p.room()
+            _ => 0.0
+        }
+    }
+    let rows=(viewer.scroll/p.editor.source.pitch).to_i32()
+    if rows!=0 {
+        p.editor.source.scroll(rows)
+        viewer.scroll-=rows.to_f32()*p.editor.source.pitch
+        viewer.head=p.editor.source.top
+    }
+    p.source_view=.Some(viewer)
+    if rows!=0 || ev.kind==4 { p.dirty=true }
+}
+
+fn Pane.draw_source_view(mut p: Pane) needs { page.Shaper } {
+    let .Some(viewer)=p.source_view else { return }
+    let left=p.left()
+    let clip=box(left,p.down(),p.column(),p.room()-24.0)
+    let pitch=p.editor.source.pitch
+    for r in p.editor.source.rows {
+        let y=p.down()+r.y
+        if y+pitch<p.down() || y>=p.h { continue }
+        if r.line==0 && p.editor.source.folded(r.number) {
+            p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
+        }
+        if viewer.head>=r.from && viewer.head<=r.to {
+            p.stage.quad(plain(box(left,y,clip.w,pitch),clip,page.solid(p.theme.select,255),0,0.0),false)
+        }
+        if r.id!=0 {
+            p.stage.words(page.Words { text:r.id,line:r.line,x:left+r.x,base:y+pitch*0.74,clip },false)
+        }
+    }
+}

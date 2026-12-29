@@ -15,6 +15,7 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 }
 
 pub struct Pane {
+    source_view: Option<SourceView> = .None
     folder_button:bool=false
     import_offer:str=""
     offer:Offer=.Hidden
@@ -217,7 +218,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.dirty = false
         return
     }
-    if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
+    if p.source_view.is_some() { p.draw_source_view() }
+    else if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
         p.hold_image()
         if p.left()>0.0 { p.stage.shift(p.left()) }
@@ -278,7 +280,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if !p.split.right.is_empty() && p.editor.client==0 {
         p.reader_titles()
     }
-    if p.ready && p.editor.client==0 {
+    if p.ready && p.editor.client==0 && p.source_view.is_none() {
         p.draw_rail(all)
         p.draw_path(all)
         if reading_bar(p.page.offset(),p.page.most(),p.left(),down,p.page.width) is .Some(bar) {

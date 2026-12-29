@@ -110,3 +110,42 @@ test "list transactions visit linearly many tokens at 5000 and 20000 lines with 
         }
     }
 }
+
+test "format.each host has one visible command per ID and no ambiguous key" {
+    for os in [0u8,1,2] {
+        for editable in [false,true] {
+            let ids: Set<i32>=Set.new()
+            let keys: Set<str>=Set.new()
+            let book=platform_menu(editable,os)
+            for entry in book.entries {
+                if entry.tag<=0 { continue }
+                if entry.tag==TAB_LIST {
+                    assert entry.key==if os==0 { "b" } else { "s" }
+                    assert entry.keys==if os==0 { 5u32 } else { 9u32 }
+                }
+                if entry.keys & HIDDEN==0 {
+                    assert ids.insert(entry.tag)
+                } else if entry.tag==LARGER {
+                    assert ids.contains(entry.tag) && entry.key=="="
+                } else { assert ids.insert(entry.tag) }
+                if entry.key!="" { assert keys.insert("${entry.keys & 15}:${entry.key.lower()}") }
+            }
+            assert ids.contains(LARGER) && ids.contains(TAB_LIST) && ids.contains(BOLD)==editable
+        }
+    }
+}
+
+test "format.menu keeps source folds and links while a read only pane blocks changes" {
+    for locked in [false,true] {
+        for mode in [EDIT,LIVE,SOURCE,SIDE] {
+            let s=MenuState { page:true,reader:mode==EDIT,editing:mode!=EDIT,source:mode==SOURCE || mode==SIDE,
+                locked,writable:!locked,links:true }
+            assert s.can_write()==(!locked && mode!=EDIT)
+            assert s.can_toggle()==!locked
+            assert s.can_fold()==(mode!=LIVE)
+            assert s.links
+            s.panel=true
+            assert !s.can_write() && !s.can_toggle()
+        }
+    }
+}

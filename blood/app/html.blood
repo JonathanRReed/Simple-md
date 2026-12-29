@@ -59,8 +59,11 @@ fn inline_range(mut out: str,s: page.Shown,pics: [page.Pic],from: u32,to: u32,pr
             match s.items[i].thing.clone() {
                 .Picture { alt, .. } => out.push(image_html(pics,at,alt))
                 .Formula { source, display } => {
-                    if !copy { out.push(page.mathml(source,display)) }
-                    let kind = if display { "math-display" } else { "math-inline" }
+                    // Double dollars also occur inside a sentence. Retain the
+                    // delimiter for copies, but only a lone object is a block.
+                    let block=display && (copy || to-from==3)
+                    if !copy { out.push(page.mathml(source,block)) }
+                    let kind = if block { "math-display" } else { "math-inline" }
                     out.push("<code class=\"$kind\">${escaped(source)}</code>")
                 }
                 .Check { done } => out.push(if done { "☑ " } else { "☐ " })
