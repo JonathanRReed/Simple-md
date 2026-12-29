@@ -134,7 +134,7 @@ void sm_compose(uint64_t host) {
         shutil.copy(exe,root/"build/soak")
         sys.exit(0)
     if mix:
-        subprocess.run([sys.executable,app/"proof"/("mixed.py" if sys.argv[1]=="mixed" else "mixed_kills.py"),exe,*sys.argv[2:]],check=True)
+        subprocess.run([sys.executable,app/"proof"/("mixed.py" if sys.argv[1]=="mixed" else "transfer_kills.py"),exe,*sys.argv[2:]],check=True)
         sys.exit(0)
     if len(sys.argv)>1 and sys.argv[1] == "paint":
         import paint
