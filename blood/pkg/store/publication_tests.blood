@@ -257,3 +257,24 @@ test "remove_version refuses a foreign empty file with a different inode" {
         assert open(b)?.id.inode == fb.id.inode
     }
 }
+
+test "smd_load with follow=0 rejects a path swapped to a symlink" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("nofollow-load")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let p = "$root/tmp.md"
+        let moved = "$root/real.md"
+        std.sys.write_text(p, "hello")?
+        let id = Identity {}
+        let target = Vec.filled<u8>(4096, 0)
+        let fd = Native.reader(std.bytes.of_str(p), 0, mut id, mut target)
+        assert fd >= 0
+        defer { let _ = Native.finish(fd) }
+        Disk.publish(p, moved, .Exclusive)?
+        run("ln", ["-s", moved.clone(), p.clone()])?
+        let buf = Vec.filled<u8>(id.size, 0)
+        assert Native.load(fd, std.bytes.of_str(p), id, mut buf) == -6
+    }
+}
