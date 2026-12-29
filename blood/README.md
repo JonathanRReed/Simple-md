@@ -2,7 +2,7 @@
 
 SimpleMD Blood is a Markdown editor written in Blood. You can read a note, edit the source or put the two views side by side. It opens MDX as text without running the code in it.
 
-You can keep SimpleMD installed. The two apps have separate settings and commands. Installing SimpleMD Blood leaves your default editor alone.
+You can keep SimpleMD installed. The two apps have separate settings and commands. Installing SimpleMD Blood leaves your default editor alone. On a Mac where you've never opened an app for Markdown files, macOS may pick this one after you open it for the first time.
 
 These are test builds. Apple hasn't notarized the Mac app and the Windows downloads are unsigned. Your system may block them. If it does, wait for a signed build.
 
