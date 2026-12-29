@@ -374,17 +374,48 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
         if chip == "" && p.editor.status == "" {
-            let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-462.0,0.0),FOOTER)
             let link = page.solid(p.theme.link,255)
-            if p.stdin_name != "" { let _ = p.stage.say("Read only",46.0,p.h-11.0,12.0,500,link,clip,true) }
-            else if p.locked { let _ = p.stage.say("Unlock Tab",46.0,p.h-11.0,12.0,500,link,clip,true) }
-            let x = p.follow_left()
+            let bg = page.solid(p.theme.code_back,255)
+            let edge = page.solid(p.theme.rule,255)
+            let py = p.h - 32.0
+            let px = p.left() + 16.0
+            let max_r = p.w - 346.0
+            if p.stdin_name != "" {
+                let tw = p.stage.measure("Read only",12.0,500,link) + 18.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    let _ = p.stage.say("Read only",pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
+                    px += tw + 8.0
+                }
+            } else if p.locked {
+                let tw = p.stage.measure("Unlock Tab",12.0,500,link) + 32.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    p.stage.symbol("lock",pill.x+8.0,pill.y+6.0,11.0,link,pill,5,true)
+                    let _ = p.stage.say("Unlock Tab",pill.x+23.0,pill.y+16.0,12.0,500,link,pill,true)
+                    px += tw + 8.0
+                }
+            }
             if p.following || p.paused_tail {
                 let label = if p.following { "Following" } else { "Jump to latest" }
-                let _ = p.stage.say(label,x,p.h-11.0,12.0,500,link,clip,true)
-                x += 100.0
+                let tw = p.stage.measure(label,12.0,500,link) + 18.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    let _ = p.stage.say(label,pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
+                    px += tw + 8.0
+                }
             }
-            if p.page.changed is .Some(_) { let _ = p.stage.say("Changed",x,p.h-11.0,12.0,500,link,clip,true) }
+            if p.page.changed is .Some(_) {
+                let tw = p.stage.measure("Changed",12.0,500,link) + 18.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    let _ = p.stage.say("Changed",pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
+                }
+            }
         }
     }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
@@ -429,7 +460,10 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus && !p.find.field.selection.empty() {
         p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.link,60),0,0.0),true)
-    } else if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
+    } else if p.find.focus {
+        let cx = if query == "" { 26.0 } else { 26.0 + std.num.min(n + 1.0, w - 22.0) }
+        p.stage.quad(plain(box(cx, y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true)
+    }
     if p.split.focused { p.swap_reader() }
     let pending=p.find.pattern && !p.find.search.done && p.find.pattern_work.show_pending(ui.WindowHost.now_ns())
     let empty=p.page.matches.is_empty()
@@ -446,7 +480,8 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         p.stage.row_state(p.theme,at,all,on,false,hot,hot && p.find.held_x==x)
         let tint=if on { page.solid(p.theme.link,255) } else if disabled { page.solid(p.theme.muted,if p.theme.family==3 { 190 } else { 120 }) } else { muted }
         if act is .Pattern {
-            let _=p.stage.say(symbol,x+6.0,y+18.0,15.0,600,tint,all,true)
+            let pw = p.stage.measure(symbol,13.5,600,tint)
+            let _=p.stage.say(symbol,x+std.f32.round((24.0-pw)*0.5),y+19.0,13.5,600,tint,all,true)
         } else { p.stage.symbol(symbol,x+6.0,y+8.0,12.0,tint,all,5,true) }
         p.buttons.push(Press { at,act:act.clone(),disabled })
         x+=26.0
@@ -479,12 +514,16 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
 
 fn reading_minutes(words: u64) -> u64 { std.num.max(1,(words+229)/230) }
 
-fn Pane.follow_left(p: Pane) -> f32 { if p.locked { 142.0 } else { 46.0 } }
+fn Pane.follow_left(p: Pane) -> f32 {
+    let base = p.left() + 16.0
+    if p.locked { base + 106.0 } else if p.stdin_name != "" { base + 84.0 } else { base }
+}
 
 fn Pane.review_button(p: Pane, x: f32) -> i32 {
     if p.editor.status != "" || p.toast != "" || p.hover != "" || x >= p.w-346.0 { return 0 }
-    if p.locked && x >= 46.0 && x < 136.0 { return LOCK }
-    if (p.following || p.paused_tail) && x >= p.follow_left() && x < p.follow_left()+94.0 { return FOLLOW }
+    let base = p.left() + 16.0
+    if p.locked && x >= base && x < base + 100.0 { return LOCK }
+    if (p.following || p.paused_tail) && x >= p.follow_left() && x < p.follow_left()+108.0 { return FOLLOW }
     0
 }
 

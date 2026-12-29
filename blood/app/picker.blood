@@ -654,7 +654,10 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let dx = if p.query=="" { 0.0 } else { width }
         if !p.field.selection.empty() && !p.scope_focus {
             s.quad(plain(box(r.x+48.0,r.y+18.0,dx,20.0),field,page.solid(t.link,60),0,0.0),true)
-        } else if !p.scope_focus { s.quad(plain(box(r.x+46.0+dx,r.y+18.0,1.5,20.0),field,page.solid(t.link,255),0,0.0),true) }
+        } else if !p.scope_focus {
+            let caret_x = if p.query == "" { r.x + 47.0 } else { r.x + 49.0 + dx }
+            s.quad(plain(box(caret_x,r.y+18.0,1.5,20.0),field,page.solid(t.link,255),0,0.0),true)
+        }
     }
     let y = r.y+p.head()
     if p.rows.is_empty() { let _ = s.say(if p.kind == CHECK_LINKS && p.loading { "Checking local links…" }
@@ -685,7 +688,8 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
             continue
         }
         let right = r.x+r.w-18.0
-        let hint = if p.kind == SIBLINGS || item.hint=="" || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
+        let redundant_heading = grouped && item.heading && item.hint == "Heading"
+        let hint = if p.kind == SIBLINGS || item.hint=="" || redundant_heading || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
         let marked = p.kind==PALETTE || p.kind==QUICK || p.kind==SIBLINGS
         let group = if item.heading { "Headings" } else if p.kind==PALETTE && item.host!=0 { "Open Tabs" } else if item.path=="" { "Commands" }

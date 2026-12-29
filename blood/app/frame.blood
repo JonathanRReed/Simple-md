@@ -204,6 +204,7 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     let files = kind==SIBLINGS
     let width = (r.w-INSET*2.0)*0.5
     s.quad(plain(r,r,page.solid(frame_color(t),255),0,0.0),true)
+    s.quad(plain(box(r.x+r.w-1.0,r.y,1.0,r.h),r,page.solid(t.rule,255),0,0.0),true)
     if kind==TAB_LIST {
         let _ = s.say("Open Tabs",r.x+16.0,r.y+25.0,LABEL,500,ink,r,true)
     } else { for i in 0..2u64 {

@@ -141,13 +141,13 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
         pair.count = MAX(mine.count,theirs.count);
         pair.position = [NSTextField labelWithString:@""];
         pair.position.textColor=pair.ink;
-        pair.position.frame = NSMakeRect(0,4,192,22);
+        pair.position.frame = NSMakeRect(0,6,192,20);
         [pair addSubview:pair.position];
-        for (NSInteger i=0; pair.count && i<2; i++) {
+        for (NSInteger i=0; pair.count>1 && i<2; i++) {
             NSButton *button = [NSButton buttonWithTitle:i ? @"Next" : @"Previous" target:pair action:@selector(jump:)];
-            button.frame = NSMakeRect(196+100*i,0,98,30);
+            button.frame = NSMakeRect(196+102*i,0,92,30);
             button.tag = i ? 1 : -1;
-            button.enabled = pair.count > 1;
+            button.enabled = YES;
             [pair addSubview:button];
         }
         [pair jump:nil];

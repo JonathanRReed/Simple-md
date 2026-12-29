@@ -240,10 +240,20 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         l.shown.add(c.bytes(line.from, first), line.from, first - line.from, Look { to: 0, bits: MUTED })
         let original = l.caret
         l.prefix = true
-        shaped(mut l, t, live_style(t, 0, true), p.width)
+        let pstyle = live_style(t, 0, true)
+        if kind == markdown.HEADING { pstyle.size = std.num.min(t.code_size * 1.15, r.height * 0.42) }
+        shaped(mut l, t, pstyle, p.width)
         l.caret = original
-        l.x = std.num.max(2.0, x - l.width - 3.0)
-        if at < first && l.id != 0 { l.caret = l.x + Shaper.caret(l.id, 0, l.shown.place_of(at)) }
+        let gap: f32 = if kind == markdown.HEADING { 6.0 } else { 3.0 }
+        l.x = std.num.max(2.0, x - l.width - gap)
+        if at < first && l.id != 0 {
+            l.caret = l.x + Shaper.caret(l.id, 0, l.shown.place_of(at))
+            if kind == markdown.HEADING {
+                let ph = pstyle.size * 1.28
+                l.y = l.base - ph * 0.82
+                l.height = ph
+            }
+        }
         for label in b.laid.labels { if std.f32.abs(label.base - r.base) < 2.0 { l.hidden.push((label.text, 0)) } }
         return l
     } else if focus is .Some(f) {

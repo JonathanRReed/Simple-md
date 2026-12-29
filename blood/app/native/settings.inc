@@ -384,17 +384,21 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
         }
         [group addArrangedSubview:row];
         [row.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;
+        if (i==12) [group setCustomSpacing:10 afterView:row];
+        if (i==24) [group setCustomSpacing:16 afterView:row];
         if (i==20) {
             NSTextField *warning = [NSTextField labelWithString:@"Websites can see when you open a note with their pictures."];
             warning.textColor = NSColor.secondaryLabelColor;
             warning.font = [NSFont systemFontOfSize:12];
             [group addArrangedSubview:warning];
             [warning.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active=YES;
+            [group setCustomSpacing:16 afterView:warning];
         }
         if (i==12) {
             _sample = [NSTextField wrappingLabelWithString:@""];
             [_sample.heightAnchor constraintEqualToConstant:76].active=YES;
             [group addArrangedSubview:_sample];
+            [group setCustomSpacing:16 afterView:_sample];
         }
     }
     _fields=[fields sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"tag" ascending:YES]]];

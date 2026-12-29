@@ -21,7 +21,7 @@ static NSModalResponse showSheet(NSAlert *alert, NSWindow *parent, NSString *pic
         button.tag=NSAlertFirstButtonReturn+i;
         button.keyEquivalent=original.keyEquivalent;
         button.keyEquivalentModifierMask=original.keyEquivalentModifierMask;
-        button.bordered=i==0;
+        button.bordered=YES;
         button.font=[NSFont systemFontOfSize:13 weight:i==0 ? NSFontWeightMedium : NSFontWeightRegular];
         [button sizeToFit];
         CGFloat width=MAX(80,NSWidth(button.frame)+12);
