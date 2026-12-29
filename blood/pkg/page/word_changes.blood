@@ -798,6 +798,12 @@ priv fn norm_to_raw_offset(raw: [u8], norm_off: u64) -> u64 {
     r
 }
 
+priv fn strip_trailing_eol(d: [u8], from: u64, to: u64) -> u64 {
+    let end = to
+    while end > from && (d[end - 1] == 10u8 || d[end - 1] == 13u8) { end -= 1 }
+    end
+}
+
 priv fn push_removal(mut out: Vec<Removal>, mut budget_units: u64, at: u64, raw: str, block: bool, can_restore: bool, replace_from: u64, replace_to: u64, restore_text: str, expected_text: str) {
     if raw.trim().is_empty() || budget_units < 32 || out.len() >= MAX_REMOVAL_EXCERPTS { return }
     let limit = std.num.min(MAX_REMOVAL_ITEM_UNITS, budget_units - 1)
@@ -956,11 +962,21 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
                 if !del_text.is_empty() { del_text.push("\n") }
                 del_text.push(old_blocks[k].norm)
             }
-            let raw_start = if anc.0 < old_blocks.len() { old_blocks[a].from } else if a > 0 { old_blocks[a - 1].to } else { old_blocks[a].from }
-            let raw_end = if anc.0 < old_blocks.len() { old_blocks[anc.0].from } else { before.len() }
-            let raw_restore = std.text.from_utf8_lossy(before[raw_start..raw_end])
-            out.marks.push(Match { from: at, to: at })
-            push_removal(mut out.removals, mut removed_budget, at, del_text, true, true, at, at, raw_restore, "")
+            if anc.1 >= cur_blocks.len() && anc.0 == old_blocks.len() && a > 0 && !cur_blocks.is_empty() {
+                let old_prev_end = strip_trailing_eol(before, old_blocks[a - 1].from, old_blocks[a - 1].to)
+                let cur_last = cur_blocks[cur_blocks.len() - 1]
+                let cur_prev_end = strip_trailing_eol(after, cur_last.from, cur_last.to)
+                let raw_restore = std.text.from_utf8_lossy(before[old_prev_end..before.len()])
+                let expected = std.text.from_utf8_lossy(after[cur_prev_end..after.len()])
+                out.marks.push(Match { from: at, to: at })
+                push_removal(mut out.removals, mut removed_budget, at, del_text, true, true, cur_prev_end, after.len(), raw_restore, expected)
+            } else {
+                let raw_start = if anc.0 < old_blocks.len() { old_blocks[a].from } else if a > 0 { old_blocks[a - 1].to } else { old_blocks[a].from }
+                let raw_end = if anc.0 < old_blocks.len() { old_blocks[anc.0].from } else { before.len() }
+                let raw_restore = std.text.from_utf8_lossy(before[raw_start..raw_end])
+                out.marks.push(Match { from: at, to: at })
+                push_removal(mut out.removals, mut removed_budget, at, del_text, true, true, at, at, raw_restore, "")
+            }
         }
         a = anc.0 + 1
         b = anc.1 + 1

@@ -357,3 +357,25 @@ test "word comparison enforces exact 65536 cell bound, single pair budget, and 5
     assert d_bud.word_marks.len() > 0 && d_bud.word_marks.len() < 60
     assert d_bud.marks.len() >= 30
 }
+
+test "restoring deleted trailing blocks preserves exact separators across LF, CRLF, mixed endings, no final newline and emoji" {
+    let cases = [
+        ("# Title\nBody", "# Title"),
+        ("First\n\nSecond", "First"),
+        ("First\n\nSecond\n", "First\n\n"),
+        ("First\r\n\r\nSecond\r\n", "First"),
+        ("First\r\n\r\nSecond\r\n", "First\r\n\r\n"),
+        ("First\r\n\r\nSecond 🌅", "First\r\n"),
+        ("Alpha\r\nBeta\n\nGamma 🧭", "Alpha\r\nBeta"),
+    ]
+    for pair in cases {
+        let (before, after) = pair
+        let diff = diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(after), .None, .None)
+        assert diff.removals.len() == 1
+        let rem: view Removal = diff.removals[0]
+        assert rem.can_restore
+        assert after[rem.replace_from..rem.replace_to] == rem.expected_text
+        let restored = "${after[0..rem.replace_from]}${rem.restore_text}${after[rem.replace_to..after.len()]}"
+        assert restored == before
+    }
+}

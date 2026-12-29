@@ -334,14 +334,17 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                     kind: .Other
                     after: .Some(text.Selection.caret(rem.replace_from + rem.restore_text.len()))
                 }
-                if (try s.apply(move edit, now)) is .Ok(.Some(u)) {
-                    p.changed(s, old.text(), u)
-                    p.changes = page.ChangesOnDisk {}
-                    p.page.clear_changes()
-                    p.dismiss_removal()
-                    p.changes_hash = 0
-                    p.changes_len = 0
-                    p.tell("Restored removed text.")
+                match try s.apply(move edit, now) {
+                    .Ok(.Some(u)) => {
+                        p.changed(s, old.text(), u)
+                        p.changes = page.ChangesOnDisk {}
+                        p.page.clear_changes()
+                        p.dismiss_removal()
+                        p.changes_hash = 0
+                        p.changes_len = 0
+                        p.tell("Restored removed text.")
+                    }
+                    _ => p.tell("Could not restore removed text.")
                 }
             }
         }
