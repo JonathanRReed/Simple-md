@@ -26,7 +26,7 @@ fn walk_commands() needs { Mac } {
 
 fn measure_commands(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>,
     news: std.sync.Channel<News>, io: session.Pool) -> u8
-    needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+    needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs, std.sys.Stdio } {
     if papers.len()!=3 { return 1 }
     walk_commands()
     for i in 0u64..20 {

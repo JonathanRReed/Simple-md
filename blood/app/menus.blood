@@ -150,6 +150,8 @@ pub const REOPEN_TAB: i32 = 38
 pub const MARK_SEEN: i32 = 42
 pub const FOLLOW: i32 = 43
 pub const LOCK: i32 = 44
+pub const SHOW_DELETED: i32 = 316
+pub const GIT_COMPARE: i32 = 317
 pub const PRINT: i32 = 45
 pub const HTML: i32 = 47
 pub const PDF: i32 = 46
@@ -326,6 +328,8 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(NEXT_CHANGE, "Next Change", "\u{F701}", CMD | ALT)
     book.item(PREV_CHANGE, "Previous Change", "\u{F700}", CMD | ALT)
     book.item(MARK_SEEN, "Mark Seen", "M", CMD | SHIFT)
+    book.item(SHOW_DELETED, "Show Deleted", "", 0)
+    book.item(GIT_COMPARE, "Compare with Git HEAD", "", 0)
     book.item(FOLLOW, "Follow Tail", "", 0)
     book.item(CHECK_LINKS, "Check Local Links", "", 0)
     book.item(TASKS, "Tasks", "", 0)
@@ -406,9 +410,13 @@ pub struct MenuState {
     watch: bool = false
     waiting: bool = false
     missing: bool = false
+    damaged: bool = false
     locked: bool = false
     following: bool = false
     changed: bool = false
+    show_deleted: bool = false
+    has_removals: bool = false
+    git_compare: bool = false
     closed: bool = false
     pinned: bool = false
     writable: bool = false
@@ -441,6 +449,7 @@ pub struct MenuState {
 fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
 fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s.locked && s.reader && s.writable) }
 fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
+fn MenuState.can_save_as(s: MenuState) -> bool { !s.damaged && (!s.locked || s.missing) }
 
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
@@ -496,10 +505,12 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         }
     }
     Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
-    Mac.state(SAVE_AS,if !now.locked || now.missing { 1 } else { 0 },0)
+    Mac.state(SAVE_AS,if now.can_save_as() { 1 } else { 0 },0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
+    Mac.state(SHOW_DELETED, if now.reader && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })
+    Mac.state(GIT_COMPARE, if now.saved && now.reader { 1 } else { 0 }, if now.git_compare { 1 } else { 0 })
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
     Mac.state(CLOSE_PIN,if now.pinned { 1 } else { 0 },0)
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
@@ -523,6 +534,7 @@ fn physical_command(code:i32,mods:u32) -> i32 {
             3=>REPLACE, 8=>COPY_SOURCE, 14=>FIND_SELECTED
             29=>READ_MODE, 18=>LIVE, 19=>SIDE, 20=>SOURCE
             33=>PREV_FILE, 30=>NEXT_FILE, 27=>SMALL_TEXT, 24=>BIG_TEXT
+            125=>NEXT_CHANGE, 126=>PREV_CHANGE
             _=>0
         }
         7 => match code { 31=>OUTLINE,9=>PASTE_MARKDOWN,_=>0 }

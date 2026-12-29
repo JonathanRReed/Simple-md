@@ -19,8 +19,10 @@ test "save keeps mixed endings, BOM, birth time and mode and never replaces on c
         let saved = open(path)?
         assert saved.bytes == std.bytes.of_str("﻿edited\r\nsecond\rlast ")
         assert saved.id.mode == base.id.mode && saved.id.created_ns == base.id.created_ns
-        assert (try save(base, old)) is .Err(_)
+        let stale = try save(base, old)
+        assert stale is .Err(.Busy) || stale is .Err(.Conflict(_))
         assert open(path)?.bytes == saved.bytes
+        assert std.sys.Fs.list(std.r#test.TempDir.path(td))?.len() == 1
     }
 }
 
@@ -60,7 +62,10 @@ test "symlinks, hard links, xattrs, ACLs, FIFO and an exclusive conflict copy" {
         let _ = doc.replace(0, 2, "Our")?
         let revised = doc.snapshot()
         defer revised.close()
+        let direct = open(path)?
         assert (try save(open(alias)?, revised)) is .Err(.ReadOnly)
+        assert (try save(direct, revised)) is .Err(.ReadOnly)
+        assert open(path)?.id.inode == open("$root/link")?.id.inode
         assert open(path)?.bytes == open(copy)?.bytes
         assert open("$root/link")?.bytes == open(copy)?.bytes
     }
@@ -70,8 +75,9 @@ test "the nine editable fixtures survive a line two edit, undo and redo on disk"
     provide { std.sys.Host, Native, Mac } {
         let td = std.r#test.TempDir.with_prefix("store-fixtures")?
         defer std.r#test.TempDir.close_quiet(move td)
+        let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
         for name in ["lf", "crlf", "cr", "mixed", "bom-crlf", "no-final-newline", "astral", "binary-looking", "irregular-table"] {
-            let original = std.sys.Fs.read("../../../app/test/fixtures/bytes/$name.md")?
+            let original = std.sys.Fs.read("$fixtures/$name.md")?
             let path = "${std.r#test.TempDir.path(td)}/$name.md"
             std.sys.Fs.write(path, original)?
             let doc = text.Document.open(original.clone(), text.Options {})?
@@ -101,7 +107,8 @@ test "metadata fixture keeps its Finder tags and ACL through three exchanges" {
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/metadata.md"
-        let original = std.sys.Fs.read_text("../../../app/test/fixtures/bytes/metadata.md")?
+        let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
+        let original = std.sys.Fs.read_text("$fixtures/metadata.md")?
         std.sys.write_text(path, original)?
         run("chmod", ["640", path.clone()])?
         let tag = "<?xml version=\"1.0\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><array><string>SimpleMD\n6</string></array></plist>"
@@ -141,13 +148,17 @@ test "maximum component, oversized sparse file, alias retarget, deletion and per
         run("ln", ["-s", "$root/a", "$root/link"])?
         create("$root/link/note", shot)?
         let base = open("$root/link/note")?
+        let _ = save(base, shot)?
+        let updated = open("$root/link/note")?
         Disk.remove("$root/link")?
         run("ln", ["-s", "$root/b", "$root/link"])?
         create("$root/link/note", shot)?
-        assert (try save(base, shot)) is .Err(.Conflict(_))
+        assert (try save(updated, shot)) is .Err(.Conflict(_))
         let now = open("$root/link/note")?
         Disk.remove("$root/link/note")?
         assert (try save(now, shot)) is .Err(.Missing)
+        assert (try open("$root/link/note")) is .Err(.Missing)
+        assert std.sys.Fs.list("$root/b")?.is_empty()
         run("chmod", ["444", "$root/a/note"])?
         assert (try save(open("$root/a/note")?, shot)) is .Err(.ReadOnly)
     }
@@ -243,6 +254,7 @@ test "losing write access or replacing a note with a folder does not publish a s
         let writable = open(path)?.id.writable
         run("chmod",["700",root.clone()])?
         assert blocked is .Err(.ReadOnly) && writable == 0 && open(path)?.bytes == first.bytes
+        assert std.sys.Fs.list(root)?.len() == 1
         Disk.remove(path)?
         run("mkdir",[path.clone()])?
         assert (try save(second,shot)) is .Err(.NotRegular)
@@ -263,5 +275,157 @@ test "changing only capitalization preserves the inode and bytes" {
         let moved = relocate(base,"$root/Before.md")?
         assert moved.bytes == base.bytes && moved.id.inode == base.id.inode
         assert moved.resolved.ends_with("/Before.md")
+    }
+}
+
+test "a clean read-only UTF-8 file can move without writing its contents" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-ro-move")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/readonly.md"
+        let exact = "﻿heading\r\nline\rlast"
+        std.sys.write_text(path, exact)?
+        run("chmod", ["444", path.clone()])?
+        let base = open(open(path)?.resolved)?
+        assert base.id.writable == 0
+        let moved = relocate(base, "$root/moved.md")?
+        assert moved.bytes == std.bytes.of_str(exact)
+        assert moved.id.inode == base.id.inode && moved.id.mode == 292
+        assert (try open(path)) is .Err(.Missing)
+        // A symlink or invalid UTF-8 file is still refused.
+        let bad = "$root/bad.md"
+        std.sys.Fs.write(bad, [255u8, 254, 65, 0])?
+        assert (try relocate(open(open(bad)?.resolved)?, "$root/bad2.md")) is .Err(.Encoding)
+        let link = "$root/link.md"
+        run("ln", ["-s", moved.resolved.clone(), link.clone()])?
+        assert (try relocate(open(link)?, "$root/link2.md")) is .Err(.Unsupported)
+        // A uchg-locked file is refused with ReadOnly and stays intact.
+        let locked = "$root/locked.md"
+        std.sys.write_text(locked, "locked-text")?
+        run("chflags", ["uchg", locked.clone()])?
+        let base_locked = open(open(locked)?.resolved)?
+        let res_locked = try relocate(base_locked, "$root/locked2.md")
+        run("chflags", ["nouchg", locked.clone()])?
+        assert res_locked is .Err(.ReadOnly)
+        assert open(locked)?.bytes == std.bytes.of_str("locked-text")
+        assert (try open("$root/locked2.md")) is .Err(.Missing)
+        // Read-only source or target parent directory refuses move of a 0444 file.
+        let ro_src = "$root/ro-src"
+        let ro_dst = "$root/ro-dst"
+        std.sys.Fs.make_dir_all(ro_src)?
+        std.sys.Fs.make_dir_all(ro_dst)?
+        let f_src = "$ro_src/a.md"
+        std.sys.write_text(f_src, "dir-ro")?
+        run("chmod", ["444", f_src.clone()])?
+        let b_src = open(open(f_src)?.resolved)?
+        run("chmod", ["500", ro_src.clone()])?
+        let r_src = try relocate(b_src, "$root/a-out.md")
+        run("chmod", ["700", ro_src.clone()])?
+        run("chmod", ["600", f_src.clone()])?
+        assert r_src is .Err(.ReadOnly) && open(f_src)?.bytes == std.bytes.of_str("dir-ro")
+        let f_dst = "$root/b.md"
+        std.sys.write_text(f_dst, "dst-ro")?
+        run("chmod", ["444", f_dst.clone()])?
+        let b_dst = open(open(f_dst)?.resolved)?
+        run("chmod", ["500", ro_dst.clone()])?
+        let r_dst = try relocate(b_dst, "$ro_dst/b.md")
+        run("chmod", ["700", ro_dst.clone()])?
+        run("chmod", ["600", f_dst.clone()])?
+        assert r_dst is .Err(.ReadOnly) && open(f_dst)?.bytes == std.bytes.of_str("dst-ro")
+        // Case-only rename of a 0444 file preserves mode, inode, and bytes, and occupied target is refused.
+        let case_src = "$root/case.md"
+        std.sys.write_text(case_src, "case-ro")?
+        run("chmod", ["444", case_src.clone()])?
+        let b_case = open(open(case_src)?.resolved)?
+        let m_case = relocate(b_case, "$root/Case.md")?
+        assert m_case.resolved.ends_with("/Case.md") && m_case.id.mode == 292 && m_case.id.inode == b_case.id.inode
+        let occ = "$root/occ.md"
+        std.sys.write_text(occ, "keep-occ")?
+        let r_occ = try relocate(m_case, occ)
+        run("chmod", ["600", "$root/Case.md"])?
+        assert r_occ is .Err(.Occupied) && open(occ)?.bytes == std.bytes.of_str("keep-occ")
+        run("chmod", ["600", moved.resolved.clone()])?
+    }
+}
+
+test "longest multibyte filenames support create, resave, move, export and conflict sibling" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-long")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        // 126 two-byte UTF-8 letters (252 bytes) + ".md" = 255 bytes.
+        let multi = ""
+        for _ in 0u64..126 { multi.push("é") }
+        multi.push(".md")
+        assert multi.len() == 255
+        let path = "$root/$multi"
+        let doc = text.Document.open(std.bytes.of_str("﻿first\r\nlast"), text.Options {})?
+        defer doc.close()
+        let first = doc.snapshot()
+        defer first.close()
+        create(path, first)?
+        let base = open(path)?
+        let _ = doc.replace(0, 5, "second")?
+        let second = doc.snapshot()
+        defer second.close()
+        let _ = save(base, second)?
+        assert open(path)?.bytes == std.bytes.of_str("﻿second\r\nlast")
+        // Stale save beside a 255-byte name fails cleanly without leaving temporary files.
+        let conflict = try save(base, first)
+        assert conflict is .Err(.Busy) || conflict is .Err(.Conflict(_))
+        assert open(path)?.bytes == std.bytes.of_str("﻿second\r\nlast")
+        assert std.sys.Fs.list(root)?.len() == 1
+        // Move to a 255-byte name of 4-byte emoji (63 * 4 + 3 = 255 bytes).
+        let emoji = ""
+        for _ in 0u64..63 { emoji.push("😀") }
+        emoji.push(".md")
+        assert emoji.len() == 255
+        let target = "$root/$emoji"
+        let moved = relocate(open(open(path)?.resolved)?, target)?
+        assert moved.bytes == std.bytes.of_str("﻿second\r\nlast")
+        // Export to a 255-byte ASCII name.
+        let ascii = ""
+        for _ in 0u64..252 { ascii.push("a") }
+        ascii.push(".md")
+        create_bytes("$root/$ascii", b"exported")?
+        assert open("$root/$ascii")?.bytes == std.bytes.of_str("exported")
+    }
+}
+
+priv fn try_save_text(base: File, body: str) -> bool needs { Disk } {
+    let .Ok(d) = try text.Document.open(std.bytes.of_str(body), text.Options {}) else { return false }
+    defer d.close()
+    let s = d.snapshot()
+    defer s.close()
+    (try save(base, s)) is .Ok(_)
+}
+
+test "concurrent saves use separate temporary files and leave one complete revision" {
+    provide { std.sys.Host, Native, Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("store-concurrent")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "initial")?
+        let base_a = open(path)?
+        let base_b = open(path)?
+        let ok_a = false
+        let ok_b = false
+        scope {
+            let ta = fork { try_save_text(base_a, "first-complete-revision") }
+            let tb = fork { try_save_text(base_b, "second-complete-revision") }
+            ok_a = std.tasks.Task.join_ok(move ta)
+            ok_b = std.tasks.Task.join_ok(move tb)
+        }
+        // At least one writer must succeed and at most one may report success from the same baseline.
+        assert ok_a || ok_b
+        assert !(ok_a && ok_b)
+        let final = open(path)?.bytes
+        if ok_a {
+            assert final == std.bytes.of_str("first-complete-revision")
+        } else {
+            assert final == std.bytes.of_str("second-complete-revision")
+        }
     }
 }

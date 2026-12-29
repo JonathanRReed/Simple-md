@@ -65,6 +65,7 @@ pub struct Pane {
     pub page: page.Page
     pub ready: bool
     pub path: str
+    pub resolved: str = ""
     pub turn: u64
     pub identity: Option<store.Identity>
     /// Only the first screens are there.
@@ -116,6 +117,22 @@ pub struct Pane {
     selected_count: page.Summary = page.Summary.new()
     summary: page.Summary = page.Summary.new()
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
+    removal_popup: Option<page.Removal> = .None
+    pending_restore: Option<page.Removal> = .None
+    git_compare: bool = false
+    git_reason: str = ""
+    git_generation: u64 = 0
+    git_last_good: Option<Vec<u8>> = .None
+    git_head_stamp: str = ""
+    git_watch: Option<store.GitHeadWatch> = .None
+    changes_seen_since: u64 = 0
+    changes_seen_ready: bool = false
+    settle_id: Option<store.Identity> = .None
+    settle_bytes: Vec<u8> = []
+    settle_at: u64 = 0
+    follow_poll_at: u64 = 0
+    watch_retry_at: u64 = 0
+    watch_delay_ms: u64 = 0
     following: bool = false
     paused_tail: bool = false
     locked: bool = false

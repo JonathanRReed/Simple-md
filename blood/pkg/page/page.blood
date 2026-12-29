@@ -54,6 +54,9 @@ pub struct Page {
     pub reads: u64 = 0
     pub picked: Option<(u64, u64)>
     pub marks: Vec<Match> = []
+    pub word_marks: Vec<Match> = []
+    pub removals: Vec<Removal> = []
+    pub show_deleted: bool = false
     pub mark_index: Option<u64> = .None
     pub changed: Option<(u64,u64)> = .None
     pub collapsed: Vec<text.Span> = []
@@ -425,6 +428,69 @@ pub fn Page.scroll_to(mut p: Page, y: f64) {
 pub fn Page.reading(p: Page) -> (u64, f32) {
     let reads=0u64
     p.reading_counted(mut reads)
+}
+
+/// Source byte range [top, bottom] currently intersecting the viewport.
+pub fn Page.visible_source_span(p: Page) -> (u64, u64) {
+    if p.blocks.is_empty() {
+        let top = p.reading().0
+        return (top, top)
+    }
+    let y = -p.into
+    let lo = std.u64.MAX
+    let hi = 0u64
+    let k = p.slot(p.first)
+    while k < p.blocks.len() && y < p.height {
+        let b: view Block = p.blocks[k]
+        let bottom = y + b.laid.height
+        if bottom > 0.0 && y < p.height {
+            let end = b.from + p.block_len(b)
+            if b.from < lo { lo = b.from }
+            if end > hi { hi = end }
+        }
+        y = bottom
+        k += 1
+    }
+    if lo == std.u64.MAX {
+        let top = p.reading().0
+        return (top, top)
+    }
+    (lo, hi)
+}
+
+/// Count change marks strictly above and strictly below the current viewport (Read and split preview).
+pub fn Page.offscreen_changes(p: Page) -> (u64, u64) {
+    if p.marks.is_empty() { return (0, 0) }
+    let (vis_from, vis_to) = p.visible_source_span()
+    let above = 0u64
+    let below = 0u64
+    for m in p.marks {
+        if m.to < vis_from { above += 1 }
+        else if m.from > vis_to { below += 1 }
+    }
+    (above, below)
+}
+
+/// Jump to the nearest change mark strictly above (`above == true`) or below the viewport.
+pub fn Page.jump_nearest_change(mut p: Page, tree: markdown.Tree, c: text.Content, above: bool) -> Option<u64> needs { Shaper } {
+    if p.marks.is_empty() { return .None }
+    let (vis_from, vis_to) = p.visible_source_span()
+    let chosen: Option<u64> = .None
+    if above {
+        for i in 0..p.marks.len() {
+            if p.marks[i].to < vis_from { chosen = .Some(i) }
+        }
+    } else {
+        for i in 0..p.marks.len() {
+            if p.marks[i].from > vis_to { chosen = .Some(i); break }
+        }
+    }
+    if chosen is .Some(k) {
+        p.mark_index = .Some(k)
+        p.go(tree, c, p.display_place(p.marks[k].from), 36.0)
+        return .Some(k)
+    }
+    .None
 }
 
 fn Page.reading_counted(p: Page, mut reads: u64) -> (u64, f32) {

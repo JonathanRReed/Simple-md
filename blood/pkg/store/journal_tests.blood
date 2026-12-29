@@ -14,6 +14,7 @@ test "two private journals, exclusive recovery, a replacement, an undo and a tor
         create(path, shot)?
         let j = begin(dir, path, shot)?
         defer j.close()?
+        assert open(j.path)?.id.mode == 384
         let second = begin(dir, path, shot)?
         defer second.close()?
         assert drafts(dir)?.len() == 2
@@ -295,6 +296,16 @@ test "draft count and byte limits keep older work and allow a replacement at cap
         assert (try oldest.append([entry.clone()])) is .Err(.DraftLimit)
         assert std.sys.Fs.read(oldest.path)? == original
         Disk.remove(sparse)?
+        let huge = "$dir/draft-over.smd"
+        let cmd2 = std.sys.command("mkfile")
+        for arg in ["-n","536870913",huge.clone()] { std.sys.arg(mut cmd2,arg) }
+        let _ = std.sys.Process.run(cmd2)?
+        run("chmod", ["600", huge.clone()])?
+        match try recover(huge) {
+            .Ok(d) => { d.close()?; assert false }
+            .Err(e) => assert e == .TooLarge
+        }
+        Disk.remove(huge)?
         let newer = d.snapshot()
         defer newer.close()
         oldest.restart("",newer)?

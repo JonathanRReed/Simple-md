@@ -689,9 +689,21 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         if (file && !lstat(p.fileSystemRepresentation,&named) && S_ISREG(named.st_mode))
             objc_setAssociatedObject(file,&DirectName,p,OBJC_ASSOCIATION_COPY_NONATOMIC);
         dispatch_source_t folder = source_of(p.stringByDeletingLastPathComponent.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+        dispatch_source_t target_folder = nil;
+        if (file) {
+            char resolved[PATH_MAX];
+            if (!fcntl((int)dispatch_source_get_handle(file), F_GETPATH, resolved)) {
+                NSString *rp = [NSString stringWithUTF8String:resolved];
+                NSString *rdir = rp.stringByDeletingLastPathComponent;
+                if (rdir.length && ![rdir isEqual:p.stringByDeletingLastPathComponent]) {
+                    target_folder = source_of(rdir.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME);
+                }
+            }
+        }
         NSMutableArray *sources = [NSMutableArray new];
         if (file) [sources addObject:file];
         if (folder) [sources addObject:folder];
+        if (target_folder) [sources addObject:target_folder];
         sm_unwatch(id);
         watches[@(id)] = sources;
     }

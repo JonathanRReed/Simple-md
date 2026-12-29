@@ -19,10 +19,11 @@ if sys.argv[1] == "build":
     subprocess.run([app/"alone", "check", "app"], check=True)
     drive = mirror/"app/drive.blood"
     original = drive.read_text()
-    mark = "    let at = Driver {}\n    settle(id"
+    mark = "    let at = Driver {}\n    let held_output: Option<Output> = .None\n    settle(id"
     assert original.count(mark) == 1
     try:
         drive.write_text(original.replace(mark, """    let at = Driver {}
+    let held_output: Option<Output> = .None
     if steps.starts_with("finder ") {
         let (first,rest) = cut(steps,'\\n')
         let d = std.hot.box_take<Desk>(id)
@@ -31,7 +32,8 @@ if sys.argv[1] == "build":
         steps = rest
     }
     settle(id""").replace("fn drive(steps: str,", "fn drive(mut_steps: str,", 1).replace(
-            "    let at = Driver {}\n    if steps.starts_with", "    let steps = mut_steps.clone()\n    let at = Driver {}\n    if steps.starts_with", 1))
+            "    let at = Driver {}\n    let held_output: Option<Output> = .None\n    if steps.starts_with",
+            "    let steps = mut_steps.clone()\n    let at = Driver {}\n    let held_output: Option<Output> = .None\n    if steps.starts_with", 1))
         subprocess.run([root/"bloodw", "build", "app.main", "--release", "-o", exe], cwd=mirror, check=True)
     finally:
         drive.write_text(original)

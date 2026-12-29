@@ -2,8 +2,9 @@ namespace store
 
 test "open returns the original 15 byte fixtures" {
     provide { std.sys.Host, Native, Mac } {
+        let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
         for name in ["astral", "binary-looking", "bom-crlf", "cr", "crlf", "invalid-utf8", "irregular-table", "lf", "metadata", "mixed", "no-final-newline", "utf16be-bom", "utf16be", "utf16le-bom", "utf16le"] {
-            let path = "../../../app/test/fixtures/bytes/$name.md"
+            let path = "$fixtures/$name.md"
             let file = open(path)?
             assert file.bytes == std.sys.Fs.read(path)?
             assert file.id.size == file.bytes.len() && file.id.inode != 0
@@ -20,13 +21,71 @@ test "encoded fixtures cannot be overwritten" {
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
+        let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
         for name in ["invalid-utf8", "utf16le-bom", "utf16be-bom", "utf16le", "utf16be"] {
-            let bytes = std.sys.Fs.read("../../../app/test/fixtures/bytes/$name.md")?
+            let bytes = std.sys.Fs.read("$fixtures/$name.md")?
             let path = "${std.r#test.TempDir.path(td)}/$name"
             std.sys.Fs.write(path, bytes)?
             assert (try save(open(path)?, shot)) is .Err(.Encoding)
             assert open(path)?.bytes == bytes
+            assert std.sys.Fs.list(std.r#test.TempDir.path(td))?.len() == 1
+            Disk.remove(path)?
         }
+    }
+}
+
+test "an invalid external revision cannot be replaced by an old UTF-8 baseline" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-invalid-ext")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "previous")?
+        let base = open(path)?
+        let foreign: Vec<u8> = [255, 254, 65, 0]
+        std.sys.Fs.write(path, foreign)?
+        let doc = text.Document.open(std.bytes.of_str("local edit"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let r = try save(base, shot)
+        assert r is .Err(.Busy) || r is .Err(.Conflict(_))
+        assert open(path)?.bytes == foreign
+        assert std.sys.Fs.list(root)?.len() == 1
+    }
+}
+
+test "large documents read exact bytes and enforce the read limit" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-large-read")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let empty = "$root/empty.md"
+        std.sys.Fs.write(empty, [])?
+        assert open(empty)?.bytes.is_empty()
+        let small = "$root/small.md"
+        let hundred = Vec.filled<u8>(100, 120)
+        std.sys.Fs.write(small, hundred)?
+        assert (try Disk.read(small, true, 99)) is .Err(.TooLarge)
+        assert Disk.read(small, true, 100)?.bytes == hundred
+        let n: u64 = 3 * 1024 * 1024 + 17
+        let large = Vec.filled<u8>(n, 0)
+        for i in 0..n { large[i] = (32 + (i * 7) % 90).to_u8() }
+        let path = "$root/big.md"
+        std.sys.Fs.write(path, large)?
+        assert open(path)?.bytes == large
+        // A file that grows mid-read (between reader open/fstat and load completion) fails Busy (-6).
+        let grow = "$root/grow.md"
+        std.sys.write_text(grow, "initial10!")?
+        let name = std.bytes.of_str(grow)
+        let target = Vec.filled<u8>(1024, 0)
+        let id = Identity {}
+        let fd = Native.reader(name, 1, mut id, mut target)
+        assert fd >= 0 && id.size == 10
+        defer { let _ = Native.finish(fd) }
+        std.sys.write_text(grow, "initial10!grew-past-original-size")?
+        let buf = Vec.filled<u8>(id.size, 0)
+        assert Native.load(fd, name, id, mut buf) == -6
     }
 }
 

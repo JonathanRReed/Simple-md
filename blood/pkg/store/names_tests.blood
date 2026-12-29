@@ -55,7 +55,7 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
         Shared.with_mutex(m) { mut v =>
             v.tick()?
             for i in 0..v.files.len() {
-                if v.files[i].name != "/doc" { v.files[i].bytes.push_bytes(data) }
+                if v.files[i].name.contains("simplemd-") { v.files[i].bytes.push_bytes(data) }
             }
         }
     }
@@ -91,6 +91,8 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
         }
     }
     fn sync(_dir: str) fails { Problem } { Shared.with_mutex(m) { mut v => v.tick()? } }
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
         Shared.with_mutex(m) { mut v =>
             v.tick()?
@@ -166,5 +168,58 @@ test "a failed unlink after link publication keeps both names and never retries 
             assert v.files[0].inode == v.files[1].inode
             assert v.files[1].name == "/doc" && v.files[1].bytes == std.bytes.of_str("mine")
         }
+    }
+}
+
+test "hard-link publication never overwrites an arrival, non-unsupported errors never fall back, and live move refuses link-only volumes" {
+    // 1. Arrival during link fallback (step 6 = publish Link after Unsupported Exclusive).
+    let arrived = Shared.new_mutex(Volume { kinds: 1, fault: 1, at: 6 })
+    defer Shared.release_mutex(move arrived)
+    provide { Names(arrived) } {
+        let d = text.Document.open(std.bytes.of_str("mine"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        assert (try create("/doc", shot)) is .Err(.Occupied)
+        Shared.with_mutex(arrived) { mut v =>
+            assert v.files.len() == 1 && v.files[0].name == "/doc" && v.files[0].bytes == [120]
+        }
+    }
+    // 2. Non-unsupported Exclusive failure (Io at step 5 = publish Exclusive) never falls back to Link.
+    let io_fail = Shared.new_mutex(Volume { kinds: 2, fault: 0, at: 5 })
+    defer Shared.release_mutex(move io_fail)
+    provide { Names(io_fail) } {
+        assert (try create_bytes("/doc", b"mine")) is .Err(.Io)
+        Shared.with_mutex(io_fail) { mut v => assert v.files.is_empty() }
+    }
+    // 3. Live move requires exclusive rename even when hard links work (kinds == 1).
+    let link_only = Shared.new_mutex(Volume { kinds: 1 })
+    defer Shared.release_mutex(move link_only)
+    provide { Names(link_only) } {
+        Shared.with_mutex(link_only) { mut v => v.put("/old", b"exact".to_vec()) }
+        let base = open("/old")?
+        assert (try relocate(base, "/new")) is .Err(.Unsupported)
+        Shared.with_mutex(link_only) { mut v =>
+            assert v.files.len() == 1 && v.files[0].name == "/old" && v.files[0].bytes == std.bytes.of_str("exact")
+        }
+    }
+    // 4. Longest filename (255 bytes) creates and resaves on a volume without exchange (kinds == 2).
+    let long_vol = Shared.new_mutex(Volume { kinds: 2 })
+    defer Shared.release_mutex(move long_vol)
+    provide { Names(long_vol) } {
+        let long_name = "/"
+        for _ in 0u64..252 { long_name.push("a") }
+        long_name.push(".md")
+        let d = text.Document.open(std.bytes.of_str("first"), text.Options {})?
+        defer d.close()
+        let first = d.snapshot()
+        defer first.close()
+        create(long_name, first)?
+        let base = open(long_name)?
+        let _ = d.replace(0, 5, "second")?
+        let second = d.snapshot()
+        defer second.close()
+        let _ = save(base, second)?
+        assert open(long_name)?.bytes == std.bytes.of_str("second")
     }
 }

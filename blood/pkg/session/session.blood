@@ -26,6 +26,7 @@ pub linear struct Session {
     priv alternate: Option<u64> = .None
     pub duplicate: str = ""
     pub checking: bool = false
+    priv recheck: bool = false
     // The ticket and start of the disk check that still counts.
     priv check: u64 = 0
     priv check_since: Option<u64> = .None
@@ -49,6 +50,7 @@ pub linear struct Session {
     priv save_retry: Option<u64> = .None
     priv backoff: u64 = 2000
     pub missing: bool = false
+    pub moved_unsynced: bool = false
     priv started: Option<u64> = .None
     pub failure: Option<store.Problem> = .None
     pub notice: store.Notice = store.Notice {}

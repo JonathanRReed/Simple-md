@@ -41,3 +41,118 @@ test "case-only rename updates the observed name" {
         assert w.poll(80, false)? is .Moved(_)
     }
 }
+
+priv layer BusyWatch(busy: Shared<std.sync.Mutex<bool>>): Disk {
+    fn track(_file: File) -> i32 { 1 }
+    fn locate(_fd: i32) -> str { "/doc" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 2 }
+    fn nonce() -> u64 { 1 }
+    fn create(_path: str) -> i32 { 1 }
+    fn write(_fd: i32, _data: [u8]) {}
+    fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
+    fn flush(_fd: i32) {}
+    fn close(_fd: i32) {}
+    fn publish(_a: str, _b: str, _operation: Publish) {}
+    fn remove_version(_path: str, _expected: Identity) {}
+    fn remove(_path: str) {}
+    fn sync(_dir: str) {}
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
+    fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
+        let is_busy = Shared.with_mutex(busy) { mut b => b }
+        if is_busy { fail .Busy }
+        let bytes = std.bytes.of_str("settled")
+        File { path: path.clone(), resolved: path.clone(), bytes: bytes.clone(),
+            id: Identity { size: bytes.len(), links: 1, writable: 1, inode: 1 } }
+    }
+}
+
+test "a file still being written stays waiting instead of missing and reloads once settled" {
+    let busy = Shared.new_mutex(true)
+    defer Shared.release_mutex(move busy)
+    provide { BusyWatch(busy) } {
+        let base = File { path: "/doc", resolved: "/doc", bytes: std.bytes.of_str("before"),
+            id: Identity { size: 6, links: 1, writable: 1, inode: 1 } }
+        let w = watch(move base)?
+        defer w.close()?
+        assert w.poll(0, false)? == .Waiting
+        assert w.poll(200, false)? == .Waiting
+        Shared.with_mutex(busy) { mut b => b = false }
+        assert w.poll(210, false)? == .Waiting
+        assert w.poll(290, false)? == .Reload
+    }
+}
+
+test "settling waits 80 ms on empty, partial UTF-8, rapid rewrites, reverted edits and new saved inodes" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-settle")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "nonempty")?
+        let w = watch(open(path)?)?
+        defer w.close()?
+        // Newly empty file (in-place truncate) waits full 80 ms before accepting.
+        run("sh", ["-ec", ": > \"$1\"", "test", path.clone()])?
+        assert w.poll(100, false)? == .Waiting
+        assert w.poll(179, false)? == .Waiting
+        // A 50 ms truncate-and-write pause that writes partial UTF-8 then final text never emits empty or invalid.
+        run("sh", ["-ec", "printf '\\342' > \"$1\"", "test", path.clone()])?
+        assert w.poll(180, false)? == .Waiting
+        assert w.poll(229, false)? == .Waiting
+        run("sh", ["-ec", "printf partial > \"$1\"", "test", path.clone()])?
+        assert w.poll(230, false)? == .Waiting
+        run("sh", ["-ec", "printf final > \"$1\"", "test", path.clone()])?
+        assert w.poll(260, false)? == .Waiting
+        assert w.poll(339, false)? == .Waiting
+        assert w.poll(340, false)? == .Reload
+        // If a change is reverted before 80 ms, watch settles back to Unchanged.
+        run("sh", ["-ec", "printf transient > \"$1\"", "test", path.clone()])?
+        assert w.poll(400, false)? == .Waiting
+        run("sh", ["-ec", "printf nonempty > \"$1\"", "test", path.clone()])?
+        assert w.poll(440, false)? == .Waiting
+        assert w.poll(520, false)? == .Unchanged
+        // An empty file that stays empty for 80 ms does settle as Reload.
+        run("sh", ["-ec", ": > \"$1\"", "test", path.clone()])?
+        assert w.poll(600, false)? == .Waiting
+        assert w.poll(679, false)? == .Waiting
+        assert w.poll(680, false)? == .Reload
+        // Re-arming after an atomic save immediately tracks the new inode.
+        run("sh", ["-ec", "printf v1 > \"$1\"", "test", path.clone()])?
+        let base = open(path)?
+        let doc = text.Document.open(std.bytes.of_str("v2"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let _ = save(base, shot)?
+        let w2 = watch(open(path)?)?
+        defer w2.close()?
+        run("sh", ["-ec", "printf v3 > \"$1\"", "test", path.clone()])?
+        assert w2.poll(0, false)? == .Waiting
+        assert w2.poll(80, false)? == .Reload
+        // Recreating a deleted file settles cleanly on the final write rather than a partial prefix.
+        Disk.remove(path)?
+        assert w2.poll(100, false)? == .Waiting
+        assert w2.poll(180, false)? == .Deleted
+        std.sys.write_text(path, "first")?
+        assert w2.poll(200, false)? == .Waiting
+        assert w2.poll(250, false)? == .Waiting
+        std.sys.write_text(path, "recreated")?
+        assert w2.poll(260, false)? == .Waiting
+        assert w2.poll(339, false)? == .Waiting
+        assert w2.poll(340, false)? == .Replaced
+        // Unicode normalization variant (NFC vs NFD) on APFS detects an external write on the same file.
+        let nfc = "$root/caf\u{00e9}.md"
+        let nfd = "$root/cafe\u{0301}.md"
+        std.sys.write_text(nfc, "one")?
+        let wu = watch(open(nfc)?)?
+        defer wu.close()?
+        run("sh", ["-ec", "printf two > \"$1\"", "test", nfd.clone()])?
+        assert wu.poll(0, false)? == .Waiting
+        assert wu.poll(80, false)? == .Reload
+    }
+}

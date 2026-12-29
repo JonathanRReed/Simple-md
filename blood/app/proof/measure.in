@@ -5,7 +5,7 @@ priv fn finished(host: u64) needs { ui.WindowHost } {
     while token != 0 { token = ui.WindowHost.gpu_fence(host, token) }
 }
 
-fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, Bell, ui.MacTextHost, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+fn measure(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, Bell, ui.MacTextHost, store.Disk, store.Native, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let (mode, path) = cut(steps, ' ')
     let d = std.hot.box_take<Desk>(id)
     let host = d.panes[0].host

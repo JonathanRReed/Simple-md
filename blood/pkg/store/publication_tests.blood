@@ -70,6 +70,8 @@ priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
     }
     fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
     fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { provide { Mac } { Disk.lock_dir(dir)? } }
+    fn unlock_dir(fd: i32) { provide { Mac } { Disk.unlock_dir(fd) } }
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
         provide { Mac } { Disk.read(path,follow,limit)? }
     }
@@ -177,5 +179,322 @@ test "a cross-device move fails without falling back to copying and unlinking" {
         let base = open(open(old)?.resolved)?
         assert (try relocate(base,"$root/other.md")) is .Err(.CrossDevice)
         assert open(old)?.bytes == base.bytes && (try open("$root/other.md")) is .Err(.Missing)
+    }
+}
+
+priv struct ReadRace {
+    reads: u64 = 0
+    continuous: bool = false
+    replace: bool = false
+}
+
+priv layer BusyRead(state: Shared<std.sync.Mutex<ReadRace>>): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 77 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a,b,operation)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { provide { Mac } { Disk.lock_dir(dir)? } }
+    fn unlock_dir(fd: i32) { provide { Mac } { Disk.unlock_dir(fd) } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        if follow {
+            let inject: Option<(u64, bool)> = Shared.with_mutex(state) { mut r =>
+                r.reads += 1
+                if r.continuous || r.reads == 1 { Option.Some((r.reads, r.replace)) } else { Option.None }
+            }
+            if inject is .Some((n, replace)) {
+                let text = if replace { "complete replacement" } else { "complete rewrite $n" }
+                if replace {
+                    std.sys.write_text("$path.swap", text) catch { _ => fail .Io }
+                    provide { Mac } { Disk.publish("$path.swap", path, .Swap) catch { _ => {
+                        let _ = try Disk.remove(path)
+                        Disk.publish("$path.swap", path, .Exclusive)?
+                    } } }
+                    provide { Mac } { let _ = try Disk.remove("$path.swap") }
+                } else {
+                    std.sys.write_text(path, text) catch { _ => fail .Io }
+                }
+                fail .Busy
+            }
+        }
+        provide { Mac } { Disk.read(path, follow, limit)? }
+    }
+}
+
+test "open retries a mid-read change once and bounds continuous changes during save" {
+    provide { std.sys.Host, Native } {
+        let td = std.r#test.TempDir.with_prefix("read-race")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        for replace in [false, true] {
+            std.sys.write_text(path, "before")?
+            let state = Shared.new_mutex(ReadRace { replace })
+            defer Shared.release_mutex(move state)
+            provide { BusyRead(state) } {
+                let got = open(path)?
+                let expected = if replace { "complete replacement" } else { "complete rewrite 1" }
+                assert got.bytes == std.bytes.of_str(expected)
+            }
+            Shared.with_mutex(state) { mut r => assert r.reads == 2 }
+        }
+        std.sys.write_text(path, "before")?
+        let base = provide { Mac } { open(path)? }
+        let doc = text.Document.open(std.bytes.of_str("local"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let state = Shared.new_mutex(ReadRace { continuous: true })
+        defer Shared.release_mutex(move state)
+        provide { BusyRead(state) } {
+            assert (try save(base, shot)) is .Err(.Busy)
+        }
+        Shared.with_mutex(state) { mut r => assert r.reads == 3 }
+        assert std.sys.Fs.read_text(path)? == "complete rewrite 3"
+        assert std.sys.Fs.list(root)?.len() == 1
+    }
+}
+
+test "occupied replacement staging file is never reused or deleted" {
+    provide { std.sys.Host, Native, Interleave(0) } {
+        let td = std.r#test.TempDir.with_prefix("save-staging")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let note = "$root/doc.md"
+        let tmp = "$root/simplemd-conflict-42"
+        std.sys.write_text(note, "before")?
+        std.sys.write_text(tmp, "keep-me")?
+        let base = open(note)?
+        let doc = text.Document.open(std.bytes.of_str("after"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        assert (try save(base, shot)) is .Err(.Occupied)
+        assert std.sys.Fs.read_text(note)? == "before"
+        assert std.sys.Fs.read_text(tmp)? == "keep-me"
+    }
+}
+
+priv layer PreSwapRace(fail_cleanup: bool): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 88 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
+        let notice = provide { Mac } { Disk.metadata(fd, file)? }
+        // Another writer modifies the file right after metadata copy, before the pre-swap comparison.
+        std.sys.write_text(file.resolved, "external edit") catch { _ => fail .Io }
+        notice
+    }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a,b,operation)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        if fail_cleanup { fail .Busy }
+        provide { Mac } { Disk.remove_version(path,expected)? }
+    }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { provide { Mac } { Disk.lock_dir(dir)? } }
+    fn unlock_dir(fd: i32) { provide { Mac } { Disk.unlock_dir(fd) } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { provide { Mac } { Disk.read(path, follow, limit)? } }
+}
+
+test "a pre-swap conflict removes the temporary file and a post-swap conflict sibling fits beside a 255-byte name" {
+    provide { std.sys.Host, Native, PreSwapRace(false) } {
+        let td = std.r#test.TempDir.with_prefix("preswap-clean")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "original")?
+        let base = open(path)?
+        let doc = text.Document.open(std.bytes.of_str("local edit"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        match try save(base, shot) {
+            .Err(.Conflict(kept)) => {
+                // The staging file was removed, so Conflict must name the existing target, not a deleted path.
+                assert kept == path
+                assert open(kept)?.bytes == std.bytes.of_str("external edit")
+            }
+            _ => assert false
+        }
+        assert std.sys.Fs.read_text(path)? == "external edit"
+        assert std.sys.Fs.list(root)?.len() == 1
+    }
+    provide { std.sys.Host, Native, PreSwapRace(true) } {
+        let td = std.r#test.TempDir.with_prefix("preswap-kept")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "original")?
+        let base = open(path)?
+        let doc = text.Document.open(std.bytes.of_str("local edit"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        match try save(base, shot) {
+            .Err(.Conflict(kept)) => {
+                // When removing the staging file fails, Conflict still names the retained sibling.
+                assert kept.ends_with("/simplemd-conflict-88")
+                assert open(kept)?.bytes == std.bytes.of_str("local edit")
+            }
+            _ => assert false
+        }
+        assert std.sys.Fs.read_text(path)? == "external edit"
+    }
+    provide { std.sys.Host, Native, Interleave(1) } {
+        let td = std.r#test.TempDir.with_prefix("long-sibling")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let name = ""
+        for _ in 0u64..126 { name.push("é") }
+        name.push(".md")
+        let path = "$root/$name"
+        std.sys.write_text(path, "before")?
+        let tmp = "$root/simplemd-conflict-42"
+        std.sys.write_text("$tmp.other", "foreign")?
+        let d = text.Document.open(std.bytes.of_str("after"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        match try save(open(path)?, shot) {
+            .Err(.Conflict(kept)) => {
+                let tail = kept[root.len() + 1..kept.len()]
+                assert tail.len() <= 255 && tail == "simplemd-conflict-42"
+            }
+            _ => assert false
+        }
+        assert std.sys.Fs.read_text(tmp)? == "foreign"
+    }
+}
+
+priv layer RefusedLock(err: Problem, modify_before_swap: bool): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 91 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd, data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
+        let notice = provide { Mac } { Disk.metadata(fd, file)? }
+        if modify_before_swap { std.sys.write_text(file.resolved, "outside-without-lock") catch { _ => fail .Io } }
+        notice
+    }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { provide { Mac } { Disk.publish(a, b, operation)? } }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path, expected)? } }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(_dir: str) -> i32 fails { Problem } { fail err.clone() }
+    fn unlock_dir(_fd: i32) {}
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { provide { Mac } { Disk.read(path, follow, limit)? } }
+}
+
+test "refused folder lock falls back safely without weakening any check" {
+    provide { std.sys.Host, Native } {
+        let td = std.r#test.TempDir.with_prefix("refused-lock")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        for problem in [Problem.Unsupported, Problem.ReadOnly, Problem.Busy] {
+            let path = "$root/ok.md"
+            std.sys.write_text(path, "before")?
+            let base = provide { Mac } { open(path)? }
+            let doc = text.Document.open(std.bytes.of_str("after"), text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            provide { RefusedLock(problem.clone(), false) } {
+                let _ = save(base, shot)?
+            }
+            assert std.sys.Fs.read_text(path)? == "after"
+            assert std.sys.Fs.list(root)?.len() == 1
+            provide { Mac } { Disk.remove(path)? }
+
+            let conflict_path = "$root/race.md"
+            std.sys.write_text(conflict_path, "before")?
+            let base2 = provide { Mac } { open(conflict_path)? }
+            provide { RefusedLock(problem, true) } {
+                match try save(base2, shot) {
+                    .Err(.Conflict(kept)) => assert kept == conflict_path
+                    _ => assert false
+                }
+            }
+            assert std.sys.Fs.read_text(conflict_path)? == "outside-without-lock"
+            assert std.sys.Fs.list(root)?.len() == 1
+            provide { Mac } { Disk.remove(conflict_path)? }
+        }
+    }
+}
+
+test "a locked folder never blocks another folder and times out within 500 ms without lock files" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("folder-lock-scope")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let dir_a = "$root/a"
+        let dir_b = "$root/b"
+        std.sys.Fs.make_dir_all(dir_a)?
+        std.sys.Fs.make_dir_all(dir_b)?
+        let note_a = "$dir_a/note.md"
+        let note_b = "$dir_b/note.md"
+        std.sys.write_text(note_a, "orig-a")?
+        std.sys.write_text(note_b, "orig-b")?
+        let base_a = open(note_a)?
+        let base_b = open(note_b)?
+        let doc_a = text.Document.open(std.bytes.of_str("next-a"), text.Options {})?
+        defer doc_a.close()
+        let doc_b = text.Document.open(std.bytes.of_str("next-b"), text.Options {})?
+        defer doc_b.close()
+        let shot_a = doc_a.snapshot()
+        defer shot_a.close()
+        let shot_b = doc_b.snapshot()
+        defer shot_b.close()
+
+        // Hold an exclusive advisory lock on folder A. No lock file may exist on disk.
+        let held = Disk.lock_dir(dir_a)?
+        defer Disk.unlock_dir(held)
+        assert std.sys.Fs.list(dir_a)?.len() == 1
+
+        // Saving in folder B must proceed immediately without waiting on folder A.
+        let t0 = std.perf.now_ns()
+        let _ = save(base_b, shot_b)?
+        let b_ms = std.perf.now_ns().saturating_sub(t0) / 1_000_000
+        assert b_ms < 250
+        assert open(note_b)?.bytes == std.bytes.of_str("next-b")
+        assert std.sys.Fs.list(dir_b)?.len() == 1
+
+        // Another lock attempt on folder A times out around 500 ms with Busy, and save still succeeds cleanly.
+        let t1 = std.perf.now_ns()
+        assert (try Disk.lock_dir(dir_a)) is .Err(.Busy)
+        let wait_ms = std.perf.now_ns().saturating_sub(t1) / 1_000_000
+        assert wait_ms >= 450 && wait_ms < 1500
+        let _ = save(base_a, shot_a)?
+        assert open(note_a)?.bytes == std.bytes.of_str("next-a")
+        assert std.sys.Fs.list(dir_a)?.len() == 1
     }
 }

@@ -213,6 +213,51 @@ int smd_sync(const char *s, size_t n) {
     return rc;
 }
 
+#include <time.h>
+
+static int64_t mono_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+// Advisory per-folder lock on the directory descriptor itself. No lock file on disk.
+int smd_lock_dir(const char *s, size_t n) {
+    char p[PATH_MAX];
+    if (!path(p,s,n)) return -8;
+    int fd = open(p,O_DIRECTORY|O_RDONLY|O_CLOEXEC);
+    if (fd < 0) return error();
+    int64_t deadline = mono_ns() + 500000000LL;
+    int64_t step_ns = 1000000LL;
+    for (;;) {
+        if (!flock(fd,LOCK_EX|LOCK_NB)) return fd;
+        if (errno == EINTR) continue;
+        if (errno != EWOULDBLOCK) {
+            int e = error();
+            close(fd);
+            return e;
+        }
+        int64_t rem = deadline - mono_ns();
+        if (rem <= 0) {
+            close(fd);
+            return -6;
+        }
+        int64_t wait_ns = rem < step_ns ? rem : step_ns;
+        struct timespec ts = { 0, (long)wait_ns };
+        nanosleep(&ts, NULL);
+        if (step_ns < 5000000LL) {
+            step_ns *= 2;
+            if (step_ns > 5000000LL) step_ns = 5000000LL;
+        }
+    }
+}
+
+int smd_unlock_dir(int fd) {
+    if (fd < 0) return 0;
+    flock(fd,LOCK_UN);
+    return close(fd) ? error() : 0;
+}
+
 int smd_private(const char *s, size_t n) {
     char p[PATH_MAX];
     struct stat st;

@@ -70,6 +70,22 @@ pub fn Session.guarded(s: Session) -> bool {
     !s.allowed && !s.path.is_empty() && !s.saved()
 }
 
+pub fn Session.read_only(s: Session) -> bool {
+    if s.base is .Some(f) { f.id.writable == 0 } else { false }
+}
+
+pub fn Session.identity(s: Session) -> Option<store.Identity> {
+    if s.base is .Some(f) { .Some(f.id.clone()) } else { .None }
+}
+
+pub fn Session.resolved(s: Session) -> str {
+    if s.base is .Some(f) { f.resolved.clone() } else { "" }
+}
+
+pub fn Session.allow_autosave(mut s: Session) {
+    s.allowed = true
+}
+
 @derive(Copy, Eq)
 pub enum FileAction { Save, Duplicate, Move }
 
@@ -104,6 +120,8 @@ struct Receipt {
     prior: Option<store.File> = .None
     notice: store.Notice
     error: Option<store.Problem>
+    moved_unsynced: bool = false
+    target: str = ""
 }
 
 fn Write.close(move job: Write) {
@@ -235,20 +253,41 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
     let notice = store.Notice {}
     let named = !job.path.is_empty()
     let result = try publish(job, mut notice)
-    let Write { shot, base, ticket, action, stop, .. } = move job
+    let Write { shot, base, path: target, ticket, action, stop, .. } = move job
     stop.close()
     defer shot.close()
     let duplicate = ""
     let prior: Option<store.File> = .None
     let error: Option<store.Problem> = .None
+    let moved_unsynced = false
     match move result {
         .Ok(file) => if action == .Duplicate { duplicate = file.path.clone() } else {
             let old = std.mem.replace(mut base,.Some(move file))
             if named && action == .Save { prior = move old }
         }
-        .Err(e) => error = .Some(move e)
+        .Err(e) => {
+            // If a move renamed the file and then failed its trailing directory sync,
+            // follow the file to its new path so the session never points at the gone name.
+            if action == .Move && e == .Conflict(target.clone()) {
+                if base is .Some(old) && target != old.path {
+                    if (try store.open(target)) is .Ok(at_target) {
+                        if at_target.id.device == old.id.device && at_target.id.inode == old.id.inode && at_target.bytes == old.bytes {
+                            let _ = std.mem.replace(mut base, .Some(move at_target))
+                            moved_unsynced = true
+                        } else if (try store.open(old.path)) is .Err(.Missing) {
+                            let _ = std.mem.replace(mut base, .None)
+                            moved_unsynced = true
+                        }
+                    } else if (try store.open(old.path)) is .Err(.Missing) {
+                        let _ = std.mem.replace(mut base, .None)
+                        moved_unsynced = true
+                    }
+                }
+            }
+            error = .Some(move e)
+        }
     }
-    Receipt { ticket, named, action, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, notice: move notice, error: move error }
+    Receipt { ticket, named, action, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, notice: move notice, error: move error, moved_unsynced, target }
 }
 
 pub fn Workers.save_files(w: Workers) needs { store.Disk } {
@@ -304,16 +343,22 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.checking = false
         s.check = 0
     }
-    let Receipt { state, base, notice, error, duplicate, named, action, .. } = move r
+    let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, .. } = move r
     s.base = move base
     s.started = .None
     s.failure = move error
-    if !named && s.failure == .Some(.Missing) { s.missing = true }
+    if moved_unsynced {
+        s.path = if s.base is .Some(f) { f.path.clone() } else { target }
+        s.missing = false
+        s.incoming = .None
+        s.moved_unsynced = true
+    } else if !named && s.failure == .Some(.Missing) { s.missing = true }
     if duplicate != "" {
         s.duplicate = duplicate
     } else if s.failure is .None {
         s.doc.mark_saved(state)
         s.missing = false
+        s.moved_unsynced = false
         s.allowed = true
         s.backoff = 2000
         s.notice = move notice
