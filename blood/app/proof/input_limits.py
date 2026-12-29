@@ -24,6 +24,11 @@ with tempfile.TemporaryDirectory() as tmp:
                              capture_output=True,text=True,timeout=25)
         assert p.returncode==status and "FAILED" not in p.stderr,p.stderr[-700:]
         return p.stderr
+    def forget():
+        """A killed or refused run keeps its text for the next start. Start the next case without it."""
+        kept=list((home/".drafts").glob("draft-*.smd"))
+        for draft in kept: draft.unlink()
+        return len(kept)
     (home/"COMMIT_EDITMSG").write_text("Subject")
     drive(["commit-source","source-bytes Subject"],"COMMIT_EDITMSG")
     print("Commit message opened in Source.",flush=True)
@@ -31,8 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
     line=b"abcdefghij"*10+b"\n\n"
     data=(line*(size//len(line)+1))[:size-4]+"🌙".encode()
     drive([f"input-equals {size}"],"-",data=data)
-    for old_draft in (home/".drafts").glob("draft-*.smd") if (home/".drafts").exists() else []:
-        old_draft.unlink()
+    forget()
     assert "10 MiB" in drive([],"-",data=data+b"!",status=1)
     assert "UTF-8" in drive([],"-",data=b"\xff",status=1)
     print("Exact ten MiB, overflow and invalid encoding passed.",flush=True)
@@ -43,6 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     "--follow","-",data=data,status=1)
         assert "1 MiB" in error
     print("Full-size read and all UTF-8 boundaries on stream overflow passed.",flush=True)
+    print("Recovery copies kept from the overflowing streams:",forget(),flush=True)
     (home/"moon.png").write_bytes(Path("spikes/page/moon.png").read_bytes())
     body=b"<Tag />\n\n![Moon](moon.png)"
     log=drive(["say","no-image","stdin-location"],"--stdin-name","Note.mdx","-",data=body)

@@ -24,7 +24,7 @@ class Result(HTMLParser):
         if tag=="pre":
             self.code.append("")
             self.pre=True
-        self.cell=tag in ("th","td")
+        if tag in ("th","td"): self.cell=True   # inline code inside a cell belongs to it
     def handle_endtag(self,tag):
         if tag=="pre": self.pre=False
         if tag=="details": self.hidden=False
