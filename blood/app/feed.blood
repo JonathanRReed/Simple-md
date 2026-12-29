@@ -25,6 +25,24 @@ fn Feed.owns(mut f: Feed, pane:u64, host:u64, revision:u64) -> bool {
     false
 }
 
+fn Feed.append_chunk(mut f: Feed, data: [u8]) -> bool {
+    let n=data.len()
+    f.largest=std.num.max(f.largest,n)
+    let accepted=std.num.min(n,1048576-f.bytes.len())
+    for b in data[0..accepted] { f.bytes.push(b) }
+    if accepted<n {
+        // Do not publish a partial final scalar at the byte limit.
+        for _ in 0..3 {
+            if std.bytes.is_valid_utf8(f.bytes) { break }
+            f.bytes.truncate(f.bytes.len()-1)
+        }
+        f.error="Follow input exceeds 1 MiB."
+        f.done=true
+        return false
+    }
+    true
+}
+
 fn Feed.read(mut f: Feed) needs { Mac } {
     let chunk:[u8;32768]=[0;32768]
     // Yield to the event loop between bursts even for a regular file.
@@ -36,19 +54,7 @@ fn Feed.read(mut f: Feed) needs { Mac } {
             f.done=true
             break
         }
-        f.largest=std.num.max(f.largest,n.to_u64())
-        let accepted=std.num.min(n.to_u64(),1048576-f.bytes.len())
-        for b in chunk[0..accepted] { f.bytes.push(b) }
-        if accepted<n.to_u64() {
-            // Do not publish a partial final scalar at the byte limit.
-            for _ in 0..3 {
-                if std.bytes.is_valid_utf8(f.bytes) { break }
-                f.bytes.truncate(f.bytes.len()-1)
-            }
-            f.error="Follow input exceeds 1 MiB."
-            f.done=true
-            break
-        }
+        if !f.append_chunk(chunk[0..n.to_u64()]) { break }
     }
 }
 

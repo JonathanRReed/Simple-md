@@ -16,14 +16,8 @@ test "feed truncates cleanly at 1 MiB without leaving a broken UTF-8 scalar" {
     // Pre-fill 1,048,574 ASCII bytes, then push a 4-byte emoji '🌙' (F0 9F 8C 99) so it straddles 1 MiB.
     let prefix=Vec.filled<u8>(1048574,'a')
     f.bytes=prefix.clone()
-    let moon=std.bytes.of_str("🌙")
-    let accepted=std.num.min(moon.len(),1048576-f.bytes.len())
-    assert accepted==2
-    for b in moon[0..accepted] { f.bytes.push(b) }
-    for _ in 0..3 {
-        if std.bytes.is_valid_utf8(f.bytes) { break }
-        f.bytes.truncate(f.bytes.len()-1)
-    }
+    assert !f.append_chunk(std.bytes.of_str("🌙TRAILING"))
+    assert f.done && f.error=="Follow input exceeds 1 MiB."
     assert f.bytes.len()==1048574 && std.bytes.is_valid_utf8(f.bytes)
     assert f.bytes==prefix
 }
