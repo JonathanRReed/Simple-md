@@ -39,3 +39,12 @@ test "diagram.railroad named constructors are bounded and complete" {
     assert(example("railroad-beta\nword = unknown(\"x\");").line==2)
     assert(example("railroad-beta\nword = optional(terminal(\"x\"),terminal(\"y\"));").line==2)
 }
+
+test "diagram.sequence spacing keeps message type size" {
+    let style = mermaid.Style.light()
+    style.font_pt = 16.0
+    let src = "sequenceDiagram\n${"A->>B: Please load the latest version of this file\nB-->>C: Here is the updated copy of the document\n".repeat(8)}"
+    let d=render(src,style,mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty() && d.scene.width<1000.0 && d.scene.height<800.0)
+    for l in d.scene.labels { assert(l.font.size_pt>=16.0) }
+}
