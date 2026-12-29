@@ -19,6 +19,13 @@ pub enum Under {
 @derive(Copy)
 priv struct Spot { block: u64, row: u64, x: f32, y: f32 }
 
+fn Page.over_deleted(p: Page, b: Block, top: f32, x: f32, y: f32) -> bool {
+    for dh in b.laid.deleted_hits {
+        if p.deleted_rect(b,top,dh).holds(x,y) { return true }
+    }
+    false
+}
+
 /// The row nearest to a point of the view. Rows beside each other are the cells of a table.
 fn Page.spot(p: Page, x: f32, y: f32) -> Option<Spot> {
     let best: Option<Spot> = .None
@@ -34,6 +41,7 @@ fn Page.spot(p: Page, x: f32, y: f32) -> Option<Spot> {
     for k in first..end {
         let b: view Block = p.blocks[k]
         if top > p.height { break }
+        if p.over_deleted(b,top,x,y) { return .None }
         for i in 0..b.laid.rows.len() {
             let r = b.laid.rows[i]
             let left = p.left + r.x - p.shift_of(b, r.area)
@@ -119,9 +127,19 @@ pub fn Page.piece_at(p: Page, x: f32, y: f32, grain: Grain) -> Option<(u64, u64)
 }
 
 /// The word that a click between two letters means: the one after it, or before it at the end of a row.
+/// Never expands into synthetic Show Deleted spans.
 priv fn word_under(shown: Shown, r: Row, at: u32) -> (u32, u32) needs { Shaper } {
+    if !shown.inline_deleted.is_empty() && shown.look_at(std.num.min(at, r.to.saturating_sub(1))).bits & DELETED != 0 {
+        return (at, at)
+    }
     let (a, z) = Shaper.word(shown.text.view_of()[r.from.to_u64()..r.to.to_u64()], std.num.min(at, r.to.saturating_sub(1)) - r.from)
-    (r.from + a, r.from + z)
+    let lo = r.from + a
+    let hi = r.from + z
+    if !shown.inline_deleted.is_empty() {
+        while lo < hi && shown.look_at(lo).bits & DELETED != 0 { lo += 1 }
+        while hi > lo && shown.look_at(hi - 1).bits & DELETED != 0 { hi -= 1 }
+    }
+    (lo, hi)
 }
 
 /// The cell or paragraph around a byte, and in code the line.
@@ -174,6 +192,7 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
         let b: view Block = p.blocks[k]
         if top > y { break }
         if y < top + b.laid.height {
+            if p.over_deleted(b,top,x,y) { return .Nothing }
             for target in b.laid.targets {
                 let r = target.rect
                 if x<p.left+r.x || x>=p.left+r.x+r.w || y<top+r.y || y>=top+r.y+r.h { continue }
@@ -216,6 +235,7 @@ priv fn Page.text_under(p: Page,x: f32,y: f32) -> Under needs { Shaper } {
     let at = byte_in(b, s)
     if at > r.from && Shaper.caret(r.text, r.line, at - r.origin) > s.x { at -= 1 }
     if at >= r.to && at > r.from { at = r.to - 1 }
+    if !b.laid.shown.inline_deleted.is_empty() && b.laid.shown.look_at(at).bits & DELETED != 0 { return .Nothing }
     for expression in b.laid.shown.expressions {
         if at>=expression.at && at<expression.to { return .Hint { full:expression.source.clone() } }
     }
@@ -349,6 +369,11 @@ pub fn Page.code_at(p: Page, tree: markdown.Tree, now: text.Content, at: u64) ->
 
 /// The beginning of the block includes Markdown hidden by Read.
 pub fn Page.edit_start(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
+    if !p.removals.is_empty() {
+        for vr in p.visible_removals() {
+            if vr.hit.holds(x, y) { return .None }
+        }
+    }
     if !(p.under(x,y) is .Text) { return .None }
     // On a very narrow page the deletion mark can cover a letter.
     if !p.marks.is_empty() && deletion_rect(p.left,y).holds(x,y) {

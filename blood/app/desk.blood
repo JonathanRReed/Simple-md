@@ -215,7 +215,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     if p.path!=path { p.drop_pictures() }
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
-    p.removal_popup = .None
+    p.dismiss_removal()
     p.pending_restore = .None
     p.changes_hash = 0
     p.changes_len = 0
@@ -311,11 +311,12 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                         p.page.changed = p.changes.span
                         p.page.marks = std.mem.take(mut p.changes.marks)
                         p.page.word_marks = std.mem.take(mut p.changes.word_marks)
-                        p.page.removals = std.mem.take(mut p.changes.removals)
+                        let showing = p.page.show_deleted
+                        p.page.replace_removals(papers[i].syntax(),papers[i].content(),std.mem.take(mut p.changes.removals),showing)
                         p.changes_hash = content_hash(papers[i].content())
                         p.changes_len = papers[i].content().len()
                         p.page.mark_index = .None
-                        p.removal_popup = .None
+                        p.dismiss_removal()
                         if p.page.marks.is_empty() { p.tell("No changes") }
                     }
                     p.dirty = true
@@ -361,12 +362,8 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 }
             }
             p.changes = page.ChangesOnDisk {}
-            p.page.changed = .None
-            p.page.marks.clear()
-            p.page.word_marks.clear()
-            p.page.removals.clear()
-            p.page.mark_index = .None
-            p.removal_popup = .None
+            p.page.clear_changes()
+            p.dismiss_removal()
             p.git_compare = false
             p.git_reason = ""
             p.git_last_good = .None
@@ -524,6 +521,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             if move read is .Some(r) {
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || (p.picker.kind == SIBLINGS && !p.picker.docked) { p.dismiss_picker() }
+                    let showing = p.ready && p.identity.is_some() && p.page.show_deleted
                     p.show(papers[i], move r, kept, same)
                     p.damaged = damaged
                     p.summary = summary
@@ -531,9 +529,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.page.marks = std.mem.take(mut p.changes.marks)
                     p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                     p.page.removals = std.mem.take(mut p.changes.removals)
+                    p.page.set_show_deleted(papers[i].syntax(), papers[i].content(), showing)
                     p.changes_hash = content_hash(papers[i].content())
                     p.changes_len = papers[i].content().len()
-                    p.removal_popup = .None
+                    p.dismiss_removal()
                     p.watch_retry_at = 0
                     p.watch_delay_ms = 0
                     if p.following { p.jump(true) }
@@ -1110,12 +1109,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if p.git_compare { p.git_poll_at = 1 }
             if !p.git_compare && p.changes_seen_ready && p.page.changed is .Some(_) {
                 p.changes = page.ChangesOnDisk {}
-                p.page.changed = .None
-                p.page.marks.clear()
-                p.page.word_marks.clear()
-                p.page.removals.clear()
-                p.page.mark_index = .None
-                p.removal_popup = .None
+                p.page.clear_changes()
+                p.dismiss_removal()
                 p.changes_hash = 0
                 p.changes_len = 0
                 p.dirty = true

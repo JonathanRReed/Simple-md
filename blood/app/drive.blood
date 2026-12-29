@@ -1108,6 +1108,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.panes[k].dirty = true
             return true
         }
+        "at-button" => {
+            if !d.office.headless { return false }
+            let r=for c in d.panes[k].controls() {
+                if c.role==.Button && !c.disabled && c.label==rest { break c.at }
+            } else { return false }
+            at.x=r.x+r.w*0.5
+            at.y=r.y+r.h*0.5
+            d.event(mut papers,host,event(3,0,at.x,at.y),jobs)
+        }
         "open-removal" => {
             let idx = std.num.parse_u64(rest) ?? 0
             if idx >= d.panes[k].page.removals.len() { return false }

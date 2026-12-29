@@ -14,7 +14,7 @@ def write_lf(path: Path, text: str):
     path.write_bytes(text.encode("utf-8"))
 
 
-def run(root, steps, actions=None, autosave=False):
+def run(root, steps, actions=None, autosave=False, output=False):
     """actions: list of (trigger_substring, fn[, touch_done]) executed in order."""
     home = root / "home"
     home.mkdir(exist_ok=True)
@@ -27,6 +27,8 @@ def run(root, steps, actions=None, autosave=False):
         SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
         SIMPLEMD_BLOOD_DRAW="cpu",
     )
+    if output:
+        env.update(SIMPLEMD_BLOOD_OUTPUT_TEST="real", TMPDIR=str(root))
     queue = list(actions or [])
     idx = 0
     done = root / ".writer-done"
@@ -167,29 +169,170 @@ def removal_popup_copy_restore_escape_and_lock(root):
     assert code2 == 0, out2
     assert stale.read_text(encoding="utf-8") == "COMPLETELY-DIFFERENT-TEXT\n", stale.read_text(encoding="utf-8")
 
-    # CRLF multi-line paragraph restore must put back exact bytes without off-by-one drift.
+    # CRLF multi-line paragraph restore via Return key (key 13 0) must put back exact bytes without off-by-one drift.
     crlf = root / "crlf.md"
-    crlf.write_bytes(b"Line one\r\nLine old here\r\nLine three\r\n")
-    crlf_steps = (
-        f"open {crlf}\n"
-        "private-paste crlf1\n"
-        "say\n"
-        "wait-for-writer\n"
-        "reader-idle\n"
-        "open-removal 0\n"
-        "removal-restore\n"
-        "reader-idle\n"
-        "menu 52\n"
-        "reader-idle\n"
-        "menu 7\n"
-    )
-    code3, out3 = run(
-        root,
-        crlf_steps,
-        actions=[("copied [crlf1]", lambda: crlf.write_bytes(b"Line one\r\nLine new here\r\nLine three\r\n"))],
-    )
-    assert code3 == 0, out3
-    assert crlf.read_bytes() == b"Line one\r\nLine old here\r\nLine three\r\n", repr(crlf.read_bytes())
+    for restore in ("removal-restore", "key 13 0"):
+        crlf.write_bytes(b"Line one\r\nLine old here\r\nLine three\r\n")
+        crlf_steps = (
+            f"open {crlf}\n"
+            "private-paste crlf1\n"
+            "say\n"
+            "wait-for-writer\n"
+            "reader-idle\n"
+            "open-removal 0\n"
+            f"{restore}\n"
+            "reader-idle\n"
+            "menu 52\n"
+            "reader-idle\n"
+            "menu 7\n"
+        )
+        code3, out3 = run(
+            root,
+            crlf_steps,
+            actions=[("copied [crlf1]", lambda: crlf.write_bytes(b"Line one\r\nLine new here\r\nLine three\r\n"))],
+        )
+        assert code3 == 0, out3
+        assert crlf.read_bytes() == b"Line one\r\nLine old here\r\nLine three\r\n", repr(crlf.read_bytes())
+
+
+def removal_pointer_and_keyboard(root):
+    for mode in (94, 59, 84):  # Zen, Live Preview and Side by Side
+        note = root / f"pier-{mode}.md"
+        before = "At the old pier today.\n"
+        after = "At the new pier today.\n"
+        write_lf(note, before)
+        restore = "key 13 0" if mode != 84 else "at-button Restore Removed Text\nclick 1"
+        steps = f"""open {note}
+size 860 500
+private-paste ready
+say
+wait-for-writer
+reader-idle
+menu {mode}
+reader-idle
+at-button Show Removed Text
+removal-state true true false
+click 1
+key 27 0
+removal-state false false false
+menu 316
+reader-idle
+at-button Show Removed Text
+removal-state true true true
+at-button Copy Removed Text
+click 1
+say
+key 27 0
+removal-state false false true
+source-bytes At␠the␠new␠pier␠today.␊
+at-button Show Removed Text
+click 1
+{restore}
+reader-idle
+source-bytes At␠the␠old␠pier␠today.␊
+menu 52
+reader-idle
+menu 7
+"""
+        code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, after))])
+        assert code == 0 and "copied [old]" in out, (mode, out)
+        assert note.read_bytes().decode("utf-8") == before
+
+
+def removal_escape_keeps_editor_selection(root):
+    for mode in (59, 84):
+        note = root / f"edit-{mode}.md"
+        write_lf(note, "At the old pier today.\n")
+        steps = f"""open {note}
+private-paste ready
+say
+wait-for-writer
+reader-idle
+menu {mode}
+writing-select 3 3
+menu 316
+reader-idle
+at-button Show Removed Text
+click 1
+key 27 0
+removal-state false false true
+writing-state 3,3,false At␠the␠new␠pier␠today.␊
+type X
+writing-state 4,4,false At␠Xthe␠new␠pier␠today.␊
+git-state false 0 0 0 []
+menu 54
+source-bytes At␠the␠new␠pier␠today.␊
+menu 7
+"""
+        code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, "At the new pier today.\n"))])
+        assert code == 0, (mode, out)
+        assert note.read_bytes().decode("utf-8") == "At the new pier today.\n"
+
+
+def removal_refresh(root):
+    note = root / "refresh.md"
+    write_lf(note, "At the old pier today.\n")
+    steps = f"""open {note}
+private-paste first
+say
+wait-for-writer
+reader-idle
+menu 316
+reader-idle
+at-button Show Removed Text
+click 1
+removal-state true true true
+private-paste clear
+say
+private-paste again
+say
+wait-for-writer
+reader-idle
+source-bytes At␠the␠west␠pier␠today.␊
+removal-state false false true
+at-button Show Removed Text
+removal-state true true true
+key 27 0
+menu 7
+"""
+    code, out = run(root, steps, actions=[
+        ("copied [first]", lambda: atomic_write(note, "At the new pier today.\n")),
+        ("copied [clear]", lambda: (root / ".writer-done").unlink(missing_ok=True), False),
+        ("copied [again]", lambda: atomic_write(note, "At the west pier today.\n")),
+    ])
+    assert code == 0, out
+
+
+def removals_never_reach_output(root):
+    for tag in (45, 46, 47):  # Headless print dispatch, PDF, HTML.
+        note = root / f"ferry-{tag}.md"
+        write_lf(note, "Meet beside the obsolete pier today.\n\nCancelled sailing.\n\nSee you there.\n")
+        now = "Meet beside the northern pier today.\n\nSee you there.\n"
+        steps = f"""open {note}
+private-paste ready
+say
+wait-for-writer
+reader-idle
+menu 316
+reader-idle
+at-button Show Removed Text
+removal-state true true true
+key 27 0
+menu {tag}
+reader-idle
+menu 7
+"""
+        code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, now))], output=True)
+        assert code == 0, (tag, out)
+        if tag == 45:
+            assert "print: " in out, out
+            body = out.split("print: ", 1)[1]
+        elif tag == 46:
+            body = subprocess.check_output(["pdftotext", root / "result1.pdf", "-"], text=True)
+        else:
+            body = (root / "result1.html").read_text()
+        assert "northern" in body and "obsolete" not in body and "Cancelled" not in body, (tag, body[:500])
+        assert note.read_bytes().decode("utf-8") == now
 
 
 def change_navigation_keys_and_offscreen_read_and_split(root):
@@ -423,6 +566,10 @@ def git_head_compare_toggle_reasons_and_move_reset(root):
 def main():
     tests = [
         removal_popup_copy_restore_escape_and_lock,
+        removal_pointer_and_keyboard,
+        removal_escape_keeps_editor_selection,
+        removal_refresh,
+        removals_never_reach_output,
         change_navigation_keys_and_offscreen_read_and_split,
         watch_unrelated_streaming_and_unavailable,
         git_head_compare_toggle_reasons_and_move_reset,

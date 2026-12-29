@@ -133,12 +133,12 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
         right = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, true, t)
         if headed {
             let n = out.labels.len()
-            let width = put_label(mut out,language,small,0.0,top+14.0*z,0,!failed)
+            let width = put_label(mut out,language,small,0.0,top+14.0*z,0,false)
             if out.labels.len()>n {
-                if right-width-12.0>x+8.0 { out.labels[n].x=right-width-12.0 }
-                else if failed && right>x+30.0 {
-                    out.labels[n].x = x+8.0
-                    out.labels[n].width = right-x-16.0
+                if x+17.0+width+12.0<=right { out.labels[n].x=x+17.0 }
+                else if right>x+30.0 {
+                    out.labels[n].x = x+17.0
+                    out.labels[n].width = std.num.max(8.0,right-x-24.0)
                 } else { out.labels.truncate(n) }
             }
         }

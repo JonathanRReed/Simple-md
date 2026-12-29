@@ -119,6 +119,8 @@ pub struct Pane {
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
     removal_popup: Option<page.Removal> = .None
     removal_bounds: page.Rect = page.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    removal_pinned: bool = false
+    removal_anchor: Option<page.Rect> = .None
     pending_restore: Option<page.Removal> = .None
     changes_hash: u64 = 0
     changes_len: u64 = 0
@@ -142,6 +144,8 @@ pub struct Pane {
     watch_delay_ms: u64 = 0
     following: bool = false
     paused_tail: bool = false
+    unlock_hit: Option<page.Rect> = .None
+    follow_hit: Option<page.Rect> = .None
     locked: bool = false
     checking: bool = false
     reread: bool = false
@@ -231,6 +235,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     let muted = page.solid(p.theme.muted, 255)
     let down = p.down()
     p.buttons.clear()
+    p.unlock_hit = .None
+    p.follow_hit = .None
     p.stage.clear()
     p.stage.arrow=p.motion.arrow.current
     p.stage.control_mix=p.motion.color.current
@@ -328,25 +334,34 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
-    if p.ready && p.editor.client==0 && p.source_view.is_none() {
-        draw_removals(mut p.stage, p.page, p.theme, p.left(), down, all, mut p.buttons)
-        draw_offscreen_pills(mut p.stage, p.page, p.theme, p.left(), p.column(), down, p.h, all, mut p.buttons)
-        if p.removal_popup is .Some(rem) {
-            let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&
-                (if p.identity is .Some(id) { id.writable != 0 && id.links == 1 } else { false })
-            let anchor_x = p.left() + p.page.left
-            let anchor_y = down + 52.0
-            for (idx, chip, dot) in p.page.visible_removals() {
-                if p.page.removals[idx].at == rem.at && p.page.removals[idx].text == rem.text {
-                    anchor_x = p.left() + if p.page.show_deleted { chip.x } else { dot.x + 20.0 }
-                    anchor_y = down + if p.page.show_deleted { chip.y + chip.h } else { dot.y + dot.h }
-                    break
+    if p.ready && p.source_view.is_none() && (p.editor.client == 0 || p.editor.live || p.editor.split) {
+        let is_split_edit = p.editor.client != 0 && p.editor.split
+        let page_left = if is_split_edit { p.left() + p.source_width() } else { p.left() }
+        let page_w = if is_split_edit { p.preview_width() } else { p.column() }
+        let hit_offset = if is_split_edit { p.source_width() } else { 0.0 }
+        let visible_rems = p.page.visible_removals()
+        let anchor:Option<page.Rect> = .None
+        for vr in visible_rems {
+            if p.editor.client!=0 && p.editor.live && p.editor.preview.replaces_row(vr.hit.y+vr.hit.h*0.5) { continue }
+            let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
+            if hit.y+hit.h>down && hit.y<down+p.room() {
+                p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
+                if p.removal_popup is .Some(rem) && anchor.is_none() &&
+                    p.page.removals[vr.index].at==rem.at && p.page.removals[vr.index].text==rem.text {
+                    if p.removal_anchor is .Some(at) && !hit.holds(at.x+at.w*0.5,at.y+at.h*0.5) { continue }
+                    anchor = .Some(box(page_left+vr.anchor.x,down+vr.anchor.y,vr.anchor.w,vr.anchor.h))
                 }
             }
-            p.removal_bounds = draw_removal_popup(mut p.stage, p.theme, rem, can_r, anchor_x, anchor_y, p.left(), p.column(), down, p.h, all, mut p.buttons)
-        } else {
-            p.removal_bounds = box(0.0, 0.0, 0.0, 0.0)
         }
+        if p.editor.client == 0 {
+            draw_offscreen_pills(mut p.stage, p.page, p.theme, page_left, page_w, down, p.h, all, mut p.buttons)
+        }
+        if p.removal_popup is .Some(rem) && anchor is .Some(at) {
+            let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&
+                (if p.identity is .Some(id) { id.writable != 0 && id.links == 1 } else { false })
+            let drawn = draw_removal_popup(mut p.stage, p.theme, rem, can_r, at, page_left, page_w, down, down+p.room(), p.mouse, p.left(), all, mut p.buttons)
+            p.removal_bounds = box(drawn.x - p.left(), drawn.y, drawn.w, drawn.h)
+        } else if p.removal_popup.is_some() { p.dismiss_removal() }
     }
     if p.ready && p.outline.open { p.stage.opacity=p.motion.side.opacity; p.draw_outline(); p.stage.opacity=255 }
     if p.find.open { p.draw_find(all, ink, muted) }
@@ -366,17 +381,50 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.ready && p.editor.client == 0 && (p.locked || p.following || p.paused_tail || p.page.changed is .Some(_)) {
         if chip == "" && p.editor.status == "" {
-            let clip = box(44.0,p.h-FOOTER,std.num.max(p.w-462.0,0.0),FOOTER)
             let link = page.solid(p.theme.link,255)
-            if p.stdin_name != "" { let _ = p.stage.say("Read only",46.0,p.h-11.0,12.0,500,link,clip,true) }
-            else if p.locked { let _ = p.stage.say("Unlock Tab",46.0,p.h-11.0,12.0,500,link,clip,true) }
-            let x = p.follow_left()
+            let bg = page.solid(p.theme.code_back,255)
+            let edge = page.solid(p.theme.rule,255)
+            let py = p.h - 32.0
+            let px = p.left() + 16.0
+            let max_r = p.w - 346.0
+            if p.stdin_name != "" {
+                let tw = p.stage.measure("Read only",12.0,500,link) + 18.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    let _ = p.stage.say("Read only",pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
+                    px += tw + 8.0
+                }
+            } else if p.locked {
+                let tw = p.stage.measure("Unlock Tab",12.0,500,link) + 32.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.unlock_hit = .Some(pill)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    p.stage.symbol("lock",pill.x+8.0,pill.y+6.0,11.0,link,pill,5,true)
+                    let _ = p.stage.say("Unlock Tab",pill.x+23.0,pill.y+16.0,12.0,500,link,pill,true)
+                    px += tw + 8.0
+                }
+            }
             if p.following || p.paused_tail {
                 let label = if p.following { "Following" } else { "Jump to latest" }
-                let _ = p.stage.say(label,x,p.h-11.0,12.0,500,link,clip,true)
-                x += 100.0
+                let tw = p.stage.measure(label,12.0,500,link) + 18.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.follow_hit = .Some(pill)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    let _ = p.stage.say(label,pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
+                    px += tw + 8.0
+                }
             }
-            if p.page.changed is .Some(_) { let _ = p.stage.say("Changed",x,p.h-11.0,12.0,500,link,clip,true) }
+            if p.page.changed is .Some(_) {
+                let tw = p.stage.measure("Changed",12.0,500,link) + 18.0
+                if px + tw < max_r {
+                    let pill = box(px,py,tw,24.0)
+                    p.stage.quad(plain(pill,all,bg,edge,6.0),true)
+                    let _ = p.stage.say("Changed",pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
+                }
+            }
         }
     }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
@@ -421,7 +469,10 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
     } else { p.stage.say(query, 26.0, y + 19.0, 13.0, 400, ink, inner, true) }
     if p.find.focus && !p.find.field.selection.empty() {
         p.stage.quad(plain(box(26.0,y+6.0,n,16.0),inner,page.solid(p.theme.link,60),0,0.0),true)
-    } else if p.find.focus { p.stage.quad(plain(box(26.0 + std.num.min(n, w - 22.0), y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true) }
+    } else if p.find.focus {
+        let cx = if query == "" { 26.0 } else { 26.0 + std.num.min(n + 1.0, w - 22.0) }
+        p.stage.quad(plain(box(cx, y + 6.0, 1.5, 16.0), all, page.solid(p.theme.link, 255), 0, 0.0), true)
+    }
     if p.split.focused { p.swap_reader() }
     let pending=p.find.pattern && !p.find.search.done && p.find.pattern_work.show_pending(ui.WindowHost.now_ns())
     let empty=p.page.matches.is_empty()
@@ -438,7 +489,8 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
         p.stage.row_state(p.theme,at,all,on,false,hot,hot && p.find.held_x==x)
         let tint=if on { page.solid(p.theme.link,255) } else if disabled { page.solid(p.theme.muted,if p.theme.family==3 { 190 } else { 120 }) } else { muted }
         if act is .Pattern {
-            let _=p.stage.say(symbol,x+6.0,y+18.0,15.0,600,tint,all,true)
+            let pw = p.stage.measure(symbol,13.5,600,tint)
+            let _=p.stage.say(symbol,x+std.f32.round((24.0-pw)*0.5),y+19.0,13.5,600,tint,all,true)
         } else { p.stage.symbol(symbol,x+6.0,y+8.0,12.0,tint,all,5,true) }
         p.buttons.push(Press { at,act:act.clone(),disabled })
         x+=26.0
@@ -471,12 +523,10 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
 
 fn reading_minutes(words: u64) -> u64 { std.num.max(1,(words+229)/230) }
 
-fn Pane.follow_left(p: Pane) -> f32 { if p.locked { 142.0 } else { 46.0 } }
-
-fn Pane.review_button(p: Pane, x: f32) -> i32 {
-    if p.editor.status != "" || p.toast != "" || p.hover != "" || x >= p.w-346.0 { return 0 }
-    if p.locked && x >= 46.0 && x < 136.0 { return LOCK }
-    if (p.following || p.paused_tail) && x >= p.follow_left() && x < p.follow_left()+94.0 { return FOLLOW }
+fn Pane.review_button(p: Pane, x: f32, y: f32) -> i32 {
+    if p.editor.status != "" || p.toast != "" || p.hover != "" { return 0 }
+    if p.locked && p.unlock_hit is .Some(r) && r.holds(x,y) { return LOCK }
+    if (p.following || p.paused_tail) && p.follow_hit is .Some(r) && r.holds(x,y) { return FOLLOW }
     0
 }
 
@@ -503,27 +553,6 @@ priv fn Pane.draw_chip(mut p:Pane,chip:str,muted:u32,all:page.Rect) needs { page
     }
 }
 
-fn draw_removals(mut stage: Stage, pg: page.Page, theme: page.Theme, left: f32, down: f32, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
-    if pg.removals.is_empty() { return }
-    let del_ink = page.solid(theme.keyword, 255)
-    let strike_ink = page.solid(theme.keyword, 185)
-    for (idx, chip_raw, dot_raw) in pg.visible_removals() {
-        let chip = box(left + chip_raw.x, down + chip_raw.y, chip_raw.w, chip_raw.h)
-        let dot = box(left + dot_raw.x, down + dot_raw.y, dot_raw.w, dot_raw.h)
-        if pg.show_deleted && chip.y + chip.h > down && chip.y < all.h {
-            let label = stage.fitted(pg.removals[idx].inline, std.num.max(chip.w - 14.0, 12.0), 12.0, 400, del_ink)
-            let tw = stage.say(label, chip.x + 7.0, chip.y + 14.0, 12.0, 400, del_ink, chip, false)
-            if tw > 0.0 {
-                stage.quad(plain(box(chip.x + 7.0, chip.y + 10.0, tw, 1.0), chip, strike_ink, 0, 0.0), false)
-            }
-            buttons.push(Press { at: chip, act: .OpenRemoval { index: idx } })
-        }
-        if dot.y + dot.h > down && dot.y < all.h {
-            buttons.push(Press { at: dot, act: .OpenRemoval { index: idx } })
-        }
-    }
-}
-
 fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, left: f32, col_w: f32, down: f32, h: f32, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
     let (above, below) = pg.offscreen_changes()
     let link = page.solid(theme.link, 255)
@@ -535,7 +564,7 @@ fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, left
         let r = box(left + col_w - w - 16.0, down + 10.0, w, 24.0)
         stage.quad(plain(r, all, bg, edge, 12.0), true)
         let _ = stage.say(label, r.x + 9.0, r.y + 16.0, 12.0, 500, link, r, true)
-        buttons.push(Press { at: r, act: .JumpChangeAbove })
+        buttons.push(Press { at: box(col_w - w - 16.0, down + 10.0, w, 24.0), act: .JumpChangeAbove })
     }
     if below > 0 {
         let label = "↓ $below"
@@ -543,48 +572,65 @@ fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, left
         let r = box(left + col_w - w - 16.0, h - 46.0, w, 24.0)
         stage.quad(plain(r, all, bg, edge, 12.0), true)
         let _ = stage.say(label, r.x + 9.0, r.y + 16.0, 12.0, 500, link, r, true)
-        buttons.push(Press { at: r, act: .JumpChangeBelow })
+        buttons.push(Press { at: box(col_w - w - 16.0, h - 46.0, w, 24.0), act: .JumpChangeBelow })
     }
 }
 
-fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, can_restore: bool, anchor_x: f32, anchor_y: f32, col_left: f32, col_w: f32, top_y: f32, win_h: f32, all: page.Rect, mut buttons: Vec<Press>) -> page.Rect needs { page.Shaper } {
-    let max_width = std.num.max(196.0, std.num.min(340.0, col_w - 32.0))
+/// Computes the compact single-line removal popup frame directly under `anchor` (or directly above near the bottom edge).
+pub fn removal_popup_frame(anchor: page.Rect, width: f32, height: f32, col_left: f32, col_w: f32, top_y: f32, win_h: f32) -> page.Rect {
+    let min_x = col_left + 8.0
+    let max_x = std.num.max(min_x, col_left + col_w - width - 8.0)
+    let x = std.num.clamp(anchor.x, min_x, max_x)
+    let gap = 4.0f32
+    let below = anchor.y + anchor.h + gap
+    let y = if below + height <= win_h - 12.0 { below } else { std.num.max(top_y + 8.0, anchor.y - height - gap) }
+    box(std.f32.round(x), std.f32.round(y), width, height)
+}
+
+fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, can_restore: bool, anchor: page.Rect, col_left: f32, col_w: f32, top_y: f32, win_h: f32, mouse: (f32, f32), pane_left: f32, all: page.Rect, mut buttons: Vec<Press>) -> page.Rect needs { page.Shaper } {
     let ink = page.solid(theme.ink, 255)
+    let muted = page.solid(theme.muted, 255)
     let link = page.solid(theme.link, 255)
-    let body = if rem.inline != "" { rem.inline.clone() } else { rem.text.replace("\n", " ") }
-    let single_w = stage.measure(body, 13.5, 400, ink)
-    let width = std.num.clamp(single_w + 28.0, 196.0, max_width)
-    let font = page.Shaper.font("sans", 13.5, 400, 0)
-    let lines: Vec<page.Line> = []
-    let id = page.Shaper.shape(std.bytes.of_str(body), [page.Run { to: body.len().to_u32(), font: font.id, rgba: ink }], width - 24.0, 0.0, 0, mut lines)
-    stage.said.push(Said { text: body, size: 13.5, weight: 400, rgba: ink, id, width, used: true, query: "removal" })
-    let count = std.num.min(lines.len(), 4)
-    let body_h = std.num.max(count.to_f32() * 19.0, 19.0)
-    let bar_h = 34.0f32
-    let height = 12.0 + body_h + 10.0 + 1.0 + bar_h
-    let x = std.num.clamp(anchor_x, col_left + 16.0, std.num.max(col_left + 16.0, col_left + col_w - width - 16.0))
-    let y = if anchor_y + 8.0 + height <= win_h - 16.0 { anchor_y + 8.0 } else { std.num.max(top_y + 12.0, anchor_y - height - 24.0) }
-    let panel = box(x, y, width, height)
-    stage.quad(plain(panel, all, page.solid(theme.code_back, 255), page.solid(theme.rule, 255), CORNER), true)
-    for i in 0..count {
-        stage.words(page.Words { text: id, line: i.to_u32(), x: x + 12.0, base: y + 25.0 + i.to_f32() * 19.0, clip: panel }, true)
-    }
-    let rule_y = y + height - bar_h - 1.0
-    stage.quad(plain(box(x + 1.0, rule_y, width - 2.0, 1.0), panel, page.solid(theme.rule, 180), 0, 0.0), true)
-    let right = x + width - 10.0
-    let btn_y = rule_y + 6.0
+    let body_raw = if rem.inline != "" { rem.inline.clone() } else { rem.text.replace("\n", " ") }
+    let restore_w = if can_restore { stage.measure("Restore", 12.5, 500, link) + 12.0 } else { 0.0 }
+    let copy_w = stage.measure("Copy", 12.5, 500, muted) + 12.0
+    let actions_w = restore_w + (if can_restore { 4.0 } else { 0.0 }) + copy_w
+    let pad_l = 10.0f32
+    let sep_gap = 8.0f32
+    let pad_r = 6.0f32
+    let chrome_w = pad_l + sep_gap + 1.0 + sep_gap + actions_w + pad_r
+    let max_text_w = std.num.clamp(col_w - chrome_w - 18.0, 16.0, 260.0)
+    let label = stage.fitted(body_raw, max_text_w, 12.5, 400, ink)
+    let text_w = stage.measure(label, 12.5, 400, ink)
+    let width = std.f32.ceil(chrome_w + text_w)
+    let height = 30.0f32
+    // A very narrow preview can borrow the edge of the source pane.
+    let room = std.num.max(col_w,width+16.0)
+    let panel = removal_popup_frame(anchor, width, height, std.num.max(0.0,col_left+col_w-room), room, top_y, win_h)
+    stage.quad(plain(panel, all, page.solid(theme.code_back, 255), page.solid(theme.rule, 255), 7.0), true)
+    let base_y = panel.y + 19.5
+    let _ = stage.say(label, panel.x + pad_l, base_y, 12.5, 400, ink, panel, true)
+    let sep_x = panel.x + pad_l + text_w + sep_gap
+    stage.quad(plain(box(sep_x, panel.y + 8.0, 1.0, height - 16.0), panel, page.solid(theme.rule, 190), 0, 0.0), true)
+    let ax = sep_x + 1.0 + sep_gap
+    let btn_y = panel.y + 4.0
+    let btn_h = height - 8.0
     if can_restore {
-        let rw = stage.measure("Restore", 12.5, 500, link) + 18.0
-        let rr = box(right - rw, btn_y, rw, 24.0)
-        stage.quad(plain(rr, panel, page.solid(theme.link, 24), page.solid(theme.link, 120), 5.0), true)
-        let _ = stage.say("Restore", rr.x + 9.0, rr.y + 16.0, 12.5, 500, link, rr, true)
-        buttons.push(Press { at: rr, act: .RestoreRemoval })
-        right = rr.x - 8.0
+        let rr = box(ax, btn_y, restore_w, btn_h)
+        let local_rr = box(rr.x - pane_left, rr.y, rr.w, rr.h)
+        if local_rr.holds(mouse.0, mouse.1) {
+            stage.quad(plain(rr, panel, page.solid(theme.link, 24), 0, 4.0), true)
+        }
+        let _ = stage.say("Restore", rr.x + 6.0, base_y, 12.5, 500, link, rr, true)
+        buttons.push(Press { at: local_rr, act: .RestoreRemoval })
+        ax += restore_w + 4.0
     }
-    let cw = stage.measure("Copy", 12.5, 500, ink) + 18.0
-    let cr = box(right - cw, btn_y, cw, 24.0)
-    stage.quad(plain(cr, panel, page.solid(theme.back, 255), page.solid(theme.rule, 255), 5.0), true)
-    let _ = stage.say("Copy", cr.x + 9.0, cr.y + 16.0, 12.5, 500, ink, cr, true)
-    buttons.push(Press { at: cr, act: .CopyRemoval })
+    let cr = box(ax, btn_y, copy_w, btn_h)
+    let local_cr = box(cr.x - pane_left, cr.y, cr.w, cr.h)
+    if local_cr.holds(mouse.0, mouse.1) {
+        stage.quad(plain(cr, panel, page.solid(theme.ink, 14), 0, 4.0), true)
+    }
+    let _ = stage.say("Copy", cr.x + 6.0, base_y, 12.5, 500, muted, cr, true)
+    buttons.push(Press { at: local_cr, act: .CopyRemoval })
     panel
 }

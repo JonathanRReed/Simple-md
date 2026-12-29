@@ -68,10 +68,16 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
     if job.previous != "" {
         let before = std.sys.Fs.read(job.previous)?
         let after = doc.text().bytes(0,doc.text().len())
-        let skip: u64 = if before.len() >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191 { 3 } else { 0 }
-        let before_tree = markdown.parse(before.view_of()[skip..before.len()], markdown.Options.for_path(job.file))
-        defer before_tree.close()
-        let diff = page.diff_document_changes(before.view_of(), after.view_of(), .Some(before_tree), .Some(tree))
+        // The large-document comparison uses byte ranges only. Match the
+        // reader and avoid parsing a second tree that the diff will discard.
+        let diff = if before.len()+after.len()>page.MAX_WORD_DIFF_DOC_BYTES {
+            page.diff_document_changes(before.view_of(),after.view_of(),.None,.None)
+        } else {
+            let skip: u64 = if before.len() >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191 { 3 } else { 0 }
+            let before_tree = markdown.parse(before.view_of()[skip..before.len()], markdown.Options.for_path(job.file))
+            defer before_tree.close()
+            page.diff_document_changes(before.view_of(),after.view_of(),.Some(before_tree),.Some(tree))
+        }
         p.changed = diff.span
         p.marks = move diff.marks
         p.word_marks = move diff.word_marks
@@ -150,20 +156,14 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
     if !showing && job.previous != "" {
         let dummy: Vec<Press> = []
         let all = box(0.0, 0.0, job.width, job.height)
-        draw_removals(mut s, p, p.theme, 0.0, 0.0, all, mut dummy)
-        draw_offscreen_pills(mut s, p, p.theme, 0.0, width, 0.0, job.height, all, mut dummy)
-        if job.popup && !p.removals.is_empty() {
-            let rem = p.removals[0].clone()
-            let anchor_x = p.left
-            let anchor_y = 52.0f32
-            for (idx, chip, dot) in p.visible_removals() {
-                if idx == 0 {
-                    anchor_x = if p.show_deleted { chip.x } else { dot.x + 20.0 }
-                    anchor_y = if p.show_deleted { chip.y + chip.h } else { dot.y + dot.h }
-                    break
-                }
-            }
-            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor_x, anchor_y, 0.0, width, 0.0, job.height, all, mut dummy)
+        let page_left = if job.side { width } else { 0.0 }
+        let visible_rems = p.visible_removals()
+        draw_offscreen_pills(mut s, p, p.theme, page_left, width, 0.0, job.height, all, mut dummy)
+        if job.popup && !visible_rems.is_empty() {
+            let vr = visible_rems[0]
+            let rem = p.removals[vr.index].clone()
+            let anchor = box(page_left + vr.anchor.x, vr.anchor.y, vr.anchor.w, vr.anchor.h)
+            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor, page_left, width, 0.0, job.height, (-1.0, -1.0), 0.0, all, mut dummy)
         }
     }
     if job.picker != 0 {

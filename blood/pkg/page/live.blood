@@ -73,9 +73,11 @@ priv fn copy_shown(mut out: Shown, src: Shown, start: u32, end: u32) {
         let next = std.num.min(end, look.to)
         if m+1 < src.map.len() { next = std.num.min(next,src.map[m+1].at) }
         if next <= i { break }
-        let a = src.source_of(i, false)
-        let z = src.source_of(next, true)
-        out.add(src.text.view_of()[i.to_u64()..next.to_u64()], a, z.saturating_sub(a), look)
+        if look.bits & DELETED == 0 {
+            let a = src.source_of(i, false)
+            let z = src.source_of(next, true)
+            out.add(src.text.view_of()[i.to_u64()..next.to_u64()], a, z.saturating_sub(a), look)
+        }
         i = next
     }
 }
@@ -238,10 +240,20 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
         l.shown.add(c.bytes(line.from, first), line.from, first - line.from, Look { to: 0, bits: MUTED })
         let original = l.caret
         l.prefix = true
-        shaped(mut l, t, live_style(t, 0, true), p.width)
+        let pstyle = live_style(t, 0, true)
+        if kind == markdown.HEADING { pstyle.size = std.num.min(t.code_size * 1.15, r.height * 0.42) }
+        shaped(mut l, t, pstyle, p.width)
         l.caret = original
-        l.x = std.num.max(2.0, x - l.width - 3.0)
-        if at < first && l.id != 0 { l.caret = l.x + Shaper.caret(l.id, 0, l.shown.place_of(at)) }
+        let gap: f32 = if kind == markdown.HEADING { 6.0 } else { 3.0 }
+        l.x = std.num.max(2.0, x - l.width - gap)
+        if at < first && l.id != 0 {
+            l.caret = l.x + Shaper.caret(l.id, 0, l.shown.place_of(at))
+            if kind == markdown.HEADING {
+                let ph = pstyle.size * 1.28
+                l.y = l.base - ph * 0.82
+                l.height = ph
+            }
+        }
         for label in b.laid.labels { if std.f32.abs(label.base - r.base) < 2.0 { l.hidden.push((label.text, 0)) } }
         return l
     } else if focus is .Some(f) {
@@ -335,14 +347,41 @@ pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Liv
     Live { at }
 }
 
+// When Live Preview reveals Markdown, the original row and its marks
+// have different glyph positions. Only the source row is interactive.
+pub fn Live.replaces_row(l: Live, y: f32) -> bool {
+    if l.id==0 || l.prefix || l.hidden.is_empty() { return false }
+    if y>=l.y && y<l.y+l.height { return true }
+    for w in l.extra {
+        let top=l.y+w.base-l.base
+        if y>=top && y<top+l.height { return true }
+    }
+    false
+}
+
 pub fn Page.paint_live(p: Page, l: Live, blink: bool, mut out: Picture) needs { Shaper } {
     p.paint(mut out)
     if !l.found { return }
     let clip = Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
     if l.id != 0 {
+        if !p.removals.is_empty() || !p.word_marks.is_empty() {
+            let overlays = std.mem.take(mut out.over)
+            for q in overlays {
+                let change = q.fill == solid(p.theme.link,210) || q.fill >> 8 == p.theme.deleted_ink()
+                if change && l.replaces_row(q.at.y+q.at.h*0.5) { continue }
+                out.over.push(q)
+            }
+        }
         let marks = std.mem.take(mut out.quads)
         for m in marks {
             let r = m.at
+            if p.show_deleted && m.fill==solid(p.theme.deleted_ink(),205) && l.replaces_row(r.y) { continue }
+            // The revealed link may use the margin to keep the caret in view.
+            if r.w==3.0 && m.fill==solid(p.theme.link,OPAQUE) && r.x==std.num.max(p.left-10.0,1.0) &&
+                l.replaces_row(r.y+r.h*0.5) && l.x<r.x+r.w+4.0 {
+                out.quads.push(Quad { at:Rect { x:std.num.max(1.0,l.x-8.0), ..r }, ..m })
+                continue
+            }
             if l.prefix && r.y >= l.y && r.y < l.y + l.height && r.x >= l.x - 16.0 && r.x < l.x + l.width && r.w < 18.0 { continue }
             if !l.hidden.is_empty() && r.h <= 2.0 && m.fill == solid(p.theme.link, 255) {
                 let active = std.f32.abs(r.y - l.base) < 7.0
@@ -394,6 +433,7 @@ pub fn Page.cell_hit(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
     for k in p.slot(p.first)..p.blocks.len() {
         let b: view Block = p.blocks[k]
         if top>y { break }
+        if p.over_deleted(b,top,x,y) { return .None }
         for cell in b.laid.cell_boxes {
             let left = p.left+cell.rect.x-p.shift_of(b,cell.area)
             if x<left || x>=left+cell.rect.w || y<top+cell.rect.y || y>=top+cell.rect.y+cell.rect.h { continue }

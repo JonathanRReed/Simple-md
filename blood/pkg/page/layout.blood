@@ -113,9 +113,18 @@ pub struct Hit {
     pub area: u32
 }
 
+@derive(Copy)
+pub struct DeletedHit {
+    pub index: u64
+    pub rect: Rect
+    pub area: u32
+    pub block: bool
+}
+
 struct Target { rect: Rect, detail: str = "", url: str = "" }
 pub struct Laid {
     targets: Vec<Target> = []
+    pub deleted_hits: Vec<DeletedHit> = []
     pub height: f32
     /// Where the block itself starts, below the room above it.
     pub top: f32
@@ -402,9 +411,30 @@ priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
                 box.radii = [5.0, 5.0, 5.0, 5.0]
                 out.marks.push(area_mark(box, r.area))
             }
-            let ink = if look.link > 0 || look.bits & NOTE_LABEL!=0 { solid(t.link, OPAQUE) } else { s.ink }
-            if bits & STRIKE != 0 { out.marks.push(area_mark(plain_mark(a, r.base - s.size * 0.27, b - a, std.num.max(s.size * 0.06, 1.0), ink), r.area)) }
+            let ink = if look.link > 0 || look.bits & NOTE_LABEL!=0 { solid(t.link, OPAQUE) }
+                else if look.ink != 0 { solid(look.ink, if bits & DELETED != 0 { 205 } else { OPAQUE }) }
+                else { s.ink }
+            if bits & STRIKE != 0 {
+                let thick = std.num.max(s.size * if bits & DELETED != 0 { 0.055 } else { 0.06 }, 1.0)
+                out.marks.push(area_mark(plain_mark(a, r.base - s.size * 0.27, b - a, thick, ink), r.area))
+            }
             if (look.link > 0 && bits & SUP == 0 || bits & UNDER != 0) && !only_box(out.shown, from, end) { underline(mut out, r, from, end, a, b, s, ink) }
+        }
+    }
+    if !out.shown.inline_deleted.is_empty() {
+        for del in out.shown.inline_deleted {
+            if del.to <= r.from || del.from >= r.to { continue }
+            let spans: Vec<f32> = []
+            Shaper.spans(r.text, r.line, std.num.max(del.from, r.from) - r.origin, std.num.min(del.to, r.to) - r.origin, mut spans)
+            let k: u64 = 0
+            while k + 1 < spans.len() {
+                let x0 = r.x + spans[k]
+                let x1 = r.x + spans[k + 1]
+                k += 2
+                if x1 > x0 {
+                    out.deleted_hits.push(DeletedHit { index: del.index, rect: Rect { x: x0, y: r.top, w: x1 - x0, h: r.height }, area: r.area, block: false })
+                }
+            }
         }
     }
 }

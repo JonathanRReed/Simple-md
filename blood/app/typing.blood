@@ -1,6 +1,12 @@
 namespace app
 
 fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page.Shaper } {
+    // These byte offsets describe the previous revision only.
+    if p.page.changed.is_some() || !p.page.removals.is_empty() || !p.page.marks.is_empty() {
+        p.dismiss_removal()
+        p.changes = page.ChangesOnDisk {}
+        p.page.clear_changes()
+    }
     if p.editor.client != 0 && !p.editor.live && !p.editor.split {
         p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
     } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }

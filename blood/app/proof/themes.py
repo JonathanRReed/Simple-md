@@ -42,6 +42,8 @@ def theme(name,mode):
              mix(colors["ink"],colors["back"],4),mix(colors["ink"],colors["back"],5)]
     fills += [mix(colors[key],back,8) for key in keys[8:]]
     fills += [mix((255,150,0),back,12),mix((255,213,0),back,8)]
+    fills += [mix((255,150,0),back,21 if mode=="dark" else 28),
+              mix((255,213,0),back,15 if mode=="dark" else 14)]
     # Any system accent lies between the black and white extremes in
     # every sRGB channel. Test both bounds of the 12 percent selection.
     fills += [mix(accent,back,12) for accent in [(0,0,0),(255,255,255)]]
