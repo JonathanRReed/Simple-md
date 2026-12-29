@@ -126,7 +126,7 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
     // Do not search arbitrary parent directories for a matching file.
     if project_asset(relative) {
         let path=path_of(root,relative)
-        if !path.starts_with("$root/") || path.contains("\u{0}") { return .None }
+        if !path.starts_with("$root/") || path.contains("\u{0}") || path[root.len()..path.len()].contains("/.") { return .None }
         let size=Shaper.picture(path)
         if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
     }

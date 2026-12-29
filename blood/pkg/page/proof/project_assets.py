@@ -20,9 +20,12 @@ with TemporaryDirectory() as d:
         (project / area).mkdir()
         shutil.copyfile("spikes/page/moon.png", project / area / "moon.png")
     (project / "images/alias.png").symlink_to(project / "other/moon.png")
+    (project / "images/.secret").mkdir()
+    shutil.copyfile("spikes/page/moon.png", project / "images/.secret/moon.png")
     doc = folder / "note.mdx"
     raw = "\n\n".join(f"![{label}](/{label}/moon.png)" for label in ("images", "img", "assets", "other"))
     raw += "\n\n![Link](/images/alias.png)\n\n![Outside](/images/../other/moon.png)"
+    raw += "\n\n![Hidden](/images/.secret/moon.png)\n\n![Encoded](/images/%2esecret/moon.png)"
     doc.write_text(raw)
 
     def export(key):
