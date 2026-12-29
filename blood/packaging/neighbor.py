@@ -2,6 +2,7 @@
 from contextlib import contextmanager, ExitStack
 from pathlib import Path
 import os
+import json
 import plistlib
 import shutil
 import subprocess as sp
@@ -82,51 +83,102 @@ assert (sys.argv[1] in choices)==(sys.argv[2]=="1"),choices
     return verify
 
 
+def original_config():
+    return json.loads(Path("../app/package.json").read_text(encoding="utf-8"))["build"]
+
+
+@contextmanager
+def cleanup_stack():
+    # A secondary cleanup error must not replace the first failed assertion.
+    stack = ExitStack()
+    try:
+        yield stack
+    except BaseException:
+        try:
+            stack.close()
+        except Exception as error:
+            print("Additional cleanup error:",repr(error),file=sys.stderr)
+        raise
+    else:
+        stack.close()
+
+
 @contextmanager
 def mac_neighbor(root,note):
-    assert os.environ["GITHUB_ACTIONS"]=="true"
+    assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_OS"]=="macOS"
     register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-    old = root/"SimpleMD.app"
-    binary = old/"Contents/MacOS/SimpleMD"
-    binary.parent.mkdir(parents=True)
-    shutil.copy("/usr/bin/true",binary)
-    command = unix_command(old/"Contents/Resources/native/simplemd")
-    (root/"bin").mkdir()
-    (root/"bin/simplemd").symlink_to(command)
-    os.environ["PATH"]=str(root/"bin")+os.pathsep+os.environ["PATH"]
-    info = plistlib.loads(Path("app/Info.plist").read_bytes())
-    info.update(CFBundleName="SimpleMD",CFBundleDisplayName="SimpleMD",CFBundleIdentifier=old_id,
-                CFBundleExecutable="SimpleMD",CFBundleURLTypes=[dict(CFBundleURLName=old_id,CFBundleURLSchemes=["simplemd"])])
-    info.pop("CFBundleIconFile")
-    types = info["UTImportedTypeDeclarations"]
-    info["UTExportedTypeDeclarations"] = [t for t in types if t["UTTypeIdentifier"]==old_id+".mdx"]
-    info["UTImportedTypeDeclarations"] = [t for t in types if t["UTTypeIdentifier"]!=old_id+".mdx"]
-    for doc in info["CFBundleDocumentTypes"]:
-        doc["LSHandlerRank"]="Owner"
-    (old/"Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    apps = Path.home()/"Applications"
+    apps.mkdir(exist_ok=True)
+    config = original_config()
+    assert config["appId"]==old_id
     probe = root/"handlers"
     sp.run(["xcrun","swiftc","packaging/handlers.swift","-o",probe],check=True,timeout=120)
-    output("codesign","--force","--sign","-",old)
-    output(register,"-f",old)
-    try:
-        def handlers(app=None):
-            return output(probe,note,old,root/"SimpleMD Blood.app","1" if app else "0")
-        baseline = handlers()
-        print("Original handlers",baseline,flush=True)
-        def verify(app=None):
-            verify_cli(command,app/"Contents/MacOS/simplemd-blood" if app else None)
+
+    def fixture(old, native, rank):
+        binary = old/"Contents/MacOS/SimpleMD"
+        binary.parent.mkdir(parents=True)
+        if native:
+            sp.run(["xcrun","clang","-arch","arm64","-x","c","-","-o",binary],
+                   input=b"int main(void) { return 0; }",check=True,timeout=90)
+        else:
+            shutil.copy("/usr/bin/true",binary)
+        command = unix_command(old/"Contents/Resources/native/simplemd")
+        info = plistlib.loads(Path("app/Info.plist").read_bytes())
+        info.update(config["mac"]["extendInfo"])
+        info.update(CFBundleName="SimpleMD",CFBundleDisplayName="SimpleMD",CFBundleIdentifier=old_id,
+                    CFBundleExecutable="SimpleMD",LSMinimumSystemVersion=config["mac"]["minimumSystemVersion"],
+                    CFBundleURLTypes=[dict(CFBundleURLName=old_id,CFBundleURLSchemes=["simplemd"])])
+        info.pop("CFBundleIconFile")
+        for doc in info["CFBundleDocumentTypes"]:
+            doc["LSHandlerRank"]=rank
+        (old/"Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        output("codesign","--force","--sign","-",old)
+        output("codesign","--verify","--strict",old)
+        return binary,command,info
+
+    # Vary only the location, then the executable, then the file-handler rank.
+    # Unregister each probe before testing the next one with the same bundle ID.
+    for parent,native in [(root,False),(apps,False),(apps,True)]:
+        try:
+            with cleanup_stack() as trial:
+                tmp=trial.enter_context(tempfile.TemporaryDirectory(dir=parent,prefix="Candidate "))
+                old = Path(tmp)/"SimpleMD.app"
+                binary,_,_ = fixture(old,native,"Owner")
+                print("Mac probe",parent,"native stub" if native else "copied true",
+                      output("file","-b",binary),"rank=Owner",flush=True)
+                output(register,"-f",old)
+                trial.callback(output,register,"-u",old)
+                sp.run([probe,note,old,old.parent/"SimpleMD Blood.app","diagnose"],check=True,timeout=20)
+        except (OSError,sp.SubprocessError) as error:
+            print("Diagnostic fixture failed:",error,flush=True)
+
+    with cleanup_stack() as cleanup:
+        install=Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=apps,prefix="Install ")))
+        old=install/"SimpleMD.app"
+        app=install/"SimpleMD Blood.app"
+        binary,command,info=fixture(old,True,"Default")
+        print("Mac baseline",old,output("file","-b",binary),"rank=Default",flush=True)
+        (root/"bin").mkdir()
+        (root/"bin/simplemd").symlink_to(command)
+        os.environ["PATH"]=str(root/"bin")+os.pathsep+os.environ["PATH"]
+        output(register,"-f",old)
+        cleanup.callback(output,register,"-u",old)
+        def handlers(installed):
+            return sp.check_output([probe,note,old,app,"1" if installed else "0"],
+                                   timeout=40,text=True).strip()
+        baseline=handlers(False)
+        print("Original handlers, rank=Default",baseline,flush=True)
+        def verify(installed=False):
+            verify_cli(command,app/"Contents/MacOS/simplemd-blood" if installed else None)
             assert binary.is_file() and plistlib.loads((old/"Contents/Info.plist").read_bytes())==info
-            if app:
-                output(register,"-f",app)
-                try:
-                    assert handlers(app)==baseline, "The default editor changed"
-                finally:
-                    output(register,"-u",app)
+            if installed:
+                with cleanup_stack() as registration:
+                    output(register,"-f",app)
+                    registration.callback(output,register,"-u",app)
+                    assert handlers(True)==baseline, "The default editor changed"
             else:
-                assert handlers()==baseline, "The default editor changed after removal"
-        yield verify
-    finally:
-        output(register,"-u",old)
+                assert handlers(False)==baseline, "The default editor changed after removal"
+        yield app,verify
         (root/"bin/simplemd").unlink()
         (root/"bin").rmdir()
 
@@ -168,34 +220,90 @@ def windows_open_with(note,kind,exe):
         c.windll.kernel32.CloseHandle(handle)
 
 
+classes = "Software\\Classes\\"
+registered = r"Software\RegisteredApplications"
+application = r"Applications\SimpleMD Blood.exe"
+program = "SimpleMDBlood.Markdown"
+
+
+def value(path,name=""):
+    import winreg as reg
+    try:
+        with reg.OpenKey(reg.HKEY_CURRENT_USER,path) as key:
+            return reg.QueryValueEx(key,name)
+    except FileNotFoundError:
+        return None
+
+
+def refresh():
+    import ctypes as c
+    c.windll.shell32.SHChangeNotify(0x08000000,0,None,None)
+
+
+@contextmanager
+def windows_keys():
+    """Restore touched values and delete only empty keys made by this fixture."""
+    import winreg as reg
+    assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_OS"]=="Windows"
+    hive=reg.HKEY_CURRENT_USER
+
+    def remove_empty(path):
+        try:
+            with reg.OpenKey(hive,path) as key:
+                if reg.QueryInfoKey(key)[:2] != (0,0): return
+            reg.DeleteKey(hive,path)
+        except FileNotFoundError:
+            pass
+
+    with cleanup_stack() as cleanup:
+        cleanup.callback(refresh)
+        def put_value(path,name,text,kind=reg.REG_SZ):
+            current=""
+            for piece in path.split("\\"):
+                current=current+"\\"+piece if current else piece
+                try:
+                    reg.OpenKey(hive,current).Close()
+                except FileNotFoundError:
+                    reg.CreateKey(hive,current).Close()
+                    cleanup.callback(remove_empty,current)
+            prior=value(path,name)
+            key=cleanup.enter_context(reg.OpenKey(hive,path,0,reg.KEY_SET_VALUE))
+            if prior is None: cleanup.callback(reg.DeleteValue,key,name)
+            else: cleanup.callback(reg.SetValueEx,key,name,0,prior[1],prior[0])
+            reg.SetValueEx(key,name,0,kind,text)
+        yield put_value
+
+
+def query_handlers(old,blood,label):
+    print(f"\n=== {label} ===",flush=True)
+    result=sp.run([Path("build/association-check.exe").resolve(),old,blood],timeout=45)
+    if result.returncode not in range(8) or result.returncode & 4:
+        print(f"{label}: Windows handler query failed ({result.returncode})",flush=True)
+        return 4
+    print(f"{label}: original opens directly={not bool(result.returncode&1)}, "
+          f"Blood offered for all five types={not bool(result.returncode&2)}",flush=True)
+    return result.returncode
+
+
 @contextmanager
 def windows_neighbor(note):
     import winreg as reg
     import ctypes as c
-    assert os.environ["GITHUB_ACTIONS"]=="true"
-    hive = reg.HKEY_CURRENT_USER
-    assert os.environ["RUNNER_OS"]=="Windows"
+    assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_OS"]=="Windows"
     old = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD"
     original_settings = Path(os.environ["APPDATA"])/"SimpleMD"
     shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD.lnk"
     assert not any(p.exists() for p in (old,original_settings,shortcut))
     app = old/"SimpleMD.exe"
     command = old/"resources/native/simplemd.exe"
-    old_type = "SimpleMD.Markdown"
-    new_type = "SimpleMDBlood.Markdown"
-    classes = r"Software\Classes" + "\\"
-    def value(path,name):
-        try:
-            with reg.OpenKey(hive,path) as key:
-                return reg.QueryValueEx(key,name)
-        except FileNotFoundError:
-            return None
+    config = original_config()
+    association, = config["win"]["fileAssociations"]
+    assert config["appId"]==old_id and not config["nsis"]["perMachine"]
+    assert tuple("."+ext for ext in association["ext"])==suffixes
+    old_type=association["name"]
+    print("Original file class:",old_type,flush=True)
 
-    def refresh():
-        c.windll.shell32.SHChangeNotify(0x08000000,0,None,None)
-
-    with ExitStack() as cleanup:
-        cleanup.callback(refresh)
+    with cleanup_stack() as cleanup:
         command.parent.mkdir(parents=True)
         cleanup.callback(shutil.rmtree,old)
         for p in (command,app):
@@ -204,67 +312,52 @@ def windows_neighbor(note):
         cleanup.callback(shutil.rmtree,original_settings)
         put(shortcut,"SimpleMD shortcut")
         cleanup.callback(shortcut.unlink)
-        def set_value(path,name,text,kind=reg.REG_SZ):
-            # Restore every value and remove only the keys made by this fixture.
-            current = ""
-            for piece in path.split("\\"):
-                current = current+"\\"+piece if current else piece
-                try:
-                    reg.OpenKey(hive,current).Close()
-                except FileNotFoundError:
-                    reg.CreateKey(hive,current).Close()
-                    cleanup.callback(reg.DeleteKey,hive,current)
-            prior = value(path,name)
-            k = cleanup.enter_context(reg.CreateKey(hive,path))
-            if prior is None: cleanup.callback(reg.DeleteValue,k,name)
-            else: cleanup.callback(reg.SetValueEx,k,name,0,prior[1],prior[0])
-            reg.SetValueEx(k,name,0,kind,text)
-
-        prior,typ = value("Environment","Path") or ("",reg.REG_EXPAND_SZ)
-        set_value("Environment","Path",str(command.parent)+";"+prior,typ)
-        os.environ["PATH"]=str(command.parent)+";"+os.environ["PATH"]
+        set_value=cleanup.enter_context(windows_keys())
+        prior,_ = value("Environment","Path") or ("",reg.REG_EXPAND_SZ)
+        set_value("Environment","Path",prior+(";" if prior else "")+str(command.parent),reg.REG_EXPAND_SZ)
         old_uninstall = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"+"\\"+old_id
         set_value(old_uninstall,"InstallLocation",str(old))
-        registered = r"Software\RegisteredApplications"
-        caps = r"Software\SimpleMD\Capabilities"
-        set_value(registered,"SimpleMD",caps)
-        set_value(caps,"ApplicationName","SimpleMD")
-        verb = old_type+r"\shell\open\command"
-        set_value(classes+verb,"",f'"{app}" -- "%1"')
+        # app-builder-lib 26.15.3 NsisTarget + FileAssociation.nsh APP_ASSOCIATE.
+        # The Electron installer uses the association name as its file class.
+        set_value(classes+old_type,"",association["description"])
+        set_value(classes+old_type+r"\DefaultIcon","",f"{app},0")
+        set_value(classes+old_type+r"\shell","","open")
+        set_value(classes+old_type+r"\shell\open","","Open with SimpleMD")
+        verb=classes+old_type+r"\shell\open\command"
+        set_value(verb,"",f'{app} "%1"')
         set_value(classes+r"simplemd\shell\open\command","",f'"{app}" -- "%1"')
         for suffix in suffixes:
-            set_value(caps+r"\FileAssociations",suffix,old_type)
             set_value(classes+suffix,"",old_type)
-            set_value(classes+suffix+r"\OpenWithProgids",old_type,"")
+            set_value(classes+suffix+r"\OpenWithProgids",old_type,b"",reg.REG_NONE)
         refresh()
         def verify(exe=None):
             path = value("Environment","Path")[0]
             assert str(command.parent) in path.split(";")
             assert value(old_uninstall,"InstallLocation")[0]==str(old)
-            assert value(classes+verb,"")[0]==f'"{app}" -- "%1"'
-            assert value(classes+r"simplemd\shell\open\command","")[0]==f'"{app}" -- "%1"'
+            assert value(verb)[0]==f'{app} "%1"'
+            assert value(classes+r"simplemd\shell\open\command")[0]==f'"{app}" -- "%1"'
             assert app.exists() and command.exists()
             assert preferences.read_text()=="Retain my settings" and shortcut.read_text()=="SimpleMD shortcut"
-            assert value(registered,"SimpleMD")[0]==caps
-            assert (value(registered,"SimpleMD Blood") is not None)==bool(exe)
+            assert not value(registered,"SimpleMD Blood")
             assert Path(shutil.which("simplemd",path=path)).samefile(command)
             assert sp.check_output([command])==sp.check_output([app])
-            if exe: assert Path(shutil.which("simplemd-blood",path=path)).samefile(exe)
+            if exe:
+                assert Path(shutil.which("simplemd-blood",path=path)).samefile(exe)
+                assert query_handlers(app,exe,"installed SupportedTypes")==0
             for suffix in suffixes:
-                assert value(classes+suffix,"")[0]==old_type
-                assert value(caps+r"\FileAssociations",suffix)[0]==old_type
+                assert value(classes+suffix)[0]==old_type
                 choices = classes+suffix+r"\OpenWithProgids"
-                assert value(choices,old_type) is not None
-                assert (value(choices,new_type) is not None)==bool(exe)
+                assert value(choices,old_type)[1]==reg.REG_NONE
+                assert value(choices,program) is None
+                assert (value(classes+application+r"\SupportedTypes",suffix) is not None)==bool(exe)
                 selected = c.create_unicode_buffer(32768)
                 length = c.c_ulong(len(selected))
                 assert c.windll.shlwapi.AssocQueryStringW(0,2,suffix,"open",selected,c.byref(length))==0
                 assert Path(selected.value).samefile(app),(suffix,selected.value)
-            open_cmd = value(classes+new_type+r"\shell\open\command","")
+            open_cmd = value(classes+application+r"\shell\open\command")
             if exe:
                 assert open_cmd[0]==f'"{exe}" --new-window -- "%1"'
-                windows_open_with(note,new_type,exe)
+                windows_open_with(note,application,exe)
             else:
                 assert open_cmd is None
-        verify()
         yield verify
