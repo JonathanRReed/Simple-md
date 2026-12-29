@@ -1181,6 +1181,12 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let caret: view page.Live=p.editor.preview
             return p.editor.live && caret.found && std.f32.abs(caret.y+p.down()-(at.y-4.0))<=6.0
         }
+        "caret-phase" => {
+            if !d.office.headless || d.panes[k].editor.client==0 || (rest!="on" && rest!="off") { return false }
+            d.panes[k].editor.visible=rest=="on"
+            d.panes[k].editor.blink=std.u64.MAX
+            d.panes[k].dirty=true
+        }
         "live-wrapped" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }
