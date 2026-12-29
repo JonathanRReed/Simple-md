@@ -96,4 +96,30 @@ for apart in (True,False):
         if apart: assert text == "first-one\ntwo\nthree\nfour\nlast"
         else: assert text == "first-lastone\ntwo\nthree\nfour\n"
         assert not left
+
+# After an atomic save swaps in a new inode, opening the same file via a case variant,
+# symlink, or Unicode NFC/NFD variant must still deduplicate to the existing editor tab.
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    note = root/"note.md"
+    note.write_text("one\n")
+    alias = root/"alias.md"
+    os.symlink(note, alias)
+    log = play(root, "open @/note.md\nmenu 51\ntype first-\nmenu 52\n"+PAUSE+
+               "open @/NOTE.md\nsay\nopen @/alias.md\nsay\ntype second-\nmenu 52\n"+PAUSE+
+               "menu 7\n"+PAUSE)
+    assert b"windows 2 " not in log, log[-900:]
+    assert note.read_text() == "first-second-one\n", (note.read_text(), log[-900:])
+    assert not drafts(root)
+
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    nfc = root/"caf\u00e9.md"
+    nfd = root/"cafe\u0301.md"
+    nfc.write_text("base\n")
+    log = play(root, f"open {nfc}\nmenu 51\ntype a-\nmenu 52\n"+PAUSE+
+               f"open {nfd}\nsay\ntype b-\nmenu 52\n"+PAUSE+"menu 7\n"+PAUSE)
+    assert b"windows 2 " not in log, log[-900:]
+    assert nfc.read_text() == "a-b-base\n", (nfc.read_text(), log[-900:])
+    assert not drafts(root)
 print("mixed quit and shared file passed")
