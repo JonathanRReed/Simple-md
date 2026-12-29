@@ -86,7 +86,7 @@ def settings():
         ["reading-font-family","reading-font-size","reading-line-height","content-width",
          "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
          "code-font-family","code-font-size","code-line-height","code-content-width"],
-        ["mode","source-wrap","source-line-numbers","spellcheck"],
+        ["mode","autosave","source-wrap","source-line-numbers","spellcheck"],
     ]
     press("ctrl","comma")
     def value(name):
