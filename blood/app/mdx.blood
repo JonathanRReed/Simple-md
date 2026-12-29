@@ -125,6 +125,7 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,mut budget: Import
 
 priv fn import_paths(item: page.Include,prefix: str) -> Vec<str> {
     let name=item.file
+    if item.area=="example" { return [name.clone(),"apps/compositions/src/$name"] }
     if name.starts_with("@mdx/") { return ["src/mdx/${name[5..name.len()]}"] }
     if name.starts_with("@global/") && item.area=="includes" {
         let part=name[8..name.len()]
@@ -154,8 +155,13 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())
+        if item.tag!="" {
+            let used=item.component(buf,budget.left)
+            budget.left-=used
+            continue
+        }
         if item.binding!="" {
-            item.json(buf)
+            if item.area=="type" { item.type_fields(buf) } else { item.json(buf) }
             continue
         }
         let doc=match try text.Document.open(move buf,text.Options {}) { .Ok(d) => move d, .Err(_) => continue }

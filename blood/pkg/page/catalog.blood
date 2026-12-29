@@ -67,10 +67,16 @@ fn snippet_file(path: str) -> bool {
 
 pub fn Include.snippet(mut item: Include,raw: [u8]) {
     let out=Shown.new()
+    if item.tag!="" {
+        out.add("Example",0,0,Look { to:0,bits:CAPTION | MUTED })
+        out.pieces.push(Piece { imported:true,part:.Text,from:0,to:out.here() })
+        out.text.push_byte(10)
+    }
+    let from=out.here()
     out.add(raw,0,0,Look { to:0,bits:0 })
     let parts=item.file.split(".")
     let language=parts[parts.len()-1].clone()
-    out.pieces.push(Piece { imported:true,part:.Code { filename:item.file.clone(),language,first:true,last:true },from:0,to:out.here() })
+    out.pieces.push(Piece { imported:true,part:.Code { filename:item.file.clone(),language,first:true,last:true },from,to:out.here() })
     out.map.clear()
     item.preview=.Some(move out)
 }

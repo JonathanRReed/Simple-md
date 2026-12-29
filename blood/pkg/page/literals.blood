@@ -75,11 +75,20 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let i=std.bytes.find(std.bytes.of_str(line),7,line.len()," from ")
     if i<=7 || i+6>=line.len() { return }
     let name=line[7..i].trim()
+    let types=name.starts_with("type {") && name.ends_with("}")
+    if types { name=name[6..name.len()-1].trim() }
     let start: u64=0
     if name=="" || word(std.bytes.of_str(name),mut start)!=name { return }
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
+    if types {
+        if path.starts_with("./") && path.ends_with(".ts") && relative_asset(path) && c.includes.len()<32 {
+            c.by_start.insert(at,c.includes.len())
+            c.includes.push(Include { at,file:path[2..path.len()].clone(),area:"type",binding:name.clone() })
+        }
+        return
+    }
     if path.starts_with("@mdx/") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) {
         c.files.insert(name.clone(),path.clone())
         return
@@ -99,6 +108,8 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {
         c.files.insert(name.clone(),file.clone())
+    } else if ext.ends_with(".tsx") || ext.ends_with(".jsx") {
+        c.modules.insert(name.clone(),file.clone())
     } else if ext.ends_with(".json") && c.includes.len()<32 {
         c.by_start.insert(at,c.includes.len())
         c.includes.push(Include { at,file:file.clone(),binding:name.clone() })
@@ -111,6 +122,10 @@ pub struct Include {
     pub at: u64
     pub file: str
     pub area: str = ""
+    pub tag: str = ""
+    before: Option<str> = .None
+    after: str = ""
+    close: u64 = 0
     extent: u64 = 0
     pub preview: Option<Shown> = .None
     pub binding: str = ""
@@ -124,10 +139,26 @@ pub fn Include.json(mut item: Include,raw: [u8]) {
 }
 
 /// Imported text is a projection. No imported byte becomes a document offset.
-pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() }
+pub fn Facts.includes(f: Facts) -> Vec<Include> {
+    let items=f.components.includes.clone()
+    for item in f.components.templates { items.push(item.clone()) }
+    items
+}
 
 pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     for item in items {
+        if item.tag!="" {
+            if f.components.by_template.get_view(item.at) is .Some(i) {
+                let request=f.components.templates[i]
+                if request.file!=item.file || request.tag!=item.tag || request.area!=item.area { continue }
+                if item.before is .Some(value) {
+                    f.components.replacements.insert(item.at,value.clone())
+                    if request.close>0 { f.components.replacements.insert(request.close,item.after.clone()) }
+                }
+                f.components.templates[i]=Include { close:request.close,..item.clone() }
+            }
+            continue
+        }
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
             if f.components.includes[i].binding!=item.binding || f.components.includes[i].area!=item.area { continue }
             if item.binding!="" {

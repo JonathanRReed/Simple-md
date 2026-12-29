@@ -256,6 +256,10 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 }
             }
             if kind==markdown.MDX_TAG && d.len()>2 {
+                if facts.components.replacements.get_view(t.from) is .Some(value) {
+                    show(mut r,value,t.from,d.len())
+                    return
+                }
                 if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img") && d.len()>4 && d[4]<=32 {
                     put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.from,d.len())
                     return
@@ -567,6 +571,14 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
         if facts.components.tables.get_view(from) is .Some(table) { return table.to_owned() }
         if catalog(facts.components,from,src) is .Some(table) { return table }
         if included(facts,from) is .Some(child) { return child }
+        if facts.components.by_template.get_view(from) is .Some(i) {
+            let item:view Include=facts.components.templates[i]
+            if item.preview is .Some(example) {
+                let out=example.clone()
+                out.map.push(Stretch { at:0,from,len:item.extent.to_u32(),same:false })
+                return out
+            }
+        }
         if src.starts_with("@include ") && facts.components.by_start.get_view(from) is .Some(i) {
             let out=Shown.new()
             out.add("Missing ${facts.components.includes[i].file}",from,src.len(),Look { to:0,bits:CAPTION | MUTED })

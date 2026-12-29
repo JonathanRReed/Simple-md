@@ -52,6 +52,10 @@ struct TabRow { triggers: Map<str,str> = Map.new(), items: Vec<str> = [], code: 
 
 struct Components {
     files: Map<str,str> = Map.new()
+    modules: Map<str,str> = Map.new()
+    templates: Vec<Include> = []
+    by_template: Map<u64,u64> = Map.new()
+    replacements: Map<u64,str> = Map.new()
     pictures: Map<str,str> = Map.new()
     by_start: Map<u64,u64> = Map.new()
     includes: Vec<Include> = []
@@ -381,7 +385,12 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.directives.insert(end,r.end)
         }
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
-        if !directive && !fence { out.remember_lines(source,r.start,body,markdown.MDX_TAG) }
+        if !directive && !fence {
+            out.remember_lines(source,r.start,body,markdown.MDX_TAG)
+            if imported=="" && body>r.start && body-r.start<=4096 && out.templates.len()+out.includes.len()<32 {
+                out.request_template(r,source,body,end)
+            }
+        }
         let trigger=r.name=="TabsTrigger" && parent>0 && out.frames[parent-1].parent>0
         if trigger && label.tab!="" && end>body && end-body<=128 {
             let tabs=out.frames[out.frames[parent-1].parent-1].group
