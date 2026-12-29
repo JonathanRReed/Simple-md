@@ -14,7 +14,7 @@ test "two private journals, exclusive recovery, a replacement, an undo and a tor
         create(path, shot)?
         let j = begin(dir, path, shot)?
         defer j.close()?
-        assert open(j.path)?.id.mode == 384
+        if std.os.target_os() != 2u8 { assert open(j.path)?.id.mode == 384 }
         let second = begin(dir, path, shot)?
         defer second.close()?
         assert drafts(dir)?.len() == 2

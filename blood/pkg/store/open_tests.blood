@@ -114,7 +114,11 @@ test "load honors follow=0 and refuses a symlink swapped in after reader" {
         let note = "$root/note.md"
         let sym = "$root/sym.md"
         std.sys.write_text(note, "exact-body")?
-        run("ln", ["-s", note.clone(), sym.clone()])?
+        if std.os.target_os() == 2u8 {
+            run("cmd", ["/c", "mklink", sym.replace("/", "\\"), note.replace("/", "\\")])?
+        } else {
+            run("ln", ["-s", note.clone(), sym.clone()])?
+        }
         let name = std.bytes.of_str(note)
         let sym_name = std.bytes.of_str(sym)
         let target = Vec.filled<u8>(1024, 0)
