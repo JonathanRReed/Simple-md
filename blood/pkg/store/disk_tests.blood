@@ -105,9 +105,14 @@ test "a fault or a writer at every operation of a replacement" {
     for fault in 0u64..5 {
         for at in 1u64..17 {
             let m = Shared.new_mutex(Medium { at, fault })
-            provide { Sim(m) } { let _ = try save(base, shot) }
+            let saved = provide { Sim(m) } { (try save(base, shot)) is .Ok(_) }
             defer Shared.release_mutex(move m)
             Shared.with_mutex(m) { mut s =>
+            // Only a synced copy may be called saved. A refusal keeps the old text somewhere.
+            if fault != 3 {
+                if saved { assert s.target == [98] && s.stable == [98] }
+                else { assert s.target == [97] || s.temp == [97] || s.stable == [98] }
+            }
             assert s.target == [97] || s.target == [98] || s.target == [120]
             if fault == 3 && s.step >= at { assert s.target == [120] || s.temp == [120] }
             }

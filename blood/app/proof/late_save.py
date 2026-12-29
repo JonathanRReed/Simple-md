@@ -14,9 +14,10 @@ if sys.argv[1] == "build":
     cache = Path(os.getenv("SIMPLEMD_BLOOD_ROOT", Path.home()/".t3/projects/simple-md-blood"))/"cache/alone"
     mirror = cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]
     subprocess.run([app/"alone","check","app"],check=True)
-    disk = mirror/"pkg/store/native/files.c"
+    disk = mirror/"pkg/store/native"/("linux.c" if sys.platform=="linux" else "files.c")
     drive = mirror/"app/drive.blood"
     original = disk.read_text(), drive.read_text()
+    assert original[0].count("    rmdir(tmp);") == 1
     try:
         disk.write_text(original[0].replace("    rmdir(tmp);",'''    rmdir(tmp);
     if (!rc && getenv("HOLD")) {

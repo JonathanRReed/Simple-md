@@ -18,14 +18,16 @@ if sys.argv[1] == "build":
     subprocess.run([app/"alone", "check", "app"], check=True)
     cache = Path(os.getenv("SIMPLEMD_BLOOD_ROOT", Path.home()/".t3/projects/simple-md-blood"))/"cache/alone"
     with candidate(cache/hashlib.sha1(str(app).encode()).hexdigest()[:12]) as stage:
-        p = stage/"pkg/store/native/files.c"
+        linux = sys.platform=="linux"
+        p = stage/"pkg/store/native"/("linux.c" if linux else "files.c")
+        main = "getpid()==gettid()" if linux else "pthread_main_np()"
         code = p.read_text()
         head = "int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {\n"
         assert code.count(head) == 1
-        p.write_text("#include <pthread.h>\n#include <stdio.h>\n#include <stdlib.h>\n"+code.replace(head, head+"""    if (!pthread_main_np() && n > 7 && !memcmp(s+n-7,"note.md",7) && !access(getenv("HUNG"),F_OK)) {
+        p.write_text("#define _GNU_SOURCE\n#include <pthread.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <stdlib.h>\n"+code.replace(head, head+f"""    if (!({main}) && n > 7 && !memcmp(s+n-7,"note.md",7) && !access(getenv("HUNG"),F_OK)) {{
         fprintf(stderr,"disk hangs\\n");
         sleep(60);
-    }
+    }}
 """))
         subprocess.run([root/"bloodw", "build", "app.main", "--release", "-o", exe], cwd=stage, check=True)
     sys.exit()
