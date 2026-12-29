@@ -5,6 +5,7 @@ struct Flow {
     groups: Map<str,u64> = Map.new()
     stack: Vec<mermaid.SubgraphId> = []
     previous: Vec<u64> = []
+    pending_edge: Vec<Token> = []
     named: Set<str> = Set.new()
     classes: Map<str,mermaid.NodeStyle> = Map.new()
     bold: Set<str> = Set.new()
@@ -273,6 +274,13 @@ fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
                 at.end = ts[i].at.end
                 i+=1
             }
+            // Retain the operator and optional caption, with their original
+            // byte offsets. The target can follow comments on another line.
+            if i==ts.len() {
+                let start = if ts[i-1].kind==.Caption { i-2 } else { i-1 }
+                for k in start..i { f.pending_edge.push(ts[k].clone()) }
+                break
+            }
             let next = group(mut f,mut a,ts,mut i,src,mut d)
             if next.is_empty() { problem(mut d,at.line,"expected an arrow target")
                 return }
@@ -303,6 +311,16 @@ fn statement(mut f: Flow,mut a: Source,mut d: Drawing,src: str,r: Row) {
     let t = r.text
     let key = part(t)
     let rest = after(t," ")
+    if !f.pending_edge.is_empty() {
+        if key=="direction" || key=="subgraph" || key=="end" || key=="class" || key=="classDef" || key=="style" {
+            problem(mut d,f.pending_edge[0].at.line,"expected an arrow target")
+            return
+        }
+        let ts = std.mem.take(mut f.pending_edge)
+        for t in scan(t,r.at.start+r.indent,r.at.line,mut d) { ts.push(t.clone()) }
+        if d.line==0 { chain(mut f,mut a,ts,src,mut d) }
+        return
+    }
     if key=="direction" {
         if f.stack.is_empty() { f.graph.dir = direction(rest) }
         else { f.graph.groups[f.stack[f.stack.len()-1].index()].dir = .Some(direction(rest)) }
@@ -436,6 +454,7 @@ fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
         if d.line>0 { break }
     }
     if pending is .Some(at) { problem(mut d,at.line,"expected closing quote or brace") }
+    if !f.pending_edge.is_empty() { problem(mut d,f.pending_edge[0].at.line,"expected an arrow target") }
     if !f.stack.is_empty() { problem(mut d,rows[rows.len()-1].at.line,"expected end") }
     a.rows = move rows
     resolve(mut f)

@@ -1,0 +1,25 @@
+namespace diagram
+
+test "diagram.continued flow arrows preserve source lines" {
+    let d = example("flowchart LR\nA -->|send|\n  %% target\n  B[Box] ~~~\n  C")
+    assert(d.error.is_empty() && d.scene.edges.len()==2)
+    assert(d.scene.edges[1].line==.Invisible)
+    assert(d.scene.labels[1].text=="Box")
+    assert(d.labels[1].line==4)
+    assert(example("flowchart LR\nA -->").line==2)
+    assert(example("flowchart LR\nA -->\nend").line>0)
+}
+
+test "diagram.sequence headings and mixed case operations" {
+    let d = example("---\ntitle: Booking\n---\nsequenceDiagram\nA->>B: start\nActivate B\nNote Right of B: running\nB-->>A: reply\nDeactivate B")
+    assert(d.error.is_empty())
+    assert((d.scene.labels.filter { l => l.text=="Booking" }).len()==1)
+    assert((d.items.filter { i => i.role=="node" }).len()==2)
+}
+
+test "diagram.generic class after reference" {
+    let d = example("classDiagram\nA --> Cache\nCache : +clear()\nclass Cache~Value~")
+    assert(d.error.is_empty())
+    assert((d.scene.labels.filter { l => l.text=="Cache<Value>" }).len()==1)
+    assert((d.scene.labels.filter { l => l.text=="+clear()" }).len()==1)
+}

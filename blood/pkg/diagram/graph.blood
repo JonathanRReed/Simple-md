@@ -34,7 +34,7 @@ struct Graph {
 
 fn clean(text: str) -> str {
     if !text.contains("<") && !text.contains("&") { return unquote(text) }
-    unquote(text).replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+    unquote(text).replace("<BR />","\n").replace("<BR/>","\n").replace("<BR>","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
 }
 
 fn vertex(mut g: Graph,key: str,label: str) -> u64 {
@@ -87,7 +87,13 @@ fn entity(mut g: Graph,s: str) -> u64 {
     let alias = before(after(before(s,"{"),"["),"]")
     let text = if alias.is_empty() { if name.contains("~") { "$key<${before(after(name,"~"),"~")}>" } else { name.clone() } } else { alias.clone() }
     let i = vertex(mut g,key,text)
-    if !alias.is_empty() { g.nodes[i].label = clean(alias) }
+    // A note or relationship can introduce the bare ID before its declaration.
+    if !alias.is_empty() || name.contains("~") {
+        let old = g.nodes[i].label
+        let cut = old.find("\n") ?? old.len()
+        let heading = clean(text)
+        g.nodes[i].label = "$heading${old[cut..old.len()]}"
+    }
     i
 }
 

@@ -70,7 +70,7 @@ fn seq_text(s: str) -> str {
 
 fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
     let t = r.text
-    let cmd = part(t)
+    let cmd = part(t).lower()
     let body = after(t," ")
     let at = r.at
     if cmd=="autonumber" {
@@ -133,9 +133,14 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
     let head = before(t,":")
     let body_text = after(t,":")
     let text = seq_text(body_text)
-    if cmd=="note" || cmd=="Note" || cmd=="NOTE" {
-        let mode = part(after(head," "))
-        let who = if mode=="over" { after(head,"over ") } else { after(head," of ") }
+    if cmd=="note" {
+        let mode = part(after(head," ")).lower()
+        let tail = after(after(head," ")," ")
+        if mode!="over" && ((mode!="right" && mode!="left") || part(tail).lower()!="of") {
+            problem(mut d,at.line,"expected over, left of or right of")
+            return
+        }
+        let who = if mode=="over" { tail.clone() } else { after(tail," ") }
         let ids = who.split(",")
         if who.is_empty() { problem(mut d,at.line,"expected note participants")
             return }
@@ -160,6 +165,11 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
 
 fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let q = Sequence {}
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            q.events.push(Event { at:item.at,kind:"title",text:unquote(after(item.text,":")) })
+        }
+    }
     for key in ["diagramMarginX","diagramMarginY"] {
         let .Some(value) = a.options.lookup(key) else { continue }
         let .Some(n) = number(value) else { continue }
