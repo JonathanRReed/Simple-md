@@ -223,8 +223,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN: {
         int m = mods(), key = keycode(wp);
         if (s.settings) {
-            if (wp==VK_ESCAPE) s.settings=false;
-            if (wp==VK_TAB) change_section(s,(s.sheet.section+(m&2?3:1))%4);
+            settings_key(s,host,wp,m);
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
@@ -232,6 +231,10 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if ((m & 1) && GetKeyState(VK_RMENU) >= 0) {
             if (!key)
                 key = towlower(MapVirtualKeyW(wp, MAPVK_VK_TO_CHAR) & 0xffff);
+            if (key == 'w' && m == 1) {
+                command(host,101);
+                return 0;
+            }
             if (key == 's') {
                 command(host, 52);
                 return 0;

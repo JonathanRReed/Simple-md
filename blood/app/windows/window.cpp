@@ -60,7 +60,36 @@ extern "C" void unavailable(const char *);
 #include "desktop.inc"
 #include "folders.inc"
 #include "services.inc"
+
+// Only activation and New Window cross this boundary. File arguments stay
+// in the process that parsed them. Keep disposable profiles independent.
+static constexpr wchar_t reopen_class[]=L"SimpleMDBlood.Reopen";
+static constexpr UINT reopen_message=WM_APP+1;
+static wstring reopen_profile() {
+    return environment_path(L"SIMPLEMD_BLOOD_HOME");
+}
+static LRESULT CALLBACK activation(HWND hwnd,UINT msg,WPARAM action,LPARAM data) {
+    if (msg==reopen_message && (action==1 || action==2)) {
+        post(4,int(action),0);
+        return 1;
+    }
+    return DefWindowProcW(hwnd,msg,action,data);
+}
+static void register_activation() {
+    WNDCLASSW cls{};
+    cls.lpfnWndProc=activation;
+    cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=reopen_class;
+    if (!RegisterClassW(&cls) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return;
+    CreateWindowExW(0,reopen_class,reopen_profile().c_str(),0,0,0,0,0,HWND_MESSAGE,nullptr,cls.hInstance,nullptr);
+}
 extern "C" {
+u32 sm_window_request(u32 action) {
+    auto receiver=FindWindowExW(HWND_MESSAGE,nullptr,reopen_class,reopen_profile().c_str());
+    if (!receiver || !action || action>2) return 0;
+    DWORD_PTR sent=0;
+    return SendMessageTimeoutW(receiver,reopen_message,action,0,SMTO_ABORTIFHUNG,2000,&sent) && sent==1;
+}
 void unavailable(const char *what) {
     fprintf(stderr, "%s isn't available on Windows yet.\n", what);
     fflush(stderr);
@@ -69,12 +98,24 @@ void sm_start(u32 testing) {
     timing = getenv("SIMPLEMD_WINE_TIMING") != nullptr;
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
     offscreen = testing == 2;
+    if (!testing) register_activation();
     if (user_desktop()) SetCurrentProcessExplicitAppUserModelID(app_id);
     if (!offscreen) fprintf(stderr, "SimpleMD Blood can't save on Windows yet.\n");
 }
 bool sm_private_pictures() { return offscreen || getenv("SIMPLEMD_BLOOD_HOME") || getenv("SIMPLEMD_BLOOD_EDIT_ONLY"); }
 void sm_wake() { SetEvent(bell); }
 void sm_pump(double seconds) {
+    if (!offscreen) {
+        // No visible window polls the queue while the app is in the background.
+        if (!pending() && seconds>0)
+            MsgWaitForMultipleObjectsEx(1,&bell,DWORD(std::min(seconds*1000,86400000.)),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        MSG msg;
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        return;
+    }
     if (seconds <= 0) return;
     // On Windows Sleep(1) and Sleep(10) can both take a full 15.6 ms tick.
     // Keep the offscreen driver's requested waits without changing system resolution.
@@ -521,6 +562,7 @@ void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size
     s->sheet.motion=sm_reduce_motion()?0:motion;
     if (open) {
         s->settings=true;
+        s->sheet.cursor=0;
         s->sheet.section=section<4?section:0;
         s->sheet.previous=0;
     }

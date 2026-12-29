@@ -668,7 +668,14 @@ jobs:
           status=0
           for proof in app/proof/keyboard_desktop.py linux/app-access.py linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py; do
             echo "=== $proof ==="
-            timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- /usr/bin/python3 -Bu "$proof" "$exe" || status=1
+            timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- bash -ec '
+              if [[ "$1" == app/proof/* ]]; then
+                openbox --sm-disable &
+                trap "kill $!" EXIT
+                sleep 1
+              fi
+              /usr/bin/python3 -Bu "$1" "$2"
+            ' bash "$proof" "$exe" || status=1
           done
           exit "$status"
       - name: Keep the Linux window pictures
