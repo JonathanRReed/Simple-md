@@ -108,7 +108,7 @@ fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
     if words!="" { p.tell(words) }
 }
 
-struct ImportBudget { docs: Map<str,str> = Map.new(), project: bool = false, site: str = "", left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
+struct ImportBudget { docs: Map<str,str> = Map.new(), project: bool = false, site: str = "", leaf: str = "", left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
 
 // Resolve explicit author paths first. A bare package.json is not a grant
 // to read siblings. Every file still goes through the bounded descriptor walk.
@@ -150,6 +150,10 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
         choices.push("$site$path")
         if site!="" { choices.push(path.clone()) }
         return choices
+    }
+    if item.tag!="" && (name.starts_with("@/components/") || name.starts_with("@components/")) {
+        let skip=if name.starts_with("@/") { 2u64 } else { 1u64 }
+        return ["${site}src/${name[skip..name.len()]}"]
     }
     if item.area=="example" { return ["$site$name","apps/compositions/src/$name"] }
     if name.starts_with("@mdx/") { return ["${site}src/mdx/${name[5..name.len()]}"] }
@@ -209,9 +213,40 @@ priv fn api_description(mut item: page.Include,root: str,mut budget: ImportBudge
     item.preview=.Some(move child)
 }
 
+// Only an exact filename-to-URL mapping is a page address. A project
+// homepage, redirect, computed route or unrelated page is not one.
+fn configured_url(raw: [u8],path: str) -> str {
+    let obj=std.json.decode_value_bytes(raw,12) ?? { return "" }
+    if obj is .Object { keys,values } {
+        for i in 0..keys.len() {
+            if keys[i]!="pages" && keys[i]!="pageUrls" { continue }
+            if values[i] is .Object { keys:names,values:addresses } {
+                for j in 0..names.len() {
+                    if names[j]!=path { continue }
+                    let value=addresses.get(j).as_str() ?? { return "" }
+                    if value.starts_with("https://") && value.len()<=2048 { return value.clone() }
+                }
+            }
+        }
+    }
+    ""
+}
+
 priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
     if budget.stack.len()>=4 { return }
     for item in mut items {
+        if item.area=="page-url" {
+            if !budget.project || !budget.stack.is_empty() || budget.count>=24 || budget.left==0 || !prefix.starts_with(budget.site) { continue }
+            let name="${prefix[budget.site.len()..prefix.len()]}${budget.leaf}"
+            let buf=Vec.filled<u8>(std.num.min(budget.left,65536u64)+1,0)
+            budget.count+=1
+            let n=Bell.local_target(folder,"${budget.site}docs.json",mut buf)
+            if n>0 {
+                budget.left-=n.to_u64()
+                item.url=configured_url(buf[0..n.to_u64()],name)
+            }
+            continue
+        }
         if item.area=="api" { api_description(mut item,folder,mut budget); continue }
         if budget.count>=24 || budget.left==0 { return }
         if !budget.project && item.file.starts_with("/") { continue }
@@ -269,10 +304,10 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
     }
 }
 
-fn resolve_imports(mut p: page.Page) needs { Bell } {
+fn resolve_imports(mut p: page.Page,file: str) needs { Bell } {
     let items=p.facts.includes()
     if items.is_empty() { return }
-    let budget=ImportBudget {}
+    let budget=ImportBudget { leaf:name_of(file) }
     fill_imports(mut items,p.room.folder,mut budget)
     p.facts.fill(items)
 }

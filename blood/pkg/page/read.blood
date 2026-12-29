@@ -946,6 +946,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         return true
     }
     if !label.choices.is_empty() {
+        if label.preview=="Version" { r.out.add("Version ",t.from,0,Look { to:0,bits:CAPTION | MUTED }) }
         if label.title is .Some(title) && title.from>=t.from && title.to<=t.to {
             let text=d[title.from-t.from..title.to-t.from]
             if !text.starts_with("{") { r.out.add(text,t.from,0,Look { to:0,bits:BOLD }) }
@@ -967,18 +968,19 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
             if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
             if label.demo && f.body==f.end {
                 r.out.add(if label.preview=="Interactive example" { " unavailable offline" } else { " · live result unavailable" },t.from+end,0,quiet)
-                for key in ["canonicalUrl","canonical","permalink","url"] {
-                    let url=c.values.get_view("frontmatter.$key") ?? { continue }
-                    if !url.starts_with("https://") || !web_address(url) || !address_limit(url) { continue }
+                for key in ["canonicalUrl","canonical","permalink","url",""] {
+                    let url=if key=="" { c.page_url.clone() } else { c.values.lookup("frontmatter.$key") ?? "" }
+                    if !url.starts_with("https://") || url.len()<=8 || !address_limit(url) ||
+                        url.contains("@") || url.contains("\\") || url.contains(" ") || url.contains("\n") || url.contains("\r") { continue }
                     let link=begin_link(mut r)
                     r.out.add("  Open on site",t.from+end,0,Look { to:0,bits:CAPTION,link })
-                    end_link(mut r,link,url.to_owned(),"")
+                    end_link(mut r,link,url.clone(),"")
                     break
                 }
             }
         } else {
             r.out.add(d[1..end],t.from+1,end-1,quiet)
-            if label.hint!="" && label.title is .None { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
+            if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
             if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,quiet) }
         }
     }
@@ -1048,6 +1050,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
             else { r.out.add("Expression",start,stop-start,Look { to:0,bits:CAPTION | MUTED }) }
         } else { r.out.add(raw,start,stop-start,Look { to:0,bits,link }) }
     }
+    if label.credits!="" { r.out.add(label.credits,t.to-1,0,Look { to:0,bits:CAPTION | MUTED }) }
     if label.excerpt!="" {
         if !ends_open(r) { break_line(mut r,t.to,0) }
         r.out.add(label.excerpt,t.to,0,Look { to:0,bits:CODE })

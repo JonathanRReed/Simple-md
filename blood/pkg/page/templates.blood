@@ -126,7 +126,9 @@ priv fn static_text(body: str,props: str,fields: Vec<str>,tag: Tag,demo: bool,pa
 pub fn Include.component(mut item: Include,raw: [u8],left: u64) -> u64 {
     if raw.len()>32768 || item.tag=="" || item.tag.contains("{") || !std.bytes.is_valid_utf8(raw) { return 0 }
     let demo=item.area=="demo" || item.area=="example"
-    let (body,props,fields)=markup_body(std.text.from_utf8_lossy(raw).trim(),demo) ?? { return 0 }
+    let source=std.text.from_utf8_lossy(raw).trim().clone()
+    let parsed=if item.file.ends_with(".astro") { astro_body(source) } else { markup_body(source,demo) }
+    let (body,props,fields)=parsed ?? { return 0 }
     let (tag,n)=read_tag(std.bytes.of_str(item.tag))
     if n!=item.tag.len() { return 0 }
     let paired=!item.tag.ends_with("/>")
@@ -207,4 +209,36 @@ pub fn Include.type_fields(mut item: Include,d: [u8]) {
     if i!=d.len() || n==0 { return }
     fields.insert(":${item.binding}","$n")
     item.data=move fields
+}
+
+// Astro's header is not a program here. Accept a single props binding,
+// optionally preceded by a simple type declaration. A slot keeps children
+// in the host document with their normal Markdown formatting.
+priv fn astro_body(raw: str) -> Option<(str,str,Vec<str>)> {
+    let text=raw.replace("\r\n","\n").trim().clone()
+    let body=text.clone()
+    let fields: Vec<str>=["children"]
+    if text.starts_with("---\n") {
+        let end=std.bytes.find(std.bytes.of_str(text),4,text.len(),"\n---\n")
+        if end>=text.len() { return .None }
+        body=text[end+5..text.len()].trim().clone()
+        let header=text[4..end].trim().clone()
+        if header.starts_with("interface Props") {
+            let stop=header.find("}") ?? { return .None }
+            if header[0..stop].contains("(") || header[0..stop].contains("=") { return .None }
+            header=header[stop+1..header.len()].trim().clone()
+        }
+        if header.ends_with(";") { header=header[0..header.len()-1].trim().clone() }
+        if !header.starts_with("const {") || !header.ends_with("} = Astro.props") { return .None }
+        let close=header.find("}") ?? { return .None }
+        if header[close..header.len()]!="} = Astro.props" { return .None }
+        for part in header[7..close].clone().split(",") {
+            let key=part.trim()
+            let i=0u64
+            if key=="" || word(std.bytes.of_str(key),mut i)!=key || fields.len()>32 { return .None }
+            fields.push(key.clone())
+        }
+    }
+    if !body.starts_with("<") || !body.ends_with(">") { return .None }
+    .Some((body.replace("<slot />","{children}").replace("<slot/>","{children}"),"Astro.props",move fields))
 }

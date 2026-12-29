@@ -25,6 +25,7 @@ struct Caption {
     choices: Vec<Choice> = []
     file: str = ""
     hint: str = ""
+    credits: str = ""
     preview: str = ""
     demo: bool = false
     wrapper: bool = false
@@ -79,6 +80,8 @@ struct Components {
     at: u64 = 0
     nested: bool = false
     expand: bool = false
+    has_demo: bool = false
+    page_url: str = ""
     compact: bool = false
     imported: bool = false
 }
@@ -118,10 +121,13 @@ fn property_text(values: Map<str,str>,raw: str) -> str {
 // A name and a literal caption can describe a live control without
 // importing its implementation or turning its arguments into a URL.
 priv fn preview_name(name: str) -> str {
+    if name.ends_with("Installation") || name.ends_with("InstallationWrapper") { return "Installation steps unavailable offline" }
     match name {
         "ExampleTabs" | "Example" | "SnackInline" => "Example"
         "ComponentPreview" | "LivePreview" | "Demo" | "Codesandbox" | "CodeSandbox" => "Interactive example"
         "Since" => "Since"
+        "MiddlewareInfo" => "Version"
+        "Gated" => "Restricted content"
         "ExampleCode" | "ComponentSource" | "Code" | "CodeBlock" => "Source"
         "Explorer" | "Playground" | "RulePlaygroundLink" => "Playground"
         "PropTable" | "PropsTable" | "APIPropsTable" => "Properties"
@@ -179,6 +185,11 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                     if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
                 }
             }
+            if key=="primaryButton" || key=="secondaryButton" {
+                let fields: Map<str,str>=Map.new()
+                read_data(mut fields,"button",std.bytes.of_str(raw))
+                if fields.get_view("button.text") is .Some(text) { c.credits.push(" · $text") }
+            }
             if (key=="items" && r.name=="Prerequisites") || (key=="links" && r.name=="LinksList") {
                 c.choices=language_choices(raw,key)
             }
@@ -212,6 +223,13 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
+            if key=="command" && (r.name=="PackageManagerCommand" || r.name=="Command") { c.excerpt=value.clone() }
+            if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" {
+                c.credits.push(" · $value")
+            }
+            if r.name=="MiddlewareInfo" && (key=="github" || key=="npm") && value.starts_with("https://") {
+                c.choices.push(Choice { label:if key=="github" { "GitHub" } else { "npm" },href:value.clone() })
+            }
             if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
@@ -236,9 +254,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="default" || key=="defaultValue" { c.default_value=value.clone() }
         }
         if key=="cols" { c.columns=column_count(value) }
-        if key=="description" { c.description=.Some(span) }
+        if key=="description" || key=="teaser" || key=="supportingText" { c.description=.Some(span) }
+        if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
         if key=="name" && file_node(r.name) { c.title=.Some(span) }
-        if key=="text" && r.name=="Badge" { c.title=.Some(span) }
+        if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
         if key=="icon" { c.icon = .Some(span); c.extra=true }
         else if key=="href" && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
@@ -379,6 +398,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let label = Caption {}
         let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        if label.demo { out.has_demo=true }
         let imported=out.files.lookup(r.name) ?? label.file.clone()
         if out.includes.len()<32 && (r.name=="DocBlock" || r.name=="FunctionDetails" || r.name=="InterfaceDetails") && source[r.end-2]=='/' {
             let (tag,_)=read_tag(source[r.start..r.end])
@@ -467,7 +487,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if end<r.end && !card { out.cuts.push(end) }
         }
         let initially_open=label.initially_open
-        if label.wrapper || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
+        if label.wrapper || label.credits!="" || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })

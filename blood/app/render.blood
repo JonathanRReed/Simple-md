@@ -63,7 +63,7 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
     let t2 = std.sys.Clock.now()
     let height = job.height
     let p = page.Page.open(move read, move theme, folder_of(job.file), width, height, scale)
-    resolve_imports(mut p)
+    resolve_imports(mut p,job.file)
     defer p.forget_all()
     if job.previous != "" {
         let before = std.sys.Fs.read(job.previous)?
@@ -101,7 +101,7 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
         defer right_tree.close()
         let right = page.read_document(right_tree,other.text(),p.theme.measures(width))
         let r = page.Page.open(move right,p.theme.clone(),folder_of(job.beside),width,height,scale)
-        resolve_imports(mut r)
+        resolve_imports(mut r,job.beside)
         while !r.settle(right_tree,other.text()) {}
         split.right.push(move r)
     }
