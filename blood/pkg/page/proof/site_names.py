@@ -1,0 +1,55 @@
+"""A name imported from the site means that one file, never a namesake elsewhere."""
+from base64 import b64decode
+from io import BytesIO
+from pathlib import Path
+import os
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from lxml import html
+from PIL import Image
+
+assert os.environ["MAC_SLOT_HELD"]
+RIGHT, WRONG = (0, 0, 255), (255, 0, 0)
+with TemporaryDirectory() as d:
+    root = Path(d).resolve()
+    project = root / "project"
+
+    def text(path, words):
+        (project / path).parent.mkdir(parents=True, exist_ok=True)
+        (project / path).write_text(words)
+
+    def picture(path, color):
+        (project / path).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (20, 20), color).save(project / path)
+
+    def render(path, raw):
+        text(path, raw)
+        dest = root / "out.html"
+        dest.unlink(missing_ok=True)
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root / "profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root))
+        subprocess.run([sys.argv[1], "--headless-render", project / path, dest, "--html"], env=env, check=True, timeout=5)
+        assert (project / path).read_text() == raw
+        article = html.parse(str(dest)).xpath("//article")[0]
+        colors = [Image.open(BytesIO(b64decode(src.split(",")[1]))).convert("RGB").getpixel((9, 9))
+                  for src in article.xpath(".//img/@src")]
+        return article.text_content(), colors
+
+    text(".git/HEAD", "ref: refs/heads/main\n")
+    text("docs/guide.md", "Named guide")
+    text("docs/docs/guide.md", "Other guide")
+    text("src/components/Note.mdx", "Named note")
+    text("docs/src/components/Note.mdx", "Other note")
+    words, _ = render("docs/v3/page.mdx", """import Guide from '@site/docs/guide.md'
+import Note from '@/components/Note.mdx'
+
+<Guide />
+
+<Note />""")
+    assert "Named guide" in words and "Named note" in words and "Other" not in words, words
+    text("site/package.json", "{}")
+    text("docs/only.md", "Other site")
+    words, _ = render("site/docs/page.mdx", "import Only from '@site/docs/only.md'\n\n<Only />")
+    assert "Other site" not in words and "Missing /docs/only.md" in words, words
+    print("Aliases read the named file and no namesake.")

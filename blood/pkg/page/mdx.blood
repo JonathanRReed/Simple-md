@@ -63,6 +63,7 @@ struct Components {
     by_template: Map<u64,u64> = Map.new()
     replacements: Map<u64,str> = Map.new()
     pictures: Map<str,str> = Map.new()
+    exact: Map<str,bool> = Map.new()
     by_start: Map<u64,u64> = Map.new()
     includes: Vec<Include> = []
     values: Map<str,str> = Map.new()
@@ -628,6 +629,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             let previous=out.includes.len()
             out.include_file(r,imported)
             if label.original && out.includes.len()>previous { out.includes[previous].area="original" }
+            if out.exact.contains(r.name) && out.includes.len()>previous { out.includes[previous].exact=true }
         }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1

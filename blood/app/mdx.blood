@@ -177,6 +177,7 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     let name=item.file
     if name.starts_with("/") {
         let path=name[1..name.len()]
+        if item.exact { return ["$site$path"] }
         let choices: Vec<str>=[]
         if prefix.starts_with("${site}docs/") { choices.push("${site}docs/$path") }
         choices.push("$site$path")
