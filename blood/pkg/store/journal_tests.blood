@@ -365,3 +365,16 @@ test "a draft for D:/a.md never lands on C:/a.md" {
         assert open("D:/a.md")?.bytes == std.bytes.of_str("west")
     }
 }
+
+test "private draft folder strips inherited default POSIX ACL on Linux" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-private-acl")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        run("setfacl", ["-d", "-m", "u:nobody:rwx", root.clone()])?
+        let dir = "$root/drafts"
+        Disk.secure(dir)?
+        run("sh", ["-ec", "! getfacl -p \"$1\" | grep -q 'user:nobody:'", "test", dir])?
+    }
+}
