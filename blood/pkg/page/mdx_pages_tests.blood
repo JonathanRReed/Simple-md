@@ -201,3 +201,21 @@ test "MDX pages register quoted include directives only outside code" {
     let c=components(tree,doc.text())
     assert c.includes.len()==2 && c.includes[0].file=="help.mdx" && c.includes[1].file=="@global/setup.mdx"
 }
+
+test "MDX pages preserve the column headings and values of nested table markup" {
+    let raw="<Table>\n  <Table.Header>\n    <Table.Row>\n      <Table.HeaderCell>City</Table.HeaderCell>\n      <Table.HeaderCell>Days</Table.HeaderCell>\n    </Table.Row>\n  </Table.Header>\n  <Table.Body>\n    <Table.Row>\n      <Table.Cell>\n\n      **York**\n\n      </Table.Cell>\n      <Table.Cell>Two</Table.Cell>\n    </Table.Row>\n  </Table.Body>\n</Table>"
+    let s=page_words(raw,false)?
+    assert s.contains("City") && s.contains("York") && s.contains("Two") && !s.contains("Table.")
+}
+
+test "MDX pages reject broken grids and preserve sibling text after valid grids" {
+    let raw="<Table>\n<Table.Row><Table.Cell>Lake</Table.Cell></Table.Row>\n</Table>\n\nAbove.\n\n<Table>Extra text<Table.Row><Table.Cell>Road</Table.Cell></Table.Row></Table>\n\nBelow."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.tables.len()==1
+    let s=page_words(raw,false)?
+    assert s.contains("Lake") && s.contains("Above.") && s.contains("Extra text") && s.contains("Road") && s.contains("Below.")
+}

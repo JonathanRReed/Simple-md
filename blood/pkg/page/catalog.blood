@@ -74,3 +74,65 @@ pub fn Include.snippet(mut item: Include,raw: [u8]) {
     out.map.clear()
     item.preview=.Some(move out)
 }
+
+// Accept a complete rectangular table only. Unknown children, spans or
+// extra prose keep the normal block reader, so a partial grid can't lose text.
+fn component_table(tree: markdown.Tree,d: [u8],a: u64,end: u64) -> Option<Shown> {
+    if end-a>65536 || !d[a..end].starts_with("<Table>") { return .None }
+    let i=a+7
+    let cells: Vec<Cell>=[]
+    let columns=0u32
+    let section=""
+    let r=new_reader(tree.options)
+    let facts=Facts.new()
+    loop {
+        space(d,mut i)
+        if i>=end { return .None }
+        if d[i..end].starts_with("</Table>") && i+8==end && section=="" { break }
+        if section=="" {
+            if d[i..end].starts_with("<Table.Header>") { section="Header"; i+=14; continue }
+            if d[i..end].starts_with("<Table.Body>") { section="Body"; i+=12; continue }
+        } else if d[i..end].starts_with("</Table.$section>") {
+            i+=9+section.len()
+            section=""
+            continue
+        }
+        if !d[i..end].starts_with("<Table.Row>") { return .None }
+        i+=11
+        let count=0u32
+        loop {
+            space(d,mut i)
+            if i>=end { return .None }
+            if d[i..end].starts_with("</Table.Row>") { i+=12; break }
+            let head=d[i..end].starts_with("<Table.HeaderCell>")
+            if !head && !d[i..end].starts_with("<Table.Cell>") { return .None }
+            i+=if head { 18u64 } else { 12u64 }
+            let close=if head { "</Table.HeaderCell>" } else { "</Table.Cell>" }
+            let stop=std.bytes.find(d,i,end,close)
+            if stop>=end || stop-i>4096 || cells.len()>=256 { return .None }
+            let from=r.out.here()
+            let ok=true
+            tree.tokens(i,stop) { t =>
+                if t.from<i || t.from>=stop || t.to>stop { return }
+                if t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR { ok=false }
+                if t.kind==markdown.CODE || t.kind==markdown.LIST || t.kind==markdown.TABLE || t.kind==markdown.HEADING { ok=false }
+                inline_token(mut r,t,d[t.from..t.to],facts)
+            }
+            if !ok || (from==r.out.here() && !trimmed(d[i..stop]).is_empty()) { return .None }
+            finish(mut r)
+            r.gap_len=0
+            cells.push(Cell { from,to:r.out.here(),align:0,head,source:i })
+            r.out.text.push_byte('\t')
+            i=stop+close.len()
+            count+=1
+        }
+        if count==0 || (columns>0 && count!=columns) { return .None }
+        columns=count
+        r.out.text.push_byte('\n')
+    }
+    if columns==0 { return .None }
+    r.out.dress(Look { to:0,bits:0 })
+    r.out.pieces.push(Piece { from:0,to:r.out.here(),part:.Table { cells,columns,first:true,last:true } })
+    let Reader { out,.. }=r
+    .Some(move out)
+}

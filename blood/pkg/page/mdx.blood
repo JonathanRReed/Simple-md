@@ -62,6 +62,7 @@ struct Components {
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
+    tables: Map<u64,Shown> = Map.new()
     headings: Map<u64,u64> = Map.new()
     cuts: Vec<u64> = []
     rows: Vec<TabRow> = []
@@ -351,6 +352,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
+        if parent==0 && r.name=="Table" && r.kind=="jsx-flow" {
+            if component_table(tree,source,r.start,r.end) is .Some(table) {
+                out.tables.insert(r.start,move table)
+                out.cuts.push(r.start)
+                out.cuts.push(r.end)
+            }
+        }
         let label = Caption {}
         let color = caption(mut label,r,source,out.pictures,out.files,out.values)
         let imported=out.files.lookup(r.name) ?? label.file.clone()

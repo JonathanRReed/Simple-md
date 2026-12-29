@@ -564,6 +564,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     let src: [u8] = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
+        if facts.components.tables.get_view(from) is .Some(table) { return table.to_owned() }
         if catalog(facts.components,from,src) is .Some(table) { return table }
         if included(facts,from) is .Some(child) { return child }
         if src.starts_with("@include ") && facts.components.by_start.get_view(from) is .Some(i) {
