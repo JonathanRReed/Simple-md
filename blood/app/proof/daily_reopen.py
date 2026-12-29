@@ -18,10 +18,10 @@ with tempfile.TemporaryDirectory() as tmp:
     steps=root/"steps"
     env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
     start=folder/"Start.md"
-    start.write_text("[Further](Trip.md#west%2Dpier)\n\nHere",newline="")
+    start.write_bytes("[Further](Trip.md#west%2Dpier)\n\nHere".encode("utf-8"))
     trip=folder/"Trip.md"
     body="# North\n\n"+"Across.\n\n"*100+"## West Pier\n\n"+"Shore.\n\n"*100+"# Last\n\n"+"Cloud.\n\n"*60
-    trip.write_text(body,newline="")
+    trip.write_bytes(body.encode("utf-8"))
     older=root/"Old.md"
     older.write_text("Old")
     legacy=root/"Legacy.md"

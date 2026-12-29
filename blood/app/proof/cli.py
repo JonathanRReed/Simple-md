@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     print("Help, version, argument limits and diagnostics passed", flush=True)
     colon_name = "a%2" if win else "a:2"
     for name in ["first.md", "last.md", "-", "--flag", "a#b", colon_name, "COMMIT_EDITMSG", "a.xyz"]:
-        (root/name).write_text("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50,newline="")
+        (root/name).write_bytes(("# One\n\né🙂\n\n" + "body\n\n"*100 + "# One\n\n" + "end\n\n"*50).encode("utf-8"))
     for name in ["-", "--flag", "COMMIT_EDITMSG", "a.xyz", "a#b", colon_name]:
         log = check("--", name, drive="say\nmode-place"+("\nlayout-options 1 0" if name=="COMMIT_EDITMSG" else ""))
         assert f"file {name} ready true" in log and "mode-place" in log, log

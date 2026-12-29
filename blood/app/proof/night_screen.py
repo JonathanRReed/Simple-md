@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     note=root/"Chapters.md"
     raw="".join(f"Line {i:03d}\n" for i in range(180))
-    note.write_text(raw,newline="")
+    note.write_bytes(raw.encode("utf-8"))
     steps=root/"steps"
     for mode in (51,84):
         profile=root/str(mode)

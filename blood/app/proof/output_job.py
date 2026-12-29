@@ -12,8 +12,8 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     note = root/"North.md"
     other = root/"South.md"
-    note.write_text("# Ferry\n\nOriginal text.\n\nMore text.\n",newline="")
-    other.write_text("# South\n\nDifferent file.",newline="")
+    note.write_bytes("# Ferry\n\nOriginal text.\n\nMore text.\n".encode("utf-8"))
+    other.write_bytes("# South\n\nDifferent file.".encode("utf-8"))
     steps = root/"steps"
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
                SIMPLEMD_BLOOD_DRAW="cpu", TMPDIR=tmp)
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     for tag in [45,46,47]:
         note = root/f"Revision-{tag}.md"
-        note.write_text("# Ferry\n\nOriginal text.\n\nMore text.\n",newline="")
+        note.write_bytes("# Ferry\n\nOriginal text.\n\nMore text.\n".encode("utf-8"))
         ext = "pdf" if tag==46 else "html"
         taken = root/("result1."+ext)
         taken.write_text("winner")
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     from PIL import Image
     from io import BytesIO
-    note.write_text("# Ferry\n\n"+"a "*300,newline="")
+    note.write_bytes(("# Ferry\n\n"+"a "*300).encode("utf-8"))
     sheets=[]
     for theme in (24,25):
         log=drive("real",f"menu {theme}","menu 46")
@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as tmp:
     picture = root/"Map #1.png"
     Image.new("RGB",(120,60),"navy").save(picture)
     os.link(picture,root/"Alias.png")
-    note.write_text("![Map](Map%20%231.png)\n\n![Alias](Alias.png)",newline="")
+    note.write_bytes("![Map](Map%20%231.png)\n\n![Alias](Alias.png)".encode("utf-8"))
     log = drive("real","menu 47")
     assert log.count("reused raster")==1,log
     html=(root/"result1.html").read_text()
@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as tmp:
         env["SIMPLEMD_BLOOD_TEST_PICTURE_CERT"] = "".join((root/"cert").read_text().splitlines()[1:-1])
         try:
             for tag in (45,46):
-                note.write_text(f"# Ferry\n\n![Boat](https://127.0.0.1:{server.server_port}/{tag})",newline="")
+                note.write_bytes(f"# Ferry\n\n![Boat](https://127.0.0.1:{server.server_port}/{tag})".encode("utf-8"))
                 start = time.monotonic()
                 log = drive("real","menu 295","web-states 0",f"menu {tag}")
                 assert 2 <= time.monotonic()-start < 7,log

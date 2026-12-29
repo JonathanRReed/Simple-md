@@ -11,7 +11,7 @@ exe = Path(sys.argv[1]).resolve()
 def drive(text, steps, stdin=False):
     (root/"steps").write_text(steps)
     note = root/"source.md"
-    note.write_text(text,newline="")
+    note.write_bytes(text.encode("utf-8"))
     p = subprocess.run([exe, "--headless-drive", root/"steps", "-" if stdin else note],
                        env=env, input=text.encode() if stdin else b"",
                        capture_output=True,timeout=12)

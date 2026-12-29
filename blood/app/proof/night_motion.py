@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as tmp:
     notes=[root/f"Day {i}.md" for i in range(6)]
     body="# North\n\n- [ ] Bring a coat\n\nWalk to the ferry."
     for file in notes:
-        file.write_text(body,newline="")
+        file.write_bytes(body.encode("utf-8"))
     for which in ("subtle","off","reduce","system"):
         profile=root/which
         profile.mkdir()

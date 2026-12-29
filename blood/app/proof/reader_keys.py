@@ -20,9 +20,9 @@ with tempfile.TemporaryDirectory() as folder:
     refs.write_text("# Harbor\n\nNorth[^harbor] and south[^other].\n\n"+
                     "Water.\n\n"*40+"[^harbor]: The **north** pier.\n\n[^other]: Ferry stop.\n")
     tasks = base/"tasks.md"
-    tasks.write_text("- [ ] Parent\n  - [ ] Child\n  - [ ] Next\n",newline="")
+    tasks.write_bytes("- [ ] Parent\n  - [ ] Child\n  - [ ] Next\n".encode("utf-8"))
     stats = base/"stats.md"
-    stats.write_text("One two three four.\n",newline="")
+    stats.write_bytes("One two three four.\n".encode("utf-8"))
     locked = base/"locked.md"
     locked.write_text("Still reading.\n")
     locked.chmod(0o444)

@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if kind=="fifo":
             nonregular(config)
         elif kind=="large":
-            config.write_text(text.ljust(1_000_000), newline="")
+            config.write_bytes((text.ljust(1_000_000)).encode("utf-8"))
         elif kind=="link":
             (root/"target").write_text(text)
             config.symlink_to(root/"target")

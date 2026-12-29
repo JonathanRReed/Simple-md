@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as tmp, roots(Path(tmp).resolve()) as (a,b):
         folder.mkdir()
         (folder/"Plan.md").write_text(word)
         (folder/"Peer.md").write_text("Peer"+word)
-        (folder/"Index.md").write_text("[Peer](Peer.md)\n\n![Sky](Sky.png)",newline="")
+        (folder/"Index.md").write_bytes("[Peer](Peer.md)\n\n![Sky](Sky.png)".encode("utf-8"))
         subprocess.run(["git","init","--quiet","--template="],cwd=folder,check=True)
     # Only the second folder has an image. A namesake on the first drive
     # cannot satisfy the render or the exported HTML checks.

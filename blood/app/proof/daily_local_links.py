@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def check(text,*actions):
         source=notes/f"case-{len(text)}.md"
-        source.write_text(text,newline="")
+        source.write_bytes(text.encode("utf-8"))
         steps.write_text("\n".join([f"open {source}",*actions]))
         result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
             SIMPLEMD_BLOOD_HOME=str(root/"profile"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),

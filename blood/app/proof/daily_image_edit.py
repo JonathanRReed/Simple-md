@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
     raw = "Intro.\n\n![alt](one.png)\n\nAfter paragraph.\n\nEnd"
     final = raw.replace("alt", "alts").replace("one.png", "xtwo.svg")
     note = root/"image.md"
-    note.write_text(raw,newline="")
+    note.write_bytes(raw.encode("utf-8"))
     steps = root/"steps"
     actions = [f"open {note}", "menu 59", "reader-idle", "steady-image one.png alt",
         "writing-select 11 11", "image-source ![alt](one.png)", "steady-image one.png alt",
