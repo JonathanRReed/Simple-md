@@ -4,6 +4,7 @@ from collections import Counter
 from hashlib import sha1, sha256
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,15 @@ def render(row):
     raw = file.read_bytes()
     blob = sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
     assert blob == git(folder, "rev-parse", f"HEAD:{path}") and (not expected or expected == blob)
+    if args.isolated:
+        with TemporaryDirectory() as tmp:
+            copy = Path(tmp) / file.name
+            copy.write_bytes(raw)
+            return rendered(key, copy, raw)
+    return rendered(key, file, raw)
+
+
+def rendered(key, file, raw):
     article = target / (key + ".html")
     with (target / (key + ".log")).open("x") as log:
         for out, flags in [(article, ["--html"])] + [
@@ -78,6 +88,7 @@ if __name__ == "__main__":
     ap.add_argument("target", type=Path)
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--new", action="store_true")
+    ap.add_argument("--isolated", action="store_true")
     args = ap.parse_args()
     binary = args.binary.resolve(strict=True)
     target = args.target.resolve()
