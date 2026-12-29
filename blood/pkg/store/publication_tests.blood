@@ -646,3 +646,106 @@ test "smd_load with follow=0 rejects a path swapped to a symlink" {
         assert Native.load(fd, std.bytes.of_str(p), id, mut buf) == -6
     }
 }
+
+priv struct Gaps {
+    path: str
+    /// Before which disk steps of the save the other program writes.
+    at: [u64; 2]
+    /// It puts a new file in place, as most editors do, or writes into the one that is there.
+    replace: bool
+    swap: bool
+    step: u64 = 0
+    written: u64 = 0
+}
+
+/// The other program reads the note, adds its word and saves, all between two of our steps.
+priv fn strike(state: Shared<std.sync.Mutex<Gaps>>) needs { std.sys.Fs } {
+    Shared.with_mutex(state) { mut g =>
+        g.step += 1
+        if g.step != g.at[0] && g.step != g.at[1] { return }
+        let there = std.sys.Fs.exists(g.path) ?? false
+        if !there && !g.replace { return }
+        let old = if there { std.sys.Fs.read_text(g.path) catch { _ => { assert false; "" } } } else { "" }
+        let next = "${old}theirs${g.step} "
+        let done = if g.replace { (try std.sys.Fs.write_atomic(g.path, next)) is .Ok(_) } else { (try std.sys.write_text(g.path, next)) is .Ok(_) }
+        assert done
+        g.written += 1
+    }
+}
+
+priv layer InGaps(state: Shared<std.sync.Mutex<Gaps>>): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { provide { Mac } { Disk.nonce() } }
+    fn create(path: str) -> i32 fails { Problem } { strike(state); provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { strike(state); provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { strike(state); provide { Mac } { Disk.metadata(fd,file)? } }
+    fn flush(fd: i32) fails { Problem } { strike(state); provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { strike(state); provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        strike(state)
+        if operation is .Swap && !(Shared.with_mutex(state) { mut g => g.swap }) { fail .Unsupported }
+        provide { Mac } { Disk.publish(a,b,operation)? }
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { strike(state); provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove(path: str) fails { Problem } { strike(state); provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { strike(state); provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { strike(state); provide { Mac } { Disk.lock_dir(dir)? } }
+    fn unlock_dir(fd: i32) { strike(state); provide { Mac } { Disk.unlock_dir(fd) } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { strike(state); provide { Mac } { Disk.read(path,follow,limit)? } }
+}
+
+/// Windows and some disks can't swap two files, so a save there has moments in which the note
+/// has another name or none. This puts the other program into every one of them, once and twice.
+@timeout(ms: 120000)
+test "a write by another program between any two steps of a save is never lost" {
+    provide { std.sys.Host, Native } {
+        let doc = text.Document.open(std.bytes.of_str("ours "), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        for swap in [false, true] { for replace in [false, true] {
+            let runs = 0u64
+            let saved = 0u64
+            let last = 1u64
+            let first = 1u64
+            while first <= last {
+                let second = first
+                while second <= last {
+                    let td = std.r#test.TempDir.with_prefix("gaps")?
+                    defer std.r#test.TempDir.close_quiet(move td)
+                    let root = std.r#test.TempDir.path(td)
+                    let path = "$root/note.md"
+                    std.sys.write_text(path, "base ")?
+                    let base = provide { Mac } { open(path)? }
+                    let state = Shared.new_mutex(Gaps { path: path.clone(), at: [first, second], replace, swap })
+                    defer Shared.release_mutex(move state)
+                    let result = provide { InGaps(state) } { try save(base, shot) }
+                    let (steps, written) = Shared.with_mutex(state) { mut g => (g.step, g.written) }
+                    if steps > last { last = steps }
+                    let all = ""
+                    for entry in std.sys.Fs.list(root)? { all.push(std.sys.Fs.read_text("$root/${entry.name}")?) }
+                    let found = 0u64
+                    for step in [first, second] { if all.contains("theirs$step ") { found += 1 } }
+                    if first == second { found = found / 2 }
+                    let kept = if result is .Ok(_) { all.contains("ours ") } else { all.contains("base ") }
+                    if found != written || !kept {
+                        std.sys.Stdio.eprintln("swap $swap replace $replace steps $first and $second of $steps: $written written, $found found: $all")
+                        assert false
+                    }
+                    runs += 1
+                    if result is .Ok(_) { saved += 1 }
+                    second += 1
+                }
+                first += 1
+            }
+            std.sys.Stdio.eprintln("swap $swap replace $replace: $last steps, $runs saves with a write in between, $saved of them went through")
+            assert last >= 12
+        } }
+    }
+}
