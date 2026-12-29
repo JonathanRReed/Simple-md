@@ -56,7 +56,7 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     for i in 1..a.rows.len() {
         let r = a.rows[i]
         let s = r.text
-        if i==1 && s.starts_with("title ") { title = after(s," ")
+        if points.is_empty() && s.starts_with("title ") { title = after(s," ")
             continue }
         if s.contains("->") {
             let key = before(s,"->")
@@ -86,15 +86,25 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         let label = mermaid.Rect.new(p.x-w/2.0,p.y-pt*1.5-10.0,w,pt*1.5+18.0)
         if w>150.0 { problem(mut d,r.at.line,"component label too long")
             return }
-        for prior in labels {
-            if prior.overlaps(label,0.0) { problem(mut d,r.at.line,"component labels overlap")
-                return }
+        // Shift the caption along its own row before giving up. Keep
+        // the component point under the label and inside the reserved box.
+        let placed = false
+        for delta in [0.0f32,w/2.0-8.0,8.0-w/2.0] {
+            label.x = p.x-w/2.0+delta
+            if label.x<20.0 || label.right()>672.0 { continue }
+            let clear = for prior in labels {
+                if prior.overlaps(label,0.0) { break false }
+            } else { true }
+            if clear { placed = true
+                break }
         }
+        if !placed { problem(mut d,r.at.line,"component labels overlap")
+            return }
         labels.push(label)
         points.insert(key.clone(),p)
         let color = series_color(if kind=="anchor" { 1 } else { 0 },luminance(st.surface)<0.3)
         box(mut d,p.x-5.0,p.y-5.0,10.0,10.0,color,5.0)
-        caption(mut d,m,r.at,key,p.x,label.y,st.text,false)
+        caption(mut d,m,r.at,key,label.center().x,label.y,st.text,false)
         d.items.push(Item { at:r.at,role:kind,id:key.clone(),text:key,values:[y,x] })
     }
     if points.is_empty() { problem(mut d,a.header,"expected components")

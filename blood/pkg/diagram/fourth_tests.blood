@@ -99,3 +99,10 @@ test "diagram.outline metadata stays separate from parent indices" {
     let d = example("ishikawa\nDelay\nSchedule\n  Change\n    Meeting\n      Overrun\n  Traffic")
     assert(d.error.is_empty() && d.items[4].target=="3" && d.items[5].target=="1")
 }
+
+test "diagram.region aliases and named transitions" {
+    drawn_words("venn-beta\nset a[\"Red\"]\nset b[\"Blue\"]\nunion a,b[\"Purple\"]","Red Blue Purple")
+    drawn_words("cynefin-beta\ncomplex\n  \"Search\"\nclear\n  \"Use\"\ncomplex --> clear : \"Learned\"","Search Use Learned")
+    assert(example("cynefin-beta\ncomplex\ncomplex --> middle").line==3)
+    drawn_words("wardley-beta\nanchor Start [0.9,0.50]\nanchor Finish [0.9,0.63]","Start Finish")
+}
