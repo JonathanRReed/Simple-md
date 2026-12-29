@@ -21,13 +21,21 @@ test "diagram.class roles with spaces bind to the following entity" {
 }
 
 test "diagram.three set membership and wrapped domain text" {
+    assert(example("venn-beta\nset A\nset B\nset C\nunion A,D").line==5)
     drawn_words("venn-beta\nset A\nset B\nset C\nunion A,C[\"AC\"]\nunion A,B,C[\"All\"]\nstyle C fill:#123456","A B C AC All")
     drawn_words("cynefin-beta\ncomplex\n  \"A sentence that needs more room than one line of the domain can give it\"","sentence room line domain")
 }
 
 test "diagram.grouped agents boundaries and referenced data" {
+    assert(example("eventmodeling\ntimeframe 1 ui Buy [[Missing]]").line==2)
     drawn_words("agentflow-beta\nconnector x[\"Client\"]\nglobal\na[Rule]\nend\nx --> a","Client Rule")
     drawn_words("usecase-beta\nactor Jane <<Human>>\nsystemBoundary \"Desk\"\na(Read)\nb(View)\nend\nJane --> a\na ..> : include b","Jane Desk Read View include Human")
     drawn_words("eventmodeling\ntimeframe 1 command Buy [[Order]]\ndata Order {\nprice: money\n}","Buy price money")
     drawn_words("wardley-beta\ncomponent Store [0.4,0.7]\npipeline Store {\ncomponent Buy [0.2]\n}","Store Buy")
+}
+
+test "diagram.railroad named constructors are bounded and complete" {
+    drawn_words("railroad-beta\nword = sequence(terminal(\"open\"),optional(choice(nonterminal(\"id\"),special(\"any\"))));","word open id any")
+    assert(example("railroad-beta\nword = unknown(\"x\");").line==2)
+    assert(example("railroad-beta\nword = optional(terminal(\"x\"),terminal(\"y\"));").line==2)
 }

@@ -172,6 +172,38 @@ priv fn rail_draw<M: mermaid.TextMeasure>(mut d: Drawing,mut nodes: Vec<Rail>,na
     }
 }
 
+// Parse only the diagram constructors. Nothing in the rule is executable.
+priv fn constructor<M: mermaid.TextMeasure>(mut nodes: Vec<Rail>,ts: Vec<str>,mut i: u64,depth: u64,m: M,pt: f32) -> Option<u64> {
+    if depth>10 || i+3>=ts.len() || ts[i+1]!="(" { return .None }
+    let op = ts[i]
+    i+=2
+    if op=="terminal" || op=="nonterminal" || op=="special" {
+        let token = ts[i]
+        if (!token.starts_with("\"") && !token.starts_with("'")) || ts[i+1]!=")" { return .None }
+        i+=2
+        let text = token[1..token.len()-1].clone()
+        let kind = if op=="nonterminal" { "name" } else { op.clone() }
+        nodes.push(Rail { kind,w:seq_width(text,m,pt)+28.0,h:pt*1.4+16.0,text })
+        return .Some(nodes.len()-1)
+    }
+    let kind = match op {
+        "choice" | "sequence" | "optional"=>op.clone(),
+        "zeroOrMore"=>"repeat",
+        "oneOrMore"=>"plus",
+        _=>{ return .None }
+    }
+    let children: Vec<u64> = []
+    while i<ts.len() {
+        let child = constructor(mut nodes,ts,mut i,depth+1,m,pt) ?? { return .None }
+        children.push(child)
+        if i>=ts.len() { return .None }
+        i+=1
+        if ts[i-1]==")" { return .Some(rail_group(mut nodes,kind,children)) }
+        if ts[i-1]!="," || (kind!="choice" && kind!="sequence") { return .None }
+    }
+    .None
+}
+
 fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
     let peg = d.kind=="railroad-peg-beta"
     let sep = if peg { "<-" } else { "=" }
@@ -200,7 +232,11 @@ fn railroad<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
         let ts = rail_tokens(expr[0..expr.len()-1],peg)
         let nodes: Vec<Rail> = []
         let pos:u64 = 0
-        let .Some(root) = rail_expr(mut nodes,ts,mut pos,"",0,peg,m,st.font_pt) else {
+        let result = if d.kind=="railroad-beta" { constructor(mut nodes,ts,mut pos,0,m,st.font_pt) }
+            else { rail_expr(mut nodes,ts,mut pos,"",0,peg,m,st.font_pt) }
+        if pos!=ts.len() { problem(mut d,at.line,"expected a complete grammar rule")
+            return }
+        let .Some(root) = result else {
             problem(mut d,at.line,"unsupported grammar expression")
             return
         }
