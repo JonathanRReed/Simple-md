@@ -339,47 +339,102 @@ fn arrange(mut p: Plane,gap: f32,rank_gap: f32) -> mermaid.Pt {
     point(p.horizontal,along_size,across)
 }
 
+// A split with two uninterrupted branches can share one pair of
+// column centers all the way down to the merge. Include the empty
+// routing slots on the shorter side when measuring each column.
+priv fn branch_columns(mut p: Plane,size: mermaid.Pt) -> Option<mermaid.Pt> {
+    let last=p.layers.len()-1
+    if p.layers[0].len()!=1 || p.layers[last].len()!=1 { return .None }
+    let half=[0.0f32,0.0]
+    let spine:f32=0.0
+    for i in 0..p.layers.len() {
+        let row=p.layers[i]
+        if row.len()==1 {
+            let v=p.nodes[row[0]]
+            if v.returning || v.apron>0.0 || (i>0 && v.up.len()!=p.layers[i-1].len()) { return .None }
+            spine=std.num.max(spine,v.across/2.0)
+            continue
+        }
+        if row.len()!=2 { return .None }
+        for j in 0..2 {
+            let v=p.nodes[row[j]]
+            if v.up.len()!=1 || v.down.len()!=1 || v.returning || v.apron>0.0 { return .None }
+            let prev=p.layers[i-1]
+            if prev.len()==2 && v.up[0]!=prev[j] { return .None }
+            half[j]=std.num.max(half[j],v.across/2.0)
+        }
+    }
+    if half[0]==0.0 || half[1]==0.0 { return .None }
+    let offset=(half[0]+half[1]+36.0)/2.0
+    let axis=std.num.max(spine,half[0]+offset)
+    for row in p.layers {
+        if row.len()==1 { p.nodes[row[0]].x=axis }
+        else {
+            p.nodes[row[0]].x=axis-offset
+            p.nodes[row[1]].x=axis+offset
+        }
+    }
+    .Some(point(p.horizontal,along(size,p.horizontal),axis+std.num.max(spine,offset+half[1])))
+}
+
+// A chain has one real node per even rank, joined to the next one.
+// Reserve outer lanes for bypasses and feedback. A second return from
+// the same node takes the opposite side so they split at the source.
+fn chain_columns(mut p: Plane,real: u64,size: mermaid.Pt) -> Option<mermaid.Pt> {
+    if real<2 || p.layers.len()!=2*real-1 || p.edges.len()<=real { return .None }
+    let span:f32=0.0
+    let occupied=Vec.filled(real,false)
+    for i in 0..real {
+        let v=p.nodes[i]
+        if occupied[v.rank/2] || v.apron>0.0 { return .None }
+        occupied[v.rank/2]=true
+        span=std.num.max(span,v.across)
+    }
+    let lanes:Vec<(u64,u64)> = []
+    for i in 0..p.edges.len() {
+        let e=p.edges[i]
+        if e.middle.is_empty() { return .None }
+        if e.reverse || e.middle.len()>1 { lanes.push((e.middle.len(),i)) }
+        else { span=std.num.max(span,p.nodes[e.middle[0]].across) }
+    }
+    if p.edges.len()-lanes.len()!=real-1 || lanes.len()>8 { return .None }
+    lanes.sort()
+    for v in mut p.nodes { v.x=span/2.0 }
+    let prior_side:Map<u64,bool> = Map.new()
+    let targets:Set<u64> = Set.new()
+    let left:f32=0.0
+    for (_,i) in lanes {
+        let w:f32=0.0
+        for k in p.edges[i].middle { w=std.num.max(w,p.nodes[k].across) }
+        let edge=p.edges[i]
+        let splits=for (_,j) in lanes {
+            if i!=j && p.edges[j].from==edge.from { break true }
+        } else { false }
+        let shared= !targets.insert(edge.to)
+        let take_left=if !edge.reverse { true } else if prior_side.lookup(edge.from) is .Some(previous) {
+            !previous
+        } else { shared && splits }
+        prior_side.insert(edge.from,take_left)
+        if take_left {
+            left+=28.0+w
+            for k in p.edges[i].middle { p.nodes[k].x=w/2.0-left }
+        } else {
+            span+=28.0+w
+            for k in p.edges[i].middle { p.nodes[k].x=span-w/2.0 }
+        }
+    }
+    if left>0.0 { for v in mut p.nodes { v.x+=left } }
+    .Some(point(p.horizontal,along(size,p.horizontal),span+left))
+}
+
 // Keep the reserved slots for a bypass on one axis if its neighbors
 // allow it. Respect the order on every rank, including other bypasses.
 fn flow_columns(mut p: Plane,real: u64,size: mermaid.Pt) -> mermaid.Pt {
     if real<2 || p.edges.is_empty() { return size }
     let simple = for layer in p.layers { if layer.len()>1 { break false } } else { true }
     if simple { return size }
-    // A single chain with feedback has one forward slot per rank.
-    // Put the shortest returns next to it, so outer ones can pass
-    // the inner captions without weaving through the chain.
-    let chain=true
-    let span:f32=0.0
-    for layer in p.layers {
-        let count:u64=0
-        for id in layer {
-            let node=p.nodes[id]
-            if node.returning { continue }
-            count+=1
-            span=std.num.max(span,node.across+2.0*node.apron)
-        }
-        if count!=1 { chain=false
-            break }
-    }
-    if chain {
-        let returns:Vec<(u64,u64)> = []
-        for i in 0..p.edges.len() {
-            let e=p.edges[i]
-            if e.reverse && !e.middle.is_empty() { returns.push((e.middle.len(),i)) }
-        }
-        if returns.len()>=2 && returns.len()<=8 {
-            returns.sort()
-            for v in mut p.nodes { v.x=span/2.0 }
-            for (_,i) in returns {
-                let w:f32=0.0
-                for k in p.edges[i].middle { w=std.num.max(w,p.nodes[k].across) }
-                span+=28.0+w/2.0
-                for k in p.edges[i].middle { p.nodes[k].x=span }
-                span+=w/2.0
-            }
-            return point(p.horizontal,along(size,p.horizontal),span)
-        }
-    }
+    if chain_columns(mut p,real,size) is .Some(aligned) { return aligned }
+    if !p.horizontal && branch_columns(mut p,size) is .Some(aligned) { return aligned }
     let prior=Vec.filled(p.nodes.len(),std.u64.MAX)
     let next=prior.clone()
     for layer in p.layers {

@@ -35,8 +35,17 @@ fn token(s: str,base: u64,line: u64,kind: Kind,i: u64,j: u64,lo: u64,hi: u64) ->
 }
 
 fn arrow_start(s: str,i: u64) -> bool {
-    starts(s,i,"--") || starts(s,i,"-.") || starts(s,i,"==") || starts(s,i,"~~") ||
-    starts(s,i,"<--") || starts(s,i,"<==") || starts(s,i,"<-.") || starts(s,i,"o--") || starts(s,i,"x--") || starts(s,i,"x-.") || starts(s,i,"o-.") || starts(s,i,"x==") || starts(s,i,"o==")
+    // Called at every byte of an identifier. Only compare operators
+    // that can start at this byte.
+    if i>=s.len() { return false }
+    match s.byte(i) {
+        45 => starts(s,i,"--") || starts(s,i,"-."),
+        46 => starts(s,i,".->"),
+        61 => starts(s,i,"=="),
+        126 => starts(s,i,"~~"),
+        60 | 111 | 120 => starts(s,i+1,"--") || starts(s,i+1,"==") || starts(s,i+1,"-."),
+        _ => false
+    }
 }
 
 fn arrow_end(s: str,start: u64) -> u64 {

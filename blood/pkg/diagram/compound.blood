@@ -188,6 +188,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
     }
     let tight = !g.icons.is_empty() && g.edges.len()>=8 && !g.groups.is_empty()
     let size = arrange(mut plane,if tight { 16.0 } else { std.num.max(20.0,st.node_spacing) },if tight { 17.0 } else { std.num.max(space,st.rank_spacing/2.0) })
+    if g.state && !plane.compound && plane.edges.len()==b.children[id].len()+1 && chain_columns(mut plane,b.children[id].len(),size) is .Some(aligned) { size=aligned }
     if g.flowchart && !plane.compound { size=flow_columns(mut plane,b.children[id].len(),size) }
     let anonymous = inner && (g.groups[id-n].key.starts_with("note-group-") || g.groups[id-n].key.starts_with("divider-id-"))
     let pad: f32 = if anonymous { 3.0 } else if tight && inner { if b.exits[id]>5 { 26.0 } else { 18.0 } } else if inner { group_padding(b,id) } else { st.padding }

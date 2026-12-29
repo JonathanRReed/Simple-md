@@ -364,7 +364,9 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             x = std.num.max(x,w/2.0+6.0)
             d.scene.width = std.num.max(d.scene.width,x+w/2.0+6.0)
             let first_label = d.scene.labels.len()
-            let fill = d.note.fill ?? st.node_fill
+            let tint=series_color(0,luminance(st.surface)<0.25)
+            tint.a=if luminance(st.surface)<0.25 { 0.10 } else { 0.16 }
+            let fill = d.note.fill ?? over_page(tint,st.surface)
             let col = ink(d.note.text_color ?? st.text,fill)
             let inset:f32 = 7.0
             let bottom = multiline(mut d,m,e.at,e.text,x,y+inset,col,size,g)+inset
