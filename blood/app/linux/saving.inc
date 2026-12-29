@@ -197,6 +197,25 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
                 target_leaf = g_strdup(rleaf);
             }
         }
+    } else if (!lstat(p, &named) && S_ISLNK(named.st_mode)) {
+        char linkbuf[PATH_MAX];
+        ssize_t llen = readlink(p, linkbuf, sizeof linkbuf - 1);
+        if (llen > 0) {
+            linkbuf[llen] = 0;
+            g_autofree char *joined = linkbuf[0] == '/' ? g_strdup(linkbuf) : g_build_filename(dir, linkbuf, NULL);
+            g_autofree char *ldir = g_path_get_dirname(joined);
+            g_autofree char *lleaf = g_path_get_basename(joined);
+            if (ldir && lleaf && realpath(ldir, resolved)) {
+                if (strcmp(resolved, dir) != 0) {
+                    target_dir_wd = inotify_add_watch(watch_ifd, resolved,
+                                                      IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
+                                                      IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+                    if (target_dir_wd >= 0) target_leaf = g_strdup(lleaf);
+                } else if (strcmp(lleaf, leaf) != 0) {
+                    target_leaf = g_strdup(lleaf);
+                }
+            }
+        }
     }
     WatchEntry *entry = g_new0(WatchEntry, 1);
     entry->id = id;

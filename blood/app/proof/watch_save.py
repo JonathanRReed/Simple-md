@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 exe = Path(sys.argv[1]).resolve()
 
@@ -91,3 +92,33 @@ say
         drafts = list((root/".drafts").glob("*.smd"))
         assert len(drafts)==int(action in ("folder","permission")),(action,drafts)
         print(action,"passed",flush=True)
+
+if sys.platform != "win32":
+    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+        root = Path(tmp).resolve()
+        (root / "home").mkdir()
+        d_link = root / "links"; d_link.mkdir()
+        d_real = root / "targets"; d_real.mkdir()
+        real = d_real / "real.md"; real.write_text("v1\n")
+        link = d_link / "link.md"; link.symlink_to(real)
+        m1 = root / "m1.png"; m2 = root / "m2.png"
+        done = root / ".writer-done"
+        steps = root / "steps_dangling"
+        steps.write_text(f"open {link}\nreader-idle\nshot {m1}\nwait-for-writer\nreader-idle\nreader-idle\nshot {m2}\nwait-for-writer\nreader-idle\nreader-idle\nat RecreatedTarget\n")
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root / "home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+        with subprocess.Popen([exe, "--headless-drive", steps], env=env, stderr=subprocess.PIPE) as p:
+            end = time.monotonic() + 8
+            while not m1.exists():
+                assert p.poll() is None and time.monotonic() < end
+                time.sleep(0.01)
+            real.unlink()
+            done.touch()
+            end = time.monotonic() + 8
+            while not m2.exists():
+                assert p.poll() is None and time.monotonic() < end
+                time.sleep(0.01)
+            done.unlink(missing_ok=True)
+            real.write_text("# RecreatedTarget\n")
+            done.touch()
+            assert p.wait(timeout=15) == 0, p.stderr.read().decode("utf-8", "replace")
+        print("dangling symlink target recreation watch passed", flush=True)

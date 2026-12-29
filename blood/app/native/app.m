@@ -701,6 +701,24 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
                     target_folder = source_of(rdir.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, id > 0 ? rdir : nil);
                 }
             }
+        } else if (!lstat(p.fileSystemRepresentation, &named) && S_ISLNK(named.st_mode)) {
+            char linkbuf[PATH_MAX];
+            ssize_t llen = readlink(p.fileSystemRepresentation, linkbuf, sizeof(linkbuf) - 1);
+            if (llen > 0) {
+                linkbuf[llen] = 0;
+                NSString *raw = [NSString stringWithUTF8String:linkbuf];
+                if (raw.length) {
+                    NSString *joined = [raw hasPrefix:@"/"] ? raw : [dir stringByAppendingPathComponent:raw];
+                    NSString *ldir = joined.stringByDeletingLastPathComponent;
+                    char resolved[PATH_MAX];
+                    if (ldir.length && realpath(ldir.fileSystemRepresentation, resolved)) {
+                        NSString *rdir = [NSString stringWithUTF8String:resolved];
+                        if (rdir.length && ![rdir isEqual:dir]) {
+                            target_folder = source_of(rdir.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, id > 0 ? rdir : nil);
+                        }
+                    }
+                }
+            }
         }
         NSMutableArray *sources = [NSMutableArray new];
         if (file) [sources addObject:file];

@@ -1,4 +1,5 @@
 // Windows file watching (ReadDirectoryChangesW), shutdown guard, and Win32 saving dialogs.
+#include <winioctl.h>
 #include <cstddef>
 #include <memory>
 
@@ -262,6 +263,7 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
             }
         }
         // If full is a symlink/junction target in another directory, watch the target folder too.
+        wstring target_full;
         HANDLE th = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 nullptr, OPEN_EXISTING, 0, nullptr);
@@ -270,21 +272,60 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
             CloseHandle(th);
             if (real.size() > 3) {
                 auto rutf = utf8(real.data(), real.size());
-                auto rfull = to_win_abs((const u8 *)rutf.c_str(), rutf.size());
-                auto rsep = rfull.rfind(L'\\');
-                if (rsep != wstring::npos && rsep >= 2) {
-                    wstring rdir = win_parent_dir(rfull, rsep);
-                    wstring rleaf = rfull.substr(rsep + 1);
-                    if (!rdir.empty() && !rleaf.empty()) {
-                        if (_wcsicmp(rdir.c_str(), dir.c_str()) != 0) {
-                            w->target_dir = rdir;
-                            w->target_leaf = rleaf;
-                            w->target_dir_h = CreateFileW(rdir.c_str(), FILE_LIST_DIRECTORY,
-                                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                                          nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
-                        } else if (_wcsicmp(rleaf.c_str(), leaf.c_str()) != 0) {
-                            w->target_leaf = rleaf;
-                        }
+                target_full = to_win_abs((const u8 *)rutf.c_str(), rutf.size());
+            }
+        } else {
+            // Dangling symlink: resolve the reparse target's parent directory so recreating the target notifies us.
+            HANDLE rh = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            if (rh != INVALID_HANDLE_VALUE) {
+                struct {
+                    ULONG ReparseTag;
+                    USHORT ReparseDataLength;
+                    USHORT Reserved;
+                    USHORT SubstituteNameOffset;
+                    USHORT SubstituteNameLength;
+                    USHORT PrintNameOffset;
+                    USHORT PrintNameLength;
+                    ULONG Flags;
+                    WCHAR PathBuffer[4096];
+                } rdb{};
+                DWORD returned = 0;
+                if (DeviceIoControl(rh, FSCTL_GET_REPARSE_POINT, nullptr, 0, &rdb, sizeof rdb, &returned, nullptr) &&
+                    rdb.ReparseTag == IO_REPARSE_TAG_SYMLINK && rdb.SubstituteNameLength > 0 &&
+                    (size_t)rdb.SubstituteNameOffset + rdb.SubstituteNameLength <= sizeof rdb.PathBuffer) {
+                    wstring sub(reinterpret_cast<const wchar_t *>(reinterpret_cast<const u8 *>(rdb.PathBuffer) + rdb.SubstituteNameOffset),
+                                rdb.SubstituteNameLength / sizeof(wchar_t));
+                    if (sub.rfind(L"\\??\\", 0) == 0) sub = sub.substr(4);
+                    if (rdb.Flags & 1) { // SYMLINK_FLAG_RELATIVE
+                        wstring rel = dir;
+                        if (!rel.empty() && rel.back() != L'\\') rel += L'\\';
+                        rel += sub;
+                        wchar_t resolved_buf[32768];
+                        DWORD got = GetFullPathNameW(rel.c_str(), 32760, resolved_buf, nullptr);
+                        if (got > 0 && got < 32760) sub.assign(resolved_buf, got);
+                    }
+                    auto sutf = utf8(sub.data(), sub.size());
+                    target_full = to_win_abs((const u8 *)sutf.c_str(), sutf.size());
+                }
+                CloseHandle(rh);
+            }
+        }
+        if (!target_full.empty()) {
+            auto rsep = target_full.rfind(L'\\');
+            if (rsep != wstring::npos && rsep >= 2) {
+                wstring rdir = win_parent_dir(target_full, rsep);
+                wstring rleaf = target_full.substr(rsep + 1);
+                if (!rdir.empty() && !rleaf.empty()) {
+                    if (_wcsicmp(rdir.c_str(), dir.c_str()) != 0) {
+                        w->target_dir = rdir;
+                        w->target_leaf = rleaf;
+                        w->target_dir_h = CreateFileW(rdir.c_str(), FILE_LIST_DIRECTORY,
+                                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+                    } else if (_wcsicmp(rleaf.c_str(), leaf.c_str()) != 0) {
+                        w->target_leaf = rleaf;
                     }
                 }
             }
