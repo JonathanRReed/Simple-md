@@ -743,9 +743,10 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         let begin=info.find(" sandbox=") ?? { return out }
         let span=literal(std.bytes.of_str(info),begin+8,info.len()) ?? { return out }
         let url=info[span.from..span.to]
-        if literal_site(url) {
+        let host=site_host(url)
+        if host!="" {
             let caption=Shown.new()
-            caption.add("Open interactive example",from,0,Look { to:0,bits:CAPTION,link:1 })
+            caption.add("Open interactive example ($host)",from,0,Look { to:0,bits:CAPTION,link:1 })
             caption.links.push(Link { at:0,to:caption.here(),url:url.clone(),title:"" })
             caption.pieces.push(Piece { from:0,to:caption.here(),part:.Text })
             caption.append_leaf(move out,from,leaf.from,0,0,"")
@@ -762,11 +763,16 @@ priv fn demo_url(c: Components) -> str {
     if literal_site(c.page_url) { c.page_url.clone() } else { "" }
 }
 
-priv fn literal_site(url: str) -> bool {
-    if !url.starts_with("https://") || url.len()<=8 || !address_limit(url) || url.byte(8)==47 { return false }
-    for b in std.bytes.of_str(url) { if b<=32 || b==64 || b==92 || b==127 { return false } }
-    true
+priv fn site_host(url: str) -> str {
+    if !url.starts_with("https://") || url.len()<=8 || !address_limit(url) { return "" }
+    for b in std.bytes.of_str(url) { if b<=32 || b==64 || b==92 || b==127 || b=='<' || b=='>' || b=='"' || b==39 { return "" } }
+    let end=8u64
+    while end<url.len() && url.byte(end)!=47 && url.byte(end)!=63 && url.byte(end)!=35 && url.byte(end)!=58 { end+=1 }
+    if end==8 || url.byte(8)=='.' { return "" }
+    short(url[8..end].clone(),42)
 }
+
+priv fn literal_site(url: str) -> bool { site_host(url)!="" }
 
 priv fn first_word(s: str) -> str {
     let t: str = s.trim()
@@ -996,8 +1002,9 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
                 r.out.add(if label.preview=="Interactive example" { " unavailable offline" } else { " · live result unavailable" },t.from+end,0,quiet)
                 let address=demo_url(c)
                 if address!="" {
+                    let host=site_host(address)
                     let link=begin_link(mut r)
-                    r.out.add("  Open on site",t.from+end,0,Look { to:0,bits:CAPTION,link })
+                    r.out.add("  Open on $host",t.from+end,0,Look { to:0,bits:CAPTION,link })
                     end_link(mut r,link,move address,"")
                 }
             }
