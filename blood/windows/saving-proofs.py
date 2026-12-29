@@ -126,7 +126,12 @@ def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200, seed: int = 1223):
                             pass
             assert p.wait(timeout=30) == 0
         print(rounds, dict(totals), flush=True)
-        for bad in ("outside lost 0", "outside lost 1", "outside lost 2"):
+        bad_kinds = (
+            ("outside lost 0", "outside lost 1", "outside lost 2")
+            if use_wine
+            else ("outside lost 0", "outside lost 1", "outside lost 2", "outside lost 3")
+        )
+        for bad in bad_kinds:
             assert bad not in totals, (bad, dict(totals))
 
 
