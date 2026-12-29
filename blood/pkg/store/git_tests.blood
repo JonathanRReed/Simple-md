@@ -195,12 +195,16 @@ test "git hardening blocks global config, partial clone ssh, ext transport, bare
         git_exec(partial, ["config", "remote.origin.url", "ext::touch $pwn_ext"])?
         git_exec(partial, ["config", "remote.origin.promisor", "true"])?
         // Delete loose blob object to simulate missing promisor object.
+        // Git creates loose object files read-only (0444); clear +R on Windows before removing.
         let hash_out = run_git("git", partial, ["rev-parse", "HEAD:secret.md"], 2000, 1024)
         if hash_out is .Ok(hb) {
             let h = trim_trailing_newlines(hb.view_of())
             if h.len() >= 40 {
                 let obj_path = "$partial/.git/objects/${h[0..2]}/${h[2..h.len()]}"
-                let _ = try Disk.remove(obj_path)
+                if std.os.target_os() == 2u8 {
+                    run("attrib", ["-R", obj_path.replace("/", "\\")])?
+                }
+                Disk.remove(obj_path)?
             }
         }
         let (b_part, _) = fresh.read(pfile)
@@ -332,7 +336,11 @@ test "adversarial repo cannot run filters, textconv, aliases, includes, folder g
         // Replace directory `adir` on disk with a regular file named `adir`:
         // HEAD:./adir is a tree, NOT a blob, so read must refuse instead of returning a tree listing.
         std.sys.Fs.remove("$repo/adir/inside.md")?
-        std.sys.Fs.remove("$repo/adir")?
+        if std.os.target_os() == 2u8 {
+            run("cmd", ["/c", "rmdir", "$repo/adir".replace("/", "\\")])?
+        } else {
+            std.sys.Fs.remove("$repo/adir")?
+        }
         std.sys.write_text("$repo/adir", "now a file\n")?
 
         // Verify sanitized env pins PATH=/usr/bin:/bin and HOME=/var/empty (never caller PATH/HOME).
