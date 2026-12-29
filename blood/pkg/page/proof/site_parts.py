@@ -86,3 +86,18 @@ import Two from '@/components/Note.mdx'
     assert text.index("Interactive example") < text.index("From long.mdx") < text.index("Last.")
     assert article.xpath(".//pre/code")[0].text_content() == code.rstrip()
     print("A static example names the interaction and preserves its complete file.")
+
+    (root / "content/_partials").mkdir()
+    (root / "content/_partials/item.mdx").write_text("Early **arrival**")
+    note = root / "content/topic/partials.mdx"
+    note.write_text("""<$Partial path="item.mdx" />
+
+<Partial path="item.mdx" variables={{name: run()}} />""")
+    dest = root / "partials.html"
+    subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=3)
+    article = html.parse(str(dest)).xpath("//article")[0]
+    for node in article.xpath(".//details"):
+        node.drop_tree()
+    text = article.text_content()
+    assert text.count("Early arrival") == 2 and "substitutions unavailable" in text and "run()" not in text
+    print("Partial text survived. No expression supplied a substitution.")

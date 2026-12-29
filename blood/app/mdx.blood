@@ -181,7 +181,7 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
         if prefix.starts_with("${site}docs/") { choices.push("${site}docs/$path") }
         choices.push("$site$path")
         if site!="" { choices.push(path.clone()) }
-        if path.starts_with("snippets/") && (path.ends_with(".mdx") || path.ends_with(".md")) {
+        if (path.starts_with("snippets/") || path.starts_with("_partials/")) && (path.ends_with(".mdx") || path.ends_with(".md")) {
             let content=content_root(prefix,site)
             if content!="" { choices.push("$content$path") }
         }

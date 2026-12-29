@@ -138,3 +138,14 @@ test "MDX named examples retain level and technology labels without inferring li
     let s=page_words(raw,true)?
     assert s.contains("Arrival") && s.contains("Advanced") && s.contains("Swift") && s.contains("Kotlin") && !s.contains("car/")
 }
+
+test "MDX partial paths stay literal and distinguish unresolved substitutions" {
+    let raw="<\u{24}Partial path='setup.mdx' />\n\n<Partial path='notice.md' variables={{name:'A'}} />\n\n<Partial path='../private.md' />\n\n<Partial path='build.js' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2 && c.includes[0].file=="/_partials/setup.mdx"
+    assert c.includes[1].area=="original" && c.includes[1].file=="/_partials/notice.md"
+}

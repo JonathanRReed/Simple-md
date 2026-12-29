@@ -264,6 +264,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
             if key!="addedVersion" { version_only=false }
+            if key=="variables" && (r.name=="Partial" || r.name=="\u{24}Partial") { c.original=true }
             if key=="required" { required=true }
             if api && key=="requireSession" { c.session=true }
             if r.name=="PlatformCompatibility" {
@@ -331,6 +332,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if key=="image" && value.starts_with("/") && !value.starts_with("//") { c.image=value.clone() }
             }
             let snippet=r.name=="CodeSnippet" || r.name=="CodeSnippets" || r.name=="Snippet"
+            if (r.name=="Partial" || r.name=="\u{24}Partial") && key=="path" &&
+                !value.starts_with(".") && relative_asset(value) && (value.ends_with(".mdx") || value.ends_with(".md")) {
+                c.file="/_partials/$value"
+            }
             if (r.name=="Include" && (key=="name" || key=="path" || key=="src")) ||
                 (snippet && (key=="path" || key=="src" || key=="file")) {
                 let path=if value.starts_with("./") { value[2..value.len()].clone() } else { value.clone() }
