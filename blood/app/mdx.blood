@@ -177,6 +177,7 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     let name=item.file
     if name.starts_with("/") {
         let path=name[1..name.len()]
+        if item.exact { return ["$site$path"] }
         let choices: Vec<str>=[]
         if prefix.starts_with("${site}docs/") { choices.push("${site}docs/$path") }
         choices.push("$site$path")
@@ -273,6 +274,13 @@ fn configured_url(raw: [u8],path: str) -> str {
     ""
 }
 
+/// The way from the folder of a note to the folder of a file it shows.
+priv fn steps(prefix: str,folder: str) -> str {
+    let dir=if folder=="." { "" } else { "$folder/" }
+    if dir.starts_with(prefix) { return dir[prefix.len()..dir.len()].clone() }
+    "${"../".repeat(prefix.split("/").len()-1)}$dir"
+}
+
 priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
     if budget.depth>=4 || import_expired(budget) { return }
     for item in mut items {
@@ -340,7 +348,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
             budget.stack.truncate(budget.stack.len()-1)
             read.facts.fill(nested)
         }
-        let child=read.excerpt(tree,now,item.file)
+        let child=read.excerpt(tree,now,item.file,.Some(steps(prefix,folder_of(file))))
         let size=child.here().to_u64()
         if size>0 && size<=budget.left {
             budget.left-=size

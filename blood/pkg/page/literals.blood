@@ -116,10 +116,12 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     if (path.ends_with(".md") || path.ends_with(".mdx")) && relative_asset(path) {
         if path.starts_with("@site/docs/") {
             c.files.insert(name.clone(),path[5..path.len()].clone())
+            c.exact.insert(name.clone(),true)
             return
         }
         if path.starts_with("@/components/") {
             c.files.insert(name.clone(),"/src${path[1..path.len()]}")
+            c.exact.insert(name.clone(),true)
             return
         }
     }
@@ -128,6 +130,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         if !asset.starts_with(".") && relative_asset(asset) &&
             (asset.ends_with(".png") || asset.ends_with(".jpg") || asset.ends_with(".jpeg") || asset.ends_with(".svg") || asset.ends_with(".webp") || asset.ends_with(".gif")) {
             c.pictures.insert(name.clone(),"/$asset")
+            c.exact.insert(name.clone(),true)
         }
         return
     }
@@ -174,6 +177,8 @@ pub struct Include {
     extent: u64 = 0
     pub preview: Option<Shown> = .None
     pub binding: str = ""
+    /// The name leads to one file below the site, never to a namesake.
+    pub exact: bool = false
     data: Map<str,str> = Map.new()
 }
 
@@ -213,7 +218,8 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
         }
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
             if f.components.includes[i].binding!=item.binding || f.components.includes[i].area!=item.area ||
-                f.components.includes[i].symbol!=item.symbol || f.components.includes[i].doc_kind!=item.doc_kind || f.components.includes[i].display!=item.display { continue }
+                f.components.includes[i].symbol!=item.symbol || f.components.includes[i].doc_kind!=item.doc_kind || f.components.includes[i].display!=item.display ||
+                f.components.includes[i].exact!=item.exact { continue }
             if item.binding!="" {
                 f.components.includes[i].data=item.data.clone()
                 item.data.for_each { key,value => f.components.values.insert(key.clone(),value.clone()) }
@@ -222,7 +228,7 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     }
 }
 
-pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str) -> Shown {
+pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str,beside: Option<str> = .None) -> Shown {
     read.facts.components.expand=true
     read.facts.components.imported=true
     let rules=code.rules()
@@ -234,7 +240,8 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
     }
     let folder=file.len()
     while folder>0 && file.byte(folder-1)!=47 { folder-=1 }
-    let prefix=file[0..folder]
+    // The name in the tag can stand for a file in another folder.
+    let prefix=beside ?? file[0..folder].clone()
     let last_alert=std.u64.MAX
     for i in 0..read.index.count {
         let f=read.index.at(i)
@@ -280,7 +287,7 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         }
         for item in mut s.items {
             if item.thing is .Picture { address,alt,title,width,height,part,.. } {
-                let path=if address.starts_with("/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
+                let path=if address.starts_with("/") || address.starts_with("@site/") || address.contains(":") || address.contains("..") || address.contains("%") { "" } else { "$prefix$address" }
                 item.thing=.Picture { address:path,sources:[],alt:alt.clone(),title:title.clone(),width,height,part }
             }
         }

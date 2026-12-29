@@ -47,6 +47,8 @@ struct Caption {
     columns: u64 = 0
     image: str = ""
     dark_image: str = ""
+    /// An imported name for one picture in the site's static folder.
+    static_image: bool = false
     alt: str = ""
     number: u64 = 0
     tab: str = ""
@@ -63,6 +65,7 @@ struct Components {
     by_template: Map<u64,u64> = Map.new()
     replacements: Map<u64,str> = Map.new()
     pictures: Map<str,str> = Map.new()
+    exact: Map<str,bool> = Map.new()
     by_start: Map<u64,u64> = Map.new()
     includes: Vec<Include> = []
     values: Map<str,str> = Map.new()
@@ -172,7 +175,7 @@ priv fn card_node(name: str) -> bool {
     }
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>,exact: Map<str,bool>) -> u32 {
     let color = accent(r.name)
     if color==0 {
         c.preview=preview_name(r.name)
@@ -261,7 +264,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 }
             }
             if (key=="src" || (key=="img" && r.name=="Image")) && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
-                if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
+                if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned(); c.static_image=exact.contains(raw) }
                 else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
                     // Recognize the literal site path, never call the helper.
                     let path=scalar(raw[11..raw.len()-1].trim(),false)
@@ -366,7 +369,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="addedVersion" && r.name=="ApiMeta" {
                 c.hint=value.clone()
             }
-            if key=="type" && r.name=="ParametersTable" { c.hint=value.clone() }
+            if key=="type" && r.name=="ParametersTable" {
+                if c.hint!="" { c.hint.push(" · ") }
+                c.hint.push(value)
+            }
             if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
                 c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
                 if c.title is .Some(_) { c.credits.push(" · $value") }
@@ -455,11 +461,36 @@ priv fn tab_items(d: [u8]) -> Vec<str> {
     labels
 }
 
+/// A quoted JavaScript string ends on its own line. One that doesn't is an
+/// apostrophe in markup or prose, and the scanner's range runs past its end.
+priv fn torn_string(d: [u8],from: u64,to: u64,tag: bool) -> bool {
+    let i=from
+    let quote=0u8
+    let depth=0u64
+    while i<to {
+        let b=d[i]
+        let script=!tag || depth>0
+        i+=1
+        if quote!=0 {
+            if b==92 && script { i+=1 }
+            else if b==quote { quote=0 }
+            else if script && quote!=96 && (b==10 || b==13) { return true }
+        } else if b==34 || b==39 || (b==96 && script) { quote=b }
+        else if script && b=='/' && i<to && d[i]=='/' { while i<to && d[i]!=10 && d[i]!=13 { i+=1 } }
+        else if script && b=='/' && i<to && d[i]=='*' { i=std.num.min(std.bytes.find(d,i+1,to,"*/")+2,to) }
+        else if b=='{' { depth+=1 }
+        else if b=='}' && depth>0 { depth-=1 }
+    }
+    false
+}
+
 // Line prefixes can split one expression or opening tag into several
 // tokens. Keep the scanner's original bounds for those tokens only.
 priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,kind: u32) {
     if to<=from || to-from>65536 { return }
     if std.bytes.find_byte(d,from,to,10)<to || std.bytes.find_byte(d,from,to,13)<to {
+        // Never let one value hide the paragraphs that such a range covers.
+        if kind!=markdown.MDX_COMMENT && torn_string(d,from,to,kind==markdown.MDX_TAG) { return }
         c.multiline.insert(from,markdown.Token { kind,from,to,value:0 })
         // Markdown can split a complete MDX token into paragraphs at a
         // blank line. Keep the scanner's boundaries, including an exact
@@ -554,7 +585,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             }
         }
         let label = Caption {}
-        let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values,out.exact)
         if r.name=="source" && parent>0 && label.hint!="" {
             let at=out.frames[parent-1].start
             if out.captions.remove(at) is .Some(container) {
@@ -600,6 +631,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             let previous=out.includes.len()
             out.include_file(r,imported)
             if label.original && out.includes.len()>previous { out.includes[previous].area="original" }
+            if out.exact.contains(r.name) && out.includes.len()>previous { out.includes[previous].exact=true }
         }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
