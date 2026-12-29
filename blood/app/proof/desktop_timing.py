@@ -42,7 +42,12 @@ def summary(values):
 if win:
     import win32ui
     def locate(pid):
-        return ui.find(pid)
+        ids=[]
+        def collect(handle,_):
+            if ui.gui.IsWindowVisible(handle) and ui.gui.GetClassName(handle)=="SimpleMDBlood" and ui.pid(handle)==pid:
+                ids.append(handle)
+        ui.gui.EnumWindows(collect,None)
+        return ids[0] if ids else None
     def send_x():
         scan=ui.api.MapVirtualKey(88,0)
         ui.api.keybd_event(88,scan,0,0)
@@ -97,6 +102,9 @@ def launch(profile):
     (profile/"config").write_text("appearance = light\nautosave = false\nui-motion = off\n")
     env=dict(os.environ,HOME=str(profile),SIMPLEMD_BLOOD_HOME=str(profile),
              SIMPLEMD_BLOOD_SCALE="1",LANG="C.UTF-8")
+    # Use the same placement in every trial. Windows otherwise cascades
+    # the default position farther down the desktop on successive launches.
+    (profile/"state").write_text("window = 8 6 820 580\n")
     start=clock()
     proc=subprocess.Popen([exe,path],env=env,cwd=profile,stderr=subprocess.DEVNULL)
     try:
@@ -105,6 +113,8 @@ def launch(profile):
             assert proc.poll() is None,proc.returncode
             if window is None:
                 window=locate(proc.pid)
+                if window is not None and win and not ui.active(window):
+                    ui.focus(window)
             if window is not None:
                 pixels=capture(window)
                 end=clock()
@@ -114,7 +124,12 @@ def launch(profile):
                     if "night ferry" in title.lower():
                         return proc,window,round((end-start)/1e6,3)
             time.sleep(.002)
-        raise AssertionError("No visible heading")
+        if window is not None:
+            print("Window",ui.title(window),ui.size(window),"active",ui.active(window),"ink",sum(hist[:115]),"background",sum(hist[210:]),flush=True)
+            if win:
+                print("Bounds",ui.gui.GetWindowRect(window),flush=True)
+            pixels.save(out.with_name("missing-heading.png"))
+        raise AssertionError(("No visible heading",window))
     except BaseException:
         proc.kill()
         proc.wait(timeout=6)
