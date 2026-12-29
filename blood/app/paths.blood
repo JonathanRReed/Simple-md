@@ -1,0 +1,52 @@
+namespace app
+
+const LOCAL_DRIVE: str = "Choose a file on a local drive. Network shares are not supported."
+
+fn host_directory() -> str needs { Mac } {
+    let buf: [u8;4096] = [0;4096]
+    let n=Mac.cwd(mut buf)
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+// Arguments may be relative. Preserve Unix spellings until the OS opens
+// them, including symlinks followed by ".." and literal backslashes.
+fn absolute_path(here: str, name: str) -> str {
+    if page.drive_path(here) {
+        let path=name.replace("\\","/")
+        if path.starts_with("//") || (path.len()>=2 && path.byte(1)==':' && !page.drive_path(path)) { return "" }
+        return page.joined(here,path)
+    }
+    if name.starts_with("/") { name.clone() } else if here=="/" { "/$name" } else { "$here/$name" }
+}
+
+// Only the CLI and driver have a working directory. A path read from the
+// environment, a link or a state file never gets one implicitly.
+fn input_path(raw: str) -> str needs { Mac } {
+    if raw=="" || std.os.target_os()!=2u8 { return raw.clone() }
+    absolute_path(host_directory(),raw)
+}
+
+fn local_path(raw: str) -> str {
+    if std.os.target_os()!=2u8 { return raw.clone() }
+    let path=raw.replace("\\","/")
+    if !page.drive_path(path) || path[2..path.len()].contains(":") { return "" }
+    page.joined(path[0..3].clone(),path)
+}
+
+fn display_path(path: str) -> str {
+    if std.os.target_os()==2u8 { path.replace("/","\\") } else { path.clone() }
+}
+
+fn stored_path(raw: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.os.target_os()!=2u8 { return raw.clone() }
+    if raw.contains("\u{0}") || raw.contains("\r") || raw.contains("\n") { return "" }
+    if raw.starts_with("/") {
+        if raw.starts_with("//") || raw.contains(":") || raw.contains("\\") { return "" }
+        let drive=std.sys.Env.var_non_empty("SystemDrive") ?? (std.sys.Env.var_non_empty("SYSTEMDRIVE") ?? "")
+        if drive.len()!=2 { return "" }
+        let path=local_path("$drive$raw")
+        if path=="" || !(std.sys.Fs.exists(path) catch { _ => false }) { return "" }
+        return path
+    }
+    local_path(raw)
+}

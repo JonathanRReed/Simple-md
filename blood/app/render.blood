@@ -28,7 +28,7 @@ pub fn folder_of(path: str) -> str {
     let d = std.bytes.of_str(path)
     let i = d.len()
     while i > 0 && d[i - 1] != '/' { i -= 1 }
-    if i == 0 { "." } else if i == 1 { "/" } else { path[0..i - 1].clone() }
+    if i == 0 { "." } else if i == 1 { "/" } else if i == 3 && page.drive_path(path) { path[0..3].clone() } else { path[0..i - 1].clone() }
 }
 
 pub fn render_page(job: RenderJob) -> u8 needs { Bell, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {

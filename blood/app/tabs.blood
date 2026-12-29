@@ -302,7 +302,7 @@ fn Desk.remember_tabs(mut d: Desk) needs { std.sys.Fs, Mac } {
             if !group.selected || (group.host==Mac.key())!=current { continue }
             state.push("window\n")
             for p in d.panes {
-                if p.host!=group.host || !p.path.starts_with("/") || !p.editor.authorized ||
+                if p.host!=group.host || !page.absolute(p.path) || !p.editor.authorized ||
                     p.path.contains("\n") || p.path.contains("\r") { continue }
                 state.push(if p.selected { "selected " } else { "tab " })
                 state.push("${p.path}\n")
@@ -312,7 +312,7 @@ fn Desk.remember_tabs(mut d: Desk) needs { std.sys.Fs, Mac } {
     d.office.recorded = (try std.sys.Fs.write_atomic(d.office.tab_file,state)) is .Ok(_)
 }
 
-fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.Fs, ui.WindowHost, page.Shaper, Mac } {
+fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.Env, std.sys.Fs, ui.WindowHost, page.Shaper, Mac } {
     let bytes = std.sys.Fs.read_regular_bounded(d.office.tab_file,1_000_000) catch { std.sys.IoError => return }
     let state = std.text.from_utf8(bytes.view_of().to_vec()) ?? { return }
     let host = 0u64
@@ -324,8 +324,9 @@ fn Desk.restore_tabs(mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.F
             selected = 0
             continue
         }
-        let (tag,path) = cut(line,32)
-        if (tag!="tab" && tag!="selected") || !path.starts_with("/") || path.contains("\u{0}") { continue }
+        let (tag,raw) = cut(line,32)
+        let path=stored_path(raw)
+        if (tag!="tab" && tag!="selected") || !page.absolute(path) || path.contains("\u{0}") { continue }
         if d.office.guard!="" && Mac.allowed(d.office.guard,path)==0 { continue }
         if d.panes.len()>=256 { break }
         let id = d.open_window(host)
@@ -467,6 +468,8 @@ fn Desk.same_document(d: Desk, opening: u64, id: store.Identity) -> Option<u64> 
     for i in 0..d.panes.len() {
         let p: view Pane=d.panes[i]
         if i==opening || !p.ready || p.missing || p.closing || !p.editor.authorized { continue }
+        if page.drive_path(p.path) && page.drive_path(d.panes[opening].path) &&
+            p.path.byte(0)!=d.panes[opening].path.byte(0) { continue }
         if p.identity is .Some(other) && other.device==id.device && other.inode==id.inode && other.created_ns==id.created_ns {
             return .Some(i)
         }
@@ -553,7 +556,7 @@ fn Desk.sidebar_tabs(d:Desk,host:u64) -> Vec<Choice> {
         let tab:view Pane=d.panes[j]
         let title=if tab.path=="" { "Untitled" } else { name_of(tab.path) }
         let duplicate=(counts.get(title) ?? 0)>1
-        let folder=if duplicate { recent_folder(tab.path,paths) } else { name_of(folder_of(tab.path)) }
+        let folder=if duplicate { display_path(recent_folder(tab.path,paths)) } else { name_of(folder_of(tab.path)) }
         let hint=if tab.editor.edited { "Edited" } else if tab.pinned { "Pinned" } else { folder.clone() }
         if duplicate && (tab.editor.edited || tab.pinned) { title="$folder · $title" }
         items.push(Choice { title,hint,host:tab.id,path:tab.path.clone(),pinned:tab.pinned,edited:tab.editor.edited })
@@ -588,7 +591,7 @@ fn Desk.place_tab(mut d:Desk,host:u64,source:u64,target:u64,after:bool) {
     if d.panes[from].host!=host || d.panes[near].host!=host || d.panes[from].closing || d.panes[near].closing { return }
     let pinned=d.panes[near].pinned
     let path=d.panes[from].path.clone()
-    if pinned && (!path.starts_with("/") || d.panes[from].missing || !d.panes[from].editor.authorized) { return }
+    if pinned && (!page.absolute(path) || d.panes[from].missing || !d.panes[from].editor.authorized) { return }
     if pinned!=d.panes[from].pinned {
         d.office.settings.pin(path,pinned)
         d.panes[from].pinned=pinned

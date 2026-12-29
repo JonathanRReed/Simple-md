@@ -989,19 +989,12 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
         let j=if d.panes[k].split.focused { d.pane_of(d.panes[k].split.id,0) ?? { return true } } else { k }
         let path = d.panes[j].path.clone()
         if path == "" { return true }
-        if tag == COPY_PATH {
-            let here=host_directory()
-            if here.len()>=3 && here.byte(1)==58 && here.byte(2)==47 && path.starts_with("/") {
-                path=path.replace("/","\\")
-                path="${here[0..2]}$path"
-            }
-            d.panes[k].put_away(mut d.office,path)
-        }
+        if tag == COPY_PATH { d.panes[k].put_away(mut d.office,display_path(path)) }
         else {
             let bytes = Vec.filled<u8>(4096,0)
             let n = Mac.relative(path,mut bytes)
             if n == 0 { d.panes[k].tell("This file is outside a Git repository.") }
-            else { d.panes[k].put_away(mut d.office,std.text.from_utf8_lossy(bytes.view_of()[0..n])) }
+            else { d.panes[k].put_away(mut d.office,display_path(std.text.from_utf8_lossy(bytes.view_of()[0..n]))) }
         }
         return true
     }

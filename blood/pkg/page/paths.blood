@@ -1,0 +1,35 @@
+namespace page
+
+pub fn drive_path(path: str) -> bool {
+    if path.len()<3 || path.byte(1)!=':' || path.byte(2)!='/' { return false }
+    let c=path.byte(0)
+    (c>='A' && c<='Z') || (c>='a' && c<='z')
+}
+
+pub fn absolute(path: str) -> bool {
+    if std.os.target_os()==2u8 { drive_path(path) } else { path.starts_with("/") }
+}
+
+/// Join slash paths and resolve dot segments. A drive is part of the root,
+/// never a component that a parent traversal can remove.
+pub fn joined(folder: str, path: str) -> str {
+    let windows=drive_path(folder)
+    if windows && path.starts_with("//") { return "" }
+    let all=if windows && drive_path(path) { path.clone() }
+        else if windows && path.starts_with("/") { "${folder[0..2]}$path" }
+        else if path.starts_with("/") { path.clone() }
+        else { "$folder/$path" }
+    let root=""
+    if windows {
+        root=all[0..2].upper()
+        all=all[2..all.len()].clone()
+    }
+    let parts: Vec<str>=[]
+    for part in all.split("/") {
+        if part==".." { parts.truncate(parts.len().saturating_sub(1)) }
+        else if part!="" && part!="." { parts.push(part.clone()) }
+    }
+    if parts.is_empty() { return "$root/" }
+    for part in parts { root.push("/$part") }
+    root
+}

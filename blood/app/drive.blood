@@ -18,9 +18,9 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
         // Capture the first submission before settle can mask a stale frame.
         if what=="first-shot" {
             let (raw_path,action)=cut(rest,' ')
-            let path=host_path(raw_path)
+            let path=input_path(raw_path)
             let (step,raw_arg)=cut(action,' ')
-            let arg=if step=="open" { host_path(raw_arg) } else { raw_arg }
+            let arg=if step=="open" { input_path(raw_arg) } else { raw_arg }
             let d=std.hot.box_take<Desk>(id)
             if !d.office.headless || d.panes.is_empty() { return 1 }
             let host=d.panes[d.driver_pane()].host
@@ -286,7 +286,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
     let (a, b) = cut(rest, ' ')
     let (n, m) = (std.num.parse_f64(a) ?? 0.0, std.num.parse_f64(b) ?? 0.0)
     match what {
-        "open" => d.open_file(joined("/", host_path(rest)), host, jobs)
+        "open" => {
+            let path=input_path(rest)
+            if path=="" { return false }
+            d.open_file(if std.os.target_os()==2u8 { path.clone() } else { page.joined("/",path) },host,jobs)
+        }
         "size" => d.event(mut papers, host, event(2, 0, n.to_f32(), m.to_f32()), jobs)
         "scroll" => d.event(mut papers, host, event(6, ui.engine.WHEEL_PRECISE, 0.0, n.to_f32()), jobs)
         "to" => {
@@ -629,10 +633,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless || d.office.guard=="" { return false }
             Mac.popup()
             d.panes[k].media_items(mut d.office,"",at.x,at.y)
-            return Mac.context_item(REVEAL_IMAGE)!=0 && d.office.asked.2==host_path(rest)
+            return Mac.context_item(REVEAL_IMAGE)!=0 && d.office.asked.2==input_path(rest)
         }
         "image-board" | "image-panel" => {
-            let p = host_path(rest)
+            let p = input_path(rest)
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,p) { return false }
             return Mac.test_image(p,if what=="image-panel" { 1 } else { 0 })!=0
         }
@@ -643,7 +647,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return d.panes[k].editor.drop_at==.Some(n.to_u64())
         }
         "image-drop" => {
-            let p=host_path(rest)
+            let p=input_path(rest)
             if !d.office.headless || d.office.guard=="" || !allowed(d.office,p) { return false }
             d.panes[k].drop_image(p)
             return true
@@ -798,7 +802,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let p: view Pane=d.panes[k]
             if p.split.right.is_empty() || p.split.id==p.id { return false }
             let i=d.pane_of(if p.split.focused { p.split.id } else { p.id },0) ?? { return false }
-            return d.panes[i].path==host_path(rest)
+            return d.panes[i].path==input_path(rest)
         }
         "split" => {
             let p: view Pane = d.panes[k]
@@ -1494,7 +1498,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "clipboard-is" => {
             if d.office.copied == rest { return true }
             let (verb, p) = cut(rest, ' ')
-            return (verb == "reveal" || verb == "share") && d.office.copied == "$verb ${host_path(p)}"
+            return (verb == "reveal" || verb == "share") && d.office.copied == "$verb ${input_path(p)}"
         }
         "clipboard-lines" => return d.office.copied==rest.replace("␊","\n")
         "deny-copy" => { d.office.deny_copy=true; return d.office.headless }
@@ -1521,7 +1525,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "hover-is" => return d.panes[k].hover==rest
         "outline-is" => return d.panes[k].outline.open==(n!=0.0)
-        "pane-path" => return d.panes[k].path==host_path(rest)
+        "pane-path" => return d.panes[k].path==input_path(rest)
         "pane-id" => return d.panes[k].id==n.to_u64()
         "rail-at" => {
             let p: view Pane=d.panes[k]
@@ -1713,7 +1717,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "shot" => {
             Mac.capture(host)
             d.panes[k].draw(d.office.settings.recent, ui.PRESENT_OFFSCREEN | 6)
-            return d.panes[k].sh.screenshot(host_path(rest))
+            return d.panes[k].sh.screenshot(input_path(rest))
         }
         "say" => ()
         _ => return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0

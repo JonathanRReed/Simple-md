@@ -44,26 +44,11 @@ pub fn path_of(folder: str, address: str) -> str {
             i += 1
         }
     }
-    tidy(std.text.from_utf8_lossy(out.view_of()))
+    joined(if drive_path(folder) { folder.clone() } else { "/" },std.text.from_utf8_lossy(out.view_of()))
 }
 
 priv fn hex(b: u8) -> u32 {
     if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { 16 }
-}
-
-/// A path without `.` and `..`.
-priv fn tidy(path: str) -> str {
-    let parts: Vec<str> = []
-    for p in path.split("/") {
-        if p == "" || p == "." { continue }
-        if p == ".." { parts.truncate(parts.len().saturating_sub(1)) } else { parts.push(p.clone()) }
-    }
-    let out = ""
-    for p in parts {
-        out.push("/")
-        out.push(p)
-    }
-    if out.len() == 0 { "/" } else { out }
 }
 
 /// The boxes of the items in `from..to`, with their sizes.
@@ -119,7 +104,8 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
         let root=if rooted && astro { "$project/public" } else { room.folder.clone() }
         let path=path_of(root,relative)
         let grant=if !rooted && project!="" { project.clone() } else { root.clone() }
-        let inside=grant.starts_with("/") && grant!="/" && path.starts_with("$grant/")
+        let prefix=if grant.ends_with("/") { grant.clone() } else { "$grant/" }
+        let inside=absolute(grant) && grant!="/" && path.starts_with(prefix)
         blocked = !inside || path.contains("\u{0}") || is_far(relative)
         // Never canonicalize the document-controlled public directory through a link.
         if !blocked && project=="" {

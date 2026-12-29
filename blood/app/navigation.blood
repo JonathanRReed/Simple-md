@@ -179,8 +179,14 @@ fn destination(folder: str,url: str) -> str {
     if raw.starts_with("//") { return "" }
     let end=0u64
     while end<raw.len() && raw.byte(end)!=35 && raw.byte(end)!=63 { end+=1 }
-    if raw[0..end].contains(":") { return "" }
-    let path=joined(folder,unescaped(raw[0..end].clone()))
+    let local=unescaped(raw[0..end].clone())
+    if page.drive_path(folder) && url.starts_with("file:///") && local.starts_with("/") {
+        local=local[1..local.len()].clone()
+        if !page.drive_path(local) { return "" }
+    }
+    if raw[0..end].contains(":") && !(page.drive_path(folder) && page.drive_path(local)) { return "" }
+    let path=page.joined(folder,local)
+    if page.drive_path(folder) && !path.starts_with(folder[0..2]) { return "${display_path(path)}${raw[end..raw.len()]}" }
     let from=folder.split("/")
     let to=path.split("/")
     let common=0u64

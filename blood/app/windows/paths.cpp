@@ -2,11 +2,11 @@
 #include <atomic>
 
 extern "C" u32 sm_allowed(const u8 *root, size_t n, const u8 *name, size_t m) {
-    auto file = same_volume(wide(name, m));
+    auto file = wide(name, m);
     auto pos = file.rfind('/');
-    if (file.empty() || !pos || pos + 1 == file.size() || file.substr(pos) == L"/." || file.substr(pos) == L"/..")
+    if (!local(file) || !pos || pos + 1 == file.size() || file.substr(pos) == L"/." || file.substr(pos) == L"/..")
         return 0;
-    auto base = directory(same_volume(wide(root, n))), parent = directory(file.substr(0, pos));
+    auto base = directory(wide(root, n)), parent = directory(parent_of(file));
     return base.size() > 3 && (parent == base || parent.find(base + L"/") == 0);
 }
 extern "C" u64 smt_real_folder(const u8 *folder, u64 n, u8 *out, u64 cap) {
@@ -15,15 +15,15 @@ extern "C" u64 smt_real_folder(const u8 *folder, u64 n, u8 *out, u64 cap) {
     HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return 0;
-    auto dir = final_path(h);
+    auto dir = final_path(h,path);
     CloseHandle(h);
-    return dir.empty() ? 0 : copy_bytes(utf8(dir.data() + 2, dir.size() - 2), out, cap);
+    return dir.empty() ? 0 : copy_bytes(utf8(dir.data(), dir.size()), out, cap);
 }
 // Open only regular files below the folder chosen by the reader. A missing
 // link is distinct from a target the app deliberately skipped.
 static int64_t target(wstring base, wstring relative, u8 *out, size_t cap, bool context) {
     auto dir = directory(base);
-    if (dir.empty() || relative.empty() || !local(L"/" + relative))
+    if (dir.empty() || relative.empty() || !relative_name(relative))
         return -2;
     size_t at = 0;
     while (at < relative.size()) {
@@ -33,7 +33,7 @@ static int64_t target(wstring base, wstring relative, u8 *out, size_t cap, bool 
             return -2;
         if (part != L".") {
             if (part.back() == '.') return -2;
-            base += L"/" + part;
+            base = child_prefix(base) + part;
             DWORD flags = GetFileAttributesW(base.c_str());
             if (flags == INVALID_FILE_ATTRIBUTES) {
                 auto e = GetLastError();
@@ -44,7 +44,7 @@ static int64_t target(wstring base, wstring relative, u8 *out, size_t cap, bool 
             if (slash != wstring::npos && !(flags & FILE_ATTRIBUTE_DIRECTORY))
                 return -2;
             if (slash == wstring::npos && (flags & FILE_ATTRIBUTE_DIRECTORY))
-                return context && directory(base).find(dir + L"/") == 0 ? 2 : -2;
+                return context && directory(base).find(child_prefix(dir)) == 0 ? 2 : -2;
         }
         if (slash == wstring::npos) break;
         at = slash + 1;
@@ -57,7 +57,7 @@ static int64_t target(wstring base, wstring relative, u8 *out, size_t cap, bool 
     int64_t result = -2;
     if (GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, &info) &&
         !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
-        final_path(h).find(dir + L"/") == 0) {
+        final_path(h,base).find(child_prefix(dir)) == 0) {
         DWORD bytes;
         if (!cap) result = context ? 1 : 0;
         else if (info.nNumberOfLinks == 1 && !info.nFileSizeHigh && info.nFileSizeLow < cap &&
@@ -109,8 +109,8 @@ extern "C" int32_t sm_stdin_chunk(u8 *out, size_t cap) {
 extern "C" u64 sm_relative(const u8 *path, size_t n, u8 *out, size_t cap) {
     auto file = wide(path, n);
     if (!local(file)) return 0;
-    auto limit = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
-    for (auto pos = file.rfind('/'); pos; pos = file.rfind('/', pos - 1)) {
+    auto limit = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    for (auto pos = file.rfind('/'); pos != wstring::npos && pos >= 2; pos = file.rfind('/', pos - 1)) {
         auto folder = file.substr(0, pos);
         DWORD a = GetFileAttributesW((folder + L"/.git").c_str());
         if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT))
@@ -121,12 +121,9 @@ extern "C" u64 sm_relative(const u8 *path, size_t n, u8 *out, size_t cap) {
 }
 extern "C" u64 sm_file_url(const u8 *data, size_t n, u8 *out, size_t cap) {
     if (!local(wide(data,n))) return 0;
-    wchar_t cwd[32768];
-    auto len = GetCurrentDirectoryW(32768,cwd);
-    if (len<3 || len>=32768 || cwd[1]!=L':') return 0;
-    string url = "file:///" + utf8(cwd,2);
+    string url = "file:///" + string((const char *)data,2);
     static const char digits[] = "0123456789ABCDEF";
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 2; i < n; ++i) {
         int c = data[i];
         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("/-._~", c))
             url += char(c);

@@ -1,6 +1,7 @@
 // c++ -std=c++17 app/proof/windows_find.cpp -o build/windows-find
 // Run the Windows field handlers with an ASCII clipboard and no window.
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>

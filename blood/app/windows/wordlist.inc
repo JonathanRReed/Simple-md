@@ -13,11 +13,8 @@ struct WordList {
         wchar_t name[32768];
         DWORD n=GetEnvironmentVariableW(L"SIMPLEMD_BLOOD_WORDLIST",name,32768);
         if (!n || n>=32768) return;
-        wstring file(name,n);
-        std::replace(file.begin(),file.end(),L'\\',L'/');
-        if (file.size()>2 && file[1]==':' && iswalpha(file[0]) && local(file.substr(2))) {
-            if (GetDriveTypeW((file.substr(0,2)+L"\\").c_str())!=DRIVE_FIXED) return;
-        } else if (!local(file)) return;
+        auto file=drive_name(wstring(name,n));
+        if (file.empty() || GetDriveTypeW((file.substr(0,2)+L"\\").c_str())!=DRIVE_FIXED) return;
         HANDLE h=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
                              FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if (h==INVALID_HANDLE_VALUE) return;

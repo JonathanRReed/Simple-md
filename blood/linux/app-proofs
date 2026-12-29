@@ -38,7 +38,7 @@ chart large printed run cli_export export_details github_writing github_articles
 daily_static daily_formulas daily_mdx mdx_writing install_command import_settings scheme_open sidebar_frames
 daily_web night_clip night_desktop night_edit night_ex night_find night_fonts night_format night_launch
 night_motion night_navigation night_offer night_quick night_screen night_side night_source
-night_spelling night_tabs night_tracks night_vim night_vim_keys
+night_spelling night_tabs night_tracks night_vim night_vim_keys volumes split_actions split_tabs
 """.split()
 
 

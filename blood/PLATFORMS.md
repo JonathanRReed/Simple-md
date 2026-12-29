@@ -5,7 +5,7 @@ edits in memory. Neither can save a note, recover a draft or watch a file.
 An image attachment, an export and changes to the preferences can write
 files. Undoing an image insertion leaves the attachment on disk.
 
-The Windows build has run **only under Wine 9 on Linux**. Both packages
+GitHub runs the Windows package on a Windows runner. Both packages
 are unsigned. Unpacking them leaves the desktop settings alone.
 You can choose Launch at Login and the default app in General. The
 editor opens at 860 by 700 points unless the profile has a saved size.
@@ -58,6 +58,25 @@ desktop recent list. System dictionary lookup, automatic correction and the Mac 
 are unavailable. The tray, portal handoff to a mail app,
 assistive devices, real monitor changes and physical printing need checks
 on the intended desktop. No message went out.
+
+## Windows paths
+
+Keep the drive letter and use forward slashes in the app, including the
+paths in recents, pins and reopened tabs. For example, `D:/Notes/Plan.md`
+and `C:/Notes/Plan.md` are separate notes. Use `page.absolute(path)` to
+check a path and `page.joined(folder, path)` to resolve a relative link.
+The root of a drive is `D:/`. A parent step at the root stays there.
+
+At the Windows boundary, `local_path` accepts a full path and `display_path`
+uses backslashes for display and copying. A relative command argument
+starts in the caller's working directory. For old entries without a drive,
+`stored_path` uses the system drive only if the file exists there. Otherwise
+the app drops the entry. Network shares such as `//server/share` and
+drive-relative names such as `D:Plan.md` are unsupported.
+
+One change still belongs in the saving code. In `pkg/store/save.blood`,
+`folder("C:/note.md")` returns `C:`, which means the current folder on
+that drive. The saving code must return `C:/` for a file at the root.
 
 ## Windows under Wine
 

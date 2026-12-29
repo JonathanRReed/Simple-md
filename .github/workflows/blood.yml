@@ -95,6 +95,8 @@ jobs:
         run: |
           ./linux/check-services
           ./linux/check-controls
+          cc app/proof/linux_find.c $(pkg-config --cflags --libs glib-2.0 icu-i18n) -o build/linux-find
+          ./build/linux-find
       - name: Upload Linux package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -289,6 +291,7 @@ jobs:
           ./windows/emit-app
           ./windows/build
           ./windows/package build/simplemd.exe
+          x86_64-w64-mingw32-g++ -std=c++17 -static app/proof/windows_find.cpp -o build/windows-find.exe
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -static windows/services.cpp -o build/services.exe \
             -lshell32 -lole32 -luuid -lshlwapi
           x86_64-w64-mingw32-g++ -std=c++17 -I"$MINGW_CURL/include" -Wall -Werror -static \
@@ -305,6 +308,7 @@ jobs:
             blood/build/SimpleMD-Blood-Wine.zip
             blood/build/services.exe
             blood/build/provider.exe
+            blood/build/windows-find.exe
 
   windows-proofs:
     name: Windows headless proofs ${{ matrix.shard }}
@@ -362,6 +366,9 @@ jobs:
           if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
           $status = 0
           if ('${{ matrix.shard }}' -eq '1/3') {
+            Write-Host '=== windows-find.exe ==='
+            & '.\build\windows-find.exe'
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAIL windows-find.exe ($LASTEXITCODE)"; $status = 1 }
             Write-Host '=== windows/services.exe ==='
             $env:SIMPLEMD_BLOOD_TEST_SERVICES = '1'
             & '.\build\services.exe'

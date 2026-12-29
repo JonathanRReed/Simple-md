@@ -197,6 +197,7 @@ fn Picker.filter(mut p: Picker) {
     p.selected = 0
     p.rows.clear()
     let q = p.query.trim().lower()
+    if std.os.target_os()==2u8 && p.kind==QUICK { q=q.replace("\\","/") }
     let tokens=q.split(" ")
     let scores: Vec<u64> = []
     for x in p.items {
@@ -771,7 +772,7 @@ fn quick_parent(path:str,roots:[str],home:str="") -> str {
             units+=if ch.to_u64()>65535 { 2 } else { 1 }
             if units<=30 { prefix.push_char(ch) }
         }
-        if units<=66 { return label.clone() }
+        if units<=66 { return display_path(label.clone()) }
         let end=label.len()
         let left=36u64
         while end>0 && left!=0 {
@@ -782,11 +783,11 @@ fn quick_parent(path:str,roots:[str],home:str="") -> str {
             end=at
             left-=size
         }
-        return "${prefix}…${label[end..label.len()]}"
+        return display_path("${prefix}…${label[end..label.len()]}")
     }
-    if home.starts_with("/") && home!="/" {
+    if page.absolute(home) && home!="/" {
         if folder==home { return "~" }
-        if folder.starts_with("$home/") { return "~${folder[home.len()..folder.len()]}" }
+        if folder.starts_with("$home/") { return display_path("~${folder[home.len()..folder.len()]}") }
     }
     name_of(folder)
 }

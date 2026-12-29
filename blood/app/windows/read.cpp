@@ -32,17 +32,7 @@ static HANDLE reader(const char *p, size_t n, bool follow = false) {
     if (!n || n > 32767 || memchr(p, 0, n))
         return INVALID_HANDLE_VALUE;
     auto path = wide(p, n);
-    std::replace(path.begin(), path.end(), L'\\', L'/');
-    // The app uses slash paths. Accept local files on the current drive.
-    if (path.size() >= 3 && path[1] == ':' && path[2] == '/' && iswalpha(path[0])) {
-        wchar_t cwd[32768];
-        DWORD cn = GetCurrentDirectoryW(32768, cwd);
-        if (cn < 3 || cn >= 32768 || towupper(path[0]) != towupper(cwd[0]))
-            return INVALID_HANDLE_VALUE;
-        path.erase(0, 2);
-    }
-    if (path.empty() || path.find(L':') != wstring::npos || path.find(L"//") == 0)
-        return INVALID_HANDLE_VALUE;
+    if (!local(path)) return INVALID_HANDLE_VALUE;
     DWORD attrs = GetFileAttributesW(path.c_str());
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
         SetLastError(ERROR_DIRECTORY);
@@ -88,14 +78,12 @@ int smd_reader(const char *p, size_t n, int follow, Identity *id, char *out, siz
     }
     // The display name can be an alias. Resolve the opened handle so
     // image insertion and local-link checks use its actual directory.
-    auto real = final_path(h);
-    wchar_t current[32768];
-    auto cwd = GetCurrentDirectoryW(32768, current);
-    if (real.size() < 4 || cwd < 3 || cwd >= 32768 || towupper(real[0]) != towupper(current[0])) {
+    auto real = final_path(h,wide(p,n));
+    if (real.empty()) {
         CloseHandle(h);
         return -7;
     }
-    auto resolved = utf8(real.data()+2, real.size()-2);
+    auto resolved = utf8(real.data(),real.size());
     if (resolved.empty() || resolved.size() >= cap) {
         CloseHandle(h);
         return -8;
@@ -167,8 +155,8 @@ u64 sm_cwd(u8 *out, size_t cap) {
     DWORD n = GetCurrentDirectoryW(32768, path);
     if (n < 3 || n >= 32768 || path[1] != ':')
         return 0;
-    auto s = utf8(path, n);
-    std::replace(s.begin(), s.end(), '\\', '/');
+    auto here = drive_name(wstring(path,n));
+    auto s = utf8(here.data(),here.size());
     if (s.size() > cap)
         return 0;
     memcpy(out, s.data(), s.size());
@@ -196,11 +184,11 @@ extern "C" u64 sm_config_target(const u8 *path, size_t n, u8 *out, size_t cap) {
         if (h == INVALID_HANDLE_VALUE) return 0;
         Identity info;
         bool ok = identify(h,&info) && info.links == 1 && info.size < 1000000;
-        auto real = same_volume(final_path(h));
+        auto real = final_path(h,name);
         CloseHandle(h);
         if (!ok || real.empty()) return 0;
-        auto home = env_local(L"HOME");
-        if (home.empty()) home = env_local(L"USERPROFILE");
+        auto home = environment_path(L"HOME");
+        if (home.empty()) home = environment_path(L"USERPROFILE");
         auto legacy = home + L"/.config/simplemd/";
         if (!home.empty() && !_wcsnicmp(real.c_str(),legacy.c_str(),legacy.size())) return 0;
         return copy_bytes(utf8(real.data(),real.size()),out,cap);

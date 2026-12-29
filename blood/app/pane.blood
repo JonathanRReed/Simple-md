@@ -403,6 +403,10 @@ fn Pane.draw_find(mut p: Pane, all: page.Rect, ink: u32, muted: u32) needs { pag
 pub fn name_of(path: str) -> str {
     let dir = folder_of(path)
     if dir == "." { return path.clone() }
+    if page.drive_path(dir) && dir.len()==3 {
+        if path.len()==3 { return dir[0..2].clone() }
+        return path[3..path.len()].clone()
+    }
     path[if dir == "/" { 1 } else { dir.len() + 1 }..path.len()].clone()
 }
 

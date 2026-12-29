@@ -8,12 +8,12 @@ static char *rules_file(const wstring &file, DWORD limit, size_t &size) {
     HANDLE h=CreateFileW(file.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
                          nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if (h==INVALID_HANDLE_VALUE) return nullptr;
-    auto full=final_path(h);
+    auto full=final_path(h,file);
     BY_HANDLE_FILE_INFORMATION info;
     char *data=nullptr;
     if (GetFileType(h)==FILE_TYPE_DISK && GetFileInformationByHandle(h,&info) &&
         !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) &&
-        !info.nFileSizeHigh && info.nFileSizeLow && info.nFileSizeLow<=limit && full.size()==file.size()+2 && full.substr(2)==file) {
+        !info.nFileSizeHigh && info.nFileSizeLow && info.nFileSizeLow<=limit && full==file) {
         data=(char *)malloc(info.nFileSizeLow+1);
         DWORD got;
         if (data && ReadFile(h,data,info.nFileSizeLow,&got,nullptr) && got==info.nFileSizeLow) {
@@ -32,8 +32,9 @@ static char *rules_file(const wstring &file, DWORD limit, size_t &size) {
 // Never invoke a command in a project. Inspect marker names and enumerate
 // ordinary local files only. Skip hidden folders, junctions and other volumes.
 static wstring project(wstring dir, bool &astro) {
-    auto limit = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
-    for (int i = 0; i < 32 && local(dir); ++i) {
+    auto limit = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    if (getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && limit.empty()) return {};
+    for (int i = 0; i < 32 && local(dir) && dir.size() > 3; ++i) {
         if (!limit.empty() && dir != limit && dir.find(limit + L"/") != 0) break;
         DWORD a = GetFileAttributesW(dir.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) break;
@@ -75,9 +76,10 @@ struct Walk {
     vector<wstring> names;
 
     bool gather(const wstring &dir, int depth, bool folders, const Ignore *parent=nullptr) {
-        if (!local(dir) || dir.find(L"/../") != wstring::npos || directory(dir).size() <= 3) return false;
+        if (!local(dir) || dir.find(L"/../") != wstring::npos || directory(dir).empty()) return false;
         WIN32_FIND_DATAW f;
-        HANDLE search = FindFirstFileW((dir + L"/*").c_str(), &f);
+        auto prefix_dir = child_prefix(dir);
+        HANDLE search = FindFirstFileW((prefix_dir + L"*").c_str(), &f);
         if (search == INVALID_HANDLE_VALUE) return false;
         size_t len=0;
         auto dir_bytes=utf8(dir.data(),dir.size());
@@ -92,7 +94,7 @@ struct Walk {
             if ((f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
                 (direction == INT_MIN || (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
                  f.dwReserved0 != IO_REPARSE_TAG_SYMLINK)) continue;
-            wstring name = f.cFileName, file = dir + L"/" + name;
+            wstring name = f.cFileName, file = prefix_dir + name;
             if (name.find_first_of(L"\r\n") != wstring::npos || file.size() > 2700) continue;
             auto ext = PathFindExtensionW(name.c_str());
             if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
@@ -109,9 +111,9 @@ struct Walk {
                     HANDLE h = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE |
                                            FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
                     if (h == INVALID_HANDLE_VALUE) continue;
-                    auto real = final_path(h);
+                    auto real = final_path(h,file);
                     CloseHandle(h);
-                    if (real.size() <= 2 || real.substr(2) != file) continue;
+                    if (real != file) continue;
                 }
                 names.push_back(file);
             }
@@ -161,7 +163,7 @@ struct Walk {
             if (everywhere && left && !cancelled) {
                 send(18);
                 names.clear();
-                auto wguard=env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+                auto wguard=environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
                 auto guard_utf8=utf8(wguard.data(),wguard.size());
                 const char *sample=getenv("SIMPLEMD_BLOOD_TEST_SPOTLIGHT");
                 if (!guard_utf8.empty() && sample) {
@@ -169,7 +171,7 @@ struct Walk {
                     string path;
                     while (left && !cancelled && std::getline(rows,path)) {
                         --left;
-                        auto file=same_volume(wide(path.data(),path.size()));
+                        auto file=drive_name(wide(path.data(),path.size()));
                         if (file.empty()) continue;
                         auto norm=utf8(file.data(),file.size());
                         if (!search_candidate(norm.c_str(),guard_utf8.c_str())) continue;
@@ -190,7 +192,7 @@ struct Walk {
             }
             return send(7);
         }
-        auto dir = direction == 2 || direction == 3 ? paths : paths.substr(0, paths.rfind('/'));
+        auto dir = direction == 2 || direction == 3 ? paths : parent_of(paths);
         if (!gather(dir, 0, !direction || direction == 3)) return send(15, L"Could not read this folder.");
         std::sort(names.begin(), names.end(), earlier);
         size_t total = names.size(), i = std::lower_bound(names.begin(), names.end(), paths, earlier) - names.begin();
