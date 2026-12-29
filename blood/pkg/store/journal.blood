@@ -92,6 +92,16 @@ pub struct Record {
     priv body: Vec<u8>
 }
 
+// No valid source offset can have this value either.
+const TAKEN: u64 = std.u64.MAX - 1
+
+/// Mark the moment another program wrote an older version over words that were already saved.
+pub fn Record.taken(mut r: Record) {
+    let mark = std.bytes.Bytes.new()
+    for value in [TAKEN, 0, 0] { mark.push_u64_le(value) }
+    r.body.push_bytes(mark.view_of())
+}
+
 /// On the editing thread, copy only the inserted spans. Send in revision order.
 pub fn record(doc: text.Document, delta: text.Delta) -> Record fails { Problem } {
     if doc.source() != delta.source || doc.rev() != delta.rev || delta.is_empty() { fail .Sequence }

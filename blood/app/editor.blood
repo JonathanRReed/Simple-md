@@ -853,6 +853,7 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
             continue
         } }
         let torn = draft.torn
+        let _ = try draft.bring_back()
         let identical = false
         if draft.disk is .Ok(f) {
             let raw: Vec<u8> = []

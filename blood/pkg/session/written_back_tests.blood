@@ -1,0 +1,120 @@
+namespace session
+
+priv enum Event { User(str), Program(str), Undo, Mine, Theirs }
+
+/// The user's next text, typed and saved.
+priv fn write_own(mut s: Session, w: Workers, next: str, now: u64) needs { store.Disk } fails { store.Problem, text.Refused } {
+    let old = std.text.from_utf8_lossy(s.text().bytes(0,s.text().len()))
+    let _ = s.apply(.Edit { changes: store.changes(old,next), kind: .Other, after: .None },now)?
+    assert s.save(w,now+1,"") && s.receive_now(w) && s.saved()
+}
+
+/// What the recovery folder gives back after the steps and a quit.
+priv fn after_quit(steps: [Event]) -> Option<str> needs { store.Disk, std.sys.Fs, std.sys.Env } fails { store.Problem, std.sys.IoError, std.Malformed, text.Refused } {
+    let td = std.r#test.TempDir.with_prefix("written-back")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let root = std.r#test.TempDir.path(td)
+    let path = "$root/note.md"
+    std.sys.write_text(path,"top\n\nend\n")?
+    let w = Workers.new()
+    defer w.close()?
+    let s = open("$root/log",.Some(store.open(path)?),false,w)?
+    defer s.close()
+    let now = 0u64
+    for step in steps {
+        now += 5000
+        match step {
+            .User(next) => write_own(mut s,w,next,now)?
+            .Program(next) => {
+                std.sys.write_text(path,next)?
+                assert s.check_disk(w)
+                answer(mut s,w,now)?
+                assert s.incoming is .None && s.saved() && s.text().bytes(0,s.text().len()) == std.bytes.of_str(next)
+            }
+            .Undo => { let _ = s.apply(.Undo,now)?; assert s.incoming is .Some(_) }
+            .Mine => { let _ = s.choose(false,now)?; assert s.save(w,now+1,"") && s.receive_now(w) && s.saved() }
+            .Theirs => { let _ = s.choose(true,now)?; assert s.saved() }
+        }
+    }
+    let last = std.sys.Fs.read_text(path)?
+    w.finish()
+    w.drain()?
+    s.check_closed(w)?
+    let logs = store.drafts("$root/log")?
+    if logs.is_empty() { return .None }
+    assert logs.len() == 1
+    let draft = store.recover(logs[0])?
+    defer draft.close()?
+    draft.bring_back()?
+    assert !draft.torn && std.sys.Fs.read_text(path)? == last
+    .Some(std.text.from_utf8_lossy(draft.doc.text().bytes(0,draft.doc.text().len())))
+}
+
+/// A program reads the note, the user saves more words, and it writes its older text back.
+test "words that an older version took out of the file wait for the next start" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let mine = "top\nmy words\n\nend\n"
+        assert after_quit([.User("$mine"),.Program("$old")])? == .Some("$mine")
+        // What the program adds later stays, and so does what the user types later.
+        assert after_quit([.User("$mine"),.Program("$old"),.Program("${old}more\n")])? == .Some("${mine}more\n")
+        assert after_quit([.User("$mine"),.Program("$old"),.User("later\n$old")])? == .Some("later\n$mine")
+        // Twice in a row, in two places.
+        assert after_quit([.User("$mine"),.Program("$old"),.User("${old}below\n"),.Program("$old")])? == .Some("${mine}below\n")
+        // The words are at the same place as the program's own. Undo would show the same page.
+        assert after_quit([.User("$mine"),.Program("top\nother\n\nend\n")])? == .Some("$mine")
+        // Not the last text the program could have read, but an older one.
+        let steps: Vec<Event> = [.User("$mine")]
+        let long = mine.clone()
+        for i in 0..20 { long.push("line $i\n"); steps.push(.User(long.clone())) }
+        steps.push(.Program("$mine"))
+        assert after_quit(steps)? == .Some(long)
+    }
+}
+
+test "a program that knew the user's words, or an answer, leaves no draft" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let mine = "top\nmy words\n\nend\n"
+        assert after_quit([.User("$mine"),.Program("${mine}more\n")])? is .None
+        assert after_quit([.User("$mine"),.Program("top\nmy better words\n\nend\n")])? is .None
+        assert after_quit([.User("$mine"),.Program("$old"),.Undo,.Mine])? is .None
+        assert after_quit([.User("$mine"),.Program("$old"),.Undo,.Theirs])? is .None
+        // It takes back only its own text.
+        assert after_quit([.Program("${old}theirs\n"),.Program("$old")])? is .None
+        assert after_quit([.User("$mine"),.Program("${mine}theirs\n"),.Program("$mine")])? is .None
+    }
+}
+
+/// The program may have read any earlier text of this session, and may add a line of its own.
+@timeout(ms: 120000)
+test "after any history every word the user saved is in the file or in the draft" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let rng = 40127u64
+        let offered = 0u64
+        for round in 0u64..80 {
+            let steps: Vec<Event> = []
+            let texts: Vec<str> = ["top\n\nend\n"]
+            let words: Vec<str> = []
+            for i in 0..2+next(mut rng,30) {
+                let old = texts[texts.len()-1].clone()
+                let own = next(mut rng,3) > 0
+                let line = if own { "mine$i of the user\n" } else { "their$i of the program\n" }
+                // At the start of a random line.
+                let at = next(mut rng,old.len()+1)
+                while at > 0 && old.byte(at-1) != '\n' { at -= 1 }
+                let new = "${old[0..at]}$line${old[at..old.len()]}"
+                if own { words.push(line); steps.push(.User(new.clone())) } else { steps.push(.Program(new.clone())) }
+                texts.push(new)
+            }
+            let back = texts[next(mut rng,texts.len()-1)].clone()
+            if next(mut rng,3) == 0 { back.push("added at last\n") }
+            steps.push(.Program(back.clone()))
+            let draft = after_quit(steps)?
+            let shown = draft.clone() ?? back.clone()
+            if draft is .Some(_) { offered += 1 }
+            for word in words { if !shown.contains(word) { std.sys.Stdio.eprintln("round $round lost $word: $back"); assert false } }
+        }
+        assert offered > 40
+    }
+}

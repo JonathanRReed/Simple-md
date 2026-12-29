@@ -622,3 +622,39 @@ test "retire_stale_log rechecks the fingerprint under the lock before deleting" 
         retire_stale_log(log, .Some(fp2))?
     }
 }
+
+/// Undo past the moment has shown the user their words, so then nothing comes back.
+test "a marked record gives the words before it back, unless Undo already did" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-taken")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        for undone in [false, true] {
+            let doc = text.Document.open(std.bytes.of_str("﻿top\r\nmy words\r\nend\r\n"), text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            let log = {
+                let j = begin("$root/log", "", shot)?
+                defer j.close()?
+                let gone = record(doc, doc.replace(5, 15, "")?)?
+                gone.taken()
+                j.append([move gone])?
+                if undone {
+                    let undo = doc.undo() ?? { assert false; return }
+                    j.append([record(doc, undo.delta)?])?
+                    let redo = doc.redo() ?? { assert false; return }
+                    j.append([record(doc, redo.delta)?])?
+                }
+                let _ = j.flush()?
+                j.path.clone()
+            }
+            let draft = recover(log)?
+            defer draft.close()?
+            assert !draft.torn && draft.doc.text().bytes(0, 99) == b"top\r\nend\r\n"
+            draft.bring_back()?
+            let want: [u8] = if undone { b"top\r\nend\r\n" } else { b"top\r\nmy words\r\nend\r\n" }
+            assert draft.doc.text().file().bom && draft.doc.text().bytes(0, 99) == want
+        }
+    }
+}
