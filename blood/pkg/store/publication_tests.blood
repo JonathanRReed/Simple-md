@@ -514,16 +514,18 @@ test "folder lock is not inherited by children and cancelled save does not wait 
         std.sys.write_text(note, "before")?
         let base = open(note)?
 
-        // Acquire lock, spawn a background child that stays alive for 600 ms, then unlock.
-        // Because smd_lock_dir uses O_CLOEXEC (POSIX) / bInheritHandle=FALSE (Windows),
-        // the child must not inherit the lock handle.
+        // Acquire lock, spawn a background child that stays alive for 600 ms, then close the
+        // POSIX descriptor directly (without flock(LOCK_UN), matching a crash/exit) or release
+        // the Windows mutex. Because smd_lock_dir uses O_CLOEXEC (POSIX) / bInheritHandle=FALSE
+        // (Windows), the child must not inherit the lock handle.
         let held = Disk.lock_dir(dir)?
         if std.os.target_os() == 2u8 {
             run("cmd", ["/c", "start", "/b", "ping", "-n", "2", "127.0.0.1"])?
+            Disk.unlock_dir(held)
         } else {
             run("sh", ["-c", "sleep 0.6 </dev/null >/dev/null 2>&1 &"])?
+            assert Native.finish(held) == 0
         }
-        Disk.unlock_dir(held)
 
         let t0 = std.perf.now_ns()
         let held2 = Disk.lock_dir(dir)?
