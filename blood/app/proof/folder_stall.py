@@ -17,7 +17,7 @@ mirror = cache / hashlib.sha1(str(app).encode()).hexdigest()[:12]
 
 subprocess.run([app / "alone", "check", "app"], check=True)
 with candidate(mirror) as stage:
-    p = stage / "pkg/store/native/files.c"
+    p = stage / "pkg/store/native" / ("linux.c" if sys.platform == "linux" else "files.c")
     code = p.read_text()
     target = "int smd_sync(const char *s, size_t n) {"
     assert target in code
