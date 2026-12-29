@@ -41,7 +41,9 @@ struct Surface {
     u64 input = 0, submitted = 0;
     u32 kind = 0;
     std::deque<HostEvent> events;
-    vector<std::pair<u64, wstring>> tabs;
+    struct Tab { u64 id; wstring title; u32 flags=0; };
+    vector<Tab> tabs;
+    u64 focused=0;
     u64 selected = 0;
 };
 static std::map<u64, Surface> windows;
@@ -441,7 +443,7 @@ void sm_tabs(u64 host, u64 count, u64 selected, u32 back, u32 ink, u32 sidebar) 
         s->tabs.clear();
     }
 }
-void sm_tab(u64 host, u64 id, const u8 *path, size_t n, u32, const u8 *name, size_t len) {
+void sm_tab(u64 host, u64 id, const u8 *path, size_t n, u32 flags, const u8 *name, size_t len) {
     auto s = surface(host);
     if (!s || !s->hwnd)
         return;
@@ -449,10 +451,15 @@ void sm_tab(u64 host, u64 id, const u8 *path, size_t n, u32, const u8 *name, siz
     if (!len) title = title.substr(title.find_last_of(L"/\\") + 1);
     if (trace)
         fprintf(stderr, "tab %llu %llu\n", id, s->selected);
-    s->tabs.emplace_back(id, title.empty() ? L"Untitled" : title);
+    s->tabs.push_back({id,title.empty()?L"Untitled":std::move(title),flags});
     present(host);
 }
-void sm_tab_focus(u64, u64) {}
+void sm_tab_focus(u64 host,u64 id) {
+    if (auto s=surface(host); s && s->focused!=id) {
+        s->focused=id;
+        present(host);
+    }
+}
 void sm_select_tab(u64 host, u64 id) {
     if (auto s = surface(host))
         s->selected = id;
@@ -572,7 +579,7 @@ void sm_popup_show(u64 host, float x, float y) {
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
                     const u8 *names, size_t n, const u8 *, size_t, u32 section, u32 motion) {
     std::copy_n(values,std::min<size_t>(count,30),preferences);
-    std::wistringstream fonts(wide(names,n));
+    std::istringstream fonts(n?string((const char *)names,n):string());
     for (auto &name:font_names) { name.clear(); std::getline(fonts,name); }
     auto s=surface(active);
     if (!s || !s->hwnd) return;

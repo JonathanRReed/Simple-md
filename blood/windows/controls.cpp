@@ -1,8 +1,12 @@
 // Exercise the GDI painter on a memory DC. Never read the display.
 #include "window.cpp"
 #include <cassert>
+#ifndef BEFORE
+#include "../app/shared/settings_tests.h"
+#endif
 int main() {
 #ifndef BEFORE
+    check_panel_layout();
     offscreen=true;
     sm_status_menu(1,2,1,2);
     auto menu=status_popup();
@@ -48,8 +52,8 @@ int main() {
 #ifndef BEFORE
         s.back=back;
         s.ink=dark?0xeeeeec:0x272726;
-        s.tabs[0].second=L"North · Plan.md";
-        s.tabs[1].second=L"South · Plan.md";
+        s.tabs[0].title=L"North · Plan.md";
+        s.tabs[1].title=L"South · Plan.md";
         sm_toolbar(1,0,1,1);
         if (test==0) assert(!strip(s).compact);
         if (test==1) assert(strip(s).compact);
@@ -74,6 +78,9 @@ int main() {
         auto old=SelectObject(dc,image);
         paint(s,dc);
         GdiFlush();
+#ifndef BEFORE
+        if (test==3) check_panel_pixels((const uint32_t *)pixels,s.w,back,s.ink);
+#endif
         char file[80];
         snprintf(file,sizeof file,"wine-%s-%d-%dx%d.bgra",dark?"dark":"light",test,s.w,s.h);
         FILE *out=fopen(file,"wb");
@@ -84,6 +91,10 @@ int main() {
         DeleteDC(dc);
     }
 #ifndef BEFORE
+    s.tabs.resize(1);
+    assert(strip(s).count>=1);
+    const Setting *rows[12];
+    assert(setting_rows(0,rows,0)==8 && rows[7]->field==22);
     sm_search(1,1);
     sm_find_seed(1,(const u8 *)"pier",4);
     assert(sm_begin_search(1,0,0));

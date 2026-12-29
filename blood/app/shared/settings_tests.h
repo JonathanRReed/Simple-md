@@ -1,0 +1,40 @@
+// Renderers have different pixel formats but the same RGB byte order.
+static void check_panel_pixels(const uint32_t *pixels,int stride,unsigned back,unsigned ink) {
+    // The sample column sits between every label and control.
+    for (int i=0;i<8;i++)
+        assert((pixels[(173+i*35)*2*stride+398*2]&0xffffff)==back);
+    assert((pixels[173*2*stride+209*2]&0xffffff)==tint(back,ink,22));
+}
+static void check_panel_layout(void) {
+    uint32_t values[30]={0};
+    const Setting *rows[12];
+    SettingsPanel p={};
+    p.section=2;
+    int count=setting_rows(2,rows,0);
+    assert(count==12);
+    for (int height=260;height<=700;height++) {
+        p.cursor=0;
+        int visited=0;
+        do {
+            SettingsLayout l=settings_layout(&p,420,height,count,0);
+            assert(l.step>=32 && l.y>=6 && l.y+l.h<=height-6);
+            assert(l.first==visited);
+            for (int i=0;i<l.visible && visited<count;i++,visited++) {
+                int action=0,y=l.y+40+i*l.step;
+                for (int dy=0;dy<l.step;dy++) {
+                    assert(panel_hit(&p,l,rows,count,values,0,l.x+l.w-30,y+dy,&action)==PANEL_FIELD);
+                    assert(p.cursor==visited+1 && action==1);
+                    assert(panel_hit(&p,l,rows,count,values,0,l.x+l.w-186,y+dy,&action)==PANEL_FIELD);
+                    assert(p.cursor==visited+1 && action==-1);
+                }
+            }
+            if (visited<count) {
+                int action=0;
+                panel_hit(&p,l,rows,count,values,0,l.x+l.w/2+42,l.y+l.h-20,&action);
+                assert(p.cursor==visited+1);
+            }
+        } while (visited<count);
+        move_setting(&p,1,values,0);
+        assert(p.cursor==1 && settings_layout(&p,420,height,count,0).first==0);
+    }
+}

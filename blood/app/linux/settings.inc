@@ -46,53 +46,36 @@ static void settings_key(Controls *c,int key,int mods) {
     else if (key==13 || key==32 || ((key==0xf702 || key==0xf703) && opt->field<LOGIN_ROW))
         change_setting(c,opt,key==0xf702?-1:1);
 }
-static void settings(Controls *c, cairo_t *cr, int mx, int my) {
+typedef cairo_t PanelDraw;
+static void panel_box(cairo_t *cr,int x,int y,int w,int h,int radius,unsigned rgb) {
+    if (!radius) { box(cr,x,y,w,h,rgb); return; }
+    color(cr,rgb);
+    cairo_new_sub_path(cr);
+    cairo_arc(cr,x+w-radius,y+radius,radius,-G_PI_2,0);
+    cairo_arc(cr,x+w-radius,y+h-radius,radius,0,G_PI_2);
+    cairo_arc(cr,x+radius,y+h-radius,radius,G_PI_2,G_PI);
+    cairo_arc(cr,x+radius,y+radius,radius,G_PI,3*G_PI_2);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+}
+static void panel_text(cairo_t *cr,int x,int y,int w,int h,const char *s,unsigned rgb,int center) {
+    caption_align(cr,s,x,y+h/2,w,13,450,rgb,center?PANGO_ALIGN_CENTER:PANGO_ALIGN_LEFT);
+}
+static const char *panel_font(int i) { return fonts[i] && *fonts[i]?fonts[i]:NULL; }
+#include "../shared/settings.inc"
+static void settings(Controls *c,cairo_t *cr,int mx,int my) {
     const Setting *rows[12];
     int count=setting_rows(c->sheet.section,rows,default_state);
-    int w=MIN(440,c->width-24),step=CLAMP((c->height-62)/12,18,35);
-    int x=(c->width-w)/2,y=MAX(6,(c->height-48-step*12)/2);
-    int h=panel_height(&c->sheet,48+step*count,g_get_monotonic_time()/1000);
+    SettingsLayout l=settings_layout(&c->sheet,c->width,c->height,count,g_get_monotonic_time()/1000);
     if (cr) {
-        panel(cr,c,x,y,w,h);
-        cairo_save(cr);
-        cairo_rectangle(cr,x,y,w,h);
-        cairo_clip(cr);
-        for (int i=0;i<4;i++)
-            caption_align(cr,sections[i],x+i*(w-40)/4,y+21,(w-40)/4,13,600,c->sheet.section==i?c->accent:c->ink,PANGO_ALIGN_CENTER);
-        caption(cr,"×",x+w-30,y+20,26,20,400,c->muted);
-    } else if (mx<x || mx>=x+w || my<y || my>=y+h || (my<y+40 && mx>=x+w-40)) {
-        c->settings=false;
-        return;
-    } else if (my<y+40) {
-        section(c,CLAMP((mx-x)*4/(w-40),0,3));
+        paint_settings(cr,&c->sheet,l,rows,count,prefs,default_state,c->back,c->ink,c->accent);
         return;
     }
-    for (int i=0;i<count;i++) {
-        const Setting *opt=rows[i];
-        int field=opt->field,val=setting_value(field,prefs,default_state),row=y+40+i*step;
-        int font=field==10?0:field==18?1:field==19?2:-1;
-        bool disabled=setting_disabled(field,prefs,default_state);
-        const char *text=NULL;
-        char number[24];
-        if (opt->max) {
-            snprintf(number,sizeof number,"%d%s",val+opt->base,opt->suffix);
-            text=number;
-        } else if (font>=0 && fonts[font] && *fonts[font]) text=fonts[font];
-        else if (val<6) text=opt->values[val];
-        if (cr) {
-            if (!(i%2)) box(cr,x+8,row,w-16,step,c->bar);
-            if (c->sheet.cursor==i+1) box(cr,x+8,row+2,3,step-4,c->accent);
-            caption(cr,opt->label,x+18,row+step/2,w-210,13,450,disabled?c->muted:c->ink);
-            if (!disabled && field!=DEFAULT_ROW) {
-                caption(cr,"‹",x+w-185,row+step/2,20,17,500,c->accent);
-                caption(cr,"›",x+w-34,row+step/2,20,17,500,c->accent);
-            }
-            caption(cr,text?text:"",x+w-162,row+step/2,126,13,550,disabled?c->muted:c->accent);
-        } else if (!disabled && my>=row && my<row+step) {
-            c->sheet.cursor=i+1;
-            if (font>=0 && mx>=x+w-162 && mx<x+w-38) {font_choice(field);return;}
-            change_setting(c,opt,mx<x+w-162?-1:1);
-        }
+    int action=0;
+    switch (panel_hit(&c->sheet,l,rows,count,prefs,default_state,mx,my,&action)) {
+        case PANEL_CLOSE: c->settings=false; break;
+        case PANEL_SECTION: section(c,action); break;
+        case PANEL_FONT: font_choice(rows[c->sheet.cursor-1]->field); break;
+        case PANEL_FIELD: change_setting(c,rows[c->sheet.cursor-1],action); break;
     }
-    if (cr) cairo_restore(cr);
 }

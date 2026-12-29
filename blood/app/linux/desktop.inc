@@ -249,18 +249,22 @@ static void box(cairo_t *cr, int x, int y, int w, int h, unsigned rgb) {
     cairo_rectangle(cr, x, y, w, h);
     cairo_fill(cr);
 }
-static void caption_align(cairo_t *cr, const char *s, int x, int y, int width, int size, int weight, unsigned ink, PangoAlignment align) {
-    if (width < 1) return;
+static PangoLayout *caption_layout(cairo_t *cr,const char *s,int size,int weight) {
     PangoLayout *p = label(cr, size, weight, 0);
     PangoFontDescription *d = pango_font_description_copy(pango_layout_get_font_description(p));
     pango_font_description_set_family(d, "Inter, Noto Sans");
     pango_layout_set_font_description(p, d);
     pango_font_description_free(d);
     pango_layout_set_text(p, s, -1);
+    pango_layout_set_single_paragraph_mode(p, TRUE);
+    return p;
+}
+static void caption_align(cairo_t *cr, const char *s, int x, int y, int width, int size, int weight, unsigned ink, PangoAlignment align) {
+    if (width < 1) return;
+    PangoLayout *p=caption_layout(cr,s,size,weight);
     pango_layout_set_width(p, width * PANGO_SCALE);
     pango_layout_set_alignment(p, align);
     pango_layout_set_ellipsize(p, PANGO_ELLIPSIZE_END);
-    pango_layout_set_single_paragraph_mode(p, TRUE);
     int h;
     pango_layout_get_pixel_size(p, NULL, &h);
     color(cr, ink);
@@ -271,12 +275,34 @@ static void caption_align(cairo_t *cr, const char *s, int x, int y, int width, i
 static void caption(cairo_t *cr, const char *s, int x, int y, int width, int size, int weight, unsigned ink) {
     caption_align(cr, s, x, y, width, size, weight, ink, PANGO_ALIGN_LEFT);
 }
+#include "settings.inc"
+static void menu_bar(cairo_t *cr,Controls *c) {
+    if (!nmenus) return;
+    PangoLayout *titles[G_N_ELEMENTS(menus)];
+    int total=0,heights[G_N_ELEMENTS(menus)];
+    for (int i=0;i<nmenus;i++) {
+        Menu *m=menus+i;
+        const char *name=!i?"SimpleMD":m==recent_menu?"Recent":m->title;
+        titles[i]=caption_layout(cr,name,13,i?450:650);
+        pango_layout_get_pixel_size(titles[i],&m->width,&heights[i]);
+        total+=m->width;
+    }
+    int gap=CLAMP((c->width-total-8)/nmenus,4,18),x=4;
+    for (int i=0;i<nmenus;i++) {
+        Menu *m=menus+i;
+        m->x=x;
+        m->width+=gap;
+        if (c->menu==m) panel_box(cr,x,2,m->width,28,5,c->back);
+        color(cr,c->ink);
+        cairo_move_to(cr,x+gap/2,16-heights[i]/2);
+        pango_cairo_show_layout(cr,titles[i]);
+        g_object_unref(titles[i]);
+        x+=m->width;
+    }
+}
 static void panel(cairo_t *cr, Controls *c, int x, int y, int w, int h) {
-    cairo_set_source_rgba(cr, 0, 0, 0, .13);
-    cairo_rectangle(cr, x - 1, y + 2, w + 3, h + 3);
-    cairo_fill(cr);
-    box(cr, x - 1, y - 1, w + 2, h + 2, c->muted);
-    box(cr, x, y, w, h, c->back);
+    panel_box(cr,x-1,y-1,w+2,h+2,9,tint(c->back,c->ink,22));
+    panel_box(cr,x,y,w,h,8,c->back);
 }
 static void draw_menu(cairo_t *cr, Controls *c) {
     int x = c->left, y = c->top;
@@ -284,24 +310,23 @@ static void draw_menu(cairo_t *cr, Controls *c) {
     for (int i = 0; i < c->rows; i++) {
         Item it = g_array_index(c->menu->items, Item, c->scroll + i);
         int row = y + 4 + i * 27;
-        if (c->hover == i) box(cr, x + 4, row, 302, 27, c->bar);
+        if (c->hover == i) panel_box(cr,x+4,row,302,27,5,tint(c->back,c->accent,14));
         if (it.on) caption(cr, "✓", x + 7, row + 13, 16, 13, 600, c->accent);
         caption(cr, it.label, x + 25, row + 13, 180, 13, 450, it.enabled ? c->ink : c->muted);
         if (it.key && it.key < 127) {
             char text[40];
-            snprintf(text, sizeof text, "%s%s%s%c", it.mods & 1 ? "Ctrl+" : "", it.mods & 4 ? "Alt+" : "",
+            snprintf(text, sizeof text, "%s%s%s%c", it.mods & 9 ? "Ctrl+" : "", it.mods & 4 ? "Alt+" : "",
                      it.mods & 2 ? "Shift+" : "", g_ascii_toupper(it.key));
-            caption(cr, text, x + 206, row + 13, 98, 11, 400, c->muted);
+            caption_align(cr,text,x+202,row+13,94,12,400,c->muted,PANGO_ALIGN_RIGHT);
         }
     }
     int total = c->menu->items->len;
     if (total > c->rows)
         box(cr, x + 305, y + 4 + c->scroll * c->rows * 27 / total, 3, c->rows * c->rows * 27 / total, c->muted);
 }
-#include "settings.inc"
 #include "search.inc"
 static TabLayout strip(Controls *c) {
-    int index=0,tabs=c->side || c->tabs->len==1?0:(int)c->tabs->len;
+    int index=0,tabs=c->side?0:(int)c->tabs->len;
     for (int i=0;i<tabs;i++) if (g_array_index(c->tabs,Tab,i).id==c->selected) index=i;
     TabLayout l=tab_layout(c->width,tabs,index,c->first,c->toolbar);
     c->first=l.first;
@@ -335,18 +360,7 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
     c->accent = dark ? 0x98caff : 0x225e96;
     if (!c->zen) {
         box(cr, 0, 0, width, bar(c), c->bar);
-        int x = 7;
-        for (int i = 0; i < nmenus; i++) {
-            Menu *m = menus + i;
-            const char *name = i == 0 ? "SimpleMD" : !strcmp(m->title, "Open Recent") ? "Recent" : m->title;
-            m->x = x;
-            m->width = strlen(name) * 7 + 20;
-            if (x + m->width <= width) {
-                if (c->menu == m) box(cr, x, 3, m->width, 26, c->back);
-                caption(cr, name, x + 8, 16, m->width - 8, 13, i ? 450 : 650, c->ink);
-            }
-            x += m->width;
-        }
+        menu_bar(cr,c);
         if (bar(c) > 32) {
             TabLayout l=strip(c);
             int w=l.width,count=l.count;
@@ -354,21 +368,21 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
                 if (l.compact && i!=c->mode) continue;
                 int left=l.modes+(l.compact?0:mode_edges[i]);
                 int space=l.compact?108:mode_edges[i+1]-mode_edges[i];
-                if (i==c->mode) box(cr,left,35,space,27,c->back);
-                caption(cr,mode_labels[i],left+7,49,space-9,12,i==c->mode?600:450,
-                        !i || c->writable?c->ink:c->muted);
+                if (i==c->mode) panel_box(cr,left,35,space,28,5,c->back);
+                caption_align(cr,mode_labels[i],left,49,space-(l.compact?16:0),13,450,
+                              !i || c->writable?c->ink:c->muted,PANGO_ALIGN_CENTER);
                 if (l.compact) caption(cr,"⌄",left+91,49,16,12,500,c->ink);
             }
             for (int i = c->first; i < MIN((int)c->tabs->len, c->first + count); i++) {
                 Tab t = g_array_index(c->tabs, Tab, i);
                 int left = (i - c->first) * w;
                 bool chosen = t.id == c->selected;
-                if (chosen) box(cr, left + 2, 32, w - 4, 34, c->back);
+                if (chosen) panel_box(cr,left+3,35,w-6,28,5,c->back);
                 caption(cr, t.name, left + 12, 49, w - 40, 13, chosen ? 600 : 450,
                         t.id == c->focused ? c->accent : c->ink);
-                caption(cr, t.flags & 1 ? "●" : t.flags & 2 ? "◆" : "×", left + w - 23, 49, 20, 13, 400, c->muted);
+                caption_align(cr,t.flags&1?"●":t.flags&2?"◆":"×",left+w-30,49,26,14,400,c->muted,PANGO_ALIGN_CENTER);
             }
-            caption(cr, "+", l.modes - 26, 49, 24, 18, 450, c->ink);
+            caption_align(cr,"+",l.modes-32,49,32,18,450,c->ink,PANGO_ALIGN_CENTER);
         }
     }
     if (c->searching) search_bar(c, cr, 0, 0);

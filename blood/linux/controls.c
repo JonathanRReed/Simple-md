@@ -4,6 +4,9 @@
 void sm_wake(void) {}
 uint64_t sm_key(void) { return 1; }
 void sml_refresh(uint64_t host) {}
+#ifndef BEFORE
+#include "../app/shared/settings_tests.h"
+#endif
 int main(void) {
     sm_start(0);
     sm_attach(1);
@@ -46,6 +49,10 @@ int main(void) {
         cairo_scale(cr,2,2);
         box(cr,0,0,w,h,back);
         sml_controls(1,cr,w,h);
+#ifndef BEFORE
+        cairo_surface_flush(image);
+        if (test==3) check_panel_pixels((const uint32_t *)cairo_image_surface_get_data(image),w*2,back,ink);
+#endif
         char file[64];
         snprintf(file,sizeof file,"linux-%s-%d.png",dark?"dark":"light",test);
         assert(!cairo_surface_write_to_png(image,file));
@@ -53,6 +60,12 @@ int main(void) {
         cairo_surface_destroy(image);
     }
 #ifndef BEFORE
+    check_panel_layout();
+    sm_tabs(1,1,1,0xf8f6f0,0x272726,0);
+    sm_tab(1,1,NULL,0,0,(const uint8_t *)"Walk.md",7);
+    assert(strip(c).count>=1);
+    // File and View have the same letter count but different advances.
+    assert(menus[1].width<menus[3].width);
     SettingsPanel p={.height=398,.motion=160};
     select_section(&p,1,1000);
     assert(panel_height(&p,188,1000)==398 && panel_height(&p,188,1080)==293 && panel_height(&p,188,1160)==188);
