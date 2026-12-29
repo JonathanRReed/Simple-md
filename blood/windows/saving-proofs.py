@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Run Windows store and session tests, forced stops, and random mixed work.
+
+Works natively on Windows (e.g. GitHub windows-latest) and under Wine on Linux.
+Run from blood/:
+    python3 -B windows/saving-proofs.py [STOPS] [--dir DIR] [--exe APP_EXE]
+"""
+
+import argparse
+import collections
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def run_cmd(cmd, cwd, env, timeout=1800, label=""):
+    print(f"=== {label or ' '.join(map(str, cmd))} ===", flush=True)
+    subprocess.run(cmd, cwd=cwd, env=env, check=True, timeout=timeout)
+
+
+def win_path(p: Path, use_wine: bool) -> str:
+    s = str(p.resolve())
+    if use_wine:
+        return "Z:" + s
+    return s
+
+
+def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200):
+    """Run 60 interrupt-kill cycles (240 kills) and concurrent external-writer races."""
+    print(f"=== Interrupt kills (240) and concurrent races ({rounds}) ===", flush=True)
+    rng = random.Random(1223)
+
+    def kill_once(root: Path, op: str, delay: float = 0.0):
+        with subprocess.Popen([*bench_cmd, op, win_path(root, use_wine)], stdout=subprocess.PIPE) as p:
+            got = p.stdout.read(1)
+            assert got == b".", (op, p.poll(), got)
+            if delay:
+                time.sleep(delay)
+            p.kill()
+            rc = p.wait(timeout=15)
+            assert rc != 0, (op, rc)
+
+    for i in range(60):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            doc = root / "doc"
+            doc.write_bytes(b"base")
+            op = ["burst", "before", "compact"][i % 3]
+            kill_once(root, op, rng.random() * 0.009 if op == "compact" else 0.0)
+            for _ in range(2):
+                kill_once(root, "recover")
+            subprocess.run([*bench_cmd, "inspect", win_path(root, use_wine)], check=True, timeout=30)
+            kill_once(root, "clear", rng.random() * 0.0002)
+            assert doc.read_bytes() == b"base"
+    print("60 cycles, 240 kills passed", flush=True)
+
+    def patient_open(doc: Path):
+        deadline = time.monotonic() + 10.0
+        while True:
+            try:
+                return doc.open("r+b", buffering=0)
+            except (FileNotFoundError, PermissionError):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.0005)
+
+    def safe_read(p: Path) -> bytes:
+        try:
+            return p.read_bytes()
+        except (FileNotFoundError, PermissionError):
+            return b""
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        doc = root / "doc"
+        totals = collections.Counter()
+        with subprocess.Popen(
+            [*bench_cmd, "race", win_path(doc, use_wine), str(rounds)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as p:
+            for i in range(rounds):
+                seed = f"seed{i}".encode()
+                other = f"other{i}".encode()
+                local = f"local{i}".encode()
+                doc.write_bytes(seed)
+                kind = i % 4
+                p.stdin.write(b".")
+                p.stdin.flush()
+                time.sleep(rng.uniform(0, 0.008))
+                if kind == 1:
+                    tmp = root / "tmp"
+                    tmp.write_bytes(other)
+                    seen = safe_read(doc)
+                    os.replace(tmp, doc)
+                else:
+                    with patient_open(doc) as f:
+                        seen = f.read()
+                        if kind != 2:
+                            f.seek(0)
+                            f.truncate()
+                        if kind == 3:
+                            f.write(other[:3])
+                            time.sleep(rng.uniform(0, 0.012))
+                            f.write(other[3:])
+                        else:
+                            f.write(other)
+                line = p.stdout.readline().rstrip(b"\r\n")
+                status, _, baseline = line.partition(b" ")
+                assert status, p.poll()
+                totals[status.decode()] += 1
+                files = [safe_read(x) for x in root.iterdir() if x.is_file()]
+                if not any(other in b for b in files) and other not in baseline:
+                    totals[f"outside lost {kind}"] += 1
+                if status in (b"saved", b"conflict") and not any(local in b for b in files) and local not in seen:
+                    totals[f"blind external overwrite {kind}"] += 1
+                for x in list(root.iterdir()):
+                    if x != doc:
+                        try:
+                            x.unlink()
+                        except OSError:
+                            pass
+            assert p.wait(timeout=30) == 0
+        print(rounds, dict(totals), flush=True)
+        for bad in ("outside lost 0", "outside lost 1", "outside lost 2"):
+            assert bad not in totals, (bad, dict(totals))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run Windows saving proofs.")
+    parser.add_argument("stops", nargs="?", type=int, default=2000, help="Number of forced stops (default 2000)")
+    parser.add_argument("--dir", default="build/windows-store-tests", help="Directory containing store-tests.exe, session-tests.exe, storebench.exe")
+    parser.add_argument("--races", type=int, default=3200, help="Concurrent external-writer race rounds (default 3200)")
+    parser.add_argument("--exe", default="", help="Optional packaged SimpleMD Blood.exe for headless app saving proofs")
+    args = parser.parse_args()
+
+    blood = Path(__file__).resolve().parents[1]
+    bins = (blood / args.dir).resolve() if not Path(args.dir).is_absolute() else Path(args.dir).resolve()
+    store_exe = bins / "store-tests.exe"
+    session_exe = bins / "session-tests.exe"
+    bench_exe = bins / "storebench.exe"
+    for p in (store_exe, session_exe, bench_exe):
+        assert p.is_file(), f"Missing binary: {p} (build on Linux with ./windows/store-tests)"
+
+    use_wine = sys.platform != "win32"
+    prefix = ["wine"] if use_wine else []
+    env = dict(os.environ, MAC_SLOT_HELD="windows", PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    if use_wine:
+        env.setdefault("WINEDEBUG", "-all")
+
+    fixtures = (blood.parent / "app/test/fixtures/bytes").resolve()
+    env_session = dict(env, SESSION_FIXTURES=win_path(fixtures, use_wine))
+
+    run_cmd([*prefix, str(store_exe)], cwd=blood / "pkg/store", env=env, timeout=300, label="store tests")
+    run_cmd([*prefix, str(session_exe)], cwd=blood, env=env_session, timeout=600, label="session tests (includes 200,000 random edits)")
+    run_cmd([*prefix, str(bench_exe), "merge"], cwd=blood, env=env, timeout=300, label="250,000 random three-way merges")
+    run_cmd([*prefix, str(bench_exe), str(args.stops)], cwd=blood, env=env, timeout=max(600, args.stops), label=f"{args.stops} forced TerminateProcess stops")
+    run_attack([*prefix, str(bench_exe)], use_wine=use_wine, rounds=args.races)
+
+    if args.exe:
+        app_exe = Path(args.exe).resolve()
+        assert app_exe.is_file(), app_exe
+        if use_wine:
+            with tempfile.TemporaryDirectory() as td:
+                wrap = Path(td) / "app"
+                wrap.write_text(f'#!/bin/sh\nexport WINEHOME="$HOME"\nexec wine "{app_exe}" "$@"\n')
+                wrap.chmod(0o755)
+                for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
+                    run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(wrap)], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
+        else:
+            for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
+                run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(app_exe)], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
+
+    print(f"Windows saving proofs passed ({args.stops} forced stops, {args.races} races).", flush=True)
+
+
+if __name__ == "__main__":
+    main()

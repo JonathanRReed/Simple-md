@@ -1,0 +1,68 @@
+#!/bin/bash
+# Run Linux store and session tests, forced stops, tmpfs stops, and random mixed work.
+# Run from blood/:
+#   ./linux/saving-proofs [STOPS] [APP_EXE]
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+stops="${1:-10000}"
+app_exe="${2:-}"
+root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}"
+blood="$root/toolchain/blood-0.0.23-f3fc22cb0/bin/blood"
+
+export SIMPLEMD_BLOOD_ROOT="$root"
+export BLOOD_PKG_CACHE="$root/cache/pkgs"
+export BLOOD_CACHE_DIR="$root/cache/blood"
+export BLOOD_CACHE_MAX_GB=1
+export BLOOD_TOOLCHAIN=local
+export BLOOD_COLOR=never
+export BLOOD_JOBS="${BLOOD_JOBS:-4}"
+export BLOOD_NO_VERDICT_CACHE=1
+export MAC_SLOT_HELD=linux
+export SIMPLEMD_BLOOD_DRAW=cpu
+
+echo "=== Linux store tests (release, real disk) ==="
+(cd pkg/store && "$blood" test --engine native --release -k "store.")
+
+echo "=== Linux session tests (release, real disk + 200,000 random edits) ==="
+(cd pkg/session && "$blood" test --engine native --release -k "session.")
+
+echo "=== Build Linux storebench (release) ==="
+mkdir -p build
+(cd pkg/store/bench && "$blood" build --release -o "$PWD/../../../build/storebench")
+bench="$PWD/build/storebench"
+
+echo "=== 250,000 random three-way merges ==="
+"$bench" merge
+
+echo "=== $stops forced SIGKILL stops ==="
+"$bench" "$stops"
+
+echo "=== 240 interrupt kills + 3,200 concurrent races ==="
+python3 -B -u -c '
+import sys, tempfile
+from pathlib import Path
+sys.path.insert(0, "pkg/store/bench")
+import attack
+attack.exe = Path(sys.argv[1]).resolve()
+attack.kills()
+with tempfile.TemporaryDirectory() as td:
+    attack.race(Path(td), 3200, allowed=("outside lost 3",))
+' "$bench"
+
+if [ -d /dev/shm ] && [ -w /dev/shm ]; then
+    tmpfs_stops=$(( stops < 2000 ? stops : 2000 ))
+    echo "=== $tmpfs_stops forced SIGKILL stops on tmpfs (/dev/shm) ==="
+    TMPDIR=/dev/shm "$bench" "$tmpfs_stops"
+fi
+
+if [ -n "$app_exe" ]; then
+    for proof in watch_save recovered rename_watch draft_limit follow_save other_note_undo watch_profile; do
+        echo "=== Linux app saving proof: $proof ==="
+        python3 -B "app/proof/$proof.py" "$app_exe"
+    done
+    echo "=== Linux app loop_kills (200) ==="
+    python3 -B app/proof/loop_kills.py "$app_exe" 200
+fi
+
+echo "Linux saving proofs passed ($stops forced stops)."

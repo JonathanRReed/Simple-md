@@ -159,5 +159,58 @@ def build_suite(target: str):
     print("Built", exe, flush=True)
 
 
-for suite in sys.argv[1:] or ["store", "session"]:
-    build_suite(suite)
+def build_bench():
+    ir = work / "bench-ir"
+    if ir.exists():
+        shutil.rmtree(ir)
+    subprocess.run(
+        [
+            root / "bloodw",
+            "build",
+            "--release",
+            "--target",
+            "x86_64-pc-windows-msvc",
+            "--emit",
+            "ir",
+            "-o",
+            str(ir),
+        ],
+        check=True,
+        env=env,
+        cwd=root / "pkg/store/bench",
+    )
+    win_obj = work / "windows.o"
+    par_obj = work / "parent_windows.o"
+    for src, obj in (
+        (root / "pkg/store/native/windows.c", win_obj),
+        (root / "pkg/store/bench/native/parent_windows.c", par_obj),
+    ):
+        subprocess.run(
+            [
+                "clang-18",
+                "--target=x86_64-w64-windows-gnu",
+                "-std=gnu17",
+                "-O2",
+                "-Wall",
+                "-Werror",
+                "-c",
+                str(src),
+                "-o",
+                str(obj),
+            ],
+            check=True,
+        )
+    exe = work / "storebench.exe"
+    subprocess.run(
+        [str(root / "windows/link"), str(ir), str(exe), str(win_obj), str(par_obj), "-ladvapi32"],
+        check=True,
+        cwd=root,
+    )
+    print("Built", exe, flush=True)
+
+
+for suite in sys.argv[1:] or ["store", "session", "bench"]:
+    if suite == "bench":
+        build_bench()
+    else:
+        build_suite(suite)
