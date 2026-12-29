@@ -21,6 +21,9 @@ pub shareable extern service Native {
     fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
     fn load(fd: i32, path: [u8], id: Identity, mut out: [u8]) -> i32 = "smd_load"
     fn finish(fd: i32) -> i32 = "smd_close"
+    fn realpath(path: [u8], mut out: [u8]) -> i64 = "smd_realpath"
+    fn stat_stamp(path: [u8], mut out: [u8]) -> i64 = "smd_stat_stamp"
+    fn git_run(prog: [u8], cwd: [u8], args: [u8], timeout_ms: u64, max_bytes: u64, mut out: [u8], mut err_out: [u8], mut err_len: u64) -> i64 = "smd_git_run"
 }
 
 priv fn checked(n: i32) -> i32 fails { Problem } {

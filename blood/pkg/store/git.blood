@@ -1,0 +1,383 @@
+namespace store
+
+pub const MAX_GIT_BYTES: u64 = 26_214_400
+pub const DEFAULT_GIT_TIMEOUT_MS: u64 = 2_000
+pub const HEAD_WATCH_DEBOUNCE_MS: u64 = 150
+
+@derive(Eq, Show)
+pub enum GitBaseline {
+    Available(Vec<u8>)
+    Unavailable(str)
+}
+
+pub struct GitCacheEntry {
+    pub path: str
+    pub version: str
+    pub bytes: Vec<u8>
+    pub generation: u64
+}
+
+/// Bounded cache of Git HEAD baselines keyed by canonical file path.
+/// Unchanged HEAD reuses the cached bytes and generation with zero Git invocations.
+pub struct GitCache {
+    pub entries: Vec<GitCacheEntry> = []
+    pub total_bytes: u64 = 0
+}
+
+priv struct GitDirs {
+    folder: str
+    git_dir: str
+    common_dir: str
+}
+
+priv fn pack_args(args: [str]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for a in args {
+        out.push_bytes(std.bytes.of_str(a))
+        out.push(0u8)
+    }
+    out
+}
+
+priv fn git_realpath(path: str) -> Option<str> needs { Native } {
+    let buf = Vec.filled<u8>(4096, 0)
+    let n = Native.realpath(std.bytes.of_str(path), mut buf)
+    if n <= 0 { return .None }
+    let .Ok(s) = try std.text.from_utf8_slice(buf[0..n.to_u64()]) else { return .None }
+    .Some(s)
+}
+
+priv fn stat_stamp(path: str) -> Option<str> needs { Native } {
+    let buf = Vec.filled<u8>(256, 0)
+    let n = Native.stat_stamp(std.bytes.of_str(path), mut buf)
+    if n < 0 { return .None }
+    if n == 0 { return .Some("") }
+    let .Ok(s) = try std.text.from_utf8_slice(buf[0..n.to_u64()]) else { return .None }
+    .Some(s)
+}
+
+priv fn read_small_text(path: str) -> Option<str> needs { Disk } {
+    let .Ok(f) = try Disk.read(path, true, 4096) else { return .None }
+    let .Ok(s) = try std.text.from_utf8(f.bytes) else { return .None }
+    .Some(s.trim_end().clone())
+}
+
+priv fn parse_symbolic_ref(head: str) -> Option<str> {
+    if !head.starts_with("ref: refs/") { return .None }
+    let r = head[5..head.len()]
+    if r.is_empty() || r.contains("..") || r.contains("\0") || r.contains(" ") { return .None }
+    for b in std.bytes.of_str(r) {
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+            b == '/' || b == '.' || b == '_' || b == '-' || b == '+' || b == '@'
+        if !ok { return .None }
+    }
+    .Some(r.clone())
+}
+
+priv fn join_path(base: str, rel: str) -> str {
+    if rel.starts_with("/") { return rel.clone() }
+    if base == "/" { return "/$rel" }
+    "$base/$rel"
+}
+
+priv fn basename_of(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    path[i..path.len()].clone()
+}
+
+priv fn resolve_git_dirs(canonical: str) -> Option<GitDirs> needs { Native, Disk } {
+    let cur = folder(canonical)
+    loop {
+        let dot_git = join_path(cur, ".git")
+        let st = stat_stamp(dot_git) ?? ""
+        if !st.is_empty() {
+            // Check whether `.git` is a gitdir pointer file (worktree/submodule) or a directory.
+            let git_dir = if read_small_text(dot_git) is .Some(content) {
+                if content.starts_with("gitdir: ") {
+                    let loc = content[8..content.len()].trim()
+                    if loc.is_empty() { return .None }
+                    let raw = join_path(cur, loc)
+                    git_realpath(raw) ?? raw
+                } else { return .None }
+            } else {
+                dot_git.clone()
+            }
+            let common_raw = if read_small_text(join_path(git_dir, "commondir")) is .Some(c) {
+                if c.is_empty() { git_dir.clone() } else { join_path(git_dir, c) }
+            } else { git_dir.clone() }
+            let common_dir = git_realpath(common_raw) ?? common_raw
+            return .Some(GitDirs { folder: cur, git_dir, common_dir })
+        }
+        let parent = folder(cur)
+        if parent == cur { return .None }
+        cur = parent
+    }
+}
+
+/// Pure-filesystem version fingerprint of the enclosing Git repository's HEAD state.
+/// Never invokes git. Returns None outside a repo or on reftable repos.
+pub fn git_version_stamp(canonical: str) -> Option<str> needs { Native, Disk } {
+    let dirs = resolve_git_dirs(canonical) ?? { return .None }
+    let reftable = stat_stamp(join_path(dirs.common_dir, "reftable")) ?? ""
+    if !reftable.is_empty() { return .None }
+    let head = read_small_text(join_path(dirs.git_dir, "HEAD")) ?? { return .None }
+    let ref_name = parse_symbolic_ref(head)
+    if head.starts_with("ref:") && ref_name is .None { return .None }
+    let s_folder = stat_stamp(dirs.folder) ?? { return .None }
+    let s_git = stat_stamp(dirs.git_dir) ?? { return .None }
+    let s_cfg = stat_stamp(join_path(dirs.common_dir, "config")) ?? ""
+    let s_packed = stat_stamp(join_path(dirs.common_dir, "packed-refs")) ?? ""
+    let s_ref = if ref_name is .Some(r) { stat_stamp(join_path(dirs.common_dir, r)) ?? "" } else { "" }
+    let s_wt_ref = if ref_name is .Some(r) && dirs.git_dir != dirs.common_dir {
+        stat_stamp(join_path(dirs.git_dir, r)) ?? ""
+    } else { "" }
+    .Some("${dirs.git_dir}|${dirs.common_dir}|$head|$s_folder|$s_git|$s_cfg|$s_packed|$s_ref|$s_wt_ref")
+}
+
+priv enum GitExecResult {
+    Ok(Vec<u8>)
+    NoGit
+    TimedOut
+    TooLarge
+    Failed(str)
+}
+
+priv fn run_git(prog: str, cwd: str, args: [str], timeout_ms: u64, max_bytes: u64) -> GitExecResult needs { Native } {
+    let packed = pack_args(args)
+    let out = Vec.filled<u8>(max_bytes, 0)
+    let err_buf = Vec.filled<u8>(4096, 0)
+    let err_len = 0u64
+    let rc = Native.git_run(
+        std.bytes.of_str(prog),
+        std.bytes.of_str(cwd),
+        packed.view_of(),
+        timeout_ms,
+        max_bytes,
+        mut out,
+        mut err_buf,
+        mut err_len,
+    )
+    if rc >= 0 {
+        out.truncate(rc.to_u64())
+        return .Ok(move out)
+    }
+    if rc == -1 { return .NoGit }
+    if rc == -6 { return .TimedOut }
+    if rc == -12 { return .TooLarge }
+    let err_text = std.text.from_utf8_lossy(err_buf[0..std.num.min(err_len, 4096)])
+    .Failed(move err_text)
+}
+
+priv fn fatal_reason(res: GitExecResult) -> Option<str> {
+    match res {
+        .NoGit => .Some("Git is unavailable.")
+        .TimedOut => .Some("Git did not respond within 2 seconds.")
+        .TooLarge => .Some("The HEAD version exceeds the 25 MB Git read limit.")
+        .Failed(msg) => {
+            let low = msg.lower()
+            if low.contains("unknown option") && low.contains("no-lazy-fetch") {
+                return .Some("This Git version cannot safely read HEAD. Update Git to use change highlights.")
+            }
+            if low.contains("dubious ownership") {
+                return .Some("Git does not trust the owner of this repository.")
+            }
+            .None
+        }
+        .Ok(_) => .None
+    }
+}
+
+priv fn trim_trailing_newlines(bytes: [u8]) -> str {
+    let s = std.text.from_utf8_lossy(bytes)
+    let end = s.len()
+    while end > 0 && (s.byte(end - 1) == '\n' || s.byte(end - 1) == '\r') { end -= 1 }
+    s[0..end].clone()
+}
+
+priv fn relative_to_root(root: str, canonical: str) -> Option<str> {
+    if root.is_empty() { return .None }
+    let clean_root = if root.ends_with("/") && root.len() > 1 { root[0..root.len() - 1] } else { root }
+    if !canonical.starts_with(clean_root) { return .None }
+    if canonical.len() <= clean_root.len() { return .None }
+    let rest = if clean_root == "/" {
+        canonical[1..canonical.len()]
+    } else {
+        if canonical.byte(clean_root.len()) != '/' { return .None }
+        canonical[clean_root.len() + 1..canonical.len()]
+    }
+    if rest.is_empty() || rest == ".." || rest.starts_with("../") || rest.starts_with("/") { return .None }
+    if rest == ".git" || rest.starts_with(".git/") { return .None }
+    .Some(rest.clone())
+}
+
+/// Read the Git HEAD bytes for `canonical` with full hardening (no shell, minimal env,
+/// no lazy fetch, no hooks/filters/pagers/external diff, explicit bare repo refusal,
+/// 25 MiB cap, and 2 s default per-command timeout).
+pub fn read_git_head_with(canonical: str, prog: str, timeout_ms: u64, max_bytes: u64) -> GitBaseline needs { Native } {
+    let dir = folder(canonical)
+    let base = basename_of(canonical)
+    // Reject files directly inside a `.git` folder before spawning git.
+    if canonical.contains("/.git/") || base == ".git" {
+        return .Unavailable("This file is outside the Git repository.")
+    }
+    // Fast path (single git process) for files up to 1 MiB (or max_bytes if smaller).
+    let fast_cap = std.num.min(max_bytes, 1_048_576)
+    let fast = run_git(prog, dir, ["show", "HEAD:./$base"], timeout_ms, fast_cap)
+    match fast {
+        .Ok(bytes) => return .Available(move bytes)
+        .TooLarge => {
+            if fast_cap >= max_bytes { return .Unavailable("The HEAD version exceeds the 25 MB Git read limit.") }
+        }
+        other => {
+            if fatal_reason(other) is .Some(why) { return .Unavailable(why) }
+        }
+    }
+
+    // Diagnostic & large-file path.
+    let top = run_git(prog, dir, ["rev-parse", "--show-toplevel"], timeout_ms, 65_536)
+    let root = match top {
+        .Ok(bytes) => {
+            let r = trim_trailing_newlines(bytes.view_of())
+            git_realpath(r) ?? r
+        }
+        other => return .Unavailable(fatal_reason(other) ?? "This file is not in a Git repository.")
+    }
+    let rel = relative_to_root(root, canonical) ?? { return .Unavailable("This file is outside the Git repository.") }
+
+    let has_head = run_git(prog, root, ["rev-parse", "--verify", "HEAD"], timeout_ms, 65_536)
+    match has_head {
+        .Ok(_) => {}
+        other => return .Unavailable(fatal_reason(other) ?? "This repository has no HEAD commit.")
+    }
+
+    let obj = "HEAD:$rel"
+    let size_res = run_git(prog, root, ["cat-file", "-s", obj.clone()], timeout_ms, 65_536)
+    let size = match size_res {
+        .Ok(bytes) => {
+            let txt = trim_trailing_newlines(bytes.view_of())
+            std.num.parse_u64(txt) ?? { return .Unavailable("Git returned an invalid object size.") }
+        }
+        other => {
+            if fatal_reason(other) is .Some(why) { return .Unavailable(why) }
+            let tracked = run_git(prog, root, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", rel.clone()], timeout_ms, 65_536)
+            match tracked {
+                .Ok(_) => return .Unavailable("This file has no readable version in HEAD.")
+                t_err => return .Unavailable(fatal_reason(t_err) ?? "This file is untracked.")
+            }
+        }
+    }
+    if size > max_bytes { return .Unavailable("The HEAD version exceeds the 25 MB Git read limit.") }
+
+    let shown = run_git(prog, root, ["show", obj], timeout_ms, max_bytes)
+    match shown {
+        .Ok(bytes) => .Available(move bytes)
+        .TimedOut => .Unavailable("Git did not respond within 2 seconds.")
+        .TooLarge => .Unavailable("The HEAD version exceeds the 25 MB Git read limit.")
+        other => .Unavailable(fatal_reason(other) ?? "Git could not read the HEAD version.")
+    }
+}
+
+pub fn GitCache.find(c: GitCache, canonical: str) -> Option<u64> {
+    for i in 0..c.entries.len() { if c.entries[i].path == canonical { return .Some(i) } }
+    .None
+}
+
+pub fn GitCache.evict(mut c: GitCache, canonical: str) {
+    if c.find(canonical) is .Some(i) {
+        c.total_bytes = c.total_bytes.saturating_sub(c.entries[i].bytes.len())
+        let _ = try c.entries.remove(i)
+    }
+}
+
+/// Cached Git HEAD baseline read. Reuses unchanged HEAD without spawning git, keeps the
+/// same generation when bytes are identical, and keeps last good text on a timeout.
+pub fn GitCache.read_with(mut c: GitCache, path: str, prog: str, timeout_ms: u64, max_bytes: u64) -> (GitBaseline, u64) needs { Native, Disk } {
+    if path.is_empty() { return (.Unavailable("Save the file in a Git repository first."), 0) }
+    let .Some(canonical) = git_realpath(path) else { return (.Unavailable("The file is unavailable."), 0) }
+    let prev_idx = c.find(canonical)
+    let stamp = git_version_stamp(canonical)
+    if prev_idx is .Some(i) {
+        if stamp is .Some(v) && v == c.entries[i].version {
+            return (.Available(c.entries[i].bytes.clone()), c.entries[i].generation)
+        }
+    }
+    let baseline = read_git_head_with(canonical, prog, timeout_ms, max_bytes)
+    if baseline is .Unavailable(why) && why == "Git did not respond within 2 seconds." {
+        if prev_idx is .Some(i) {
+            return (.Available(c.entries[i].bytes.clone()), c.entries[i].generation)
+        }
+    }
+    match baseline {
+        .Available(bytes) => {
+            let prev_gen = if prev_idx is .Some(i) { c.entries[i].generation } else { 0u64 }
+            let same_bytes = if prev_idx is .Some(i) { c.entries[i].bytes == bytes } else { false }
+            let gen = if same_bytes && prev_gen > 0 { prev_gen } else { prev_gen + 1 }
+            let after_stamp = git_version_stamp(canonical)
+            if stamp is .Some(v1) && after_stamp is .Some(v2) && v1 == v2 {
+                c.evict(canonical)
+                c.total_bytes += bytes.len()
+                c.entries.push(GitCacheEntry { path: canonical.clone(), version: v1, bytes: bytes.clone(), generation: gen })
+                while c.entries.len() > 64 || (c.total_bytes > 33_554_432 && c.entries.len() > 1) {
+                    c.total_bytes = c.total_bytes.saturating_sub(c.entries[0].bytes.len())
+                    let _ = try c.entries.remove(0)
+                }
+            }
+            (.Available(move bytes), gen)
+        }
+        .Unavailable(why) => {
+            c.evict(canonical)
+            (.Unavailable(why), 0)
+        }
+    }
+}
+
+pub fn GitCache.read(mut c: GitCache, path: str) -> (GitBaseline, u64) needs { Native, Disk } {
+    c.read_with(path, "git", DEFAULT_GIT_TIMEOUT_MS, MAX_GIT_BYTES)
+}
+
+/// Watches the enclosing Git repository's HEAD, active symbolic ref, packed-refs, and worktree
+/// refs using pure filesystem metadata (zero git spawns), with 150 ms debouncing.
+pub struct GitHeadWatch {
+    pub canonical: str
+    pub stamp: str
+    pub debounce_ms: u64 = HEAD_WATCH_DEBOUNCE_MS
+    pub pending_at: u64 = 0
+    pub pending_stamp: str = ""
+    pub disposed: bool = false
+}
+
+pub fn GitHeadWatch.start(path: str, debounce_ms: u64 = HEAD_WATCH_DEBOUNCE_MS) -> Option<GitHeadWatch> needs { Native, Disk } {
+    let canonical = git_realpath(path) ?? { return .None }
+    let stamp = git_version_stamp(canonical) ?? { return .None }
+    .Some(GitHeadWatch { canonical, stamp, debounce_ms })
+}
+
+/// Poll HEAD metadata at `now_ms`. Returns true once a HEAD change has debounced for `debounce_ms`.
+pub fn GitHeadWatch.poll(mut w: GitHeadWatch, now_ms: u64) -> bool needs { Native, Disk } {
+    if w.disposed { return false }
+    let cur = git_version_stamp(w.canonical) ?? ""
+    if cur == w.stamp {
+        w.pending_at = 0
+        w.pending_stamp = ""
+        return false
+    }
+    if w.pending_at == 0 || cur != w.pending_stamp {
+        w.pending_stamp = cur
+        w.pending_at = now_ms + w.debounce_ms
+        return false
+    }
+    if now_ms >= w.pending_at {
+        w.stamp = w.pending_stamp.clone()
+        w.pending_at = 0
+        w.pending_stamp = ""
+        return true
+    }
+    false
+}
+
+pub fn GitHeadWatch.dispose(mut w: GitHeadWatch) {
+    w.disposed = true
+    w.pending_at = 0
+    w.pending_stamp = ""
+}

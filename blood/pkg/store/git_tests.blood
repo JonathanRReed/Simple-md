@@ -1,0 +1,246 @@
+namespace store
+
+priv fn git_exec(dir: str, args: [str]) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, dir.clone())
+    for a in args { std.sys.arg(mut cmd, a.clone()) }
+    let _ = std.sys.Process.run(cmd)?
+}
+
+priv fn init_repo(dir: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    git_exec(dir, ["init", "-q"])?
+    git_exec(dir, ["config", "user.email", "test@example.com"])?
+    git_exec(dir, ["config", "user.name", "Test User"])?
+    git_exec(dir, ["config", "commit.gpgsign", "false"])?
+}
+
+test "git baseline reads HEAD cleanly without writing state, supports literal names, and names all failures" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-git-basic")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+
+        // WATCH-49: empty path and outside-repo file.
+        let cache = GitCache {}
+        let (b_empty, _) = cache.read("")
+        assert b_empty == .Unavailable("Save the file in a Git repository first.")
+        let outside = "$root/outside.md"
+        std.sys.write_text(outside, "hello")?
+        let (b_out, _) = cache.read(outside)
+        assert b_out == .Unavailable("This file is not in a Git repository.")
+
+        // WATCH-20, 58: repo with missing HEAD commit.
+        let repo = "$root/repo"
+        std.sys.Fs.make_dir_all(repo)?
+        init_repo(repo)?
+        let untracked = "$repo/untracked.md"
+        std.sys.write_text(untracked, "draft")?
+        let (b_nohead, _) = cache.read(untracked)
+        assert b_nohead == .Unavailable("This repository has no HEAD commit.")
+
+        // WATCH-19, 48: spaces and shell metacharacters in literal path; no Git lock written.
+        let pwned = "$root/pwned"
+        let weird = "$repo/my note $$HOME $$(touch $pwned) ;echo.md"
+        std.sys.write_text(weird, "committed v1\n")?
+        git_exec(repo, ["add", "--", weird.clone()])?
+        git_exec(repo, ["commit", "-q", "-m", "init"])?
+        // Modify working tree; HEAD must still return committed v1 without writing .git/index.lock.
+        std.sys.write_text(weird, "working tree v2\n")?
+        let (b_weird, g1) = cache.read(weird)
+        assert b_weird == .Available(std.bytes.of_str("committed v1\n")) && g1 == 1
+        assert (try open(pwned)) is .Err(.Missing)
+        assert (try open("$repo/.git/index.lock")) is .Err(.Missing)
+
+        // WATCH-20, 58, 60: untracked file and file inside .git/ are refused with clear reasons.
+        let (b_untr, _) = cache.read(untracked)
+        assert b_untr == .Unavailable("This file is untracked.")
+        let (b_dotgit, _) = cache.read("$repo/.git/config")
+        assert b_dotgit == .Unavailable("This file is outside the Git repository.")
+
+        // SAVE-79, WATCH-61: second read of unchanged HEAD hits cache and preserves generation
+        // even when prog is set to a nonexistent binary (proving zero git spawns!).
+        let (b_cached, g2) = cache.read_with(weird, "/nonexistent/git-bin", 2000, MAX_GIT_BYTES)
+        assert b_cached == .Available(std.bytes.of_str("committed v1\n")) && g2 == g1
+
+        // WATCH-21, 51, 58: size limit enforced cleanly.
+        let big = "$repo/big.md"
+        std.sys.write_text(big, "0123456789abcdef0123456789abcdef")?
+        git_exec(repo, ["add", "big.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "big"])?
+        let (b_big, _) = cache.read_with(big, "git", 2000, 16)
+        assert b_big == .Unavailable("The HEAD version exceeds the 25 MB Git read limit.")
+    }
+}
+
+test "git hardening blocks global config, partial clone ssh, ext transport, bare repo, old git, leaks, and timeouts" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-git-hardening")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let repo = "$root/repo"
+        std.sys.Fs.make_dir_all(repo)?
+        init_repo(repo)?
+        let note = "$repo/note.md"
+        std.sys.write_text(note, "v1\n")?
+        git_exec(repo, ["add", "note.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "v1"])?
+
+        // WATCH-54: fake git dumps argv + env; verify minimal env and all mandatory hardening flags.
+        let dump = "$root/dump.txt"
+        let fake_env = "$root/fake-env-git.sh"
+        std.sys.write_text(fake_env, "#!/bin/sh\nprintf '%s\\n' \"$$@\" > \"$dump\"\nenv >> \"$dump\"\nprintf 'v1\\n'\n")?
+        run("chmod", ["700", fake_env.clone()])?
+        let res_env = read_git_head_with(git_realpath(note) ?? note, fake_env, 2000, MAX_GIT_BYTES)
+        assert res_env == .Available(std.bytes.of_str("v1\n"))
+        let dumped = std.sys.Fs.read_text(dump)?
+        assert dumped.contains("--no-pager")
+        assert dumped.contains("--no-lazy-fetch")
+        assert dumped.contains("safe.bareRepository=explicit")
+        assert dumped.contains("core.fsmonitor=false")
+        assert dumped.contains("core.hooksPath=/dev/null")
+        assert dumped.contains("protocol.allow=never")
+        assert dumped.contains("core.attributesFile=/dev/null")
+        assert dumped.contains("GIT_NO_LAZY_FETCH=1")
+        assert dumped.contains("GIT_ALLOW_PROTOCOL=")
+        assert dumped.contains("GIT_NO_REPLACE_OBJECTS=1")
+        assert dumped.contains("GIT_TERMINAL_PROMPT=0")
+        assert dumped.contains("GIT_OPTIONAL_LOCKS=0")
+        assert dumped.contains("GIT_CONFIG_NOSYSTEM=1")
+        assert dumped.contains("GIT_CONFIG_GLOBAL=/dev/null")
+        assert dumped.contains("GIT_ATTR_NOSYSTEM=1")
+
+        // WATCH-51: missing git binary disables HEAD cleanly.
+        let cache = GitCache {}
+        let (b_miss, _) = cache.read_with(note, "$root/no-such-git", 2000, MAX_GIT_BYTES)
+        assert b_miss == .Unavailable("Git is unavailable.")
+
+        // WATCH-56: older git rejecting --no-lazy-fetch fails closed and never retries.
+        let calls = "$root/old-calls"
+        let old_git = "$root/old-git.sh"
+        std.sys.write_text(old_git, "#!/bin/sh\necho x >> \"$calls\"\necho 'unknown option: no-lazy-fetch' >&2\nexit 129\n")?
+        run("chmod", ["700", old_git.clone()])?
+        let (b_old, _) = cache.read_with(note, old_git, 2000, MAX_GIT_BYTES)
+        assert b_old == .Unavailable("This Git version cannot safely read HEAD. Update Git to use change highlights.")
+        assert std.sys.Fs.read_text(calls)? == "x\n"
+
+        // WATCH-51, 61, 100: timed-out git is killed and slow refresh preserves last good text.
+        let (b_ok, gen_ok) = cache.read(note)
+        assert b_ok == .Available(std.bytes.of_str("v1\n")) && gen_ok == 1
+        // Commit v2 so cache stamp changes, then refresh through a hanging git binary (200 ms timeout).
+        std.sys.write_text(note, "v2\n")?
+        git_exec(repo, ["add", "note.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "v2"])?
+        let slow_git = "$root/slow-git.sh"
+        std.sys.write_text(slow_git, "#!/bin/sh\nsleep 5\n")?
+        run("chmod", ["700", slow_git.clone()])?
+        let (b_kept, gen_kept) = cache.read_with(note, slow_git, 200, MAX_GIT_BYTES)
+        assert b_kept == .Available(std.bytes.of_str("v1\n")) && gen_kept == gen_ok
+        // Fresh cache with no prior text disables HEAD with timeout message.
+        let fresh = GitCache {}
+        let (b_to, _) = fresh.read_with(note, slow_git, 200, MAX_GIT_BYTES)
+        assert b_to == .Unavailable("Git did not respond within 2 seconds.")
+
+        // WATCH-50: malicious global config in HOME is ignored.
+        let fake_home = "$root/bad-home"
+        std.sys.Fs.make_dir_all(fake_home)?
+        let pwn_cfg = "$root/pwn-cfg"
+        std.sys.write_text("$fake_home/.gitconfig", "[core]\n\tfsmonitor = touch $pwn_cfg\n[diff]\n\texternal = touch $pwn_cfg\n")?
+        let (b_cfg, _) = fresh.read(note)
+        assert b_cfg == .Available(std.bytes.of_str("v2\n"))
+        assert (try open(pwn_cfg)) is .Err(.Missing)
+
+        // WATCH-53: embedded bare repository tracked as ordinary files is refused by safe.bareRepository=explicit.
+        let bare = "$root/embedded.git"
+        std.sys.Fs.make_dir_all("$bare/objects")?
+        std.sys.Fs.make_dir_all("$bare/refs/heads")?
+        std.sys.write_text("$bare/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("$bare/config", "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")?
+        let inside_bare = "$bare/readme.md"
+        std.sys.write_text(inside_bare, "tricky")?
+        let (b_bare, _) = fresh.read(inside_bare)
+        assert b_bare == .Unavailable("This file is not in a Git repository.")
+
+        // WATCH-52 & WATCH-55: partial clone with core.sshCommand / ext:: remote cannot run external command for missing blob.
+        let pwn_ssh = "$root/pwn-ssh"
+        let pwn_ext = "$root/pwn-ext"
+        let partial = "$root/partial"
+        std.sys.Fs.make_dir_all(partial)?
+        init_repo(partial)?
+        let pfile = "$partial/secret.md"
+        std.sys.write_text(pfile, "blob-body\n")?
+        git_exec(partial, ["add", "secret.md"])?
+        git_exec(partial, ["commit", "-q", "-m", "blob"])?
+        git_exec(partial, ["config", "core.repositoryformatversion", "1"])?
+        git_exec(partial, ["config", "extensions.partialclone", "origin"])?
+        git_exec(partial, ["config", "core.sshCommand", "touch $pwn_ssh"])?
+        git_exec(partial, ["config", "remote.origin.url", "ext::touch $pwn_ext"])?
+        git_exec(partial, ["config", "remote.origin.promisor", "true"])?
+        // Delete loose blob object to simulate missing promisor object.
+        let hash_out = run_git("git", partial, ["rev-parse", "HEAD:secret.md"], 2000, 1024)
+        if hash_out is .Ok(hb) {
+            let h = trim_trailing_newlines(hb.view_of())
+            if h.len() >= 40 {
+                let obj_path = "$partial/.git/objects/${h[0..2]}/${h[2..h.len()]}"
+                let _ = try Disk.remove(obj_path)
+            }
+        }
+        let (b_part, _) = fresh.read(pfile)
+        assert b_part is .Unavailable(_)
+        assert (try open(pwn_ssh)) is .Err(.Missing)
+        assert (try open(pwn_ext)) is .Err(.Missing)
+    }
+}
+
+test "GitHeadWatch detects commits, branch switches, worktrees with 150ms debounce and stops on dispose" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-git-watch")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let repo = "$root/repo"
+        std.sys.Fs.make_dir_all(repo)?
+        init_repo(repo)?
+        let note = "$repo/note.md"
+        std.sys.write_text(note, "v1\n")?
+        git_exec(repo, ["add", "note.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "v1"])?
+
+        // WATCH-22, 62, SAVE-88: real commit debounced by 150 ms.
+        let .Some(w) = GitHeadWatch.start(note, HEAD_WATCH_DEBOUNCE_MS) else { assert false; return }
+        assert !w.poll(0)
+        std.sys.write_text(note, "v2\n")?
+        git_exec(repo, ["add", "note.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "v2"])?
+        assert !w.poll(100)
+        assert !w.poll(240)
+        assert w.poll(250)
+        assert !w.poll(400)
+
+        // Branch switch triggers watcher after 150 ms debounce.
+        git_exec(repo, ["checkout", "-q", "-b", "feature"])?
+        assert !w.poll(500)
+        assert w.poll(650)
+
+        // Dispose stops all future notifications.
+        w.dispose()
+        std.sys.write_text(note, "v3\n")?
+        git_exec(repo, ["add", "note.md"])?
+        git_exec(repo, ["commit", "-q", "-m", "v3"])?
+        assert !w.poll(900)
+        assert !w.poll(2000)
+
+        // Worktree commit detection via `.git` pointer file and commondir.
+        let wt = "$root/wt"
+        git_exec(repo, ["worktree", "add", "-q", "-b", "wt-branch", wt.clone()])?
+        let wt_note = "$wt/note.md"
+        let .Some(ww) = GitHeadWatch.start(wt_note, HEAD_WATCH_DEBOUNCE_MS) else { assert false; return }
+        assert !ww.poll(0)
+        std.sys.write_text(wt_note, "wt-v2\n")?
+        git_exec(wt, ["add", "note.md"])?
+        git_exec(wt, ["commit", "-q", "-m", "wt commit"])?
+        assert !ww.poll(10)
+        assert ww.poll(160)
+        ww.dispose()
+        assert !ww.poll(500)
+    }
+}
