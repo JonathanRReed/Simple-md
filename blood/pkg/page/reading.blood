@@ -14,11 +14,23 @@ pub struct Reading {
     pub len: u64
 }
 
+// The ordinary block survey already visits the MDX tokens. Only colon
+// directives and @include can introduce a component in otherwise plain text.
+priv fn needs_index(s: Survey,now: text.Content,len: u64) -> bool {
+    if s.has_mdx { return true }
+    let found=false
+    now.read(0,len) { bytes =>
+        if !found && (std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() ||
+            std.bytes.find_byte(bytes,0,bytes.len(),'@')<bytes.len()) { found=true }
+    }
+    found
+}
+
 pub fn read_document(tree: markdown.Tree, now: text.Content, m: Measures) -> Reading {
     let len = std.num.min(now.len(), tree.len)
     let s = survey(tree, now, 0, len, m)
     let facts = Facts.new()
-    if tree.options.mdx { facts.components = components(tree,now) }
+    if tree.options.mdx && needs_index(s,now,len) { facts.components = components(tree,now) }
     s.divide(mut facts.components,len)
     let index = Index.of(entries_of(s.starts, 0, len))
     let Survey { refs, notes, marks, .. } = s

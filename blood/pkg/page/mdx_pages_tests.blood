@@ -252,3 +252,25 @@ test "MDX pages keep item labels on paper as well as both code examples" {
         assert names==["Day","Night"]
     }
 }
+
+test "MDX pages skip a second walk only when the survey finds no markup or directives" {
+    let prose="A regular paragraph.\n\n".repeat(4000)
+    for suffix in ["<Note>Last</Note>",":::warning\nLast\n:::","@include \"last.md\"","{missing}","<Broken"] {
+        let raw="$prose$suffix"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let read=read_document(tree,doc.text(),Measures { size:19.0,line:27.0,width:520.0,code_line:23.0 })
+        let full=components(tree,doc.text())
+        assert read.facts.components.cuts==full.cuts && read.facts.components.problem==full.problem
+        assert read.facts.components.markup_end==full.markup_end
+        assert read.facts.components.includes.len()==full.includes.len()
+    }
+}
+
+test "MDX pages keep a tab title beside the filename in imported snippet fences" {
+    assert fence_filename("js filename=\".storybook/main.js\" renderer=\"vue\" tabTitle=\"CSF 4\"")=="CSF 4 · .storybook/main.js"
+    assert fence_filename("ts tabTitle='CLI' file='run.ts'")=="CLI · run.ts"
+    assert fence_filename("bash tabTitle='Install'")=="Install"
+}

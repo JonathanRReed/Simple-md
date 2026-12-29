@@ -235,6 +235,8 @@ fn fence_filename(info: str) -> str {
     let i: u64=0
     while i<d.len() && d[i]>32 && d[i]!=':' && d[i]!='[' { i+=1 }
     let bare=""
+    let filename=""
+    let tab=""
     while i<d.len() {
         while i<d.len() && d[i]<=32 { i+=1 }
         if i>=d.len() { break }
@@ -242,6 +244,7 @@ fn fence_filename(info: str) -> str {
         let bracket=d[i]=='['
         let start=i
         let name=colon || bracket
+        let tab_title=false
         if colon { i+=1 }
         else if !bracket {
             while i<d.len() && d[i]>32 && d[i]!='=' { i+=1 }
@@ -253,6 +256,7 @@ fn fence_filename(info: str) -> str {
                 }
                 continue
             }
+            tab_title=key=="tabTitle"
             name=key=="title" || key=="filename" || key=="fileName" || key=="file"
             i+=1
         }
@@ -268,9 +272,10 @@ fn fence_filename(info: str) -> str {
         } else { while i<d.len() && d[i]>32 { i+=1 } }
         let value=std.text.from_utf8_lossy(d[a..i])
         if quoted { i+=1 }
-        if name && value!="" && !value.starts_with("!") && !value.starts_with("{") {
-            return value
-        }
+        if value=="" || value.starts_with("!") || value.starts_with("{") { continue }
+        if tab_title { tab=value.clone() }
+        if name && filename=="" { filename=value.clone() }
     }
-    bare
+    if filename=="" { filename=bare }
+    if tab=="" || tab==filename { filename } else if filename=="" { tab } else { "$tab · $filename" }
 }

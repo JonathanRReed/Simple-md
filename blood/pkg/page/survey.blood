@@ -20,6 +20,7 @@ pub struct NoteRef { pub at: u64, pub key: u64 }
 pub struct NoteBody { pub from: u64, pub to: u64, pub key: u64 }
 
 pub struct Survey {
+    has_mdx: bool = false
     priv starts: Vec<Start>
     pub refs: Vec<NoteRef>
     pub notes: Vec<NoteBody>
@@ -75,6 +76,7 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     tree.tokens(from, to) { t =>
         let kind = t.kind
         if kind < 128 {
+            if kind>=markdown.MDX_TAG && kind<=markdown.MDX_ERROR { out.has_mdx=true }
             if kind == markdown.FOOT_REF { out.refs.push(NoteRef { at: t.from, key: markdown.note_key_of(now.bytes(t.from, t.to), tree.options) }) } else if kind == markdown.FOOT_MARK && !out.notes.is_empty() {
                 out.notes[out.notes.len() - 1].key = markdown.note_key_of(now.bytes(t.from, t.to), tree.options)
             } else if kind == markdown.RULE {
@@ -84,6 +86,7 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
             return
         }
         if is_leaf(kind) {
+            if kind==markdown.FRONT { out.has_mdx=true }
             leaf = .Some(t.from)
             value = t.value
             for b in mut boxes { b.filled = true }
