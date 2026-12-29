@@ -1,4 +1,5 @@
 // Windows file watching (ReadDirectoryChangesW), shutdown guard, and Win32 saving dialogs.
+#include <cstddef>
 #include <memory>
 
 struct WinWatch {
@@ -13,6 +14,10 @@ struct WinWatch {
     HANDLE dir_h = INVALID_HANDLE_VALUE;
     HANDLE stop_ev = nullptr;
     HANDLE thread = nullptr;
+    ~WinWatch() {
+        if (stop_ev) CloseHandle(stop_ev);
+        if (dir_h != INVALID_HANDLE_VALUE) CloseHandle(dir_h);
+    }
 };
 
 static std::mutex watch_lock;
@@ -24,6 +29,11 @@ static wstring to_win_abs(const u8 *raw, size_t n) {
     std::replace(s.begin(), s.end(), L'/', L'\\');
     if (s.size() >= 240) s = L"\\\\?\\" + s;
     return s;
+}
+
+static wstring win_parent_dir(const wstring &full, size_t sep) {
+    if (sep > 0 && full[sep - 1] == L':') return full.substr(0, sep + 1);
+    return full.substr(0, sep);
 }
 
 static DWORD WINAPI watch_worker(void *param) {
@@ -51,11 +61,13 @@ static DWORD WINAPI watch_worker(void *param) {
         if (!GetOverlappedResult(w->dir_h, &ov, &bytes, FALSE)) break;
         bool hit = bytes == 0;
         size_t off = 0;
-        while (!hit && off + sizeof(FILE_NOTIFY_INFORMATION) <= bytes) {
+        const size_t name_off = offsetof(FILE_NOTIFY_INFORMATION, FileName);
+        while (!hit && off + name_off <= bytes) {
             auto *info = reinterpret_cast<const FILE_NOTIFY_INFORMATION *>(buf.data() + off);
+            if (info->FileNameLength > bytes - off - name_off) break;
             wstring name(info->FileName, info->FileNameLength / sizeof(wchar_t));
             if (!_wcsicmp(name.c_str(), w->leaf.c_str())) hit = true;
-            if (!info->NextEntryOffset) break;
+            if (!info->NextEntryOffset || info->NextEntryOffset > bytes - off) break;
             off += info->NextEntryOffset;
         }
         if (hit) post(5, w->id, 0);
@@ -73,8 +85,7 @@ static void stop_watch(const std::shared_ptr<WinWatch> &w) {
         CloseHandle(w->thread);
         w->thread = nullptr;
     }
-    if (w->stop_ev) { CloseHandle(w->stop_ev); w->stop_ev = nullptr; }
-    if (w->dir_h != INVALID_HANDLE_VALUE) { CloseHandle(w->dir_h); w->dir_h = INVALID_HANDLE_VALUE; }
+    // stop_ev and dir_h are closed by ~WinWatch() once both stop_watch and watch_worker release w.
 }
 
 extern "C" void sm_unwatch(int32_t id) {
@@ -95,7 +106,7 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     if (full.empty()) return;
     auto sep = full.rfind(L'\\');
     if (sep == wstring::npos || sep < 2) return;
-    wstring dir = sep == 2 ? full.substr(0, 3) : full.substr(0, sep);
+    wstring dir = win_parent_dir(full, sep);
     wstring leaf = full.substr(sep + 1);
     if (leaf.empty()) return;
 
@@ -154,8 +165,14 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
             if (!w->thread) delete arg;
         }
     }
-    std::lock_guard<std::mutex> guard(watch_lock);
-    watches[id] = std::move(w);
+    std::shared_ptr<WinWatch> raced;
+    {
+        std::lock_guard<std::mutex> guard(watch_lock);
+        auto it = watches.find(id);
+        if (it != watches.end()) raced = std::move(it->second);
+        watches[id] = std::move(w);
+    }
+    stop_watch(raced);
 }
 
 extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u8 *out, size_t cap) {
@@ -168,7 +185,8 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
     if (!w->ino || _wcsicmp(w->path.c_str(), full.c_str())) return 0;
     if (w->dev != dev || w->ino != ino) return 0;
     DWORD attrs = GetFileAttributesW(full.c_str());
-    if (attrs != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND) return 0;
+    DWORD err = attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : 0;
+    if (attrs != INVALID_FILE_ATTRIBUTES || (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)) return 0;
     HANDLE fresh = INVALID_HANDLE_VALUE;
     if (w->opened.size() >= 3 && w->opened[1] == L':') {
         wchar_t vol_root[4] = {w->opened[0], L':', L'\\', 0};
@@ -188,7 +206,10 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
     }
     if (fresh == INVALID_HANDLE_VALUE) return 0;
     BY_HANDLE_FILE_INFORMATION info{};
-    bool same_id = GetFileInformationByHandle(fresh, &info) && info.nNumberOfLinks == 1 &&
+    bool same_id = GetFileInformationByHandle(fresh, &info) &&
+                   !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                   info.nNumberOfLinks == 1 &&
+                   u64(info.dwVolumeSerialNumber) == dev &&
                    ((u64(info.nFileIndexHigh) << 32) | info.nFileIndexLow) == ino &&
                    (((u64(info.ftCreationTime.dwHighDateTime) << 32) | info.ftCreationTime.dwLowDateTime) == w->created);
     auto real = same_id ? final_path(fresh, w->opened) : wstring{};
@@ -197,19 +218,20 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u
     auto pos = real.rfind(L'/');
     if (pos == wstring::npos || pos + 1 >= real.size() || real[pos + 1] == L'.') return 0;
     if (real.find(L"/$Recycle.Bin") != wstring::npos || real.find(L"/.Trash") != wstring::npos) return 0;
-    auto check_path = to_win_abs((const u8 *)utf8(real.data(), real.size()).c_str(),
-                                 utf8(real.data(), real.size()).size());
+    auto real_utf8 = utf8(real.data(), real.size());
+    auto check_path = to_win_abs((const u8 *)real_utf8.c_str(), real_utf8.size());
     HANDLE ch = CreateFileW(check_path.c_str(), FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (ch == INVALID_HANDLE_VALUE) return 0;
     BY_HANDLE_FILE_INFORMATION ci{};
     bool ok = GetFileInformationByHandle(ch, &ci) &&
+              !(ci.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
               u64(ci.dwVolumeSerialNumber) == dev &&
               ((u64(ci.nFileIndexHigh) << 32) | ci.nFileIndexLow) == ino;
     CloseHandle(ch);
     if (!ok) return 0;
-    return copy_bytes(utf8(real.data(), real.size()), out, cap);
+    return copy_bytes(real_utf8, out, cap);
 }
 
 extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
@@ -218,7 +240,7 @@ extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
     if (full.empty()) return -1;
     auto sep = full.rfind(L'\\');
     if (sep == wstring::npos || sep < 2) return -1;
-    wstring dir = sep == 2 ? full.substr(0, 3) : full.substr(0, sep);
+    wstring dir = win_parent_dir(full, sep);
     DWORD dattrs = GetFileAttributesW(dir.c_str());
     if (dattrs != INVALID_FILE_ATTRIBUTES && !(dattrs & FILE_ATTRIBUTE_DIRECTORY)) return -1;
     int found = 0;
@@ -246,6 +268,7 @@ extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
 
 static DWORD WINAPI leave_worker(void *arg) {
     DWORD secs = (DWORD)(uintptr_t)arg;
+    if (secs > 86400) secs = 86400;
     Sleep(secs * 1000);
     TerminateProcess(GetCurrentProcess(), 0);
     return 0;
@@ -259,7 +282,7 @@ extern "C" void sm_leave_after(u32 seconds) {
 extern "C" u32 sm_confirm_replace(const u8 *path, size_t n, u64 bytes) {
     if (offscreen) return 0;
     auto p = wide(path, n);
-    auto sep = p.rfind(L'/');
+    auto sep = p.find_last_of(L"/\\");
     auto name = sep == wstring::npos ? p : p.substr(sep + 1);
     wstring msg = L"Replace \"" + name + L"\"?\n\nThe file now contains " + std::to_wstring(bytes) +
                   L" bytes. This will replace its contents.";
@@ -291,14 +314,15 @@ extern "C" u64 sm_save_panel(const u8 *root, size_t n, const u8 *name, size_t m,
         return 0;
     }
     memcpy(out, chosen.data(), chosen.size());
-    bool existing = GetFileAttributesW(file.data()) != INVALID_FILE_ATTRIBUTES;
+    auto chosen_abs = to_win_abs((const u8 *)chosen.data(), chosen.size());
+    bool existing = !chosen_abs.empty() && GetFileAttributesW(chosen_abs.c_str()) != INVALID_FILE_ATTRIBUTES;
     return chosen.size() + (existing ? cap : 0);
 }
 
 extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
     if (offscreen) return 0;
     auto p = wide(path, n);
-    auto sep = p.rfind(L'/');
+    auto sep = p.find_last_of(L"/\\");
     auto name = p.empty() ? wstring(L"Untitled") : (sep == wstring::npos ? p : p.substr(sep + 1));
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
     if (revert) {
@@ -314,26 +338,60 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
 extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_t m, u32 missing) {
     if (offscreen) return 0;
     auto p = wide(path, n);
-    auto sep = p.rfind(L'/');
+    auto sep = p.find_last_of(L"/\\");
     auto name = p.empty() ? wstring(L"Untitled") : (sep == wstring::npos ? p : p.substr(sep + 1));
     wstring msg = L"Could not save \"" + name + L"\".\n\n" + wide(reason, m);
     if (!p.empty()) msg += L"\n" + p;
-    msg += missing ? L"\n\nYes: Recreate File\nNo: Save As...\nCancel: Cancel"
-                   : L"\n\nYes: Retry\nNo: Save As...\nCancel: Cancel";
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
+    if (missing) {
+        msg += L"\n\nYes: Recreate File\nNo: Save As... or Discard Changes\nCancel: Cancel";
+        int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
+        if (res == IDYES) return 1;
+        if (res != IDNO) return 0;
+        wstring next = L"Save \"" + name + L"\" to a new file, or discard your unsaved changes?\n\n"
+                       L"Yes: Save As...\nNo: Discard Changes\nCancel: Cancel";
+        int res2 = MessageBoxW(owner, next.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+        return res2 == IDYES ? 2 : res2 == IDNO ? 3 : 0;
+    }
+    msg += L"\n\nYes: Retry\nNo: Save As...\nCancel: Cancel";
     int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
     return res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }
 
+static wstring compare_excerpt(const u8 *data, size_t n, const u64 *ranges, size_t count, size_t max_units) {
+    auto full = wide(data, n);
+    if (full.size() <= max_units) return full;
+    size_t start = 0;
+    if (count >= 2 && ranges && ranges[0] < full.size()) {
+        start = ranges[0] > 80 ? (size_t)(ranges[0] - 80) : 0;
+        // Avoid starting on a trailing UTF-16 surrogate.
+        if (start > 0 && start < full.size() && full[start] >= 0xDC00 && full[start] <= 0xDFFF) start--;
+    }
+    size_t end = std::min<size_t>(full.size(), start + max_units);
+    // Avoid ending on a leading UTF-16 surrogate.
+    if (end > start && end < full.size() && full[end - 1] >= 0xD800 && full[end - 1] <= 0xDBFF) end--;
+    wstring out;
+    if (start > 0) out += L"...";
+    out.append(full, start, end - start);
+    if (end < full.size()) out += L"...";
+    return out;
+}
+
 extern "C" int32_t sm_compare(u64 host, const u8 *draft, size_t n, const u8 *file, size_t m,
-                              const u64 *, size_t, const u64 *, size_t) {
+                              const u64 *left, size_t l, const u64 *right, size_t r) {
     if (offscreen) return 0;
-    auto a = wide(draft, std::min<size_t>(n, 400));
-    auto b = wide(file, std::min<size_t>(m, 400));
+    auto a = compare_excerpt(draft, n, left, l, 400);
+    auto b = compare_excerpt(file, m, right, r, 400);
     wstring msg = L"The file changed on disk while you were editing.\n\n"
                   L"Your version:\n" + a + L"\n\nOn disk:\n" + b +
-                  L"\n\nYes: Save My Version\nNo: Use Disk Version\nCancel: Cancel";
+                  L"\n\nYes: Save My Version\nNo: Use Disk Version (or Save As...)\nCancel: Cancel";
     HWND owner = surface(host) ? surface(host)->hwnd : nullptr;
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
-    return res == IDYES ? 60 : res == IDNO ? 61 : 0;
+    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
+    if (res == IDYES) return 60;
+    if (res != IDNO) return 0;
+    int res2 = MessageBoxW(owner,
+                           L"Use the version on disk, or save your version to a new file?\n\n"
+                           L"Yes: Use Disk Version\nNo: Save As...\nCancel: Cancel",
+                           L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3);
+    return res2 == IDYES ? 61 : res2 == IDNO ? 53 : 0;
 }

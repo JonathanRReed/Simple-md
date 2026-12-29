@@ -59,14 +59,27 @@ int main() {
     RemoveDirectoryW(subB.c_str());
     RemoveDirectoryW(root_w);
 
-    // 2. UTF-8 truncation at byte 400 in sm_compare must not split a multi-byte character into empty text.
+    // 2. compare_excerpt must never split UTF-8/UTF-16 surrogates and must show diffs past byte 400.
     string utf_split(399, 'a');
     utf_split += "\xF0\x9F\x8C\x99"; // 4-byte emoji crossing byte 400
-    utf_split += " tail";
-    // Directly verify the helper / truncation behavior:
-    auto broken = wide(utf_split.data(), std::min<size_t>(utf_split.size(), 400));
-    if (broken.empty()) {
-        printf("CONFIRMED raw 400-byte wide() split returns empty string\n");
+    utf_split += " DIFF_MARKER tail";
+    u64 range[2] = {401, 412};
+    auto ex = compare_excerpt((const u8 *)utf_split.data(), utf_split.size(), range, 2, 400);
+    if (ex.empty() || ex.find(L"DIFF_MARKER") == wstring::npos) {
+        fprintf(stderr, "FAIL compare_excerpt: empty or missing DIFF_MARKER\n");
+        failed++;
+    } else {
+        printf("PASS compare_excerpt utf8+offset\n");
+    }
+
+    // 3. Extended drive-root path \\?\C:\long... must keep trailing backslash on parent dir.
+    wstring ext_root = L"\\\\?\\C:\\" + wstring(250, L'x');
+    auto sep = ext_root.rfind(L'\\');
+    if (win_parent_dir(ext_root, sep) != L"\\\\?\\C:\\") {
+        fprintf(stderr, "FAIL win_parent_dir on extended drive root\n");
+        failed++;
+    } else {
+        printf("PASS win_parent_dir extended drive root\n");
     }
 
     return failed ? 1 : 0;
