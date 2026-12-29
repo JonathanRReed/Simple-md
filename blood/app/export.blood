@@ -26,12 +26,16 @@ fn parse_export(args: [str], here: str, mut job: Export) -> str {
             } else if key == "-o" { return "Use -o PATH or --output=PATH" }
             if value == "" { return "Empty value for $key" }
             if format && job.format == "" { job.format = value }
-            else if !format && job.out == "" { job.out = absolute_path(here,value) }
+            else if !format && job.out == "" {
+                job.out = absolute_path(here,value)
+                if job.out=="" { return LOCAL_DRIVE }
+            }
             else { return "Repeated option: $key" }
             continue
         }
         if job.file != "" || arg == "" { return "Choose one input file" }
         job.file = absolute_path(here,arg)
+        if job.file=="" { return LOCAL_DRIVE }
     }
     if job.file == "" || job.out == "" { return "Specify one input and -o OUTPUT" }
     if !path_fits(job.file) || !path_fits(job.out) { return "Path exceeds 32768 UTF-16 units" }
@@ -41,16 +45,16 @@ fn parse_export(args: [str], here: str, mut job: Export) -> str {
 
 fn export_file(job: Export) -> u8 needs { std.sys.Env, Bell, Mac, store.Disk, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, page.Shaper, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     if std.os.target_os()==2u8 && Mac.existing_export(job.out)!=0 {
-        return diagnostic("${job.out} already exists. Choose a new name.",1)
+        return diagnostic("${display_path(job.out)} already exists. Choose a new name.",1)
     }
     if !job.force && Mac.existing_export(job.out) != 0 {
-        return diagnostic("${job.out} already exists. Use --force to replace it.",1)
+        return diagnostic("${display_path(job.out)} already exists. Use --force to replace it.",1)
     }
     let file = store.open(job.file) catch { e => return diagnostic(file_error(job.file,e),1) }
     if file.bytes.contains(0) || !std.bytes.is_valid_utf8(file.bytes) { return diagnostic("Binary or invalid UTF-8 input",1) }
     let buf: [u8;4096] = [0;4096]
     let n = Mac.stage_export(folder_of(job.out),mut buf)
-    if n == 0 { return diagnostic("Cannot create an export in ${folder_of(job.out)}",1) }
+    if n == 0 { return diagnostic("Cannot create an export in ${display_path(folder_of(job.out))}",1) }
     let stage = std.text.from_utf8_lossy(buf[0..n])
     defer Mac.drop_export(stage)
     let store.File { bytes, .. } = file
@@ -62,7 +66,7 @@ fn export_file(job: Export) -> u8 needs { std.sys.Env, Bell, Mac, store.Disk, ui
     if status != 0 { return diagnostic("Could not render ${job.file}",1) }
     match Mac.publish_export(job.file,job.out,stage,if job.force { 1 } else { 0 }) {
         0 => 0
-        2 => diagnostic(if std.os.target_os()==2u8 { "${job.out} already exists. Choose a new name." } else { "${job.out} already exists. Use --force to replace it." },1)
+        2 => diagnostic(if std.os.target_os()==2u8 { "${display_path(job.out)} already exists. Choose a new name." } else { "${display_path(job.out)} already exists. Use --force to replace it." },1)
         3 => diagnostic("Only a regular file can be replaced.",1)
         4 => diagnostic("Cannot replace the input file.",1)
         _ => diagnostic("Cannot write ${job.out}",1)

@@ -241,7 +241,7 @@ fn Pane.link_results(mut p: Pane, papers: Vec<Paper>, turn: u64, report: Report)
 struct LinkedNote { path: str, checked: str, anchor: str }
 
 fn checked_note(folder: str, link: str) -> Option<LinkedNote> needs { Mac,page.Shaper } {
-    if !folder.starts_with("/") || !page.address_limit(link) { return .None }
+    if !page.absolute(folder) || !page.address_limit(link) { return .None }
     let (url,fragment)=cut(link,'#')
     let (name,_)=cut(url,'?')
     let raw=unescaped(name)
@@ -265,10 +265,11 @@ fn checked_note(folder: str, link: str) -> Option<LinkedNote> needs { Mac,page.S
     }
     let relative=project_path(sub,raw) ?? { return .None }
     if !note_name(relative) { return .None }
-    let logical=if raw.starts_with("/") { joined(folder,raw[1..raw.len()].clone()) } else { joined(folder,raw) }
-    let checked=page.Shaper.real_folder("$root/$relative")
-    if checked=="" || !checked.starts_with("$root/") { return .None }
-    let real=checked[root.len()+1..checked.len()].clone()
+    let logical=if raw.starts_with("/") { page.joined(folder,raw[1..raw.len()].clone()) } else { page.joined(folder,raw) }
+    let prefix=if root.ends_with("/") { root.clone() } else { "$root/" }
+    let checked=page.Shaper.real_folder("$prefix$relative")
+    if checked=="" || !checked.starts_with(prefix) { return .None }
+    let real=checked[prefix.len()..checked.len()].clone()
     if !note_name(real) || Mac.context_target(root,real)!=1 { return .None }
     .Some(LinkedNote { path:logical, checked, anchor })
 }

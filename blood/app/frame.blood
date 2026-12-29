@@ -164,7 +164,7 @@ fn Pane.draw_words(mut p: Pane, recent: [Recent], all: page.Rect) needs { page.S
         let clip = box(x,top,w-width-PANEL,row.h)
         let title = p.stage.fitted(name_of(item.path),clip.w,LABEL,500,ink)
         let _ = p.stage.say(title,x,top+17.0,LABEL,500,ink,clip,false)
-        let folder = p.stage.fitted(recent_folder(item.path,recent),clip.w,CAPTION,400,muted)
+        let folder = p.stage.fitted(display_path(recent_folder(item.path,recent)),clip.w,CAPTION,400,muted)
         let _ = p.stage.say(folder,x,top+34.0,CAPTION,400,muted,clip,false)
         let _ = p.stage.say(age,x+w-width,top+26.0,CAPTION,400,muted,row,false)
         p.buttons.push(Press { at:row, act:.Open { path:item.path.clone() } })
@@ -263,7 +263,7 @@ fn Pane.count_work(mut p: Pane,paper: Paper,now: u64) -> bool {
 fn recent_title(path:str,recent:[Recent]) -> str {
     let name=name_of(path)
     for other in recent {
-        if other.path!=path && name_of(other.path)==name { return "$name · ${recent_folder(path,recent)}" }
+        if other.path!=path && name_of(other.path)==name { return "$name · ${display_path(recent_folder(path,recent))}" }
     }
     name
 }
@@ -272,7 +272,7 @@ fn recent_folder(path: str,recent: [Recent]) -> str {
     let parent=folder_of(path)
     let label=name_of(parent)
     let name=name_of(path)
-    while parent!="/" && parent!="." {
+    while parent!="/" && parent!="." && !(page.drive_path(parent) && parent.len()==3) {
         let shared=false
         for other in recent {
             if other.path!=path && other.path.ends_with("/$label/$name") { shared=true; break }

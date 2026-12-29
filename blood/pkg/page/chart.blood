@@ -18,7 +18,7 @@ pub struct Chart {
 }
 
 /// Local pictures have absolute paths. Charts use their appearance and full source as a key.
-pub fn is_chart(path: str) -> bool { path.starts_with("D:") || path.starts_with("L:") }
+pub fn is_chart(path: str) -> bool { !drive_path(path) && (path.starts_with("D:") || path.starts_with("L:")) }
 
 pub fn Page.received(mut p: Page, key: str, chart: Chart) needs { Shaper } {
     p.room.charts.insert(key.clone(), chart.clone())

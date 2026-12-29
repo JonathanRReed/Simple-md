@@ -935,16 +935,6 @@ fn unescaped(s: str) -> str {
 
 priv fn digit(b: u8) -> u32 { if b >= '0' && b <= '9' { (b - '0').to_u32() } else if b >= 'a' && b <= 'f' { (b - 'a').to_u32() + 10 } else if b >= 'A' && b <= 'F' { (b - 'A').to_u32() + 10 } else { 99 } }
 
-/// A relative path from a folder, without `.` and `..` in it.
-pub fn joined(folder: str, path: str) -> str {
-    let parts: Vec<str> = []
-    let all = if path.starts_with("/") { path.clone() } else { "$folder/$path" }
-    for x in all.split("/") { if x == ".." { parts.truncate(parts.len().saturating_sub(1)) } else if x != "" && x != "." { parts.push(x.clone()) } }
-    let out = ""
-    for x in parts { out.push("/${x}") }
-    if out == "" { "/" } else { out }
-}
-
 fn Pane.ask_menu(mut p: Pane, mut o: Office, x: f32, y: f32) needs { ui.WindowHost, Mac, page.Shaper } {
     let down = p.down()
     if !p.ready { return }
@@ -1508,7 +1498,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         BOTTOM => p.jump(true)
         PRINT | PDF | HTML => p.request_output(o,papers,tag)
         RELOAD => p.check_at = 1
-        REVEAL => if p.path.starts_with("/") {
+        REVEAL => if page.absolute(p.path) {
             if o.headless || o.testing { o.copied="reveal ${p.path}" }
             else { Mac.reveal(p.path) }
         }
