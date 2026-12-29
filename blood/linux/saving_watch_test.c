@@ -1,0 +1,66 @@
+#define _GNU_SOURCE
+#include <glib.h>
+#include <gtk/gtk.h>
+#include <poll.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <limits.h>
+
+static int posted_events;
+static void post(int kind, int32_t id, uint64_t arg, const char *s) {
+    (void)kind; (void)id; (void)arg; (void)s;
+    __atomic_fetch_add(&posted_events, 1, __ATOMIC_RELAXED);
+}
+static int dialogs(void) { return 0; }
+
+#include "../app/linux/saving.inc"
+
+int main(void) {
+    char dir[] = "/tmp/smd-watch-test-XXXXXX";
+    if (!mkdtemp(dir)) return 1;
+    char fileA[PATH_MAX], fileB[PATH_MAX];
+    snprintf(fileA, sizeof fileA, "%s/a.md", dir);
+    snprintf(fileB, sizeof fileB, "%s/b.md", dir);
+    FILE *fa = fopen(fileA, "wb");
+    if (!fa) return 1;
+    fwrite("alpha", 1, 5, fa);
+    fclose(fa);
+
+    sm_watch(1, (const uint8_t *)fileA, strlen(fileA));
+    // Close our watch fd? No: inotify sends IN_DELETE_SELF + IN_IGNORED when the last link AND last fd close.
+    // Simulate a file replaced/deleted after watch_entry's fd wasn't held (e.g., symlink or created after watch)
+    // OR remove the watched directory's file after releasing e->fd.
+    // Even simpler: watch a symlink to fileA (so e->fd == -1, file_wd watches target), then unlink target!
+    char sym[PATH_MAX];
+    snprintf(sym, sizeof sym, "%s/link.md", dir);
+    if (symlink(fileA, sym) != 0) return 1;
+    sm_watch(2, (const uint8_t *)sym, strlen(sym));
+    sm_unwatch(1);
+
+    // Unlink fileA: target's nlink drops to 0 with no open fds -> kernel immediately sends IN_DELETE_SELF + IN_IGNORED!
+    unlink(fileA);
+    usleep(80000);
+
+    g_mutex_lock(&watch_lock);
+    WatchEntry *e2 = g_hash_table_lookup(watches, GINT_TO_POINTER(2));
+    int stale_wd = e2 ? e2->file_wd : -2;
+    g_mutex_unlock(&watch_lock);
+
+    sm_unwatch(2);
+    unlink(sym);
+    rmdir(dir);
+
+    if (stale_wd != -1) {
+        fprintf(stderr, "FAIL linux IN_IGNORED: file_wd=%d was not cleared to -1\n", stale_wd);
+        return 1;
+    }
+    printf("PASS linux IN_IGNORED clears file_wd\n");
+    return 0;
+}
