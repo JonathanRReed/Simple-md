@@ -20,11 +20,12 @@ with tempfile.TemporaryDirectory() as work:
     profile.mkdir()
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile), WINEDEBUG="-all")
 
-    def run(*args):
+    def run(*args, extra_env=None):
+        run_env = env if not extra_env else dict(env, **extra_env)
         result = subprocess.run(
             ["wine", exe, *args],
             cwd=root,
-            env=env,
+            env=run_env,
             timeout=45,
             capture_output=True,
             text=True,
@@ -34,12 +35,15 @@ with tempfile.TemporaryDirectory() as work:
         return result.stderr
 
     steps = root / "steps"
-    steps.write_text(f"open {note}\nat Wind\nclick 2\nmenu 10\nsay\nmenu 52\nsay\n")
+    steps.write_text(f"open {note}\nat Wind\nclick 2\nmenu 10\nsay\n")
     result = run("--headless-drive", steps)
     assert (
         "file note.md ready true" in result and "chosen [Wind] copied [Wind]" in result
     )
-    assert "can't save yet" in result and note.read_bytes() == source
+    steps.write_text(f"open {note}\nmenu 51\ntype Added_\nmenu 52\nsay\n")
+    result = run("--headless-drive", steps, extra_env={"SIMPLEMD_BLOOD_EDIT_ONLY": str(root)})
+    assert "can't save yet" not in result and note.read_bytes() == b"Added_" + source
+    note.write_bytes(source)
     for mode in ["light", "dark"]:
         png = out / ("wine-" + mode + ".png")
         assert not png.exists(), png
@@ -74,4 +78,4 @@ with tempfile.TemporaryDirectory() as work:
         timeout=45,
     )
     assert status.returncode == 6 and existing.read_bytes() == b"leave this alone"
-    print("Headless selection, copy, save refusal and both pages passed.")
+    print("Headless selection, copy, save and both pages passed.")

@@ -30,7 +30,8 @@ for case in ("rename", "move", "backup", "hidden", "replace", "reader"):
             finally:
                 if child.poll() is None: child.kill()
         follows=case in ("rename","move","reader")
-        assert f"copied [{new if follows else old}]" in out,(case,out)
+        want_path = str(new if follows else old).replace("\\", "/")
+        assert f"copied [{want_path}]" in out.replace("\\", "/"), (case, want_path, out)
         assert new.read_text()==("xbase" if case in ("rename","move") else "base"),case
         if case=="replace": assert old.read_text()=="foreign"
         else: assert not old.exists()

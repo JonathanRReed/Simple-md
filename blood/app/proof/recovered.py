@@ -24,7 +24,8 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
                 for line in child.stderr:
                     if line.startswith(b"windows "):
                         child.kill()
-                        assert child.wait(timeout=5)==-signal.SIGKILL
+                        want = 1 if sys.platform == "win32" else -signal.SIGKILL
+                        assert child.wait(timeout=5) == want
                         return
                 raise AssertionError((child.wait(),script))
             finally:

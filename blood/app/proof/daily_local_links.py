@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory() as tmp:
         path.write_text(text)
     (root/"outside.md").write_text("# Outside")
     (notes/"escape.md").symlink_to(root/"outside.md")
+    (root/"profile").mkdir()
+    (root/"profile/config").write_text("autosave = false\n")
     steps=root/"steps"
 
     def check(text,*actions):

@@ -335,7 +335,7 @@ static bool create_window(Surface &s, u64 host) {
         return false;
     RECT r{0, 0, s.w, s.h};
     AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, TRUE, 0);
-    s.hwnd = CreateWindowW(cls.lpszClassName, L"SimpleMD Blood | Can't save yet", WS_OVERLAPPEDWINDOW,
+    s.hwnd = CreateWindowW(cls.lpszClassName, L"SimpleMD Blood", WS_OVERLAPPEDWINDOW,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr,
                            cls.hInstance, (void *)host);
     if (!s.hwnd)

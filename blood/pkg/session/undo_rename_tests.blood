@@ -212,3 +212,63 @@ test "a NUL never enters the text" {
         w.drain()?
     }
 }
+
+test "after accepting a conflicting disk version, a later atomic replacement still merges on Linux" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("adopt-track")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "Alpha\nEast\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            let _ = s.insert("Local", .Typing, 1)?
+            // First atomic external replacement creates a conflict on line 1.
+            std.sys.write_text("$root/tmp1.md", "Disk1\nEast\n")?
+            store.Disk.remove(path)?
+            store.Disk.publish("$root/tmp1.md", path, .Exclusive)?
+            assert s.check_disk(w)
+            let _ = s.outside(w, 2, true)?
+            assert s.incoming is .Some(_)
+            // User adopts Disk1.
+            let _ = s.choose(true, 3)?
+            assert s.text().bytes(0, 99) == std.bytes.of_str("Disk1\nEast\n")
+            // Disjoint local edit on line 1, then atomic external replacement on line 2.
+            let _ = s.insert("mine ", .Typing, 4)?
+            std.sys.write_text("$root/tmp2.md", "Disk1\nWest\n")?
+            store.Disk.remove(path)?
+            store.Disk.publish("$root/tmp2.md", path, .Exclusive)?
+            assert s.check_disk(w)
+            let _ = s.outside(w, 5, true)?
+            assert s.incoming is .None
+            assert s.text().bytes(0, 99) == std.bytes.of_str("mine Disk1\nWest\n")
+        }
+        w.drain()?
+    }
+}
+
+test "lowercase Windows drive letter still tracks external renames" {
+    if std.os.target_os() != 2u8 { return }
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("lower-drive")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path, "hello")?
+        let base = store.open(path)?
+        let lower_path = "${base.resolved[0..1].lower()}${base.resolved[1..base.resolved.len()]}"
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(lower_path)?), false, w)?
+        defer s.close()
+        assert s.tracked() is .Some(_)
+        w.finish()
+        w.drain()?
+    }
+}

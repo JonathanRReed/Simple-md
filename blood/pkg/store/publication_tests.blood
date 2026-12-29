@@ -46,7 +46,7 @@ priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
         provide { Mac } {
             if which == 5 && operation is .Exclusive { fail .CrossDevice }
             if which == 4 && operation is .Swap {
-                run("chmod",["600",b.clone()]) catch { _ => fail .Io }
+                if std.os.target_os() != 2u8 { run("chmod",["600",b.clone()]) catch { _ => fail .Io } }
             }
             if which == 2 && operation is .Swap && (try Disk.read("$b.other",false,LIMIT)) is .Ok(_) {
                 Disk.publish(b,"$b.previous",.Exclusive)?
@@ -84,7 +84,7 @@ test "cleanup preserves a foreign file that takes the displaced name" {
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc"
         std.sys.write_text(path,"before")?
-        let tmp = "$root/simplemd-conflict-42"
+        let tmp = if std.os.target_os() == 2u8 { "$root/simplemd-old-42" } else { "$root/simplemd-conflict-42" }
         std.sys.write_text("$tmp.other","foreign")?
         let d = text.Document.open([98],text.Options {})?
         defer d.close()
@@ -105,7 +105,8 @@ test "an empty replacement keeps its own metadata and inode" {
         let path = "$root/doc"
         std.sys.write_text(path,"")?
         std.sys.write_text("$path.other","")?
-        run("xattr",["-w","com.simplemd.test","unique","$path.other"])?
+        if std.os.target_os() == 1u8 { run("xattr",["-w","com.simplemd.test","unique","$path.other"])? }
+        else if std.os.target_os() == 0u8 { run("setfattr",["-n","user.simplemd.test","-v","unique","$path.other"])? }
         let other = open("$path.other")?
         assert other.id.inode != open(path)?.id.inode
         let d = text.Document.open([98],text.Options {})?
@@ -134,6 +135,7 @@ test "exchange never accepts a change that widens private permissions" {
         defer std.r#test.TempDir.close_quiet(move td)
         let path = "${std.r#test.TempDir.path(td)}/doc"
         std.sys.write_text(path,"before")?
+        if std.os.target_os() == 2u8 { return }
         run("chmod",["644",path.clone()])?
         let d = text.Document.open([98],text.Options {})?
         defer d.close()
@@ -158,14 +160,16 @@ test "an occupied staging name is never reused or removed, including a symlink" 
         assert (try create_bytes(note,b"body")) is .Err(.Occupied)
         assert std.sys.Fs.read_text(tmp)? == "outside"
         Disk.publish(tmp,"$root/real",.Exclusive)?
-        run("ln",["-s","$root/real",tmp.clone()])?
-        assert (try create_bytes(note,b"body")) is .Err(.Occupied)
-        let source = open("$root/real")?
-        source.resolved = tmp.clone()
-        let fd = Disk.create("$root/metadata-target")?
-        defer Disk.close(fd)?
-        assert (try Disk.metadata(fd,source)) is .Err(_)
-        assert (try open(note)) is .Err(.Missing) && std.sys.Fs.read_text(tmp)? == "outside"
+        if std.os.target_os() != 2u8 {
+            run("ln",["-s","$root/real",tmp.clone()])?
+            assert (try create_bytes(note,b"body")) is .Err(.Occupied)
+            let source = open("$root/real")?
+            source.resolved = tmp.clone()
+            let fd = Disk.create("$root/metadata-target")?
+            defer Disk.close(fd)?
+            assert (try Disk.metadata(fd,source)) is .Err(_)
+            assert (try open(note)) is .Err(.Missing) && std.sys.Fs.read_text(tmp)? == "outside"
+        }
     }
 }
 
@@ -537,5 +541,100 @@ test "folder lock is not inherited by children and cancelled save does not wait 
         assert cancel_ms < 200
         assert open(note)?.bytes == std.bytes.of_str("before")
         assert std.sys.Fs.list(dir)?.len() == 1
+    }
+}
+
+test "remove never deletes a new file created at the same path" {
+    provide { std.sys.Host, Native, Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("remove-race")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let target = "$root/target.md"
+        let source = "$root/precious.md"
+        std.sys.write_text(source, "precious")?
+        let round = std.sync.Atomic.new(0u64)
+        let worker_done = std.sync.Atomic.new(0u64)
+        let created = std.sync.Atomic.new(false)
+        let done = std.sync.Atomic.new(false)
+        let worker_src = source.clone()
+        let worker_dst = target.clone()
+        let stolen = 0u64
+        let raced = 0u64
+        scope {
+            let task = fork {
+                let last = 0u64
+                while !done.load(.Acquire) {
+                    let r = round.load(.Acquire)
+                    if r == last { continue }
+                    last = r
+                    let tries = 0u64
+                    while tries < 2000 {
+                        tries += 1
+                        if (try Disk.publish(worker_src, worker_dst, .Link)) is .Ok(_) {
+                            created.store(true, .Release)
+                            break
+                        }
+                    }
+                    worker_done.store(r, .Release)
+                }
+                0u64
+            }
+            for i in 1u64..151 {
+                let _ = try Disk.remove(target)
+                let _ = try std.sys.write_text(target, "old")
+                created.store(false, .Release)
+                round.store(i, .Release)
+                let _ = try Disk.remove(target)
+                while worker_done.load(.Acquire) < i {}
+                if created.load(.Acquire) {
+                    raced += 1
+                    let .Ok(f) = try open(target) else { stolen += 1; continue }
+                    if f.bytes != std.bytes.of_str("precious") { stolen += 1 }
+                }
+            }
+            done.store(true, .Release)
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        assert raced > 0 && stolen == 0
+    }
+}
+
+test "remove_version refuses a foreign empty file with a different inode" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("empty-remove")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let a = "$root/a"
+        let b = "$root/b"
+        std.sys.write_text(a, "")?
+        std.sys.write_text(b, "")?
+        let fa = open(a)?
+        let fb = open(b)?
+        assert fa.id.size == 0 && fb.id.size == 0 && fa.id.inode != fb.id.inode
+        let expected = fb.id.clone()
+        expected.inode = fa.id.inode
+        assert (try Disk.remove_version(b, expected)) is .Err(.Busy)
+        assert open(b)?.id.inode == fb.id.inode
+    }
+}
+
+test "smd_load with follow=0 rejects a path swapped to a symlink" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("nofollow-load")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let p = "$root/tmp.md"
+        let moved = "$root/real.md"
+        std.sys.write_text(p, "hello")?
+        let id = Identity {}
+        let target = Vec.filled<u8>(4096, 0)
+        let fd = Native.reader(std.bytes.of_str(p), 0, mut id, mut target)
+        assert fd >= 0
+        defer { let _ = Native.finish(fd) }
+        Disk.publish(p, moved, .Exclusive)?
+        run("ln", ["-s", moved.clone(), p.clone()])?
+        let buf = Vec.filled<u8>(id.size, 0)
+        assert Native.load(fd, std.bytes.of_str(p), id, mut buf) == -6
     }
 }

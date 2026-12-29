@@ -296,8 +296,16 @@ pub fn Workers.save_files(w: Workers) needs { store.Disk } {
     loop {
         let .Ok(job) = try w.jobs.recv() else { return }
         if job.compare {
-            if w.samples.send(inspect(move job)) is .Err(_) { return }
-        } else if w.done.send(write(move job)) is .Err(_) { return }
+            let sample = inspect(move job)
+            if sample.result is .Ok(c) { w.track_file(c.file) }
+            if w.samples.send(move sample) is .Err(_) { return }
+        } else {
+            let receipt = write(move job)
+            if receipt.error is .None && receipt.duplicate == "" {
+                if receipt.base is .Some(f) { w.track_file(f) }
+            }
+            if w.done.send(move receipt) is .Err(_) { return }
+        }
     }
 }
 

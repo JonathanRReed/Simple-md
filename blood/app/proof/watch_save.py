@@ -66,7 +66,8 @@ quit?
                     note.unlink()
                     if action=="folder":
                         note.mkdir()
-            log = drive(root,"""open @/note.md
+            try:
+                log = drive(root,"""open @/note.md
 menu 51
 type aLongPendingEdit
 say
@@ -75,15 +76,18 @@ menu 52
 menu 7
 say
 """+("menu 119\nmenu 7\nquit?\n" if action=="missing" else ""),change)
-            expected = {"permission":"read-only","missing":"moved or deleted","folder":"folder or another"}[action]
-            # The change can also land in the middle of the save itself. That save must stop too.
-            assert expected in log or (action!="permission" and "changed during saving" in log),log
-            if action=="missing":
-                assert path.read_bytes()==b"aLongPendingEditbase"
-            if action=="permission":
-                assert path.read_bytes()==b"base"
-            else:
-                assert (root/"moved.md").read_bytes()==b"base"
+                expected = {"permission":"read-only","missing":"moved or deleted","folder":"folder or another"}[action]
+                # The change can also land in the middle of the save itself. That save must stop too.
+                assert expected in log or (action!="permission" and "changed during saving" in log),log
+                if action=="missing":
+                    assert path.read_bytes()==b"aLongPendingEditbase"
+                if action=="permission":
+                    assert path.read_bytes()==b"base"
+                else:
+                    assert (root/"moved.md").read_bytes()==b"base"
+            finally:
+                if action=="permission" and path.exists():
+                    path.chmod(0o600)
         drafts = list((root/".drafts").glob("*.smd"))
         assert len(drafts)==int(action in ("folder","permission")),(action,drafts)
         print(action,"passed",flush=True)

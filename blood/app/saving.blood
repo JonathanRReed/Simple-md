@@ -186,7 +186,7 @@ fn Pane.restore_removal(mut p: Pane, o: Office) -> bool {
 
 fn Pane.moved_to(p: Pane, o: Office, id: store.Identity) -> str needs { Mac } {
     if !p.editor.authorized || id.links != 1 { return "" }
-    let buffer = Vec.filled<u8>(1024,0)
+    let buffer = Vec.filled<u8>(4096,0)
     let n = Mac.moved(p.id.to_i32(),p.path,id.device,id.inode,mut buffer)
     if n == 0 { return "" }
     let path = std.text.from_utf8_slice(buffer.view_of()[0..n]) ?? { return "" }

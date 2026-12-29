@@ -15,10 +15,12 @@ test "save keeps mixed endings, BOM, birth time and mode and never replaces on c
         let next = doc.snapshot()
         defer next.close()
         assert (try create(path, next)) is .Err(.Occupied)
-        let _ = save(base, next)?
+        let notice = save(base, next)?
         let saved = open(path)?
         assert saved.bytes == std.bytes.of_str("﻿edited\r\nsecond\rlast ")
-        assert saved.id.mode == base.id.mode && saved.id.created_ns == base.id.created_ns
+        assert saved.id.mode == base.id.mode
+        if std.os.target_os() == 1u8 { assert saved.id.created_ns == base.id.created_ns }
+        else { assert saved.id.created_ns == base.id.created_ns || notice.birth_time_lost }
         let stale = try save(base, old)
         assert stale is .Err(.Busy) || stale is .Err(.Conflict(_))
         assert open(path)?.bytes == saved.bytes
@@ -41,29 +43,44 @@ test "symlinks, hard links, xattrs, ACLs, FIFO and an exclusive conflict copy" {
         let alias = "$root/alias.md"
         let copy = "$root/note copy.md"
         std.sys.write_text(path, "Incoming\r\n")?
-        run("ln", ["-s", path.clone(), alias.clone()])?
-        run("mkfifo", ["$root/pipe"])?
-        assert (try open("$root/pipe")) is .Err(.NotRegular)
-        run("xattr", ["-w", "com.simplemd.test", "hello", path.clone()])?
-        run("chmod", ["+a", "everyone allow read", path.clone()])?
+        if std.os.target_os() != 2u8 {
+            run("ln", ["-s", path.clone(), alias.clone()])?
+            run("mkfifo", ["$root/pipe"])?
+            assert (try open("$root/pipe")) is .Err(.NotRegular)
+        } else {
+            assert (try open(root)) is .Err(.NotRegular)
+        }
+        if std.os.target_os() == 1u8 {
+            run("xattr", ["-w", "com.simplemd.test", "hello", path.clone()])?
+            run("chmod", ["+a", "everyone allow read", path.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            run("setfattr", ["-n", "user.simplemd.test", "-v", "hello", path.clone()])?
+            run("setfacl", ["-m", "u:nobody:r", path.clone()])?
+        }
         let doc = text.Document.open(std.bytes.of_str("﻿My edits\r\nUntouched\rTail\n"), text.Options {})?
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
         create(copy, shot)?
         assert open(path)?.bytes == std.bytes.of_str("Incoming\r\n")
-        assert (try create(alias, shot)) is .Err(.Occupied)
+        if std.os.target_os() != 2u8 { assert (try create(alias, shot)) is .Err(.Occupied) }
         assert (try create(path, shot)) is .Err(.Occupied)
-        let _ = save(open(alias)?, shot)?
-        run("test", ["-L", alias.clone()])?
-        run("sh", ["-ec", "test \"$(xattr -p com.simplemd.test \"$1\")\" = hello && ls -le \"$1\" | grep -q 'everyone allow read'", "test", path.clone()])?
+        let target = if std.os.target_os() == 2u8 { path.clone() } else { alias.clone() }
+        let _ = save(open(target)?, shot)?
+        if std.os.target_os() != 2u8 { run("test", ["-L", alias.clone()])? }
+        if std.os.target_os() == 1u8 {
+            run("sh", ["-ec", "test \"$(xattr -p com.simplemd.test \"$1\")\" = hello && ls -le \"$1\" | grep -q 'everyone allow read'", "test", path.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            run("sh", ["-ec", "test \"$(getfattr --only-values -n user.simplemd.test \"$1\")\" = hello && getfacl -p \"$1\" | grep -q 'user:nobody:r--'", "test", path.clone()])?
+        }
         assert open(path)?.bytes == open(copy)?.bytes
-        run("ln", [path.clone(), "$root/link"])?
+        if std.os.target_os() == 2u8 { Disk.publish(path, "$root/link", .Link)? }
+        else { run("ln", [path.clone(), "$root/link"])? }
         let _ = doc.replace(0, 2, "Our")?
         let revised = doc.snapshot()
         defer revised.close()
         let direct = open(path)?
-        assert (try save(open(alias)?, revised)) is .Err(.ReadOnly)
+        if std.os.target_os() != 2u8 { assert (try save(open(alias)?, revised)) is .Err(.ReadOnly) }
         assert (try save(direct, revised)) is .Err(.ReadOnly)
         assert open(path)?.id.inode == open("$root/link")?.id.inode
         assert open(path)?.bytes == open(copy)?.bytes
@@ -110,12 +127,19 @@ test "metadata fixture keeps its Finder tags and ACL through three exchanges" {
         let fixtures = std.sys.Env.var("SESSION_FIXTURES") ?? "../../../app/test/fixtures/bytes"
         let original = std.sys.Fs.read_text("$fixtures/metadata.md")?
         std.sys.write_text(path, original)?
-        run("chmod", ["640", path.clone()])?
+        if std.os.target_os() != 2u8 { run("chmod", ["640", path.clone()])? }
         let tag = "<?xml version=\"1.0\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><array><string>SimpleMD\n6</string></array></plist>"
-        run("xattr", ["-w", "com.simplemd.test", "preserved", path.clone()])?
-        run("xattr", ["-w", "com.apple.metadata:_kMDItemUserTags", tag, path.clone()])?
-        run("chmod", ["+a", "everyone allow read", path.clone()])?
-        run("sh", ["-ec", "xattr -lx \"$1\" > \"$2/x\"; ls -le \"$1\" | tail -n +2 > \"$2/a\"", "test", path.clone(), root.clone()])?
+        if std.os.target_os() == 1u8 {
+            run("xattr", ["-w", "com.simplemd.test", "preserved", path.clone()])?
+            run("xattr", ["-w", "com.apple.metadata:_kMDItemUserTags", tag, path.clone()])?
+            run("chmod", ["+a", "everyone allow read", path.clone()])?
+            run("sh", ["-ec", "xattr -lx \"$1\" > \"$2/x\"; ls -le \"$1\" | tail -n +2 > \"$2/a\"", "test", path.clone(), root.clone()])?
+        } else if std.os.target_os() == 0u8 {
+            run("setfattr", ["-n", "user.simplemd.test", "-v", "preserved", path.clone()])?
+            run("setfattr", ["-n", "user.xdg.tags", "-v", tag, path.clone()])?
+            run("setfacl", ["-m", "u:nobody:r", path.clone()])?
+            run("sh", ["-ec", "getfattr -d -e hex \"$1\" | grep '^user\\.' > \"$2/x\"; getfacl -cp \"$1\" > \"$2/a\"", "test", path.clone(), root.clone()])?
+        }
         for contents in ["${original}first", "short", original] {
             let doc = text.Document.open(std.bytes.of_str(contents), text.Options {})?
             defer doc.close()
@@ -123,8 +147,12 @@ test "metadata fixture keeps its Finder tags and ACL through three exchanges" {
             defer shot.close()
             let _ = save(open(path)?, shot)?
             let saved = open(path)?
-            assert saved.id.mode == 416 && saved.bytes == std.bytes.of_str(contents)
-            run("sh", ["-ec", "xattr -lx \"$1\" | cmp - \"$2/x\"; ls -le \"$1\" | tail -n +2 | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+            assert (std.os.target_os() == 2u8 || saved.id.mode == 416) && saved.bytes == std.bytes.of_str(contents)
+            if std.os.target_os() == 1u8 {
+                run("sh", ["-ec", "xattr -lx \"$1\" | cmp - \"$2/x\"; ls -le \"$1\" | tail -n +2 | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+            } else if std.os.target_os() == 0u8 {
+                run("sh", ["-ec", "getfattr -d -e hex \"$1\" | grep '^user\\.' | cmp - \"$2/x\"; getfacl -cp \"$1\" | cmp - \"$2/a\"", "test", path.clone(), root.clone()])?
+            }
         }
     }
 }
@@ -142,25 +170,46 @@ test "maximum component, oversized sparse file, alias retarget, deletion and per
         defer shot.close()
         create("$root/$name", shot)?
         let _ = save(open("$root/$name")?, shot)?
-        run("mkfile", ["-n", "67108865", "$root/large"])?
+        if std.os.target_os() == 1u8 { run("mkfile", ["-n", "67108865", "$root/large"])? }
+        else if std.os.target_os() == 0u8 { run("truncate", ["-s", "67108865", "$root/large"])? }
+        else {
+            let lfd = Disk.create("$root/large")?
+            defer { let _ = try Disk.close(lfd) }
+            let chunk = Vec.filled<u8>(1_048_576, 97)
+            for _ in 0u64..64 { Disk.write(lfd, chunk)? }
+            Disk.write(lfd, [97u8])?
+        }
         assert (try open("$root/large")) is .Err(.TooLarge)
-        run("mkdir", ["$root/a", "$root/b"])?
-        run("ln", ["-s", "$root/a", "$root/link"])?
-        create("$root/link/note", shot)?
-        let base = open("$root/link/note")?
-        let _ = save(base, shot)?
-        let updated = open("$root/link/note")?
-        Disk.remove("$root/link")?
-        run("ln", ["-s", "$root/b", "$root/link"])?
-        create("$root/link/note", shot)?
-        assert (try save(updated, shot)) is .Err(.Conflict(_))
-        let now = open("$root/link/note")?
-        Disk.remove("$root/link/note")?
-        assert (try save(now, shot)) is .Err(.Missing)
-        assert (try open("$root/link/note")) is .Err(.Missing)
-        assert std.sys.Fs.list("$root/b")?.is_empty()
-        run("chmod", ["444", "$root/a/note"])?
-        assert (try save(open("$root/a/note")?, shot)) is .Err(.ReadOnly)
+        if std.os.target_os() != 2u8 {
+            run("mkdir", ["$root/a", "$root/b"])?
+            run("ln", ["-s", "$root/a", "$root/link"])?
+            create("$root/link/note", shot)?
+            let base = open("$root/link/note")?
+            let _ = save(base, shot)?
+            let updated = open("$root/link/note")?
+            Disk.remove("$root/link")?
+            run("ln", ["-s", "$root/b", "$root/link"])?
+            create("$root/link/note", shot)?
+            assert (try save(updated, shot)) is .Err(.Conflict(_))
+            let now = open("$root/link/note")?
+            Disk.remove("$root/link/note")?
+            assert (try save(now, shot)) is .Err(.Missing)
+            assert (try open("$root/link/note")) is .Err(.Missing)
+            assert std.sys.Fs.list("$root/b")?.is_empty()
+            run("chmod", ["444", "$root/a/note"])?
+            assert (try save(open("$root/a/note")?, shot)) is .Err(.ReadOnly)
+        } else {
+            create("$root/ro.md", shot)?
+            let now = open("$root/ro.md")?
+            Disk.remove("$root/ro.md")?
+            assert (try save(now, shot)) is .Err(.Missing)
+            create("$root/ro.md", shot)?
+            let ro_win = "$root/ro.md".replace("/", "\\")
+            run("attrib", ["+R", ro_win.clone()])?
+            let res = try save(open("$root/ro.md")?, shot)
+            run("attrib", ["-R", ro_win])?
+            assert res is .Err(.ReadOnly)
+        }
     }
 }
 
@@ -170,13 +219,18 @@ test "staging must not grant an inherited ACL to a private note" {
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/note"
-        run("chmod", ["+a", "everyone allow read,file_inherit", root.clone()])?
+        if std.os.target_os() == 1u8 { run("chmod", ["+a", "everyone allow read,file_inherit", root.clone()])? }
+        else if std.os.target_os() == 0u8 { run("setfacl", ["-d", "-m", "u:nobody:r", root.clone()])? }
         let doc = text.Document.open([97], text.Options {})?
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
         create(path, shot)?
-        run("sh", ["-ec", "! ls -le \"$1\" | grep -q 'everyone allow read'", "test", path])?
+        if std.os.target_os() == 1u8 {
+            run("sh", ["-ec", "! ls -le \"$1\" | grep -q 'everyone allow read'", "test", path])?
+        } else if std.os.target_os() == 0u8 {
+            run("sh", ["-ec", "! getfacl -p \"$1\" | grep -q 'user:nobody:'", "test", path])?
+        }
     }
 }
 
@@ -244,22 +298,26 @@ test "losing write access or replacing a note with a folder does not publish a s
         let shot = doc.snapshot()
         defer shot.close()
         let first = open(path)?
-        run("chmod",["444",path.clone()])?
+        if std.os.target_os() == 2u8 { run("attrib", ["+R", path.replace("/", "\\")])? }
+        else { run("chmod",["444",path.clone()])? }
         assert (try save(first,shot)) is .Err(.ReadOnly)
         assert open(path)?.bytes == first.bytes && std.sys.Fs.list(root)?.len() == 1
-        run("chmod",["600",path.clone()])?
+        if std.os.target_os() == 2u8 { run("attrib", ["-R", path.replace("/", "\\")])? }
+        else { run("chmod",["600",path.clone()])? }
         let second = open(path)?
-        run("chmod",["500",root.clone()])?
-        let blocked = try save(second,shot)
-        let writable = open(path)?.id.writable
-        run("chmod",["700",root.clone()])?
-        assert blocked is .Err(.ReadOnly) && writable == 0 && open(path)?.bytes == first.bytes
-        assert std.sys.Fs.list(root)?.len() == 1
+        if std.os.target_os() != 2u8 {
+            run("chmod",["500",root.clone()])?
+            let blocked = try save(second,shot)
+            let writable = open(path)?.id.writable
+            run("chmod",["700",root.clone()])?
+            assert blocked is .Err(.ReadOnly) && writable == 0 && open(path)?.bytes == first.bytes
+            assert std.sys.Fs.list(root)?.len() == 1
+        }
         Disk.remove(path)?
-        run("mkdir",[path.clone()])?
+        std.sys.Fs.make_dir_all(path)?
         assert (try save(second,shot)) is .Err(.NotRegular)
         assert std.sys.Fs.list(root)?.len() == 1
-        run("rmdir",[path.clone()])?
+        std.sys.Fs.remove(path)?
         assert (try create("$root/doc.md/lost",shot)) is .Err(.Missing)
     }
 }
@@ -426,6 +484,340 @@ test "concurrent saves use separate temporary files and leave one complete revis
             assert final == std.bytes.of_str("first-complete-revision")
         } else {
             assert final == std.bytes.of_str("second-complete-revision")
+        }
+    }
+}
+
+test "relocation succeeds when Windows path differs only in folder capitalization or 8.3 short name" {
+    if std.os.target_os() != 2u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-wincase")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        std.sys.Fs.create_dir("$root/MixedFolder")?
+        std.sys.write_text("$root/MixedFolder/before.md","hello")?
+        let base = open("$root/mixedfolder/before.md")?
+        let moved = relocate(base,"$root/MixedFolder/after.md")?
+        assert moved.bytes == std.bytes.of_str("hello")
+        assert (try open("$root/MixedFolder/before.md")) is .Err(.Missing)
+    }
+}
+
+priv struct DriveFile { name: str, bytes: Vec<u8>, inode: u64 }
+priv struct DriveFs {
+    next: u64 = 10
+    files: Vec<DriveFile> = []
+    open_fd: Vec<str> = []
+    synced: Vec<str> = []
+}
+priv fn DriveFs.find(f: DriveFs, name: str) -> Option<u64> {
+    for i in 0..f.files.len() { if f.files[i].name == name { return .Some(i) } }
+    .None
+}
+priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
+    fn track(_file: File) -> i32 { 1 }
+    fn locate(_fd: i32) -> str { "C:/note.md" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn nonce() -> u64 { std.sync.Shared.with_mutex(m) { mut f => f.next += 1; f.next } }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 1 }
+    fn create(path: str) -> i32 fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if path.contains("//") { fail Problem.InvalidPath }
+            if f.find(path) is .Some(_) { fail Problem.Occupied }
+            f.next += 1
+            f.files.push(DriveFile { name: path.clone(), bytes: [], inode: f.next })
+            f.open_fd.push(path.clone())
+            f.open_fd.len().to_i32()
+        }
+    }
+    fn write(fd: i32, data: [u8]) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let idx = (fd - 1).to_u64()
+            let .Some(i) = f.find(f.open_fd[idx]) else { fail Problem.Io }
+            f.files[i].bytes.push_bytes(data)
+        }
+    }
+    fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
+    fn flush(_fd: i32) {}
+    fn close(_fd: i32) {}
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if a.contains("//") || b.contains("//") { fail Problem.InvalidPath }
+            if operation is .Swap { fail Problem.Unsupported }
+            if f.find(b) is .Some(_) { fail Problem.Occupied }
+            let .Some(i) = f.find(a) else { fail Problem.Missing }
+            if operation is .Link {
+                f.files.push(DriveFile { name: b.clone(), bytes: f.files[i].bytes.clone(), inode: f.files[i].inode })
+            } else { f.files[i].name = b.clone() }
+        }
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let .Some(i) = f.find(path) else { fail Problem.Missing }
+            if f.files[i].inode != expected.inode { fail Problem.Busy }
+            let _ = try f.files.remove(i)
+        }
+    }
+    fn remove(path: str) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let .Some(i) = f.find(path) else { fail Problem.Missing }
+            let _ = try f.files.remove(i)
+        }
+    }
+    fn sync(dir: str) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if dir.len() == 2 && dir.byte(1) == ':' { fail Problem.InvalidPath }
+            f.synced.push(dir.clone())
+        }
+    }
+    fn lock_dir(_dir: str) -> i32 { -1 }
+    fn unlock_dir(_fd: i32) {}
+    fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if path.contains("//") { fail Problem.InvalidPath }
+            let .Some(i) = f.find(path) else { fail Problem.Missing }
+            let bytes = f.files[i].bytes.clone()
+            File { path: path.clone(), resolved: path.clone(), bytes: bytes.clone(),
+                id: Identity { size: bytes.len(), links: 1, writable: 1, inode: f.files[i].inode } }
+        }
+    }
+}
+
+test "drive root folder, image import and equal paths on two drives" {
+    assert folder("C:/note.md") == "C:/"
+    assert folder("C:/dir/note.md") == "C:/dir"
+    assert child_path("C:/", "a.md") == "C:/a.md"
+    assert child_path("C:/dir", "a.md") == "C:/dir/a.md"
+    if std.os.target_os() == 2u8 {
+        assert folder("D:\\note.md") == "D:/"
+        assert !abs_path("//server/share/a.md") && !abs_path("D:a.md")
+    }
+    let m = std.sync.Shared.new_mutex(DriveFs {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { DriveDisk(m) } {
+        let d1 = text.Document.open(std.bytes.of_str("west"), text.Options {})?
+        defer d1.close()
+        let s1 = d1.snapshot()
+        defer s1.close()
+        let d2 = text.Document.open(std.bytes.of_str("east"), text.Options {})?
+        defer d2.close()
+        let s2 = d2.snapshot()
+        defer s2.close()
+        create("C:/note.md", s1)?
+        create("D:/note.md", s2)?
+        assert open("C:/note.md")?.bytes == std.bytes.of_str("west")
+        assert open("D:/note.md")?.bytes == std.bytes.of_str("east")
+        let _ = d2.replace(0, 4, "east2")?
+        let s2b = d2.snapshot()
+        defer s2b.close()
+        let _ = save(open("D:/note.md")?, s2b)?
+        assert open("C:/note.md")?.bytes == std.bytes.of_str("west")
+        assert open("D:/note.md")?.bytes == std.bytes.of_str("east2")
+        create_bytes("C:/photo.png", [1, 2, 3])?
+        create_bytes("D:/other.png", [4, 5, 6])?
+        if std.os.target_os() == 2u8 {
+            assert import_image("C:/note.md", "C:/photo.png")? == "photo.png"
+            let copied = import_image("C:/note.md", "D:/other.png")?
+            assert copied.starts_with("image-") && copied.ends_with(".png")
+            assert open("C:/$copied")?.bytes == [4, 5, 6]
+        }
+        std.sync.Shared.with_mutex(m) { f =>
+            assert f.synced.contains("C:/") && f.synced.contains("D:/")
+        }
+    }
+    if std.os.target_os() == 2u8 {
+        provide { std.sys.Host, Native, Mac } {
+            assert (try open("/a.md")) is .Err(.InvalidPath)
+            assert (try open("D:a.md")) is .Err(.InvalidPath)
+            assert (try open("//server/share/a.md")) is .Err(.InvalidPath)
+            let root_file = "C:/simplemd-root-${Disk.nonce()}.md"
+            if (try create_bytes(root_file, b"root")) is .Ok(_) {
+                defer { let _ = try Disk.remove(root_file) }
+                let base = open(root_file)?
+                assert Disk.elsewhere(base)
+                Disk.remove(root_file)?
+                assert !Disk.elsewhere(base)
+            }
+        }
+    }
+}
+
+test "accents, emoji, trailing dots or spaces, reserved names and case pairs" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-names")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let d = text.Document.open(std.bytes.of_str("café 🌙"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let fancy = "$root/Café 📝.md"
+        create(fancy, shot)?
+        let _ = d.replace(0, 0, "ok ")?
+        let shot2 = d.snapshot()
+        defer shot2.close()
+        let _ = save(open(fancy)?, shot2)?
+        assert open(fancy)?.bytes == std.bytes.of_str("ok café 🌙")
+
+        if std.os.target_os() == 2u8 {
+            create("$root/note", shot)?
+            assert (try open("$root/note.")) is .Err(.InvalidPath)
+            assert (try open("$root/note ")) is .Err(.InvalidPath)
+            assert (try create("$root/fresh.", shot2)) is .Err(.InvalidPath)
+            assert (try create("$root/fresh ", shot2)) is .Err(.InvalidPath)
+            assert (try open("$root/fresh")) is .Err(.Missing)
+            for bad in ["$root/NUL.md", "$root/NUL .md", "$root/CON.md", "$root/CON .txt", "$root/aux", "$root/COM1.md", "$root/lpt9.txt",
+                        "é:/note.md", "$root/bad\nname.md", "\\\\server\\share\\a.md"] {
+                assert (try create(bad, shot)) is .Err(.InvalidPath)
+                assert (try open(bad)) is .Err(.InvalidPath)
+            }
+            assert open("$root/note")?.bytes == std.bytes.of_str("café 🌙")
+        } else {
+            create("$root/note", shot)?
+            create("$root/note.", shot2)?
+            create_bytes("$root/note ", b"trailing space")?
+            assert open("$root/note")?.bytes == std.bytes.of_str("café 🌙")
+            assert open("$root/note.")?.bytes == std.bytes.of_str("ok café 🌙")
+            assert open("$root/note ")?.bytes == b"trailing space"
+            let _ = save(open("$root/note.")?, shot)?
+            assert open("$root/note.")?.bytes == std.bytes.of_str("café 🌙")
+            assert open("$root/note ")?.bytes == b"trailing space"
+            if std.os.target_os() == 0u8 {
+                create("$root/Case.md", shot)?
+                create("$root/case.md", shot2)?
+                assert open("$root/Case.md")?.bytes == std.bytes.of_str("café 🌙")
+                assert open("$root/case.md")?.bytes == std.bytes.of_str("ok café 🌙")
+                assert (try relocate(open("$root/case.md")?, "$root/Case.md")) is .Err(.Occupied)
+                assert open("$root/Case.md")?.bytes == std.bytes.of_str("café 🌙")
+            }
+        }
+    }
+}
+
+test "long paths beyond 1024 bytes open, save, watch and journal on Linux and Windows" {
+    if std.os.target_os() == 1u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-longpath")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let dir = root.clone()
+        let seg = ""
+        for _ in 0u64..90 { seg.push("a") }
+        for _ in 0u64..12 {
+            dir = "$dir/$seg"
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        let path = "$dir/note.md"
+        assert path.len() > 1050
+        let d = text.Document.open(std.bytes.of_str("deep"), text.Options {})?
+        defer d.close()
+        let s1 = d.snapshot()
+        defer s1.close()
+        create(path, s1)?
+        let base = open(path)?
+        assert base.resolved.len() > 1050 && base.bytes == std.bytes.of_str("deep")
+        let _ = d.replace(0, 4, "deeper")?
+        let s2 = d.snapshot()
+        defer s2.close()
+        let _ = save(base, s2)?
+        assert open(path)?.bytes == std.bytes.of_str("deeper")
+        let w = watch(open(path)?)?
+        w.close()?
+        let j = begin("$root/log", path, s2)?
+        let log = j.path.clone()
+        j.close()?
+        let draft = recover(log)?
+        defer draft.close()?
+        assert draft.path == path && draft.doc.text().bytes(0, 10) == std.bytes.of_str("deeper")
+
+        // Also test the 225-239 char boundary where the file path itself is < 240 chars
+        // while temp siblings (.simplemd-<16>/old) cross Windows's 248-char directory MAX_PATH.
+        let bdir = root.clone()
+        while bdir.len() + 30 < 230 {
+            bdir = "$bdir/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            std.sys.Fs.make_dir_all(bdir)?
+        }
+        let bpath = "$bdir/note.md"
+        create(bpath, s1)?
+        let _ = save(open(bpath)?, s2)?
+        assert open(bpath)?.bytes == std.bytes.of_str("deeper")
+    }
+}
+
+test "tracked descriptor table grows beyond 128 entries for elsewhere checks on Linux" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-track-grow")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let fds: Vec<i32> = []
+        let target_file: Option<File> = .None
+        for i in 0u64..140 {
+            let p = "$root/f$i.md"
+            std.sys.write_text(p, "a")?
+            let f = open(p)?
+            let fd = Disk.track(f.clone())?
+            fds.push(fd)
+            if i == 135 { target_file = .Some(move f) }
+        }
+        defer { for i in 0..fds.len() { let _ = try Disk.close(fds[i]) } }
+        let .Some(f135) = move target_file else { assert false; return }
+        assert Disk.elsewhere(f135)
+        Disk.remove(f135.path)?
+        assert !Disk.elsewhere(f135)
+    }
+}
+
+test "flush, sync, read-only writable flag and hidden attribute are enforced" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-enforce")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "initial")?
+        assert (try Disk.flush(-1)) is .Err(_)
+        assert (try Disk.sync("$root/no-such-dir")) is .Err(.Missing)
+        assert (try Disk.sync(path)) is .Err(_)
+
+        let writable_base = open(path)?
+        assert writable_base.id.writable == 1
+        if std.os.target_os() == 2u8 {
+            run("attrib", ["+R", path.replace("/", "\\")])?
+        } else {
+            run("chmod", ["444", path.clone()])?
+        }
+        let ro_base = open(path)?
+        let meta_fd = Disk.create("$root/.meta-check")?
+        let meta_res = try Disk.metadata(meta_fd, writable_base)
+        let _ = try Disk.close(meta_fd)
+        let _ = try Disk.remove("$root/.meta-check")
+        if std.os.target_os() == 2u8 {
+            run("attrib", ["-R", path.replace("/", "\\")])?
+        } else {
+            run("chmod", ["600", path.clone()])?
+        }
+        assert ro_base.id.writable == 0
+        assert meta_res is .Err(.ReadOnly)
+
+        if std.os.target_os() == 2u8 {
+            let hid = "$root/hidden.md"
+            std.sys.write_text(hid, "secret")?
+            let hid_win = hid.replace("/", "\\")
+            run("attrib", ["+H", hid_win.clone()])?
+            let d = text.Document.open(std.bytes.of_str("secret2"), text.Options {})?
+            defer d.close()
+            let shot = d.snapshot()
+            defer shot.close()
+            let _ = save(open(hid)?, shot)?
+            let cmd = std.sys.command("attrib")
+            std.sys.arg(mut cmd, hid_win)
+            let out = std.sys.Process.run(cmd)?
+            let line = std.text.from_utf8_slice(out.stdout)?
+            assert line.contains("H")
+            assert open(hid)?.bytes == std.bytes.of_str("secret2")
         }
     }
 }

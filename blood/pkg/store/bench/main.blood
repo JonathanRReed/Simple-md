@@ -3,7 +3,7 @@ namespace storebench
 priv extern service Proof {
     fn step() = "proof_step"
     fn signal() = "proof_signal"
-    fn run() -> i32 = "proof_run"
+    fn run(root: [u8]) -> i32 = "proof_run"
     fn ack() = "proof_ack"
     fn done() = "proof_done"
     fn plain(a: [u8], b: [u8], bytes: [u8]) -> i32 = "proof_plain"
@@ -35,7 +35,7 @@ priv fn kill_one() needs { store.Disk, Proof, std.sys.Fs, std.sys.Env } fails { 
     let td = std.r#test.TempDir.with_prefix("store-kill")?
     defer std.r#test.TempDir.close_quiet(move td)
     let root = std.r#test.TempDir.path(td)
-    let count = Proof.run()
+    let count = Proof.run(std.bytes.of_str(root))
     if count < 0 { child(root)?; fail store.Problem.Corrupt }
     let logs = store.drafts("$root/log")?
     if logs.len() != 1 { fail store.Problem.Corrupt }
@@ -56,6 +56,7 @@ priv fn kill_one() needs { store.Disk, Proof, std.sys.Fs, std.sys.Env } fails { 
 pub fn main() fails { store.Problem, text.Refused, std.sys.IoError } {
     provide { std.sys.Host, store.Native, store.Mac, Proof, std.tasks.PoolTasks } {
         let args = std.os.args()
+        if args[0] == "win-child" { child(args[1])?; return }
         if args[0] == "merge" { random_merges()?; return }
         if args[0] == "race" { race(args[1], std.num.parse_u64(args[2]) ?? 0)?; return }
         if args[0] == "concurrent-threads" { concurrent_threads(std.num.parse_u64(args[1]) ?? 0)?; return }

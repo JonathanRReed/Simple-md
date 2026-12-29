@@ -78,7 +78,7 @@ fn compare_disk(shot: text.Snapshot, base: store.File, held: bool) -> Comparison
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
         // Only the capitals changed. The old name still opens this very file.
-        if !same || base.path != base.resolved || file.resolved.lower() != base.resolved.lower() { fail .ReadOnly }
+        if !same || !base.direct() || file.resolved.lower() != base.resolved.lower() { fail .ReadOnly }
         file.path = file.resolved.clone()
     }
     if file.id.links != base.id.links { fail .ReadOnly }
@@ -155,12 +155,16 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // A merge can advance the baseline without changing the editor at all.
     // Undo must not call the previous baseline saved.
     else if s.base is .Some(old) { if old.bytes != file.bytes { s.doc.mark_saved(std.u64.MAX) } }
+    let changed_on_disk = if s.base is .Some(old) { old.bytes != file.bytes || old.id != file.id } else { true }
     let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
     s.base = .Some(move file)
     s.incoming = .None
     s.offer()
     // An unrelated directory notification cannot acknowledge a failed publication.
-    if !s.failed_destination() && (s.saved() || restored || s.failure == .Some(.Busy) || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
+    // A read-only disk sample that sees unchanged bytes cannot clear a Busy save
+    // failure (such as a Windows FILE_SHARE_READ lock held by another program).
+    let busy_resolved = s.failure == .Some(.Busy) && changed_on_disk
+    if !s.failed_destination() && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
         s.moved_unsynced = false
         s.save_retry = .None
@@ -247,7 +251,7 @@ pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.
 /// Only direct, singly linked files can follow an external rename.
 pub fn Session.tracked(s: Session) -> Option<store.Identity> {
     let .Some(f) = s.base else { return .None }
-    if f.path != f.resolved || f.id.links != 1 { return .None }
+    if !f.direct() || f.id.links != 1 { return .None }
     .Some(f.id.clone())
 }
 
@@ -257,6 +261,7 @@ pub fn Session.follow(mut s: Session, path: str) {
     if move previous is .Some(f) {
         f.path = path.clone()
         f.resolved = path.clone()
+        f.same_name = false
         s.base = .Some(move f)
         s.path = path.clone()
         s.incoming = .None

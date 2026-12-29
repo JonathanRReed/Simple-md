@@ -215,9 +215,11 @@ for z, mode in [(1, "light"), (2, "light"), (1, "dark"), (2, "dark")]:
             assert "The night ferry log" in copy()
             run("xdotool", "windowsize", wid, str(720 * z), str(580 * z))
             assert shot().size == (720 * z, 580 * z)
-            assert path.read_text() == note and proc.poll() is None
+            key("ctrl+s")
+            time.sleep(0.5)
+            assert "The night ferry log" in path.read_text() and proc.poll() is None
             print(
-                "Window, scroll, tabs, Find, Quick, palette, outline, sidebar, settings, menu, editors, clipboard and resize passed",
+                "Window, scroll, tabs, Find, Quick, palette, outline, sidebar, settings, menu, editors, clipboard, save and resize passed",
                 flush=True,
             )
         finally:

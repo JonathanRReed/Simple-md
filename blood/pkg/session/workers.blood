@@ -14,16 +14,38 @@ pub struct Workers {
     next_batch: std.sync.Atomic<u64>
     written: std.sync.Atomic<u64>
     durable: std.sync.Atomic<u64>
+    tracked: std.sync.Atomic<i32>
+    prev_tracked: std.sync.Atomic<i32>
+    tracked_dev: std.sync.Atomic<u64>
+    tracked_ino: std.sync.Atomic<u64>
 }
 
 pub fn Workers.new() -> Workers {
     Workers { samples: std.sync.Channel.new(0), jobs: std.sync.Channel.new(0), done: std.sync.Channel.new(0), first: std.sync.Channel.new(1), records: std.sync.Channel.new(0),
         stop: std.sync.Shared.new_mutex(0u64), ended: std.sync.Atomic.new(false), source: std.sync.Atomic.new(0), errors: std.sync.Channel.new(0),
-        next_batch: std.sync.Atomic.new(0), written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0) }
+        next_batch: std.sync.Atomic.new(0), written: std.sync.Atomic.new(0), durable: std.sync.Atomic.new(0),
+        tracked: std.sync.Atomic.new(-1), prev_tracked: std.sync.Atomic.new(-1),
+        tracked_dev: std.sync.Atomic.new(0), tracked_ino: std.sync.Atomic.new(0) }
+}
+
+fn Workers.track_file(w: Workers, file: store.File) needs { store.Disk } {
+    if std.os.target_os() != 0u8 { return }
+    if file.id.inode != 0 && w.tracked_dev.load(.Acquire) == file.id.device &&
+        w.tracked_ino.load(.Acquire) == file.id.inode { return }
+    let .Ok(fd) = try store.Disk.track(file) else { return }
+    w.tracked_dev.store(file.id.device, .Release)
+    w.tracked_ino.store(file.id.inode, .Release)
+    let prev = w.tracked.swap(fd, .AcqRel)
+    let drop = w.prev_tracked.swap(prev, .AcqRel)
+    if drop >= 0 { let _ = try store.Disk.close(drop) }
 }
 
 pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem } {
-    let Workers { first, records, jobs, done, samples, errors, stop, .. } = move w
+    let Workers { first, records, jobs, done, samples, errors, stop, tracked, prev_tracked, .. } = move w
+    let a = tracked.swap(-1, .AcqRel)
+    if a >= 0 { let _ = try store.Disk.close(a) }
+    let b = prev_tracked.swap(-1, .AcqRel)
+    if b >= 0 { let _ = try store.Disk.close(b) }
     std.sync.Shared.release_mutex(move stop)
     std.sync.Channel.close_drain(move jobs) { move item => item.close() }
     std.sync.Channel.release(move done)

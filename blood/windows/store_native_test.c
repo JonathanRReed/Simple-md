@@ -1,0 +1,473 @@
+#define WIN32_LEAN_AND_MEAN
+#define UNICODE
+#define _UNICODE
+#include <windows.h>
+#include <aclapi.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    uint64_t device, inode, size;
+    int64_t modified, changed, created;
+    uint64_t mode, links, writable;
+} Identity;
+
+extern uint64_t smd_nonce(void);
+extern int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap);
+extern int smd_close(int fd);
+extern int smd_create(const char *s, size_t n);
+extern int smd_write(int fd, const char *data, size_t len);
+extern int smd_flush(int fd);
+extern int smd_remove(const char *s, size_t n);
+extern int smd_elsewhere(const char *s, size_t n, const Identity *id);
+extern int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op);
+extern int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap);
+extern int smd_private(const char *s, size_t n);
+
+static int running_under_wine(void) {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != NULL;
+}
+
+static int test_ntfs_metadata_inheritance_and_ads(void) {
+    if (running_under_wine()) {
+        printf("SKIP ntfs_metadata_inheritance_and_ads (Wine)\n");
+        return 0;
+    }
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], src_w[MAX_PATH], dst_w[MAX_PATH], ads_w[MAX_PATH], dst_ads_w[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd-ntfs-%016llx", tmp, (unsigned long long)smd_nonce());
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(src_w, MAX_PATH, L"%ls\\src.md", dir);
+    swprintf(dst_w, MAX_PATH, L"%ls\\dst.md", dir);
+    swprintf(ads_w, MAX_PATH, L"%ls:Zone.Identifier", src_w);
+    swprintf(dst_ads_w, MAX_PATH, L"%ls:Zone.Identifier", dst_w);
+
+    // Create src.md with default inherited NTFS DACL (NOT protected).
+    HANDLE sh = CreateFileW(src_w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (sh == INVALID_HANDLE_VALUE) return 1;
+    DWORD w = 0;
+    WriteFile(sh, "hello", 5, &w, NULL);
+    CloseHandle(sh);
+
+    HANDLE ah = CreateFileW(ads_w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (ah == INVALID_HANDLE_VALUE) return 1;
+    const char *zone = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    WriteFile(ah, zone, (DWORD)strlen(zone), &w, NULL);
+    CloseHandle(ah);
+
+    char src_u8[1024], dst_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, src_w, -1, src_u8, sizeof src_u8, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, dst_w, -1, dst_u8, sizeof dst_u8, NULL, NULL);
+    for (int i = 0; src_u8[i]; i++) if (src_u8[i] == '\\') src_u8[i] = '/';
+    for (int i = 0; dst_u8[i]; i++) if (dst_u8[i] == '\\') dst_u8[i] = '/';
+
+    Identity id;
+    char target[4096];
+    int rfd = smd_reader(src_u8, strlen(src_u8), 1, &id, target, sizeof target);
+    if (rfd < 0) return 1;
+    smd_close(rfd);
+
+    int dfd = smd_create(dst_u8, strlen(dst_u8));
+    if (dfd < 0) return 1;
+    smd_write(dfd, "updated", 7);
+    char lost[4096] = {0};
+    int mrc = smd_metadata(dfd, src_u8, strlen(src_u8), &id, lost, sizeof lost);
+    smd_flush(dfd);
+    smd_close(dfd);
+
+    int failed = 0;
+    if (mrc != 0) {
+        fprintf(stderr, "FAIL ntfs_metadata: mrc=%d lost='%s'\n", mrc, lost);
+        failed = 1;
+    }
+
+    // Check SE_DACL_PROTECTED is NOT set on dst_w (inheritance survived) and owner matches src_w.
+    PSID src_owner = NULL, dst_owner = NULL;
+    PACL dst_dacl = NULL;
+    PSECURITY_DESCRIPTOR src_sd = NULL, dst_sd = NULL;
+    if (GetNamedSecurityInfoW(src_w, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &src_owner, NULL, NULL, NULL, &src_sd) != ERROR_SUCCESS ||
+        GetNamedSecurityInfoW(dst_w, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &dst_owner, NULL, &dst_dacl, NULL, &dst_sd) != ERROR_SUCCESS) {
+        fprintf(stderr, "FAIL ntfs_metadata: GetNamedSecurityInfoW failed\n");
+        failed = 1;
+    } else {
+        SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+        DWORD rev = 0;
+        if (!GetSecurityDescriptorControl(dst_sd, &ctrl, &rev) || (ctrl & SE_DACL_PROTECTED)) {
+            fprintf(stderr, "FAIL ntfs_metadata: SE_DACL_PROTECTED was set (inheritance broken, ctrl=0x%x)\n", (unsigned)ctrl);
+            failed = 1;
+        }
+        if (!src_owner || !dst_owner || !EqualSid(src_owner, dst_owner)) {
+            fprintf(stderr, "FAIL ntfs_metadata: owner SID mismatch\n");
+            failed = 1;
+        }
+        ACL_SIZE_INFORMATION asi;
+        int has_inherited = 0;
+        if (dst_dacl && GetAclInformation(dst_dacl, &asi, sizeof asi, AclSizeInformation)) {
+            for (DWORD i = 0; i < asi.AceCount; i++) {
+                LPVOID ace = NULL;
+                if (GetAce(dst_dacl, i, &ace) && (((ACE_HEADER *)ace)->AceFlags & INHERITED_ACE))
+                    has_inherited = 1;
+            }
+        }
+        if (!has_inherited) {
+            fprintf(stderr, "FAIL ntfs_metadata: no INHERITED_ACE remained on dst.md\n");
+            failed = 1;
+        }
+    }
+    if (src_sd) LocalFree(src_sd);
+    if (dst_sd) LocalFree(dst_sd);
+
+    // Check Zone.Identifier ADS survived byte-for-byte.
+    HANDLE rh = CreateFileW(dst_ads_w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (rh == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "FAIL ntfs_metadata: Zone.Identifier ADS missing after metadata copy\n");
+        failed = 1;
+    } else {
+        char buf[128] = {0};
+        DWORD got = 0;
+        ReadFile(rh, buf, sizeof buf - 1, &got, NULL);
+        CloseHandle(rh);
+        if (got != strlen(zone) || memcmp(buf, zone, got) != 0) {
+            fprintf(stderr, "FAIL ntfs_metadata: Zone.Identifier content mismatch '%s'\n", buf);
+            failed = 1;
+        }
+    }
+
+    DeleteFileW(dst_w);
+    DeleteFileW(src_w);
+    RemoveDirectoryW(dir);
+    if (!failed) printf("PASS ntfs_metadata_inheritance_and_ads\n");
+    return failed;
+}
+
+static int test_remove_readonly_held(void) {
+    wchar_t dir[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t wpath[MAX_PATH];
+    swprintf(wpath, MAX_PATH, L"%lssmd-ro-%016llx.md", dir, (unsigned long long)smd_nonce());
+    char path[1024];
+    int ulen = WideCharToMultiByte(CP_UTF8, 0, wpath, -1, path, sizeof path, NULL, NULL);
+    if (ulen <= 1) return 1;
+    for (int i = 0; path[i]; i++) if (path[i] == '\\') path[i] = '/';
+
+    int cfd = smd_create(path, strlen(path));
+    if (cfd < 0) { fprintf(stderr, "FAIL remove_readonly_held: create=%d\n", cfd); return 1; }
+    smd_write(cfd, "keep", 4);
+    smd_flush(cfd);
+    smd_close(cfd);
+
+    SetFileAttributesW(wpath, FILE_ATTRIBUTE_READONLY);
+    Identity id;
+    char target[4096];
+    int rfd = smd_reader(path, strlen(path), 1, &id, target, sizeof target);
+    if (rfd < 0) {
+        SetFileAttributesW(wpath, FILE_ATTRIBUTE_NORMAL);
+        DeleteFileW(wpath);
+        fprintf(stderr, "FAIL remove_readonly_held: reader=%d\n", rfd);
+        return 1;
+    }
+    int rc = smd_remove(path, strlen(path));
+    DWORD attrs_after = GetFileAttributesW(wpath);
+    smd_close(rfd);
+    SetFileAttributesW(wpath, FILE_ATTRIBUTE_NORMAL);
+    DeleteFileW(wpath);
+
+    if (rc != -2 || attrs_after == INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "FAIL remove_readonly_held: rc=%d (want -2), still_at_path=%d\n",
+                rc, attrs_after != INVALID_FILE_ATTRIBUTES);
+        return 1;
+    }
+    printf("PASS remove_readonly_held\n");
+    return 0;
+}
+
+static int test_drive_root_elsewhere(void) {
+    char path[128];
+    snprintf(path, sizeof path, "C:/simplemd-root-%016llx.md", (unsigned long long)smd_nonce());
+    int cfd = smd_create(path, strlen(path));
+    if (cfd == -2) {
+        printf("SKIP drive_root_elsewhere (C:/ not writable)\n");
+        return 0;
+    }
+    if (cfd < 0) {
+        fprintf(stderr, "FAIL drive_root_elsewhere: create(%s) = %d\n", path, cfd);
+        return 1;
+    }
+    smd_write(cfd, "root", 4);
+    smd_flush(cfd);
+    smd_close(cfd);
+
+    Identity id;
+    char target[4096];
+    int rfd = smd_reader(path, strlen(path), 1, &id, target, sizeof target);
+    if (rfd < 0) {
+        smd_remove(path, strlen(path));
+        fprintf(stderr, "FAIL drive_root_elsewhere: reader = %d\n", rfd);
+        return 1;
+    }
+    smd_close(rfd);
+
+    wchar_t prev_cwd[32768];
+    DWORD prev_len = GetCurrentDirectoryW(32768, prev_cwd);
+    wchar_t sub[128];
+    swprintf(sub, 128, L"C:\\simplemd-cwd-%016llx", (unsigned long long)smd_nonce());
+    CreateDirectoryW(sub, NULL);
+    SetCurrentDirectoryW(sub);
+
+    int exists_while_present = smd_elsewhere(path, strlen(path), &id);
+    smd_remove(path, strlen(path));
+    int exists_after_delete = smd_elsewhere(path, strlen(path), &id);
+
+    if (prev_len > 0 && prev_len < 32768) SetCurrentDirectoryW(prev_cwd);
+    RemoveDirectoryW(sub);
+
+    if (exists_while_present != 1 || exists_after_delete != 0) {
+        fprintf(stderr, "FAIL drive_root_elsewhere: present=%d (want 1), deleted=%d (want 0)\n",
+                exists_while_present, exists_after_delete);
+        return 1;
+    }
+    printf("PASS drive_root_elsewhere\n");
+    return 0;
+}
+
+static int test_case_rename_short_path(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd long folder %08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    wchar_t short_dir[MAX_PATH];
+    DWORD sn = GetShortPathNameW(dir, short_dir, MAX_PATH);
+    if (!sn || sn >= MAX_PATH) wcscpy(short_dir, dir);
+    wchar_t wsrc[MAX_PATH], wdst[MAX_PATH];
+    swprintf(wsrc, MAX_PATH, L"%ls\\before.md", dir);
+    swprintf(wdst, MAX_PATH, L"%ls\\Before.md", short_dir);
+    char src[1024], dst[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wsrc, -1, src, sizeof src, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, wdst, -1, dst, sizeof dst, NULL, NULL);
+    for (int i = 0; src[i]; i++) if (src[i] == '\\') src[i] = '/';
+    for (int i = 0; dst[i]; i++) if (dst[i] == '\\') dst[i] = '/';
+
+    int cfd = smd_create(src, strlen(src));
+    if (cfd < 0) { RemoveDirectoryW(dir); fprintf(stderr, "FAIL case_rename_short_path: create=%d\n", cfd); return 1; }
+    smd_write(cfd, "abc", 3);
+    smd_flush(cfd);
+    smd_close(cfd);
+
+    int rc = smd_publish(src, strlen(src), dst, strlen(dst), 0);
+    Identity id;
+    char target[4096] = {0};
+    int rfd = rc == 0 ? smd_reader(dst, strlen(dst), 1, &id, target, sizeof target) : -1;
+    if (rfd >= 0) smd_close(rfd);
+    DeleteFileW(wdst);
+    DeleteFileW(wsrc);
+    RemoveDirectoryW(dir);
+
+    size_t tlen = strlen(target);
+    int ended = tlen >= 10 && strcmp(target + tlen - 10, "/Before.md") == 0;
+    if (rc != 0 || rfd < 0 || !ended) {
+        fprintf(stderr, "FAIL case_rename_short_path: rc=%d rfd=%d target='%s'\n", rc, rfd, target);
+        return 1;
+    }
+    printf("PASS case_rename_short_path\n");
+    return 0;
+}
+
+static int test_reader_direct_flag(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], sub[MAX_PATH], wfile[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd direct folder %08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(sub, MAX_PATH, L"%ls\\MixedSubDir", dir);
+    if (!CreateDirectoryW(sub, NULL)) { RemoveDirectoryW(dir); return 1; }
+    swprintf(wfile, MAX_PATH, L"%ls\\Note.md", sub);
+    char file_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wfile, -1, file_u8, sizeof file_u8, NULL, NULL);
+    for (int i = 0; file_u8[i]; i++) if (file_u8[i] == '\\') file_u8[i] = '/';
+    int cfd = smd_create(file_u8, strlen(file_u8));
+    if (cfd < 0) { RemoveDirectoryW(sub); RemoveDirectoryW(dir); return 1; }
+    smd_write(cfd, "abc", 3);
+    smd_flush(cfd);
+    smd_close(cfd);
+
+    // 1. 8.3 short path (on real NTFS) + different folder capitalization must report direct (target[len+1] == 1).
+    wchar_t short_dir[MAX_PATH];
+    DWORD sn = GetShortPathNameW(dir, short_dir, MAX_PATH);
+    if (!sn || sn >= MAX_PATH) wcscpy(short_dir, dir);
+    wchar_t wshort[MAX_PATH];
+    swprintf(wshort, MAX_PATH, L"%ls\\mixedsubdir\\note.md", short_dir);
+    char short_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wshort, -1, short_u8, sizeof short_u8, NULL, NULL);
+    Identity id;
+    char target[4096];
+    memset(target, 0, sizeof target);
+    int rfd = smd_reader(short_u8, strlen(short_u8), 1, &id, target, sizeof target);
+    int short_direct = (rfd >= 0) ? (int)(unsigned char)target[strlen(target) + 1] : -1;
+    if (rfd >= 0) smd_close(rfd);
+
+    // 2. Relative path must NOT report direct (target[len+1] == 0).
+    wchar_t prev_cwd[32768];
+    DWORD prev_len = GetCurrentDirectoryW(32768, prev_cwd);
+    SetCurrentDirectoryW(sub);
+    memset(target, 0, sizeof target);
+    int rel_fd = smd_reader("Note.md", 7, 1, &id, target, sizeof target);
+    int rel_direct = (rel_fd >= 0) ? (int)(unsigned char)target[strlen(target) + 1] : -1;
+    if (rel_fd >= 0) smd_close(rel_fd);
+    if (prev_len > 0 && prev_len < 32768) SetCurrentDirectoryW(prev_cwd);
+
+    // 3. Directory junction must NOT report direct (target[len+1] == 0).
+    int junc_direct = 0;
+    wchar_t junc[MAX_PATH];
+    swprintf(junc, MAX_PATH, L"%ls\\JuncDir", dir);
+    wchar_t cmd[2048];
+    swprintf(cmd, 2048, L"cmd /c mklink /J \"%ls\" \"%ls\" >NUL 2>&1", junc, sub);
+    if (_wsystem(cmd) == 0) {
+        DWORD ja = GetFileAttributesW(junc);
+        if (ja != INVALID_FILE_ATTRIBUTES && (ja & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            wchar_t wjfile[MAX_PATH];
+            swprintf(wjfile, MAX_PATH, L"%ls\\Note.md", junc);
+            char jfile_u8[1024];
+            WideCharToMultiByte(CP_UTF8, 0, wjfile, -1, jfile_u8, sizeof jfile_u8, NULL, NULL);
+            memset(target, 0, sizeof target);
+            int jfd = smd_reader(jfile_u8, strlen(jfile_u8), 1, &id, target, sizeof target);
+            junc_direct = (jfd >= 0) ? (int)(unsigned char)target[strlen(target) + 1] : -1;
+            if (jfd >= 0) smd_close(jfd);
+        }
+        RemoveDirectoryW(junc);
+    }
+
+    DeleteFileW(wfile);
+    RemoveDirectoryW(sub);
+    RemoveDirectoryW(dir);
+
+    if (short_direct != 1 || rel_direct != 0 || junc_direct != 0) {
+        fprintf(stderr, "FAIL reader_direct_flag: short=%d (want 1) rel=%d (want 0) junc=%d (want 0)\n",
+                short_direct, rel_direct, junc_direct);
+        return 1;
+    }
+    printf("PASS reader_direct_flag\n");
+    return 0;
+}
+
+static int test_private_dir_preserves_owner_access(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], sub[MAX_PATH], child[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd-priv-%08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(sub, MAX_PATH, L"%ls\\settings", dir);
+    if (!CreateDirectoryW(sub, NULL)) { RemoveDirectoryW(dir); return 1; }
+    swprintf(child, MAX_PATH, L"%ls\\steps", dir);
+    HANDLE ch = CreateFileW(child, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (ch == INVALID_HANDLE_VALUE) { RemoveDirectoryW(sub); RemoveDirectoryW(dir); return 1; }
+    DWORD wrote = 0;
+    WriteFile(ch, "one", 3, &wrote, NULL);
+    CloseHandle(ch);
+
+    char dir_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, dir, -1, dir_u8, sizeof dir_u8, NULL, NULL);
+    int rc = smd_private(dir_u8, strlen(dir_u8));
+
+    // Existing child file and subfolder must remain accessible to the owner after smd_private.
+    HANDLE rw = CreateFileW(child, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD rw_err = rw == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (rw != INVALID_HANDLE_VALUE) CloseHandle(rw);
+
+    wchar_t pat[MAX_PATH];
+    swprintf(pat, MAX_PATH, L"%ls\\*", sub);
+    WIN32_FIND_DATAW fd;
+    HANDLE fh = FindFirstFileW(pat, &fd);
+    DWORD fh_err = fh == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (fh != INVALID_HANDLE_VALUE) FindClose(fh);
+
+    int dacl_ok = 1;
+    if (!running_under_wine()) {
+        HANDLE tok = NULL;
+        TOKEN_USER *user = NULL;
+        DWORD need = 0;
+        if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+            GetTokenInformation(tok, TokenUser, NULL, 0, &need);
+            user = need ? (TOKEN_USER *)malloc(need) : NULL;
+            if (!user || !GetTokenInformation(tok, TokenUser, user, need, &need)) {
+                free(user);
+                user = NULL;
+            }
+            CloseHandle(tok);
+        }
+        PACL dacl = NULL;
+        PSECURITY_DESCRIPTOR sd = NULL;
+        DWORD grc = GetNamedSecurityInfoW(dir, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd);
+        if (!user || grc != ERROR_SUCCESS || !dacl || !sd) {
+            dacl_ok = 0;
+        } else {
+            SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+            DWORD rev = 0;
+            ACL_SIZE_INFORMATION asi;
+            memset(&asi, 0, sizeof asi);
+            if (!GetSecurityDescriptorControl(sd, &ctrl, &rev) || !(ctrl & SE_DACL_PROTECTED) ||
+                !GetAclInformation(dacl, &asi, sizeof asi, AclSizeInformation) || asi.AceCount == 0) {
+                dacl_ok = 0;
+            } else {
+                int has_inherit = 0;
+                for (DWORD i = 0; i < asi.AceCount; i++) {
+                    void *ace = NULL;
+                    if (!GetAce(dacl, i, &ace)) { dacl_ok = 0; break; }
+                    ACCESS_ALLOWED_ACE *aa = (ACCESS_ALLOWED_ACE *)ace;
+                    if (aa->Header.AceType != ACCESS_ALLOWED_ACE_TYPE ||
+                        (aa->Header.AceFlags & INHERITED_ACE) ||
+                        !EqualSid((PSID)&aa->SidStart, user->User.Sid)) {
+                        dacl_ok = 0;
+                        break;
+                    }
+                    if ((aa->Header.AceFlags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) ==
+                        (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE))
+                        has_inherit = 1;
+                }
+                if (!has_inherit) dacl_ok = 0;
+            }
+            LocalFree(sd);
+        }
+        free(user);
+    }
+
+    DeleteFileW(child);
+    RemoveDirectoryW(sub);
+    RemoveDirectoryW(dir);
+
+    if (rc != 0 || rw == INVALID_HANDLE_VALUE || fh == INVALID_HANDLE_VALUE || !dacl_ok) {
+        fprintf(stderr, "FAIL private_dir_preserves_owner_access: rc=%d rw_err=%lu fh_err=%lu dacl_ok=%d\n",
+                rc, (unsigned long)rw_err, (unsigned long)fh_err, dacl_ok);
+        return 1;
+    }
+    printf("PASS private_dir_preserves_owner_access\n");
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--publish-loop") == 0) {
+        char c;
+        while (fread(&c, 1, 1, stdin) == 1) {
+            int rc = smd_publish(argv[2], strlen(argv[2]), argv[3], strlen(argv[3]), 0);
+            printf("%d\n", rc);
+            fflush(stdout);
+        }
+        return 0;
+    }
+    int failed = 0;
+    failed += test_drive_root_elsewhere();
+    failed += test_remove_readonly_held();
+    failed += test_case_rename_short_path();
+    failed += test_reader_direct_flag();
+    failed += test_private_dir_preserves_owner_access();
+    failed += test_ntfs_metadata_inheritance_and_ads();
+    return failed ? 1 : 0;
+}

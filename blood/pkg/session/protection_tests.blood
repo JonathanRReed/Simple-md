@@ -509,6 +509,47 @@ test "plain error messages never leak system codes or paths and cover every fail
     assert reason(.CrossDevice) != reason(.Unsupported)
 }
 
+test "an unchanged read-only disk sample never clears a Busy save failure" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-busy-keep")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "first\nsecond\nthird\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log", .Some(store.open(path)?), false, w)?
+        defer s.close()
+        let _ = s.insert("delta-", .Typing, 0)?
+        assert s.save(w, 100, "")
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        let Write { base, shot, ticket, stop, .. } = move job
+        stop.close()
+        let receipt = Receipt { ticket, named: false, duplicate: "", source: shot.source, state: shot.state,
+            base: move base, notice: store.Notice {}, error: .Some(.Busy) }
+        shot.close()
+        assert w.done.send(move receipt) is .Ok(_)
+        assert s.receive(w, true) && s.failure == .Some(.Busy)
+
+        // Disk still holds the exact same unchanged bytes (e.g., Windows FILE_SHARE_READ lock).
+        assert s.check_disk(w)
+        let .Ok(check_job) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move check_job)) is .Ok(_)
+        let _ = s.outside(w, 250, true)?
+        assert s.failure == .Some(.Busy) && !s.saved()
+
+        // Once the disk actually changes (disjoint edit), a disk sample clears Busy and merges.
+        std.sys.write_text(path, "first\nsecond\nthird\noutside\n")?
+        assert s.check_disk(w)
+        let .Ok(check_job2) = w.jobs.try_recv() else { assert false; return }
+        assert w.samples.send(inspect(move check_job2)) is .Ok(_)
+        let _ = s.outside(w, 400, true)?
+        assert s.failure is .None
+        w.finish()
+        w.drain()?
+    }
+}
+
 test "the first edit and close flush immediately, burst edits share a fixed deadline" {
     provide { std.sys.Host, store.Native, store.Mac } {
         let td = std.r#test.TempDir.with_prefix("session-burst")?

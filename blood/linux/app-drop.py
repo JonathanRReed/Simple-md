@@ -79,7 +79,9 @@ with tempfile.TemporaryDirectory() as tmp:
             call("xdotool","key","--delay","65","ctrl+a","ctrl+c")
             spin()
             assert call("xclip","-selection","clipboard","-o")==text
-        assert next_note.read_text()=="# Harbor" and note.read_text()=="# Sea"
+        call("xdotool","key","ctrl+s")
+        spin(.5)
+        assert "![](Boat.png)" in next_note.read_text() and note.read_text()=="# Sea"
     finally:
         proc.terminate()
         settings.terminate()

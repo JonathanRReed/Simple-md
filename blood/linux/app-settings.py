@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         wid=tool("search","--onlyvisible","--sync","--name","Crossing").splitlines()[0]
         tool("windowfocus",wid)
-        assert "Can't save" in tool("getwindowname",wid)
+        assert "Can't save" not in tool("getwindowname",wid)
         time.sleep(.3)
         tool("key","ctrl+comma")
         time.sleep(.25)
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 ["reading-font-family","reading-font-size","reading-line-height","content-width",
                  "writing-font-family","writing-font-size","writing-line-height","writing-content-width",
                  "code-font-family","code-font-size","code-line-height","code-content-width"],
-                ["mode",None,"source-wrap","source-line-numbers","spellcheck"]]):
+                ["mode","autosave","source-wrap","source-line-numbers","spellcheck"]]):
             click(260+tab*100,137)
             time.sleep(.1)
             for i,key in enumerate(fields):
@@ -44,12 +44,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 click(616,173+i*35)
                 after=config.read_text()
                 assert key in after and before!=after,(tab,i,key,after)
-        before=config.read_text()
-        click(616,173+35)
-        assert config.read_text()==before
+        assert "autosave = true" in config.read_text() or "autosave=true" in config.read_text(), config.read_text()
         tool("key","Escape")
         assert note.read_text()=="# Crossing\n\nAt noon."
-        print("All four settings pages changed the chosen profile. Autosave stayed off.")
+        print("All four settings pages changed the chosen profile, including Autosave.")
     finally:
         p.terminate()
         p.wait(timeout=6)

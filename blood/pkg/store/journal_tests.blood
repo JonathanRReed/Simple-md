@@ -157,8 +157,10 @@ test "forged lengths, a bad splice and a symlink never replay into the document"
                 assert i >= 2 && d.torn && d.doc.text().bytes(0, 3) == [97]
             } else { assert i < 2 }
         }
-        run("ln", ["-s", "$root/draft-2.smd", "$root/draft-link.smd"])?
-        if (try recover("$root/draft-link.smd")) is .Ok(d) { d.close()?; assert false }
+        if std.os.target_os() != 2u8 {
+            run("ln", ["-s", "$root/draft-2.smd", "$root/draft-link.smd"])?
+            if (try recover("$root/draft-link.smd")) is .Ok(d) { d.close()?; assert false }
+        }
     }
 }
 
@@ -201,7 +203,7 @@ test "cleanup refuses a different log at the locked name" {
         let dir = "${std.r#test.TempDir.path(td)}/log"
         let j = begin(dir, "", base)?
         let path = j.path.clone()
-        let moved: Option<()> = try run("mv", [path.clone(), "$dir/old"])
+        let moved: Option<()> = try Disk.publish(path, "$dir/old", .Exclusive)
         if moved is .None { j.close()?; assert false; return }
         if (try std.sys.write_text(path, "new")) is .Err(_) { j.close()?; assert false; return }
         assert (try j.retire(0)) is .Err(_)
@@ -290,9 +292,20 @@ test "draft count and byte limits keep older work and allow a replacement at cap
         let entry = record(d,delta)?
         for path in drafts(dir)? { if path != oldest.path { Disk.remove(path)? } }
         let sparse = "$dir/draft-large.smd"
-        let cmd = std.sys.command("mkfile")
-        for arg in ["-n","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
-        let _ = std.sys.Process.run(cmd)?
+        if std.os.target_os() == 1u8 {
+            let cmd = std.sys.command("mkfile")
+            for arg in ["-n","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
+            let _ = std.sys.Process.run(cmd)?
+        } else if std.os.target_os() == 0u8 {
+            let cmd = std.sys.command("truncate")
+            for arg in ["-s","536870912",sparse.clone()] { std.sys.arg(mut cmd,arg) }
+            let _ = std.sys.Process.run(cmd)?
+        } else {
+            let chunk = Vec.filled<u8>(8_388_608, 0)
+            let sfd = Disk.create(sparse)?
+            defer { let _ = try Disk.close(sfd) }
+            for _ in 0u64..64 { Disk.write(sfd, chunk)? }
+        }
         assert (try oldest.append([entry.clone()])) is .Err(.DraftLimit)
         assert std.sys.Fs.read(oldest.path)? == original
         Disk.remove(sparse)?
@@ -318,4 +331,109 @@ test "a draft names an absolute path, with a drive only on Windows" {
     assert valid_path("") && valid_path("/Trip.md")
     assert valid_path("C:/Trip.md") == windows && valid_path("d:\\Trip.md") == windows
     for bad in ["Trip.md","C:","C:Trip.md","1:/Trip.md","/a\u{0}b"] { assert !valid_path(bad) }
+    if windows { assert !valid_path("//server/share/Trip.md") }
+}
+
+test "a draft for D:/a.md never lands on C:/a.md" {
+    if std.os.target_os() != 2u8 { return }
+    let m = std.sync.Shared.new_mutex(DriveFs {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { DriveDisk(m) } {
+        let dc = text.Document.open(std.bytes.of_str("west"), text.Options {})?
+        defer dc.close()
+        let sc = dc.snapshot()
+        defer sc.close()
+        let dd = text.Document.open(std.bytes.of_str("east"), text.Options {})?
+        defer dd.close()
+        let sd = dd.snapshot()
+        defer sd.close()
+        create("C:/a.md", sc)?
+        create("D:/a.md", sd)?
+        let delta = dd.replace(0, 4, "west")?
+        let rec = record(dd, delta)?
+        let j = begin("C:/logs", "D:/a.md", sd)?
+        let log = j.path.clone()
+        {
+            defer j.close()?
+            j.append([rec])?
+            let _ = j.flush()?
+        }
+        let draft = recover(log.clone())?
+        let matched = if draft.disk is .Ok(found) {
+            found.resolved == "D:/a.md" && found.bytes == std.bytes.of_str("east")
+        } else { false }
+        let path_ok = draft.path == "D:/a.md"
+        // C:/a.md already holds "west", matching the recovered draft bytes, yet clear_saved
+        // must inspect D:/a.md and refuse to clear while D:/a.md still holds "east".
+        let cleared = try draft.clear_saved()
+        assert path_ok && matched && cleared is .Err(.Conflict(_))
+        let sd2 = dd.snapshot()
+        defer sd2.close()
+        let _ = save(open("D:/a.md")?, sd2)?
+        let draft2 = recover(log)?
+        draft2.clear_saved()?
+        assert open("C:/a.md")?.bytes == std.bytes.of_str("west")
+        assert open("D:/a.md")?.bytes == std.bytes.of_str("west")
+    }
+}
+
+test "private draft folder strips inherited default POSIX ACL on Linux" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-private-acl")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        run("setfacl", ["-d", "-m", "u:nobody:rwx", root.clone()])?
+        let dir = "$root/drafts"
+        Disk.secure(dir)?
+        run("sh", ["-ec", "! getfacl -p \"$1\" | grep -q 'user:nobody:'", "test", dir])?
+    }
+}
+
+test "clear_saved refuses to discard a draft while the document has extra hard links" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-hardlink-clear")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let link = "$root/simplemd-conflict-leftover"
+        let dir = "$root/log"
+        let doc = text.Document.open(std.bytes.of_str("saved text"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        create(path, shot)?
+        let j = begin(dir, path, shot)?
+        let log = j.path.clone()
+        j.close()?
+        // Simulate a crash between hard-linking a sibling and unlinking it.
+        Disk.publish(path, link, .Link)?
+        let draft = recover(log.clone())?
+        assert (try draft.clear_saved()) is .Err(.Conflict(_))
+        assert drafts(dir)?.len() == 1
+        Disk.remove(link)?
+        let draft2 = recover(log)?
+        draft2.clear_saved()?
+        assert drafts(dir)?.len() == 0
+    }
+}
+
+test "a hard-linked journal cannot acknowledge a flush" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-link-flush")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = "${std.r#test.TempDir.path(td)}/log"
+        let d = text.Document.open([97], text.Options {})?
+        defer d.close()
+        let base = d.snapshot()
+        defer base.close()
+        let j = begin(dir, "", base)?
+        defer j.close()?
+        let extra = "$dir/extra-link"
+        Disk.publish(j.path, extra, .Link)?
+        defer { let _ = try Disk.remove(extra) }
+        let edit = d.replace(1, 1, "x")?
+        j.append([record(d, edit)?])?
+        assert (try j.flush()) is .Err(.Busy)
+    }
 }
