@@ -142,7 +142,7 @@ priv fn file_node(name: str) -> bool {
 
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
-    c.preview=preview_name(r.name)
+    if color==0 { c.preview=preview_name(r.name) }
     let key = ""
     let api=r.name=="APIMethod"
     let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
@@ -325,6 +325,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         out.problem = "Line ${now.point_at(spans.offset).line+1}: ${spans.problem}"
     }
     if out.nested { return out }
+    let capacity=std.num.min(spans.ranges.len(),4096u64)
+    out.frames=Vec.with_capacity<Component>(capacity)
+    out.cuts=Vec.with_capacity<u64>(capacity*3)
     out.constants(tree,source,spans.ranges)
     if out.problem!="" {
         let line = now.line_span(now.point_at(out.at).line)
@@ -387,7 +390,8 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
         if !directive && !fence {
             out.remember_lines(source,r.start,body,markdown.MDX_TAG)
-            if imported=="" && body>r.start && body-r.start<=4096 && out.templates.len()+out.includes.len()<32 {
+            if (!out.modules.is_empty() || r.name=="ExampleTabs" || r.name=="ExampleCode" || r.name=="ComponentPreview") &&
+                imported=="" && body>r.start && body-r.start<=4096 && out.templates.len()+out.includes.len()<32 {
                 out.request_template(r,source,body,end)
             }
         }

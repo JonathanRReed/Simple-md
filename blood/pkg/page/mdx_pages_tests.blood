@@ -274,3 +274,63 @@ test "MDX pages keep a tab title beside the filename in imported snippet fences"
     assert fence_filename("ts tabTitle='CLI' file='run.ts'")=="CLI · run.ts"
     assert fence_filename("bash tabTitle='Install'")=="Install"
 }
+
+test "MDX pages retain mounted neighbors for letters inserted and removed inside ordinary prose" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Before\n\nTake the ferry to **York**.\n\nAfter\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find("erry")?
+        for i in 0..2 {
+            let before=p.made
+            let delta=doc.replace(at,at+i,if i==0 { "x" } else { "" })?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,move next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            assert p.made-before==1
+            let fresh=new_page(tree,doc.text())
+            defer fresh.forget_all()
+            while !fresh.settle(tree,doc.text()) {}
+            assert p.blocks.len()==fresh.blocks.len() && p.index.bytes==doc.text().len()
+            for j in 0..fresh.blocks.len() {
+                assert portrait(p.blocks[j])==portrait(fresh.blocks[j])
+                assert p.blocks[j].from==fresh.blocks[j].from
+            }
+        }
+    }
+}
+
+test "MDX pages carry only matching component substitutions through edits" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="import Trip from './Trip.tsx'\n\n<Trip city='York' />\n\nLast stop."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let items=p.facts.includes()
+        assert items.len()==1
+        assert items[0].component("export default function Trip({ city }) { return <p>Welcome {city}!</p> }",4096)>0
+        p.facts.fill(items)
+        assert p.plain(tree,doc.text(),0,tree.len).contains("Welcome York!")
+        let at=raw.find("York")?
+        for i in 0..2 {
+            let delta=if i==0 { doc.replace(tree.len,tree.len," More.")? } else { doc.replace(at,at+4,"Bath")? }
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,move next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            assert p.plain(tree,doc.text(),0,tree.len).contains("Welcome York!")== (i==0)
+        }
+    }
+}
