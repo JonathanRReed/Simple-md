@@ -292,6 +292,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int px=int(x/s.scale),py=int(y/s.scale),top=s.zen?0:32;
         if (s.settings || (down && py<top+(s.find.open?64:0))) {
             if (down) {
+                SetFocus(hwnd);
                 if (s.settings) settings(s,host,nullptr,px,py);
                 else if (py<top) toolbar(s,host,nullptr,px);
                 else search_bar(s,host,nullptr,px,py);
