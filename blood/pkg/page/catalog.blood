@@ -1,5 +1,21 @@
 namespace page
 
+// Metadata and literal descriptions are text. Honor a single pair of
+// backticks at a time without parsing links or JSX in the field.
+fn Shown.literal_runs(mut out: Shown,d: [u8],from: u64) {
+    let start=0u64
+    while start<d.len() {
+        let open=std.bytes.find_byte(d,start,d.len(),96)
+        if open==d.len() || (open>0 && d[open-1]==92) { break }
+        let close=std.bytes.find_byte(d,open+1,d.len(),96)
+        if close==d.len() || close==open+1 || (close+1<d.len() && d[close+1]==96) { break }
+        out.add(d[start..open],from+start,open-start,Look { to:0,bits:0 })
+        out.add(d[open+1..close],from+open,close-open+1,Look { to:0,bits:CODE })
+        start=close+1
+    }
+    out.add(d[start..d.len()],from+start,d.len()-start,Look { to:0,bits:0 })
+}
+
 // Only literal, complete records. A call, spread, missing name or unrecognized
 // field keeps the original component visible instead of inventing a partial row.
 fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
@@ -60,7 +76,14 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64,models: bool
             let value=if row==0 { titles[col].clone() } else { values.lookup("$key.${row-1}.${fields[col]}") ?? "" }
             if value.len()>4096 || (col==0 && value.trim()=="") { return .None }
             let from=out.here()
-            out.text.push_str(value)
+            if row>0 && fields[col]=="description" {
+                out.dress(Look { to:0,bits:0 })
+                out.literal_runs(std.bytes.of_str(value),at)
+            } else if row>0 && fields[col]=="type" {
+                out.dress(Look { to:0,bits:0 })
+                out.text.push_str(value)
+                out.dress(Look { to:0,bits:CODE })
+            } else { out.text.push_str(value) }
             cells.push(Cell { from,to:out.here(),align:0,head:row==0,source:at })
             out.text.push_byte('\t')
         }
@@ -68,6 +91,7 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64,models: bool
         if out.here()>65536 { return .None }
     }
     out.dress(Look { to:0,bits:0 })
+    out.map.clear()
     out.map.push(Stretch { at:0,from:at,len:(end-at).to_u32(),same:false })
     out.pieces.push(Piece { from:table_start,to:out.here(),part:.Table { columns:fields.len().to_u32(),cells,first:true,last:true } })
     .Some(move out)

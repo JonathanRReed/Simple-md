@@ -944,7 +944,8 @@ priv fn read_front(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
                     let v = colon + 1
                     while v < end && is_gap(line[v]) { v += 1 }
                     let value_from = out.here()
-                    out.add(line[v..end], a + base + v, end - v, Look { to: 0, bits: 0 })
+                    if tree.options.mdx { out.literal_runs(line[v..end],a+base+v) }
+                    else { out.add(line[v..end], a + base + v, end - v, Look { to: 0, bits: 0 }) }
                     cells.push(Cell { from: value_from, to: out.here(), align: 0, head: false })
                     out.text.push_byte('\n')
                 } else if end > 0 {
