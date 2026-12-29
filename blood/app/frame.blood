@@ -198,6 +198,8 @@ fn Stage.row_state(mut s:Stage,t:page.Theme,row:page.Rect,clip:page.Rect,active:
     s.quad(q,true)
 }
 
+fn tab_search(r:page.Rect) -> page.Rect { box(r.x+INSET,r.y+40.0,28.0,ROW) }
+
 fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: bool, query: str, selected: bool) needs { page.Shaper } {
     let ink = page.solid(t.ink,255)
     let muted = page.solid(t.muted,255)
@@ -218,7 +220,7 @@ fn Stage.side_head(mut s: Stage, t: page.Theme, r: page.Rect, kind: i32, focus: 
     } }
     let field = box(r.x+INSET,r.y+40.0,r.w-16.0,ROW)
     s.quad(plain(field,r,page.solid(t.back,255),if focus { page.solid(t.link,255) } else { 0 },CORNER),true)
-    s.symbol("magnifyingglass",field.x+INSET,field.y+10.0,CAPTION,muted,field,ICON,true)
+    s.symbol("magnifyingglass",field.x+INSET,field.y+10.0,CAPTION,if kind==TAB_LIST { page.solid(t.link,255) } else { muted },field,ICON,true)
     let prompt = if files { "Filter files" } else if kind==TAB_LIST { "Filter tabs" } else { "Filter headings" }
     let w = s.say(if query=="" { prompt } else { query.clone() },field.x+28.0,field.y+21.0,CAPTION,400,if query=="" { muted } else { ink },field,true)
     if focus && selected { s.quad(plain(box(field.x+28.0,field.y+7.0,w,18.0),field,page.solid(t.link,60),0,0.0),true) }

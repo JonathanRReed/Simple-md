@@ -18,6 +18,7 @@
 @property NSUInteger dropIndex;
 @property NSColor *paper, *ink;
 @property NSTrackingArea *tracking;
+@property NSButton *search;
 - (void)reveal;
 @end
 
@@ -98,9 +99,11 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
 - (BOOL)isAccessibilityElement { return !self.hidden; }
 - (NSString *)accessibilityRole { return NSAccessibilityTabGroupRole; }
 - (NSArray *)accessibilityTabs { return self.tabs; }
-- (NSArray *)accessibilityChildren { return self.tabs; }
+- (NSArray *)accessibilityChildren {
+    return !self.search || self.search.hidden ? self.tabs : [(NSArray *)self.tabs arrayByAddingObject:self.search];
+}
 - (id)accessibilityValue { return self.selected < self.tabs.count ? self.tabs[self.selected] : nil; }
-- (CGFloat)available { return MAX(1,NSWidth(self.bounds)-30); }
+- (CGFloat)available { return MAX(1,NSWidth(self.bounds)-(NSWidth(self.bounds)>=440 ? 58 : 30)); }
 - (CGFloat)pinWidth {
     if (!self.pins) return 0;
     return MIN(62,MAX(1,self.available-(self.pins<self.count ? 92 : 0))/self.pins);
@@ -140,7 +143,23 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
     self.offset=MIN(self.limit,MAX(0,self.offset));
     self.needsDisplay = YES;
 }
-- (void)setFrameSize:(NSSize)size { [super setFrameSize:size]; [self reveal]; }
+- (void)openQuickly:(id)sender {
+    (void)sender;
+    add(1,35,host_of(self.window),nil);
+}
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    if (size.width>=440 && !self.search) {
+        self.search=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil]
+            target:self action:@selector(openQuickly:)];
+        self.search.bordered=NO;
+        self.search.toolTip=self.search.accessibilityLabel=@"Open Quickly";
+        [self addSubview:self.search];
+    }
+    self.search.hidden=size.width<440;
+    if (size.width>=440) self.search.frame=NSMakeRect(size.width-58,2,28,24);
+    [self reveal];
+}
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     if (self.tracking) [self removeTrackingArea:self.tracking];
@@ -151,6 +170,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
 - (NSUInteger)index:(NSPoint)p {
     if (!NSPointInRect(p,self.bounds)) return NSNotFound;
     if (p.x>=NSWidth(self.bounds)-30) return self.count;
+    if (p.x>=self.available) return NSNotFound;
     if (p.x<self.pins*self.pinWidth) return (NSUInteger)(p.x/self.pinWidth);
     if (p.x<self.leading) return NSNotFound;
     NSUInteger i = self.pins+(NSUInteger)((p.x-self.leading+self.offset)/self.width);
@@ -283,7 +303,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
     NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:self.ink,
                             NSParagraphStyleAttributeName:style};
     [NSGraphicsContext saveGraphicsState];
-    NSRectClip(NSMakeRect(0,0,NSWidth(self.bounds)-30,28));
+    NSRectClip(NSMakeRect(0,0,self.available,28));
     for (NSUInteger i=0;i<self.tabs.count;i++) {
         SmTab *tab = self.tabs[i];
         NSRect r = [self tabRect:i], visible = [self visibleTab:i];

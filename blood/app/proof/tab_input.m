@@ -1,4 +1,4 @@
-// Detached NSView. No application, window, menus, or monitor installation.
+// Detached NSView. No window or monitor installation.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <assert.h>
@@ -8,14 +8,23 @@
 @end
 static BOOL testBoard;
 static NSView *titleStrip(NSWindow *window) { (void)window; return nil; }
-static NSWindow *window_of(uint64_t host) { (void)host; return nil; }
+@interface TabWindow : NSObject
+@property (getter=isDocumentEdited) BOOL documentEdited;
+@end
+@implementation TabWindow
+@end
+static TabWindow *owner;
+static NSWindow *window_of(uint64_t host) { assert(host==1); return (id)owner; }
 static NSWindow *current(void) { return nil; }
 static uint64_t host_of(NSWindow *w) { assert(!w); return 1; }
 static NSMenuItem *find_item(NSMenu *m,int tag) { (void)m;(void)tag;return nil; }
-static NSString *text_of(const uint8_t *raw,size_t n) { (void)raw;(void)n;return @""; }
-static int received, activations, closes, lastClosed;
+static NSString *text_of(const uint8_t *raw,size_t n) {
+    return [[NSString alloc] initWithBytes:raw length:n encoding:NSUTF8StringEncoding];
+}
+static int received, activations, closes, lastClosed, searches;
 static void add(int kind,int tag,uint64_t host,NSString *text) {
     (void)host;
+    if (kind==1 && tag==35 && host==1) searches++;
     if (kind==10) activations++;
     if (kind==11) { closes++; lastClosed=tag; }
     if (kind==21 || kind==22) { assert(tag==1 && [text isEqual:@"2"]); received=kind; }
@@ -192,9 +201,40 @@ static void targets(Detached *bar, Mouse *mouse) {
     }
 }
 
+// Check duplicate names and the four split positions on the native tab children.
+static void accessibility(void) {
+    owner=[TabWindow new];
+    for (NSUInteger side=0;side<4;side++) {
+        NSString *position=@[@"Left pane",@"Right pane",@"Top pane",@"Bottom pane"][side];
+        sm_tabs(1,3,42,0xffffff,0,1);
+        for (NSNumber *number in @[@7,@42,@8]) {
+            NSString *path=[NSString stringWithFormat:@"/Generated/%@/Day.md",number];
+            unsigned flags=number.intValue==7 ? 2 : number.intValue==42 ? (4u<<side)|1 : 0;
+            sm_tab(1,number.intValue,(const uint8_t *)path.UTF8String,strlen(path.UTF8String),flags,(const uint8_t *)"Day",3);
+        }
+        SmTabs *bar=tabsFor((id)owner);
+        assert(bar.accessibilityTabs.count==3 && bar.accessibilityValue==bar.tabs[1] && owner.documentEdited);
+        assert([bar.tabs[0].accessibilityHelp hasPrefix:@"Pinned, 1 of 3, "]);
+        for (NSUInteger i=0;i<3;i++) {
+            SmTab *tab=bar.tabs[i];
+            assert(tab.accessibilitySelected==(i==1));
+            NSString *label=[NSString stringWithFormat:@"Day.md (/Generated/%@)",@(tab.number)];
+            assert([tab.accessibilityLabel isEqual:label]);
+            assert([tab.accessibilityHelp hasSuffix:tab.path]);
+            assert(tab.number==((i==0) ? 7 : i==1 ? 42 : 8));
+        }
+        assert([bar.tabs[1].accessibilityHelp isEqual:[position stringByAppendingString:@", Edited, 2 of 3, /Generated/42/Day.md"]]);
+        closes=0;
+        assert(bar.tabs[1].accessibilityCustomActions.firstObject.handler());
+        assert(closes==1 && lastClosed==42);
+    }
+    owner=nil;
+}
+
 int main(void) {
     @autoreleasepool {
         (void)titleHeight;
+        [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
         Detached *bar=[[Detached alloc] initWithFrame:NSMakeRect(0,0,380,28)];
         bar.tabs=[NSMutableArray new];
         for (NSUInteger i=1;i<=10;i++) {
@@ -234,9 +274,19 @@ int main(void) {
             assert(!bar.dragging && !bar.pressed && received==(action==0 ? 0 : action==1 ? 21 : 22));
         }
         middleClick(bar,mouse);
+        accessibility();
         targets(bar,mouse);
         ordinaryNames(bar);
         captions(bar);
+        [bar setFrameSize:NSMakeSize(440,28)];
+        assert(bar.search && !bar.search.hidden && NSMinX(bar.search.frame)==bar.available);
+        assert([bar.accessibilityChildren containsObject:bar.search]);
+        assert([bar.search.accessibilityLabel isEqual:@"Open Quickly"]);
+        assert([bar index:NSMakePoint(396,12)]==NSNotFound);
+        [bar.search performClick:nil];
+        assert(searches==1);
+        [bar setFrameSize:NSMakeSize(439,28)];
+        assert(bar.search.hidden && bar.available==409 && ![bar.accessibilityChildren containsObject:bar.search]);
         puts("Dominant axis, Control, exact midpoint, Escape and release passed.");
     }
 }

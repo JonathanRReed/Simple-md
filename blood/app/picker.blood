@@ -458,6 +458,10 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         let r = picker.frame(d.panes[k].w, d.panes[k].h, d.panes[k].top)
         let y = ev.b.to_f32()/16.0
         if ev.kind==4 && picker.kind==TAB_LIST {
+            if tab_search(r).holds(ev.a.to_f32()/16.0,y) {
+                d.panes[k].picker=move picker
+                return d.command(papers,QUICK,host,jobs)
+            }
             for row in picker.folder_rows(r) {
                 if !row.at.holds(ev.a.to_f32()/16.0,y) { continue }
                 if row.path=="" {
@@ -658,7 +662,12 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         if p.kind==TAB_LIST && hint>0.0 {
             hint=std.num.min(hint,s.measure_hint(item.hint,muted))
         }
-        let room=right-x-hint-if p.kind==TAB_LIST && hint>0.0 { INSET } else { 0.0 }
+        if p.kind==QUICK && hint>0.0 {
+            // Use spare space beside short names before shortening a project path twice.
+            let title_width=s.measure(item.title,LABEL,weight,ink)
+            hint=std.num.min(s.measure_hint(item.hint,muted),std.num.max(hint,right-x-INSET-title_width))
+        }
+        let room=right-x-hint-if (p.kind==TAB_LIST || p.kind==QUICK) && hint>0.0 { INSET } else { 0.0 }
         let title = if item.path=="" { item.title.clone() } else { s.fitted(item.title,room,LABEL,weight,ink) }
         let (name_query,parent_query)=if p.kind==QUICK { quick_terms(item.title,p.query) } else { (p.query.clone(),"") }
         s.result_title(title,name_query,weight,ink,box(x,y,room,ROW))
