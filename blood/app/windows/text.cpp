@@ -10,12 +10,15 @@ struct Run {
     u32 to, font, rgba;
     float shift, track, lead, trail, box_w, box_up, box_down;
 };
+#include "../../pkg/mactext/edges.h"
 // The page paints the picture itself. DirectWrite must still reserve
 // its width and baseline, otherwise a tall picture starts above its band.
 struct Inline final : IDWriteInlineObject {
     DWRITE_INLINE_OBJECT_METRICS metrics;
     std::atomic<ULONG> refs{1};
-    explicit Inline(const Run &r) : metrics{r.box_w, r.box_up+r.box_down, r.box_up, FALSE} {}
+    bool lead, trail;
+    explicit Inline(const Run &r) : metrics{r.box_w, r.box_up+r.box_down, r.box_up, FALSE},
+                                    lead(r.lead > 0), trail(r.trail > 0) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         *out = nullptr;
         if (id != IID_IUnknown && id != __uuidof(IDWriteInlineObject)) return E_NOINTERFACE;
@@ -39,7 +42,8 @@ struct Inline final : IDWriteInlineObject {
     }
     HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION *before,
                                                   DWRITE_BREAK_CONDITION *after) override {
-        *before = *after = DWRITE_BREAK_CONDITION_CAN_BREAK;
+        *before = trail ? DWRITE_BREAK_CONDITION_MAY_NOT_BREAK : DWRITE_BREAK_CONDITION_CAN_BREAK;
+        *after = lead ? DWRITE_BREAK_CONDITION_MAY_NOT_BREAK : DWRITE_BREAK_CONDITION_CAN_BREAK;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, float, float, BOOL, BOOL, IUnknown *) override {
@@ -68,7 +72,9 @@ struct Text {
     vector<Line> lines;
     vector<float> bases, top, advances;
     vector<float> slices;
+    Edges edges{};
     ~Text() {
+        free(edges.at);
         if (layout)
             layout->Release();
     }
@@ -172,10 +178,19 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
                          Line *out, u64 cap) {
     if (!n || !count || n > (1 << 26) || faces.size() < 2)
         return 0;
+    Padded pad{};
+    if (!add_edges(&pad, p, n, runs, count)) return 0;
+    auto t = std::make_unique<Text>();
+    t->edges = pad.edges;
+    std::unique_ptr<Run, decltype(&free)> ownedRuns(pad.runs, free);
+    std::unique_ptr<u8, decltype(&free)> ownedBytes(pad.bytes, free);
+    if (pad.bytes) {
+        p = pad.bytes; runs = pad.runs;
+        n += pad.edges.count * 3; count += pad.edges.count;
+    }
     auto s = wide(p, n);
     if (s.empty())
         return 0;
-    auto t = std::make_unique<Text>();
     for (u32 i = 0; i < n; i++)
         if ((p[i] & 192) != 128) {
             t->bytes.push_back(i);
@@ -275,6 +290,8 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
                 line.down = std::max(line.down, runs[k].box_down);
                 if (runs[k].to >= line.to) break;
             }
+            line.from = source_offset(&t->edges, line.from);
+            line.to = source_offset(&t->edges, line.to);
             if (t->lines.size() < cap) out[t->lines.size()] = line;
             t->lines.push_back(line);
             t->top.push_back(y);
@@ -311,9 +328,9 @@ extern "C" float smt_caret(u32 id, u32 i, u32 at) {
         return line.width;
     DWRITE_HIT_TEST_METRICS hit{};
     float x = 0, y;
-    u32 offset = t->units(std::max(line.from, at));
+    u32 offset = t->units(layout_offset(&t->edges, std::max(line.from, at), 0));
     if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextPosition(offset, FALSE, &x, &y, &hit)) || !hit.length || !std::isfinite(x))
-        return t->advances[offset] - t->advances[t->units(line.from)];
+        return t->advances[offset] - t->advances[t->units(layout_offset(&t->edges, line.from, 1))];
     return x;
 }
 extern "C" u32 smt_at(u32 id, u32 i, float x) {
@@ -325,7 +342,7 @@ extern "C" u32 smt_at(u32 id, u32 i, float x) {
     if (t->slices[i]>=0 || FAILED(t->layout->HitTestPoint(x, t->top[i] + .5f, &trailing, &inside, &hit)) ||
         !hit.length || u64(hit.textPosition) + hit.length >= t->bytes.size()) {
         auto &line = t->lines[i];
-        u32 first = t->units(line.from), end = t->units(line.to);
+        u32 first = t->units(layout_offset(&t->edges, line.from, 1)), end = t->units(layout_offset(&t->edges, line.to, 0));
         const auto &a = t->advances;
         float target = x + a[first];
         auto after = std::upper_bound(a.begin() + first, a.begin() + end, target);
@@ -335,10 +352,10 @@ extern "C" u32 smt_at(u32 id, u32 i, float x) {
         if (target < (a[k - 1] + a[k]) * .5f) {
             k = std::lower_bound(a.begin() + first, after, a[k - 1]) - a.begin();
         }
-        return t->bytes[k];
+        return source_offset(&t->edges, t->bytes[k]);
     }
     u32 pos = hit.textPosition + (trailing ? hit.length : 0);
-    return pos < t->bytes.size() ? t->bytes[pos] : t->lines[i].to;
+    return pos < t->bytes.size() ? source_offset(&t->edges, t->bytes[pos]) : t->lines[i].to;
 }
 extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
     auto t = lookup(id);
@@ -350,7 +367,8 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
         return 0;
     DWRITE_HIT_TEST_METRICS hits[32];
     UINT32 count = 0;
-    if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextRange(t->units(from), t->units(to) - t->units(from), 0, 0, hits, 32,
+    u32 begin = t->units(layout_offset(&t->edges, from, 0)), end = t->units(layout_offset(&t->edges, to, 0));
+    if (t->slices[i]>=0 || FAILED(t->layout->HitTestTextRange(begin, end - begin, 0, 0, hits, 32,
                                            &count)) || !count) {
         out[0] = smt_caret(id, i, from);
         out[1] = smt_caret(id, i, to);

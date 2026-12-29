@@ -22,6 +22,8 @@ typedef struct {
 #include <unicode/ubrk.h>
 #include <math.h>
 
+#include "../edges.h"
+
 #define U PANGO_SCALE
 #define PX(x) ((x) / (float)U)
 typedef struct {
@@ -93,6 +95,7 @@ uint32_t smt_font(const uint8_t *name, uint64_t len, float size, uint32_t weight
 
 typedef struct {
     PangoLayout *layout;
+    Edges edges;
     Line *lines;
     unsigned count;
     Glyph *glyphs;
@@ -114,6 +117,7 @@ void smt_drop(unsigned id) {
     if (!t) return;
     g_hash_table_remove(texts, GUINT_TO_POINTER(id));
     if (t->layout) g_object_unref(t->layout);
+    free(t->edges.at);
     g_free(t->glyphs);
     g_free(t->lines);
     g_free(t);
@@ -142,6 +146,12 @@ static void balance(PangoLayout *p, float width) {
 uint64_t smt_shape(const uint8_t *s, uint64_t len, const Run *runs, uint64_t nr, float width, float tab,
                    uint32_t how, Line *out, uint64_t cap) {
     if (!len || !nr || len > (1 << 26) || !context) return 0;
+    Padded pad = {0};
+    if (!add_edges(&pad, s, len, runs, nr)) return 0;
+    if (pad.bytes) {
+        s = pad.bytes; runs = pad.runs;
+        nr += pad.edges.count; len += pad.edges.count * 3;
+    }
     PangoLayout *p = pango_layout_new(context);
     pango_layout_set_text(p, (const char *)s, len);
     pango_layout_set_wrap(p, PANGO_WRAP_WORD_CHAR);
@@ -173,14 +183,14 @@ uint64_t smt_shape(const uint8_t *s, uint64_t len, const Run *runs, uint64_t nr,
             PangoRectangle box = {0, -r.box_up * U, r.box_w * U, (r.box_up + r.box_down) * U};
             attr(a, pango_attr_shape_new(&box, &box), from, r.to);
         }
-        // Inline code has padding on both sides of its first and last cluster.
+        // Keep each blank with its neighboring grapheme during wrapping.
         if (r.lead || r.trail) {
-            const char *start = (const char *)s + from, *end = (const char *)s + r.to;
-            unsigned last = g_utf8_find_prev_char(start, end) - (const char *)s;
-            attr(a, pango_attr_letter_spacing_new((r.lead + (last == from ? r.trail : 0)) * U), from,
-                 g_utf8_next_char(start) - (const char *)s);
-            if (last > from) attr(a, pango_attr_letter_spacing_new(r.trail * U), last, r.to);
+            const char *base = (const char *)s;
+            unsigned begin = r.trail && from ? g_utf8_prev_char(base + from) - base : from;
+            unsigned end = r.lead && r.to < len ? g_utf8_next_char(base + r.to) - base : r.to;
+            attr(a, pango_attr_allow_breaks_new(FALSE), begin, end);
         }
+        if (pad.bytes && (f.flags & 4)) attr(a, pango_attr_insert_hyphens_new(FALSE), from, r.to);
         from = r.to;
     }
     pango_layout_set_attributes(p, a);
@@ -188,6 +198,7 @@ uint64_t smt_shape(const uint8_t *s, uint64_t len, const Run *runs, uint64_t nr,
     if ((how & 3) == 1) balance(p, width);
     Text *t = g_new0(Text, 1);
     t->layout = p;
+    t->edges = pad.edges;
     t->count = pango_layout_get_line_count(p);
     if (t->count > 1 && s[len - 1] == '\n') t->count--;
     t->lines = g_new0(Line, t->count);
@@ -207,8 +218,11 @@ uint64_t smt_shape(const uint8_t *s, uint64_t len, const Run *runs, uint64_t nr,
             v->down = MAX(v->down, runs[k].box_down);
             if (runs[k].to >= v->to) break;
         }
+        v->from = source_offset(&t->edges, v->from);
+        v->to = source_offset(&t->edges, v->to);
         if (i < cap) out[i] = *v;
     }
+    free(pad.bytes); free(pad.runs);
     return ((uint64_t)keep(t) << 32) | t->count;
 }
 uint64_t smt_lines(unsigned id, Line *out, uint64_t cap) {
@@ -227,6 +241,7 @@ float smt_caret(unsigned id, unsigned i, unsigned byte) {
     int x;
     // At a line boundary Pango otherwise returns the right edge even
     // for a right-to-left paragraph. Ask for the last cluster's trailing edge.
+    byte = layout_offset(&lookup(id)->edges, byte, 0);
     int at = CLAMP((int)byte, l->start_index, l->start_index + l->length);
     bool end = l->length && at == l->start_index + l->length;
     if (end) {
@@ -242,11 +257,24 @@ unsigned smt_at(unsigned id, unsigned i, float x) {
     int byte, trail;
     pango_layout_line_x_to_index(l, x * U, &byte, &trail);
     const char *s = pango_layout_get_text(l->layout);
-    return g_utf8_offset_to_pointer(s + byte, trail) - s;
+    Text *t = lookup(id);
+    // Pango clamps the last hit of a soft wrap to the preceding caret.
+    // Preserve the trailing half of the last cell on this visual row.
+    if (t->edges.count && !trail && i+1<t->count && byte<l->start_index+l->length &&
+        g_utf8_next_char(s+byte)==s+l->start_index+l->length && s[byte]!='\n' && s[byte]!='\r') {
+        int left, right;
+        pango_layout_line_index_to_x(l, byte, FALSE, &left);
+        pango_layout_line_index_to_x(l, byte, TRUE, &right);
+        if (fabsf(x-PX(right)) < fabsf(x-PX(left))) trail=1;
+    }
+    return source_offset(&t->edges, g_utf8_offset_to_pointer(s + byte, trail) - s);
 }
 uint64_t smt_spans(unsigned id, unsigned i, unsigned from, unsigned to, float *out, uint64_t cap) {
     PangoLayoutLine *l = line_at(id, i);
     if (!l) return 0;
+    const Edges *edges = &lookup(id)->edges;
+    from = layout_offset(edges, from, 0);
+    to = layout_offset(edges, to, 0);
     int a = MAX((int)from, l->start_index), b = MIN((int)to, l->start_index + l->length);
     if (a >= b) return 0;
     int *ranges, n;
@@ -273,6 +301,9 @@ uint64_t smt_crossings(unsigned id, unsigned i, unsigned from, unsigned to, floa
                        uint64_t cap) {
     PangoLayoutLine *l = line_at(id, i);
     if (!l) return 0;
+    const Edges *edges = &lookup(id)->edges;
+    from = layout_offset(edges, from, 0);
+    to = layout_offset(edges, to, 0);
     unsigned n = 0;
     int x = 0;
     for (GSList *it = l->runs; it; it = it->next) {

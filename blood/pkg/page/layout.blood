@@ -335,6 +335,13 @@ priv fn runs_of(shown: Shown, from: u32, to: u32, s: Style, t: Theme, boxes: [Bo
     runs
 }
 
+// A wrap within one inline chip is not a new style run. Its two
+// exposed ends need space too, but have no corresponding source byte.
+priv fn continued_edge(shown: Shown,at: u32,s: Style,t: Theme) -> f32 {
+    let bits=shown.look_at(at).bits & shown.look_at(at-1).bits
+    if bits & KBD!=0 { 7.0 } else if bits & CODE!=0 { code_size_in(s,t)*0.4+1.0 } else { 0.0 }
+}
+
 /// Lays out `from..to` as lines in `width` and says where they end.
 priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, s: Style, align: u8, area: u32, how: u32, room: Room, t: Theme, mut maths: Maths) -> f32 needs { Shaper } {
     if from >= to { return y }
@@ -344,6 +351,21 @@ priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, 
     let tab = if s.face == 2 { named_face(s, 0,t.custom,t.custom_code).zero * 4.0 } else { 0.0 }
     let id = Shaper.shape(out.shown.text.view_of()[from.to_u64()..to.to_u64()], runs, width, tab, how, mut lines)
     if id == 0 { return y }
+    let inset=0.0f32
+    if std.os.target_os()!=1u8 && lines.len()>1 && s.face!=2 && how & KEEP_LINES==0 {
+        let chip=for run in runs { if run.lead>0.0 { break true } } else { false }
+        if chip {
+            for i in 1..lines.len() {
+                if lines[i].from>0 { inset=std.num.max(inset,continued_edge(out.shown,from+lines[i].from,s,t)) }
+            }
+        }
+        if inset>0.0 && width>4.0*inset {
+            Shaper.drop(id)
+            lines.clear()
+            id=Shaper.shape(out.shown.text.view_of()[from.to_u64()..to.to_u64()],runs,width-inset*2.0,tab,how,mut lines)
+            if id==0 { return y }
+        }
+    }
     out.texts.push(id)
     let (up, down) = strut(s, named_face(s, 0,t.custom,t.custom_code))
     let at = y
@@ -355,6 +377,9 @@ priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, 
         let below = std.num.max(down, l.down)
         let spare = width - l.width
         let left = if align == CENTER { std.num.max(spare / 2.0, 0.0) } else if align == RIGHT || to_right { std.num.max(spare, 0.0) } else { 0.0 }
+        if inset>0.0 && l.from>0 {
+            left=std.num.max(left,std.num.min(std.num.max(spare,0.0),continued_edge(out.shown,from+l.from,s,t)))
+        }
         let row = Row { text: id, line: i.to_u32(), x: x + left, base: at + above, top: at, height: above + below, width: l.width, from: from + l.from, to: from + l.to, origin: from, area }
         while b < boxes.len() && boxes[b].at < row.to {
             put_box(mut out, mut boxes[b], row, t)
@@ -406,7 +431,10 @@ priv fn dress_row(mut out: Laid, r: Row, s: Style, t: Theme) needs { Shaper } {
                 let edge = if small { 7.0 } else { size * 0.4 + 1.0 }
                 let pad = if small { 3.0 } else { size * 0.15 + 1.0 }
                 // The room after the last letter is part of its width, the room before the first isn't.
-                let box = plain_mark(a - edge, r.base - size * 0.965 - pad, b - a + edge, size * 1.21 + pad * 2.0, solid(t.code_back, OPAQUE))
+                let tail=if std.os.target_os()!=1u8 && end==r.to && end<out.shown.here() && end>0 {
+                    continued_edge(out.shown,end,s,t)
+                } else { 0.0 }
+                let box = plain_mark(a - edge, r.base - size * 0.965 - pad, b - a + edge + tail, size * 1.21 + pad * 2.0, solid(t.code_back, OPAQUE))
                 box.edge = solid(mix(t.ink, t.back, if small { 12 } else { 10 }), OPAQUE)
                 box.line = 1.0
                 box.radii = [5.0, 5.0, 5.0, 5.0]
