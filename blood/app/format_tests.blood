@@ -116,6 +116,15 @@ test "format.each host has one visible command per ID and no ambiguous key" {
         for editable in [false,true] {
             let ids: Set<i32>=Set.new()
             let keys: Set<str>=Set.new()
+            // Context menus, the Find panel, spelling and native actions share
+            // the same dispatcher, even when they never appear in the menu bar.
+            for tag in [CLOSE_TAB,CLEAR_RECENT,COPY_LINK,LOOK_UP,OUTLINE_SECTION,OPEN_LINK_TAB,
+                FOLLOW_LINK,IMAGE_ADDRESS,REVEAL_IMAGE,VIEW_IMAGE,SHOW_LINK_FILE,LEARN_WORD,
+                DROP_IMAGE,SHARE_FILE,LOGIN_ITEM,SIDEBAR_OTHERS,SIDEBAR_BELOW,168] {
+                assert ids.insert(tag)
+            }
+            for tag in FIRST_GUESS..=LAST_GUESS { assert ids.insert(tag) }
+            for tag in 76i32..=81 { assert ids.insert(tag) }
             let book=platform_menu(editable,os)
             for entry in book.entries {
                 if entry.tag<=0 { continue }
