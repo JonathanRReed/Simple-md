@@ -13,3 +13,5 @@ for layout in (92, 193):
     prove([("pin", notes, ["open {1}", f"menu {layout}", "menu 93", "menu 39", "notice-is Tab pinned",
                            "menu 108", "focused-reader {0}", "menu 36", "type Unpin Tab", "choices Unpin Tab",
                            "key 27 0", "menu 192", "split closed", "at Hill", "menu 194", "choices pin-1.md"])])
+    prove([("detach", notes, ["open {1}", f"menu {layout}", "menu 93", "menu 104", "host-count 2",
+                              "source-bytes Coast"])])
