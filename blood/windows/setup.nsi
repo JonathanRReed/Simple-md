@@ -6,6 +6,8 @@ SetCompressor /SOLID lzma
 !include x64.nsh
 !define APP "SimpleMD Blood"
 !define ID "com.jonathanrreed.simplemd-blood"
+!define TYPE "SimpleMDBlood.Markdown"
+!define CAPS "Software\SimpleMD Blood\Capabilities"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 Name "${APP}"
 OutFile "../build/SimpleMD-Blood-Windows-x64-Setup.exe"
@@ -108,6 +110,22 @@ fail:
   Abort "Close SimpleMD Blood and try installing again."
 success:
   Delete "$INSTDIR\reader.old"
+  ; Offer Open with. Never write the extension's default value or UserChoice.
+  WriteRegStr HKCU "Software\Classes\${TYPE}" "" "Markdown document"
+  WriteRegStr HKCU "Software\Classes\${TYPE}\shell\open\command" "" '"$INSTDIR\SimpleMD Blood.exe" --new-window -- "%1"'
+  WriteRegStr HKCU "${CAPS}" "ApplicationName" "${APP}"
+  WriteRegStr HKCU "${CAPS}" "ApplicationDescription" "Read Markdown and MDX files"
+  WriteRegStr HKCU "Software\RegisteredApplications" "${APP}" "${CAPS}"
+  !macro addType suffix
+    WriteRegStr HKCU "${CAPS}\FileAssociations" ".${suffix}" "${TYPE}"
+    WriteRegStr HKCU "Software\Classes\.${suffix}\OpenWithProgids" "${TYPE}" ""
+  !macroend
+  !insertmacro addType md
+  !insertmacro addType markdown
+  !insertmacro addType mdown
+  !insertmacro addType mkd
+  !insertmacro addType mdx
+  System::Call 'shell32::SHChangeNotify(i 0x08000000,i 0,p 0,p 0)'
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} "$0" "/REOPEN" $1
@@ -146,6 +164,7 @@ Section "Uninstall"
   !insertmacro removeType mdown
   !insertmacro removeType mkd
   !insertmacro removeType mdx
+  System::Call 'shell32::SHChangeNotify(i 0x08000000,i 0,p 0,p 0)'
   Delete "$INSTDIR\pending-update.exe"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
