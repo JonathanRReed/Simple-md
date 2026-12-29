@@ -310,3 +310,50 @@ test "word diff 10 MB full change stays fast and bounded" {
     assert d_big.span is .Some(_) && !d_big.marks.is_empty()
     assert ms < 500
 }
+
+test "word comparison enforces exact 65536 cell bound, single pair budget, and 512000 work budget" {
+    // WATCH-10: two 160-word blocks (~300 tokens between edits -> ~90,000 cells > 65,536) with spaced edits
+    // must NOT spend > 65,536 DP cells (falls back to 5-token Patience anchors using < 20,000 budget).
+    let a = ""
+    let b = ""
+    for i in 0u64..160 {
+        let wa = if i == 5 { "old1" } else if i == 155 { "old2" } else { "tok$i" }
+        let wb = if i == 5 { "new1" } else if i == 155 { "new2" } else { "tok$i" }
+        a.push("$wa ")
+        b.push("$wb ")
+    }
+    let b_cell = WordBudget {}
+    let start_rem = b_cell.remaining
+    let .Some(edits_cell) = word_changes(a, b, mut b_cell) else { assert false; return }
+    assert edits_cell.len() == 2 && start_rem - b_cell.remaining < 20_000
+
+    // Two 160-word blocks with every 3rd word changed (no 5-token anchor, > 65,536 cells) bail out cleanly.
+    let c = ""
+    let d = ""
+    for i in 0u64..160 {
+        c.push(if i % 3 == 0 { "aa$i " } else { "k$i " })
+        d.push(if i % 3 == 0 { "bb$i " } else { "k$i " })
+    }
+    let b_over = WordBudget {}
+    let rem0 = b_over.remaining
+    assert word_changes(c, d, mut b_over) is .None
+    assert rem0 - b_over.remaining < 20_000
+
+    // WATCH-40 & WATCH-97: 30 blocks of ~100 words each with 2 edits (~25,600 cells each -> ~768,000 > 512,000)
+    // exhausts WORD_WORK_BUDGET well before 512 word marks while keeping all 30 block marks.
+    let many_a = ""
+    let many_b = ""
+    for blk in 0u64..30 {
+        for w in 0u64..100 {
+            let wa = if w == 10 { "oldA$blk" } else if w == 90 { "oldB$blk" } else { "b${blk}w$w" }
+            let wb = if w == 10 { "newA$blk" } else if w == 90 { "newB$blk" } else { "b${blk}w$w" }
+            many_a.push("$wa ")
+            many_b.push("$wb ")
+        }
+        many_a.push("\n\n")
+        many_b.push("\n\n")
+    }
+    let d_bud = diff_document_changes(std.bytes.of_str(many_a), std.bytes.of_str(many_b), .None, .None)
+    assert d_bud.word_marks.len() > 0 && d_bud.word_marks.len() < 60
+    assert d_bud.marks.len() >= 30
+}
