@@ -26,6 +26,7 @@ struct Caption {
     file: str = ""
     hint: str = ""
     preview: str = ""
+    demo: bool = false
     wrapper: bool = false
     excerpt: str = ""
     records: str = ""
@@ -87,7 +88,7 @@ priv fn accent(name: str) -> u32 {
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
-        "Tabs" | "CodeTabs" | "Steps" | "CodeGroup" => 3
+        "Tabs" | "CodeTabs" | "TabGroup" | "Steps" | "CodeGroup" => 3
         _ => 0
     }
 }
@@ -118,7 +119,8 @@ fn property_text(values: Map<str,str>,raw: str) -> str {
 priv fn preview_name(name: str) -> str {
     match name {
         "ExampleTabs" | "Example" | "SnackInline" => "Example"
-        "ComponentPreview" | "LivePreview" | "Demo" => "Preview"
+        "ComponentPreview" | "LivePreview" | "Demo" | "Codesandbox" | "CodeSandbox" => "Interactive example"
+        "Since" => "Since"
         "ExampleCode" | "ComponentSource" | "Code" | "CodeBlock" => "Source"
         "Explorer" | "Playground" | "RulePlaygroundLink" => "Playground"
         "PropTable" | "PropsTable" | "APIPropsTable" => "Properties"
@@ -142,7 +144,10 @@ priv fn file_node(name: str) -> bool {
 
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
-    if color==0 { c.preview=preview_name(r.name) }
+    if color==0 {
+        c.preview=preview_name(r.name)
+        c.demo=c.preview=="Interactive example" || r.name=="ExampleTabs" || r.name=="Example" || r.name=="Explorer" || r.name=="Playground"
+    }
     let key = ""
     let api=r.name=="APIMethod"
     let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
@@ -181,7 +186,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 c.records=raw.clone()
             }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
-            if key=="items" && (r.name=="Tabs" || r.name=="CodeTabs") { c.items=tab_items(std.bytes.of_str(raw)) }
+            if (key=="items" && (r.name=="Tabs" || r.name=="CodeTabs")) || (key=="buttonLabels" && r.name=="TabGroup") { c.items=tab_items(std.bytes.of_str(raw)) }
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
                 else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
@@ -215,7 +220,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
-            if key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
+            if (key=="version" && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
@@ -363,7 +368,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
-        if parent==0 && r.name=="Table" && r.kind=="jsx-flow" {
+        if parent==0 && (r.name=="Table" || r.name=="table") && r.kind=="jsx-flow" {
             if component_table(tree,source,r.start,r.end) is .Some(table) {
                 out.tables.insert(r.start,move table)
                 out.cuts.push(r.start)
@@ -414,13 +419,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
-        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites")
+        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites" || r.name=="TypeText")
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
         let frameworks=r.name=="Code" && body<end && std.bytes.find(source,body,std.num.min(body+64,end),"<Code.")<std.num.min(body+64,end)
-        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" || frameworks {
-            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" || r.name=="CodeTabs" })
+        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" || r.name=="TabGroup" || frameworks {
+            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" || r.name=="CodeTabs" || r.name=="TabGroup" })
             group = out.rows.len()
         } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent" || r.name.starts_with("Code.") || r.name=="Section") {
             group = owner
@@ -594,8 +599,12 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
     let esm = false
     let only = true
+    // The index can include the prefix of the next list in this slice.
+    // Only inspect the paragraph containing the module statement.
+    let stop=to
     tree.tokens(from,to) { t =>
-        if t.from>=to || t.kind==markdown.BLANK { return }
+        if t.from>=stop || t.kind==markdown.BLANK { return }
+        if t.kind==markdown.PARA_END && t.from>from { stop=t.from; return }
         if t.kind==markdown.MDX_ESM { esm = true }
         else if t.kind<128 && t.kind!=markdown.PREFIX && t.kind!=markdown.SPACE && t.kind!=markdown.HARD_BREAK &&
             t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }
@@ -603,7 +612,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if !esm || !only { return .None }
     let out = Shown.new()
     let open = facts.flipped.contains(from)
-    if info.expand { out.tags.push(std.text.from_utf8_lossy(src)) }
+    if info.expand { out.tags.push(std.text.from_utf8_lossy(src[0..stop-from])) }
     if src.starts_with("export default function ") {
         let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content" }
         out.add("$title  ·  Preview unavailable",from,0,Look { to:0,bits:MUTED })
@@ -612,7 +621,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if open {
         out.text.push_byte(10)
         let start = out.here()
-        out.add(src,from,src.len(),Look { to:0,bits:CODE })
+        out.add(src[0..stop-from],from,stop-from,Look { to:0,bits:CODE })
         out.pieces.push(Piece { part:.Text,from:start,to:out.here() })
     }
     .Some(move out)

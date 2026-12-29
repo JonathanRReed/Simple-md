@@ -84,8 +84,15 @@ pub fn Include.snippet(mut item: Include,raw: [u8]) {
 // Accept a complete rectangular table only. Unknown children, spans or
 // extra prose keep the normal block reader, so a partial grid can't lose text.
 fn component_table(tree: markdown.Tree,d: [u8],a: u64,end: u64) -> Option<Shown> {
-    if end-a>65536 || !d[a..end].starts_with("<Table>") { return .None }
-    let i=a+7
+    if end-a>65536 { return .None }
+    let html=d[a..end].starts_with("<table")
+    let i=markdown.tag_end(d,a)
+    if i<=a || i>=end || (!html && !d[a..end].starts_with("<Table>")) { return .None }
+    let finish_tag=if html { "</table>" } else { "</Table>" }
+    let row_tag=if html { "<tr>" } else { "<Table.Row>" }
+    let row_end=if html { "</tr>" } else { "</Table.Row>" }
+    let th=if html { "<th>" } else { "<Table.HeaderCell>" }
+    let td=if html { "<td>" } else { "<Table.Cell>" }
     let cells: Vec<Cell>=[]
     let columns=0u32
     let section=""
@@ -94,34 +101,40 @@ fn component_table(tree: markdown.Tree,d: [u8],a: u64,end: u64) -> Option<Shown>
     loop {
         space(d,mut i)
         if i>=end { return .None }
-        if d[i..end].starts_with("</Table>") && i+8==end && section=="" { break }
+        if d[i..end].starts_with(finish_tag) && i+finish_tag.len()==end && section=="" { break }
         if section=="" {
-            if d[i..end].starts_with("<Table.Header>") { section="Header"; i+=14; continue }
-            if d[i..end].starts_with("<Table.Body>") { section="Body"; i+=12; continue }
-        } else if d[i..end].starts_with("</Table.$section>") {
-            i+=9+section.len()
+            let header=if html { "thead" } else { "Table.Header" }
+            let body=if html { "tbody" } else { "Table.Body" }
+            if d[i..end].starts_with("<$header>") { i+=header.len()+2; section=header; continue }
+            if d[i..end].starts_with("<$body>") { i+=body.len()+2; section=body; continue }
+        } else if d[i..end].starts_with("</$section>") {
+            i+=3+section.len()
             section=""
             continue
         }
-        if !d[i..end].starts_with("<Table.Row>") { return .None }
-        i+=11
+        if !d[i..end].starts_with(row_tag) { return .None }
+        i+=row_tag.len()
         let count=0u32
         loop {
             space(d,mut i)
             if i>=end { return .None }
-            if d[i..end].starts_with("</Table.Row>") { i+=12; break }
-            let head=d[i..end].starts_with("<Table.HeaderCell>")
-            if !head && !d[i..end].starts_with("<Table.Cell>") { return .None }
-            i+=if head { 18u64 } else { 12u64 }
-            let close=if head { "</Table.HeaderCell>" } else { "</Table.Cell>" }
+            if d[i..end].starts_with(row_end) { i+=row_end.len(); break }
+            let head=d[i..end].starts_with(th)
+            if !head && !d[i..end].starts_with(td) { return .None }
+            i+=if head { th.len() } else { td.len() }
+            let close=if html { if head { "</th>" } else { "</td>" } } else if head { "</Table.HeaderCell>" } else { "</Table.Cell>" }
             let stop=std.bytes.find(d,i,end,close)
             if stop>=end || stop-i>4096 || cells.len()>=256 { return .None }
             let from=r.out.here()
             let ok=true
             tree.tokens(i,stop) { t =>
                 if t.from<i || t.from>=stop || t.to>stop { return }
-                if t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR { ok=false }
-                if t.kind==markdown.CODE || t.kind==markdown.LIST || t.kind==markdown.TABLE || t.kind==markdown.HEADING { ok=false }
+                if t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR {
+                    let tag=std.text.from_utf8_lossy(d[t.from..t.to])
+                    if tag!="<br>" && tag!="<br/>" && tag!="<br />" { ok=false; return }
+                }
+                if t.kind==markdown.CODE || t.kind==markdown.LIST || t.kind==markdown.TABLE { ok=false }
+                if (t.kind==markdown.HEADING || t.kind==markdown.PARA) && r.out.here()>from { break_line(mut r,t.from,0) }
                 inline_token(mut r,t,d[t.from..t.to],facts)
             }
             if !ok || (from==r.out.here() && !trimmed(d[i..stop]).is_empty()) { return .None }

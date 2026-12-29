@@ -1,0 +1,64 @@
+namespace page
+
+test "MDX project fences retain a bare caption without making a label out of options" {
+    assert fence_filename("bash Terminal")=="Terminal"
+    assert fence_filename("ts {4} Console showLineNumbers")=="Console"
+    assert fence_filename("bash copy")=="" && fence_filename("js twoslash")=="" && fence_filename("js live=true")==""
+    assert fence_filename("title=\"My sample\"")=="My sample"
+}
+
+test "MDX project version and tab captions work in cells and on fenced panels" {
+    let source="| Tool | Since |\n| --- | --- |\n| Zebra | <Since version='7.12.0' /> |\n\n<TabGroup buttonLabels={['TS','JS']}>\n```ts copy\nfirst\n```\n```js copy\nsecond\n```\n</TabGroup>"
+    let words=page_words(source,false)?
+    assert words.contains("7.12.0") && words.contains("first") && !words.contains("second")
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows.len()==1 && c.rows[0].panels.len()==2
+    assert c.rows[0].panels[0].label=="TS" && c.rows[0].panels[1].label=="JS"
+}
+
+test "MDX project imports before a list stay in the disclosure" {
+    let raw="---\ntitle: Trips\n---\n\nimport Alert from '@components/primitives/Alert/Alert.astro';\n\n- [Pier](https://example.org)\n- Fort\n\n<Alert type='warning'>Wait.</Alert>"
+    let s=page_words(raw,false)?
+    assert s.contains("Imports and exports") && !s.contains("import Alert") && s.contains("Pier") && s.contains("Fort")
+}
+
+test "MDX project field tables keep headings code links and paragraphs in the same row" {
+    let raw="<table class=\"field-table\">\n<thead>\n<tr><th>Name /<br/>Type</th><th>Description</th></tr>\n</thead>\n\n<tbody>\n<tr>\n<td>\n\n###### `mode`\n\n`Kind<T>`\n\n</td>\n<td>\n\nFirst [link](https://example.org).\n\nNext.\n\n</td>\n</tr>\n</tbody>\n</table>\n\nOutside."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.tables.len()==1
+    let table=c.tables.get_view(0) ?? { assert false; return }
+    let .Table { columns,cells,.. }=table.pieces[0].part else { assert false; return }
+    assert columns==2 && cells.len()==4 && cells[0].head && !cells[2].head
+    assert table.plain(cells[2].from,cells[2].to).contains("Kind<T>")
+    assert table.plain(cells[3].from,cells[3].to).contains("Next.") && table.links.len()==1
+    let words=page_words(raw,false)?
+    assert words.contains("mode") && words.contains("First") && words.contains("Outside.")
+}
+
+test "MDX project preview labels explain an unavailable example and link only a literal page URL" {
+    let source="---\ncanonicalUrl: https://example.org/docs/route\n---\n\n<Demo data={Demos.example} />"
+    let words=page_words(source,false)?
+    assert words.contains("Interactive example") && !words.contains("Preview")
+    let doc=text.Document.open(std.bytes.of_str(source),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(source,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let links: Vec<str>=[]
+        for b in p.blocks { for link in b.laid.shown.links { links.push(link.url.clone()) } }
+        assert links.contains("https://example.org/docs/route")
+    }
+}

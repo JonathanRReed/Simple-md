@@ -2,7 +2,7 @@ namespace page
 
 // Inspect mounted reader text with folded and expanded panels. A tag kept only
 // in an attribute disclosure is not a substitute for a caption.
-priv fn page_words(raw: str,expand: bool) -> str fails { text.Refused } {
+fn page_words(raw: str,expand: bool) -> str fails { text.Refused } {
     let state=std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { Even(state) } {

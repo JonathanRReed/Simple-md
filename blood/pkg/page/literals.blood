@@ -245,7 +245,10 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
 fn fence_filename(info: str) -> str {
     let d=std.bytes.of_str(info)
     let i: u64=0
-    while i<d.len() && d[i]>32 && d[i]!=':' && d[i]!='[' { i+=1 }
+    while i<d.len() && d[i]>32 && d[i]!=':' && d[i]!='[' {
+        if d[i]=='=' { i=0; break }
+        i+=1
+    }
     let bare=""
     let filename=""
     let tab=""
@@ -263,6 +266,9 @@ fn fence_filename(info: str) -> str {
             let key=std.text.from_utf8_lossy(d[start..i])
             while i<d.len() && d[i]<=32 { i+=1 }
             if i==d.len() || d[i]!='=' {
+                if bare=="" && (key=="Terminal" || key=="Console" || key=="Shell" || key=="Output" || key=="CLI") {
+                    bare=key.clone()
+                }
                 if bare=="" && key.contains(".") && !key.contains("{") && !key.contains(":") && !key.ends_with(".") {
                     bare=key.clone()
                 }
