@@ -1061,7 +1061,11 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return true
         }
         "offscreen-changes" => {
-            let (ab, bl) = d.panes[k].page.offscreen_changes()
+            let (ab, bl) = if d.panes[k].split.focused && !d.panes[k].split.right.is_empty() {
+                d.panes[k].split.right[0].offscreen_changes()
+            } else {
+                d.panes[k].page.offscreen_changes()
+            }
             let actual = "$ab $bl"
             if actual != rest {
                 std.sys.Stdio.eprintln("Offscreen changes [$actual] expected [$rest]")
@@ -1070,9 +1074,15 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return true
         }
         "jump-offscreen" => {
-            let i = paper_of(papers, d.panes[k].id) ?? { return false }
             let above = rest == "above"
-            if d.panes[k].page.jump_nearest_change(papers[i].syntax(), papers[i].content(), above) is .None { return false }
+            if d.panes[k].split.focused && !d.panes[k].split.right.is_empty() {
+                let other = d.pane_of(d.panes[k].split.id, 0) ?? { return false }
+                let i = paper_of(papers, d.panes[other].id) ?? { return false }
+                if d.panes[k].split.right[0].jump_nearest_change(papers[i].syntax(), papers[i].content(), above) is .None { return false }
+            } else {
+                let i = paper_of(papers, d.panes[k].id) ?? { return false }
+                if d.panes[k].page.jump_nearest_change(papers[i].syntax(), papers[i].content(), above) is .None { return false }
+            }
             d.panes[k].dirty = true
             return true
         }
