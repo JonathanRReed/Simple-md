@@ -59,3 +59,85 @@ priv fn interrupt(root: str, op: str) needs { store.Disk, Proof, std.sys.Fs } fa
     if op == "compact" { j.compact(path, base)? }
     Proof.done()
 }
+
+priv fn save_outcome(base: store.File, body: str) -> i32 needs { store.Disk } {
+    let .Ok(doc) = try text.Document.open(std.bytes.of_str(body), text.Options {}) else { return -1 }
+    defer doc.close()
+    let shot = doc.snapshot()
+    defer shot.close()
+    match try store.save(base, shot) {
+        .Ok(_) => 1
+        .Err(.Conflict(_)) => if doc.text().bytes(0, body.len() + 1) == std.bytes.of_str(body) { 0 } else { -2 }
+        .Err(_) => -3
+    }
+}
+
+priv fn concurrent_threads(rounds: u64) needs { store.Disk, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { store.Problem, std.sys.IoError } {
+    let td = std.r#test.TempDir.with_prefix("store-conc-threads")?
+    defer std.r#test.TempDir.close_quiet(move td)
+    let root = std.r#test.TempDir.path(td)
+    let path = "$root/note.md"
+    let a_wins = 0u64
+    let b_wins = 0u64
+    for i in 0..rounds {
+        std.sys.write_text(path, "initial-$i")?
+        let base_a = store.open(path)?
+        let base_b = store.open(path)?
+        let ra: i32 = -9
+        let rb: i32 = -9
+        let body_a = "first-complete-$i"
+        let body_b = "second-complete-$i"
+        scope {
+            let ta = fork { save_outcome(base_a, body_a) }
+            let tb = fork { save_outcome(base_b, body_b) }
+            ra = std.tasks.Task.join_ok(move ta)
+            rb = std.tasks.Task.join_ok(move tb)
+        }
+        if !((ra == 1 && rb == 0) || (ra == 0 && rb == 1)) {
+            std.sys.Stdio.eprintln("concurrent-threads failed round $i ra=$ra rb=$rb")
+            fail store.Problem.Corrupt
+        }
+        let expected = if ra == 1 { a_wins += 1; body_a } else { b_wins += 1; body_b }
+        if store.open(path)?.bytes != std.bytes.of_str(expected) { fail store.Problem.Corrupt }
+        if std.sys.Fs.list(root)?.len() != 1 { fail store.Problem.Corrupt }
+    }
+    std.sys.Stdio.write_out("threads $rounds ok a=$a_wins b=$b_wins double_loss=0\n")?
+}
+
+priv fn concurrent_worker(path: str, tag: str, rounds: u64) needs { store.Disk, Proof, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
+    for i in 0..rounds {
+        Proof.step()
+        let base = store.open(path)?
+        Proof.signal()
+        Proof.step()
+        let body = "$tag-$i"
+        let doc = text.Document.open(std.bytes.of_str(body), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let out = match try store.save(base, shot) {
+            .Ok(_) => "ok\n"
+            .Err(.Conflict(_)) => if doc.text().bytes(0, body.len() + 1) == std.bytes.of_str(body) { "conflict\n" } else { "lost\n" }
+            .Err(.Busy) => "busy\n"
+            .Err(_) => "err\n"
+        }
+        std.sys.Stdio.write_out(out)?
+    }
+}
+
+priv fn hold_lock(dir: str) needs { store.Disk, Proof } fails { store.Problem } {
+    let lock = store.Disk.lock_dir(dir)?
+    defer store.Disk.unlock_dir(lock)
+    Proof.signal()
+    Proof.done()
+}
+
+priv fn save_once(path: str, body: str) needs { store.Disk, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
+    let base = store.open(path)?
+    let doc = text.Document.open(std.bytes.of_str(body), text.Options {})?
+    defer doc.close()
+    let shot = doc.snapshot()
+    defer shot.close()
+    let _ = store.save(base, shot)?
+    std.sys.Stdio.write_out("saved\n")?
+}

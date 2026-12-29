@@ -47,7 +47,7 @@ static void point(const char *name) {
     body = body.replace("else if (fstatat(dir,", 'else if ((point("detach"),0) || fstatat(dir,')
     body = body.replace('if (dir >= 0) close(dir);','if (!rc) point("unlink");\n    if (dir >= 0) close(dir);')
     for name,args in re.findall(r'^int smd_(\w+)\(([^)]*)\) \{',body,re.M):
-        if name not in ("create","write","flush","metadata","publish","remove","sync","claim","verify_name","remove_version"):
+        if name not in ("create","write","flush","metadata","publish","remove","sync","claim","verify_name","remove_version","lock_dir"):
             continue
         values = ",".join(re.findall(r'(\w+)(?:,|$)',args))
         body = body.replace(f"int smd_{name}(",f"static int test_{name}(",1)
