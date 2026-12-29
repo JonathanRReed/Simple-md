@@ -214,6 +214,12 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     if p.path!=path { p.drop_pictures() }
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
+    p.changes_seen_since = 0
+    p.changes_seen_ready = false
+    p.settle_id = .None
+    p.settle_bytes.clear()
+    p.settle_at = 0
+    p.follow_poll_at = 0
     p.missing = false
     p.locked = false
     p.editor.commands.clear()
@@ -350,6 +356,9 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.dirty = true
             }
             if why == .Same {
+                p.settle_id = .None
+                p.settle_bytes.clear()
+                p.settle_at = 0
                 if paper_of(papers, p.id) is .Some(i) && !same_file(papers[i].doc.text(), n.compared) {
                     p.reread = true
                     p.check_at = 1
@@ -362,15 +371,43 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             }
         } else {
             let News { doc, tree, read, summary, part, id, damaged, resolved, .. } = move n
+            let at = paper_of(papers, p.id)
+            if p.ready && !p.part && !part && at is .Some(i) {
+                if doc is .Some(candidate) {
+                    let newly_empty = candidate.text().len() == 0 && papers[i].doc.text().len() > 0
+                    let suspect = newly_empty || damaged || p.missing
+                    if suspect {
+                        let now = ui.WindowHost.now_ns()
+                        let raw = candidate.text().bytes(0, candidate.text().len())
+                        if p.settle_id != .Some(id.clone()) || p.settle_bytes != raw || now < p.settle_at {
+                            if p.settle_id != .Some(id.clone()) || p.settle_bytes != raw {
+                                p.settle_id = .Some(id)
+                                p.settle_bytes = move raw
+                                p.settle_at = now + 80_000_000
+                            }
+                            p.check_at = p.settle_at
+                            if move doc is .Some(d) { d.close() }
+                            if move tree is .Some(t) { t.close() }
+                            return false
+                        }
+                    }
+                }
+            }
+            p.settle_id = .None
+            p.settle_bytes.clear()
+            p.settle_at = 0
             let kept: Option<(u64, f32)> = p.goal
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
-            let at = paper_of(papers, p.id)
             if move doc is .Some(new) {
                 if move tree is .Some(t) {
                     if at is .Some(i) {
                         if p.ready && !p.part && !part && p.identity is .Some(_) {
                             p.changes.accept(papers[i].doc.text(),new.text())
+                            if p.changes.span is .Some(_) {
+                                p.changes_seen_since = 0
+                                p.changes_seen_ready = false
+                            }
                         }
                         if p.ready && !p.part {
                             if kept is .Some(r) { kept = .Some((moved_place(papers[i].doc.text(), new.text(), r.0), r.1)) }
@@ -756,9 +793,7 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 if d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0 && d.panes[k].picker.deadline == 0 {
                     d.panes[k].picker.deadline = ui.WindowHost.now_ns() + 300_000_000
                 }
-                if d.panes[k].editor.active || d.panes[k].check_at == 0 {
-                    d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000
-                }
+                d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000
             }
             _ => ()
         }
@@ -899,9 +934,38 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             wait=std.num.min(wait,if p.web.pending { 1 } else { 40 })
         }
         if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
+        if !p.editor.active && !p.checking && !p.part && p.following && p.path != "" {
+            if p.follow_poll_at == 0 { p.follow_poll_at = now + 4_000_000_000 }
+            else if now >= p.follow_poll_at {
+                p.follow_poll_at = now + 4_000_000_000
+                if p.check_at == 0 { p.check_at = 1 }
+            }
+            wait = std.num.min(wait, p.follow_poll_at.saturating_sub(now) / 1_000_000 + 1)
+        } else { p.follow_poll_at = 0 }
         let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
+        let focused = visible && (d.office.headless || Mac.key() == p.host)
         let returning = visible && p.suspended
         p.suspended = !visible
+        if returning {
+            if p.changes_seen_ready && p.page.changed is .Some(_) {
+                p.changes = page.ChangesOnDisk {}
+                p.page.changed = .None
+                p.page.marks.clear()
+                p.page.mark_index = .None
+                p.dirty = true
+            }
+            p.changes_seen_ready = false
+            p.changes_seen_since = 0
+        }
+        if focused && p.page.changed is .Some(_) {
+            if p.changes_seen_since == 0 { p.changes_seen_since = now }
+            else if now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 { p.changes_seen_ready = true }
+        } else {
+            if p.changes_seen_since != 0 && p.page.changed is .Some(_) && now.saturating_sub(p.changes_seen_since) >= 1_000_000_000 {
+                p.changes_seen_ready = true
+            }
+            p.changes_seen_since = 0
+        }
         if p.announce {
             p.announce=false
             if visible && !d.office.headless && !d.office.testing && p.toast!="" {
