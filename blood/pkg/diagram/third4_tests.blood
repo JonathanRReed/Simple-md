@@ -1,0 +1,33 @@
+namespace diagram
+
+test "diagram.return lane stays parallel and islands stay separate" {
+    let d=example("flowchart LR\nA --> B --> C --> D\nD -->|again| A\nX --> Y --> Z")
+    assert(d.error.is_empty())
+    let edge=d.scene.edges[3]
+    let .Some(label)=edge.label_rect else { assert(false)
+        return }
+    for i in 2..edge.waypoints.len()-2 {
+        assert(std.f32.abs(edge.waypoints[i].y-label.center().y)<0.1)
+    }
+    for i in 0..4 {
+        for j in 4..7 { assert(d.scene.nodes[i].rect.bottom()+30.0<d.scene.nodes[j].rect.y) }
+    }
+}
+
+test "diagram.flow labels use two balanced lines" {
+    let st=mermaid.Style.light()
+    st.font_pt=16.0
+    let d=render("graph LR\nA[Generate Community Reports] --> B",st,mermaid.HeadlessMeasure {})
+    assert(d.error.is_empty() && d.scene.nodes[0].lines.len()==2)
+}
+
+test "diagram.a multiline group heading reserves one rectangle" {
+    let d=example("flowchart LR\nInput --> A\nsubgraph Work[Review the proposed schedule for the next quarter]\nA --> B\nend")
+    assert(d.error.is_empty() && d.scene.subgraphs[0].title_lines.len()>=2)
+    let title=d.scene.subgraphs[0].title_rect
+    for stroke in d.scene.strokes {
+        if stroke.group==0 { continue }
+        let zone=mermaid.Rect.new(title.center().x-14.0,title.y-3.0,28.0,title.h+6.0)
+        assert(!hits(stroke.p0,stroke.p1,stroke.ctrl,zone,10))
+    }
+}

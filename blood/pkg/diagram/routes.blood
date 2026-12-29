@@ -354,7 +354,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let stroke = mermaid.Stroke { p0:start,p1:end,group,kind:.Line,color:col,
             width:style.stroke_width ?? (if e.line==.Thick { 2.5 } else { st.stroke_width }),
             dash_period:if e.line==.Dotted || (style.dashed ?? false) { 5.0 } else { 0.0 } }
-        if !t.looped && t.points.len()>1 { align_track(mut t,start,end) }
+        if !t.looped && t.points.len()>1 && (!g.flowchart || !g.groups.is_empty()) { align_track(mut t,start,end) }
         let r = t.label
         let has = r.h>0.0 && e.line!=.Invisible
         if e.line!=.Invisible {

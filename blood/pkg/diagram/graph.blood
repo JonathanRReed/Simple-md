@@ -1,6 +1,7 @@
 namespace diagram
 
 struct Graph {
+    flowchart: bool = false
     layered_services: bool = false
     service_icon: f32 = 20.0
     service_padding: Option<f32> = .None

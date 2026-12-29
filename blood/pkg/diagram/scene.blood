@@ -219,7 +219,11 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         let er = d.kind=="erDiagram"
         let limit: f32 = if deployment { 246.0 } else if tight { 167.0 } else if dense { 202.0 } else if g.state { 266.0 } else if er { 3000.0 } else if g.table { 320.0 } else if g.icons.is_empty() { 232.0 } else { 176.0 }
         if forks { limit=wrap[node.id.index()] }
-        let t = measured_lines(node.label,m,st.font_pt,limit,g.state)
+        let t = measured_lines(node.label,m,st.font_pt,limit,g.state || g.flowchart)
+        if g.flowchart && limit>=180.0 && t.lines.len()>2 && !node.label.contains("\n") {
+            let wide = measured_lines(node.label,m,st.font_pt,limit*1.22,true)
+            if wide.lines.len()==2 { t=move wide }
+        }
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
         if forks && n>=12 && node.shape==.Rect {
@@ -512,7 +516,9 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
     }
     if !g.ports.is_empty() { service_routes(mut d,b,g,st,captions) }
     else { route_graph(mut d,g,b,captions,st) }
+    let first_title=d.scene.labels.len()
     text_runs(mut d.scene,title,mermaid.Rect.new(0.0,st.padding,page.w,title.h),std.u32.MAX,st.font_pt,st.text,false)
+    for i in first_title..d.scene.labels.len() { d.scene.labels[i].font.weight=600 }
     true
 }
 

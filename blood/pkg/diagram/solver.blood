@@ -187,8 +187,17 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     let n = s.nodes.len()
     let base = s.subgraphs.len()
     for node in s.nodes { if !reserve(mut p,node.rect) { return false } }
+    let titles = Vec.filled(base,false)
     for l in s.labels {
         let id = l.group.to_u64()
+        if id<base && (d.kind=="flowchart" || d.kind=="graph") {
+            if !titles[id] {
+                let area=s.subgraphs[id].title_rect
+                if !reserve(mut p,mermaid.Rect.new(l.x-5.0,area.y-4.0,l.w+10.0,area.h+8.0)) { return false }
+                titles[id]=true
+            }
+            continue
+        }
         if id>=base && id<base+n {
             let r = s.nodes[id-base].rect
             if !r.contains_rect(mermaid.Rect.new(l.x,l.y,l.w,l.h),0.5) { return false }
@@ -250,7 +259,9 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
         // A decision diamond needs curved exits on both branches so
         // either caption can be traced back to the same junction.
         let decision = from<n && s.nodes[from].shape==.Diamond && e.label_rect is .Some(_)
-        if !branch && !decision && !(tree && to<n && incoming[to]>=4) && !e.self_loop && ((d.kind.starts_with("C4") && !e.reversed) || d.kind=="flowchart" || d.kind=="graph") {
+        let bypass = base==0 && (d.kind=="flowchart" || d.kind=="graph") && (e.reversed || e.waypoints.len()>=7) &&
+            e.waypoints[0].x!=e.waypoints[e.waypoints.len()-1].x && e.waypoints[0].y!=e.waypoints[e.waypoints.len()-1].y
+        if !branch && !decision && !bypass && !(tree && to<n && incoming[to]>=4) && !e.self_loop && ((d.kind.starts_with("C4") && !e.reversed) || d.kind=="flowchart" || d.kind=="graph") {
             let next = shortcut(mut p,s.strokes,cursor-1,from,to)
             if next>=cursor { cursor = next
                 continue }
