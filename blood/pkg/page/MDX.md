@@ -701,3 +701,34 @@ Rust, Helix, React Router and webpack center groups that Blood handles
 as separate blocks. Blood ignores the center attribute on fzf's inline
 kbd. Table alignment agrees in the compared cells. Right-aligned
 pictures still take their own line.
+
+## Portable rendering and the third project trial
+
+The [previous 50 pages](mdx-projects.tsv) kept all authored content on
+27 files at 63643fa2, 28 at 681f9e26 and **40 at fafc18bf**. The frozen
+reader kept **31 of 50** on [ten more projects](mdx-next.tsv). Four
+misses needed live examples. I counted the other 15 against the reader,
+including remote pictures, incomplete property fields and lost captions.
+[The report](MDX-PROJECTS.md#third-draw) lists the decisions by row.
+
+On Linux the first and last letters of inline code used to sit apart
+from the rest of the word. Windows ignored the two insets. Both readers
+now reserve space outside the word, including on wrapped lines. They
+draw note, warning and missing-picture icons with strokes. The
+[Linux and Wine pictures](/Users/jonathanreed/.t3/projects/simple-md-blood/pictures/mdx-pages/portable/REPORT.md)
+show the same heading, inline link and wrapped example before and after.
+The Mac still uses its native symbols.
+
+The reader now keeps bare Terminal captions, named language tabs,
+version labels and literal Astro commands. It can show a field table
+with Markdown inside its cells. Imported API descriptions come from
+the comments beside matching local declarations. Rooted imports stay
+under the site or checkout. A transformed code example can show its
+original file, clearly labeled. The reader never runs the requested
+transformation. An unavailable demo links to the site only when a
+literal page address is available.
+
+On 5 MB of MDX, median Linux opening work fell from 21.10 to 17.87 ms.
+The page edit p95 fell from 23.62 to 10.37 microseconds. The separate
+Markdown edit p95 rose from 23.30 to 23.51 microseconds. A blocked
+import didn't delay the first frame in the headless Linux check.

@@ -261,3 +261,162 @@ repositories with five distinct paths each, also skipping repeated
 commits from renamed repositories. It rejects the previous blob IDs.
 I count a missing diagram, code caption, explanation, version, imported
 example or live panel as a loss. A label alone cannot pass.
+
+### What changed on the previous 50
+
+I ran 63643fa2 once on the [previous 50 pages](mdx-projects.tsv).
+It kept **27 of 50**, compared with 28 at 681f9e26 and **40 at
+fafc18bf**. Row 23 explains the one-page difference between the first
+two builds. It had the words of the warning but lost the warning type
+on the joined base. At 681f9e26 it showed Warning. This round also
+removed the stray import above its list.
+
+The 12 additional passes were 5, 6, 7, 13, 17, 19, 20, 21, 25, 26,
+29 and 45. The first three now show descriptions from all 23 referenced
+symbols. I checked the class, static and instance descriptions and
+their examples. On row 8 the two-column table now keeps the field names
+and types beside their descriptions. I had already counted the words
+on that page. Row 13 has the nested CLI options. Row 19 keeps the two
+language tabs and both CodeSandbox links. The site component in the
+checkout supplies a link there. Rows 20 and 21 show the literal npm
+command and a caution. Rows 25, 26 and 29 now say Terminal. I compared
+the imported Cloudflare source on 45 with the file in the repository.
+
+Ten still fall short.
+
+| Rows | What I couldn't account for |
+| --- | --- |
+| 2, 3 | PostHog imports installation steps from another project and modifies them in code. |
+| 12 | The page contains only an ID for the gated panel. |
+| 24 | Both commands, the version, GitHub and npm are present. The Astro component also builds a changelog link. I did not count the page without that link. |
+| 35 through 39 | The ESLint examples retain more literal text. Default button text, profile and donation pictures, computed card covers and the hero's ad still depend on the site or other files. |
+| 47 | Both original TypeScript files match. One example asks the site to remove a line. Blood labels the original and leaves the line in place. |
+
+### One pass on ten other projects
+
+The reader at fafc18bf kept **31 of 50** on [the new set](mdx-next.tsv).
+The [selection script](proof/select_pages.py) excluded 715 distinct
+previous blobs. I committed the order and rule at 53948e21 and the
+50 paths at 4bb4b852. Only after freezing the reader did I inspect
+the new pages. Each file had one light render, one dark render and
+one article export. All 100 images had the expected dimensions. I reviewed
+contact sheets in both themes, checked the articles against the files
+and made no code changes after this pass.
+
+| Project | Complete rows | Decision |
+| --- | --- | --- |
+| Langfuse | 2, 3, 4 | The header and video on 0 and the asset gallery on 1 need more than captions. All four pictures on 4 loaded. |
+| Jotai | 7, 9 | Rows 5, 6 and 8 link to StackBlitz demos. The live results are absent. |
+| Drei | 10 through 14 | The badge words and examples remain. This check does not establish that each badge works as a link. |
+| React Spring | 18 | Row 15 has code without the live animation. Rows 16, 17 and 19 lack example grids and configuration tables. |
+| Redux Toolkit | 20, 21, 22, 24 | The error-code table on 23 comes from the combined documentation site. |
+| Bun | 25 through 29 | The checker mistook a TOML section on the next line for a filename. All eight bunfig.toml labels are present. |
+| Formbricks | 30, 31, 33, 34 | The quota picture on 32 did not load. |
+| React Email | 37, 39 | The imported support section on 35 and 36 lacks six remote icons per page. Row 38 drops the package directory caption. |
+| Inngest | 40, 44 | The resource grid on 41 and the types on 42 and 43 are incomplete. The filename on 44 appears with quotes. |
+| Firecrawl | 45, 46, 48 | I accepted equivalent language names in a different case. Row 47 drops Flask and 49 drops cURL. |
+
+I attributed four misses to live behavior alone, the three StackBlitz
+examples and the React Spring animation. I counted the other 15 against
+the reader, including mixed cases and unavailable assets. This is a
+content review. It doesn't establish parity with a running documentation
+site or test the destination of every link.
+
+### Reader rules in this round
+
+A site-root import refers to the documentation folder or the authorized
+checkout, never the filesystem root. Relative Markdown, TypeScript and
+raw source imports may climb within that checkout. An Astro site inside
+a Git repository can share examples with the rest of that repository.
+The same bounded file service handles every request. Only a literal
+binding supplies raw code. For a replacement applied to a known source,
+the reader shows the original file with a label and never performs the
+replacement.
+
+An Astro component with a simple props declaration, plain markup and a
+slot can supply text around the existing Markdown. Other components keep
+literal captions, command text and available properties. A reference to
+a TypeScript API symbol can supply the adjacent documentation comment.
+The reader checks a short list of local source paths, caches the text for
+each owner during that load and renders comments as Markdown. It never
+imports the module into a runtime. This is a limited declaration reader.
+It doesn't resolve general TypeScript, re-exports or arbitrary aliases.
+
+An unavailable interactive example can link to an explicit HTTPS address
+in frontmatter or an exact filename mapping in the pages or pageUrls
+object in docs.json. The reader does not infer a route from a homepage.
+A fence can also carry a literal sandbox link. Following it takes a click.
+
+### Final checks on fafc18bf
+
+I built the Linux release and cross-built the Windows executable on
+Ubuntu 24.04. All 50 changed source, test and manifest hashes matched
+the local checkout in both builds. No Mac app or window ran. These
+checks used a single four-core rental. I removed it at 08:23 Central
+and verified that the service no longer listed it.
+
+| Check | Starting load | Result |
+| --- | --- | --- |
+| 63643fa2 on the previous 50 | 2.80, 1.41, 0.55 | 27 complete |
+| Final development pass | 1.29, 1.00, 0.78 | 40 complete |
+| New projects | 2.09, 1.18, 0.84 | 31 complete |
+| Selected native release tests | 1.18, 0.96, 0.76 | 292 passed with zero refusals |
+| Local file and export proofs | 2.85, 1.37, 0.91 | Passed |
+| Hostile rendering and the extra file fixtures | 2.94, 1.41, 0.92 | The listener received no connection. The 10,000-import file took 68 ms to export. |
+| First screen with file access held | 0.93, 1.42, 1.01 | A complete frame arrived before the worker could finish the read. |
+
+The [file fixtures](proof/import_inputs.py) include a named pipe with
+no writer, mixed case, missing files, circular imports, a large file,
+a literal code example and six renders during atomic replacement.
+The original page bytes stayed intact. Each replacement showed one
+complete revision. This does not cover every in-place write or prove
+that no other filesystem access is possible. I checked known behavior
+with disposable data, without conducting an adversarial attack.
+
+An intermediate run failed the original disclosure test because my
+list-prefix fix dropped terminal newlines. I restored the newlines and
+reran it. The first Windows wrapping change produced empty rows for
+columns narrower than one letter. Keeping the insets with the letter
+fixed that case. Linux and Wine tests check caret and hit
+positions, linked color runs, Unicode and widths of 1 through 30 points.
+The final Linux and Wine pictures matched their respective corrected
+frames byte for byte. I did not test a physical Windows installation.
+The five existing page lint warnings remain. Markdown and app lint
+reported no warnings.
+
+I repeated the CPU 2 comparison above at load 1.33, 0.95, 0.75.
+The same probes used 20 edit pairs and 60 opening pairs after warmup.
+
+| Work | 63643fa2 | fafc18bf |
+| --- | ---: | ---: |
+| Markdown replacement and parse p95, 5 MB | 10.30 µs | 10.16 µs |
+| MDX replacement and parse p95, 5 MB | 10.36 µs | 10.34 µs |
+| Markdown page edit p95, 5 MB | 23.30 µs | 23.51 µs |
+| MDX page edit p95, 5 MB | 23.62 µs | 10.37 µs |
+| MDX page edit p95, 64 steps | 213.03 µs | 203.97 µs |
+| Markdown page opening, 5 MB | 17.02 ms | 16.97 ms |
+| MDX page opening, 5 MB | 21.10 ms | 17.87 ms |
+| Markdown through PNG write | 95.65 ms | 96.15 ms |
+| MDX through PNG write | 102.75 ms | 98.01 ms |
+
+MDX improved on both measures. The ordinary Markdown edit and full
+render numbers rose slightly. I can't claim zero overhead.
+
+Run these additional checks from blood in the project queue. Use
+separate output directories for each version. Use the committed paths
+to reproduce the selection. The original command to draw a new set
+was `python3 -B pkg/page/proof/select_pages.py --next`.
+
+```sh
+app/alone test -k page. -k markdown. -k app.HTML -k app.MDX -k app.portable --engine native --release --timeout 120
+python3 -B pkg/page/proof/project_pages.py /tmp/projects "$bin" build/development --new
+python3 -B pkg/page/proof/project_pages.py /tmp/newprojects "$bin" build/third --next
+for proof in project_sources astro_pages import_inputs import_first
+do
+    python3 -B "pkg/page/proof/$proof.py" "$bin"
+done
+cc -std=gnu17 -O2 -Wall -Werror app/proof/code_edges.c $(pkg-config --libs --cflags pangocairo pangoft2 gdk-pixbuf-2.0 icu-i18n) -lm -o build/edges
+build/edges
+x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -Werror -static app/proof/code_edges.c -o build/edges.exe -ldwrite -lgdi32 -lole32 -luuid
+xvfb-run -a wine build/edges.exe
+```
