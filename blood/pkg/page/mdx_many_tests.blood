@@ -84,3 +84,16 @@ test "MDX package tabs preserve the command without inventing variants" {
     let unresolved=page_words("<PackageManagerTabs command={compute()} />",true)?
     assert unresolved.contains("unavailable") && !unresolved.contains("compute")
 }
+
+test "MDX attribution retains a literal source link and rejects computed targets" {
+    let raw="<Attribution url='https://example.org/guide' />\n\n<Attribution url={getURL()} />\n\n<Attribution url='javascript:go()' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let s=read.excerpt(tree,doc.text(),"")
+    assert s.links.len()==1 && s.links[0].url=="https://example.org/guide"
+    assert s.plain(s.links[0].at,s.links[0].to)=="https://example.org/guide"
+    assert !s.plain(0,s.here()).contains("getURL") && !s.plain(0,s.here()).contains("javascript")
+}

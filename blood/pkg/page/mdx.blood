@@ -277,6 +277,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
+            if r.name=="Attribution" && (key=="url" || key=="href") && literal_site(value) {
+                c.choices.push(Choice { label:value.clone(),href:value.clone() })
+            }
             let snippet=r.name=="CodeSnippet" || r.name=="CodeSnippets" || r.name=="Snippet"
             if (r.name=="Include" && (key=="name" || key=="path" || key=="src")) ||
                 (snippet && (key=="path" || key=="src" || key=="file")) {
