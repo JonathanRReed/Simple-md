@@ -2,6 +2,7 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <aclapi.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,6 +22,126 @@ extern int smd_flush(int fd);
 extern int smd_remove(const char *s, size_t n);
 extern int smd_elsewhere(const char *s, size_t n, const Identity *id);
 extern int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op);
+extern int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap);
+
+static int running_under_wine(void) {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version") != NULL;
+}
+
+static int test_ntfs_metadata_inheritance_and_ads(void) {
+    if (running_under_wine()) {
+        printf("SKIP ntfs_metadata_inheritance_and_ads (Wine)\n");
+        return 0;
+    }
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH], src_w[MAX_PATH], dst_w[MAX_PATH], ads_w[MAX_PATH], dst_ads_w[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd-ntfs-%016llx", tmp, (unsigned long long)smd_nonce());
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    swprintf(src_w, MAX_PATH, L"%ls\\src.md", dir);
+    swprintf(dst_w, MAX_PATH, L"%ls\\dst.md", dir);
+    swprintf(ads_w, MAX_PATH, L"%ls:Zone.Identifier", src_w);
+    swprintf(dst_ads_w, MAX_PATH, L"%ls:Zone.Identifier", dst_w);
+
+    // Create src.md with default inherited NTFS DACL (NOT protected).
+    HANDLE sh = CreateFileW(src_w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (sh == INVALID_HANDLE_VALUE) return 1;
+    DWORD w = 0;
+    WriteFile(sh, "hello", 5, &w, NULL);
+    CloseHandle(sh);
+
+    HANDLE ah = CreateFileW(ads_w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (ah == INVALID_HANDLE_VALUE) return 1;
+    const char *zone = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    WriteFile(ah, zone, (DWORD)strlen(zone), &w, NULL);
+    CloseHandle(ah);
+
+    char src_u8[1024], dst_u8[1024];
+    WideCharToMultiByte(CP_UTF8, 0, src_w, -1, src_u8, sizeof src_u8, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, dst_w, -1, dst_u8, sizeof dst_u8, NULL, NULL);
+    for (int i = 0; src_u8[i]; i++) if (src_u8[i] == '\\') src_u8[i] = '/';
+    for (int i = 0; dst_u8[i]; i++) if (dst_u8[i] == '\\') dst_u8[i] = '/';
+
+    Identity id;
+    char target[4096];
+    int rfd = smd_reader(src_u8, strlen(src_u8), 1, &id, target, sizeof target);
+    if (rfd < 0) return 1;
+    smd_close(rfd);
+
+    int dfd = smd_create(dst_u8, strlen(dst_u8));
+    if (dfd < 0) return 1;
+    smd_write(dfd, "updated", 7);
+    char lost[4096] = {0};
+    int mrc = smd_metadata(dfd, src_u8, strlen(src_u8), &id, lost, sizeof lost);
+    smd_flush(dfd);
+    smd_close(dfd);
+
+    int failed = 0;
+    if (mrc != 0) {
+        fprintf(stderr, "FAIL ntfs_metadata: mrc=%d lost='%s'\n", mrc, lost);
+        failed = 1;
+    }
+
+    // Check SE_DACL_PROTECTED is NOT set on dst_w (inheritance survived) and owner matches src_w.
+    PSID src_owner = NULL, dst_owner = NULL;
+    PACL dst_dacl = NULL;
+    PSECURITY_DESCRIPTOR src_sd = NULL, dst_sd = NULL;
+    if (GetNamedSecurityInfoW(src_w, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &src_owner, NULL, NULL, NULL, &src_sd) != ERROR_SUCCESS ||
+        GetNamedSecurityInfoW(dst_w, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &dst_owner, NULL, &dst_dacl, NULL, &dst_sd) != ERROR_SUCCESS) {
+        fprintf(stderr, "FAIL ntfs_metadata: GetNamedSecurityInfoW failed\n");
+        failed = 1;
+    } else {
+        SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+        DWORD rev = 0;
+        if (!GetSecurityDescriptorControl(dst_sd, &ctrl, &rev) || (ctrl & SE_DACL_PROTECTED)) {
+            fprintf(stderr, "FAIL ntfs_metadata: SE_DACL_PROTECTED was set (inheritance broken, ctrl=0x%x)\n", (unsigned)ctrl);
+            failed = 1;
+        }
+        if (!src_owner || !dst_owner || !EqualSid(src_owner, dst_owner)) {
+            fprintf(stderr, "FAIL ntfs_metadata: owner SID mismatch\n");
+            failed = 1;
+        }
+        ACL_SIZE_INFORMATION asi;
+        int has_inherited = 0;
+        if (dst_dacl && GetAclInformation(dst_dacl, &asi, sizeof asi, AclSizeInformation)) {
+            for (DWORD i = 0; i < asi.AceCount; i++) {
+                LPVOID ace = NULL;
+                if (GetAce(dst_dacl, i, &ace) && (((ACE_HEADER *)ace)->AceFlags & INHERITED_ACE))
+                    has_inherited = 1;
+            }
+        }
+        if (!has_inherited) {
+            fprintf(stderr, "FAIL ntfs_metadata: no INHERITED_ACE remained on dst.md\n");
+            failed = 1;
+        }
+    }
+    if (src_sd) LocalFree(src_sd);
+    if (dst_sd) LocalFree(dst_sd);
+
+    // Check Zone.Identifier ADS survived byte-for-byte.
+    HANDLE rh = CreateFileW(dst_ads_w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (rh == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "FAIL ntfs_metadata: Zone.Identifier ADS missing after metadata copy\n");
+        failed = 1;
+    } else {
+        char buf[128] = {0};
+        DWORD got = 0;
+        ReadFile(rh, buf, sizeof buf - 1, &got, NULL);
+        CloseHandle(rh);
+        if (got != strlen(zone) || memcmp(buf, zone, got) != 0) {
+            fprintf(stderr, "FAIL ntfs_metadata: Zone.Identifier content mismatch '%s'\n", buf);
+            failed = 1;
+        }
+    }
+
+    DeleteFileW(dst_w);
+    DeleteFileW(src_w);
+    RemoveDirectoryW(dir);
+    if (!failed) printf("PASS ntfs_metadata_inheritance_and_ads\n");
+    return failed;
+}
 
 static int test_remove_readonly_held(void) {
     wchar_t dir[MAX_PATH];
@@ -171,5 +292,6 @@ int main(int argc, char **argv) {
     failed += test_drive_root_elsewhere();
     failed += test_remove_readonly_held();
     failed += test_case_rename_short_path();
+    failed += test_ntfs_metadata_inheritance_and_ads();
     return failed ? 1 : 0;
 }
