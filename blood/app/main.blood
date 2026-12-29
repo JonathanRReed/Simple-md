@@ -184,7 +184,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         for f in launch.files { d.launch_file(f,jobs) }
         if !launch.wait && !launch.files.is_empty() { d.probe_pins() }
         let papers = Vec.new_linear<Paper>()
-        if launch.stdin_name != "" { d.stdin_page(launch,mut papers) }
+        if launch.stdin_name != "" { let _ = d.stdin_page(launch,mut papers) }
         if !d.panes.is_empty() {
             d.receive(mut papers, news)
             if d.panes[0].ready { let _ = d.serve(mut papers, jobs) }

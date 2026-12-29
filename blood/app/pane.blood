@@ -31,6 +31,9 @@ pub struct Pane {
     spell_menu: Option<SpellingMenu> = .None
     launch_line: u64 = 0
     stdin_name: str = ""
+    stdin_recoverable: bool = false
+    suggested_folder: str = ""
+    draft_path: str = ""
     missing: bool = false
     copying: bool = false
     output_job: Option<Output> = .None

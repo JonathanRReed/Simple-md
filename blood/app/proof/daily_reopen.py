@@ -45,6 +45,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check([str(trip)+":1"],"carets 0,0",history=place)
     check([start],"menu 59","writing-select 33 33","at Further","command-click","at West","off-page North","menu 188","at Here")
     check(["-"],"menu 37","choices","in-read")
+    for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+        old_draft.unlink()
     check([start],"say","at Further","menu 51","writing-select 0 0","type x","carets 1,1","menu 37","type Trip","picker-query Trip","choices Trip.md","key 13 0","say","at North","menu 188","carets 1,1",
           "menu 54","carets 0,0")
     ready=root/"ready.png"

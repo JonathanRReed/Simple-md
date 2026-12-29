@@ -98,13 +98,21 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
         if p.identity != .Some(f.id.clone()) { fail .Busy }
         base = .Some(move f)
     }
+    let old = paper_of(papers, p.id)
+    let seed: Vec<u8> = []
+    if p.path.is_empty() && p.editor.draft == "" && p.stdin_name != "" {
+        if old is .Some(oi) {
+            papers[oi].content().read_file() { part => seed.push_bytes(part) }
+        }
+    }
     let io = session.Workers.new()
     errdefer { let _ = try io.close() }
     let s = if p.editor.draft != "" {
         let draft = store.recover(p.editor.draft)?
         session.resume(o.logs, move draft, io)?
+    } else if !seed.is_empty() || (p.path.is_empty() && p.stdin_name != "") {
+        session.open_unsaved(o.logs, move seed, true, p.stdin_name, io)?
     } else { session.open(o.logs, move base, p.path != "", io)? }
-    let old = paper_of(papers, p.id)
     if old is .Some(i) {
         papers.swap(i, papers.len()-1)
         if move (try papers.pop_linear()) is .Ok(item) { if (try item.close()) is .Err(_) { p.tell("Could not close the previous file.") } }
@@ -420,7 +428,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 let _ = s.save(io,now,"")
                 continue
             }
-            let (path, existing) = choose_save_name(mut o, save_folder(s.path, o.last_folder, o.home, o.guard), suggestion(s.path, tag))
+            let folder_hint = if p.draft_path != "" { p.draft_path.clone() } else { s.path.clone() }
+            let last_hint = if p.suggested_folder != "" { p.suggested_folder.clone() } else { o.last_folder.clone() }
+            let name_hint = if p.draft_path != "" { p.draft_path.clone() } else if s.path != "" { s.path.clone() } else { p.stdin_name.clone() }
+            let (path, existing) = choose_save_name(mut o, save_folder(folder_hint, last_hint, o.home, o.guard), suggestion(name_hint, tag))
             if path == "" { continue }
             if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
@@ -466,6 +477,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         if p.editor.draft == "" || s.saved() { s.record_path() }
         p.editor.draft = ""
+        p.stdin_name = ""
+        p.stdin_recoverable = false
+        p.suggested_folder = ""
+        p.draft_path = ""
         if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.") }
         if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {

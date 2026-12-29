@@ -80,7 +80,19 @@ pub fn open(dir: str, move base: Option<store.File>, reading: bool, io: Workers)
         bytes = f.bytes.clone()
     }
     let doc = text.Document.open(move bytes, text.Options {}) catch { _ => fail .TooLarge }
-    start(dir, move doc, move base, reading, io)?
+    start(dir, move doc, move base, reading, "", io)?
+}
+
+/// Open an unsaved session seeded with existing bytes (ordinary stdin or completed stream).
+/// When `dirty` is true and bytes are nonempty, mark unsaved immediately so close/quit protects
+/// the text and recovery checkpoints it before the first edit.
+pub fn open_unsaved(dir: str, move bytes: Vec<u8>, dirty: bool, syntax_name: str, io: Workers) -> Session
+    needs { store.Disk } fails { store.Problem } {
+    if bytes.contains(0) || !std.bytes.is_valid_utf8(bytes) { fail .Encoding }
+    if bytes.len() > store.LIMIT { fail .TooLarge }
+    let doc = text.Document.open(move bytes, text.Options {}) catch { _ => fail .TooLarge }
+    if dirty && doc.text().len() > 0 { doc.mark_saved(std.u64.MAX) }
+    start(dir, move doc, .None, false, syntax_name, io)?
 }
 
 /// A recovered log has no trusted current disk baseline. Open as an unsaved
@@ -91,22 +103,23 @@ pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
     let incoming: Option<store.File> = if draft.disk is .Ok(file) { .Some(file.clone()) } else { .None }
     let (doc, j) = draft.restart(dir)?
     doc.mark_saved(std.u64.MAX)
-    let s = connect(move doc, .None, false, io, move j, path)?
+    let s = connect(move doc, .None, false, io, move j, path.clone(), path)?
     s.incoming = move incoming
     move s
 }
 
-priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, reading: bool, io: Workers) -> Session
+priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, reading: bool, syntax_name: str, io: Workers) -> Session
     needs { store.Disk } fails { store.Problem } {
     let path = if base is .Some(f) { f.path.clone() } else { "" }
     let shot = doc.snapshot()
     defer shot.close()
     let j = store.begin(dir, path, shot) catch { e => { doc.close(); fail e } }
-    connect(move doc, move base, reading, io, move j, path)?
+    let hint = if path != "" { path.clone() } else { syntax_name }
+    connect(move doc, move base, reading, io, move j, path, hint)?
 }
 
 priv fn connect(move doc: text.Document, move base: Option<store.File>, reading: bool, io: Workers,
-    move j: store.Journal, path: str) -> Session needs { store.Disk } fails { store.Problem } {
+    move j: store.Journal, path: str, syntax_name: str) -> Session needs { store.Disk } fails { store.Problem } {
     errdefer doc.close()
     let log = j.path.clone()
     match io.first.try_send(move j) {
@@ -121,8 +134,8 @@ priv fn connect(move doc: text.Document, move base: Option<store.File>, reading:
     io.durable.store(doc.rev(), .Release)
     let tree = if base is .Some(f) {
         let skip: u64 = if doc.text().file().bom { 3 } else { 0 }
-        markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.for_path(path))
-    } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.for_path(path)) }
+        markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.for_path(syntax_name))
+    } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.for_path(syntax_name)) }
     Session { doc: move doc, tree: move tree, base: move base, log, path: path.clone(), records: io.records.sink(), allowed: !reading }
 }
 

@@ -807,6 +807,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             return true
         }
         "folded" => return d.panes[k].editor.source.folds.len() == n.to_u64()
+        _ => return d.play_more(mut at, mut papers, k, host, what, rest, a, b, n, m, jobs)
+    }
+    true
+}
+
+priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u64, host: u64, what: str, rest: str, a: str, b: str, n: f64, m: f64, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Stdio } {
+    match what {
         "missing-shape" => {
             if !d.office.headless || d.office.guard=="" || !d.panes[k].editor.split { return false }
             d.panes[k].editor.bad_preview_probe=rest=="on"
@@ -1018,6 +1025,20 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "chunk-limit" => return d.office.feed.largest==32768
         "stdin-location" => return d.panes[k].path=="" && d.panes[k].page.room.folder==""
+        "edited" => return d.panes[k].editor.edited==(n!=0.0)
+        "stdin-recoverable" => return d.panes[k].stdin_recoverable==(n!=0.0)
+        "stdin-open" => {
+            if !d.office.headless { return false }
+            let launch = Launch { stdin_name: a.clone(), content: b.clone() }
+            return d.stdin_page(launch, mut papers)
+        }
+        "quit-rejects-stdin" => {
+            if !d.office.headless { return false }
+            d.command(papers, QUIT, host, jobs)
+            let launch = Launch { stdin_name: a.clone(), content: b.clone() }
+            let rejected = !d.stdin_page(launch, mut papers)
+            return rejected
+        }
         "feed-limits" => {
             let f: view Feed=d.office.feed
             return f.largest>0 && f.largest<=32768 && f.shortest!=std.u64.MAX && f.shortest>=125_000_000
@@ -1327,6 +1348,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let e: view Editor=d.panes[k].editor
             return e.spelling && e.errors.len()==1 && e.errors[0].from==n.to_u64() && e.errors[0].to==m.to_u64()
         }
+        _ => return d.play_tail(mut at, mut papers, k, host, what, rest, a, b, n, m, jobs)
+    }
+    true
+}
+
+priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u64, host: u64, what: str, rest: str, a: str, b: str, n: f64, m: f64, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Stdio } {
+    match what {
         "mdx-range" => {
             let i=paper_of(papers,d.panes[k].id) ?? { return false }
             let data=papers[i].content()

@@ -1401,6 +1401,11 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
             if i != k && d.panes[i].path != "" { d.office.other_files.push(d.panes[i].path.clone()) }
         }
     }
+    if !d.panes[k].editor.active && d.panes[k].ready && !d.panes[k].part && d.panes[k].stdin_name != "" && !d.panes[k].locked &&
+        (tag == SAVE || tag == SAVE_AS) {
+        d.panes[k].editor.commands.push(tag)
+        return true
+    }
     if !d.panes[k].editor.active && d.panes[k].ready && !d.panes[k].part && d.panes[k].path != "" &&
         (tag == SAVE_AS || tag == DUPLICATE || tag == MOVE || tag == RECREATE) {
         d.panes[k].editor.commands.push(tag)

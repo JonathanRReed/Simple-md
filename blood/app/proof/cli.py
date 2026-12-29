@@ -97,6 +97,11 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         check("-", "--stdin-name="+bad, code=2)
     for args, name in [(["--stdin-name", "é"*127+"x"], "é"*127+"x"), ([], "stdin.md"), (["--stdin-name", "doc.mdx"], "doc.mdx"),
                        (["--stdin-name=doc.mdx"], "doc.mdx")]:
-        log = check("-",*args, data=b"# Test\n\n<X />", drive="menu 51\nsay")
-        assert f"stdin [{name}] mdx {str(name.endswith('.mdx')).lower()} editor 0" in log and "locked true" in log and "ready true" in log, log
-    print("CLI startup, locations, batches and read-only stdin passed")
+        for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+            old_draft.unlink()
+        log = check("-",*args, data=b"# Test\n\n<X />", drive="in-read\nreview 0\nmenu 51\nsay")
+        assert f"stdin [{name}] mdx {str(name.endswith('.mdx')).lower()} editor " in log and "editor 0" not in log and "locked true" not in log and "ready true" in log, log
+        assert list((root/".drafts").glob("draft-*.smd")), "nonempty stdin must checkpoint recovery draft"
+    for old_draft in (root/".drafts").glob("draft-*.smd") if (root/".drafts").exists() else []:
+        old_draft.unlink()
+    print("CLI startup, locations, batches and editable stdin passed")
