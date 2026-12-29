@@ -25,7 +25,7 @@ static Menu menus[20], popup, *building;
 static int nmenus;
 #include "../shared/controls.h"
 static unsigned default_state;
-static uint32_t prefs[29];
+static uint32_t prefs[30];
 static char *fonts[3];
 static Menu *recent_menu;
 
@@ -157,8 +157,15 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         for (unsigned i = 0; i < menus[j].items->len; i++) {
             Item *it = &g_array_index(menus[j].items, Item, i);
             if (it->tag == tag) {
-                it->enabled = enabled;
+                if (tag == 194) { g_free(it->label); it->label = g_strdup(on ? "Hide Tab Sidebar" : "Show Tab Sidebar"); }
+                if (tag == 44) { g_free(it->label); it->label = g_strdup(on ? "Unlock Tab" : "Lock for Review"); }
+                if (tag == 39) { g_free(it->label); it->label = g_strdup(on ? "Unpin Tab" : "Pin Tab"); }
+                it->enabled = enabled == 1;
                 it->on = on;
+            }
+            if (tag == 194 && it->tag == 185) {
+                g_free(it->label);
+                it->label = g_strdup(on ? "Close Tabs Below" : "Close Tabs to the Right");
             }
         }
 }

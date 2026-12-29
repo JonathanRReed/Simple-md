@@ -20,7 +20,7 @@ static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 static bool trace, timing;
-static u32 preferences[29];
+static u32 preferences[30];
 static wstring font_names[3];
 
 static void post(u32 kind, int tag, u64 id, string text = {}) {

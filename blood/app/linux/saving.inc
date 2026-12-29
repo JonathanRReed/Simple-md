@@ -7,9 +7,11 @@ typedef struct {
     int fd;
     int file_wd;
     int dir_wd;
+    int target_dir_wd;
     char *path;
     char *dir;
     char *leaf;
+    char *target_leaf;
 } WatchEntry;
 
 static GMutex watch_lock;
@@ -27,7 +29,7 @@ static bool wd_still_used(int wd, int32_t skip_id) {
     while (g_hash_table_iter_next(&it, &k, &v)) {
         WatchEntry *e = v;
         if (e->id == skip_id) continue;
-        if (e->file_wd == wd || e->dir_wd == wd) return true;
+        if (e->file_wd == wd || e->dir_wd == wd || e->target_dir_wd == wd) return true;
     }
     return false;
 }
@@ -37,11 +39,13 @@ static void release_watch_entry(WatchEntry *e) {
     if (watch_ifd >= 0) {
         if (e->file_wd >= 0 && !wd_still_used(e->file_wd, e->id)) inotify_rm_watch(watch_ifd, e->file_wd);
         if (e->dir_wd >= 0 && !wd_still_used(e->dir_wd, e->id)) inotify_rm_watch(watch_ifd, e->dir_wd);
+        if (e->target_dir_wd >= 0 && !wd_still_used(e->target_dir_wd, e->id)) inotify_rm_watch(watch_ifd, e->target_dir_wd);
     }
     if (e->fd >= 0) close(e->fd);
     g_free(e->path);
     g_free(e->dir);
     g_free(e->leaf);
+    g_free(e->target_leaf);
     g_free(e);
 }
 
@@ -83,6 +87,7 @@ static void *watch_loop(void *unused) {
                     if (ev->mask == IN_IGNORED) {
                         if (ev->wd == e->file_wd) e->file_wd = -1;
                         if (ev->wd == e->dir_wd) e->dir_wd = -1;
+                        if (ev->wd == e->target_dir_wd) e->target_dir_wd = -1;
                         continue;
                     }
                     if (ev->mask & IN_Q_OVERFLOW) {
@@ -93,6 +98,11 @@ static void *watch_loop(void *unused) {
                     } else if (ev->wd == e->dir_wd) {
                         if (ev->mask & IN_IGNORED) e->dir_wd = -1;
                         if (!ev->len || !strcmp(ev->name, e->leaf) ||
+                            (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
+                            hit = true;
+                    } else if (e->target_dir_wd >= 0 && ev->wd == e->target_dir_wd) {
+                        if (ev->mask & IN_IGNORED) e->target_dir_wd = -1;
+                        if (!ev->len || (e->target_leaf && !strcmp(ev->name, e->target_leaf)) ||
                             (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)))
                             hit = true;
                     }
@@ -166,24 +176,42 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     int dir_wd = inotify_add_watch(watch_ifd, dir,
                                    IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
                                    IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+    int target_dir_wd = -1;
+    char *target_leaf = NULL;
+    char resolved[PATH_MAX];
+    if (realpath(p, resolved)) {
+        g_autofree char *rdir = g_path_get_dirname(resolved);
+        g_autofree char *rleaf = g_path_get_basename(resolved);
+        if (rdir && rleaf && strcmp(rdir, dir) != 0) {
+            target_dir_wd = inotify_add_watch(watch_ifd, rdir,
+                                              IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
+                                              IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+            if (target_dir_wd >= 0) target_leaf = g_strdup(rleaf);
+        }
+    }
     WatchEntry *entry = g_new0(WatchEntry, 1);
     entry->id = id;
     entry->fd = fd;
     entry->file_wd = file_wd;
     entry->dir_wd = dir_wd;
+    entry->target_dir_wd = target_dir_wd;
     entry->path = g_strdup(p);
     entry->dir = g_strdup(dir);
     entry->leaf = g_strdup(leaf);
+    entry->target_leaf = target_leaf;
     g_hash_table_insert(watches, GINT_TO_POINTER(id), entry);
     if (prev) {
-        if (prev->file_wd >= 0 && prev->file_wd != file_wd && prev->file_wd != dir_wd && !wd_still_used(prev->file_wd, id))
+        if (prev->file_wd >= 0 && prev->file_wd != file_wd && prev->file_wd != dir_wd && prev->file_wd != target_dir_wd && !wd_still_used(prev->file_wd, id))
             inotify_rm_watch(watch_ifd, prev->file_wd);
-        if (prev->dir_wd >= 0 && prev->dir_wd != file_wd && prev->dir_wd != dir_wd && !wd_still_used(prev->dir_wd, id))
+        if (prev->dir_wd >= 0 && prev->dir_wd != file_wd && prev->dir_wd != dir_wd && prev->dir_wd != target_dir_wd && !wd_still_used(prev->dir_wd, id))
             inotify_rm_watch(watch_ifd, prev->dir_wd);
+        if (prev->target_dir_wd >= 0 && prev->target_dir_wd != file_wd && prev->target_dir_wd != dir_wd && prev->target_dir_wd != target_dir_wd && !wd_still_used(prev->target_dir_wd, id))
+            inotify_rm_watch(watch_ifd, prev->target_dir_wd);
         if (prev->fd >= 0) close(prev->fd);
         g_free(prev->path);
         g_free(prev->dir);
         g_free(prev->leaf);
+        g_free(prev->target_leaf);
         g_free(prev);
     }
     g_mutex_unlock(&watch_lock);

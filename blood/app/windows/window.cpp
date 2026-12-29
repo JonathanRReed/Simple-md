@@ -482,15 +482,21 @@ void sm_state(int tag, u32 enabled, u32 on) {
     if (tag <= 0)
         return;
     for (auto &section : menus)
-        for (auto &item : section.items)
+        for (auto &item : section.items) {
             if (item.tag == tag) {
-                item.enabled = enabled;
+                if (tag == 194) item.title = on ? L"Hide Tab Sidebar" : L"Show Tab Sidebar";
+                if (tag == 44) item.title = on ? L"Unlock Tab" : L"Lock for Review";
+                if (tag == 39) item.title = on ? L"Unpin Tab" : L"Pin Tab";
+                item.enabled = enabled == 1;
                 item.checked = on;
             }
+            if (tag == 194 && item.tag == 185)
+                item.title = on ? L"Close Tabs Below" : L"Close Tabs to the Right";
+        }
     for (auto &[id, s] : windows)
         if (s.hwnd) {
             auto bar = GetMenu(s.hwnd);
-            EnableMenuItem(bar, tag, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_GRAYED));
+            EnableMenuItem(bar, tag, MF_BYCOMMAND | (enabled == 1 ? MF_ENABLED : MF_GRAYED));
             CheckMenuItem(bar, tag, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
         }
 }
@@ -559,7 +565,7 @@ void sm_popup_show(u64 host, float x, float y) {
 }
 void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
                     const u8 *names, size_t n, const u8 *, size_t, u32 section, u32 motion) {
-    std::copy_n(values,std::min<size_t>(count,29),preferences);
+    std::copy_n(values,std::min<size_t>(count,30),preferences);
     std::wistringstream fonts(wide(names,n));
     for (auto &name:font_names) { name.clear(); std::getline(fonts,name); }
     auto s=surface(active);

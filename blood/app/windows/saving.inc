@@ -9,17 +9,21 @@ struct WinWatch {
     wstring dir;
     wstring leaf;
     wstring dir_leaf;
+    wstring target_dir;
+    wstring target_leaf;
     u64 dev = 0;
     u64 ino = 0;
     u64 created = 0;
     HANDLE dir_h = INVALID_HANDLE_VALUE;
     HANDLE parent_h = INVALID_HANDLE_VALUE;
+    HANDLE target_dir_h = INVALID_HANDLE_VALUE;
     HANDLE stop_ev = nullptr;
     HANDLE thread = nullptr;
     ~WinWatch() {
         if (stop_ev) CloseHandle(stop_ev);
         if (dir_h != INVALID_HANDLE_VALUE) CloseHandle(dir_h);
         if (parent_h != INVALID_HANDLE_VALUE) CloseHandle(parent_h);
+        if (target_dir_h != INVALID_HANDLE_VALUE) CloseHandle(target_dir_h);
     }
 };
 
@@ -57,12 +61,13 @@ static bool notify_matches(const vector<u8> &buf, DWORD bytes, const wstring &ta
 static DWORD WINAPI watch_worker(void *param) {
     std::unique_ptr<std::shared_ptr<WinWatch>> holder(static_cast<std::shared_ptr<WinWatch> *>(param));
     auto w = *holder;
-    vector<u8> buf(16384), pbuf(8192);
+    vector<u8> buf(16384), pbuf(8192), tbuf(16384);
     HANDLE ov_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!ov_ev) return 0;
     HANDLE pov_ev = w->parent_h != INVALID_HANDLE_VALUE ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr;
-    OVERLAPPED ov{}, pov{};
-    bool dir_armed = false, parent_armed = false;
+    HANDLE tov_ev = w->target_dir_h != INVALID_HANDLE_VALUE ? CreateEventW(nullptr, TRUE, FALSE, nullptr) : nullptr;
+    OVERLAPPED ov{}, pov{}, tov{};
+    bool dir_armed = false, parent_armed = false, target_armed = false;
     DWORD dir_filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE |
                        FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES |
                        FILE_NOTIFY_CHANGE_SECURITY;
@@ -77,6 +82,11 @@ static DWORD WINAPI watch_worker(void *param) {
             CancelIo(w->parent_h);
             GetOverlappedResult(w->parent_h, &pov, &b, TRUE);
             parent_armed = false;
+        }
+        if (target_armed) {
+            CancelIo(w->target_dir_h);
+            GetOverlappedResult(w->target_dir_h, &tov, &b, TRUE);
+            target_armed = false;
         }
     };
     while (WaitForSingleObject(w->stop_ev, 0) == WAIT_TIMEOUT) {
@@ -100,16 +110,33 @@ static DWORD WINAPI watch_worker(void *param) {
                 pov_ev = nullptr;
             }
         }
-        HANDLE handles[3] = {w->stop_ev, ov_ev, pov_ev};
-        DWORD count = (pov_ev && parent_armed) ? 3 : 2;
+        if (tov_ev && !target_armed) {
+            ResetEvent(tov_ev);
+            tov = OVERLAPPED{};
+            tov.hEvent = tov_ev;
+            if (ReadDirectoryChangesW(w->target_dir_h, tbuf.data(), (DWORD)tbuf.size(), FALSE,
+                                      dir_filter, nullptr, &tov, nullptr)) {
+                target_armed = true;
+            } else {
+                CloseHandle(tov_ev);
+                tov_ev = nullptr;
+            }
+        }
+        HANDLE handles[4] = {w->stop_ev, ov_ev, nullptr, nullptr};
+        int tags[4] = {0, 1, 0, 0};
+        DWORD count = 2;
+        if (pov_ev && parent_armed) { handles[count] = pov_ev; tags[count] = 2; count++; }
+        if (tov_ev && target_armed) { handles[count] = tov_ev; tags[count] = 3; count++; }
         DWORD wait = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
-        if (wait == WAIT_OBJECT_0) break;
-        if (wait == WAIT_OBJECT_0 + 1) {
+        if (wait < WAIT_OBJECT_0 || wait >= WAIT_OBJECT_0 + count) break;
+        int hit = tags[wait - WAIT_OBJECT_0];
+        if (hit == 0) break;
+        if (hit == 1) {
             dir_armed = false;
             DWORD bytes = 0;
             if (!GetOverlappedResult(w->dir_h, &ov, &bytes, FALSE)) break;
             if (notify_matches(buf, bytes, w->leaf)) post(5, w->id, 0);
-        } else if (wait == WAIT_OBJECT_0 + 2 && pov_ev) {
+        } else if (hit == 2 && pov_ev) {
             parent_armed = false;
             DWORD bytes = 0;
             if (!GetOverlappedResult(w->parent_h, &pov, &bytes, FALSE)) {
@@ -118,11 +145,19 @@ static DWORD WINAPI watch_worker(void *param) {
             } else if (notify_matches(pbuf, bytes, w->dir_leaf)) {
                 post(5, w->id, 0);
             }
-        } else {
-            break;
+        } else if (hit == 3 && tov_ev) {
+            target_armed = false;
+            DWORD bytes = 0;
+            if (!GetOverlappedResult(w->target_dir_h, &tov, &bytes, FALSE)) {
+                CloseHandle(tov_ev);
+                tov_ev = nullptr;
+            } else if (notify_matches(tbuf, bytes, w->target_leaf)) {
+                post(5, w->id, 0);
+            }
         }
     }
     drain();
+    if (tov_ev) CloseHandle(tov_ev);
     if (pov_ev) CloseHandle(pov_ev);
     CloseHandle(ov_ev);
     return 0;
@@ -133,12 +168,13 @@ static void stop_watch(const std::shared_ptr<WinWatch> &w) {
     if (w->stop_ev) SetEvent(w->stop_ev);
     if (w->dir_h != INVALID_HANDLE_VALUE) CancelIoEx(w->dir_h, nullptr);
     if (w->parent_h != INVALID_HANDLE_VALUE) CancelIoEx(w->parent_h, nullptr);
+    if (w->target_dir_h != INVALID_HANDLE_VALUE) CancelIoEx(w->target_dir_h, nullptr);
     if (w->thread) {
         WaitForSingleObject(w->thread, 1000);
         CloseHandle(w->thread);
         w->thread = nullptr;
     }
-    // stop_ev, dir_h and parent_h are closed by ~WinWatch() once both stop_watch and watch_worker release w.
+    // stop_ev, dir_h, parent_h and target_dir_h are closed by ~WinWatch() once both stop_watch and watch_worker release w.
 }
 
 extern "C" void sm_unwatch(int32_t id) {
@@ -220,6 +256,30 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
                 w->parent_h = CreateFileW(grand.c_str(), FILE_LIST_DIRECTORY,
                                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+            }
+        }
+        // If full is a symlink/junction target in another directory, watch the target folder too.
+        HANDLE th = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                nullptr, OPEN_EXISTING, 0, nullptr);
+        if (th != INVALID_HANDLE_VALUE) {
+            auto real = final_path(th, w->opened);
+            CloseHandle(th);
+            if (real.size() > 3) {
+                auto rutf = utf8(real.data(), real.size());
+                auto rfull = to_win_abs((const u8 *)rutf.c_str(), rutf.size());
+                auto rsep = rfull.rfind(L'\\');
+                if (rsep != wstring::npos && rsep >= 2) {
+                    wstring rdir = win_parent_dir(rfull, rsep);
+                    wstring rleaf = rfull.substr(rsep + 1);
+                    if (!rdir.empty() && !rleaf.empty() && _wcsicmp(rdir.c_str(), dir.c_str()) != 0) {
+                        w->target_dir = rdir;
+                        w->target_leaf = rleaf;
+                        w->target_dir_h = CreateFileW(rdir.c_str(), FILE_LIST_DIRECTORY,
+                                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+                    }
+                }
             }
         }
     }

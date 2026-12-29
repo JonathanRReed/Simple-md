@@ -15,11 +15,6 @@ uint32_t sm_always_scroll(void) { return 0; }
 uint64_t sm_seconds(void) { return time(NULL); }
 uint32_t sm_accent(void) { return getenv("SIMPLEMD_BLOOD_TEST_ACCENT") && getenv("SIMPLEMD_BLOOD_EDIT_ONLY") ? 0xc04012 : 0x2468ce; }
 void sm_capture(uint64_t host) {}
-uint32_t sm_open_link(const uint8_t *url, size_t n) {
-    unavailable("Open link");
-    return 0;
-}
-void sm_reveal(const uint8_t *path, size_t n) { unavailable("Show in folder"); }
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) { unavailable("Dictionary"); }
 void sm_test_copy(const uint8_t *s, size_t n) {}
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x,

@@ -69,6 +69,31 @@ extern "C" void sm_association(u32 change,u64 ticket) {
     }
     post(25,0,ticket,"md=refused markdown=refused mdown=refused mkd=refused mdx=refused");
 }
+extern "C" u32 sm_open_link(const u8 *url, size_t n) {
+    if (offscreen || !n || memchr(url, 0, n)) return 0;
+    auto uri = wide(url, n);
+    if (uri.empty()) return 0;
+    auto colon = uri.find(L':');
+    if (colon == wstring::npos || colon == 0 || colon > 10) return 0;
+    wstring scheme = uri.substr(0, colon);
+    for (auto &c : scheme) c = towlower(c);
+    if (scheme != L"https" && scheme != L"http" && scheme != L"mailto") return 0;
+    HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
+    return (INT_PTR)ShellExecuteW(owner, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32 ? 1 : 0;
+}
+extern "C" void sm_reveal(const u8 *path, size_t n) {
+    if (offscreen || !n || memchr(path, 0, n)) return;
+    auto p = drive_name(wide(path, n));
+    if (p.empty()) return;
+    std::replace(p.begin(), p.end(), L'/', L'\\');
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (SUCCEEDED(SHParseDisplayName(p.c_str(), nullptr, &pidl, 0, nullptr)) && pidl) {
+        HRESULT hr = SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+        CoTaskMemFree(pidl);
+        if (SUCCEEDED(hr)) return;
+    }
+    unavailable("Show in folder");
+}
 extern "C" void sm_change_recents(u32 action,const u8 *raw,size_t n) {
     if (!user_desktop()) return;
     ComPtr<IShellItem> item;

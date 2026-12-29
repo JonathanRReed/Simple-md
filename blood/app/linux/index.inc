@@ -10,7 +10,8 @@
 static GByteArray *index_output(const char *cwd, char **argv, gint *cancelled) {
     char *env[] = {"PATH=/usr/bin:/bin",          "HOME=/var/empty",      "GIT_CONFIG_NOSYSTEM=1",
                    "GIT_CONFIG_GLOBAL=/dev/null", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
-                   "GIT_NO_LAZY_FETCH=1",         "GIT_ALLOW_PROTOCOL=",  NULL};
+                   "GIT_NO_LAZY_FETCH=1",         "GIT_ALLOW_PROTOCOL=",  "GIT_NO_REPLACE_OBJECTS=1",
+                   "GIT_ATTR_NOSYSTEM=1",         NULL};
     GPid pid;
     int fd;
     if (!g_spawn_async_with_pipes(cwd, argv, env, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDERR_TO_DEV_NULL,
@@ -62,9 +63,17 @@ static gboolean git_files(int dir, const char *folder, GPtrArray *files, unsigne
     char *args[] = {"/usr/bin/git",
                     "--no-pager",
                     "-c",
+                    "safe.bareRepository=explicit",
+                    "-c",
                     "core.fsmonitor=false",
                     "-c",
                     "core.hooksPath=/dev/null",
+                    "-c",
+                    "core.attributesFile=/dev/null",
+                    "-c",
+                    "gc.auto=0",
+                    "-c",
+                    "maintenance.auto=false",
                     "ls-files",
                     "-z",
                     "--cached",
