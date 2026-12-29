@@ -112,3 +112,34 @@ test "shown removals keep a scrolled line fixed on a short screen in both direct
         }
     }
 }
+
+test "shown removals wrap and scroll after the last text in the note is deleted" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let old = "This is a deleted paragraph that must wrap across more than one line in the narrow view.\n\nThe final paragraph is separate."
+        let doc = text.Document.open([], text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse("", markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),Theme.make(false,1.0),300.0,170.0)
+        let diff = diff_document_changes(std.bytes.of_str(old),[],.None,.None)
+        p.removals = move diff.removals
+        assert !p.removals.is_empty()
+        p.set_show_deleted(tree,doc.text(),true)
+        while !p.settle(tree,doc.text()) {}
+        let pic = Picture.new()
+        p.paint(mut pic)
+        assert pic.words.len() >= 2 && p.visible_removals().len() >= 2
+        assert p.most() > 0.0 && p.voices().is_empty()
+        p.scroll_to(p.most())
+        while !p.settle(tree,doc.text()) {}
+        assert !p.visible_removals().is_empty()
+        p.set_show_deleted(tree,doc.text(),false)
+        while !p.settle(tree,doc.text()) {}
+        p.paint(mut pic)
+        assert pic.words.is_empty() && p.most() == 0.0 && p.offset() == 0.0
+    }
+}

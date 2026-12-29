@@ -111,7 +111,15 @@ priv fn alert_color(value: u32, t: Theme) -> u32 {
 pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> Laid needs { Shaper } {
     let me: view Side = around.me
     let out = Laid.new(move shown)
-    if out.shown.pieces.is_empty() && me.leaf.kind != 2 { return out }
+    if out.shown.pieces.is_empty() && me.leaf.kind != 2 {
+        let gap = if t.github { 16.0 } else { t.size*0.9 }
+        let paragraphs = out.shown.block_deleted.clone()
+        for bd in paragraphs {
+            let y = if out.height>0.0 { out.height+gap } else { 0.0 }
+            out.height = lay_deleted_paragraph(mut out,bd.index,bd.text,0.0,y,room.width,text_style(t,t.size,me),gap,t)
+        }
+        return out
+    }
     let em = t.size * size_in(me.frames)
     let shared = if around.before is .Some(b) { shared_frames(b.frames, me.frames) } else { 0 }
     let same = if around.before is .Some(b) {

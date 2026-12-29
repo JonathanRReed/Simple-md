@@ -152,17 +152,11 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
         let all = box(0.0, 0.0, job.width, job.height)
         let page_left = if job.side { width } else { 0.0 }
         let visible_rems = p.visible_removals()
-        draw_removals(mut s, p, p.theme, visible_rems.view_of(), page_left, 0.0, 0.0, all, mut dummy)
         draw_offscreen_pills(mut s, p, p.theme, page_left, width, 0.0, job.height, all, mut dummy)
-        if job.popup && !p.removals.is_empty() {
-            let rem = p.removals[0].clone()
-            let anchor = box(page_left + p.left, p.theme.top, 4.0, p.theme.line)
-            for vr in visible_rems {
-                if vr.index == 0 {
-                    anchor = box(page_left + vr.anchor.x, vr.anchor.y, vr.anchor.w, vr.anchor.h)
-                    break
-                }
-            }
+        if job.popup && !visible_rems.is_empty() {
+            let vr = visible_rems[0]
+            let rem = p.removals[vr.index].clone()
+            let anchor = box(page_left + vr.anchor.x, vr.anchor.y, vr.anchor.w, vr.anchor.h)
             let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor, page_left, width, 0.0, job.height, (-1.0, -1.0), 0.0, all, mut dummy)
         }
     }

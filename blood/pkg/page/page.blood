@@ -112,6 +112,9 @@ pub fn Page.source_of(p: Page, place: u64) -> u64 {
 
 /// Whether an entry is never shown where it stands.
 fn Page.gone(p: Page, f: Found) -> bool {
+    // An empty note still has a zero-byte START entry. Use it as a layout
+    // container for removed paragraphs without adding a selectable row.
+    if p.len==0 && f.entry.kind==START && p.show_deleted && !p.room.printing && !p.removals.is_empty() { return false }
     if !p.collapsed.is_empty() && p.in_section(f.from) { return true }
     if !p.facts.components.frames.is_empty() && p.facts.components.hidden_by(p.source_of(f.from),p.facts.flipped) is .Some(_) { return true }
     p.omitted(f) || (f.entry.kind.to_u32() != markdown.HTML && !p.facts.regions.shut.is_empty() && p.facts.regions.hides(p.source_of(f.from)))
@@ -237,7 +240,11 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
         shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
     }
-    if p.show_deleted && !p.room.printing && !p.removals.is_empty() && f.from < p.len {
+    if p.len==0 && f.entry.kind==START && p.show_deleted && !p.room.printing {
+        for i in 0..p.removals.len() {
+            shown.block_deleted.push(BlockDeletion { index:i, text:p.removals[i].text.clone(), after:false })
+        }
+    } else if p.show_deleted && !p.room.printing && !p.removals.is_empty() && f.from < p.len {
         let end = from + f.entry.len
         let prev_end = if f.i > 0 {
             if p.shown_from(f.i, true) is .Some(pb) { p.source_of(pb.from) + pb.entry.len } else { 0u64 }
@@ -257,6 +264,7 @@ pub fn Page.set_show_deleted(mut p: Page, tree: markdown.Tree, now: text.Content
     let (place, down) = p.reading()
     p.show_deleted = show
     if p.removals.is_empty() { return }
+    if p.len==0 { p.reset_empty_layout(); return }
     p.again(tree, now, place, down)
 }
 
@@ -268,7 +276,16 @@ pub fn Page.clear_changes(mut p: Page) needs { Shaper } {
     p.word_marks.clear()
     p.removals.clear()
     p.mark_index = .None
-    if had_shown_deleted { p.forget_all() }
+    if had_shown_deleted {
+        if p.len==0 { p.reset_empty_layout() } else { p.forget_all() }
+    }
+}
+
+priv fn Page.reset_empty_layout(mut p: Page) needs { Shaper } {
+    p.forget_all()
+    if p.index.count>0 { p.index.measured(0,0.0) }
+    p.into = -p.theme.top
+    p.jump_to_end = false
 }
 
 /// Splices inline deleted text into `shown` (ONLY for Show Deleted layout) and collects block-level

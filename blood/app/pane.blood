@@ -336,7 +336,12 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         let page_w = if is_split_edit { p.preview_width() } else { p.column() }
         let hit_offset = if is_split_edit { p.source_width() } else { 0.0 }
         let visible_rems = p.page.visible_removals()
-        draw_removals(mut p.stage, p.page, p.theme, visible_rems.view_of(), page_left, hit_offset, down, all, mut p.buttons)
+        for vr in visible_rems {
+            let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
+            if hit.y+hit.h>down && hit.y<down+p.room() {
+                p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
+            }
+        }
         if p.editor.client == 0 {
             draw_offscreen_pills(mut p.stage, p.page, p.theme, page_left, page_w, down, p.h, all, mut p.buttons)
         }
@@ -549,35 +554,6 @@ priv fn Pane.draw_chip(mut p:Pane,chip:str,muted:u32,all:page.Rect) needs { page
         let r=box(x,y,w,24.0)
         p.stage.quad(plain(r,all,page.solid(p.theme.code_back,255),page.solid(p.theme.rule,255),6.0),true)
         let _=p.stage.say(chip,x+9.0,y+16.0,CAPTION,400,muted,r,true)
-    }
-}
-
-fn draw_removals(mut stage: Stage, pg: page.Page, theme: page.Theme, visible: [page.VisibleRemoval], page_left: f32, hit_offset: f32, down: f32, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
-    if pg.removals.is_empty() { return }
-    // Empty document with Show Deleted on: draw the deleted paragraph calmly on its own lines.
-    if pg.blocks.is_empty() && pg.show_deleted {
-        let del_rgb = theme.deleted_ink()
-        let del_ink = page.solid(del_rgb, 255)
-        let strike_ink = page.solid(del_rgb, 205)
-        let y = down + theme.top
-        for i in 0..pg.removals.len() {
-            let text = pg.removals[i].text.replace("\n", " ")
-            let label = stage.fitted(text, pg.room.width, theme.size, 400, del_ink)
-            let tw = stage.say(label, page_left + pg.left, y + theme.size, theme.size, 400, del_ink, all, false)
-            if tw > 0.0 {
-                let sh = std.num.max(theme.size * 0.055, 1.0)
-                stage.quad(plain(box(page_left + pg.left, y + theme.size * 0.73, tw, sh), all, strike_ink, 0, 0.0), false)
-                buttons.push(Press { at: box(hit_offset + pg.left, y, tw, theme.line), act: .OpenRemoval { index: i } })
-            }
-            y += theme.line + theme.size * 0.9
-        }
-        return
-    }
-    for vr in visible {
-        let hit = box(hit_offset + vr.hit.x, down + vr.hit.y, vr.hit.w, vr.hit.h)
-        if hit.y + hit.h > down && hit.y < all.h {
-            buttons.push(Press { at: hit, act: .OpenRemoval { index: vr.index } })
-        }
     }
 }
 
