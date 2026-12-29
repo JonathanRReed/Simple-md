@@ -219,7 +219,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         return
     }
     if p.source_view.is_some() { p.draw_source_view() }
-    else if p.editor.client != 0 && p.editor.render_live() && p.editor.marked.at == ui.MAC_NONE {
+    else if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
         p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
         p.hold_image()
         if p.left()>0.0 { p.stage.shift(p.left()) }
@@ -228,8 +228,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.draw_source(all)
         if p.editor.split {
             let split = p.left()+p.source_width()
-            if !p.editor.delay.blocks.is_empty() { p.stage.seen=p.editor.delay.picture.clone() }
-            else { p.page.paint(mut p.stage.seen) }
+            p.page.paint(mut p.stage.seen)
             // A missing shape is not a valid native text handle. Keep the
             // source and its input client mounted while the preview retries.
             if p.editor.bad_preview_probe && !p.stage.seen.words.is_empty() { p.stage.seen.words[0].text=0 }
@@ -288,7 +287,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             p.stage.quad(plain(bar,all,page.solid(p.theme.link,255),0,0.0),true)
         }
     }
-    if p.ready && (p.picker.kind==0 || p.picker.docked) && !p.find.open && (p.editor.client==0 || p.editor.render_live() || p.editor.split) {
+    if p.ready && (p.picker.kind==0 || p.picker.docked) && !p.find.open && (p.editor.client==0 || p.editor.live || p.editor.split) {
         for right in [false,true] {
             let title=if right { p.split.web_action.clone() } else { p.web.action.clone() }
             if title=="" { continue }
@@ -307,7 +306,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.find.open { p.draw_find(all, ink, muted) }
     let chip = if p.toast!="" { p.toast.clone() } else if p.hover!="" { p.hover.clone() }
         else if p.editor.client==0 { destination(p.page.room.folder,p.note.url) }
-        else if p.editor.render_live() { destination(p.page.room.folder,p.editor.preview.destination) } else { "" }
+        else if p.editor.live { destination(p.page.room.folder,p.editor.preview.destination) } else { "" }
     p.draw_chip(chip,muted,all)
     let quiet = p.editor.status == "" || p.editor.status == "Saved" || p.editor.status == "Editing" || p.editor.status == "Writing recovery draft…"
     if !quiet || (p.editor.vim.enabled && p.editor.client!=0) {

@@ -1,17 +1,7 @@
 namespace app
 
 fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page.Shaper } {
-    // A single block already has its new layout in the first frame. Batch
-    // full preview work when the edit can move other blocks.
-    if p.editor.client!=0 && p.editor.split {
-        if p.page.index.count>1 || !p.editor.delay.blocks.is_empty() {
-            p.hold_preview()
-            p.page.edited_in_source(s.tree(),s.text(),u.delta,u.changes)
-        } else {
-            p.page.edited(s.tree(),s.text(),u.delta,u.changes)
-        }
-        p.editor.delay.due=std.perf.now_ns()+preview_delay(s.tree().options.mdx,p.editor.delay.cost_ns)*1_000_000
-    } else if p.editor.client != 0 && (!p.editor.live || s.text().sum().utf16()>LIVE_LIMIT) && !p.editor.split {
+    if p.editor.client != 0 && !p.editor.live && !p.editor.split {
         p.page.edited_in_source(s.tree(), s.text(), u.delta, u.changes)
     } else { p.page.edited(s.tree(), s.text(), u.delta, u.changes) }
     if p.editor.search {
@@ -773,11 +763,11 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 p.editor.scroll -= y
                 let n = (p.editor.scroll / p.editor.source.pitch).to_i32()
                 p.editor.scroll -= n.to_f32() * p.editor.source.pitch
-                if p.editor.render_live() { p.page.scroll_by(-y) } else { p.editor.source.scroll(n) }
+                if p.editor.live { p.page.scroll_by(-y) } else { p.editor.source.scroll(n) }
                 p.editor.reveal = false
                 p.dirty = true
             } else if ev.kind == 4 || (ev.kind == 3 && p.editor.drag) {
-                if p.editor.render_live() && ev.kind == 4 {
+                if p.editor.live && ev.kind == 4 {
                     if ev.mods & 9!=0 && (ev.mods>>16)&3==0 {
                         let target: Option<u64>=match p.page.under(x,y-p.down()) {
                             .Link { note,.. } => if p.page.note_at(note) is .Some(at) { .Some(p.page.source_of(at)) } else { .None }
@@ -817,7 +807,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 let at = if p.editor.split && x >= p.source_width() {
                     let place = p.page.place_at(x-p.source_width(),y-p.down()) ?? { continue }
                     p.page.source_of(place)
-                } else if p.editor.render_live() {
+                } else if p.editor.live {
                     let hit = p.editor.preview.hit(x, y - p.down())
                     if hit is .Some(pos) { pos }
                     else if p.page.cell_hit(x,y-p.down()) is .Some(cell) { cell }

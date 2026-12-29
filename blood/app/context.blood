@@ -37,7 +37,7 @@ fn Pane.editor_menu(mut p: Pane,mut o: Office,papers: Vec<Paper>,x: f32,y: f32) 
     p.spelling_items(papers[i].writing[0],x,y)
     selection_items(!p.locked,sel.head!=sel.anchor)
     p.share_item()
-    if p.editor.render_live() {
+    if p.editor.live {
         let link=if p.page.under(x-p.left(),y-p.down()) is .Link { url,.. } { url.clone() } else { "" }
         p.media_items(mut o,link,x,y)
     } else { o.asked=(p.id,"","",x,y) }
@@ -80,7 +80,7 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
         return
     }
     if path=="" || !p.photos.loaded(path) { return }
-    if tag==VIEW_IMAGE { p.mouse=(x-p.left(),y); return p.view_picture(p.editor.render_live()) }
+    if tag==VIEW_IMAGE { p.mouse=(x-p.left(),y); return p.view_picture(p.editor.live) }
     if tag==IMAGE_ADDRESS && path.starts_with("web:") {
         for pic in p.page.room.web {
             if pic.state==1 && "web:${pic.token}"==path { return p.put_away(mut o,pic.url) }

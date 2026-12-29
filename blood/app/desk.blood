@@ -460,7 +460,6 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
                 d.office.remember_closed(p.path)
             }
         }
-        p.editor.delay.release()
         p.editor.source.clear()
         p.editor.preview.close()
         let box = p.editor.client | p.editor.paused
@@ -862,7 +861,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         }
         if visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
-            if p.ready && (p.editor.client==0 || p.editor.render_live() || p.editor.split) {
+            if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
                 if p.page.chosen() is .Some(_) {
                     p.page.theme.select=page.mix(Mac.accent(),p.theme.back,12)
                 }

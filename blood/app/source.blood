@@ -8,13 +8,7 @@ fn Pane.preview_width(p: Pane) -> f32 {
     if p.editor.split && p.editor.client!=0 { p.column()-p.source_width() } else { p.column() }
 }
 
-// The toolbar follows the selected mode even while a large document uses source rows.
-fn Editor.render_live(e: Editor) -> bool { e.live && !e.large_live }
-
-const LIVE_LIMIT: u64 = 250000
-const LARGE_NOTICE: str = "Live Preview is off because this file is large."
-
-fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost, ui.WindowHost } {
+fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
     p.editor.layout_revision=s.rev()
     let cursor=s.place.selection
     p.editor.matched=if !p.editor.live && cursor.head==cursor.anchor && p.editor.marked.at==ui.MAC_NONE {
@@ -30,19 +24,6 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         p.editor.source.wrap=true
         p.editor.source.numbers=false
     }
-    let large=p.editor.live && s.text().sum().utf16()>LIVE_LIMIT
-    if large!=p.editor.large_live {
-        p.editor.large_live=large
-        if large {
-            if !p.editor.preview.found { p.to_source() }
-            p.editor.preview.close()
-            p.editor.preview=page.Live {}
-            p.tell(LARGE_NOTICE)
-        } else {
-            if p.toast==LARGE_NOTICE { p.toast="" }
-            if p.editor.live { p.to_reader(s) }
-        }
-    }
     if p.page.theme.writing!=p.editor.live {
         let theme=if p.editor.live { p.theme.for_writing() } else { p.theme.clone() }
         p.page.change(s.tree(),s.text(),move theme,p.preview_width(),p.room())
@@ -50,7 +31,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
     let id = p.editor.client
     let c = ui.MacClient.take(id)
     if c.mark.at == ui.MAC_NONE {
-        if p.editor.render_live() {
+        if p.editor.live {
             let sel = s.place.selection
             let head = sel.head
             p.page.leave_image(s.tree(),s.text(),head)
@@ -71,7 +52,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         }
         let revealing=p.editor.reveal
         p.layout_source(s.text(), s.tree(), s.place.selection, mut c)
-        if p.editor.render_live() {
+        if p.editor.live {
             s.place.top = p.page.source_of(p.page.reading().0)
             let l: view page.Live = p.editor.preview
             p.editor.geometry.clear()
@@ -82,7 +63,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
                 p.editor.entering_source=false
             }
             s.place.top = p.editor.source.top
-            if p.editor.split && p.editor.delay.due==0 {
+            if p.editor.split {
                 if !p.editor.preview_leads {
                     let place = p.page.display_place(s.place.top)
                     p.page.go(s.tree(),s.text(),place,if place==0 { p.theme.top } else { 8.0 })
@@ -133,12 +114,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let height = p.room() - 24.0
     if sel.anchor != sel.head { p.editor.source.reveal_selection(now,sel) }
     let margin: f32=if p.editor.search && p.editor.reveal && sel.anchor!=sel.head { 64.0 } else { 0.0 }
-    let wrap=p.editor.source.wrap
-    let numbers=p.editor.source.numbers
-    if p.editor.large_live { p.editor.source.wrap=true; p.editor.source.numbers=false }
     p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal,margin)
-    p.editor.source.wrap=wrap
-    p.editor.source.numbers=numbers
     p.editor.reveal = false
     p.editor.last = sel
     let old = std.mem.take(mut c.rows)
@@ -206,7 +182,7 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
         if r.line == 0 && p.editor.source.folded(r.number) {
             p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
         }
-        if !p.editor.live && p.editor.source.numbers && r.line == 0 {
+        if p.editor.source.numbers && r.line == 0 {
             let _ = p.stage.say("${r.number + 1}", left+p.editor.source.gutter, base, p.theme.source_size()*0.9, 400, page.solid(p.theme.muted, 255), clip, false)
         }
         if r.id != 0 {

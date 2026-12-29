@@ -47,9 +47,7 @@ struct Editor {
     client: u64 = 0
     paused: u64 = 0
     live: bool = false
-    large_live: bool = false
     split: bool = false
-    delay: PreviewDelay = PreviewDelay {}
     divider: u32 = 50
     resizing: bool = false
     over_preview: bool = false
@@ -194,9 +192,7 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.editor.preview = page.Live {}
         let sel = s.place.selection
         p.page.picked = .Some((p.page.display_place(sel.anchor),p.page.display_place(sel.head)))
-        if !p.editor.render_live() { p.to_reader(s) }
-        p.editor.large_live=false
-        if p.toast==LARGE_NOTICE { p.toast="" }
+        if !p.editor.live { p.to_reader(s) }
     }
     p.dirty = true
 }
@@ -311,12 +307,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if tag == 0 { continue }
         }
         if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
-            p.editor.delay.release()
             p.editor.others.clear()
             p.editor.source.folds.clear()
             if tag != EDIT {
                 if tag == LIVE && !p.editor.live && p.editor.client != 0 { p.to_reader(s) }
-                if tag != LIVE && p.editor.render_live() && p.editor.client!=0 { p.to_source() }
+                if tag != LIVE && p.editor.live && p.editor.client!=0 { p.to_source() }
                 p.editor.live = tag == LIVE
                 p.editor.split = tag == SIDE
                 p.editor.divider = o.settings.prefs.divider
@@ -559,11 +554,6 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.scan_part(mut s)
             p.editor.peak_scan=std.num.max(p.editor.peak_scan,std.perf.now_ns()-began)
             if p.editor.scanning { wait=1 }
-        }
-        if p.editor.delay.due!=0 {
-            let remaining=p.editor.delay.due.saturating_sub(std.perf.now_ns())
-            if remaining==0 { p.refresh_preview(s.tree(),s.text()) }
-            else { wait=std.num.min(wait,1+(remaining-1)/1_000_000) }
         }
         let layout = p.dirty
         if now >= p.editor.blink {

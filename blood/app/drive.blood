@@ -48,38 +48,6 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
-        if what=="preview-edit" {
-            let d=std.hot.box_take<Desk>(id)
-            let k=d.driver_pane()
-            let p:view Pane=d.panes[k]
-            let ceiling=if p.path.lower().ends_with(".mdx") { 200u64 } else { 110u64 }
-            let cost=p.editor.delay.cost_ns
-            let ms=if cost is .Some(n) { std.num.clamp((4*n+999999)/1_000_000,30u64,ceiling) } else { ceiling }
-            if (rest=="initial")!=cost.is_none() { return 1 }
-            let start=std.perf.now_ns()
-            let ok=d.play(mut at,mut papers,"type","X",jobs)
-            std.hot.box_put<Desk>(id,move d)
-            if !ok { return 1 }
-            let _=round(id,mut papers,jobs,news,io,0)
-            let after=std.hot.box_take<Desk>(id)
-            let pane:view Pane=after.panes[k]
-            let pending:view PreviewDelay=pane.editor.delay
-            let due=pending.due
-            let held= !pending.picture.words.is_empty() && !pending.blocks.is_empty() &&
-                !pane.stage.seen.words.is_empty() && pane.stage.seen.words[0].text==pending.picture.words[0].text
-            let scheduled=due>=start+ms*1_000_000 && due<=std.perf.now_ns()+ms*1_000_000
-            std.hot.box_put<Desk>(id,move after)
-            if !held || !scheduled { std.sys.Stdio.eprintln("Preview frame $held, deadline $scheduled, delay $ms ms"); return 1 }
-            if rest!="burst" {
-                settle(id,mut papers,jobs,news,io)
-                let done=std.hot.box_take<Desk>(id)
-                let delay:view PreviewDelay=done.panes[k].editor.delay
-                let ready=delay.due==0 && delay.blocks.is_empty() && delay.cost_ns.is_some() && std.perf.now_ns()>=due
-                std.hot.box_put<Desk>(id,move done)
-                if !ready { return 1 }
-            }
-            continue
-        }
         if what=="copy-feedback" || what=="recount-edit" || what=="outline-edit" || what=="pending-image" || what=="first-live" || what=="first-preview" || what=="first-picker" {
             let (arg,expected)=cut(rest,' ')
             let d=std.hot.box_take<Desk>(id)
@@ -113,7 +81,8 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                     let elapsed=ui.WindowHost.now_ns()-before
                     let ceiling=if after.panes[k].path.lower().ends_with(".mdx") { 200_000_000u64 } else { 110_000_000u64 }
                     std.sys.Stdio.eprintln("Split first frame $elapsed ns")
-                    elapsed<=ceiling && after.panes[k].editor.split && after.panes[k].place_of(papers,rest) is .Some(_)
+                    elapsed<=ceiling && after.panes[k].editor.split && after.panes[k].drew_block(rest) &&
+                        after.panes[k].place_of(papers,rest) is .Some(_)
                 }
                 "first-picker" => {
                     let p: view Pane=after.panes[k]
@@ -288,7 +257,7 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 // A reload clears the timer when it starts. The old page stays ready
 // until the worker replies, so readiness alone cannot settle a drive.
 fn Pane.waits(p: Pane) -> bool {
-    (p.selected && p.editor.delay.due!=0) || p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
+    p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
         p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "")
 }
 
@@ -607,21 +576,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return inline==n.to_u64() && block==m.to_u64()
         }
-        "drawn-block" | "no-block" => {
-            let p: view Pane=d.panes[k]
-            for block in p.page.blocks {
-                let shown: view page.Shown=block.laid.shown
-                if !shown.plain(0,shown.here()).contains(rest) { continue }
-                for row in block.laid.rows {
-                    for run in p.stage.seen.words {
-                        if run.text==row.text && run.line==row.line && run.base>0.0 && run.base<p.h {
-                            return what=="drawn-block"
-                        }
-                    }
-                }
-            }
-            return what=="no-block"
-        }
+        "drawn-block" | "no-block" => return d.panes[k].drew_block(rest)==(what=="drawn-block")
         "steady-image" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.stage.seen.shots.len()!=1 || p.stage.images.len()!=1 { return false }
@@ -1267,24 +1222,9 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             d.panes[k].editor.blink=std.u64.MAX
             d.panes[k].dirty=true
         }
-        "live-wrapped" | "live-plain" | "live-rendered" => {
+        "live-wrapped" | "live-rendered" => {
             let p: view Pane=d.panes[k]
             if !p.editor.live || p.editor.client==0 || !p.page.theme.writing { return false }
-            if p.editor.large_live {
-                if what=="live-rendered" || p.editor.preview.found || p.editor.source.horizontal!=0.0 { return false }
-                // Source rows are submitted directly to the stage, not through the reader.
-                let wrapped=false
-                for row in p.editor.source.rows {
-                    if row.caret(row.to)>p.source_width() { return false }
-                    if row.line>0 && row.id!=0 {
-                        for run in p.stage.runs {
-                            if run.byte_off==row.id && run.byte_len==row.line { wrapped=true }
-                        }
-                    }
-                }
-                return wrapped
-            }
-            if what=="live-plain" { return false }
             if what=="live-rendered" { return p.editor.preview.found && !p.stage.seen.words.is_empty() }
             for b in p.page.blocks {
                 if b.laid.rows.len()>1 {
@@ -1764,6 +1704,20 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
 
 fn event(kind: u32, mods: u32, x: f32, y: f32) -> ui.engine.HostEvent {
     ui.engine.HostEvent { kind, mods, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0 }
+}
+
+// Match the text handle and line that actually reached this frame.
+priv fn Pane.drew_block(p:Pane,word:str) -> bool {
+    for block in p.page.blocks {
+        let shown:view page.Shown=block.laid.shown
+        if !shown.plain(0,shown.here()).contains(word) { continue }
+        for row in block.laid.rows {
+            for run in p.stage.seen.words {
+                if run.text==row.text && run.line==row.line && run.base>0.0 && run.base<p.h { return true }
+            }
+        }
+    }
+    false
 }
 
 /// Where a word stands on the screen, by asking the page like the mouse does.

@@ -129,7 +129,7 @@ fn Pane.vim_screen(mut p:Pane,mut s:session.Session,key:str) -> bool needs { ui.
     let visible=std.num.max(1u64,(std.num.max(0.0,height-p.theme.top)/pitch).to_u64())
     if position {
         let before=if key=="t" { 0u64 } else if key=="z" { visible/2 } else { visible-1 }
-        if p.editor.render_live() {
+        if p.editor.live {
             p.page.go(s.tree(),s.text(),p.page.display_place(head),8.0+before.to_f32()*pitch)
         } else {
             let row=s.text().point_at(head).line
@@ -147,12 +147,12 @@ fn Pane.vim_screen(mut p:Pane,mut s:session.Session,key:str) -> bool needs { ui.
         let line=s.text().point_at(head).line
         let next=if down { std.num.min(s.text().line_count()-1,line+n) } else { line.saturating_sub(n) }
         target=column_byte(s.text(),next,column_number(s.text(),head))
-        if p.editor.render_live() { p.page.scroll_by(if down { pitch*n.to_f32() } else { -pitch*n.to_f32() }) }
+        if p.editor.live { p.page.scroll_by(if down { pitch*n.to_f32() } else { -pitch*n.to_f32() }) }
         else {
             let top=s.text().point_at(p.editor.source.top).line
             p.editor.source.top=s.text().line_start(if down { std.num.min(next,top+n) } else { top.saturating_sub(n) })
         }
-    } else if p.editor.render_live() {
+    } else if p.editor.live {
         let y=if key=="H" { 1.0 } else if key=="M" { height/2.0 } else { height-1.0 }
         target=p.page.source_of(p.page.place_at(0.0,y) ?? { return true })
     } else {
