@@ -43,9 +43,10 @@ fn config_home(override:str,xdg:str,home:str) -> str {
     std.path.join(home,".config/simplemd-blood")
 }
 
-priv fn profile_path() -> str needs { std.sys.Env } {
-    config_home(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? "",
-        std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "",std.sys.Env.var_non_empty("HOME") ?? "/tmp")
+priv fn profile_path() -> str needs { std.sys.Env, Mac } {
+    config_home(host_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOME") ?? ""),
+        host_path(std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? ""),
+        host_path(std.sys.Env.var_non_empty("HOME") ?? "/tmp"))
 }
 
 // Export uses the same schema without starting a watch or creating a profile.
@@ -81,10 +82,14 @@ pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac } {
         if key == "sidebar" { s.sidebar = std.num.clamp((std.num.parse_f64(value) ?? 244.0).to_f32(),172.0,420.0) }
         if key=="section" { s.section=std.num.min(3u64,std.num.parse_u64(value) ?? 0).to_u32() }
         if key == "window" { s.frame=saved_frame(value) }
-        if key == "pin" && s.pins.len() < 100 && value.starts_with("/") && !value.contains("\u{0}") && !s.pins.contains(value) { s.pins.push(value.clone()) }
+        if key == "pin" && s.pins.len() < 100 {
+            let pin_path = host_path(value)
+            if pin_path.starts_with("/") && !pin_path.contains("\u{0}") && !s.pins.contains(pin_path) { s.pins.push(pin_path) }
+        }
         if key=="recent" {
             let (offset,rest)=cut(value,' ')
-            let (line,path)=cut(rest,' ')
+            let (line,raw_path)=cut(rest,' ')
+            let path=host_path(raw_path)
             if !path.starts_with("/") || path.contains("\u{0}") || path.contains("\r") || !path_fits(path) { continue }
             let place=std.num.parse_u64(offset) ?? { continue }
             let down=std.num.parse_f64(line) ?? { continue }

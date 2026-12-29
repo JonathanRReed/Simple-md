@@ -3,6 +3,44 @@ namespace app
 
 priv fn number(s: str, otherwise: f64) -> f64 { std.num.parse_f64(s) ?? otherwise }
 
+// External paths must be absolute. Never turn a relative URL or recent
+// into a path under the current working directory.
+fn external_path(here: str, raw: str) -> str {
+    if here.len()>=3 && here.byte(1)==58 && here.byte(2)==47 {
+        let path=raw.replace("\\","/")
+        if path.len()>=4 && path.starts_with("/") && path.byte(2)==58 { path=path[1..path.len()].clone() }
+        if !path.starts_with("/") && !(path.len()>=3 && path.byte(1)==58 && path.byte(2)==47) { return "" }
+        return absolute_path(here,path)
+    }
+    raw.clone()
+}
+
+fn host_directory() -> str needs { Mac } {
+    let buf: [u8;4096] = [0;4096]
+    let n = Mac.cwd(mut buf)
+    std.text.from_utf8_lossy(buf[0..n])
+}
+
+fn host_path(path: str) -> str needs { Mac } {
+    if path == "" { return "" }
+    let here = host_directory()
+    if here.len() >= 3 && here.byte(1) == 58 && here.byte(2) == 47 {
+        if path.contains("\\") || (path.len() >= 2 && path.byte(1) == 58) {
+            return absolute_path(here, path)
+        }
+    }
+    path.clone()
+}
+
+priv fn host_abs(path: str) -> str needs { Mac } {
+    if path == "" { return "" }
+    let here = host_directory()
+    if here.len() >= 3 && here.byte(1) == 58 && here.byte(2) == 47 {
+        return absolute_path(here, path)
+    }
+    path.clone()
+}
+
 priv fn render_job(args: [str]) -> Option<RenderJob> {
     let job = RenderJob { file: "", out: "" }
     let i: u64 = 1
@@ -41,7 +79,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         if first == "--headless-render" && args.len() >= 4 && (args[3] == "--pdf" || args[3] == "--html") {
             provide { Bell, Mac, store.Native, store.Mac } {
-                return render_output(args[1],args[2],args[3] == "--html")?
+                return render_output(host_abs(args[1]),host_abs(args[2]),args[3] == "--html")?
             }
         }
         if first == "--headless-render" {
@@ -49,7 +87,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
                 return 1
             }
-            provide { Bell } { return render_page(job)? }
+            provide { Bell, Mac } {
+                job.file = host_abs(job.file)
+                job.out = host_abs(job.out)
+                if job.beside != "" { job.beside = host_abs(job.beside) }
+                if job.previous != "" { job.previous = host_abs(job.previous) }
+                for i in 0..job.tabs.len() { job.tabs[i] = host_abs(job.tabs[i]) }
+                return render_page(job)?
+            }
         }
         let steps: Option<str> = .None
         let window = first == "--window-drive"
@@ -111,7 +156,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0
     let io = session.Pool.new()
-    let guard = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? ""
+    let guard = host_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? "")
     scope {
         let one = fork { work(jobs, news) }
         let settings = read_settings()
@@ -124,7 +169,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             d.office.associations.native=true
             d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000)
         }
-        d.office.home=std.sys.Env.var_non_empty("HOME") ?? ""
+        d.office.home=host_path(std.sys.Env.var_non_empty("HOME") ?? "")
         if !d.office.settings.imported && d.office.settings.issue=="" &&
             std.sys.Env.var_non_empty("SMD_USER_DATA").is_none() && (d.office.associations.native ||
             (d.office.headless && guard.ends_with("/import-proof") && guard==d.office.home)) {
@@ -138,12 +183,12 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         if guard.starts_with("/") && guard != "/" {
             d.office.guard = guard.clone()
             if d.office.headless {
-                let first=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_OPEN") ?? ""
-                let during=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_DURING_OPEN") ?? ""
+                let first=host_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_OPEN") ?? "")
+                let during=host_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_DURING_OPEN") ?? "")
                 if first!="" && Mac.allowed(guard,first)!=0 && (during=="" || Mac.allowed(guard,during)!=0) {
                     Mac.test_open(first,during)
                 }
-                d.office.held_pin=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOLD_PIN") ?? ""
+                d.office.held_pin=host_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOLD_PIN") ?? "")
             }
             d.office.logs = "$guard/.drafts"
         } else if steps is .None && guard == "" {

@@ -861,7 +861,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             !p.picker.docked && !p.outline.open
         if folder!=p.folder_button { p.folder_button=folder; p.dirty=true }
         if visible && !d.office.headless && (returning || p.dirty || p.needs_fit) {
-            let mode=if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
+            let mode=if p.source_view.is_some() { 3u32 } else if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
             Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }))
         }
         if visible && (returning || p.dirty) {
@@ -948,22 +948,25 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
+        out.inspectable=d.panes[k].can_inspect()
+        out.inspecting=d.panes[k].source_view.is_some()
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)
         out.watch = !d.panes[k].part && d.panes[k].path != "" && d.panes[k].editor.client == 0 && (!d.panes[k].editor.active || d.panes[k].editor.clean || out.locked)
-        out.pinned = d.panes[k].pinned
+        out.pinned = d.panes[d.focused_tab(k)].pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""
         out.pattern = d.panes[k].find.pattern
         out.source = d.panes[k].editor.client != 0 && !d.panes[k].editor.live
         out.preview = d.panes[k].editor.split && !d.panes[k].part
         out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
-        if out.reader && d.panes[k].page.fence() is .Some(at) {
+        let reader: view page.Page = if d.panes[k].split.focused { d.panes[k].split.right[0] } else { d.panes[k].page }
+        if out.reader && reader.fence() is .Some(at) {
             out.fence = true
-            out.wrapped = d.panes[k].page.room.wrapped.contains(at)
+            out.wrapped = reader.room.wrapped.contains(at)
         }
-        if out.reader && d.panes[k].page.table_choice() is .Some(table) {
+        if out.reader && reader.table_choice() is .Some(table) {
             out.table = true
             out.sortable = !table.labels.is_empty()
         }
@@ -983,9 +986,17 @@ fn Office.remember_closed(mut o: Office, path: str) {
 
 fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHost, Mac } {
     if tag == COPY_PATH || tag == RELATIVE_PATH {
-        let path = d.panes[k].path.clone()
+        let j=if d.panes[k].split.focused { d.pane_of(d.panes[k].split.id,0) ?? { return true } } else { k }
+        let path = d.panes[j].path.clone()
         if path == "" { return true }
-        if tag == COPY_PATH { d.panes[k].put_away(mut d.office,path) }
+        if tag == COPY_PATH {
+            let here=host_directory()
+            if here.len()>=3 && here.byte(1)==58 && here.byte(2)==47 && path.starts_with("/") {
+                path=path.replace("/","\\")
+                path="${here[0..2]}$path"
+            }
+            d.panes[k].put_away(mut d.office,path)
+        }
         else {
             let bytes = Vec.filled<u8>(4096,0)
             let n = Mac.relative(path,mut bytes)

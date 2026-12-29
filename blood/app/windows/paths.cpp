@@ -2,11 +2,11 @@
 #include <atomic>
 
 extern "C" u32 sm_allowed(const u8 *root, size_t n, const u8 *name, size_t m) {
-    auto file = wide(name, m);
+    auto file = same_volume(wide(name, m));
     auto pos = file.rfind('/');
-    if (!local(file) || !pos || pos + 1 == file.size() || file.substr(pos) == L"/." || file.substr(pos) == L"/..")
+    if (file.empty() || !pos || pos + 1 == file.size() || file.substr(pos) == L"/." || file.substr(pos) == L"/..")
         return 0;
-    auto base = directory(wide(root, n)), parent = directory(file.substr(0, pos));
+    auto base = directory(same_volume(wide(root, n))), parent = directory(file.substr(0, pos));
     return base.size() > 3 && (parent == base || parent.find(base + L"/") == 0);
 }
 extern "C" u64 smt_real_folder(const u8 *folder, u64 n, u8 *out, u64 cap) {
@@ -109,8 +109,7 @@ extern "C" int32_t sm_stdin_chunk(u8 *out, size_t cap) {
 extern "C" u64 sm_relative(const u8 *path, size_t n, u8 *out, size_t cap) {
     auto file = wide(path, n);
     if (!local(file)) return 0;
-    const char *guard = getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
-    auto limit = guard ? wide(guard, strlen(guard)) : wstring{};
+    auto limit = env_local(L"SIMPLEMD_BLOOD_EDIT_ONLY");
     for (auto pos = file.rfind('/'); pos; pos = file.rfind('/', pos - 1)) {
         auto folder = file.substr(0, pos);
         DWORD a = GetFileAttributesW((folder + L"/.git").c_str());
@@ -122,7 +121,10 @@ extern "C" u64 sm_relative(const u8 *path, size_t n, u8 *out, size_t cap) {
 }
 extern "C" u64 sm_file_url(const u8 *data, size_t n, u8 *out, size_t cap) {
     if (!local(wide(data,n))) return 0;
-    string url = "file://";
+    wchar_t cwd[32768];
+    auto len = GetCurrentDirectoryW(32768,cwd);
+    if (len<3 || len>=32768 || cwd[1]!=L':') return 0;
+    string url = "file:///" + utf8(cwd,2);
     static const char digits[] = "0123456789ABCDEF";
     for (size_t i = 0; i < n; ++i) {
         int c = data[i];

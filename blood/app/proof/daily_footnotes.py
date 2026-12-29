@@ -2,6 +2,10 @@
 from drive_cases import prove, source
 
 cases = []
+for i,(raw,ordinal) in enumerate([("- [ ] only\n",1),("- not a task [ ]\n",0)]):
+    for mode in (50,59):
+        cases.append((f"absent{i}-{mode}",[raw],[f"menu {mode}",f"task-count {ordinal}",
+            f"no-task {ordinal}","no-task 999999",source(raw)]))
 for i, (raw, order) in enumerate([
     ("Reference[^n].\n\n[^n]: - [ ] footnote-task\n\n- [ ] ordinary-task\n",
      ["ordinary-task", "footnote-task"]),

@@ -16,6 +16,7 @@ fn Pane.park(mut p: Pane) needs { Mac, ui.WindowHost } {
     p.tab_focus=0
     p.divider_focus=false
     p.split.adjust=false
+    p.split.switched=false
     p.split.dragging=false
     p.selected = false
     p.suspended = true
@@ -236,7 +237,7 @@ fn Desk.tab_order(mut d: Desk, k: u64, tag: i32) needs { ui.WindowHost, Mac, pag
             d.panes[k].tab_changed = true
             d.panes.swap(group[at],group[j])
         }
-        DETACH => if n>1 { d.move_tab(k,0,0) }
+        DETACH => if n>1 { d.move_tab(group[at],0,0) }
         MERGE => {
             let selected = d.panes[k].id
             let others: Vec<u64> = []

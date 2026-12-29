@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(dir=Path("build").resolve()) as tmp:
     body = ("Walking along the river. "*20+"\n\n")*600
     assert len(body)>250000
     for suffix in ("md","mdx"):
-        check("Harbor."+suffix,body,"live-wrapped\ntype x\nlive-wrapped\nmenu 54\nlive-wrapped")
+        check("Harbor."+suffix,body,"live-rendered\nlive-wrapped\ntype x\nlive-rendered\nlive-wrapped\nmenu 54\nlive-rendered\nlive-wrapped")
     check("Nested.mdx","<Box>"*129+"child"+"</Box>"*129,
           "drawn-block Nested MDX shown as source")
-    print("Live stayed on above 250,000 characters through typing and undo. Excess depth showed a diagnostic.")
+    print("Live kept rendering and wrapping above 250,000 characters through typing and undo. Excess depth showed a diagnostic.")

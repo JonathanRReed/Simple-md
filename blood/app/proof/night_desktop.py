@@ -26,8 +26,9 @@ with tempfile.TemporaryDirectory() as tmp:
         (root/sub/"draft").mkdir(parents=True)
         (root/sub/"draft"/"Plan.md").write_text(sub)
     state="".join(f"recent = 0 0 {root}/{sub}/draft/Plan.md\n" for sub in ("one","two"))
-    linux=sys.platform=="linux" and not os.getenv("SIMPLEMD_WINE_CLI")
-    if sys.platform=="linux":
+    win=sys.platform=="win32" or bool(os.getenv("SIMPLEMD_WINE_CLI"))
+    linux=sys.platform=="linux" and not win
+    if sys.platform=="linux" or win:
         # Keep the Cocoa rows below. Check the menu actually offered by each port.
         tray=[] if not linux else [
             "native-row 2 0 97 Settings…","native-row 2 1 2 New Window","native-row 2 2 3 New File","native-row 2 3 1 Open…",

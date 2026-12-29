@@ -532,7 +532,7 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         }
         if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
-        if (tag == 37 || tag == 181 || tag == 182) i.hidden = enabled == 2;
+        if (tag == 37 || tag == 181 || tag == 182 || tag == 312) i.hidden = enabled == 2;
         i.enabled = enabled == 1;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }

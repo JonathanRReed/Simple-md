@@ -1,14 +1,16 @@
 """Launch a file beside inactive pins. A duplicate path must keep the original edit."""
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from fixtures import desk_path, unreadable
 import time
 
 assert os.environ["MAC_SLOT_HELD"]
 build=Path(__file__).resolve().parents[2]/"build"
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp, ExitStack() as files:
     root=Path(tmp).resolve()
     home=root/"profile"
     home.mkdir()
@@ -18,7 +20,8 @@ with tempfile.TemporaryDirectory() as tmp:
     link=root/"Other.md"
     link.symlink_to(paths[0])
     unavailable=root/"Unavailable.md"
-    unavailable.touch(mode=0)
+    unavailable.touch()
+    files.enter_context(unreadable(unavailable))
     steps=root/"steps"
 
     def check(state,actions,launch=True):
@@ -52,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "menu 38","source-bytes West","in-read"])
     check("",[f"open {paths[2]}","menu 39",f"open {paths[1]}","menu 39","menu 7","quit?"])
     saved=(home/"state").read_text()
-    assert [line for line in saved.splitlines() if line.startswith("pin = ")]==[f"pin = {paths[2]}",f"pin = {paths[1]}"]
+    assert [line for line in saved.splitlines() if line.startswith("pin = ")]==[f"pin = {desk_path(paths[2])}",f"pin = {desk_path(paths[1])}"]
     check(saved,["source-bytes North","sleeping-pins East.md|West.md","menu 194","choices East.md|West.md|North.md"])
     (home/"state").write_text(state)
     barrier=root/"ready.png"

@@ -62,7 +62,8 @@ static wstring read_value(const wstring &key,const wchar_t *name) {
     return value;
 }
 int main() {
-    assert(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version"));
+    bool wine=GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version")!=nullptr;
+    assert(wine || getenv("SIMPLEMD_BLOOD_TEST_SERVICES"));
     HKEY scratch;
     DWORD created;
     auto root=L"Software\\SimpleMDBloodTest-"+std::to_wstring(GetCurrentProcessId());

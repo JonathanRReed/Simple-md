@@ -71,8 +71,19 @@ void sm_start(u32 testing) {
 bool sm_private_pictures() { return offscreen || getenv("SIMPLEMD_BLOOD_HOME") || getenv("SIMPLEMD_BLOOD_EDIT_ONLY"); }
 void sm_wake() { SetEvent(bell); }
 void sm_pump(double seconds) {
-    if (seconds > 0)
-        Sleep(seconds * 1000);
+    if (seconds <= 0) return;
+    // On Windows Sleep(1) and Sleep(10) can both take a full 15.6 ms tick.
+    // Keep the offscreen driver's requested waits without changing system resolution.
+    if (offscreen) {
+        static HANDLE timer = CreateWaitableTimerExW(nullptr,nullptr,0x2 /* HIGH_RESOLUTION */,TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -LONGLONG(seconds * 10000000);
+        if (timer && SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE)) {
+            WaitForSingleObject(timer,INFINITE);
+            return;
+        }
+    }
+    Sleep(seconds * 1000);
 }
 u64 sm_key() { return active; }
 

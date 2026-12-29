@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from fixtures import desk_path
 import time
 
 assert os.environ["MAC_SLOT_HELD"]
@@ -17,10 +18,10 @@ with tempfile.TemporaryDirectory() as tmp:
     steps=root/"steps"
     env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu")
     start=folder/"Start.md"
-    start.write_text("[Further](Trip.md#west%2Dpier)\n\nHere")
+    start.write_text("[Further](Trip.md#west%2Dpier)\n\nHere",newline="")
     trip=folder/"Trip.md"
     body="# North\n\n"+"Across.\n\n"*100+"## West Pier\n\n"+"Shore.\n\n"*100+"# Last\n\n"+"Cloud.\n\n"*60
-    trip.write_text(body)
+    trip.write_text(body,newline="")
     older=root/"Old.md"
     older.write_text("Old")
     legacy=root/"Legacy.md"
@@ -34,8 +35,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     history=f"recent = 0 0 {legacy}\nrecent = 0 0 {older}\nopened = 5\nrecent = 0 0 relative.md\nopened = 100\nrecent = 0 0 {trip}\nopened = 10\nrecent = 0 0 {older}\nopened = 4\n"
     check([start],"menu 35","choices Start.md|Trip.md|Old.md|Legacy.md","key 27 0","menu 7","quit?",history=history)
-    assert str(legacy) in state.read_text() and str(legacy)+"\nopened =" not in state.read_text()
-    assert state.read_text().count(str(older))==1 and "opened = 5\n" in state.read_text()
+    assert desk_path(legacy) in state.read_text() and desk_path(legacy)+"\nopened =" not in state.read_text()
+    assert state.read_text().count(desk_path(older))==1 and "opened = 5\n" in state.read_text()
     check([start],"menu 6","menu 7","quit?",history=history)
     assert "recent =" not in state.read_text()
     place=f"recent = {body.index('# Last')} 0 {trip}\n"

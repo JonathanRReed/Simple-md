@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import struct
 import subprocess
 import sys
 import zipfile
@@ -17,6 +18,23 @@ assert "pei-x86-64" in info and "(Windows GUI)" in info
 assert "PerMonitorV2".encode() in image
 assert (version["CFBundleShortVersionString"]+"."+version["CFBundleVersion"]).encode("utf-16le") in image
 assert all(re.search(r"^\w+   Entry: ID: 0x%06x," % i, info, re.M) for i in (3,14,16,24))
+# Verify PE64 base relocations contain no bogus 32-bit HIGHLOW entries (which
+# corrupt TLS SECREL offsets under real Windows ASLR).
+pe = struct.unpack_from("<I", image, 0x3C)[0]
+nsec, opt_sz = struct.unpack_from("<H", image, pe + 6)[0], struct.unpack_from("<H", image, pe + 20)[0]
+opt = pe + 24
+rel_rva, rel_sz = struct.unpack_from("<II", image, opt + 112 + 5 * 8)
+assert rel_rva and rel_sz
+secs = [struct.unpack_from("<8sIIIIIIHHI", image, opt + opt_sz + i * 40) for i in range(nsec)]
+rel_off = next(s[4] + (rel_rva - s[2]) for s in secs if s[2] <= rel_rva < s[2] + max(s[1], s[3]))
+pos = rel_off
+while pos < rel_off + rel_sz:
+    prva, bsz = struct.unpack_from("<II", image, pos)
+    assert bsz >= 8 and pos + bsz <= rel_off + rel_sz
+    for k in range((bsz - 8) // 2):
+        rt = struct.unpack_from("<H", image, pos + 8 + k * 2)[0] >> 12
+        assert rt in (0, 10), f"unexpected PE64 base relocation type {rt} at page 0x{prva:x}"
+    pos += bsz
 imports = re.findall(r"DLL Name: (.+)",info)
 system = """advapi32 bcrypt comdlg32 crypt32 dwmapi dwrite gdi32 gdiplus imm32 iphlpapi kernel32 msvcrt ole32
 oleaut32 shell32 shlwapi api-ms-win-core-synch-l1-2-0 user32 ws2_32""".split()

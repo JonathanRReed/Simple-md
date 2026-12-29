@@ -61,6 +61,15 @@ extern "C" u64 sm_region(u8 *out, size_t cap) {
     int n = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SISO3166CTRYNAME, region, 8);
     return n == 3 ? copy_bytes(utf8(region,2),out,cap) : 0;
 }
+// Locale lookup also accepts syntactically valid, unassigned tags. Require
+// a language present in the system locale list before normalizing the tag.
+static BOOL CALLBACK find_language(LPWSTR locale, DWORD, LPARAM param) {
+    auto &language = *reinterpret_cast<wstring *>(param);
+    size_t n = language.size();
+    if (_wcsnicmp(locale,language.c_str(),n) || (locale[n] && locale[n]!=L'-')) return TRUE;
+    language.clear();
+    return FALSE;
+}
 extern "C" u64 sm_language(const u8 *raw, size_t n, u8 *out, size_t cap) {
     auto value = wide(raw,n);
     if (value.empty() || value.size() > 64) return 0;
@@ -68,6 +77,10 @@ extern "C" u64 sm_language(const u8 *raw, size_t n, u8 *out, size_t cap) {
     if (ext != wstring::npos) value.resize(ext);
     if (value.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-") != wstring::npos)
         return 0;
+    auto language = value.substr(0,value.find(L'-'));
+    if (language.empty()) return 0;
+    EnumSystemLocalesEx(find_language,LOCALE_WINDOWS,reinterpret_cast<LPARAM>(&language),nullptr);
+    if (!language.empty()) return 0;
     wchar_t name[LOCALE_NAME_MAX_LENGTH];
     int count = GetLocaleInfoEx(value.c_str(), LOCALE_SNAME, name, LOCALE_NAME_MAX_LENGTH);
     if (count < 2) return 0;
