@@ -72,4 +72,18 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([exe,cert,url,public,str(system),str(result)],check=True,timeout=4)
         assert requests[0][0]=="/feed" and all(headers=={"Host","Accept"} for _,headers in requests),requests
         assert len(requests)==(2 if result in (4,11) or mode=="redirect-file" else 1)
+    # Run simultaneous readers of one profile through the real Linux worker.
+    client = folder/"linux-client"
+    flags = subprocess.check_output(["pkg-config","--cflags","--libs","gtk+-3.0","poppler-glib"],text=True).split()
+    subprocess.run(["clang","-Werror","-O2","-ffunction-sections","-fdata-sections","-Wl,--gc-sections",
+                    "packaging/linux-check.c","-o",client,*flags,"-lm","-licui18n","-licuuc"],check=True)
+    mode = "good"
+    requests = []
+    args = [client,cert,url,public,folder]
+    readers = [subprocess.Popen([*args,"0"]) for _ in range(8)]
+    assert sorted(p.wait(timeout=6) for p in readers)==[0]+[2]*7
+    assert len(requests)==1
+    subprocess.run([*args,"1"],timeout=6,check=True)
+    assert len(requests)==2 and all(path=="/feed" for path,_ in requests)
+    print("Eight readers shared one automatic check. A manual check fetched only the feed.")
     origin.shutdown()

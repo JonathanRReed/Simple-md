@@ -19,6 +19,8 @@ with candidate(mirror) as stage:
         assert source.count(old)==1
         path.write_text(source.replace(old,new))
 
+    # A future configured build must still use the inert native functions.
+    (stage/"app/shared/update_config.h").write_text("")
     # Allow this instrumented build's headless driver through the production
     # eligibility gate. Keep the actual command, settlement and cleanup code.
     patch("main.blood","d.office.testing = window","""d.office.testing = window

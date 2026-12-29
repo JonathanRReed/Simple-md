@@ -5,7 +5,7 @@ options=(-DSM_UPDATE_ROOT='"https://example.invalid"' -DSM_UPDATE_KEY='""' -DSM_
 if grep -q '^#define SM_UPDATE_ROOT ' app/shared/update_config.h; then
     version=$(python3 -c 'import plistlib; print(plistlib.load(open("app/Info.plist","rb"))["CFBundleShortVersionString"])')
     grep -Fxq "#define SM_UPDATE_VERSION \"$version\"" app/shared/update_config.h
-    options=()
+    options=(-DSM_CONFIGURED=1)
 fi
 case "$1" in
     linux)
