@@ -638,3 +638,66 @@ repeats on the final probe after the paired renders ranged from
 8,375 to 10,209 ns with a median p95 of 8,916 ns. This probe covers
 replacement and incremental parsing. The parser source did not change.
 These runs cannot establish zero overhead in the editor or reader.
+
+## Reading inside a project
+
+On December 29 I compared the joined base at 63643fa2 with the
+reader at 681f9e26. Together the two development sets went from
+29 complete pages to 52 out of 80 when opened inside their projects.
+The frozen reader kept **28 of 50** new pages across ten other projects.
+I ran those pages once. I counted 21 misses against the reader and
+attributed one to a gated panel that needs the site. Its ID was the
+only local reference I found. I didn't verify the service response.
+
+| Development files | Base alone | Base in project | Final alone | Final in project |
+| --- | ---: | ---: | ---: | ---: |
+| Original 30 | 13 | 15 | 14 | 19 |
+| Previous 50 | 14 | 14 | 26 | 33 |
+
+[The project report](MDX-PROJECTS.md) gives the selection rule, rows,
+test results and costs. On Linux, 5 MB MDX page edits took 9.57
+microseconds at p95, down from 20.58. Median opening work went from
+17.37 to 14.87 ms. Ordinary Markdown opening rose slightly. I also
+held a file read until the reader drew the first screen.
+
+### What the reader can show
+
+The page goes to the reader before the worker reads imports. Local
+Markdown and MDX can supply sections or snippets. The worker reads
+a quoted `@include` on its own line and checks known snippet folders.
+It resolves explicit parent paths for Markdown and components only
+inside a recognized project. Git and Astro markers can establish that
+boundary. A package manifest alone cannot. The file service refuses
+symlinks below the root. A document gets four levels and 24 attempts,
+up to 128 KiB per file and 512 KiB for input and preview text.
+
+The reader can substitute quoted props and children into a single
+plain markup return from a local JSX or TSX component. A simple demo
+can show its named source as code. Calls, state, event handlers and
+other logic leave a caption. Component source has a 32 KiB limit.
+Complete literal property arrays, local JSON and simple exported
+TypeScript types or interfaces can supply a table. No import goes
+to the network and the reader runs no document code.
+
+The reader also keeps backtick constants, metadata headings, named
+code tabs, the type of a banner and labels on imported fences.
+Pictures can come from the site's public and static folders. Some
+Astro components, root-relative snippet imports, code captions and
+generated API sections still lose content.
+
+### Pictures and READMEs
+
+The local picture folder is `~/.t3/projects/simple-md-blood/pictures/mdx-pages/`.
+[REPORT.md](/Users/jonathanreed/.t3/projects/simple-md-blood/pictures/mdx-pages/REPORT.md)
+covers the single-file comparison and all 22 list and 11 alignment
+decisions against github.com. [projects/REPORT.md](/Users/jonathanreed/.t3/projects/simple-md-blood/pictures/mdx-pages/projects/REPORT.md)
+links 20 more before and after pairs in light and dark. The pictures
+stay outside this branch.
+
+List kind, nesting, start number and item count agree on all 60 READMEs.
+The joined version already had that list result. Six alignment counts
+still differ, down from eight. Vue has an empty centered paragraph.
+Rust, Helix, React Router and webpack center groups that Blood handles
+as separate blocks. Blood ignores the center attribute on fzf's inline
+kbd. Table alignment agrees in the compared cells. Right-aligned
+pictures still take their own line.
