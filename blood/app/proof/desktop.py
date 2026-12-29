@@ -176,7 +176,14 @@ def exercise(path,second,config,log):
     found=picture("10-find")
     changed(tabs,found,1200)
     key("Return")
-    changed(found,picture("11-next-match"),40)
+    advanced=picture("11-next-match")
+    # Find changes the number and moves the highlight. When both matches
+    # fit, the viewport stays still and the two highlight colours are close.
+    diff=ImageChops.difference(found,advanced).convert("L")
+    top=round((72 if win else 106)*scale)
+    bar=diff.crop((round((width-256)*scale),top-round(40*scale),diff.width,top))
+    page=diff.crop((0,top,diff.width,diff.height))
+    assert sum(bar.histogram()[22:])>5 and sum(page.histogram()[3:])>100, "Find did not advance"
     key("Escape")
     key("ctrl","comma")
     settings=picture("12-settings")

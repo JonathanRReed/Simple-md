@@ -61,7 +61,10 @@ extern "C" void unavailable(const char *);
 #include "folders.inc"
 #include "services.inc"
 extern "C" {
-void unavailable(const char *what) { fprintf(stderr, "%s isn't available on Windows yet.\n", what); }
+void unavailable(const char *what) {
+    fprintf(stderr, "%s isn't available on Windows yet.\n", what);
+    fflush(stderr);
+}
 void sm_start(u32 testing) {
     timing = getenv("SIMPLEMD_WINE_TIMING") != nullptr;
     trace = getenv("SIMPLEMD_WINE_TRACE") != nullptr;
@@ -180,7 +183,7 @@ void present(u64 host) {
     if (timing && s) s->submitted = blood_ui_now_ns();
     if (s && s->hwnd) {
         InvalidateRect(s->hwnd, nullptr, FALSE);
-        if (s->initial_show) {
+        if (s->initial_show && !s->pixels.empty()) {
             s->initial_show = false;
             ShowWindow(s->hwnd, SW_SHOW);
             UpdateWindow(s->hwnd);
