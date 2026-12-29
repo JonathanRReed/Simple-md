@@ -113,6 +113,50 @@ static int test_drive_root_elsewhere(void) {
     return 0;
 }
 
+static int test_case_rename_short_path(void) {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH) return 1;
+    wchar_t dir[MAX_PATH];
+    swprintf(dir, MAX_PATH, L"%lssmd long folder %08lx", tmp, (unsigned long)(smd_nonce() & 0xFFFFFFFFULL));
+    if (!CreateDirectoryW(dir, NULL)) return 1;
+    wchar_t short_dir[MAX_PATH];
+    DWORD sn = GetShortPathNameW(dir, short_dir, MAX_PATH);
+    if (!sn || sn >= MAX_PATH) wcscpy(short_dir, dir);
+    wchar_t wsrc[MAX_PATH], wdst[MAX_PATH];
+    swprintf(wsrc, MAX_PATH, L"%ls\\before.md", dir);
+    swprintf(wdst, MAX_PATH, L"%ls\\Before.md", short_dir);
+    char src[1024], dst[1024];
+    WideCharToMultiByte(CP_UTF8, 0, wsrc, -1, src, sizeof src, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, wdst, -1, dst, sizeof dst, NULL, NULL);
+    for (int i = 0; src[i]; i++) if (src[i] == '\\') src[i] = '/';
+    for (int i = 0; dst[i]; i++) if (dst[i] == '\\') dst[i] = '/';
+
+    int cfd = smd_create(src, strlen(src));
+    if (cfd < 0) { RemoveDirectoryW(dir); fprintf(stderr, "FAIL case_rename_short_path: create=%d\n", cfd); return 1; }
+    smd_write(cfd, "abc", 3);
+    smd_flush(cfd);
+    smd_close(cfd);
+
+    int rc = smd_publish(src, strlen(src), dst, strlen(dst), 0);
+    Identity id;
+    char target[4096] = {0};
+    int rfd = rc == 0 ? smd_reader(dst, strlen(dst), 1, &id, target, sizeof target) : -1;
+    if (rfd >= 0) smd_close(rfd);
+    DeleteFileW(wdst);
+    DeleteFileW(wsrc);
+    RemoveDirectoryW(dir);
+
+    size_t tlen = strlen(target);
+    int ended = tlen >= 10 && strcmp(target + tlen - 10, "/Before.md") == 0;
+    if (rc != 0 || rfd < 0 || !ended) {
+        fprintf(stderr, "FAIL case_rename_short_path: rc=%d rfd=%d target='%s'\n", rc, rfd, target);
+        return 1;
+    }
+    printf("PASS case_rename_short_path\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--publish-loop") == 0) {
         char c;
@@ -126,5 +170,6 @@ int main(int argc, char **argv) {
     int failed = 0;
     failed += test_drive_root_elsewhere();
     failed += test_remove_readonly_held();
+    failed += test_case_rename_short_path();
     return failed ? 1 : 0;
 }
