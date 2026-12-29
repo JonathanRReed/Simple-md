@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run Windows store and session tests, forced stops, and random mixed work.
 
+A failure does not stop the rest. The end names every part that failed, and the exit code is 1.
+
 Works natively on Windows (e.g. GitHub windows-latest) and under Wine on Linux.
 Run from blood/:
     python3 -B windows/saving-proofs.py [STOPS] [--dir DIR] [--exe APP_EXE]
@@ -15,11 +17,31 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
+
+
+failures = []
+
+
+def part(label, work):
+    """Run one part to its end or its first error, and go on with the next."""
+    print(f"=== {label} ===", flush=True)
+    try:
+        work()
+    except Exception as e:
+        if isinstance(e, subprocess.CalledProcessError):
+            why = f"exit code {e.returncode}"
+        elif isinstance(e, subprocess.TimeoutExpired):
+            why = f"not finished after {e.timeout} s"
+        else:
+            traceback.print_exc()
+            why = repr(e)[:300]
+        failures.append(f"{label}: {why}")
+        print(f"FAILED {failures[-1]}", flush=True)
 
 
 def run_cmd(cmd, cwd, env, timeout=1800, label=""):
-    print(f"=== {label or ' '.join(map(str, cmd))} ===", flush=True)
-    subprocess.run(cmd, cwd=cwd, env=env, check=True, timeout=timeout)
+    part(label or " ".join(map(str, cmd)), lambda: subprocess.run(cmd, cwd=cwd, env=env, check=True, timeout=timeout))
 
 
 def win_path(p: Path, use_wine: bool) -> str:
@@ -31,7 +53,6 @@ def win_path(p: Path, use_wine: bool) -> str:
 
 def run_attack(bench_cmd, use_wine: bool, rounds: int = 3200, seed: int = 1223):
     """Run 60 interrupt-kill cycles (240 kills) and concurrent external-writer races."""
-    print(f"=== Interrupt kills (240) and concurrent races ({rounds}, seed={seed}) ===", flush=True)
     rng = random.Random(seed)
 
     def kill_once(root: Path, op: str, delay: float = 0.0):
@@ -178,7 +199,8 @@ def main():
     run_cmd([*prefix, str(bench_exe), str(args.stops)], cwd=blood, env=env, timeout=max(600, args.stops), label=f"{args.stops} forced TerminateProcess stops")
     if not use_wine:
         run_cmd([sys.executable, "-B", str(blood / "pkg/store/bench/concurrent_lock.py"), str(bench_exe), "2000"], cwd=blood, env=env, timeout=600, label="2,000 concurrent folder-lock rounds (threads + processes + TerminateProcess while locked)")
-    run_attack([*prefix, str(bench_exe)], use_wine=use_wine, rounds=args.races, seed=args.seed)
+    part(f"Interrupt kills (240) and concurrent races ({args.races}, seed={args.seed})",
+         lambda: run_attack([*prefix, str(bench_exe)], use_wine=use_wine, rounds=args.races, seed=args.seed))
 
     if args.exe:
         app_exe = Path(args.exe).resolve()
@@ -227,14 +249,19 @@ def main():
                 for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
                     penv = dict(env, WINE_MAP_STDERR="1") if proof == "rename_watch" else env
                     run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(wrap)], cwd=blood, env=penv, timeout=300, label=f"app proof {proof}")
+                run_cmd([sys.executable, "-B", str(blood / "windows/busy_file.py"), str(wrap), *prefix, str(bench_exe)], cwd=blood, env=env, timeout=120, label="a note another program holds open")
                 run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(wrap), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
         else:
             for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "stream_draft", "missing_reader", "only_copy", "written_back", "picture_flush", "typed_while_naming", "recovered_keep", "outside_cursor", "shared_note", "mixed_kills", "watch_profile", "watch_lock_parity", "watch_settle_parity", "watch_words_git_parity"):
                 # Starting a program is slow on Windows, so these two run fewer rounds than on Linux.
                 rounds = {"mixed_kills": ["24"], "shared_note": ["40"]}.get(proof, [])
                 run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(app_exe), *rounds], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
+            run_cmd([sys.executable, "-B", str(blood / "windows/busy_file.py"), str(app_exe), str(bench_exe)], cwd=blood, env=env, timeout=120, label="a note another program holds open")
             run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(app_exe), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
 
+    if failures:
+        print(f"{len(failures)} part(s) of the Windows saving proofs failed:", *failures, sep="\n  ", flush=True)
+        sys.exit(1)
     print(f"Windows saving proofs passed ({args.stops} forced stops, {args.races} races).", flush=True)
 
 
