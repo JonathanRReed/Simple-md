@@ -50,3 +50,29 @@ test "MDX import worker honors time deadline and detects cycles on case-insensit
         assert !in_stack(["docs/Trip.mdx"],"docs/trip.mdx") && in_stack(["docs/Trip.mdx"],"docs/Trip.mdx")
     }
 }
+
+test "late MDX imports never land in another, edited, missing or replaced document" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p=new_pane(1,ui.Window.headless(.Light),700.0,500.0,page.Theme.make(false,1.0))
+        let id=store.Identity { device:1,inode:42,size:100 }
+        let other=store.Identity { device:1,inode:99,size:100 }
+        p.turn=3
+        p.path="/site/doc.mdx"
+        p.ready=true
+        p.identity=.Some(id.clone())
+        assert p.accepts_imports(3,"/site/doc.mdx",id.clone())
+        assert !p.accepts_imports(2,"/site/doc.mdx",id.clone())
+        assert !p.accepts_imports(3,"/site/other.mdx",id.clone())
+        assert !p.accepts_imports(3,"/site/doc.mdx",other)
+        p.part=true
+        assert !p.accepts_imports(3,"/site/doc.mdx",id.clone())
+        p.part=false
+        p.editor.active=true
+        assert !p.accepts_imports(3,"/site/doc.mdx",id.clone())
+        p.editor.active=false
+        p.missing=true
+        assert !p.accepts_imports(3,"/site/doc.mdx",id.clone())
+    }
+}
