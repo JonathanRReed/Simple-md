@@ -1,14 +1,16 @@
 namespace diagram
 
 test "diagram.theme selects canvas and source overrides in both appearances" {
-    for name in ["base","forest","neutral","default","dark"] {
+    for name in ["base","forest","neutral","default","classic","neo","redux","redux-color","dark"] {
         let src = "---\nconfig:\n  theme: $name\n  themeVariables:\n    primaryColor: '#124578'\n---\nflowchart LR\nA --> B"
         for style in [mermaid.Style.dark(),mermaid.Style.light()] {
             let d = render(src,style,mermaid.HeadlessMeasure {})
             assert(d.error.is_empty())
             let .Rect { w,h,color:bg,.. } = d.scene.fills[0] else { assert(false)
                 return }
-            assert(w==d.scene.width && h==d.scene.height && (luminance(bg)<0.25)==(name=="dark"))
+            assert(w==d.scene.width && h==d.scene.height)
+            if luminance(style.surface)<0.25 { assert(bg==style.surface && luminance(bg)<0.25) }
+            else { assert((luminance(bg)<0.25)==(name=="dark")) }
             let .Rect { color:fill,.. } = d.scene.fills[2] else { assert(false)
                 return }
             assert(fill==color.from_rgba_u32(0x124578ff))

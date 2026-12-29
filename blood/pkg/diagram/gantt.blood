@@ -164,7 +164,7 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         cal.months=2
     }
     let step = calendar_step(cal,hi-lo)
-    if step==7.0 || cal.months>0 {
+    if step==7.0 || cal.months>0 || (step==2.0 && hi-lo>=12.0) {
         let gap = seq_width(display_date(cal,lo),m,st.font_pt)+10.0
         let interval = if cal.months>0 { 28.0*cal.months.to_f64() } else { step }
         span = std.num.max(span,std.num.min(1040.0,gap*((hi-lo)/interval).to_f32()))

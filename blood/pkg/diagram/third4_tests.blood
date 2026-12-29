@@ -48,3 +48,13 @@ test "diagram.box order minimizes unrelated crossings without changing message o
     assert(d.items[1].id!="B")
     drawn_words("sequenceDiagram\nloop test\nA->>B: Start;\nend;","Start")
 }
+
+test "diagram.dark canvas follows the page and two-day ticks fit" {
+    let st=mermaid.Style.dark()
+    st.font_pt=16.0
+    for body in ["gitGraph\ncommit id: \"Start\"","gantt\nPlan :2024-01-02, 17d","flowchart LR\nA --> B"] {
+        let d=render("---\nconfig:\n  theme: classic\n  themeVariables:\n    background: '#ffffff'\n---\n$body",st,mermaid.HeadlessMeasure {})
+        assert(d.line==0 && d.background==.Some(st.surface))
+        if d.kind=="gantt" { assert((d.scene.labels.filter { l => l.text.starts_with("2024-01-") }).len()==9) }
+    }
+}
