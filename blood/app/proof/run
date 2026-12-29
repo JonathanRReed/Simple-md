@@ -13,13 +13,19 @@ SIMPLEMD_BLOOD_HOME="$home/settings" "$1" --headless-drive "$home/steps" > "$out
 rm -rf "$home"
 [ "$UPDATE" ] && cp "$out/said.txt" "$here/expected.txt"
 expected="$here/expected.txt"
+if command -v cygpath >/dev/null; then
+    # DirectWrite wraps the first three matches onto different rows.
+    # Keep exact offsets before and after the two Find Next commands.
+    sed '10s/offset 940.0 /offset 775.0 /;11s/offset 940.0 /offset 1115.0 /' "$expected" >"$out/windows.txt"
+    expected="$out/windows.txt"
+fi
 if [ -n "$SIMPLEMD_WINE_CLI" ] || { [ "$(uname -s)" != Darwin ] && [ "$(uname -s)" != Linux ]; }; then
     # The heading lands at exactly 100% on both hosts (asserted in steps.in).
     # Its pixel offset depends on the installed prose font.
     for f in "$expected" "$out/said.txt"; do
         sed -E '/hover \[#last-part\]/s/offset [1-9][0-9]+\.[0-9]+ /offset end /' "$f" >"$out/$(basename "$f").positions"
     done
-    diff "$out/expected.txt.positions" "$out/said.txt.positions" || exit 1
+    diff "$out/$(basename "$expected").positions" "$out/said.txt.positions" || exit 1
 else
     diff "$expected" "$out/said.txt" || exit 1
 fi

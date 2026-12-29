@@ -64,7 +64,9 @@ source-bytes Open
             choices = "River 3.mdx|River 6.mdown|River 7.mkd|"
             if not extra: choices += "River 2.md|"
             steps.write_text(f"open {note}\nmenu 35\nkey 27 0\nmenu 35\ntype River\nchoices {choices}River 5.MARKDOWN")
-            result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=10)
+            # The earlier search opened River 2. Keep that recent out of both searches.
+            fresh = dict(env, SIMPLEMD_BLOOD_HOME=str(root/f"limit-{extra}"))
+            result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=fresh,capture_output=True,text=True,timeout=10)
             assert result.returncode==0,result.stderr[-500:]
         print("Index search after cancellation at 8 MiB and one byte over passed")
         sys.exit(0)
