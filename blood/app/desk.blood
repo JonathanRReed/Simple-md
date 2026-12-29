@@ -1315,7 +1315,7 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
     if !loading {
         let state = d.state()
         if first {
-            build_menus(d.office.logs != "")
+            build_menus(d.office.logs != "",d.office.settings.update.metadata)
             for pane in mut d.panes { pane.dirty=true }
         }
         if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # The disk image belongs on a disposable GitHub runner only.
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${RUNNER_OS:-} == macOS ]]
+[[ ${GITHUB_ACTIONS:-} == true && ${BLOOD_RUNNER:-} == github-hosted && ${RUNNER_OS:-} == macOS ]]
 cd build
 app="SimpleMD Blood.app"
 binary="$app/Contents/MacOS/simplemd-blood"
@@ -14,16 +14,30 @@ trap 'rm -rf "$tmp"' EXIT
 zip=SimpleMD-Blood.zip
 dmg=SimpleMD-Blood.dmg
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
+    umask 077
+    chain="$tmp/blood.keychain-db"
+    pass=$(openssl rand -hex 24)
+    security create-keychain -p "$pass" "$chain"
+    trap 'security delete-keychain "$chain"; rm -rf "$tmp"' EXIT
+    security unlock-keychain -p "$pass" "$chain"
+    printf %s "${BLOOD_DEVELOPER_ID_P12:?}" | base64 -D > "$tmp/identity.p12"
+    security import "$tmp/identity.p12" -k "$chain" -P "${BLOOD_P12_PASSWORD:?}" -T /usr/bin/codesign
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$chain" >/dev/null
+    printf %s "${BLOOD_NOTARY_KEY:?}" > "$tmp/notary.p8"
+    notarize() {
+        xcrun notarytool submit "$1" --key "$tmp/notary.p8" --key-id "${BLOOD_NOTARY_KEY_ID:?}" \
+            --issuer "${BLOOD_NOTARY_ISSUER:?}" --wait
+        xcrun stapler staple "$2"
+        xcrun stapler validate "$2"
+    }
     for file in "$app/Contents/Frameworks/libsodium.dylib" "$app/Contents/MacOS/Apply" "$app"; do
         if [[ -e "$file" ]]; then
-            codesign --force --timestamp --options runtime --sign "$BLOOD_SIGN_IDENTITY" "$file"
+            codesign --force --timestamp --options runtime --keychain "$chain" --sign "$BLOOD_SIGN_IDENTITY" "$file"
         fi
     done
     codesign --verify --strict "$app"
     ditto -c -k --keepParent "$app" "$tmp/app.zip"
-    xcrun notarytool submit "$tmp/app.zip" --keychain-profile "${BLOOD_NOTARY_PROFILE:?}" --wait
-    xcrun stapler staple "$app"
-    xcrun stapler validate "$app"
+    notarize "$tmp/app.zip" "$app"
 else
     echo "Skipping Developer ID signing and notarization. No Blood signing identity was supplied."
 fi
@@ -33,10 +47,8 @@ ditto "$app" "$tmp/image/$app"
 ln -s /Applications "$tmp/image/Applications"
 hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$dmg"
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
-    codesign --timestamp --sign "$BLOOD_SIGN_IDENTITY" "$dmg"
-    xcrun notarytool submit "$dmg" --keychain-profile "$BLOOD_NOTARY_PROFILE" --wait
-    xcrun stapler staple "$dmg"
-    xcrun stapler validate "$dmg"
+    codesign --timestamp --keychain "$chain" --sign "$BLOOD_SIGN_IDENTITY" "$dmg"
+    notarize "$dmg" "$dmg"
 fi
 wc -c "$zip" "$dmg"
 shasum -a 256 "$zip" "$dmg"

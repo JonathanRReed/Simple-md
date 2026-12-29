@@ -184,9 +184,9 @@ fn MenuBook.menu(mut b: MenuBook, label: str, at: i32, under: u32) {
 
 fn MenuBook.menu_again(mut b: MenuBook, label: str) { b.item(-11, label, "", 0) }
 
-pub fn build_menus(editable: bool) needs { Mac } {
+pub fn build_menus(editable: bool,updates:bool=false) needs { Mac } {
     for entry in menu_book(editable).entries {
-        if entry.tag==SETTINGS && Mac.update_enabled()!=0 {
+        if entry.tag==SETTINGS && updates {
             Mac.item(CHECK_UPDATE,"Check for Updates…","",0)
             if std.os.target_os()!=1u8 { Mac.item(INSTALL_UPDATE,"Restart to Install Update…","",32) }
         }

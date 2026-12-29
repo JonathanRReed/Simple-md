@@ -1,0 +1,20 @@
+#!/bin/bash
+# Type-check the release-only code even in builds without a public key.
+set -euo pipefail
+options=(-DSM_UPDATE_ROOT='"https://example.invalid"' -DSM_UPDATE_KEY='""' -DSM_WINDOWS_CERT='""' -DSM_UPDATE_VERSION='"0.1.0"')
+if grep -q '^#define SM_UPDATE_ROOT ' app/shared/update_config.h; then
+    version=$(python3 -c 'import plistlib; print(plistlib.load(open("app/Info.plist","rb"))["CFBundleShortVersionString"])')
+    grep -Fxq "#define SM_UPDATE_VERSION \"$version\"" app/shared/update_config.h
+    options=()
+fi
+case "$1" in
+    linux)
+        clang "${options[@]}" -std=gnu17 -Ipkg/ui -Wall -Wextra -Werror -Wno-unused-parameter \
+            $(pkg-config --cflags gtk+-3.0 poppler-glib) -fsyntax-only app/linux/app.c ;;
+    windows)
+        x86_64-w64-mingw32-g++ "${options[@]}" -I"$MINGW_CURL/include" -std=c++17 \
+            -Wall -Werror -fsyntax-only app/windows/window.cpp ;;
+    mac)
+        xcrun clang "${options[@]}" -std=c23 -fobjc-arc -fsyntax-only app/native/app.m app/native/Apply.m ;;
+    *) exit 2 ;;
+esac

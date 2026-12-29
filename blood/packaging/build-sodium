@@ -1,0 +1,11 @@
+#!/bin/bash
+# Only releases with a feed need a Windows crypto library.
+set -euo pipefail
+grep -q '^#define SM_UPDATE_ROOT ' app/shared/update_config.h || exit 0
+mkdir -p build/sodium
+cd build/sodium
+apt-get source libsodium
+cd libsodium-*/
+autoreconf -fi
+./configure --host=x86_64-w64-mingw32 --disable-shared --enable-minimal --prefix="$MINGW_SODIUM"
+make -j4 install

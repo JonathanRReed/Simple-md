@@ -79,7 +79,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang rsync binutils desktop-file-utils xdg-utils dbus-daemon \
+            clang rsync binutils desktop-file-utils xdg-utils dbus-daemon libsodium-dev python3-cryptography \
             libgtk-3-dev libpoppler-glib-dev libcurl4-openssl-dev libenchant-2-dev \
             libicu-dev libpango1.0-dev libcairo2-dev libharfbuzz-dev libfreetype-dev \
             libfontconfig-dev libgdk-pixbuf-2.0-dev
@@ -98,6 +98,12 @@ jobs:
       - name: Build and package Linux archive
         working-directory: blood
         run: ./linux/package
+      - name: Check signed feeds and cancelled update restarts
+        working-directory: blood
+        run: |
+          ./packaging/check-native linux
+          /usr/bin/python3 -B packaging/test-feed.py
+          /usr/bin/python3 -B packaging/test-quit.py
       - name: Run Linux native service and control checks
         working-directory: blood
         run: |
@@ -359,7 +365,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-18 lld-18 gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix \
-            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev cmake rsync python3-pil dpkg-dev nsis
+            binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev cmake rsync python3-pil dpkg-dev nsis libtool autoconf automake
       - name: Cache static MinGW libcurl
         id: cache-curl
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -384,7 +390,14 @@ jobs:
           mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
           ./bloodw pkg fetch
           ./app/alone pkg fetch
-      - name: Emit IR, cross-build, and package Windows x64 ZIP
+      - name: Check the Windows updater and prepare its library if configured
+        working-directory: blood
+        run: |
+          ./packaging/check-native windows
+          export MINGW_SODIUM="$RUNNER_TEMP/sodium"
+          echo "MINGW_SODIUM=$MINGW_SODIUM" >> "$GITHUB_ENV"
+          ./packaging/build-sodium
+      - name: Emit IR, cross-build, and package Windows x64 ZIP and installer
         working-directory: blood
         run: |
           set -euo pipefail
@@ -838,6 +851,11 @@ jobs:
           mkdir -p "$SIMPLEMD_BLOOD_ROOT/cache"
           ./bloodw pkg fetch
           ./app/alone pkg fetch
+      - name: Check the Mac updater and prepare its library if configured
+        working-directory: blood
+        run: |
+          ./packaging/check-native mac
+          if grep -q '^#define SM_UPDATE_ROOT ' app/shared/update_config.h; then brew install libsodium; fi
       - name: Build macOS app bundle
         working-directory: blood
         run: |
@@ -856,9 +874,13 @@ jobs:
       - name: Prepare the disk image and ZIP on GitHub
         working-directory: blood
         env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          BLOOD_RUNNER: ${{ runner.environment }}
           BLOOD_SIGN_IDENTITY: ${{ vars.BLOOD_SIGNING == 'enabled' && secrets.BLOOD_SIGN_IDENTITY || '' }}
-          BLOOD_NOTARY_PROFILE: ${{ vars.BLOOD_NOTARY_PROFILE }}
+          BLOOD_DEVELOPER_ID_P12: ${{ vars.BLOOD_SIGNING == 'enabled' && secrets.BLOOD_DEVELOPER_ID_P12 || '' }}
+          BLOOD_P12_PASSWORD: ${{ vars.BLOOD_SIGNING == 'enabled' && secrets.BLOOD_P12_PASSWORD || '' }}
+          BLOOD_NOTARY_KEY: ${{ vars.BLOOD_SIGNING == 'enabled' && secrets.BLOOD_NOTARY_KEY || '' }}
+          BLOOD_NOTARY_KEY_ID: ${{ vars.BLOOD_NOTARY_KEY_ID }}
+          BLOOD_NOTARY_ISSUER: ${{ vars.BLOOD_NOTARY_ISSUER }}
         run: ./packaging/mac
       - name: Install, open and remove both Mac downloads
         working-directory: blood
