@@ -267,7 +267,24 @@ unsigned smt_at(unsigned id, unsigned i, float x) {
         pango_layout_line_index_to_x(l, byte, TRUE, &right);
         if (fabsf(x-PX(right)) < fabsf(x-PX(left))) trail=1;
     }
-    return source_offset(&t->edges, g_utf8_offset_to_pointer(s + byte, trail) - s);
+    unsigned pos = g_utf8_offset_to_pointer(s + byte, trail) - s;
+    unsigned res = source_offset(&t->edges, pos);
+    // Keep hits before an inline-code inset snapped to the nearest real caret.
+    if (t->edges.count && res > t->lines[i].from) {
+        unsigned before = layout_offset(&t->edges, res, 1);
+        unsigned after = layout_offset(&t->edges, res, 0);
+        if (before < after && before > (unsigned)l->start_index && before < (unsigned)(l->start_index + l->length)) {
+            int n_attrs = 0;
+            const PangoLogAttr *attrs = pango_layout_get_log_attrs_readonly(l->layout, &n_attrs);
+            int start_ch = g_utf8_pointer_to_offset(s, s + l->start_index);
+            int ch = g_utf8_pointer_to_offset(s, s + before) - 1;
+            while (ch > start_ch && ch < n_attrs && !attrs[ch].is_cursor_position) ch--;
+            unsigned prev = source_offset(&t->edges, g_utf8_offset_to_pointer(s, ch) - s);
+            if (prev < res && fabsf(x - smt_caret(id, i, prev)) < fabsf(x - smt_caret(id, i, res)))
+                return prev;
+        }
+    }
+    return res;
 }
 uint64_t smt_spans(unsigned id, unsigned i, unsigned from, unsigned to, float *out, uint64_t cap) {
     PangoLayoutLine *l = line_at(id, i);

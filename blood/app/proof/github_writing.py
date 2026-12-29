@@ -59,7 +59,7 @@ def check(key, html):
         "emoji": ["😄 🇮🇹 🏷️ 👍 :octocat: :unknown:", "<code>:smile:</code></p><p><code>:smile:</code>"],
         "urls": ["&quot;quotes&quot; -- --- ...","<code>www.code.org</code>"],
         "notes": ['id="footnote-label"', '<section aria-label="Footnotes">', 'id="note:1"><p>Bravo</p>', 'id="note:2"><p>Alpha</p>'],
-        "table": ["<code>x|y</code>", "<strong>value</strong>   </td>", "<td>only</td><td></td>"],
+        "table": ["<code>x|y</code>", "<strong>value</strong>   </td>", '<td style="text-align:left">only</td><td></td>'],
         "container": ["<td>alpha </td><td>bravo </td>"],
         "query": ['href="https://example.com/?first=1&amp;second=2">https://example.com/?first=1&amp;second=2</a>&quot; now.'],
         "slug": [],
