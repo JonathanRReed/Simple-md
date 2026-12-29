@@ -40,6 +40,11 @@ fn Workers.track_file(w: Workers, file: store.File) needs { store.Disk } {
     if drop >= 0 { let _ = try store.Disk.close(drop) }
 }
 
+fn Workers.send_sample(w: Workers, move sample: Sample) -> Result<(), std.sync.SendError<Sample>> needs { store.Disk } {
+    if sample.result is .Ok(c) { w.track_file(c.file) }
+    w.samples.send(move sample)
+}
+
 pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem } {
     let Workers { first, records, jobs, done, samples, errors, stop, tracked, prev_tracked, .. } = move w
     let a = tracked.swap(-1, .AcqRel)

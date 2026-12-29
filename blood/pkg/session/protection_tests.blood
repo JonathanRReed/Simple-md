@@ -650,12 +650,12 @@ test "a newer external write arriving while an auto-reload is in flight coalesce
         // and triggers check_disk(w) concurrently.
         std.sys.write_text(path, "v2\n")?
         assert s.check_disk(w) && s.checking
-        assert w.samples.send(move first_sample) is .Ok(_)
+        assert w.send_sample(move first_sample) is .Ok(_)
         assert s.outside(w, 10, true)? is .Some(_)
         // Session must automatically launch the coalesced follow-up check for v2.
         assert s.checking
         let .Ok(second_job) = w.jobs.try_recv() else { assert false; return }
-        assert w.samples.send(inspect(move second_job)) is .Ok(_)
+        assert w.send_sample(inspect(move second_job)) is .Ok(_)
         assert s.outside(w, 20, true)? is .Some(_)
         assert !s.checking && s.saved()
         assert s.text().bytes(0, 99) == std.bytes.of_str("v2\n")
@@ -665,11 +665,11 @@ test "a newer external write arriving while an auto-reload is in flight coalesce
         let .Ok(third_job) = w.jobs.try_recv() else { assert false; return }
         let third_sample = inspect(move third_job)
         let _ = s.insert("top-local\n", .Typing, 30)?
-        assert w.samples.send(move third_sample) is .Ok(_)
+        assert w.send_sample(move third_sample) is .Ok(_)
         // Stale rev causes outside() to retry immediately on a fresh snapshot.
         assert s.outside(w, 35, true)? is .None && s.checking
         let .Ok(retry_job) = w.jobs.try_recv() else { assert false; return }
-        assert w.samples.send(inspect(move retry_job)) is .Ok(_)
+        assert w.send_sample(inspect(move retry_job)) is .Ok(_)
         assert s.outside(w, 40, true)? is .Some(_)
         assert s.text().bytes(0, 200) == std.bytes.of_str("top-local\nv2\nbottom-external\n")
         w.finish()
