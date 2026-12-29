@@ -132,5 +132,25 @@ test "settling waits 80 ms on empty, partial UTF-8, rapid rewrites, reverted edi
         run("sh", ["-ec", "printf v3 > \"$1\"", "test", path.clone()])?
         assert w2.poll(0, false)? == .Waiting
         assert w2.poll(80, false)? == .Reload
+        // Recreating a deleted file settles cleanly on the final write rather than a partial prefix.
+        Disk.remove(path)?
+        assert w2.poll(100, false)? == .Waiting
+        assert w2.poll(180, false)? == .Deleted
+        std.sys.write_text(path, "first")?
+        assert w2.poll(200, false)? == .Waiting
+        assert w2.poll(250, false)? == .Waiting
+        std.sys.write_text(path, "recreated")?
+        assert w2.poll(260, false)? == .Waiting
+        assert w2.poll(339, false)? == .Waiting
+        assert w2.poll(340, false)? == .Replaced
+        // Unicode normalization variant (NFC vs NFD) on APFS detects an external write on the same file.
+        let nfc = "$root/caf\u{00e9}.md"
+        let nfd = "$root/cafe\u{0301}.md"
+        std.sys.write_text(nfc, "one")?
+        let wu = watch(open(nfc)?)?
+        defer wu.close()?
+        run("sh", ["-ec", "printf two > \"$1\"", "test", nfd.clone()])?
+        assert wu.poll(0, false)? == .Waiting
+        assert wu.poll(80, false)? == .Reload
     }
 }
