@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ro_cfg.write_bytes(orig_bytes)
     if sys.platform == "win32":
         user = subprocess.check_output(["whoami"], text=True).strip()
-        subprocess.run(["icacls", str(ro_dir), "/deny", f"{user}:(W,AD,WD)"], check=True, capture_output=True)
+        subprocess.run(["icacls", str(ro_dir), "/deny", f"{user}:(WD,AD)"], check=True, capture_output=True)
     else:
         os.chmod(ro_dir, 0o500)
     try:
