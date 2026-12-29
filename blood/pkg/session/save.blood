@@ -74,6 +74,10 @@ pub fn Session.read_only(s: Session) -> bool {
     if s.base is .Some(f) { f.id.writable == 0 } else { false }
 }
 
+pub fn Session.identity(s: Session) -> Option<store.Identity> {
+    if s.base is .Some(f) { .Some(f.id.clone()) } else { .None }
+}
+
 pub fn Session.allow_autosave(mut s: Session) {
     s.allowed = true
 }

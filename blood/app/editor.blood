@@ -283,6 +283,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
     let _ = s.poll(io, now, o.settings.prefs.autosave && !p.locked && !p.editor.closing && !p.closing)
     p.missing = s.missing
+    if s.missing { p.identity = .None }
+    else if s.identity() is .Some(id) { p.identity = .Some(id) }
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     if std.mem.take(mut p.editor.jump) is .Some(jump) {
         if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
@@ -463,6 +465,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
     }
     p.missing = s.missing
+    if s.missing { p.identity = .None }
+    else if s.identity() is .Some(id) { p.identity = .Some(id) }
     if p.editor.search && p.editor.search_rev!=s.rev() && p.editor.marked.at==ui.MAC_NONE &&
         p.editor.recount.ready(s.rev(),now) { p.find_source(mut s,76,now) }
     p.editor.waiting = s.state(now) == .Slow
