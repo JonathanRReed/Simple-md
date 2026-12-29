@@ -1,6 +1,6 @@
 """Use system input and capture only the foreground app's client rectangle."""
 import ctypes
-from ctypes.wintypes import RECT
+from ctypes.wintypes import DWORD, HWND, RECT
 import time
 from PIL import ImageGrab
 import win32api as api
@@ -145,10 +145,31 @@ def dialog(win):
         return title(child)
 
 
-def open_file(win,path):
-    assert dialog(win)=="Open",dialog(win)
-    clipboard(str(path))
-    key("control","a")
-    key("control","v")
-    time.sleep(.25)
-    key("return")
+class GuiThreadInfo(ctypes.Structure):
+    _fields_=[("size",DWORD),("flags",DWORD),("active",HWND),("focus",HWND),
+              ("capture",HWND),("menu",HWND),("move",HWND),("caret",HWND),("rect",RECT)]
+
+
+def open_file_name(win):
+    # The shell can bring Open to the front before File name has keyboard focus.
+    info=GuiThreadInfo()
+    info.size=ctypes.sizeof(info)
+    if not ctypes.windll.user32.GetGUIThreadInfo(0,ctypes.byref(info)):
+        return None
+    edit=info.focus
+    if not edit or info.active!=gui.GetForegroundWindow() or dialog(win)!="Open":
+        return None
+    if gui.GetClassName(edit)!="Edit" or not gui.IsWindowEnabled(edit) or not gui.IsWindowVisible(edit):
+        return None
+    # The common dialog uses cmb13 (with a nested Edit) or edt1. Exclude Search.
+    control=edit
+    while control and control!=info.active:
+        if gui.GetDlgCtrlID(control) in (0x047c,0x0480):
+            # GetWindowText cannot read another process's edit control.
+            text=ctypes.create_unicode_buffer(32768)
+            if ctypes.windll.user32.SendMessageTimeoutW(HWND(edit),con.WM_GETTEXT,len(text),text,
+                                                       con.SMTO_ABORTIFHUNG,100,None):
+                return text.value
+            break
+        control=gui.GetParent(control)
+    return None
