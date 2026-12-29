@@ -311,8 +311,8 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                         p.page.changed = p.changes.span
                         p.page.marks = std.mem.take(mut p.changes.marks)
                         p.page.word_marks = std.mem.take(mut p.changes.word_marks)
-                        p.page.removals = std.mem.take(mut p.changes.removals)
-                        if p.page.show_deleted { p.page.forget_all() }
+                        let showing = p.page.show_deleted
+                        p.page.replace_removals(papers[i].syntax(),papers[i].content(),std.mem.take(mut p.changes.removals),showing)
                         p.changes_hash = content_hash(papers[i].content())
                         p.changes_len = papers[i].content().len()
                         p.page.mark_index = .None
@@ -521,6 +521,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             if move read is .Some(r) {
                 if paper_of(papers, p.id) is .Some(i) {
                     if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || (p.picker.kind == SIBLINGS && !p.picker.docked) { p.dismiss_picker() }
+                    let showing = p.ready && p.identity.is_some() && p.page.show_deleted
                     p.show(papers[i], move r, kept, same)
                     p.damaged = damaged
                     p.summary = summary
@@ -528,7 +529,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.page.marks = std.mem.take(mut p.changes.marks)
                     p.page.word_marks = std.mem.take(mut p.changes.word_marks)
                     p.page.removals = std.mem.take(mut p.changes.removals)
-                    if p.page.show_deleted { p.page.forget_all() }
+                    p.page.set_show_deleted(papers[i].syntax(), papers[i].content(), showing)
                     p.changes_hash = content_hash(papers[i].content())
                     p.changes_len = papers[i].content().len()
                     p.dismiss_removal()

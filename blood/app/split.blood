@@ -109,8 +109,9 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
                 d.panes[k].split.right[0].changed = d.panes[other].page.changed
                 d.panes[k].split.right[0].marks = d.panes[other].page.marks.clone()
                 d.panes[k].split.right[0].word_marks = d.panes[other].page.word_marks.clone()
-                d.panes[k].split.right[0].removals = d.panes[other].page.removals.clone()
-                d.panes[k].split.right[0].show_deleted = d.panes[other].page.show_deleted
+                let removals = d.panes[other].page.removals.clone()
+                let show = d.panes[other].page.show_deleted
+                d.panes[k].split.right[0].replace_removals(papers[i].syntax(),papers[i].content(),move removals,show)
                 d.panes[k].dirty = true
             }
         }

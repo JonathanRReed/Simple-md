@@ -268,6 +268,17 @@ pub fn Page.set_show_deleted(mut p: Page, tree: markdown.Tree, now: text.Content
     p.again(tree, now, place, down)
 }
 
+/// A new comparison can change the layout even when the toggle stays on.
+pub fn Page.replace_removals(mut p: Page, tree: markdown.Tree, now: text.Content, move list: Vec<Removal>, show: bool) needs { Shaper } {
+    let reflow = (p.show_deleted && !p.removals.is_empty()) || (show && !list.is_empty())
+    p.removals = move list
+    p.show_deleted = show
+    if !reflow { return }
+    if p.len==0 { p.reset_empty_layout(); return }
+    let (place,down) = p.reading()
+    p.again(tree,now,place,down)
+}
+
 /// Clears change marks and removals, invalidating laid-out blocks if Show Deleted had injected text.
 pub fn Page.clear_changes(mut p: Page) needs { Shaper } {
     let had_shown_deleted = p.show_deleted && !p.removals.is_empty()

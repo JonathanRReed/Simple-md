@@ -24,7 +24,6 @@ pub fn Pane.show(mut p: Pane, paper: Paper, move read: page.Reading, place: Opti
         p.page.forget_all()
     }
     let x = page.Page.open(move read, p.theme.clone(), if p.path=="" { "" } else { folder_of(p.path) }, p.column(), p.room(), p.scale)
-    if same { x.show_deleted = p.page.show_deleted }
     x.picked = picked
     x.room.web = std.mem.take(mut p.page.room.web)
     x.room.charts = std.mem.take(mut p.page.room.charts)
@@ -1546,13 +1545,6 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             p.page.set_show_deleted(papers[i].syntax(), papers[i].content(), next)
         } else {
             p.page.show_deleted = next
-        }
-        if !p.split.right.is_empty() {
-            if paper_of(papers, p.split.id) is .Some(ri) {
-                p.split.right[0].set_show_deleted(papers[ri].syntax(), papers[ri].content(), next)
-            } else {
-                p.split.right[0].show_deleted = next
-            }
         }
         p.dismiss_removal()
         p.dirty = true

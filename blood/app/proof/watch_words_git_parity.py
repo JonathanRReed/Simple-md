@@ -265,6 +265,40 @@ menu 7
         assert note.read_text() == "At the new pier today.\n"
 
 
+def removal_refresh(root):
+    note = root / "refresh.md"
+    note.write_text("At the old pier today.\n")
+    steps = f"""open {note}
+private-paste first
+say
+wait-for-writer
+reader-idle
+menu 316
+reader-idle
+at-button Show Removed Text
+click 1
+removal-state true true true
+private-paste clear
+say
+private-paste again
+say
+wait-for-writer
+reader-idle
+source-bytes At␠the␠west␠pier␠today.␊
+removal-state false false true
+at-button Show Removed Text
+removal-state true true true
+key 27 0
+menu 7
+"""
+    code, out = run(root, steps, actions=[
+        ("copied [first]", lambda: atomic_write(note, "At the new pier today.\n")),
+        ("copied [clear]", lambda: (root / ".writer-done").unlink(missing_ok=True), False),
+        ("copied [again]", lambda: atomic_write(note, "At the west pier today.\n")),
+    ])
+    assert code == 0, out
+
+
 def removals_never_reach_output(root):
     for tag in (45, 46, 47):  # Headless print dispatch, PDF, HTML.
         note = root / f"ferry-{tag}.md"
@@ -530,6 +564,7 @@ def main():
         removal_popup_copy_restore_escape_and_lock,
         removal_pointer_and_keyboard,
         removal_escape_keeps_editor_selection,
+        removal_refresh,
         removals_never_reach_output,
         change_navigation_keys_and_offscreen_read_and_split,
         watch_unrelated_streaming_and_unavailable,
