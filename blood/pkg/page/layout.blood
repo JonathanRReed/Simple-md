@@ -267,8 +267,9 @@ priv fn put_label(mut out: Laid, text: str, s: Style, x: f32, base: f32, area: u
     let lines: Vec<Line> = []
     let runs: [Run; 1] = [Run { to: text.len().to_u32(), font: font.id, rgba: s.ink, track: s.track }]
     let id = Shaper.shape(text, runs, 100_000.0, 0.0, KEEP_LINES, mut lines)
-    if id == 0 || lines.is_empty() { return 0.0 }
+    if id == 0 { return 0.0 }
     out.texts.push(id)
+    if lines.is_empty() { return 0.0 }
     out.labels.push(Label { text: id, x, base, width: lines[0].width, size: s.size, area, quiet })
     lines[0].width
 }
@@ -344,6 +345,7 @@ priv fn lay_text(mut out: Laid, from: u32, to: u32, x: f32, y: f32, width: f32, 
     let id = Shaper.shape(out.shown.text.view_of()[from.to_u64()..to.to_u64()], runs, width, tab, how, mut lines)
     if id == 0 { return y }
     out.texts.push(id)
+    if lines.is_empty() { return y }
     let (up, down) = strut(s, named_face(s, 0,t.custom,t.custom_code))
     let at = y
     let b: u64 = 0

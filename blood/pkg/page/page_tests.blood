@@ -614,3 +614,38 @@ test "show deleted handles headings, lists, tables, quotes, code, RTL, long unbr
         assert !live.shown.plain(0, live.shown.here()).contains("Old")
     }
 }
+
+priv layer ZeroLineShaper(state: std.sync.Shared<std.sync.Mutex<EvenState>>): Shaper {
+    fn font(family: str, size: f32, weight: u32, flags: u32) -> Font {
+        provide { Even(state) } { Shaper.font(family, size, weight, flags) }
+    }
+    fn shape(_text: [u8], _runs: [Run], _width: f32, _tab: f32, _how: u32, mut _lines: Vec<Line>) -> u32 { 1 }
+    fn drop(_id: u32) {}
+    fn caret(_id: u32, _line: u32, _at: u32) -> f32 { 0.0 }
+    fn at(_id: u32, _line: u32, _x: f32) -> u32 { 0 }
+    fn spans(_id: u32, _line: u32, _from: u32, _to: u32, mut _out: Vec<f32>) {}
+    fn crossings(_id: u32, _line: u32, _from: u32, _to: u32, _top: f32, _bottom: f32, mut _out: Vec<f32>) {}
+    fn glyphs(_list: [Glyph]) -> u32 { 0 }
+    fn math(_size: f32) -> u32 { 0 }
+    fn font_file(_font: u32) -> Vec<u8> { [] }
+    fn glyph_boxes(_font: u32, _from: u32, _count: u32) -> Vec<f32> { [] }
+    fn word(_text: [u8], at: u32) -> (u32, u32) { (at, at) }
+    fn picture_root(_folder: str) -> (str, bool) { ("", false) }
+    fn real_folder(folder: str) -> str { folder.clone() }
+    fn picture(_path: str) -> Size { Size {} }
+}
+
+test "lay_text handles non-zero text handle with zero shaped lines without panicking" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { ZeroLineShaper(state) } {
+        let raw = b"\xef\xbb\xbf\xf0\x9f\x98"
+        let doc = text.Document.open(raw.to_vec(), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        while !p.settle(tree, doc.text()) {}
+    }
+}
