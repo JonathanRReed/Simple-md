@@ -947,7 +947,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)
         out.watch = !d.panes[k].part && d.panes[k].path != "" && d.panes[k].editor.client == 0 && (!d.panes[k].editor.active || d.panes[k].editor.clean || out.locked)
-        out.pinned = d.panes[k].pinned
+        out.pinned = d.panes[d.focused_tab(k)].pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""
         out.pattern = d.panes[k].find.pattern
         out.source = d.panes[k].editor.client != 0 && !d.panes[k].editor.live

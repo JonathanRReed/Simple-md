@@ -1107,9 +1107,19 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return
         }
         if d.panes[k].note.number!=0 && tag!=COPY { d.panes[k].note=NotePopup {}; d.panes[k].dirty=true }
-        if tag==CLOSE_PIN {
-            if d.panes[k].pinned { d.panes[k].closing=true }
-            return
+        if tag==CLOSE_PIN || tag==PIN {
+            let j=d.focused_tab(k)
+            if tag==CLOSE_PIN {
+                if d.panes[j].pinned { d.panes[j].closing=true }
+                return
+            }
+            if !d.panes[j].ready || d.panes[j].part || d.panes[j].path=="" { return }
+            let pinned= !d.panes[j].pinned
+            d.panes[j].pinned=pinned
+            d.office.settings.pin(d.panes[j].path,pinned)
+            d.panes[j].tab_changed=true
+            d.panes[k].tell(if pinned { "Tab pinned" } else { "Tab unpinned" })
+            return d.end_of_section(j)
         }
         if tag == CLOSE_OTHERS || tag == CLOSE_RIGHT {
             let active=d.focused_tab(k)
@@ -1315,7 +1325,6 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         _ => ()
     }
     if d.pane_of(0, host) is .Some(k) {
-        let was_pinned=d.panes[k].pinned
         let right = d.panes[k].right_command(tag)
         if right { d.panes[k].swap_reader() }
         d.panes[k].command(mut d.office, papers, tag, jobs)
@@ -1325,7 +1334,6 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].page.height = h
         }
         if tag==FOLLOW_LINK { return d.open_link_tab(k,host,jobs) }
-        if d.panes[k].pinned!=was_pinned { d.end_of_section(k) }
     }
 }
 
@@ -1434,15 +1442,6 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             p.toast_until = 0
         }
         p.dirty = true
-        return
-    }
-    if tag == PIN {
-        if p.ready && !p.part && p.path != "" {
-            p.pinned = !p.pinned
-            o.settings.pin(p.path,p.pinned)
-            p.tab_changed = true
-            p.tell(if p.pinned { "Tab pinned" } else { "Tab unpinned" })
-        }
         return
     }
     if (tag==COPY_RICH || tag==COPY_HTML) && p.editor.client==0 && p.ready {
