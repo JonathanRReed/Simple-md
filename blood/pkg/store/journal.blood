@@ -152,6 +152,25 @@ pub fn Journal.close(move j: Journal) needs { Disk } fails { Problem } {
     Disk.close(fd)?
 }
 
+/// Text that arrived at the end of a page nobody edits, such as a running stream. On the disk when this returns.
+pub fn Journal.extend(mut j: Journal, at: u64, data: [u8]) needs { Disk } fails { Problem } {
+    let body = std.bytes.Bytes.new()
+    body.push_u64_le(at)
+    body.push_u64_le(0)
+    body.push_u64_le(data.len())
+    body.push_bytes(data)
+    j.append([Record { source: j.source, rev: j.rev+1, body: std.bytes.Bytes.into_vec(move body) }])?
+    let _ = j.flush()?
+}
+
+/// The text is safe elsewhere, or the user let go of it. So this also goes after a failed write.
+pub fn Journal.discard(move j: Journal) needs { Disk } fails { Problem } {
+    defer j.close()?
+    Disk.verify_name(j.fd, j.path)?
+    Disk.remove(j.path)?
+    Disk.sync(folder(j.path))?
+}
+
 /// Only after a durable successor at this exact revision.
 pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
     defer j.close()?

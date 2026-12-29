@@ -204,6 +204,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let second_log = fork { try io.journal() }
         let saver = fork { try io.save_files() }
         let other = fork { try io.save_files() }
+        let copies = fork { try io.keep_copies() }
         if persistent_files() && d.office.logs != "" { d.reopen_draft() }
         if !hidden && d.panes.is_empty() {
             let home=d.open_window(0)
@@ -240,6 +241,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         if std.tasks.Task.join_ok(move other) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move journal) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move second_log) is .Err(_) { code = 1 }
+        if std.tasks.Task.join_ok(move copies) is .Err(_) { code = 1 }
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)

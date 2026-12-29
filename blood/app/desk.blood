@@ -54,6 +54,7 @@ pub struct Office {
     recorded: bool = false
     switches: u64 = 0
     feed: Feed = Feed {}
+    copies: Vec<OnlyCopy> = []
     wait_batch: bool = false
     exit_on_close: bool = false
     scopes: Map<u64,bool> = Map.new()
@@ -835,6 +836,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
         d.editors(mut papers, io, jobs)
     } else { IDLE }
     let next = std.num.min(picture_wait,std.num.min(editing, d.serve(mut papers, jobs)))
+    if d.office.logs != "" { next = std.num.min(next, d.keep_copies(mut papers, io)) }
     if quit_requested && d.panes.is_empty() { d.office.quitting=true }
     d.update_menus()
     let update_wait=d.updates(papers,jobs)

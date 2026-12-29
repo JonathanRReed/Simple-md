@@ -1,0 +1,91 @@
+/// A page that nobody edits can still be the only place its text exists: the file behind it is
+/// gone, or it shows a stream that is still running. It gets a recovery log like an edited note.
+/// A page whose file is there writes nothing.
+namespace app
+
+// Some programs save by deleting the file and writing it again.
+priv const REWRITE_MS: u64 = 2000
+
+struct OnlyCopy {
+    pane: u64
+    stream: bool
+    // What the log holds. `raw` counts the bytes of the stream.
+    len: u64 = 0
+    hash: u64 = 0
+    raw: u64 = 0
+    since: u64
+    // Steps the worker has not answered yet.
+    waiting: u64 = 0
+    retry_at: u64 = 0
+    delay: u64 = 1000
+}
+
+priv fn Pane.lost_its_file(p: Pane) -> bool {
+    p.missing && p.path != "" && p.ready && !p.part && !p.damaged && !p.editor.active
+}
+
+priv fn OnlyCopy.holds(c: OnlyCopy, text: text.Content) -> bool { text.len() == c.len && content_hash(text) == c.hash }
+
+/// Everything is written beside the page. It returns when to look again, in milliseconds.
+fn Desk.keep_copies(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> u64 needs { ui.WindowHost, Mac } {
+    let now = ui.WindowHost.now_ns() / 1_000_000
+    while pool.copied() is .Some((id, problem)) {
+        let first = false
+        for c in mut d.office.copies {
+            if c.pane != id { continue }
+            c.waiting = c.waiting.saturating_sub(1)
+            if problem is .Some(_) {
+                first = c.retry_at == 0
+                c.retry_at = now + c.delay
+                c.delay = std.num.min(30_000, c.delay * 2)
+            } else if c.waiting == 0 { c.retry_at = 0; c.delay = 1000 }
+        }
+        if first && problem is .Some(e) && d.pane_of(id,0) is .Some(k) {
+            d.panes[k].tell("${session.reason(e)} This text has no recovery copy.")
+        }
+    }
+    let wait = IDLE
+    let old = std.mem.take(mut d.office.copies)
+    for c in move old {
+        let k = d.pane_of(c.pane,0) ?? { pool.end_copy(c.pane,true); continue }
+        let p: view Pane = d.panes[k]
+        if c.stream {
+            // Now the note has a log of its own.
+            if p.editor.active { pool.end_copy(c.pane,true); continue }
+        } else if !p.missing && p.ready && !p.part && !p.checking {
+            // The file is back. If it holds other text, the next start offers what stood here.
+            let same = if paper_of(papers,p.id) is .Some(i) { c.holds(papers[i].content()) } else { false }
+            pool.end_copy(c.pane, same || now < c.since + REWRITE_MS)
+            continue
+        }
+        d.office.copies.push(c)
+    }
+    for k in 0..d.panes.len() {
+        let id = d.panes[k].id
+        let stream = d.office.feed.pane == id && d.office.feed.shown > 0
+        if !stream && !d.panes[k].lost_its_file() { continue }
+        let i = paper_of(papers,id) ?? { continue }
+        if papers[i].content().len() == 0 { continue }
+        let at = for i in 0..d.office.copies.len() { if d.office.copies[i].pane == id { break i } } else {
+            d.office.copies.push(OnlyCopy { pane: id, stream, since: now })
+            d.office.copies.len() - 1
+        }
+        let c = d.office.copies[at].clone()
+        let retry = c.retry_at != 0
+        if retry && c.waiting > 0 { continue }
+        if retry && now < c.retry_at { wait = std.num.min(wait,c.retry_at-now); continue }
+        let shown = if stream { d.office.feed.shown } else { 0 }
+        if c.len == 0 || retry {
+            pool.start_copy(id,d.office.logs,d.panes[k].path,papers[i].doc.snapshot())
+        } else if shown > c.raw {
+            pool.extend_copy(id,c.len,d.office.feed.bytes.slice(c.raw,shown))
+        } else { continue }
+        c.waiting += 1
+        c.raw = shown
+        c.len = papers[i].content().len()
+        if !stream { c.hash = content_hash(papers[i].content()) }
+        d.office.copies[at] = c
+    }
+    for c in d.office.copies { if c.waiting > 0 { wait = std.num.min(wait,10) } }
+    wait
+}

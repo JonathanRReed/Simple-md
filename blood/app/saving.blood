@@ -92,8 +92,8 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
         let quitting = o.quitting
         p.closing = false
         o.quitting = false
-        if o.headless { o.close_queue.clear(); return true }
-        let answer = Mac.save_problem(p.path,session.reason(.Missing),1)
+        let answer = if !o.headless { Mac.save_problem(p.path,session.reason(.Missing),1) }
+            else if !o.headless_close_choices.is_empty() && o.ask_close(p.path) == 2 { 3u32 } else { 0u32 }
         if answer == 3 { p.closing = true; o.quitting = quitting; return true }
         o.close_queue.clear()
         if answer == 0 { return true }

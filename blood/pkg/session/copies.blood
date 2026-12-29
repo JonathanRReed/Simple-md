@@ -1,0 +1,84 @@
+namespace session
+
+/// Recovery copies of pages that nobody edits but that hold the only copy of their text: a note
+/// whose file is gone, and a stream that is still running. One worker owns these logs and takes
+/// the steps in the order they were sent.
+linear enum Step {
+    Start { key: u64, dir: str, path: str, shot: text.Snapshot }
+    More { key: u64, at: u64, bytes: Vec<u8> }
+    End { key: u64, remove: bool }
+}
+
+linear struct Copy { key: u64, log: store.Journal }
+
+fn forget(move step: Step) {
+    match move step { .Start { shot, .. } => shot.close(), .More { .. } => {}, .End { .. } => {} }
+}
+
+fn Pool.step(p: Pool, move step: Step) {
+    match p.steps.try_send(move step) {
+        .Ok(_) => {}
+        .Err(back) => match move back { .Full { item } => forget(move item), .Closed { item } => forget(move item) }
+    }
+}
+
+/// Write the whole text to a new log. It replaces the log this page may already have.
+pub fn Pool.start_copy(p: Pool, key: u64, dir: str, path: str, move shot: text.Snapshot) {
+    p.step(.Start { key, dir: dir.clone(), path: path.clone(), shot: move shot })
+}
+
+/// Add text that arrived at the end.
+pub fn Pool.extend_copy(p: Pool, key: u64, at: u64, move bytes: Vec<u8>) { p.step(.More { key, at, bytes: move bytes }) }
+
+/// Stop. Without `remove`, the log stays for the next start.
+pub fn Pool.end_copy(p: Pool, key: u64, remove: bool) { p.step(.End { key, remove }) }
+
+/// Each start and each addition gets one answer, after it reached the disk or failed.
+pub fn Pool.copied(p: Pool) -> Option<(u64, Option<store.Problem>)> {
+    let .Ok(answer) = p.copied.try_recv() else { return .None }
+    .Some(answer)
+}
+
+priv fn take(mut copies: Vec<Copy>, key: u64) -> Option<store.Journal> {
+    for i in 0..copies.len() {
+        if copies[i].key != key { continue }
+        copies.swap(i, copies.len()-1)
+        let .Ok(copy) = try copies.pop_linear() else { return .None }
+        let Copy { log, .. } = move copy
+        return .Some(move log)
+    }
+    .None
+}
+
+pub fn Pool.keep_copies(p: Pool) needs { store.Disk } fails { store.Problem } {
+    let copies = Vec.new_linear<Copy>()
+    loop {
+        let .Ok(step) = try p.steps.recv() else { break }
+        match move step {
+            .Start { key, dir, path, shot } => {
+                defer shot.close()
+                let log = store.begin(dir, path, shot) catch { e => { let _ = p.copied.try_send((key, .Some(e))); continue } }
+                // Only now that the new log is on the disk.
+                if move take(mut copies, key) is .Some(old) { let _ = try old.discard() }
+                copies.push_linear(Copy { key, log: move log })
+                let _ = p.copied.try_send((key, .None))
+            }
+            .More { key, at, bytes } => {
+                let failed: Option<store.Problem> = .Some(.Sequence)
+                for copy in mut copies {
+                    if copy.key == key { failed = if (try copy.log.extend(at, bytes)) is .Err(e) { .Some(e) } else { .None } }
+                }
+                let _ = p.copied.try_send((key, failed))
+            }
+            .End { key, remove } => {
+                if move take(mut copies, key) is .Some(log) { if remove { let _ = try log.discard() } else { let _ = try log.close() } }
+            }
+        }
+    }
+    let failed: Option<store.Problem> = .None
+    Vec.drain_with(move copies) { move copy =>
+        let Copy { log, .. } = move copy
+        log.close() catch { e => failed = .Some(e) }
+    }
+    if failed is .Some(e) { fail e }
+}
