@@ -63,11 +63,14 @@ def click(x,y):
     time.sleep(.25)
 
 
-def picture(label):
+def picture(label, ready=None):
     global stage
     stage=label
     wait(lambda: ui.active(window))
-    frame=ui.shot(window)
+    def capture():
+        frame=ui.shot(window)
+        return frame if ready is None or ready(frame) else None
+    frame=wait(capture,3)
     frame.save(folder/(label+".png"))
     # Require actual text strokes below the toolbar, not just a painted background.
     body=frame.crop((0,round(80*scale),frame.width,frame.height)).convert("L")
@@ -100,13 +103,14 @@ def mode(index,label):
         click(width-320+[25,100,200,282][index],16 if win else 48)
     else:
         key("ctrl","alt",str(index))
-    frame=picture(label)
-    if width>=680:
+    def selected(frame):
+        if width<680:
+            return True
         y=(7 if win else 39)*scale
         values=[sum(frame.getpixel((round((width-320+x)*scale),round(y)))) for x in (4,54,154,254)]
         others=[v for i,v in enumerate(values) if i!=index]
-        assert max(others)-min(others)<12 and abs(values[index]-others[0])>12,(label,values)
-    return frame
+        return max(others)-min(others)<12 and abs(values[index]-others[0])>12
+    return picture(label,selected)
 
 
 def exercise(path,second,config,log):
@@ -148,7 +152,7 @@ def exercise(path,second,config,log):
     key("ctrl","Home")
     ui.type_text("draft")
     time.sleep(.24)
-    edited=picture("03-typed")
+    edited=picture("03-typed",lambda frame: sum(ImageChops.difference(source,frame).convert("L").histogram()[22:])>90)
     changed(source,edited,90)
     edit_text("draft"+note)
     key("ctrl","z")
@@ -200,7 +204,7 @@ def exercise(path,second,config,log):
     dark=picture("15-dark")
     assert dark.getpixel((round(24*scale),round(height*.65*scale)))[0]<110
     width-=64
-    height-=48
+    height=max(320,height-48)
     target=(round(width*scale),round(height*scale))
     ui.resize(window,*target)
     wait(lambda: ui.size(window)==target)
@@ -245,7 +249,7 @@ def exercise(path,second,config,log):
 
 
 failures=[]
-for scale in (1,1.5):
+for scale in (1,1.5,2):
     folder=out/str(round(scale*100))
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:

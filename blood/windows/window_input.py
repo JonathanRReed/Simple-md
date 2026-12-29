@@ -76,7 +76,7 @@ def available():
         raise ctypes.WinError()
     w,h=bounds.right-bounds.left,bounds.bottom-bounds.top
     print("Work area",w,h,flush=True)
-    return w-32,h-90
+    return w-32,h-72
 
 
 def size(win):
