@@ -144,6 +144,8 @@ pub struct Pane {
     watch_delay_ms: u64 = 0
     following: bool = false
     paused_tail: bool = false
+    unlock_hit: Option<page.Rect> = .None
+    follow_hit: Option<page.Rect> = .None
     locked: bool = false
     checking: bool = false
     reread: bool = false
@@ -233,6 +235,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     let muted = page.solid(p.theme.muted, 255)
     let down = p.down()
     p.buttons.clear()
+    p.unlock_hit = .None
+    p.follow_hit = .None
     p.stage.clear()
     p.stage.arrow=p.motion.arrow.current
     p.stage.control_mix=p.motion.color.current
@@ -399,6 +403,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
                 let tw = p.stage.measure("Unlock Tab",12.0,500,link) + 32.0
                 if px + tw < max_r {
                     let pill = box(px,py,tw,24.0)
+                    p.unlock_hit = .Some(pill)
                     p.stage.quad(plain(pill,all,bg,edge,6.0),true)
                     p.stage.symbol("lock",pill.x+8.0,pill.y+6.0,11.0,link,pill,5,true)
                     let _ = p.stage.say("Unlock Tab",pill.x+23.0,pill.y+16.0,12.0,500,link,pill,true)
@@ -410,6 +415,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
                 let tw = p.stage.measure(label,12.0,500,link) + 18.0
                 if px + tw < max_r {
                     let pill = box(px,py,tw,24.0)
+                    p.follow_hit = .Some(pill)
                     p.stage.quad(plain(pill,all,bg,edge,6.0),true)
                     let _ = p.stage.say(label,pill.x+9.0,pill.y+16.0,12.0,500,link,pill,true)
                     px += tw + 8.0
@@ -521,16 +527,10 @@ pub fn words_for(t: Trouble, path: str) -> (str, str) {
 
 fn reading_minutes(words: u64) -> u64 { std.num.max(1,(words+229)/230) }
 
-fn Pane.follow_left(p: Pane) -> f32 {
-    let base = p.left() + 16.0
-    if p.locked { base + 106.0 } else if p.stdin_name != "" { base + 84.0 } else { base }
-}
-
-fn Pane.review_button(p: Pane, x: f32) -> i32 {
-    if p.editor.status != "" || p.toast != "" || p.hover != "" || x >= p.w-346.0 { return 0 }
-    let base = p.left() + 16.0
-    if p.locked && x >= base && x < base + 100.0 { return LOCK }
-    if (p.following || p.paused_tail) && x >= p.follow_left() && x < p.follow_left()+108.0 { return FOLLOW }
+fn Pane.review_button(p: Pane, x: f32, y: f32) -> i32 {
+    if p.editor.status != "" || p.toast != "" || p.hover != "" { return 0 }
+    if p.locked && p.unlock_hit is .Some(r) && r.holds(x,y) { return LOCK }
+    if (p.following || p.paused_tail) && p.follow_hit is .Some(r) && r.holds(x,y) { return FOLLOW }
     0
 }
 

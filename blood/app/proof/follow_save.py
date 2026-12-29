@@ -12,8 +12,12 @@ with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
     note.write_text("".join(f"Passage {i}\n\n" for i in range(300)))
     steps = Path(tmp)/"steps"
     steps.write_text(f"""open {note}
-size 900 650
+size 420 480
 menu 44
+to 40 460
+click 1
+review 1
+size 900 650
 menu 43
 say
 scroll 350

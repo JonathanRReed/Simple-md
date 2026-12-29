@@ -441,7 +441,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
     }
     if ev.kind == 4 && (!d.panes[k].zen || d.panes[k].revealed) && d.panes[k].ready && d.panes[k].editor.client == 0 && y >= d.panes[k].h-FOOTER {
-        let review = d.panes[k].review_button(x)
+        let review = d.panes[k].review_button(x,y)
         if review != 0 && (ev.mods >> 16) & 3 == 0 { return d.command(papers,review,host,jobs) }
         if d.panes[k].has_task_button(x,y) { d.panes[k].motion.pointer=true; d.pick(k,TASKS,papers); return }
         if d.panes[k].keep_info { return }
