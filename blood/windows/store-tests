@@ -76,9 +76,9 @@ def build_suite(target: str):
             calls.append(f'std.sys.Stdio.write_out("RUN {safe}\\n")?; for seed in 0..8 {{ {fn}(seed)? }}')
         else:
             calls.append(f'std.sys.Stdio.write_out("RUN {safe}\\n")?; {fn}()?')
-        native = "Native, Disk" if target == "store" else "store.Native, store.Disk"
+        native = "Native, Disk, std.os.Libc" if target == "store" else "store.Native, store.Disk"
         return (
-            f"fn {fn}{seed or '()'} needs {{ {native}, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks }} "
+            f"fn {fn}{seed or '()'} needs {{ {native}, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks }} "
             f"fails {{ {errors} }} {{"
         )
 
@@ -100,11 +100,11 @@ def build_suite(target: str):
         (tdir / ("wine_" + tf.name.replace("_tests", ""))).write_text(body)
 
     print(target, len(calls), "tests", flush=True)
-    native = "Native, Mac" if target == "store" else "store.Native, store.Mac"
+    native = "Native, Mac, std.os.Libc" if target == "store" else "store.Native, store.Mac"
     main = (
         f"namespace {target}\n"
         f"pub fn main() fails {{ {errors} }} {{\n"
-        f"    provide {{ std.sys.Host, std.os.Libc, {native}, std.tasks.PoolTasks }} {{\n"
+        f"    provide {{ std.sys.Host, {native}, std.tasks.PoolTasks }} {{\n"
     )
     for call in calls:
         main += f"        {call}\n"
