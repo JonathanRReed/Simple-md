@@ -303,7 +303,9 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         }
         picker.commands(d.office.logs != "",state)
     } else if kind == SORT_TABLE {
-        let table = d.panes[k].page.table_choice() ?? { return }
+        let p: view Pane = d.panes[k]
+        let reader: view page.Page = if p.split.focused { p.split.right[0] } else { p.page }
+        let table = reader.table_choice() ?? { return }
         if table.labels.is_empty() { return }
         for i in 0..table.labels.len() {
             picker.items.push(Choice { title: table.labels[i].clone(), hint: "Column ${i+1}", at: table.at })
@@ -529,8 +531,11 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                 d.panes[k].page.navigate(papers[i].syntax(),content,d.panes[k].page.display_place(item.at),12.0)
             }
         } else if picker.kind == SORT_TABLE {
+            let right = d.panes[k].split.focused
+            if right { d.panes[k].swap_reader() }
             d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
-            if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
+            if d.panes[k].find.open { d.panes[k].look_for() }
+            if right { d.panes[k].swap_reader() }
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 {
             if item.tag==LOAD_PICTURES && (picker.revision!=d.panes[k].revision || item.title!=d.panes[k].web.action) { return }

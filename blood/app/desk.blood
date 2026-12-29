@@ -959,7 +959,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
             out.fence = true
             out.wrapped = reader.room.wrapped.contains(at)
         }
-        if out.reader && d.panes[k].page.table_choice() is .Some(table) {
+        if out.reader && reader.table_choice() is .Some(table) {
             out.table = true
             out.sortable = !table.labels.is_empty()
         }

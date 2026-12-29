@@ -1382,7 +1382,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     }
     if tag == COPY_TSV {
         if !p.ready || p.part || p.editor.client != 0 { return }
-        let i = paper_of(papers,p.id) ?? { return }
+        let i = paper_of(papers,p.reader_id()) ?? { return }
         let data = p.page.table_tsv(papers[i].syntax(),papers[i].content())
         if data != "" { p.put_away(mut o,data,"Table copied.") }
         return
