@@ -571,7 +571,7 @@ jobs:
   windows-saving-proofs:
     if: github.ref == 'refs/heads/blood'
     name: Windows saving proofs
-    needs: windows-saving-build
+    needs: [windows-saving-build, windows-build]
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -588,10 +588,22 @@ jobs:
         with:
           name: simplemd-blood-windows-saving-tests
           path: blood/build/windows-store-tests
-      - name: Run Windows saving proofs (2,000 forced stops)
+      - name: Download Windows x64 package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-windows-x64
+          path: blood/build
+      - name: Run Windows saving proofs (2,000 forced stops and app proofs)
         shell: pwsh
         working-directory: blood
-        run: python -B windows/saving-proofs.py 2000 --dir build/windows-store-tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $PWD 'build\Café 夜 final'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' $dest
+          $exe = Join-Path $dest 'SimpleMD Blood\SimpleMD Blood.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
+          python -B windows/saving-proofs.py 2000 --dir build/windows-store-tests --exe $exe
 
   macos-tests:
     if: github.ref == 'refs/heads/blood'
