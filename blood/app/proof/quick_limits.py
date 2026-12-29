@@ -54,7 +54,18 @@ with tempfile.TemporaryDirectory() as tmp:
                   f"shot {root}/{word}.png","key 27 0"]
     run("long",actions)
     def parent(word):
-        return Image.open(root/(word+".png")).convert("RGB").crop((700,246,1392,310))
+        return Image.open(root/(word+".png")).convert("RGB").crop((700,246,1408,310))
+    # Highlighting North makes the label wider. The final unhighlighted
+    # letter of South must still have its full width.
+    def last_letter(word):
+        text=parent(word).crop((590,20,708,46))
+        ink=ImageChops.difference(text,Image.new("RGB",text.size,text.getpixel((0,0))))
+        end=ink.getbbox()[2]
+        start=end
+        while start and ink.crop((start-1,0,start,ink.height)).getbbox():
+            start-=1
+        return end-start
+    assert last_letter("North")>=last_letter("Boat")>0, (last_letter("North"),last_letter("Boat"))
     plain=parent("Boat")
     a=ImageChops.difference(plain,parent("North")).getbbox()
     b=ImageChops.difference(plain,parent("South")).getbbox()

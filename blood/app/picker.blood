@@ -674,7 +674,9 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         if hint == 0.0 { y += 32.0; continue }
         let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else if p.kind==PALETTE && item.tag!=0 { shortcut_label(item.hint) } else { item.hint.clone() }
         let width = s.measure_hint(detail,muted)
-        s.result_title(detail,parent_query,400,muted,box(right-std.num.min(hint,width),y,hint,ROW),12.0)
+        // Highlighted letters can be wider than the plain label we measured.
+        let clip=if parent_query!="" { std.num.min(hint,width)+INSET } else { hint }
+        s.result_title(detail,parent_query,400,muted,box(right-std.num.min(hint,width),y,clip,ROW),12.0)
         y += 32.0
     }
     if p.kind==TAB_LIST { p.draw_folder(mut s,t,r,current,folder) }
