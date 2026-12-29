@@ -372,5 +372,45 @@ test "page paint draws change highlights, left gutter bars and empty-document de
             if q.fill == solid(pe.theme.keyword, OPAQUE) { has_deletion = true }
         }
         assert has_deletion
+
+        // WATCH-13 & WATCH-94: word marks paint 2 px underlines and Show Deleted renders inline deletion chips without altering source.
+        let d_word = diff_document_changes(std.bytes.of_str(old), std.bytes.of_str(now), .None, .None)
+        p.marks = move d_word.marks
+        p.word_marks = move d_word.word_marks
+        p.removals = move d_word.removals
+        let pic_u = Picture.new()
+        p.paint(mut pic_u)
+        let has_underline = false
+        for q in pic_u.over {
+            if q.fill == solid(p.theme.link, OPAQUE) && q.at.h == 2.0 && q.at.w > 4.0 { has_underline = true }
+        }
+        assert has_underline
+        p.show_deleted = true
+        let pic_del = Picture.new()
+        p.paint(mut pic_del)
+        let has_inline_chip = false
+        for q in pic_del.quads {
+            if q.fill == solid(p.theme.keyword, 36) && q.at.w >= 24.0 { has_inline_chip = true }
+        }
+        assert has_inline_chip && doc.text().bytes(0, doc.text().len()) == std.bytes.of_str(now)
+
+        // WATCH-93: offscreen change counts above and below viewport and nearest jump.
+        let tall = ""
+        for i in 0u64..80 { tall.push("Paragraph $i line of content.\n\n") }
+        let tall_doc = text.Document.open(std.bytes.of_str(tall), text.Options {})?
+        defer tall_doc.close()
+        let tall_tree = markdown.parse(tall, markdown.Options.github())
+        defer tall_tree.close()
+        let pt = new_page(tall_tree, tall_doc.text())
+        defer pt.forget_all()
+        pt.marks = [Match { from: 0, to: 10 }, Match { from: tall.len() - 20, to: tall.len() - 5 }]
+        while !pt.settle(tall_tree, tall_doc.text()) {}
+        let (ab0, bl0) = pt.offscreen_changes()
+        assert ab0 == 0 && bl0 == 1
+        assert pt.jump_nearest_change(tall_tree, tall_doc.text(), false) == .Some(1)
+        while !pt.settle(tall_tree, tall_doc.text()) {}
+        let (ab1, bl1) = pt.offscreen_changes()
+        assert ab1 == 1 && bl1 == 0
+        assert pt.jump_nearest_change(tall_tree, tall_doc.text(), true) == .Some(0)
     }
 }

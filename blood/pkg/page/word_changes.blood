@@ -1,0 +1,877 @@
+namespace page
+
+pub const MAX_WORD_CELLS: u64 = 65_536
+pub const MAX_WORD_BLOCK_UNITS: u64 = 20_000
+pub const MAX_FINE_EDITS: u64 = 24
+pub const MAX_INLINE_DELETION: u64 = 240
+pub const MAX_REMOVAL_EXCERPTS: u64 = 96
+pub const MAX_REMOVAL_TOTAL_UNITS: u64 = 32_768
+pub const MAX_REMOVAL_ITEM_UNITS: u64 = 4_096
+pub const MAX_WORD_MARKS: u64 = 512
+pub const WORD_WORK_BUDGET: u64 = 512_000
+priv const ANCHOR_TOKENS: u64 = 5
+
+@derive(Eq, Show)
+pub struct WordEdit {
+    pub from: u64
+    pub to: u64
+    pub removed: str = ""
+}
+
+@derive(Eq, Show)
+pub struct Removal {
+    pub at: u64
+    pub text: str
+    pub inline: str
+    pub block: bool = false
+    pub can_restore: bool = true
+    pub replace_from: u64 = 0
+    pub replace_to: u64 = 0
+}
+
+pub struct WordBudget {
+    pub remaining: u64 = WORD_WORK_BUDGET
+    pub marks: u64 = 0
+    pub pairs_checked: u64 = 0
+}
+
+pub struct DocumentChanges {
+    pub marks: Vec<Match> = []
+    pub word_marks: Vec<Match> = []
+    pub removals: Vec<Removal> = []
+    pub span: Option<(u64, u64)> = .None
+}
+
+pub fn utf16_len(s: str) -> u64 {
+    let n = 0u64
+    for c in s.chars() { n += if c > 65535 { 2 } else { 1 } }
+    n
+}
+
+/// Clip text to at most `limit_units` UTF-16 code units without ever splitting a surrogate pair,
+/// appending an ellipsis when truncated.
+pub fn clip_removal_excerpt(s: str, limit_units: u64) -> str {
+    let total = utf16_len(s)
+    if total <= limit_units { return s.clone() }
+    let units = 0u64
+    let byte_end = 0u64
+    let i = 0u64
+    let bytes = std.bytes.of_str(s)
+    while i < bytes.len() {
+        let b = bytes[i]
+        let (step, u): (u64, u64) = if b < 128 { (1, 1) }
+            else if b < 224 { (2, 1) }
+            else if b < 240 { (3, 1) }
+            else { (4, 2) }
+        if i + step > bytes.len() { break }
+        if units + u > limit_units { break }
+        units += u
+        i += step
+        byte_end = i
+    }
+    let out = s[0..byte_end].clone()
+    out.push("…")
+    out
+}
+
+/// Collapse whitespace and limit inline deleted excerpts to 240 characters (UTF-16 units).
+pub fn inline_deletion_excerpt(s: str) -> str {
+    let out = ""
+    let in_ws = false
+    let started = false
+    for c in s.chars() {
+        let ws = c == 32 || c == 9 || c == 10 || c == 13
+        if ws {
+            if started { in_ws = true }
+        } else {
+            if in_ws { out.push(" "); in_ws = false }
+            started = true
+            let buf = [0u8; 4]
+            let n = encode_utf8(c, mut buf)
+            out.push(std.text.from_utf8_slice(buf[0..n]) ?? "")
+        }
+    }
+    if utf16_len(out) <= MAX_INLINE_DELETION { return out }
+    let clipped = clip_removal_excerpt(out, MAX_INLINE_DELETION - 1)
+    // Trim trailing space before ellipsis if any.
+    if clipped.ends_with(" …") {
+        let trim = clipped[0..clipped.len() - 4].trim_end().clone()
+        trim.push("…")
+        return trim
+    }
+    clipped
+}
+
+priv fn encode_utf8(cp: u32, mut buf: [u8; 4]) -> u64 {
+    if cp < 0x80 { buf[0] = cp.to_u8(); return 1 }
+    if cp < 0x800 {
+        buf[0] = (0xC0 | (cp >> 6)).to_u8()
+        buf[1] = (0x80 | (cp & 0x3F)).to_u8()
+        return 2
+    }
+    if cp < 0x10000 {
+        buf[0] = (0xE0 | (cp >> 12)).to_u8()
+        buf[1] = (0x80 | ((cp >> 6) & 0x3F)).to_u8()
+        buf[2] = (0x80 | (cp & 0x3F)).to_u8()
+        return 3
+    }
+    buf[0] = (0xF0 | (cp >> 18)).to_u8()
+    buf[1] = (0x80 | ((cp >> 12) & 0x3F)).to_u8()
+    buf[2] = (0x80 | ((cp >> 6) & 0x3F)).to_u8()
+    buf[3] = (0x80 | (cp & 0x3F)).to_u8()
+    4
+}
+
+priv fn is_cjk(cp: u32) -> bool {
+    (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+    (cp >= 0x3040 && cp <= 0x309F) || (cp >= 0x30A0 && cp <= 0x30FF) ||
+    (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0x20000 && cp <= 0x2A6DF)
+}
+
+priv fn is_word_cp(cp: u32) -> bool {
+    if is_cjk(cp) { return false }
+    if (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122) || (cp >= 48 && cp <= 57) || cp == 95 { return true }
+    // Non-ASCII letters/combining marks (excluding whitespace and common punctuation/symbols).
+    if cp >= 0x00C0 && cp != 0x00D7 && cp != 0x00F7 && !(cp >= 0x2000 && cp <= 0x206F) &&
+       !(cp >= 0x3000 && cp <= 0x303F) && !(cp >= 0xFF00 && cp <= 0xFF0F) && !(cp >= 0xFF1A && cp <= 0xFF20) {
+        return true
+    }
+    false
+}
+
+priv fn is_ws_cp(cp: u32) -> bool { cp == 32 || cp == 9 || cp == 10 || cp == 13 || cp == 0x00A0 || cp == 0x3000 }
+
+priv fn decode_at(bytes: [u8], i: u64) -> (u32, u64) {
+    let b0 = bytes[i].to_u32()
+    if b0 < 0x80 { return (b0, 1) }
+    if b0 < 0xE0 && i + 1 < bytes.len() {
+        return (((b0 & 0x1F) << 6) | (bytes[i + 1].to_u32() & 0x3F), 2)
+    }
+    if b0 < 0xF0 && i + 2 < bytes.len() {
+        return (((b0 & 0x0F) << 12) | ((bytes[i + 1].to_u32() & 0x3F) << 6) | (bytes[i + 2].to_u32() & 0x3F), 3)
+    }
+    if i + 3 < bytes.len() {
+        return (((b0 & 0x07) << 18) | ((bytes[i + 1].to_u32() & 0x3F) << 12) | ((bytes[i + 2].to_u32() & 0x3F) << 6) | (bytes[i + 3].to_u32() & 0x3F), 4)
+    }
+    (0xFFFD, 1)
+}
+
+@derive(Copy)
+priv struct WTok { from: u64, to: u64, word: bool, ws: bool }
+
+priv fn tokenize_words(s: str) -> Vec<WTok> {
+    let bytes = std.bytes.of_str(s)
+    let out: Vec<WTok> = []
+    let i = 0u64
+    while i < bytes.len() {
+        let (cp, step) = decode_at(bytes, i)
+        if is_cjk(cp) {
+            out.push(WTok { from: i, to: i + step, word: true, ws: false })
+            i += step
+        } else if is_word_cp(cp) {
+            let start = i
+            i += step
+            while i < bytes.len() {
+                let (ncp, nstep) = decode_at(bytes, i)
+                if is_word_cp(ncp) { i += nstep; continue }
+                if (ncp == 39 || ncp == 0x2019) && i + nstep < bytes.len() {
+                    let (after_cp, _) = decode_at(bytes, i + nstep)
+                    if is_word_cp(after_cp) { i += nstep; continue }
+                }
+                break
+            }
+            out.push(WTok { from: start, to: i, word: true, ws: false })
+        } else if is_ws_cp(cp) {
+            let start = i
+            i += step
+            while i < bytes.len() {
+                let (ncp, nstep) = decode_at(bytes, i)
+                if !is_ws_cp(ncp) { break }
+                i += nstep
+            }
+            out.push(WTok { from: start, to: i, word: false, ws: true })
+        } else {
+            out.push(WTok { from: i, to: i + step, word: false, ws: false })
+            i += step
+        }
+    }
+    out
+}
+
+priv fn lis_pairs(pairs: [(u64, u64)]) -> Vec<(u64, u64)> {
+    if pairs.is_empty() { return [] }
+    let parents = Vec.filled<u64>(pairs.len(), std.u64.MAX)
+    let tails: Vec<u64> = []
+    for i in 0..pairs.len() {
+        let target = pairs[i].0
+        let lo = 0u64
+        let hi = tails.len()
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if pairs[tails[mid]].0 < target { lo = mid + 1 } else { hi = mid }
+        }
+        if lo > 0 { parents[i] = tails[lo - 1] }
+        if lo == tails.len() { tails.push(i) } else { tails[lo] = i }
+    }
+    let out: Vec<(u64, u64)> = []
+    let cur = tails[tails.len() - 1]
+    while cur != std.u64.MAX {
+        out.push(pairs[cur])
+        cur = parents[cur]
+    }
+    // Reverse in place.
+    let l = 0u64
+    let r = out.len()
+    while l + 1 < r {
+        out.swap(l, r - 1)
+        l += 1
+        r -= 1
+    }
+    out
+}
+
+priv fn repeated_matches(before: [str], a_start: u64, a_end: u64, after: [str], b_start: u64, b_end: u64) -> Vec<(u64, u64)> {
+    let bucket_id: Map<str, u64> = Map.new()
+    let lists: Vec<Vec<u64>> = []
+    for i in a_start..a_end {
+        if (try bucket_id.get(before[i])) is .Ok(id) { lists[id].push(i) }
+        else {
+            bucket_id.insert(before[i].clone(), lists.len())
+            lists.push([i])
+        }
+    }
+    let used = Vec.filled<u64>(lists.len(), 0)
+    let pairs: Vec<(u64, u64)> = []
+    for j in b_start..b_end {
+        if (try bucket_id.get(after[j])) is .Ok(id) {
+            let k = used[id]
+            if k < lists[id].len() {
+                pairs.push((lists[id][k], j))
+                used[id] = k + 1
+            }
+        }
+    }
+    lis_pairs(pairs.view_of())
+}
+
+priv fn match_range(before: [str], a_start: u64, a_end: u64, after: [str], b_start: u64, b_end: u64, depth: u64, mut anchors: Vec<(u64, u64)>) {
+    let a = a_start
+    let b = b_start
+    while a < a_end && b < b_end && before[a] == after[b] {
+        anchors.push((a, b))
+        a += 1
+        b += 1
+    }
+    if a >= a_end || b >= b_end { return }
+    if depth >= 32 {
+        for p in repeated_matches(before, a, a_end, after, b, b_end) { anchors.push(p) }
+        return
+    }
+    let before_idx: Map<str, i64> = Map.new()
+    for i in a..a_end {
+        let key = before[i]
+        if before_idx.contains(key) { before_idx.insert(key.clone(), -1) }
+        else { before_idx.insert(key.clone(), i.to_i64()) }
+    }
+    let after_idx: Map<str, i64> = Map.new()
+    let after_order: Vec<str> = []
+    for j in b..b_end {
+        let key = after[j]
+        if (before_idx.get(key) ?? -1) >= 0 {
+            if after_idx.contains(key) { after_idx.insert(key.clone(), -1) }
+            else { after_idx.insert(key.clone(), j.to_i64()); after_order.push(key.clone()) }
+        }
+    }
+    let unique_pairs: Vec<(u64, u64)> = []
+    for key in after_order {
+        let j = after_idx.get(key) ?? -1
+        if j >= 0 {
+            let i = before_idx.get(key) ?? -1
+            if i >= 0 { unique_pairs.push((i.to_u64(), j.to_u64())) }
+        }
+    }
+    let unique = lis_pairs(unique_pairs.view_of())
+    if !unique.is_empty() {
+        let cur_a = a
+        let cur_b = b
+        for anc in unique {
+            match_range(before, cur_a, anc.0, after, cur_b, anc.1, depth + 1, mut anchors)
+            anchors.push(anc)
+            cur_a = anc.0 + 1
+            cur_b = anc.1 + 1
+        }
+        match_range(before, cur_a, a_end, after, cur_b, b_end, depth + 1, mut anchors)
+    } else {
+        for p in repeated_matches(before, a, a_end, after, b, b_end) { anchors.push(p) }
+    }
+}
+
+/// Pairs of equal keys in order on both sides using Patience unique anchors with LIS fallback.
+pub fn anchor_matches(before: [str], after: [str]) -> Vec<(u64, u64)> {
+    let anchors: Vec<(u64, u64)> = []
+    match_range(before, 0, before.len(), after, 0, after.len(), 0, mut anchors)
+    anchors
+}
+
+priv fn tok_offset(toks: [WTok], idx: u64, total_len: u64) -> u64 {
+    if idx < toks.len() { toks[idx].from } else { total_len }
+}
+
+priv fn tok_eq(a_str: str, ta: WTok, b_str: str, tb: WTok) -> bool {
+    if ta.to - ta.from != tb.to - tb.from { return false }
+    a_str[ta.from..ta.to] == b_str[tb.from..tb.to]
+}
+
+priv fn sentence_boundary_len(s: str) -> u64 {
+    if s.len() < 2 { return 0 }
+    let b0 = s.byte(0)
+    if b0 != '.' && b0 != '!' && b0 != '?' { return 0 }
+    let i = 1u64
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t' || s.byte(i) == '\n' || s.byte(i) == '\r') { i += 1 }
+    if i > 1 { i } else { 0 }
+}
+
+priv fn trim_start_bytes(s: str) -> u64 {
+    let i = 0u64
+    while i < s.len() && (s.byte(i) == ' ' || s.byte(i) == '\t' || s.byte(i) == '\n' || s.byte(i) == '\r') { i += 1 }
+    i
+}
+
+priv fn trim_end_bytes(s: str) -> u64 {
+    let n = s.len()
+    while n > 0 && (s.byte(n - 1) == ' ' || s.byte(n - 1) == '\t' || s.byte(n - 1) == '\n' || s.byte(n - 1) == '\r') { n -= 1 }
+    s.len() - n
+}
+
+priv struct DiffAccum {
+    edits: Vec<WordEdit> = []
+    changed_chars: u64 = 0
+    changed_words: u64 = 0
+}
+
+priv fn append_edit(before: str, old: [WTok], after: str, cur: [WTok], a: u64, end_a: u64, b: u64, end_b: u64, mut acc: DiffAccum) {
+    let start = tok_offset(old, a, before.len())
+    let end = tok_offset(old, end_a, before.len())
+    let removed = before[start..end].clone()
+    let from = tok_offset(cur, b, after.len())
+    let to = tok_offset(cur, end_b, after.len())
+    let added = after[from..to]
+    if removed == added || (removed.trim().is_empty() && added.trim().is_empty()) { return }
+    acc.changed_chars += utf16_len(removed.trim()) + utf16_len(added.trim())
+    for i in a..end_a { if old[i].word { acc.changed_words += 1 } }
+    for j in b..end_b { if cur[j].word { acc.changed_words += 1 } }
+    if !added.trim().is_empty() {
+        from += trim_start_bytes(added)
+        to -= trim_end_bytes(added)
+    } else {
+        to = from
+    }
+    // Keep shared sentence-ending punctuation with the deleted sentence when the surviving one follows.
+    if added.is_empty() {
+        let blen = sentence_boundary_len(removed)
+        if blen > 0 && end + blen <= before.len() && from + blen <= after.len() {
+            let bnd = removed[0..blen]
+            if before[end..end + blen] == bnd && after[from..from + blen] == bnd {
+                removed = before[start + blen..end + blen].clone()
+                from += blen
+                to = from
+            }
+        }
+    }
+    let rem_out = if removed.trim().is_empty() { "" } else { move removed }
+    acc.edits.push(WordEdit { from, to, removed: move rem_out })
+}
+
+priv fn diff_tokens(before: str, old: [WTok], after: str, cur: [WTok], a0: u64, end_a0: u64, b0: u64, end_b0: u64, mut budget: WordBudget, mut acc: DiffAccum) -> bool {
+    let a = a0
+    let end_a = end_a0
+    let b = b0
+    let end_b = end_b0
+    while a < end_a && b < end_b && tok_eq(before, old[a], after, cur[b]) { a += 1; b += 1 }
+    while a < end_a && b < end_b && tok_eq(before, old[end_a - 1], after, cur[end_b - 1]) { end_a -= 1; end_b -= 1 }
+    if a == end_a || b == end_b {
+        append_edit(before, old, after, cur, a, end_a, b, end_b, mut acc)
+        return true
+    }
+    let len_a = end_a - a
+    let len_b = end_b - b
+    let stride = len_b + 1
+    let cells = (len_a + 1) * stride
+    if cells > MAX_WORD_CELLS || cells > budget.remaining { return false }
+    budget.remaining -= cells
+
+    let rows = Vec.filled<u32>(stride, 0)
+    let lengths = Vec.filled<u32>(stride, 0)
+    let score = 0u32
+    let best_len = 0u64
+    let match_a = a
+    let match_b = b
+    let i = end_a
+    while i > a {
+        i -= 1
+        let w: u32 = if old[i].word { 8 } else if !old[i].ws { 2 } else { 1 }
+        for j in b..end_b {
+            let idx = j - b
+            if !tok_eq(before, old[i], after, cur[j]) {
+                rows[idx] = 0
+                lengths[idx] = 0
+            } else {
+                let run = rows[idx + 1] + w
+                let cnt = lengths[idx + 1] + 1
+                rows[idx] = run
+                lengths[idx] = cnt
+                if run > score || (run == score && i < match_a) {
+                    score = run
+                    best_len = cnt.to_u64()
+                    match_a = i
+                    match_b = j
+                }
+            }
+        }
+    }
+    if score < 8 {
+        append_edit(before, old, after, cur, a, end_a, b, end_b, mut acc)
+        return true
+    }
+    diff_tokens(before, old, after, cur, a, match_a, b, match_b, mut budget, mut acc) &&
+        diff_tokens(before, old, after, cur, match_a + best_len, end_a, match_b + best_len, end_b, mut budget, mut acc)
+}
+
+/// Bounded word- and CJK-character-level diff between two paired blocks.
+pub fn word_changes(before: str, after: str, mut budget: WordBudget) -> Option<Vec<WordEdit>> {
+    if before == after { return .None }
+    let u_before = utf16_len(before)
+    let u_after = utf16_len(after)
+    if std.num.max(u_before, u_after) > MAX_WORD_BLOCK_UNITS { return .None }
+    if budget.remaining < u_before + u_after { return .None }
+    budget.remaining -= u_before + u_after
+    budget.pairs_checked += 1
+
+    let old = tokenize_words(before)
+    let cur = tokenize_words(after)
+    let total_words = 0u64
+    for t in old { if t.word { total_words += 1 } }
+    for t in cur { if t.word { total_words += 1 } }
+
+    let acc = DiffAccum {}
+    if !diff_tokens(before, old.view_of(), after, cur.view_of(), 0, old.len(), 0, cur.len(), mut budget, mut acc) {
+        acc = DiffAccum {}
+        // Long paragraphs with widely spaced edits: fall back to 5-token Patience anchors.
+        let cost = ANCHOR_TOKENS * (old.len() + cur.len())
+        if cost > budget.remaining { return .None }
+        budget.remaining -= cost
+        let old_keys: Vec<str> = []
+        if old.len() >= ANCHOR_TOKENS {
+            for i in 0..old.len() - ANCHOR_TOKENS + 1 {
+                let s = tok_offset(old.view_of(), i, before.len())
+                let e = tok_offset(old.view_of(), i + ANCHOR_TOKENS, before.len())
+                old_keys.push(before[s..e].clone())
+            }
+        }
+        let cur_keys: Vec<str> = []
+        if cur.len() >= ANCHOR_TOKENS {
+            for i in 0..cur.len() - ANCHOR_TOKENS + 1 {
+                let s = tok_offset(cur.view_of(), i, after.len())
+                let e = tok_offset(cur.view_of(), i + ANCHOR_TOKENS, after.len())
+                cur_keys.push(after[s..e].clone())
+            }
+        }
+        let a = 0u64
+        let b = 0u64
+        for anc in anchor_matches(old_keys.view_of(), cur_keys.view_of()) {
+            if anc.0 < a || anc.1 < b { continue }
+            if !diff_tokens(before, old.view_of(), after, cur.view_of(), a, anc.0, b, anc.1, mut budget, mut acc) { return .None }
+            a = anc.0 + ANCHOR_TOKENS
+            b = anc.1 + ANCHOR_TOKENS
+        }
+        if !diff_tokens(before, old.view_of(), after, cur.view_of(), a, old.len(), b, cur.len(), mut budget, mut acc) { return .None }
+    }
+    let char_ok = acc.changed_chars * 2 <= utf16_len(before.trim()) + utf16_len(after.trim())
+    let word_ok = total_words > 0 && acc.changed_words * 2 <= total_words
+    if acc.edits.is_empty() || acc.edits.len() > MAX_FINE_EDITS || (!char_ok && !word_ok) { return .None }
+    .Some(move acc.edits)
+}
+
+priv struct DocBlock {
+    from: u64
+    to: u64
+    norm: str
+}
+
+priv fn strip_bom_offset(d: [u8]) -> u64 {
+    if d.len() >= 3 && d[0] == 239 && d[1] == 187 && d[2] == 191 { 3 } else { 0 }
+}
+
+priv fn normalize_block_text(d: [u8]) -> str {
+    let raw = std.text.from_utf8_lossy(d)
+    let out = raw.replace("\r\n", "\n").replace("\r", "\n")
+    while out.ends_with("\n") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+priv fn is_blank_line(d: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    while i < to {
+        let c = d[i]
+        if c != ' ' && c != '\t' && c != '\r' && c != '\n' { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn is_list_or_heading_line(d: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    while i < to && (d[i] == ' ' || d[i] == '\t') { i += 1 }
+    if i >= to { return false }
+    let c = d[i]
+    if c == '#' { return true }
+    if (c == '-' || c == '*' || c == '+') && i + 1 < to && (d[i + 1] == ' ' || d[i + 1] == '\t') { return true }
+    if c >= '0' && c <= '9' {
+        let k = i
+        while k < to && d[k] >= '0' && d[k] <= '9' { k += 1 }
+        if k < to && (d[k] == '.' || d[k] == ')') && k + 1 < to && d[k + 1] == ' ' { return true }
+    }
+    false
+}
+
+priv fn is_fence_or_rule(d: [u8], from: u64, to: u64) -> bool {
+    let i = from
+    while i < to && (d[i] == ' ' || d[i] == '\t') { i += 1 }
+    if i + 2 >= to { return false }
+    let c = d[i]
+    (c == '`' && d[i + 1] == '`' && d[i + 2] == '`') ||
+    (c == '~' && d[i + 1] == '~' && d[i + 2] == '~') ||
+    (c == '-' && d[i + 1] == '-' && d[i + 2] == '-')
+}
+
+priv fn split_doc_blocks(d: [u8]) -> Vec<DocBlock> {
+    let out: Vec<DocBlock> = []
+    let i = strip_bom_offset(d)
+    let in_fence = false
+    let fence_start = 0u64
+    let block_start = std.u64.MAX
+    while i < d.len() {
+        let next = line_end(d, i)
+        let blank = is_blank_line(d, i, next)
+        if in_fence {
+            if is_fence_or_rule(d, i, next) {
+                out.push(DocBlock { from: fence_start, to: next, norm: normalize_block_text(d[fence_start..next]) })
+                in_fence = false
+            }
+            i = next
+            continue
+        }
+        if blank {
+            if block_start != std.u64.MAX {
+                out.push(DocBlock { from: block_start, to: i, norm: normalize_block_text(d[block_start..i]) })
+                block_start = std.u64.MAX
+            }
+            i = next
+            continue
+        }
+        if is_fence_or_rule(d, i, next) {
+            if block_start != std.u64.MAX {
+                out.push(DocBlock { from: block_start, to: i, norm: normalize_block_text(d[block_start..i]) })
+                block_start = std.u64.MAX
+            }
+            let trim_i = i
+            while trim_i < next && (d[trim_i] == ' ' || d[trim_i] == '\t') { trim_i += 1 }
+            if d[trim_i] == '`' || d[trim_i] == '~' {
+                in_fence = true
+                fence_start = i
+            } else {
+                // Thematic break / separator `---` as its own block.
+                out.push(DocBlock { from: i, to: next, norm: normalize_block_text(d[i..next]) })
+            }
+            i = next
+            continue
+        }
+        if is_list_or_heading_line(d, i, next) {
+            if block_start != std.u64.MAX {
+                out.push(DocBlock { from: block_start, to: i, norm: normalize_block_text(d[block_start..i]) })
+                block_start = std.u64.MAX
+            }
+            out.push(DocBlock { from: i, to: next, norm: normalize_block_text(d[i..next]) })
+            i = next
+            continue
+        }
+        if block_start == std.u64.MAX { block_start = i }
+        i = next
+    }
+    if in_fence {
+        out.push(DocBlock { from: fence_start, to: d.len(), norm: normalize_block_text(d[fence_start..d.len()]) })
+    } else if block_start != std.u64.MAX {
+        out.push(DocBlock { from: block_start, to: d.len(), norm: normalize_block_text(d[block_start..d.len()]) })
+    }
+    out
+}
+
+priv fn block_features(text: str) -> Map<str, bool> {
+    let sampled = if text.len() > 2048 { "${text[0..1024]} ${text[text.len() - 1024..text.len()]}" } else { text.clone() }
+    let lower = sampled.lower()
+    let features: Map<str, bool> = Map.new()
+    for t in tokenize_words(lower) {
+        if !t.word { continue }
+        features.insert("w:${lower[t.from..t.to]}", true)
+        if features.len() >= 256 { break }
+    }
+    features
+}
+
+priv fn feature_similarity(a: Map<str, bool>, b: Map<str, bool>) -> f64 {
+    if a.is_empty() || b.is_empty() { return 0.0 }
+    let shared = 0u64
+    let (small, large): (view Map<str, bool>, view Map<str, bool>) = if a.len() <= b.len() { (a, b) } else { (b, a) }
+    for (k, _) in small.entries() {
+        if large.contains(k) { shared += 1 }
+    }
+    (2.0 * shared.to_f64()) / (a.len() + b.len()).to_f64()
+}
+
+priv fn pair_gap_blocks(old_src: [str], cur_src: [str]) -> Vec<(u64, u64)> {
+    let m = old_src.len()
+    let n = cur_src.len()
+    if m == 0 || n == 0 { return [] }
+    if m == 1 && n == 1 { return [(0, 0)] }
+    let old_f: Vec<Map<str, bool>> = []
+    for s in old_src { old_f.push(block_features(s)) }
+    let cur_f: Vec<Map<str, bool>> = []
+    for s in cur_src { cur_f.push(block_features(s)) }
+    if m <= 64 && n <= 64 {
+        let stride = n + 1
+        let dp = Vec.filled<f64>((m + 1) * stride, 0.0)
+        let pick = Vec.filled<u8>((m + 1) * stride, 0)
+        let i = m
+        while i > 0 {
+            i -= 1
+            let j = n
+            while j > 0 {
+                j -= 1
+                let best = dp[(i + 1) * stride + j]
+                let choice = 0u8
+                let skip_cur = dp[i * stride + j + 1]
+                if skip_cur > best { best = skip_cur; choice = 1 }
+                let sim = feature_similarity(old_f[i], cur_f[j])
+                if sim >= 0.25 {
+                    let matched = sim + dp[(i + 1) * stride + j + 1]
+                    if matched > best { best = matched; choice = 2 }
+                }
+                dp[i * stride + j] = best
+                pick[i * stride + j] = choice
+            }
+        }
+        let pairs: Vec<(u64, u64)> = []
+        let ci = 0u64
+        let cj = 0u64
+        while ci < m && cj < n {
+            let c = pick[ci * stride + cj]
+            if c == 2 { pairs.push((ci, cj)); ci += 1; cj += 1 }
+            else if c == 0 { ci += 1 }
+            else { cj += 1 }
+        }
+        return pairs
+    }
+    let pairs: Vec<(u64, u64)> = []
+    let ci = 0u64
+    let cj = 0u64
+    while ci < m && cj < n {
+        let best_sim = 0.0
+        let best_i = m
+        let best_j = n
+        let end_i = std.num.min(m, ci + 8)
+        let end_j = std.num.min(n, cj + 8)
+        for oi in ci..end_i {
+            for oj in cj..end_j {
+                let sim = feature_similarity(old_f[oi], cur_f[oj])
+                if sim > best_sim { best_sim = sim; best_i = oi; best_j = oj }
+            }
+        }
+        if best_sim >= 0.25 && best_i < m {
+            pairs.push((best_i, best_j))
+            ci = best_i + 1
+            cj = best_j + 1
+        } else {
+            ci += 1
+            cj += 1
+        }
+    }
+    pairs
+}
+
+priv fn push_removal(mut out: Vec<Removal>, mut budget_units: u64, at: u64, raw: str, block: bool, can_restore: bool, replace_from: u64, replace_to: u64) {
+    if raw.trim().is_empty() || budget_units < 32 || out.len() >= MAX_REMOVAL_EXCERPTS { return }
+    let limit = std.num.min(MAX_REMOVAL_ITEM_UNITS, budget_units - 1)
+    let excerpt = clip_removal_excerpt(raw, limit)
+    let used = utf16_len(excerpt)
+    budget_units = budget_units.saturating_sub(used)
+    let inl = inline_deletion_excerpt(excerpt)
+    out.push(Removal { at, text: move excerpt, inline: move inl, block, can_restore, replace_from, replace_to })
+}
+
+/// Find links whose rendered URL or title changed due to a changed reference definition.
+priv fn reference_link_marks(old: [u8], old_tree: markdown.Tree, now: [u8], now_tree: markdown.Tree) -> Vec<Match> {
+    let old_defs = old_tree.definitions(old)
+    let now_defs = now_tree.definitions(now)
+    if old_defs.is_empty() && now_defs.is_empty() { return [] }
+    let old_map: Map<u64, (str, str)> = Map.new()
+    for d in old_defs { if !d.note && !d.unused { old_map.insert(d.key, (d.url.clone(), d.title.clone())) } }
+    let defs_changed = false
+    let now_count = 0u64
+    for d in now_defs {
+        if d.note || d.unused { continue }
+        now_count += 1
+        if old_map.get_view(d.key) is .Some(prev) {
+            if prev.0 != d.url || prev.1 != d.title { defs_changed = true; break }
+        } else { defs_changed = true; break }
+    }
+    if !defs_changed && now_count == old_map.len() { return [] }
+    let old_links = old_tree.links(old)
+    let now_links = now_tree.links(now)
+    let old_by_src: Map<str, (str, str)> = Map.new()
+    for l in old_links {
+        if l.at.to <= old.len() {
+            let key = std.text.from_utf8_lossy(old[l.at.from..l.at.to])
+            old_by_src.insert(key, (l.url.clone(), l.title.clone()))
+        }
+    }
+    let out: Vec<Match> = []
+    for l in now_links {
+        if l.at.to <= now.len() {
+            let key = std.text.from_utf8_lossy(now[l.at.from..l.at.to])
+            if old_by_src.get_view(key) is .Some(prev) {
+                if prev.0 != l.url || prev.1 != l.title {
+                    out.push(Match { from: l.at.from, to: l.at.to })
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Full document change computation: BOM/CRLF-normalized blocks, Patience anchors,
+/// similarity gap pairing, bounded word/CJK diffs, bounded removal excerpts, and
+/// reference-definition propagation.
+pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view markdown.Tree>, now_tree: Option<view markdown.Tree>) -> DocumentChanges {
+    let out = DocumentChanges {}
+    let old_blocks = split_doc_blocks(before)
+    let cur_blocks = split_doc_blocks(after)
+    let old_keys: Vec<str> = []
+    for b in old_blocks { old_keys.push(b.norm.clone()) }
+    let cur_keys: Vec<str> = []
+    for b in cur_blocks { cur_keys.push(b.norm.clone()) }
+
+    let anchors = anchor_matches(old_keys.view_of(), cur_keys.view_of())
+    anchors.push((old_blocks.len(), cur_blocks.len()))
+
+    let budget = WordBudget {}
+    let removed_budget = MAX_REMOVAL_TOTAL_UNITS
+    let a = 0u64
+    let b = 0u64
+    for anc in anchors {
+        // Pair changed blocks inside the gap before this anchor.
+        let paired_cur: Map<u64, bool> = Map.new()
+        let gap_word_marks: Vec<Match> = []
+        if a < anc.0 && b < anc.1 {
+            let old_src: Vec<str> = []
+            for i in a..anc.0 { old_src.push(old_blocks[i].norm.clone()) }
+            let cur_src: Vec<str> = []
+            for j in b..anc.1 { cur_src.push(cur_blocks[j].norm.clone()) }
+            let pairs = pair_gap_blocks(old_src.view_of(), cur_src.view_of())
+            let oa = a
+            for pair in pairs {
+                let oi = a + pair.0
+                let ci = b + pair.1
+                let cb: view DocBlock = cur_blocks[ci]
+                if oa < oi {
+                    let del_text = ""
+                    for k in oa..oi {
+                        if !del_text.is_empty() { del_text.push("\n") }
+                        del_text.push(old_blocks[k].norm)
+                    }
+                    out.marks.push(Match { from: cb.from, to: cb.from })
+                    push_removal(mut out.removals, mut removed_budget, cb.from, del_text, true, true, cb.from, cb.from)
+                }
+                paired_cur.insert(ci, true)
+                let prev_txt = old_blocks[oi].norm
+                let next_txt = cb.norm
+                let got_words: Option<Vec<WordEdit>> = if budget.marks < MAX_WORD_MARKS { word_changes(prev_txt, next_txt, mut budget) } else { .None }
+                if got_words is .Some(edits) {
+                    for e in edits {
+                        let abs_from = std.num.min(cb.from + e.from, after.len())
+                        let abs_to = std.num.min(cb.from + e.to, after.len())
+                        out.marks.push(Match { from: abs_from, to: abs_to })
+                        if abs_to > abs_from { gap_word_marks.push(Match { from: abs_from, to: abs_to }) }
+                        if !e.removed.is_empty() {
+                            push_removal(mut out.removals, mut removed_budget, abs_from, e.removed.clone(), false, true, abs_from, abs_to)
+                        }
+                        budget.marks += 1
+                    }
+                } else {
+                    out.marks.push(Match { from: cb.from, to: cb.to })
+                    if prev_txt != next_txt {
+                        push_removal(mut out.removals, mut removed_budget, cb.from, prev_txt.clone(), true, true, cb.from, cb.to)
+                    }
+                }
+                oa = oi + 1
+            }
+            a = oa
+        }
+        // Any unpaired inserted blocks in cur get block marks without attaching bogus previous text.
+        for j in b..anc.1 {
+            if !paired_cur.contains(j) {
+                out.marks.push(Match { from: cur_blocks[j].from, to: cur_blocks[j].to })
+            }
+        }
+        for wm in gap_word_marks { out.word_marks.push(wm) }
+        // Any remaining unpaired deleted blocks before this anchor.
+        if a < anc.0 {
+            let at = if anc.1 < cur_blocks.len() { cur_blocks[anc.1].from } else { after.len() }
+            let del_text = ""
+            for k in a..anc.0 {
+                if !del_text.is_empty() { del_text.push("\n") }
+                del_text.push(old_blocks[k].norm)
+            }
+            out.marks.push(Match { from: at, to: at })
+            push_removal(mut out.removals, mut removed_budget, at, del_text, true, true, at, at)
+        }
+        a = anc.0 + 1
+        b = anc.1 + 1
+    }
+
+    // Add marks for any links whose target changed via a reference definition.
+    if old_tree is .Some(ot) {
+        if now_tree is .Some(nt) {
+            for rm in reference_link_marks(before, ot, after, nt) {
+                out.marks.push(rm)
+                out.word_marks.push(rm)
+            }
+        }
+    }
+
+    // Sort marks by (from, to) so binary search in paint_picked always works cleanly.
+    sort_matches(mut out.marks)
+    sort_matches(mut out.word_marks)
+    if !out.marks.is_empty() {
+        let lo = out.marks[0].from
+        let hi = out.marks[out.marks.len() - 1].to
+        for m in out.marks {
+            if m.from < lo { lo = m.from }
+            if m.to > hi { hi = m.to }
+        }
+        out.span = .Some((lo, hi))
+    }
+    out
+}
+
+priv fn sort_matches(mut list: Vec<Match>) {
+    // Insertion sort is O(n) for nearly sorted marks and zero allocation.
+    for i in 1..list.len() {
+        let cur = list[i]
+        let j = i
+        while j > 0 && (list[j - 1].from > cur.from || (list[j - 1].from == cur.from && list[j - 1].to > cur.to)) {
+            list[j] = list[j - 1]
+            j -= 1
+        }
+        list[j] = cur
+    }
+}
