@@ -68,7 +68,7 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         else if grammar { railroad(mut d,a,st,m) }
         else if regions_chart { regions(mut d,a,st,m) }
         else if d.kind=="info" {
-            if a.rows.len()>1 { problem(mut d,a.rows[1].at.line,"expected info alone") }
+            if a.rows.len()>1 && (a.rows.len()>2 || a.rows[1].text!="showInfo") { problem(mut d,a.rows[1].at.line,"expected info or showInfo") }
             else {
                 let _ = multiline(mut d,m,a.rows[0].at,"SimpleMD Blood",98.0,12.0,st.text,st.font_pt,0)
                 d.scene.height = st.font_pt*1.5+24.0

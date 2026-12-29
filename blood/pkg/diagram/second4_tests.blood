@@ -1,0 +1,15 @@
+namespace diagram
+
+test "diagram.round two durations and clamped scores" {
+    let leap = date("2024-02-29") ?? 0.0
+    assert(finish("1y",leap)==date("2025-02-28"))
+    assert(finish("4y",leap)==date("2028-02-29"))
+    let d = example("journey\nA: 1000000000: Me,\nB: -1000000000:")
+    assert(d.error.is_empty() && d.items[1].values[0]== -1000000000.0)
+    assert((d.scene.labels.filter { l => l.text.contains("shown at") }).len()==2)
+    for l in d.scene.labels { assert(l.y>=0.0 && l.y+l.h<d.scene.height) }
+    drawn_words("info\nshowInfo","SimpleMD")
+    let flow = example("flowchart TD\nA <-.Other work.-> B")
+    assert(flow.error.is_empty() && flow.scene.edges.len()==1)
+    assert(flow.scene.edges[0].head_from==.Normal && flow.scene.edges[0].head_to==.Normal)
+}

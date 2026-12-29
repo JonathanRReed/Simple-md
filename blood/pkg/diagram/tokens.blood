@@ -75,7 +75,7 @@ fn scan(s: str,base: u64,line: u64,mut d: Drawing) -> Vec<Token> {
             let a = i
             let left = i-start==3 && (s.byte(start)==60 || s.byte(start)==111 || s.byte(start)==120)
             if left { while i<n && whitespace(s.byte(i)) { i+=1 } }
-            if a-start==2 || (left && i<n && s.byte(i)==34) {
+            if a-start==2 || (left && i<n && (s.byte(i)==34 || (starts(s,start,"<-.") && (s.find_from(".-",i) ?? n)<n))) {
                 let quoted = false
                 while i<n {
                     if !quoted && (arrow_start(s,i) || starts(s,i,".-")) { break }

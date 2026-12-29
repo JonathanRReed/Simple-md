@@ -35,20 +35,20 @@ fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             problem(mut d,r.at.line,"expected a journey step, score and optional people")
             return
         }
-        let score = std.num.parse_u64(fields[1].trim()) ?? 0
-        if score<1 || score>5 { problem(mut d,r.at.line,"expected a score from 1 to 5")
+        let score = std.num.parse_i64(fields[1].trim()) ?? { problem(mut d,r.at.line,"expected an integer journey score")
             return }
+        let plotted = std.num.clamp(score,1i64,5i64)
         let actors: Vec<str> = []
         if fields.len()==3 {
             for name in fields[2].split(",") {
-                if name.trim().is_empty() { problem(mut d,r.at.line,"expected a person")
-                    return }
+                if name.trim().is_empty() { continue }
                 actors.push(name.trim())
             }
             people = true
         }
         let who = std.text.join(actors,", ")
         let text = fields[0].trim()
+        if plotted!=score { text.push(" ($score shown at $plotted)") }
         width = std.num.max(width,std.num.max(seq_width(text,m,size),seq_width(who,m,size))+28.0)
         tasks.push(Item { role:"step",at:r.at,id:section.clone(),text:move text,target:move who,values:[score.to_f64()] })
         sections.push(section_at)
@@ -89,7 +89,7 @@ fn journey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         box(mut d,x,row,width-4.0,plot-row-22.0,st.node_fill,4.0)
         caption(mut d,m,task.at,task.text,cx,row+5.0,st.text,false)
         if !task.target.is_empty() { caption(mut d,m,task.at,task.target,cx,row+step+5.0,st.muted,false) }
-        let y = plot+(5.0-task.values[0].to_f32())*step
+        let y = plot+(5.0-std.num.clamp(task.values[0],1.0,5.0).to_f32())*step
         if i>0 {
             segment(mut d,last.x,last.y,cx,y,st.text)
             let j = d.scene.strokes.len()-1
@@ -129,7 +129,7 @@ priv fn journey_rows<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,tasks: Vec
         let h=text.h+who.h+18.0
         let _=multiline(mut d,m,task.at,std.text.join(text.lines,"\n"),162.0,y+9.0,st.text,pt,0)
         let _=multiline(mut d,m,task.at,std.text.join(who.lines,"\n"),162.0,y+9.0+text.h,st.muted,pt,0)
-        let x=left+(task.values[0].to_f32()-1.0)*step
+        let x=left+(std.num.clamp(task.values[0],1.0,5.0).to_f32()-1.0)*step
         let mid=y+h/2.0
         rule(mut d,left,mid,left+4.0*step,mid,st.node_border,true)
         if i>0 { segment(mut d,last.x,last.y,x,mid,st.text) }

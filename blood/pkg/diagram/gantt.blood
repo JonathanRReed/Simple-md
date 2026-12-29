@@ -18,6 +18,19 @@ fn date(s: str) -> Option<f64> {
 
 fn finish(s: str,start: f64) -> Option<f64> {
     if date(s) is .Some(v) { return .Some(v) }
+    if s.ends_with("y") {
+        let years = std.num.parse_i64(s[0..s.len()-1]) ?? { return .None }
+        if years<0 || years>9999 { return .None }
+        let day = std.f64.floor(start)
+        let parts = iso(day.to_i64()).split("-")
+        if parts.len()!=3 { return .None }
+        let year = (std.num.parse_i64(parts[0]) ?? 0)+years
+        let next = date("$year-${parts[1]}-${parts[2]}") ?? {
+            if parts[1]!="02" || parts[2]!="29" { return .None }
+            date("$year-02-28") ?? { return .None }
+        }
+        return .Some(next+(start-day))
+    }
     if s.ends_with("min") { if number(s[0..s.len()-3]) is .Some(v) { return .Some(start+v*(1.0/1440.0)) } }
     if s.ends_with("ms") { if number(before(s,"ms")) is .Some(v) { return .Some(start+v/86400000.0) } }
     if s.ends_with("s") { if number(s[0..s.len()-1]) is .Some(v) { return .Some(start+v/86400.0) } }
