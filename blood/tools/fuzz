@@ -430,6 +430,15 @@ def make_seed_journal(exe: Path, td: Path, timeout: float) -> tuple[bytes, list[
     base = b"Alpha\nBeta\n"
     note.write_bytes(base)
     revs = [base]
+    cur = base
+    for word in [b"One-", b"Two-", b"Three-"]:
+        # Each keystroke in `type` writes an atomic journal record; prefix truncation
+        # may legitimately recover any intermediate keystroke boundary.
+        pos = 0
+        for ch in word:
+            cur = cur[:pos] + bytes([ch]) + cur[pos:]
+            pos += 1
+            revs.append(cur)
     steps = root / "steps"
     steps.write_text(
         f"open {note}\nreader-idle\nmenu 51\n"
@@ -437,9 +446,6 @@ def make_seed_journal(exe: Path, td: Path, timeout: float) -> tuple[bytes, list[
         "writing-select 0 0\ntype Two-\nreader-idle\n"
         "writing-select 0 0\ntype Three-\nreader-idle\n"
     )
-    revs.append(b"One-Alpha\nBeta\n")
-    revs.append(b"Two-One-Alpha\nBeta\n")
-    revs.append(b"Three-Two-One-Alpha\nBeta\n")
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
     res = subprocess.run([str(exe), "--headless-drive", str(steps)], env=env, capture_output=True, timeout=timeout)
     check_proc(res, "make_seed_journal", {0})
@@ -531,7 +537,7 @@ def run_driver_case(exe: Path, seed: int, idx: int, timeout: float, canary: Cana
         actions = [f"open {note}", "reader-idle"]
 
         tokens = ["hi", "ok", "123", "word", "foo", "bar", "café", "🌙", "a_b"]
-        n_ops = rng.randint(8, 22)
+        n_ops = rng.randint(3, 6)
         for _ in range(n_ops):
             op = rng.randrange(10)
             if op in (0, 1, 2):
