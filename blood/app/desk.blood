@@ -526,10 +526,14 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
             if pane.web_step(papers[i],d.office.settings.prefs.remote) { picture_wait=40 }
         }
     }
+    // On the volatile ports there is no on-disk journal to reopen at
+    // shutdown. Honour Quit only once every tab has agreed to close.
+    let quit_requested=d.office.quitting && !persistent_files()
     let editing = if d.office.logs != "" {
         d.editors(mut papers, io, jobs)
     } else { IDLE }
     let next = std.num.min(picture_wait,std.num.min(editing, d.serve(mut papers, jobs)))
+    if quit_requested && d.panes.is_empty() { d.office.quitting=true }
     d.update_menus()
     std.hot.box_put<Desk>(box_id, move d)
     next
