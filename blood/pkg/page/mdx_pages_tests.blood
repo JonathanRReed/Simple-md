@@ -1,0 +1,42 @@
+namespace page
+
+// Inspect mounted reader text with folded and expanded panels. A tag kept only
+// in an attribute disclosure is not a substitute for a caption.
+priv fn page_words(raw: str,expand: bool) -> str fails { text.Refused } {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        if expand { p.expand_components() }
+        while !p.settle(tree,doc.text()) {}
+        let words=""
+        for b in p.blocks {
+            let s:view Shown=b.laid.shown
+            words.push(s.plain(0,s.here()))
+            words.push("\n")
+        }
+        assert p.source(tree,doc.text(),0,tree.len)==raw
+        return words
+    }
+}
+
+test "MDX pages label generated panels and preserve embedded titles without a live frame" {
+    let raw="<ExampleTabs name='charts/radar' />\n\n<APISection packageName='sensors' />\n\n<iframe\n title='Tour' src='https://example.org' />\n\nNext"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("Example · charts/radar") && s.contains("API reference · sensors")
+        assert s.contains("Tour") && s.contains("Next") && !s.contains("https:") && !s.contains("iframe")
+    }
+}
+
+test "MDX pages keep literal expression text and collapse calls and JSX to a label" {
+    let raw="Before {'sunrise'} {build(<Thing name='x' />)} after."
+    let s=page_words(raw,false)?
+    assert s.contains("Before sunrise") && s.contains("after.") && !s.contains("<Thing") && !s.contains("build(")
+    assert s.contains("Expression")
+}

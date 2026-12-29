@@ -25,6 +25,7 @@ struct Caption {
     choices: Vec<Choice> = []
     file: str = ""
     hint: str = ""
+    preview: str = ""
     excerpt: str = ""
     records: str = ""
     initially_open: bool = false
@@ -103,8 +104,28 @@ fn property_text(values: Map<str,str>,raw: str) -> str {
     scalar(key,false)
 }
 
+// A name and a literal caption can describe a live control without
+// importing its implementation or turning its arguments into a URL.
+priv fn preview_name(name: str) -> str {
+    match name {
+        "ExampleTabs" | "Example" | "SnackInline" => "Example"
+        "ComponentPreview" | "LivePreview" | "Demo" => "Preview"
+        "ExampleCode" | "ComponentSource" => "Source"
+        "Explorer" | "Playground" | "RulePlaygroundLink" => "Playground"
+        "PropTable" | "PropsTable" | "APIPropsTable" => "Properties"
+        "APISection" | "ApiTable" => "API reference"
+        "APIInstallSection" => "Installation"
+        "ForkButton" => "Fork example"
+        "iframe" | "embed" | "object" => "Embedded content"
+        "video" | "Video" => "Video"
+        "audio" => "Audio"
+        _ => ""
+    }
+}
+
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
+    c.preview=preview_name(r.name)
     let key = ""
     let api=r.name=="APIMethod"
     let field = api || r.name=="ParamField" || r.name=="ResponseField"
@@ -158,7 +179,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
-            if key=="name" || key=="packageName" || key=="component" || key=="part" {
+            if key=="name" || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
@@ -344,7 +365,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if end<r.end && !card { out.cuts.push(end) }
         }
         let initially_open=label.initially_open
-        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
+        if label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })

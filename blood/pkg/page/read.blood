@@ -258,6 +258,10 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 }
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
                 if d[at]>='a' && d[at]<='z' {
+                    if at==1 && facts.components.captions.get_view(t.from) is .Some(label) && label.preview!="" {
+                        fill_gap(mut r,"x")
+                        if component_label(mut r,t,d,facts.components) { return }
+                    }
                     let (tag,_) = read_tag(d)
                     if tag.name=="details" && !tag.close && facts.components.summary(t.from) is .Some(_) {
                         r.out.add("Details",t.from,d.len(),Look { to:0,bits:BOLD })
@@ -288,6 +292,10 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let mapped=key.contains(".map") || key.contains(". map")
                 let value: Option<str>=if mapped { mapped_text(facts.components.values,std.bytes.of_str(key)) }
                     else if key.starts_with(":") { .None } else { facts.components.values.lookup(key) }
+                if !mapped && value is .None && (key.starts_with("'") || key.starts_with("\"")) {
+                    let literal=scalar(key,false)
+                    if literal!="" { value=.Some(move literal) }
+                }
                 if value is .Some(words) {
                     let at=r.out.here()
                     let look=look_now(r)
@@ -297,9 +305,9 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     if facts.components.compact { r.out.expressions.push(Expression { at,to:r.out.here(),source:std.text.from_utf8_lossy(d) }) }
                     return
                 }
-                if mapped {
+                if mapped || key.contains("(") || key.contains("<") || key.contains("=>") || key.contains("\n") {
                     let at=r.out.here()
-                    r.out.add("Generated list",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED })
+                    r.out.add(if mapped { "Generated list" } else { "Expression" },t.from,d.len(),Look { to:0,bits:CAPTION | MUTED })
                     if facts.components.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
                     else { r.out.tags.push(std.text.from_utf8_lossy(d)) }
                     return
@@ -884,9 +892,15 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     if unknown {
         let end: u64=1
         while end<d.len() && d[end]>32 && d[end]!='/' && d[end]!='>' { end+=1 }
-        r.out.add(d[1..end],t.from+1,end-1,Look { to:0,bits:CAPTION | MUTED })
-        if label.hint!="" && label.title is .None { r.out.add(" · ${label.hint}",t.from+end,0,Look { to:0,bits:CAPTION | MUTED }) }
-        if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,Look { to:0,bits:CAPTION | MUTED }) }
+        let quiet=Look { to:0,bits:CAPTION | MUTED }
+        if label.preview!="" {
+            r.out.add(label.preview,t.from+1,end-1,quiet)
+            if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
+        } else {
+            r.out.add(d[1..end],t.from+1,end-1,quiet)
+            if label.hint!="" && label.title is .None { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
+            if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,quiet) }
+        }
     }
     if !c.compact { r.out.tags.push(std.text.from_utf8_lossy(d)) }
     if label.extra && c.compact && !f.grid { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
