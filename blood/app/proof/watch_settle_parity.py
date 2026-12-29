@@ -14,9 +14,9 @@ def run(root, steps, actions=None, autosave=False):
     """actions: list of (trigger_substring, fn) executed in order; each touches .writer-done."""
     home = root / "home"
     home.mkdir(exist_ok=True)
-    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n")
+    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n", encoding="utf-8", newline="\n")
     script = root / "steps"
-    script.write_text(steps.replace("@", str(root)))
+    script.write_text(steps.replace("@", str(root)), encoding="utf-8", newline="\n")
     env = dict(
         os.environ,
         SIMPLEMD_BLOOD_HOME=str(home),
@@ -27,7 +27,7 @@ def run(root, steps, actions=None, autosave=False):
     idx = 0
     done = root / ".writer-done"
     done.unlink(missing_ok=True)
-    with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True) as child:
+    with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True, encoding="utf-8") as child:
         out = []
         try:
             if queue:
@@ -83,24 +83,24 @@ def locked_recreate_and_save_as(root):
 
 
 def case_and_unicode_watch(root):
-    # WATCH-63: real app sm_watch detects writes via case variant and NFC/NFD variant.
+    # WATCH-63: real app sm_watch detects writes via case variant (macOS/Windows) and Unicode names (all systems).
     note = root / "case_note.md"
-    note.write_text("before\n")
-    upper = root / "CASE_NOTE.MD"
+    note.write_text("before\n", encoding="utf-8", newline="\n")
+    upper = root / ("CASE_NOTE.MD" if sys.platform != "linux" else "case_note.md")
     rc, log = run(
         root,
         f"open {note}\nprivate-paste go\nsay\nwait-for-writer\n" + "say\n" * 6 + "source-bytes after-case␊\nmenu 7\nquit?\n",
-        actions=[("copied [go]", lambda: upper.write_text("after-case\n"))],
+        actions=[("copied [go]", lambda: upper.write_text("after-case\n", encoding="utf-8", newline="\n"))],
     )
     assert rc == 0 and "FAILED" not in log, (rc, log)
 
     nfc = root / "caf\u00e9.md"
-    nfd = root / "cafe\u0301.md"
-    nfc.write_text("before\n")
+    nfd = root / ("cafe\u0301.md" if sys.platform == "darwin" else "caf\u00e9.md")
+    nfc.write_text("before\n", encoding="utf-8", newline="\n")
     rc, log = run(
         root,
         f"open {nfc}\nprivate-paste go\nsay\nwait-for-writer\n" + "say\n" * 6 + "source-bytes after-nfd␊\nmenu 7\nquit?\n",
-        actions=[("copied [go]", lambda: nfd.write_text("after-nfd\n"))],
+        actions=[("copied [go]", lambda: nfd.write_text("after-nfd\n", encoding="utf-8", newline="\n"))],
     )
     assert rc == 0 and "FAILED" not in log, (rc, log)
 
@@ -160,11 +160,11 @@ def settle_empty_partial_and_rapid(root):
 
     # 4. Rapid rewrites end on exact final text (WATCH-71, 67, 77).
     rapid = root / "rapid.md"
-    rapid.write_text("rev-0\n")
+    rapid.write_text("rev-0\n", encoding="utf-8", newline="\n")
 
     def burst():
         for i in range(1, 20):
-            rapid.write_text(f"rev-{i}\n")
+            rapid.write_text(f"rev-{i}\n", encoding="utf-8", newline="\n")
             time.sleep(0.004)
 
     rc, log = run(
@@ -221,12 +221,12 @@ def recreated_hidden_and_reverted(root):
 
     # WATCH-80: change reverted before acceptance settles cleanly back to original.
     rev = root / "reverted.md"
-    rev.write_text("steady\n")
+    rev.write_text("steady\n", encoding="utf-8", newline="\n")
 
     def write_then_revert():
-        rev.write_text("transient\n")
+        rev.write_text("transient\n", encoding="utf-8", newline="\n")
         time.sleep(0.015)
-        rev.write_text("steady\n")
+        rev.write_text("steady\n", encoding="utf-8", newline="\n")
 
     rc, log = run(
         root,
@@ -243,10 +243,10 @@ def post_save_new_inode_and_retargeted_symlink(root):
     # WATCH-83: immediately after saving (new inode), an in-place append (no directory change)
     # is detected by sm_watch on the new inode.
     note = root / "saved.md"
-    note.write_text("base\n")
+    note.write_text("base\n", encoding="utf-8", newline="\n")
 
     def inplace_append():
-        with open(note, "a") as f:
+        with open(note, "a", encoding="utf-8", newline="\n") as f:
             f.write("ext\n")
             f.flush()
 
@@ -268,8 +268,8 @@ def post_save_new_inode_and_retargeted_symlink(root):
     dir_b.mkdir()
     a_file = dir_a / "a.md"
     b_file = dir_b / "b.md"
-    a_file.write_text("from-a\n")
-    b_file.write_text("from-b\n")
+    a_file.write_text("from-a\n", encoding="utf-8", newline="\n")
+    b_file.write_text("from-b\n", encoding="utf-8", newline="\n")
     link = root / "sym.md"
     os.symlink(a_file, link)
 
@@ -280,7 +280,7 @@ def post_save_new_inode_and_retargeted_symlink(root):
 
     def atomic_replace_b():
         tmp = dir_b / "b.tmp"
-        tmp.write_text("from-b-v2\n")
+        tmp.write_text("from-b-v2\n", encoding="utf-8", newline="\n")
         tmp.replace(b_file)
 
     rc, log = run(

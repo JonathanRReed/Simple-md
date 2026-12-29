@@ -217,7 +217,7 @@ for z, mode in [(1, "light"), (2, "light"), (1, "dark"), (2, "dark")]:
             assert shot().size == (720 * z, 580 * z)
             key("ctrl+s")
             time.sleep(0.5)
-            assert "The night ferry log" in path.read_text() and proc.poll() is None
+            assert path.read_text() == note.replace("# The night ferry", "# The night ferry log", 1) and proc.poll() is None
             print(
                 "Window, scroll, tabs, Find, Quick, palette, outline, sidebar, settings, menu, editors, clipboard, save and resize passed",
                 flush=True,

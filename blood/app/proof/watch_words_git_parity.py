@@ -14,9 +14,9 @@ def run(root, steps, actions=None, autosave=False):
     """actions: list of (trigger_substring, fn[, touch_done]) executed in order."""
     home = root / "home"
     home.mkdir(exist_ok=True)
-    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n")
+    (home / "config").write_text(f"autosave = {'true' if autosave else 'false'}\n", encoding="utf-8", newline="\n")
     script = root / "steps"
-    script.write_text(steps.replace("@", str(root)))
+    script.write_text(steps.replace("@", str(root)), encoding="utf-8", newline="\n")
     env = dict(
         os.environ,
         SIMPLEMD_BLOOD_HOME=str(home),
@@ -27,7 +27,7 @@ def run(root, steps, actions=None, autosave=False):
     idx = 0
     done = root / ".writer-done"
     done.unlink(missing_ok=True)
-    with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True) as child:
+    with subprocess.Popen([exe, "--headless-drive", script], env=env, stderr=subprocess.PIPE, text=True, encoding="utf-8") as child:
         out = []
         try:
             if queue:
@@ -56,15 +56,15 @@ def git(cwd, *args):
         GIT_COMMITTER_NAME="Test",
         GIT_COMMITTER_EMAIL="test@example.com",
         GIT_CONFIG_NOSYSTEM="1",
-        GIT_CONFIG_GLOBAL="/dev/null",
+        GIT_CONFIG_GLOBAL="NUL" if sys.platform == "win32" else "/dev/null",
     )
-    r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True)
+    r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", check=True)
     return r.stdout
 
 
 def atomic_write(path, content):
     tmp = path.parent / f".tmp-ext-{path.name}-{time.time_ns()}"
-    tmp.write_text(content)
+    tmp.write_text(content, encoding="utf-8", newline="\n")
     os.replace(tmp, path)
 
 
@@ -189,8 +189,8 @@ def watch_unrelated_streaming_and_unavailable(root):
     sibling = root / "unrelated.md"
     moved_away = root / "temp-moved.md"
 
-    visible.write_text("Visible start.\n")
-    hidden.write_text("Hidden start.\n")
+    visible.write_text("Visible start.\n", encoding="utf-8", newline="\n")
+    hidden.write_text("Hidden start.\n", encoding="utf-8", newline="\n")
 
     steps = (
         f"open {hidden}\n"
@@ -233,7 +233,7 @@ def watch_unrelated_streaming_and_unavailable(root):
 
     def stream_both():
         done.unlink(missing_ok=True)
-        with visible.open("a") as vf, hidden.open("a") as hf:
+        with visible.open("a", encoding="utf-8", newline="\n") as vf, hidden.open("a", encoding="utf-8", newline="\n") as hf:
             for i in range(1, 5):
                 sep = " " if i > 1 else ""
                 vf.write(f"{sep}chunk-{i}")
@@ -247,11 +247,11 @@ def watch_unrelated_streaming_and_unavailable(root):
     def delete_and_write_sibling():
         done.unlink(missing_ok=True)
         visible.rename(moved_away)
-        (root / "another-sibling.md").write_text("Must not be adopted as visible.md.\n")
+        (root / "another-sibling.md").write_text("Must not be adopted as visible.md.\n", encoding="utf-8", newline="\n")
 
     def recreate_visible():
         done.unlink(missing_ok=True)
-        moved_away.write_text(moved_away.read_text() + "restored\n")
+        moved_away.write_text(moved_away.read_text(encoding="utf-8") + "restored\n", encoding="utf-8", newline="\n")
         moved_away.rename(visible)
 
     code, out = run(

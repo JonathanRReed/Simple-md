@@ -229,7 +229,7 @@ def main():
                     run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(wrap)], cwd=blood, env=penv, timeout=300, label=f"app proof {proof}")
                 run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(wrap), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
         else:
-            for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile"):
+            for proof in ("watch_save", "recovered", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "watch_profile", "watch_lock_parity", "watch_settle_parity", "watch_words_git_parity"):
                 run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(app_exe)], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")
             run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(app_exe), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
 

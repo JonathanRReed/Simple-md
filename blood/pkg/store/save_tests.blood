@@ -19,7 +19,7 @@ test "save keeps mixed endings, BOM, birth time and mode and never replaces on c
         let saved = open(path)?
         assert saved.bytes == std.bytes.of_str("﻿edited\r\nsecond\rlast ")
         assert saved.id.mode == base.id.mode
-        if std.os.target_os() == 1u8 { assert saved.id.created_ns == base.id.created_ns }
+        if std.os.target_os() != 0u8 { assert saved.id.created_ns == base.id.created_ns }
         else { assert saved.id.created_ns == base.id.created_ns || notice.birth_time_lost }
         let stale = try save(base, old)
         assert stale is .Err(.Busy) || stale is .Err(.Conflict(_))
