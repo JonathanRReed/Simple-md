@@ -98,6 +98,20 @@ static int slot_alloc(HANDLE h, uint64_t device, uint64_t inode, int is_reader, 
     return (int)idx;
 }
 
+static int slot_has_open(uint64_t device, uint64_t inode) {
+    AcquireSRWLockShared(&slot_lock);
+    int found = 0;
+    for (size_t i = 1; i < slot_cap; i++) {
+        if (slots[i].h && slots[i].h != INVALID_HANDLE_VALUE &&
+            slots[i].device == device && slots[i].inode == inode) {
+            found = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&slot_lock);
+    return found;
+}
+
 static void slot_mark_removed(uint64_t device, uint64_t inode) {
     AcquireSRWLockExclusive(&slot_lock);
     for (size_t i = 1; i < slot_cap; i++) {
@@ -517,7 +531,13 @@ int smd_create(const char *s, size_t n) {
         DeleteFileW(wpath);
         return lrc;
     }
-    int fd = slot_alloc(h, 0, 0, 0, 0);
+    BY_HANDLE_FILE_INFORMATION cfi;
+    uint64_t cdev = 0, cino = 0;
+    if (GetFileInformationByHandle(h, &cfi)) {
+        cdev = (uint64_t)cfi.dwVolumeSerialNumber;
+        cino = ((uint64_t)cfi.nFileIndexHigh << 32) | cfi.nFileIndexLow;
+    }
+    int fd = slot_alloc(h, cdev, cino, 0, 0);
     if (fd < 0) {
         CloseHandle(h);
         DeleteFileW(wpath);
@@ -754,24 +774,33 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
 int smd_remove(const char *s, size_t n) {
     wchar_t wpath[32768];
     if (!to_wide_path(s, n, wpath, 32768, 0)) return -8;
+    HANDLE h = CreateFileW(wpath, FILE_READ_ATTRIBUTES | DELETE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        if (!DeleteFileW(wpath)) return win_error(GetLastError());
+        return 0;
+    }
     uint64_t dev = 0, ino = 0;
-    int have_id = 0;
-    HANDLE pre = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (pre != INVALID_HANDLE_VALUE) {
-        BY_HANDLE_FILE_INFORMATION fi;
-        if (GetFileInformationByHandle(pre, &fi) && fi.nNumberOfLinks == 1) {
+    int have_id = 0, held_by_us = 0;
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (GetFileInformationByHandle(h, &fi)) {
+        if (fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            CloseHandle(h);
+            return -2;
+        }
+        if (fi.nNumberOfLinks == 1) {
             dev = (uint64_t)fi.dwVolumeSerialNumber;
             ino = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
             have_id = 1;
+            held_by_us = slot_has_open(dev, ino);
         }
-        CloseHandle(pre);
     }
-    if (!DeleteFileW(wpath)) return win_error(GetLastError());
-    // Under Wine 9, DeleteFileW on a file with an open handle defers POSIX unlink
-    // until handle close while leaving the name openable. Detach the name immediately
-    // into a hidden sibling and mark that sibling delete-on-close.
-    if (GetFileAttributesW(wpath) != INVALID_FILE_ATTRIBUTES) {
+    // If our own process holds an open handle to this file (e.g. Watch or Journal),
+    // Wine 9 defers POSIX unlink until handle close while leaving the name openable.
+    // Detach via this open handle BEFORE marking delete-on-close so wpath is freed
+    // atomically and we never touch wpath again after it becomes available.
+    if (held_by_us) {
         wchar_t *slash = wcsrchr(wpath, L'\\');
         if (slash) {
             size_t plen = (size_t)(slash - wpath + 1);
@@ -779,10 +808,25 @@ int smd_remove(const char *s, size_t n) {
                 wchar_t gone[32768];
                 memcpy(gone, wpath, plen * sizeof(wchar_t));
                 swprintf(gone + plen, 48, L".simplemd-rm-%016llx", (unsigned long long)smd_nonce());
-                if (MoveFileExW(wpath, gone, MOVEFILE_WRITE_THROUGH)) DeleteFileW(gone);
+                size_t glen = wcslen(gone);
+                size_t sz = sizeof(FILE_RENAME_INFO) + glen * sizeof(wchar_t);
+                FILE_RENAME_INFO *ri = (FILE_RENAME_INFO *)calloc(1, sz);
+                if (ri) {
+                    ri->ReplaceIfExists = FALSE;
+                    ri->RootDirectory = NULL;
+                    ri->FileNameLength = (DWORD)(glen * sizeof(wchar_t));
+                    memcpy(ri->FileName, gone, (glen + 1) * sizeof(wchar_t));
+                    SetFileInformationByHandle(h, FileRenameInfo, ri, (DWORD)sz);
+                    free(ri);
+                }
             }
         }
     }
+    FILE_DISPOSITION_INFO di = {TRUE};
+    BOOL ok = SetFileInformationByHandle(h, FileDispositionInfo, &di, sizeof di);
+    DWORD err = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    if (!ok) return win_error(err);
     if (have_id) slot_mark_removed(dev, ino);
     return 0;
 }
