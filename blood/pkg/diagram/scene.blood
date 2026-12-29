@@ -209,7 +209,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             let v=e.to.index()
             for (a,z) in [(u,v),(v,u)] {
                 if fan[a]<4 { continue }
-                let limit=std.num.max(84.0,700.0/fan[a].to_f32()-48.0)
+                let limit=std.num.max(if n>=12 { 184.0f32 } else { 84.0 },700.0/fan[a].to_f32()-48.0)
                 let w=std.num.min(wrap[z],limit)
                 wrap[z]=w
             }
@@ -222,6 +222,11 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         let t = measured_lines(node.label,m,st.font_pt,limit,g.state)
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
+        if forks && n>=12 && node.shape==.Rect {
+            // Keep each returning branch on its own port even when the
+            // destination has a very short name.
+            r.w=std.num.max(r.w,16.0*std.num.min(16u64,fan[node.id.index()]).to_f32()+12.0)
+        }
         if d.kind=="requirementDiagram" { r.w = std.num.max(r.w,t.w+28.0)
             r.h = std.num.max(r.h,t.h+20.0) }
         if g.icons.lookup(node.key) is .Some(icon) {

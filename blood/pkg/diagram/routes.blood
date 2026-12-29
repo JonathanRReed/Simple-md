@@ -313,6 +313,11 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
             if e.to_subgraph is .None { fan[e.to.index()]+=1 }
         }
     }
+    let join = (d.kind=="flowchart" || d.kind=="graph") && n>=12
+    let incoming = Vec.filled(if join { n } else { 0 },0u64)
+    if join {
+        for e in g.edges { if e.to_subgraph is .None { incoming[e.to.index()]+=1 } }
+    }
     let offsets = ports(g,b)
     let loops = Vec.filled(base,0u64)
     let lanes = Vec.filled(g.groups.len()*3,0u64)
@@ -434,6 +439,9 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                 path.push(q)
             } else {
                 let entry = last
+                let stem = join && v<n && incoming[v]>=4 && t.points.len()>1 && g.groups.is_empty() &&
+                    (along(last,h)-along(t.points[t.points.len()-1],h))*sign>12.0
+                if stem { last=point(h,along(last,h)-sign*9.0,along(last,!h)) }
                 if !g.groups.is_empty() {
                     current = group_exit(mut d.scene,b,g,t,u,first,sign,stroke,mut lanes)
                     last = group_exit(mut d.scene,b,g,t,v,last,back,stroke,mut lanes)
@@ -509,6 +517,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
                     stroke.p1 = last
                     d.scene.strokes.push(stroke)
                 } else { bend(mut d.scene,h,along(current,h),along(current,!h),along(last,h),along(last,!h),group,stroke) }
+                if stem { bend(mut d.scene,h,along(last,h),along(last,!h),along(entry,h),along(entry,!h),group,stroke) }
             }
             path.push(point(side,along(end,side)+back*20.0,along(end,!side)))
         }

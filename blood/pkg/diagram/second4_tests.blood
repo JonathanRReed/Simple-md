@@ -57,3 +57,18 @@ test "diagram.rows share the full process width and align handoffs" {
     assert(a.x==b.x && a.w==b.w && a.bottom()==b.y)
     assert(d.scene.nodes[1].rect.center().x==d.scene.nodes[2].rect.center().x)
 }
+
+test "diagram.large forks allow full phrases and parallel arrivals" {
+    let src="flowchart TD\n"
+    for i in 0..6 { src.push("Start --> A$i[Ask for the next available record] --> B$i --> End\n") }
+    let d=example(src)
+    assert(d.error.is_empty() && d.scene.nodes[1].lines.len()<=3)
+    let tips:Vec<f32>=[]
+    for e in d.scene.edges {
+        if d.scene.nodes[e.to.index()].key!="End" { continue }
+        let x=e.waypoints[e.waypoints.len()-1].x
+        for other in tips { assert(std.f32.abs(other-x)>10.0) }
+        tips.push(x)
+    }
+    assert(tips.len()==6)
+}
