@@ -38,7 +38,8 @@ def build():
             sp.run(["x86_64-w64-mingw32-gcc","-Os","-s","-Wall","-Werror",*args],check=True)
         cc("-municode","packaging/launch-check.c","-o",fixtures/"check.exe","-lshell32","-lole32","-luuid")
         for rev in (1,2):
-            script.write_text(plain if rev==1 else injected)
+            script.write_text((plain if rev==1 else injected).replace(
+                'Section "Uninstall"',f'Section "Uninstall"\n  DetailPrint "Test version {rev}"'))
             cc(f"-DREADER={rev}0","packaging/launch-check.c","-o",output/"simplemd.exe")
             cc("-municode","-mwindows","windows/user-path.c","-o",output/"user-path.exe")
             # Make the helper and uninstaller bytes distinguishable across upgrades.
@@ -69,7 +70,7 @@ def exercise():
     def run(exe,stop="",code=0):
         argv = ([] if native else ["wine"])+[fixtures/exe]
         if exe!="check.exe": argv.append("/S")
-        p=sp.run(argv,env=dict(os.environ,SMD_STOP=stop),capture_output=True,text=True,timeout=45)
+        p=sp.run(argv,env=dict(os.environ,SMD_STOP=stop or 'none'),capture_output=True,text=True,timeout=45)
         assert p.returncode==code,(exe,stop,p.returncode,p.stdout,p.stderr)
         return p.stdout.strip()
     def snapshot():
