@@ -874,6 +874,8 @@ jobs:
         working-directory: blood
         run: |
           ./packaging/check-native mac
+          xcrun clang -std=c17 -Wall -Wextra -Werror packaging/apply-test.c -o "$RUNNER_TEMP/apply-test"
+          "$RUNNER_TEMP/apply-test"
           if grep -q '^#define SM_UPDATE_ROOT ' app/shared/update_config.h; then brew install libsodium; fi
       - name: Build macOS app bundle
         working-directory: blood
