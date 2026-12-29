@@ -183,3 +183,57 @@ test "a cross-device move fails without falling back to copying and unlinking" {
         assert open(old)?.bytes == base.bytes && (try open("$root/other.md")) is .Err(.Missing)
     }
 }
+
+test "remove never deletes a new file created at the same path" {
+    provide { std.sys.Host, Native, Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("remove-race")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let target = "$root/target.md"
+        let source = "$root/precious.md"
+        std.sys.write_text(source, "precious")?
+        let round = std.sync.Atomic.new(0u64)
+        let created = std.sync.Atomic.new(false)
+        let done = std.sync.Atomic.new(false)
+        let worker_src = source.clone()
+        let worker_dst = target.clone()
+        let stolen = 0u64
+        let raced = 0u64
+        scope {
+            let task = fork {
+                let last = 0u64
+                while !done.load(.Acquire) {
+                    let r = round.load(.Acquire)
+                    if r == last { continue }
+                    last = r
+                    let tries = 0u64
+                    while tries < 2000 {
+                        tries += 1
+                        if (try Disk.publish(worker_src, worker_dst, .Link)) is .Ok(_) {
+                            created.store(true, .Release)
+                            break
+                        }
+                    }
+                }
+                0u64
+            }
+            for i in 1u64..151 {
+                let _ = try Disk.remove(target)
+                let _ = try std.sys.write_text(target, "old")
+                created.store(false, .Release)
+                round.store(i, .Release)
+                let _ = try Disk.remove(target)
+                let wait = 0u64
+                while !created.load(.Acquire) && wait < 50000 { wait += 1 }
+                if created.load(.Acquire) {
+                    raced += 1
+                    let .Ok(f) = try open(target) else { stolen += 1; continue }
+                    if f.bytes != std.bytes.of_str("precious") { stolen += 1 }
+                }
+            }
+            done.store(true, .Release)
+            let _ = std.tasks.Task.join_ok(move task)
+        }
+        assert raced > 0 && stolen == 0
+    }
+}
