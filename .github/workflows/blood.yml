@@ -412,6 +412,16 @@ jobs:
             windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp \
             -o build/provider.exe "$MINGW_CURL/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -lwindowscodecs \
             -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -lole32 -luuid -lshlwapi -lgdi32 -lws2_32 -lbcrypt
+      - name: Build stand-ins for interrupted Windows upgrades
+        working-directory: blood
+        run: python3 packaging/upgrade.py build
+      - name: Keep the setup test programs separate from downloads
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: blood-upgrade-check
+          path: blood/build/upgrade-check
+          retention-days: 1
+          if-no-files-found: error
       - name: Check for Blood signing credentials
         id: signing
         env:
@@ -1109,6 +1119,12 @@ jobs:
         run: python -m pip install --quiet pillow pywin32 psutil
       - name: Install, open and remove the Windows ZIP and per-user installer
         run: python packaging/smoke.py
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: blood-upgrade-check
+          path: blood/build/upgrade-check
+      - name: Start both entry points after every interrupted upgrade and retry
+        run: python -Bu packaging/upgrade.py test
       - name: Work in a normal window on the Windows desktop
         run: |
           python -m zipfile -e 'build\SimpleMD-Blood-Windows-x64.zip' build
