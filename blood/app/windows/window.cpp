@@ -44,6 +44,7 @@ struct Surface {
     struct Tab { u64 id; wstring title; u32 flags=0; };
     vector<Tab> tabs;
     u64 focused=0;
+    u64 blurred_at=0;
     u64 selected = 0;
 };
 static std::map<u64, Surface> windows;

@@ -60,8 +60,19 @@ static LRESULT CALLBACK status_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     u64 host=active?active:windows.empty()?0:windows.begin()->first;
     auto s=surface(host);
     if (s && s->hwnd && !IsWindowEnabled(s->hwnd)) return 0;
-    if (lp==WM_LBUTTONUP) {
-        if (s && s->visible && GetForegroundWindow()==s->hwnd) {
+    // A tray can take focus before it forwards the button-down message.
+    // Preserve that click across the focus transition, not a later click.
+    static u64 pressed=0;
+    if (lp==WM_LBUTTONDOWN) {
+        pressed=s && (GetForegroundWindow()==s->hwnd ||
+                (s->blurred_at && GetTickCount64()-s->blurred_at<GetDoubleClickTime())) ? host : 0;
+    } else if (lp==WM_LBUTTONUP) {
+        auto hidden=surface(hidden_by_icon);
+        if (hidden && !hidden->visible) {
+            show_status_window(hidden_by_icon);
+            hidden_by_icon=0;
+        } else if (s && s->visible && !IsIconic(s->hwnd) &&
+                   (pressed==host || GetForegroundWindow()==s->hwnd)) {
             hidden_by_icon=host;
             ShowWindow(s->hwnd,SW_HIDE);
             s->visible=false;
@@ -69,7 +80,9 @@ static LRESULT CALLBACK status_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             show_status_window(host);
             hidden_by_icon=0;
         }
+        pressed=0;
     } else if (lp==WM_RBUTTONUP || lp==WM_CONTEXTMENU) {
+        pressed=0;
         HMENU menu=status_popup();
         POINT at{};
         GetCursorPos(&at);

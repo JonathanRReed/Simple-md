@@ -214,6 +214,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         event(s, UI_EV_FOCUS);
         return 0;
     case WM_KILLFOCUS:
+        s.blurred_at=GetTickCount64();
         event(s, UI_EV_BLUR);
         return 0;
     case WM_CLOSE:

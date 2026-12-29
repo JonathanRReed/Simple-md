@@ -1,0 +1,56 @@
+#!/usr/bin/python3
+"""Run in private Xvfb with Openbox and stalonetray --geometry 2x1+0+0 --slot-size 28."""
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+assert os.getenv("SIMPLEMD_XVFB")=="1" and os.environ["WINEPREFIX"]
+
+def xd(*args):
+    return sp.check_output(["xdotool",*map(str,args)],text=True,timeout=10).strip()
+
+def click(x,y,button=1):
+    xd("mousemove",x,y,"click",button)
+    time.sleep(.5)
+
+def visible():
+    return sp.run(["xdotool","search","--onlyvisible","--name","North pier"],
+                  stdout=sp.DEVNULL,timeout=5).returncode==0
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    profile=root/"home"
+    profile.mkdir()
+    (profile/"config").write_text("menu-bar-icon = true\nautosave = false\n")
+    note=root/"Pier.md"
+    note.write_text("# North pier\n")
+    env=dict(os.environ,SIMPLEMD_BLOOD_HOME="Z:"+str(profile),SIMPLEMD_BLOOD_SCALE="1",
+             SIMPLEMD_WINE_TRACE="1",WINEDEBUG="-all")
+    with (root/"log").open("w") as log:
+        app=sp.Popen(["wine",sys.argv[1],"Z:"+str(note)],env=env,stdout=log,stderr=log)
+    try:
+        wid=xd("search","--onlyvisible","--sync","--name","North pier").splitlines()[0]
+        xd("windowmove",wid,450,250,"windowactivate","--sync",wid)
+        time.sleep(1)
+        xd("mousemove","--window",wid,340,330,"click",1)
+        time.sleep(.8)
+        assert visible() and xd("getwindowfocus")==wid
+        click(14,14)
+        assert not visible()
+        click(14,14)
+        assert visible() and xd("getwindowfocus")==wid
+        click(14,14,3)
+        click(91,39)
+        assert "order 1 97 " in (root/"log").read_text()
+        xd("key","Escape")
+        click(14,14,3)
+        click(60,74)
+        assert "Untitled" in xd("getwindowname",wid)
+        assert note.read_text()=="# North pier\n"
+        print("Tray hide, reveal, Settings and New File passed.")
+    finally:
+        app.terminate()
+        app.wait(timeout=6)
