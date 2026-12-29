@@ -1,0 +1,253 @@
+namespace session
+
+/// One note and the promises about it. The other program's lines stay in every
+/// file until the user answers or deletes them. The user's words only go by
+/// their own Undo, Use disk or Revert. The draft always holds the shown text.
+priv struct Life {
+    path: str
+    /// Lines the user has not given up, in the file that is open now.
+    theirs: Vec<str> = []
+    /// Files that Save As left behind. The app never writes them again.
+    left: Vec<(str,str)> = []
+    /// Names that a Move was asked for.
+    targets: Vec<str> = []
+    asked: u64 = 0
+    crashes: u64 = 0
+    answers: u64 = 0
+    late: u64 = 0
+    named: u64 = 0
+    moved: u64 = 0
+}
+
+priv fn draw(mut seed: u64, limit: u64) -> u64 {
+    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    (seed >> 33) % limit
+}
+
+priv fn shown(s: Session) -> str { std.text.from_utf8_lossy(s.text().bytes(0,s.text().len())) }
+
+priv fn Pool.later(p: Pool, move waiting: FileJob) fails { store.Problem } {
+    match p.files.try_send(move waiting) {
+        .Ok(_) => {}
+        .Err(back) => {
+            let left = match move back { .Full { item } => move item, .Closed { item } => move item }
+            let FileJob { job, .. } = move left
+            job.close()
+            fail .Sequence
+        }
+    }
+}
+
+/// Do a few of the waiting jobs, so that others run after later steps.
+priv fn work(mut s: Session, w: Workers, queue: Pool, now: u64, most: u64) needs { store.Disk } fails { store.Problem } {
+    while w.jobs.try_recv() is .Ok(job) { queue.later(FileJob { key: w.key(), job: move job })? }
+    for _ in 0..most {
+        let .Ok(item) = queue.files.try_recv() else { break }
+        let FileJob { key, job } = move item
+        if job.compare { w.accept(Reply { key, sample: .Some(inspect(move job)) })? }
+        else { w.accept(Reply { key, file: .Some(write(move job)) })? }
+    }
+    for _ in 0u32..4 {
+        let _ = try s.outside(w,now,false)
+        let _ = s.receive(w,false)
+    }
+}
+
+/// Write the draft, and leave the file jobs waiting.
+priv fn flushed(mut s: Session, w: Workers, queue: Pool) needs { store.Disk } fails { store.Problem } {
+    for _ in 0u32..3 {
+        if s.pending(w) == 0 { return }
+        let pool = Pool.new()
+        defer pool.close()?
+        w.dispatch(pool,s)?
+        while pool.files.try_recv() is .Ok(item) { queue.later(move item)? }
+        pool.finish()
+        pool.journal()?
+        while pool.next() is .Some(r) { w.accept(move r)? }
+        let _ = s.journal(w,0)
+    }
+}
+
+priv fn put(path: str, value: str) needs { std.sys.Fs } fails { store.Problem } {
+    std.sys.write_text(path,value) catch { _ => fail .Io }
+}
+
+priv fn look(path: str) -> Option<str> needs { std.sys.Fs } {
+    .Some(std.sys.Fs.read_text(path) catch { _ => return .None })
+}
+
+/// Another program replaces the file in one step, and the old file is gone.
+priv fn swap(from: str, to: str) needs { store.Disk } fails { store.Problem } {
+    store.Disk.publish(from,to,.Swap)?
+    store.Disk.remove(from)?
+}
+
+priv fn Life.live(mut l: Life, mut rng: u64, root: str) needs { std.sys.Fs, std.sys.Stdio, store.Disk } fails { store.Problem, text.Refused } {
+    put(l.path,"top\n\nmiddle\n\nend\n")?
+    let w = Workers.new()
+    defer w.close()?
+    let queue = Pool.new()
+    defer queue.close()?
+    let s = open("$root/log",.Some(store.open(l.path)?),false,w)?
+    defer s.close()
+    for step in 0u64..70 {
+        let now = step*2000
+        let which = if s.incoming is .Some(_) && draw(mut rng,3) == 0 { 40 } else { draw(mut rng,40) }
+        let words = shown(s)
+        let own = false
+        if which < 10 {
+            let n = s.text().len()
+            s.place.selection = text.Selection.caret(if draw(mut rng,2) == 0 { 0 } else { n })
+            let _ = s.insert("m$step ",.Typing,now)?
+        }
+        else if which < 19 { own = true; let _ = s.apply(.Undo,now)? }
+        else if which < 23 { own = true; let _ = s.apply(.Redo,now)? }
+        else if which < 32 {
+            if look(l.path) is .Some(old) {
+                let line = "their$step."
+                let next = if draw(mut rng,3) == 0 { "$line\n$old" } else { "$old$line\n" }
+                if draw(mut rng,2) == 0 { put(l.path,next)? } else {
+                    put("$root/incoming",next)?
+                    swap("$root/incoming",l.path)?
+                }
+                l.theirs.push(line)
+                let _ = s.check_disk(w)
+            }
+        }
+        else if which == 40 {
+            if s.incoming is .Some(offer) {
+                l.asked += 1
+                let mine = draw(mut rng,3) > 0
+                own = true
+                let seen = std.text.from_utf8_lossy(offer.bytes)
+                if (try s.choose(!mine,now)) is .Ok(_) {
+                    l.answers += 1
+                    if mine {
+                        let kept: Vec<str> = []
+                        for line in l.theirs { if words.contains(line) || !seen.contains(line) { kept.push(line.clone()) } }
+                        l.theirs = move kept
+                        let _ = s.save(w,now,"")
+                    }
+                }
+            }
+        }
+        else if which == 33 { own = true; let _ = try s.revert(now) }
+        else if which < 35 && which != 33 {
+            // The user deletes a line that another program wrote.
+            if !l.theirs.is_empty() {
+                let line = l.theirs[draw(mut rng,l.theirs.len())].clone()
+                if (try words.find(line)) is .Ok(at) {
+                    let _ = s.apply(.Edit { changes: [text.Change { from: at, to: at+line.len(), text: "" }], kind: .Other, after: .None },now)?
+                    let kept: Vec<str> = []
+                    for other in l.theirs { if other != line { kept.push(other.clone()) } }
+                    l.theirs = move kept
+                }
+            }
+        }
+        else if which == 35 { let _ = s.save(w,now,"$root/named$step.md") }
+        else if which == 36 {
+            l.targets.push("$root/moved$step.md")
+            let _ = s.request(w,now,Request { path: "$root/moved$step.md", action: .Move })
+        }
+        else if which == 37 { let _ = s.stop_waiting(w) }
+        else if which == 38 && s.tracked() is .Some(_) && s.path == l.path {
+            // Another program renames the file and the app follows it.
+            let to = "$root/away$step.md"
+            store.Disk.publish(l.path,to,.Exclusive)?
+            s.follow(to)
+            s.record_path()
+            l.path = to
+            l.moved += 1
+            let _ = s.check_disk(w)
+        }
+        if s.due(now+60_000) || draw(mut rng,4) == 0 { let _ = s.save(w,now,"") }
+        if s.failure is .Some(_) { let _ = s.check_disk(w) }
+        let before = shown(s)
+        let jobs = draw(mut rng,4)
+        if jobs == 0 { l.late += 1 }
+        work(mut s,w,queue,now,jobs)?
+        if s.path != l.path {
+            if s.path.contains("/named") {
+                // A new file of the user's own. The old one, wherever a Move took it, keeps everything.
+                let old = l.path.clone()
+                if look(old) is .None {
+                    for to in l.targets {
+                        let known = for file in l.left { if file.0 == to { break true } } else { false }
+                        if !known && look(to) is .Some(_) { old = to.clone() }
+                    }
+                }
+                let .Some(all) = look(old) else { std.sys.Stdio.eprintln("step $step nothing left at $old"); assert false; return }
+                for line in l.theirs {
+                    if !all.contains(line) { std.sys.Stdio.eprintln("step $step $old lost $line: $all"); assert false }
+                }
+                l.left.push((old,all))
+                l.theirs.clear()
+                l.named += 1
+            } else { l.moved += 1 }
+            l.path = s.path.clone()
+            // The app does this as soon as it sees the new name.
+            s.record_path()
+        }
+        let now_shown = shown(s)
+        for word in before.replace("\n"," ").split(" ") {
+            if word.starts_with("m") && word != "middle" && !now_shown.contains(word) {
+                std.sys.Stdio.eprintln("step $step lost own word $word")
+                assert false
+            }
+        }
+        if !own { for word in words.replace("\n"," ").split(" ") { if word.starts_with("m") && word != "middle" { assert now_shown.contains(word) } } }
+        if look(l.path) is .Some(disk) {
+            for line in l.theirs {
+                if !disk.contains(line) { std.sys.Stdio.eprintln("step $step op $which lost $line: $disk"); assert false }
+            }
+            // Nothing waits and the app says Saved. Then the file holds what is shown.
+            if s.state(now) == .Saved && s.started is .None && !s.checking && s.incoming is .None && s.failure is .None {
+                let latest = s.base is .Some(f) && f.bytes == std.bytes.of_str(disk)
+                if latest && disk != now_shown { std.sys.Stdio.eprintln("step $step not saved: $disk | $now_shown"); assert false }
+            }
+        }
+        for file in l.left { assert look(file.0) == .Some(file.1.clone()) }
+        // A crash at this point. The draft gives back the shown text for the same file.
+        flushed(mut s,w,queue)?
+        if s.log_error is .None && s.pending(w) == 0 {
+            l.crashes += 1
+            let copy = "$root/crash/draft-1.smd"
+            store.Disk.secure("$root/crash")?
+            let raw = store.Disk.read(s.log,false,store.LIMIT)?
+            let fd = store.Disk.create(copy)?
+            store.Disk.write(fd,raw.bytes)?
+            store.Disk.close(fd)?
+            let draft = store.recover(copy)?
+            let same = !draft.torn && std.bytes.eq(draft.doc.text().bytes(0,draft.doc.text().len()),std.bytes.of_str(now_shown))
+            let right = draft.path == s.path || s.destination.pending()
+            draft.close()?
+            store.Disk.remove(copy)?
+            if !same || !right { std.sys.Stdio.eprintln("step $step op $which draft differs, path $right"); assert false }
+        }
+    }
+    w.finish()
+    w.drain()?
+}
+
+@timeout(ms: 120000)
+test "no order of edits, answers, slow saves, renames and outside changes loses text" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let rng = 40961u64
+        let all = Life { path: "" }
+        for round in 0u64..150 {
+            let td = std.r#test.TempDir.with_prefix("life-model")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let l = Life { path: "$root/note.md" }
+            l.live(mut rng,root)?
+            all.asked += l.asked
+            all.answers += l.answers
+            all.crashes += l.crashes
+            all.late += l.late
+            all.named += l.named
+            all.moved += l.moved
+        }
+        std.sys.Stdio.eprintln("asked ${all.asked} answers ${all.answers} crashes ${all.crashes} late ${all.late} named ${all.named} moved ${all.moved}")
+        assert all.answers > 200 && all.crashes > 5000 && all.late > 1000 && all.named > 100 && all.moved > 100
+    }
+}
