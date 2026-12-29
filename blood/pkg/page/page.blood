@@ -843,8 +843,15 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
                                 let dot_y = p.snap(y + row.base + 2.0)
                                 let mark = Rect { x: p.snap(mx - 1.75), y: dot_y, w: 3.5, h: 3.5 }
                                 let anchor = Rect { x: mx - 1.75, y: y + row.top, w: 3.5, h: row.height }
-                                let hit = Rect { x: mx - 7.0, y: y + row.top, w: 14.0, h: row.height }
-                                out.push(VisibleRemoval { index: i, mark, anchor, hit, block: false })
+                                let viewport = clip
+                                if row.area!=0 {
+                                    let a=b.laid.areas[row.area.to_u64()-1]
+                                    viewport=meet(clip,Rect { x:p.left+a.x, y:y+a.y, w:a.w, h:a.h })
+                                }
+                                let hit = meet(viewport,Rect { x:mx-7.0, y:dot_y-4.0, w:14.0, h:11.0 })
+                                if viewport.holds(mx,dot_y) {
+                                    out.push(VisibleRemoval { index:i, mark, anchor, hit, block:false })
+                                }
                                 found = true
                                 break
                             }

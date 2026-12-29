@@ -340,32 +340,28 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         let page_w = if is_split_edit { p.preview_width() } else { p.column() }
         let hit_offset = if is_split_edit { p.source_width() } else { 0.0 }
         let visible_rems = p.page.visible_removals()
+        let anchor:Option<page.Rect> = .None
         for vr in visible_rems {
+            if p.editor.client!=0 && p.editor.live && p.editor.preview.replaces_row(vr.hit.y+vr.hit.h*0.5) { continue }
             let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
             if hit.y+hit.h>down && hit.y<down+p.room() {
                 p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
+                if p.removal_popup is .Some(rem) && anchor.is_none() &&
+                    p.page.removals[vr.index].at==rem.at && p.page.removals[vr.index].text==rem.text {
+                    if p.removal_anchor is .Some(at) && !hit.holds(at.x+at.w*0.5,at.y+at.h*0.5) { continue }
+                    anchor = .Some(box(page_left+vr.anchor.x,down+vr.anchor.y,vr.anchor.w,vr.anchor.h))
+                }
             }
         }
         if p.editor.client == 0 {
             draw_offscreen_pills(mut p.stage, p.page, p.theme, page_left, page_w, down, p.h, all, mut p.buttons)
         }
-        if p.removal_popup is .Some(rem) {
+        if p.removal_popup is .Some(rem) && anchor is .Some(at) {
             let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&
                 (if p.identity is .Some(id) { id.writable != 0 && id.links == 1 } else { false })
-            let anchor = box(page_left + p.page.left, down + p.theme.top, 4.0, p.theme.line)
-            for vr in visible_rems {
-                if p.page.removals[vr.index].at == rem.at && p.page.removals[vr.index].text == rem.text {
-                    let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
-                    if p.removal_anchor is .Some(at) && !hit.holds(at.x+at.w*0.5,at.y+at.h*0.5) { continue }
-                    anchor = box(page_left + vr.anchor.x, down + vr.anchor.y, vr.anchor.w, vr.anchor.h)
-                    break
-                }
-            }
-            let drawn = draw_removal_popup(mut p.stage, p.theme, rem, can_r, anchor, page_left, page_w, down, p.h, p.mouse, p.left(), all, mut p.buttons)
+            let drawn = draw_removal_popup(mut p.stage, p.theme, rem, can_r, at, page_left, page_w, down, down+p.room(), p.mouse, p.left(), all, mut p.buttons)
             p.removal_bounds = box(drawn.x - p.left(), drawn.y, drawn.w, drawn.h)
-        } else {
-            p.removal_bounds = box(0.0, 0.0, 0.0, 0.0)
-        }
+        } else if p.removal_popup.is_some() { p.dismiss_removal() }
     }
     if p.ready && p.outline.open { p.stage.opacity=p.motion.side.opacity; p.draw_outline(); p.stage.opacity=255 }
     if p.find.open { p.draw_find(all, ink, muted) }
@@ -603,12 +599,14 @@ fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, ca
     let sep_gap = 8.0f32
     let pad_r = 6.0f32
     let chrome_w = pad_l + sep_gap + 1.0 + sep_gap + actions_w + pad_r
-    let max_text_w = std.num.clamp(col_w - chrome_w - 24.0, 48.0, 260.0)
+    let max_text_w = std.num.clamp(col_w - chrome_w - 18.0, 16.0, 260.0)
     let label = stage.fitted(body_raw, max_text_w, 12.5, 400, ink)
     let text_w = stage.measure(label, 12.5, 400, ink)
     let width = std.f32.ceil(chrome_w + text_w)
     let height = 30.0f32
-    let panel = removal_popup_frame(anchor, width, height, col_left, col_w, top_y, win_h)
+    // A very narrow preview can borrow the edge of the source pane.
+    let room = std.num.max(col_w,width+16.0)
+    let panel = removal_popup_frame(anchor, width, height, std.num.max(0.0,col_left+col_w-room), room, top_y, win_h)
     stage.quad(plain(panel, all, page.solid(theme.code_back, 255), page.solid(theme.rule, 255), 7.0), true)
     let base_y = panel.y + 19.5
     let _ = stage.say(label, panel.x + pad_l, base_y, 12.5, 400, ink, panel, true)

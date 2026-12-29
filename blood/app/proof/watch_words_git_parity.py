@@ -10,7 +10,7 @@ assert os.environ.get("MAC_SLOT_HELD")
 exe = Path(sys.argv[1]).resolve()
 
 
-def run(root, steps, actions=None, autosave=False):
+def run(root, steps, actions=None, autosave=False, output=False):
     """actions: list of (trigger_substring, fn[, touch_done]) executed in order."""
     home = root / "home"
     home.mkdir(exist_ok=True)
@@ -23,6 +23,8 @@ def run(root, steps, actions=None, autosave=False):
         SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
         SIMPLEMD_BLOOD_DRAW="cpu",
     )
+    if output:
+        env.update(SIMPLEMD_BLOOD_OUTPUT_TEST="real", TMPDIR=str(root))
     queue = list(actions or [])
     idx = 0
     done = root / ".writer-done"
@@ -231,6 +233,68 @@ menu 7
         code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, after))])
         assert code == 0 and "copied [old]" in out, (mode, out)
         assert note.read_text() == before
+
+
+def removal_escape_keeps_editor_selection(root):
+    for mode in (59, 84):
+        note = root / f"edit-{mode}.md"
+        note.write_text("At the old pier today.\n")
+        steps = f"""open {note}
+private-paste ready
+say
+wait-for-writer
+reader-idle
+menu {mode}
+writing-select 3 3
+menu 316
+reader-idle
+at-button Show Removed Text
+click 1
+key 27 0
+removal-state false false true
+writing-state 3,3,false At␠the␠new␠pier␠today.␊
+type X
+writing-state 4,4,false At␠Xthe␠new␠pier␠today.␊
+git-state false 0 0 0 []
+menu 54
+source-bytes At␠the␠new␠pier␠today.␊
+menu 7
+"""
+        code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, "At the new pier today.\n"))])
+        assert code == 0, (mode, out)
+        assert note.read_text() == "At the new pier today.\n"
+
+
+def removals_never_reach_output(root):
+    for tag in (45, 46, 47):  # Headless print dispatch, PDF, HTML.
+        note = root / f"ferry-{tag}.md"
+        note.write_text("Meet beside the obsolete pier today.\n\nCancelled sailing.\n\nSee you there.\n")
+        now = "Meet beside the northern pier today.\n\nSee you there.\n"
+        steps = f"""open {note}
+private-paste ready
+say
+wait-for-writer
+reader-idle
+menu 316
+reader-idle
+at-button Show Removed Text
+removal-state true true true
+key 27 0
+menu {tag}
+reader-idle
+menu 7
+"""
+        code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(note, now))], output=True)
+        assert code == 0, (tag, out)
+        if tag == 45:
+            assert "print: " in out, out
+            body = out.split("print: ", 1)[1]
+        elif tag == 46:
+            body = subprocess.check_output(["pdftotext", root / "result1.pdf", "-"], text=True)
+        else:
+            body = (root / "result1.html").read_text()
+        assert "northern" in body and "obsolete" not in body and "Cancelled" not in body, (tag, body[:500])
+        assert note.read_text() == now
 
 
 def change_navigation_keys_and_offscreen_read_and_split(root):
@@ -465,6 +529,8 @@ def main():
     tests = [
         removal_popup_copy_restore_escape_and_lock,
         removal_pointer_and_keyboard,
+        removal_escape_keeps_editor_selection,
+        removals_never_reach_output,
         change_navigation_keys_and_offscreen_read_and_split,
         watch_unrelated_streaming_and_unavailable,
         git_head_compare_toggle_reasons_and_move_reset,

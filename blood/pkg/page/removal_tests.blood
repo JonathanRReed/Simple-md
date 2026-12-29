@@ -73,6 +73,9 @@ test "shown removals stay out of print layout and clipped code has no hidden hit
         while !p.settle(tree, doc.text()) {}
         assert !p.blocks[0].laid.deleted_hits.is_empty()
         assert p.visible_removals().is_empty()
+        p.set_show_deleted(tree,doc.text(),false)
+        while !p.settle(tree,doc.text()) {}
+        assert p.visible_removals().is_empty()
         let sheet = paper(tree,doc.text(),".",500.0,700.0)
         defer sheet.forget_all()
         sheet.show_deleted = true
@@ -141,5 +144,31 @@ test "shown removals wrap and scroll after the last text in the note is deleted"
         while !p.settle(tree,doc.text()) {}
         p.paint(mut pic)
         assert pic.words.is_empty() && p.most() == 0.0 && p.offset() == 0.0
+    }
+}
+
+test "shown removals leave no strike or underline over a revealed Markdown link" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let now = "See [north pier](pier.md) today.\n"
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        p.removals = [Removal { at:11, text:"old", inline:"old" }]
+        p.word_marks = [Match { from:11, to:15 }]
+        p.set_show_deleted(tree,doc.text(),true)
+        while !p.settle(tree,doc.text()) {}
+        let live = p.focus(tree,doc.text(),12)
+        defer live.close()
+        assert !live.hidden.is_empty() && live.destination=="pier.md"
+        assert live.shown.plain(0,live.shown.here()).contains("[north pier](pier.md)")
+        let pic = Picture.new()
+        p.paint_live(live,true,mut pic)
+        for q in pic.quads { assert q.fill != solid(p.theme.deleted_ink(),205) }
+        for q in pic.over { assert q.fill != solid(p.theme.link,210) }
     }
 }
