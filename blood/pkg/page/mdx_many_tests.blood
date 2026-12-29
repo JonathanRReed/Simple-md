@@ -73,3 +73,14 @@ test "MDX compatibility badges keep versions and only explicit platforms" {
     let s=page_words("<PlatformCompatibility android={check()} />",true)?
     assert !s.contains("Android") && s.contains("unavailable")
 }
+
+test "MDX package tabs preserve the command without inventing variants" {
+    let raw="Install\n\n<PackageManagerTabs command='add @city/maps -D' />\n\nContinue."
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("add @city/maps -D") && s.contains("Continue.") && !s.contains("unavailable")
+        assert !s.contains("npm install")
+    }
+    let unresolved=page_words("<PackageManagerTabs command={compute()} />",true)?
+    assert unresolved.contains("unavailable") && !unresolved.contains("compute")
+}

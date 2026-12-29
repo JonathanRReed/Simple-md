@@ -266,7 +266,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
-            if key=="command" && (r.name=="PackageManagerCommand" || r.name=="Command") { c.excerpt=value.clone() }
+            if key=="command" && (r.name=="PackageManagerCommand" || r.name=="PackageManagerTabs" || r.name=="Command") { c.excerpt=value.clone() }
             if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" ||
                 ((key=="github" || key=="twitter") && (r.name.starts_with("Profile") || r.name=="PostAuthor")) {
                 c.credits.push(" · $value")
