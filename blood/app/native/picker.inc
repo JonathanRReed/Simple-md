@@ -70,10 +70,7 @@ static void invalidateFolder(NSString *folder) {
         for (NSNumber *flag in @[@NO,@YES]) {
             NSArray *key=@[folder,flag];
             NSMutableDictionary *entry=pendingFolders[key];
-            if (entry) {
-                entry[@"stale"]=@YES;
-                [pendingFolders removeObjectForKey:key];
-            }
+            if (entry) entry[@"stale"]=@YES;
         }
     });
 }
@@ -93,14 +90,6 @@ static void startFolderScan(NSString *folder,BOOL noFollow,NSMutableDictionary *
                     return;
                 }
                 if ([entry[@"stale"] boolValue] || [folderGen[folder] unsignedIntegerValue]!=gen) {
-                    if (pendingFolders[key]==entry) [pendingFolders removeObjectForKey:key];
-                    NSMutableDictionary *active=pendingFolders[key];
-                    NSMutableArray *activeListeners=active ? active[@"listeners"] : nil;
-                    if (activeListeners.count) {
-                        [activeListeners addObjectsFromArray:listeners];
-                        [listeners removeAllObjects];
-                        return;
-                    }
                     entry[@"stale"]=@NO;
                     pendingFolders[key]=entry;
                     startFolderScan(folder,noFollow,entry,key);

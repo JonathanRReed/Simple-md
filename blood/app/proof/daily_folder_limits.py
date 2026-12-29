@@ -54,6 +54,7 @@ int main(void) {
         listFolder(@"stall1",NO,timeout);
         listFolder(@"stall1",NO,timeout);
         listFolder(@"stall2",NO,timeout);
+        invalidateFolder(@"stall1");
         listFolder(@"stall3",NO,^(NSArray *names,NSString *error){
             assert([error containsString:@"Two folders"]);
             dispatch_semaphore_signal(done);
