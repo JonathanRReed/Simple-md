@@ -914,7 +914,12 @@ fn Page.reading_counted(p: Page, mut reads: u64) -> (u64, f32) {
     while k < p.blocks.len() {
         let b: view Block = p.blocks[k]
         reads+=1
-        for r in b.laid.rows { reads+=1; if y + r.top + r.height > 0.0 { return (b.place + (b.laid.shown.source_of(r.from, false).saturating_sub(b.from)), y + r.top) } }
+        for r in b.laid.rows {
+            reads+=1
+            if y+r.top+r.height<=0.0 { continue }
+            let at=b.laid.shown.first_real(r) ?? { continue }
+            return (b.place_at(at,false),y+r.top)
+        }
         y += b.laid.height
         k += 1
     }

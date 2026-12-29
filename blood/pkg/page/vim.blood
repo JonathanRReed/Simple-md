@@ -285,7 +285,7 @@ priv fn matching_symbol(c: text.Content,at: u64) -> Option<u64> {
 
 /// Live wraps the rendered text, not the monospace source. Use the
 /// mounted rows and their source map, including relocated footnotes.
-priv fn Page.display_motion(p: Page,at: u64,key: str,n: u64) -> Option<u64> needs { Shaper } {
+fn Page.display_motion(p: Page,at: u64,key: str,n: u64) -> Option<u64> needs { Shaper } {
     let entry=p.index.holding(p.display_place(at))
     let k=p.slot(entry.i)
     if k>=p.blocks.len() || p.blocks[k].i!=entry.i || p.blocks[k].laid.rows.is_empty() { return .None }
@@ -312,18 +312,27 @@ priv fn Page.display_motion(p: Page,at: u64,key: str,n: u64) -> Option<u64> need
                 index=0
             }
         }
-        steps-=1
+        let block:view Block=p.blocks[k]
+        if block.laid.shown.first_real(block.laid.rows[index]).is_some() { steps-=1 }
     }
     let target: view Block=p.blocks[k]
     let next=target.laid.rows[index]
     let point=if key=="g0" || key=="g^" { next.from } else if key=="g$$" { next.to }
         else { std.num.clamp(next.origin+Shaper.at(next.text,next.line,x-next.x),next.from,next.to) }
-    if key=="g^" {
-        let text=target.laid.shown.text.view_of()
-        while point<next.to && (text[point.to_u64()]==32 || text[point.to_u64()]==9) { point+=1 }
+    let shown:view Shown=target.laid.shown
+    let text=shown.text.view_of()
+    while point<next.to {
+        if !shown.inline_deleted.is_empty() && shown.look_at(point).bits & DELETED!=0 {
+            point=std.num.min(next.to,shown.look_at(point).to)
+        } else if key=="g^" && (text[point.to_u64()]==32 || text[point.to_u64()]==9) {
+            point+=1
+        } else { break }
     }
     if point==next.to && point>next.from {
-        let text=target.laid.shown.text.view_of()
+        if !shown.inline_deleted.is_empty() {
+            while point>next.from && shown.look_at(point-1).bits & DELETED!=0 { point-=1 }
+            if point==next.from { return .None }
+        }
         point-=1
         while point>next.from && (text[point.to_u64()]&192)==128 { point-=1 }
     }

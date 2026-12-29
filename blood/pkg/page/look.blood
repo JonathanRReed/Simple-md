@@ -181,7 +181,27 @@ pub fn Shown.place_of(s: Shown, source: u64) -> u32 {
         let size = if i + 1 < s.map.len() { s.map[i + 1].at } else { s.here() } - m.at
         if source < m.from { if m.at < best { best = m.at } } else if source < m.from + m.len.to_u64() { return if m.same { m.at + (source - m.from).to_u32() } else if source == m.from { m.at } else { m.at + size } }
     }
+    // No following character exists at the end of a piece. Keep its
+    // insertion point before any trailing display-only words and spaces.
+    if best==s.here() && !s.inline_deleted.is_empty() {
+        let i=s.map.len()
+        while i>0 && s.map[i-1].len==0 && s.look_at(s.map[i-1].at).bits & DELETED!=0 {
+            best=s.map[i-1].at
+            i-=1
+        }
+    }
     best
+}
+
+fn Shown.first_real(s: Shown, r: Row) -> Option<u32> {
+    let at=r.from
+    if s.inline_deleted.is_empty() || r.from==r.to { return .Some(at) }
+    while at<r.to {
+        let look=s.look_at(at)
+        if look.bits & DELETED==0 { return .Some(at) }
+        at=look.to
+    }
+    .None
 }
 
 /// Where a selection that ends at a source byte ends: before the space that only stands between cells,

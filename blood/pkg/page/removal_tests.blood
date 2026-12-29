@@ -172,3 +172,31 @@ test "shown removals leave no strike or underline over a revealed Markdown link"
         for q in pic.over { assert q.fill != solid(p.theme.link,210) }
     }
 }
+
+test "shown removals never move the end caret past deleted words or anchor to a row made only of deleted letters" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let now = "Meet me at the gate"
+        let doc = text.Document.open(std.bytes.of_str(now),text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now,markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),Theme.make(false,1.0),290.0,128.0)
+        let old = "before the last train departs from the northern terminal on the far side of the river"
+        p.removals = [Removal { at:now.len(), text:old.clone(), inline:old }]
+        p.set_show_deleted(tree,doc.text(),true)
+        while !p.settle(tree,doc.text()) {}
+        let b = p.blocks[0]
+        assert b.laid.rows.len() >= 3
+        let caret = p.focus(tree,doc.text(),now.len())
+        defer caret.close()
+        assert caret.found && caret.y == b.laid.rows[0].top - p.into
+        assert b.laid.shown.place_of(now.len()) == now.len().to_u32()
+        let .Some(last) = p.display_motion(0,"g$$",1) else { assert false; return }
+        assert last == now.len()-1
+        assert p.display_motion(0,"gj",1) is .None
+    }
+}
