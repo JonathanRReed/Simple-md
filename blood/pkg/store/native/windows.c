@@ -563,11 +563,12 @@ int smd_create(const char *s, size_t n) {
     SECURITY_DESCRIPTOR sd;
     PACL dacl = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
-    if (make_private_sd(&sd, &dacl)) sa.lpSecurityDescriptor = &sd;
+    if (!make_private_sd(&sd, &dacl)) return -2;
+    sa.lpSecurityDescriptor = &sd;
     HANDLE h = CreateFileW(wpath,
                            GENERIC_READ | GENERIC_WRITE | WRITE_DAC | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                           sa.lpSecurityDescriptor ? &sa : NULL,
+                           &sa,
                            CREATE_NEW,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
                            NULL);
@@ -666,6 +667,7 @@ static int copy_streams(const wchar_t *src_path, HANDLE dst_h, char *names, size
         return SMD_ATTR_LIST;
     }
     size_t used = 0;
+    int rc = 0;
     do {
         if (!wcscmp(fdata.cStreamName, L"::$DATA")) continue;
         if (!copy_stream(src_path, dst_path, fdata.cStreamName)) {
@@ -673,12 +675,15 @@ static int copy_streams(const wchar_t *src_path, HANDLE dst_h, char *names, size
             if (ulen > 0 && used + (size_t)ulen < cap) {
                 WideCharToMultiByte(CP_UTF8, 0, fdata.cStreamName, -1, names + used, (int)(cap - used), NULL, NULL);
                 used += (size_t)ulen;
+            } else {
+                rc |= SMD_ATTR_LIST;
             }
         }
     } while (FindNextStreamW(find, &fdata));
+    if (GetLastError() != ERROR_HANDLE_EOF) rc |= SMD_ATTR_LIST;
     FindClose(find);
     if (used < cap) names[used] = 0;
-    return 0;
+    return rc;
 }
 
 int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap) {
@@ -706,6 +711,17 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     if (src_info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) { rc = -7; goto done; }
     if (!identify_handle(src, &st, &src_attrs)) { rc = -7; goto done; }
     if (src_attrs & FILE_ATTRIBUTE_READONLY) { rc = -2; goto done; }
+    {
+        HANDLE wh = CreateFileW(wpath, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (wh == INVALID_HANDLE_VALUE) {
+            DWORD we = GetLastError();
+            if (we == ERROR_ACCESS_DENIED || we == ERROR_WRITE_PROTECT) { rc = -2; goto done; }
+        } else {
+            CloseHandle(wh);
+        }
+    }
     if (!same(*expected, st)) goto done;
 
     names[0] = 0;
@@ -937,23 +953,28 @@ int smd_private(const char *s, size_t n) {
     SECURITY_DESCRIPTOR sd;
     PACL dacl = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, FALSE};
-    if (make_private_sd(&sd, &dacl)) sa.lpSecurityDescriptor = &sd;
-    BOOL created = CreateDirectoryW(wpath, sa.lpSecurityDescriptor ? &sa : NULL);
+    if (!make_private_sd(&sd, &dacl)) return -2;
+    sa.lpSecurityDescriptor = &sd;
+    BOOL created = CreateDirectoryW(wpath, &sa);
     DWORD err = created ? 0 : GetLastError();
     if (!created && err != ERROR_ALREADY_EXISTS) {
-        if (dacl) LocalFree(dacl);
+        LocalFree(dacl);
         return win_error(err);
     }
     DWORD attrs = GetFileAttributesW(wpath);
     if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        if (dacl) LocalFree(dacl);
+        LocalFree(dacl);
         return -2;
     }
-    if (!created && dacl) {
-        SetNamedSecurityInfoW(wpath, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                              NULL, NULL, dacl, NULL);
+    if (!created) {
+        DWORD sirc = SetNamedSecurityInfoW(wpath, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                           NULL, NULL, dacl, NULL);
+        if (sirc != ERROR_SUCCESS && sirc != ERROR_NOT_SUPPORTED && sirc != ERROR_CALL_NOT_IMPLEMENTED) {
+            LocalFree(dacl);
+            return -2;
+        }
     }
-    if (dacl) LocalFree(dacl);
+    LocalFree(dacl);
     return 0;
 }
 
@@ -1226,10 +1247,23 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     if (prefix + 20 >= 32768) return -8;
     memcpy(lock_path, wdir, prefix * sizeof(wchar_t));
     memcpy(lock_path + prefix, L"\\.reserve.lock", 15 * sizeof(wchar_t));
+    SECURITY_DESCRIPTOR lsd;
+    PACL ldacl = NULL;
+    SECURITY_ATTRIBUTES lsa = {sizeof lsa, NULL, FALSE};
+    if (make_private_sd(&lsd, &ldacl)) lsa.lpSecurityDescriptor = &lsd;
     HANDLE lh = CreateFileW(lock_path, GENERIC_READ | GENERIC_WRITE,
                             FILE_SHARE_READ | FILE_SHARE_WRITE,
-                            NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, NULL);
-    if (lh == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+                            lsa.lpSecurityDescriptor ? &lsa : NULL,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    DWORD lerr = lh == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (ldacl) LocalFree(ldacl);
+    if (lh == INVALID_HANDLE_VALUE) return win_error(lerr);
+    BY_HANDLE_FILE_INFORMATION linfo;
+    if (!GetFileInformationByHandle(lh, &linfo) ||
+        (linfo.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        CloseHandle(lh);
+        return -2;
+    }
     OVERLAPPED ov;
     memset(&ov, 0, sizeof ov);
     if (!LockFileEx(lh, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &ov)) {
@@ -1281,8 +1315,9 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
                 item.dwVolumeSerialNumber == prior.dwVolumeSerialNumber &&
                 item.nFileIndexHigh == prior.nFileIndexHigh &&
                 item.nFileIndexLow == prior.nFileIndexLow) continue;
-            bytes += ((uint64_t)item.nFileSizeHigh << 32) | (uint64_t)item.nFileSizeLow;
-            if (++count > 64 || bytes > 536870912ULL) { status = -11; break; }
+            uint64_t sz = ((uint64_t)item.nFileSizeHigh << 32) | (uint64_t)item.nFileSizeLow;
+            if (++count > 64 || sz > 536870912ULL || bytes > 536870912ULL - sz) { status = -11; break; }
+            bytes += sz;
         } while (FindNextFileW(find, &fdata));
         FindClose(find);
     } else {

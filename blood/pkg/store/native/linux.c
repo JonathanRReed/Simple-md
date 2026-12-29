@@ -205,6 +205,13 @@ static int strip_acl(int fd, mode_t mode) {
     } else if (errno != ENODATA && errno != ENOTSUP) {
         return error();
     }
+    ssize_t def_len = fgetxattr(fd, "system.posix_acl_default", NULL, 0);
+    if (def_len >= 0) {
+        if (fremovexattr(fd, "system.posix_acl_default") && errno != ENODATA) return -2;
+        if (fgetxattr(fd, "system.posix_acl_default", NULL, 0) >= 0) return -2;
+    } else if (errno != ENODATA && errno != ENOTSUP && errno != EACCES) {
+        return error();
+    }
     return 0;
 }
 
@@ -347,15 +354,18 @@ int smd_private(const char *s, size_t n) {
     struct stat st;
     if (!path(p, s, n) || p[0] != '/') return -8;
     if (mkdir(p, 0700) && errno != EEXIST) return error();
-    if (lstat(p, &st)) return error();
-    // A restore or copy can open our own folder to others. Close it again.
-    if (S_ISDIR(st.st_mode) && st.st_uid == geteuid() && (st.st_mode & 077)) {
-        int fd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0) return error();
-        int bad = fchmod(fd, 0700) || fstat(fd, &st);
-        close(fd);
-        if (bad) return error();
+    int fd = open(p, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return errno == ENOTDIR || errno == ELOOP ? -2 : error();
+    if (fstat(fd, &st)) { int e = error(); close(fd); return e; }
+    if (!S_ISDIR(st.st_mode) || st.st_uid != geteuid()) { close(fd); return -2; }
+    // A restore, copy or parent default ACL can open our own folder to others. Close it again.
+    int arc = strip_acl(fd, 0700);
+    if (arc < 0) { close(fd); return arc; }
+    if (fstat(fd, &st)) { int e = error(); close(fd); return e; }
+    if (st.st_mode & 077) {
+        if (fchmod(fd, 0700) || fstat(fd, &st)) { int e = error(); close(fd); return e; }
     }
+    close(fd);
     return S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) ? 0 : -2;
 }
 
@@ -486,8 +496,9 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
         }
         if (!S_ISREG(item.st_mode)) continue;
         if (replacing >= 0 && item.st_dev == prior.st_dev && item.st_ino == prior.st_ino) continue;
-        bytes += (uint64_t)item.st_size;
-        if (++count > 64 || bytes > 536870912) { status = -11; break; }
+        uint64_t sz = item.st_size > 0 ? (uint64_t)item.st_size : 0;
+        if (++count > 64 || sz > 536870912ULL || bytes > 536870912ULL - sz) { status = -11; break; }
+        bytes += sz;
     }
     closedir(dir);
     if (!status) return fd;
