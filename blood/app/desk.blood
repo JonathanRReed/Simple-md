@@ -596,9 +596,9 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
             .Ok(n) => {
                 if d.pane_of(n.pane, 0) is .Some(k) {
                     if d.panes[k].closing { n.close(); continue }
-                    if n.id.inode!=0 && n.turn==1 && d.panes[k].turn==1 && !d.panes[k].ready &&
+                    if n.id.inode!=0 && n.turn==1 && d.panes[k].turn==1 && (!d.panes[k].ready || d.panes[k].part) &&
                         !d.panes[k].editor.active && d.panes[k].editor.authorized && n.path==d.panes[k].path {
-                        if d.same_document(k,n.id) is .Some(j) {
+                        if d.same_document(k, n.id, n.resolved) is .Some(j) {
                             if d.panes[k].selected { d.select_tab(j) }
                             d.panes[k].closing=true
                             n.close()
@@ -850,7 +850,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 let path = p.moved_to(d.office,id)
                 if path != "" {
                     if p.pinned { d.office.settings.pin(p.path,false); d.office.settings.pin(path,true) }
-                    p.path = path
+                    p.path = path.clone()
+                    p.resolved = path
                     p.tab_changed = true
                     if p.selected { Mac.title(p.host,name_of(p.path),p.path) }
                 }

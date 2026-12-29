@@ -448,13 +448,16 @@ priv fn pin_labels(names: Vec<str>) -> Vec<str> {
     labels
 }
 
-// Use the worker's identity. Looking up every open path on the main thread
-// would make a slow volume block even an unrelated open.
-fn Desk.same_document(d: Desk, opening: u64, id: store.Identity) -> Option<u64> {
+// Use the worker's identity and canonical resolved path. Looking up every open path
+// on the main thread would make a slow volume block even an unrelated open.
+// Hard links (links > 1) are distinct directory entries and never join by inode;
+// a replaced or moved-away inode never joins a tab whose canonical resolved path differs.
+fn Desk.same_document(d: Desk, opening: u64, id: store.Identity, resolved: str) -> Option<u64> {
+    if id.links != 1 || resolved == "" { return .None }
     for i in 0..d.panes.len() {
         let p: view Pane=d.panes[i]
         if i==opening || !p.ready || p.missing || p.closing || !p.editor.authorized { continue }
-        if p.identity is .Some(other) && other.device==id.device && other.inode==id.inode && other.created_ns==id.created_ns {
+        if p.identity is .Some(other) && other.links == 1 && p.resolved != "" && p.resolved == resolved {
             return .Some(i)
         }
     }
