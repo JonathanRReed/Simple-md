@@ -44,3 +44,28 @@ test "MDX site documentation aliases stay inside the named Markdown roots" {
     let c=components(tree,doc.text())
     assert c.includes.len()==2 && c.includes[0].file=="/docs/guide.mdx" && c.includes[1].file=="/src/components/Note.mdx"
 }
+
+test "MDX imported fences keep one code block across layout slices" {
+    let body="const x = <Tag value={42} />\n".repeat(160)
+    let raw="```tsx title='unit.tsx'\n$body```\n\nAfter."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let s=read.excerpt(tree,doc.text(),"")
+    let start=0u64
+    let finish=0u64
+    let parts=0u64
+    let code=""
+    for piece in s.pieces {
+        if piece.part is .Code { first,last,.. } {
+            if first { start+=1 }
+            if last { finish+=1 }
+            parts+=1
+            code.push(s.plain(piece.from,piece.to))
+        }
+    }
+    assert parts>1 && start==1 && finish==1
+    assert code==body.trim() && s.plain(0,s.here()).contains(body.trim())
+}

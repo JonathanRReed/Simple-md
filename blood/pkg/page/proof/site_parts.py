@@ -66,3 +66,14 @@ import Two from '@/components/Note.mdx'
     assert text.index("First stop") < text.index("Then home")
     assert note.read_text() == raw
     print("Two explicit aliases supplied the Markdown in source order.")
+
+    code = "const el = <Panel a={42} />;\n" * 180
+    (root / "src/topic/long.mdx").write_text("```tsx\n" + code + "```\n\nLast.")
+    note.write_text("import Long from './long.mdx'\n\n<Long />")
+    dest = root / "long.html"
+    subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=3)
+    article = html.parse(str(dest)).xpath("//article")[0]
+    blocks = article.xpath(".//pre/code")
+    assert len(blocks) == 1 and blocks[0].text_content() == code.rstrip()
+    assert "Last." in article.text_content() and not article.xpath(".//panel")
+    print("One complete imported code block, with no markup exposed after a slice.")

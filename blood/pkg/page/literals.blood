@@ -260,7 +260,14 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
                 out.append_leaf(move label,0,0,0,0,"")
             }
         }
-        let s=read_block(tree,now,read.facts,leaf,f.from,end,true,rules,colors)
+        // A long fence spans several entries. Only its last entry closes
+        // the exported code block and trims the terminal newline.
+        let last=true
+        if kind==markdown.CODE && i+1<read.index.count {
+            let next=read.index.at(i+1)
+            last=next.entry.flags & COUNTS!=0 || next.entry.kind!=f.entry.kind || next.from!=end || end==tree.len
+        }
+        let s=read_block(tree,now,read.facts,leaf,f.from,end,last,rules,colors)
         if s.pieces.is_empty() { continue }
         // No commands, note destinations or fold offsets in a foreign document.
         for piece in mut s.pieces {
