@@ -1,0 +1,43 @@
+namespace editprobe
+
+pub fn main() -> u8 fails { text.Refused } {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, page.Even(state) } {
+        let line="A line of prose with **bold** and an ordinary word. "
+        let body=line.repeat(998/line.len())
+        while body.len()<998 { body.push("a") }
+        body.push("\n\n")
+        let prose=body.repeat(5000)
+        run("read.md",prose,2500011)?
+        run("read.mdx",prose,2500011)?
+        let rich="<Steps><Step title='First'>\n\nA line of prose\n\n</Step></Steps>\n\n".repeat(64)
+        run("steps.mdx",rich,33)?
+    }
+    0
+}
+
+fn run(path: str, raw: str, at: u64) needs { page.Shaper, std.sys.Stdio } fails { text.Refused } {
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path(path))
+    defer tree.close()
+    let theme=page.Theme.make(false,1.0)
+    let read=page.read_document(tree,doc.text(),theme.measures(500.0))
+    let p=page.Page.open(move read,move theme,"",560.0,700.0,2.0)
+    defer p.forget_all()
+    p.go(tree,doc.text(),at,0.0)
+    let costs: Vec<u64>=[]
+    for i in 0..220 {
+        let delta=doc.replace(at,at+i%2,if i%2==0 { "x" } else { "" })?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        std.mem.replace(mut tree,move next).close()
+        let start=std.perf.now_ns()
+        p.edited(tree,doc.text(),delta,changes)
+        while !p.settle(tree,doc.text()) {}
+        let elapsed=std.perf.now_ns()-start
+        if i>=20 { costs.push(elapsed) }
+    }
+    costs.sort()
+    std.sys.Stdio.eprintln("$path page ns median ${costs[99]} p95 ${costs[189]}")
+}
