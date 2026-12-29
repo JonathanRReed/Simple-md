@@ -1,0 +1,17 @@
+namespace page
+
+test "MDX literal icon names keep their enclosing link" {
+    let raw="Source <sup><a href='https://example.org/tree'><Icon icon='github' style='width: 14px' /></a></sup> end\n\n<Icon name='rocket' />"
+    let words=page_words(raw,true)?
+    assert words.contains("github") && words.contains("rocket") && !words.contains("unavailable")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let s=read.excerpt(tree,doc.text(),"")
+    assert s.links.len()==1 && s.links[0].url=="https://example.org/tree"
+    assert s.plain(s.links[0].at,s.links[0].to)=="github"
+    let unknown=page_words("<Icon icon={lookup()} />",true)?
+    assert unknown.contains("unavailable") && !unknown.contains("lookup")
+}

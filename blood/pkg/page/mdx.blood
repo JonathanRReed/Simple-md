@@ -279,7 +279,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
         if key=="name" && file_node(r.name) { c.title=.Some(span) }
         if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
-        if key=="icon" { c.icon = .Some(span); c.extra=true }
+        if key=="icon" || (key=="name" && r.name=="Icon") { c.icon = .Some(span); c.extra=true }
         else if (key=="href" || key=="url") && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
         else { c.extra = true }
@@ -419,6 +419,14 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let label = Caption {}
         let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        // A named icon is often the only content of a link. Pass its
+        // literal name through the normal inline path so the link survives.
+        if r.name=="Icon" && source[r.end-2]=='/' && label.title is .None && label.description is .None {
+            if label.icon is .Some(span) && span.to>span.from && span.to-span.from<=80 {
+                let name=std.text.from_utf8_lossy(source[span.from..span.to]).trim()
+                if name!="" && !name.starts_with("{") { out.replacements.insert(r.start,name.clone()) }
+            }
+        }
         if label.demo { out.has_demo=true }
         let imported=out.files.lookup(r.name) ?? label.file.clone()
         if out.includes.len()<32 && (r.name=="DocBlock" || r.name=="FunctionDetails" || r.name=="InterfaceDetails") && source[r.end-2]=='/' {
