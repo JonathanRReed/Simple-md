@@ -28,9 +28,11 @@ static GHashTable *pictures;
 #include "../shared/paper.h"
 #include "../shared/images.h"
 static char *encoded;
+static bool fast_html;
 uint32_t sm_image_budget(uint32_t reset) {
     g_clear_pointer(&pictures, g_hash_table_unref);
     g_clear_pointer(&encoded, g_free);
+    fast_html = reset == 2;
     if (reset) {
         pictures = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
         reset_images();
@@ -86,7 +88,10 @@ uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
     if (image) {
         g_autofree char *png = NULL;
         size_t len;
-        if (!gdk_pixbuf_save_to_buffer(image, &png, &len, "png", NULL, NULL))
+        // Same freshly decoded pixels. The HTML writer can retry with
+        // the original compression if the larger stream exceeds its cap.
+        if (!gdk_pixbuf_save_to_buffer(image, &png, &len, "png", NULL,
+                                       "compression", fast_html ? "1" : "6", NULL))
             return 0;
         encoded = g_base64_encode((uint8_t *)png, len);
         if (key)
