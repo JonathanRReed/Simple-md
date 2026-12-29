@@ -198,7 +198,7 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
     WatchEntry *e = watches ? g_hash_table_lookup(watches, GINT_TO_POINTER(id)) : NULL;
     if (e && e->fd >= 0 && e->path && strlen(e->path) == n && !memcmp(e->path, old, n)) {
         struct stat st;
-        if (lstat(e->path, &st) && errno == ENOENT &&
+        if (lstat(e->path, &st) && (errno == ENOENT || errno == ENOTDIR) &&
             !fstat(e->fd, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
             (uint64_t)st.st_dev == dev && (uint64_t)st.st_ino == ino) {
             char link[64], resolved[PATH_MAX];
@@ -310,7 +310,7 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
         alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
                                        "Save changes to \"%s\"?", name);
         if (p) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s", p);
-        gtk_dialog_add_buttons(GTK_DIALOG(alert), "Don't Save", 2, "Cancel", 0, "Save", 1, NULL);
+        gtk_dialog_add_buttons(GTK_DIALOG(alert), "_Don't Save", 2, "_Cancel", 0, "_Save", 1, NULL);
         gtk_dialog_set_default_response(GTK_DIALOG(alert), 1);
     }
     int res = gtk_dialog_run(GTK_DIALOG(alert));
