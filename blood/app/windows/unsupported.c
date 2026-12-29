@@ -21,10 +21,6 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                       float y) {
     return 0;
 }
-uint64_t sm_edit_prompt(uint32_t kind, uint8_t *out, size_t cap) {
-    unavailable("This dialog");
-    return 0;
-}
 uint64_t smt_crossings(unsigned id, unsigned i, unsigned from, unsigned to, float top, float bottom,
                        float *out, uint64_t cap) {
     return 0;
@@ -33,7 +29,6 @@ unsigned smt_glyphs(const void *list, uint64_t count) { return 0; }
 unsigned smt_math(float size) { return 0; }
 uint64_t smt_font_file(unsigned font, uint8_t *out, uint64_t cap) { return 0; }
 uint64_t smt_glyph_boxes(unsigned font, unsigned from, unsigned count, float *out, uint64_t cap) { return 0; }
-void sm_share(uint64_t host, const uint8_t *path, size_t n, float x, float y) { unavailable("Sharing"); }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {}
 uint32_t sm_login_launch(void) { return 0; }
 void sm_background(uint32_t hidden) {}

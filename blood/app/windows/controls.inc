@@ -33,9 +33,22 @@ struct Canvas {
         DrawTextW(dc,str.c_str(),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX|(center?DT_CENTER:0));
     }
 };
+using PanelDraw=Canvas;
+static void panel_box(Canvas *c,int x,int y,int w,int h,int radius,unsigned rgb) {
+    auto color=RGB(rgb>>16,rgb>>8,rgb);
+    if (!radius) { c->fill(x,y,w,h,color); return; }
+    auto r=c->rect(x,y,w,h);
+    auto brush=SelectObject(c->dc,GetStockObject(DC_BRUSH));
+    auto pen=SelectObject(c->dc,GetStockObject(NULL_PEN));
+    SetDCBrushColor(c->dc,color);
+    int diameter=int(2*radius*c->z);
+    RoundRect(c->dc,r.left,r.top,r.right,r.bottom,diameter,diameter);
+    SelectObject(c->dc,pen);
+    SelectObject(c->dc,brush);
+}
 static TabLayout strip(Surface &s) {
-    int selected=0,tabs=s.sidebar || s.tabs.size()<2?0:int(s.tabs.size());
-    for (int i=0;i<tabs;i++) if (s.tabs[i].first==s.selected) selected=i;
+    int selected=0,tabs=s.sidebar?0:int(s.tabs.size());
+    for (int i=0;i<tabs;i++) if (s.tabs[i].id==s.selected) selected=i;
     auto l=tab_layout(int(s.w/s.scale),tabs,selected,s.first,s.toolbar);
     s.first=l.first;
     if (!tabs) l.count=0;
@@ -48,12 +61,12 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
         auto &tab=s.tabs[i];
         int left=(i-l.first)*l.width;
         if (c) {
-            if (tab.first==s.selected) c->fill(left+2,0,l.width-4,32,c->back);
-            c->text(left+10,0,l.width-34,32,tab.second,c->ink);
-            c->text(left+l.width-22,0,18,32,L"×",c->muted);
+            if (tab.id==s.selected) panel_box(c,left+3,2,l.width-6,28,5,s.back);
+            c->text(left+12,0,l.width-40,32,tab.title,tab.id==s.focused?c->accent:c->ink);
+            c->text(left+l.width-30,0,26,32,tab.flags&1?L"●":tab.flags&2?L"◆":L"×",c->muted,true);
         } else if (x>=left && x<left+l.width) {
             post(1,0,host,"pointer");
-            post(x>=left+l.width-26?11:10,int(tab.first),host);
+            post(x>=left+l.width-26?11:10,int(tab.id),host);
             return;
         }
     }
@@ -76,7 +89,7 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
         int left=l.modes+(l.compact?0:mode_edges[i]);
         int width=l.compact?108:mode_edges[i+1]-mode_edges[i];
         if (c) {
-            if (i==s.mode) c->fill(left,3,width,26,c->back);
+            if (i==s.mode) panel_box(c,left,2,width,28,5,s.back);
             c->text(left,0,width-(l.compact?14:0),32,label(mode_labels[i]),!i || s.writable?c->ink:c->muted,true);
             if (l.compact) for (int j=0;j<4;j++) c->fill(left+width-13+j,14+j,7-2*j,1,c->ink);
         } else if (x>=left && x<left+width && (!i || s.writable)) post(1,mode_commands[i],host,"pointer");
@@ -111,49 +124,25 @@ static void settings_key(Surface &s,u64 host,int key,int mods) {
     if (key==VK_RETURN || key==VK_SPACE || ((key==VK_LEFT || key==VK_RIGHT) && opt->field<LOGIN_ROW))
         change_setting(host,opt,key==VK_LEFT?-1:1);
 }
+static void panel_text(Canvas *c,int x,int y,int w,int h,const char *s,unsigned rgb,int center) {
+    c->text(x,y,w,h,label(s),RGB(rgb>>16,rgb>>8,rgb),center);
+}
+static const char *panel_font(int i) { return font_names[i].empty()?nullptr:font_names[i].c_str(); }
+#include "../shared/settings.inc"
 static void settings(Surface &s,u64 host,Canvas *c,int mx,int my) {
     const Setting *rows[12];
     int count=setting_rows(s.sheet.section,rows,default_state);
-    int width=int(s.w/s.scale),height=int(s.h/s.scale);
-    int w=std::min(440,width-24),step=std::clamp((height-62)/12,18,35);
-    int x=(width-w)/2,y=std::max(6,(height-48-step*12)/2);
-    int h=panel_height(&s.sheet,48+step*count,GetTickCount64());
+    auto l=settings_layout(&s.sheet,int(s.w/s.scale),int(s.h/s.scale),count,GetTickCount64());
     if (c) {
-        c->fill(x-1,y-1,w+2,h+2,c->muted);
-        c->fill(x,y,w,h,c->back);
-        for (int i=0;i<4;i++)
-            c->text(x+i*(w-40)/4,y,(w-40)/4,40,label(sections[i]),s.sheet.section==i?c->accent:c->ink,true);
-        c->text(x+w-40,y,40,40,L"×",c->muted,true);
-    } else if (mx<x || mx>=x+w || my<y || my>=y+h || (my<y+40 && mx>=x+w-40)) {
-        s.settings=false;
-        return;
-    } else if (my<y+40) {
-        change_section(s,std::clamp((mx-x)*4/(w-40),0,3));
+        paint_settings(c,&s.sheet,l,rows,count,preferences,default_state,s.back,s.ink,
+                       (s.back&255)<140?0x98caff:0x225e96);
         return;
     }
-    for (int i=0;i<count;i++) {
-        auto opt=rows[i];
-        int field=opt->field,row=y+40+i*step;
-        if (row+step>y+h) break;
-        int val=setting_value(field,preferences,default_state);
-        bool disabled=setting_disabled(field,preferences,default_state);
-        int font=field==10?0:field==18?1:field==19?2:-1;
-        if (c) {
-            wstring value;
-            if (opt->max) value=std::to_wstring(val+opt->base)+label(opt->suffix);
-            else if (font>=0 && !font_names[font].empty()) value=font_names[font];
-            else if (val<6 && opt->values[val]) value=label(opt->values[val]);
-            if (!(i%2)) c->fill(x+8,row,w-16,step,c->bar);
-            if (s.sheet.cursor==i+1) c->fill(x+8,row+2,3,step-4,c->accent);
-            c->text(x+18,row,w-210,step,label(opt->label),disabled?c->muted:c->ink);
-            if (!disabled && field!=DEFAULT_ROW) {
-                c->text(x+w-185,row,20,step,L"‹",c->accent);
-                c->text(x+w-34,row,20,step,L"›",c->accent);
-            }
-            c->text(x+w-162,row,126,step,value,disabled?c->muted:c->accent);
-        } else if (!disabled && my>=row && my<row+step) {
-            s.sheet.cursor=i+1;
-            change_setting(host,opt,mx<x+w-162?-1:1);
-        }
+    int action=0;
+    switch (panel_hit(&s.sheet,l,rows,count,preferences,default_state,mx,my,&action)) {
+        case PANEL_CLOSE: s.settings=false; break;
+        case PANEL_SECTION: change_section(s,action); break;
+        case PANEL_FONT:
+        case PANEL_FIELD: change_setting(host,rows[s.sheet.cursor-1],action); break;
     }
 }

@@ -214,3 +214,24 @@ test "home paths retain their displayed highlight terms without shortening a sib
     assert quick_parent("$house/Travel/West/Pier.md",["$house/Travel/"],house)=="West"
     assert quick_terms("Pier.md","West pier")==("pier","west")
 }
+
+test "desktop menus use the local file manager and put Ctrl first in the palette" {
+    for os in [0u8,1u8,2u8] {
+        let found=false
+        for e in platform_menu(true,os).entries {
+            if e.tag!=REVEAL { continue }
+            found=true
+            assert e.label==if os==1 { "Show in Finder" } else if os==2 { "Show in File Explorer" } else { "Show in Folder" }
+        }
+        assert found
+    }
+    if std.os.target_os()!=1u8 {
+        assert shortcut_label("⌥⌘2")=="Ctrl+Alt+2"
+        assert shortcut_label("⇧⌘O")=="Ctrl+Shift+O"
+        assert shortcut_label("⌃G")=="Ctrl+G"
+    }
+}
+
+test "a Mac shortcut with both Control and Command cannot advertise Ctrl+S on a PC" {
+    if std.os.target_os()!=1u8 { assert shortcut_label("⌃⌘S")=="" }
+}

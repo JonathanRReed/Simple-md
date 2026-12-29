@@ -1,8 +1,41 @@
 // Exercise the GDI painter on a memory DC. Never read the display.
 #include "window.cpp"
 #include <cassert>
+#ifndef BEFORE
+#include "../app/shared/settings_tests.h"
+#include "share_test.inc"
+#endif
 int main() {
 #ifndef BEFORE
+    check_panel_layout();
+    assert(menu_title(L"SimpleMD Blood")==wstring(L"SimpleMD"));
+    assert(menu_title(L"Open Recent")==wstring(L"Recent"));
+    assert(menu_label({70,'g',8,L"Go to Line…",true,false})==L"Go to Line…\tCtrl+G");
+    assert(menu_label({15,'g',1,L"Find Next",true,false})==L"Find Next\tF3");
+    assert(menu_label({194,'s',9,L"Show Tab Sidebar",true,false})==L"Show Tab Sidebar");
+    assert(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)));
+    sharing::check_share(GetDesktopWindow());
+    CoUninitialize();
+    offscreen=true;
+    sm_status_menu(1,2,1,2);
+    auto menu=status_popup();
+    assert(GetMenuItemID(menu,0)==97 && GetMenuItemID(menu,6)==311 && GetMenuItemID(menu,7)==7);
+    assert(GetMenuState(menu,311,MF_BYCOMMAND)&MF_CHECKED);
+    assert(GetMenuState(GetSubMenu(menu,4),202,MF_BYCOMMAND)&MF_CHECKED);
+    assert(GetMenuState(GetSubMenu(menu,5),101,MF_BYCOMMAND)&MF_CHECKED);
+    DestroyMenu(menu);
+    status_select(202,1);
+    status_select(101,1);
+    status_select(2,1);
+    status_select(97,1);
+    Order o;
+    assert(sm_take(&o,nullptr,0) && o.kind==9 && o.tag==8 && o.host==2);
+    assert(sm_take(&o,nullptr,0) && o.kind==9 && o.tag==0 && o.host==1);
+    assert(sm_take(&o,nullptr,0) && o.kind==4 && o.tag==2);
+    assert(sm_take(&o,nullptr,0) && o.kind==1 && o.tag==97 && o.host==1);
+    sm_status_menu(0,0,0,0);
+    assert(!status_enabled);
+    offscreen=false;
     for (size_t offset=0;offset<16;offset++) for (size_t n=0;n<=129;n++) {
         vector<u8> bytes(16+offset+4*n);
         for (size_t i=0;i<bytes.size();i++) bytes[i]=u8(i*37);
@@ -28,8 +61,8 @@ int main() {
 #ifndef BEFORE
         s.back=back;
         s.ink=dark?0xeeeeec:0x272726;
-        s.tabs[0].second=L"North · Plan.md";
-        s.tabs[1].second=L"South · Plan.md";
+        s.tabs[0].title=L"North · Plan.md";
+        s.tabs[1].title=L"South · Plan.md";
         sm_toolbar(1,0,1,1);
         if (test==0) assert(!strip(s).compact);
         if (test==1) assert(strip(s).compact);
@@ -54,6 +87,9 @@ int main() {
         auto old=SelectObject(dc,image);
         paint(s,dc);
         GdiFlush();
+#ifndef BEFORE
+        if (test==3) check_panel_pixels((const uint32_t *)pixels,s.w,back,s.ink);
+#endif
         char file[80];
         snprintf(file,sizeof file,"wine-%s-%d-%dx%d.bgra",dark?"dark":"light",test,s.w,s.h);
         FILE *out=fopen(file,"wb");
@@ -64,6 +100,10 @@ int main() {
         DeleteDC(dc);
     }
 #ifndef BEFORE
+    s.tabs.resize(1);
+    assert(strip(s).count>=1);
+    const Setting *rows[12];
+    assert(setting_rows(0,rows,0)==8 && rows[7]->field==22);
     sm_search(1,1);
     sm_find_seed(1,(const u8 *)"pier",4);
     assert(sm_begin_search(1,0,0));

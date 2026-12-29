@@ -23,9 +23,7 @@ static const Setting options[][13]={
      {29,"Outline depth",{NULL},5,1,""},
      {9,"Paper size",{"Automatic","A4","Letter"},0,0,NULL},
      {21,"Load remote pictures",TOGGLE,0,0,NULL},
-#ifndef _WIN32
      {22,"Status icon",TOGGLE,0,0,NULL},
-#endif
      {LOGIN_ROW,"Launch at Login",TOGGLE,0,0,NULL},
      {DEFAULT_ROW,"Markdown files",{"","Default app","Set default…","Waiting…"},0,0,NULL}},
     {{0,"Appearance",{"System","Light","Dark"},0,0,NULL},
