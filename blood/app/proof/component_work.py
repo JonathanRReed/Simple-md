@@ -64,4 +64,4 @@ test "count sibling mapping visits" {
     }
 }
 ''')
-    subprocess.run([root/"bloodw","test","-k","page.count sibling mapping visits"],cwd=stage,check=True)
+    subprocess.run([root/"bloodw","test","--show-output","-k","page.count sibling mapping visits"],cwd=stage,check=True)
