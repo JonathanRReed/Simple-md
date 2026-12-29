@@ -293,7 +293,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang rsync binutils acl attr fonts-dejavu-core \
+            clang rsync binutils acl attr fonts-dejavu-core poppler-utils \
             libgtk-3-0t64 libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common
       - name: Fetch locked Blood packages
         if: steps.cache-pkgs.outputs.cache-hit != 'true'
@@ -611,6 +611,9 @@ jobs:
         working-directory: blood
         run: |
           $ErrorActionPreference = 'Stop'
+          choco install -y --no-progress poppler | Out-Null
+          $popplerBin = Get-ChildItem -Path 'C:\ProgramData\chocolatey\lib\poppler' -Recurse -Filter 'pdftotext.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($popplerBin) { $env:PATH = "$($popplerBin.DirectoryName);$env:PATH" }
           $dest = Join-Path $PWD 'build\Café 夜 final'
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
           python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' $dest
