@@ -372,18 +372,14 @@ test "concurrent saves use separate temporary files and leave one complete revis
             ok_a = std.tasks.Task.join_ok(move ta)
             ok_b = std.tasks.Task.join_ok(move tb)
         }
-        // At most one writer may report success from the same baseline; if both interleave
-        // their swaps and both detect a conflict, the document still holds one complete revision.
+        // At least one writer must succeed and at most one may report success from the same baseline.
+        assert ok_a || ok_b
         assert !(ok_a && ok_b)
         let final = open(path)?.bytes
         if ok_a {
             assert final == std.bytes.of_str("first-complete-revision")
-        } else if ok_b {
-            assert final == std.bytes.of_str("second-complete-revision")
         } else {
-            assert final == std.bytes.of_str("initial") ||
-                final == std.bytes.of_str("first-complete-revision") ||
-                final == std.bytes.of_str("second-complete-revision")
+            assert final == std.bytes.of_str("second-complete-revision")
         }
     }
 }
