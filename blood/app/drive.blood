@@ -1040,6 +1040,26 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if actual!=rest { std.sys.Stdio.eprintln("Save-As menu $actual"); return false }
             return true
         }
+        "panel" => {
+            if !d.office.headless { return false }
+            d.office.headless_panel = joined("/", host_path(rest))
+            d.office.headless_existing = false
+            return true
+        }
+        "approved-panel" => {
+            if !d.office.headless { return false }
+            d.office.headless_panel = joined("/", host_path(rest))
+            d.office.headless_existing = true
+            return true
+        }
+        "panel-folder" => {
+            let expected = joined("/", host_path(rest))
+            if d.office.headless_panel_folder != expected {
+                std.sys.Stdio.eprintln("Panel folder [${d.office.headless_panel_folder}] expected [$expected]")
+                return false
+            }
+            return true
+        }
         "layout-options" => {
             let state=d.menu_for(k)
             let p: view Pane=d.panes[k]

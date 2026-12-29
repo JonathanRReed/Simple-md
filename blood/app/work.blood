@@ -3,6 +3,7 @@ namespace app
 
 pub enum Job {
     Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8> }
+    Move { pane: u64, turn: u64, from: str, to: str, expected: store.Identity }
     Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
     Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
@@ -16,6 +17,9 @@ pub linear struct News {
     compared: Vec<u8> = []
     damaged: bool = false
     copied: bool = false
+    moved: bool = false
+    moved_unsynced: bool = false
+    resolved: str = ""
     error: Option<store.Problem> = .None
     pub pane: u64
     pub turn: u64
@@ -76,6 +80,25 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                 store.create_bytes(path,bytes) catch { e => n.error = .Some(e) }
                 tell(move n,out)
             }
+            .Move { pane,turn,from,to,expected } => {
+                let n = news(pane,turn,to)
+                n.moved = true
+                match try move_reader_file(from, to, expected) {
+                    .Ok(moved) => { n.path = moved.path.clone(); n.resolved = moved.resolved.clone(); n.id = moved.id }
+                    .Err(e) => {
+                        if e == .Conflict(to.clone()) && to != from {
+                            if (try store.open(to)) is .Ok(at_target) && at_target.id.device == expected.device && at_target.id.inode == expected.inode {
+                                n.path = at_target.path.clone()
+                                n.resolved = at_target.resolved.clone()
+                                n.id = at_target.id
+                                n.moved_unsynced = true
+                            }
+                        }
+                        n.error = .Some(e)
+                    }
+                }
+                tell(move n,out)
+            }
             .Links { pane,turn,folder,source } => {
                 let n = news(pane,turn,"")
                 n.report = .Some(check_links(source,folder))
@@ -101,6 +124,12 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
             }
         }
     }
+}
+
+priv fn move_reader_file(from: str, to: str, expected: store.Identity) -> store.File needs { store.Disk } fails { store.Problem } {
+    let base = store.open(from)?
+    if base.id != expected { fail .Conflict(from.clone()) }
+    store.relocate(base, to)?
 }
 
 priv fn tell(move n: News, out: std.sync.Channel<News>) needs { Bell } {
@@ -139,7 +168,7 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         .Ok(f) => f
         .Err(e) => return failed(pane, turn, path, trouble_of(e), out)
     }
-    let store.File { id, bytes, .. } = file
+    let store.File { id, bytes, resolved, .. } = file
     if know is .Some(k) && k == id {
         // Equal timestamps and size do not prove the bytes stayed the same.
         let n = news(pane, turn, path)
@@ -170,7 +199,7 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         if t.len <= 65536 { summary.step(t, shot.text()) }
     }
     let includes=if read is .Some(r) { r.facts.includes() } else { [] }
-    tell(News { pane, turn, path: path.clone(), doc: .Some(move doc), tree: move tree, read, summary, damaged, part: false, id, problem: .None, photo: .None }, out)
+    tell(News { pane, turn, path: path.clone(), resolved, doc: .Some(move doc), tree: move tree, read, summary, damaged, part: false, id, problem: .None, photo: .None }, out)
     if !includes.is_empty() {
         let budget=ImportBudget {}
         fill_imports(mut includes,folder_of(path),"",mut budget)

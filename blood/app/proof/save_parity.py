@@ -178,7 +178,64 @@ def damaged_suppresses_save_as(root):
         ro.chmod(0o600)
 
 
-for fn in (readonly_folder_and_hard_link, read_task_autosave, recovery_cleanup_and_notice, damaged_suppresses_save_as):
+def readonly_move_and_folder_suggestion(root):
+    # Open a 0444 read-only UTF-8 note with a relative image link in Read mode and Move it to a new folder.
+    # It must move without making the note writable, preserve mode 0444 and inode, warn about relative links,
+    # and update Office.last_folder so a subsequent untitled Save As suggests the new folder.
+    src_dir = root / "src"
+    dst_dir = root / "dst"
+    src_dir.mkdir()
+    dst_dir.mkdir()
+    ro = src_dir / "readonly.md"
+    exact = "Read-only note with ![diagram](img/arch.png)\n"
+    ro.write_text(exact)
+    ro.chmod(0o444)
+    orig_ino = ro.stat().st_ino
+    moved = dst_dir / "moved.md"
+    untitled_target = dst_dir / "first.md"
+    occupied = dst_dir / "occupied.md"
+    occupied.write_text("keep-occupied")
+    try:
+        steps = (
+            f"open {ro}\n"
+            "say\n"
+            f"panel {moved}\n"
+            "menu 75\n"
+            "say\n"
+            # Moving into an occupied target must be refused without touching occupied.md.
+            f"panel {occupied}\n"
+            "menu 75\n"
+            "say\n"
+            # New untitled note -> Save As must suggest dst_dir (Office.last_folder from the move).
+            "menu 3\n"
+            "menu 51\n"
+            "type hello\n"
+            f"panel {untitled_target}\n"
+            "menu 53\n"
+            f"panel-folder {dst_dir}\n"
+            "say\n"
+            "menu 7\n"
+            "menu 7\n"
+            "quit?\n"
+        )
+        rc, log = run(root, steps)
+        assert rc == 0 and "FAILED" not in log, (rc, log)
+        assert not ro.exists(), "source should be gone after Move"
+        assert moved.exists(), "moved file should exist"
+        assert moved.read_text() == exact
+        assert moved.stat().st_ino == orig_ino, "Move must preserve inode"
+        assert (moved.stat().st_mode & 0o777) == 0o444, f"mode changed: {oct(moved.stat().st_mode)}"
+        assert "Check relative links and images in the new folder." in log, log
+        assert occupied.read_text() == "keep-occupied"
+        assert untitled_target.read_text() == "hello"
+    finally:
+        if ro.exists():
+            ro.chmod(0o600)
+        if moved.exists():
+            moved.chmod(0o600)
+
+
+for fn in (readonly_folder_and_hard_link, read_task_autosave, recovery_cleanup_and_notice, damaged_suppresses_save_as, readonly_move_and_folder_suggestion):
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         print(fn.__name__, flush=True)
         fn(Path(tmp).resolve())

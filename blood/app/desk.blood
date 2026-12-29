@@ -35,6 +35,9 @@ pub struct Office {
     closed: Vec<str> = []
     guard: str = ""
     last_folder: str = ""
+    headless_panel: str = ""
+    headless_existing: bool = false
+    headless_panel_folder: str = ""
     logs: str = ""
     tab_file: str = ""
     recorded: bool = false
@@ -213,6 +216,8 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.changes = page.ChangesOnDisk {}
     p.missing = false
     p.locked = false
+    p.editor.commands.clear()
+    p.editor.at = .None
     p.editor.allow_autosave = false
     p.launch_line = 0
     p.stdin_name = ""
@@ -224,6 +229,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.tab_changed = true
     if p.picker.docked && folder_of(p.path)!=folder_of(path) && p.picker.folder!=folder_of(path) { p.picker = Picker {} }
     p.path = path.clone()
+    p.resolved = ""
     p.identity = .None
     p.part = false
     p.goal = goal
@@ -244,6 +250,44 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         if n.error is .Some(e) { p.tell(session.reason(e)) }
         else if n.turn == p.turn && n.path == p.path { p.check_at = 1 }
         else { o.last_folder = folder_of(n.path); p.tell("Saved ${name_of(n.path)}.") }
+        n.close()
+        return false
+    }
+    if n.moved {
+        p.copying = false
+        if (n.error is .None || n.moved_unsynced) && n.turn == p.turn {
+            if n.path.starts_with("/") { o.last_folder = folder_of(n.path) }
+            if p.page.room.folder != folder_of(n.path) {
+                p.page.room.folder = folder_of(n.path)
+                p.page.forget_all()
+                p.dirty = true
+                if paper_of(papers, p.id) is .Some(i) {
+                    let bytes: Vec<u8> = []
+                    papers[i].content().read_file() { part => bytes.push_bytes(part) }
+                    if has_relative_resources_in(papers[i].syntax(), bytes) {
+                        p.tell("Check relative links and images in the new folder.")
+                    }
+                }
+            }
+            p.changes = page.ChangesOnDisk {}
+            p.page.changed = .None
+            p.page.marks.clear()
+            p.page.mark_index = .None
+            if p.pinned {
+                o.settings.pin(p.path, false)
+                o.settings.pin(n.path, true)
+            } else { p.pinned = o.settings.pins.contains(n.path) }
+            p.path = n.path.clone()
+            p.resolved = n.resolved.clone()
+            p.identity = .Some(n.id.clone())
+            p.missing = false
+            p.tab_changed = true
+            if p.selected { Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path) }
+            Mac.watch(p.id.to_i32(), p.path)
+            if n.moved_unsynced { p.tell("Moved to ${name_of(n.path)}, but the folder could not be synced to disk.") }
+        } else if n.error is .Some(e) {
+            p.tell(session.reason(e))
+        }
         n.close()
         return false
     }
@@ -317,7 +361,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.dirty = true
             }
         } else {
-            let News { doc, tree, read, summary, part, id, damaged, .. } = move n
+            let News { doc, tree, read, summary, part, id, damaged, resolved, .. } = move n
             let kept: Option<(u64, f32)> = p.goal
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
@@ -354,6 +398,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                             else { "" }
                     }
                     p.missing = false
+                    p.resolved = resolved
                     p.identity = .Some(id)
                     if !part && p.wait_tab && p.launch_line==0 && p.goal is .Some(target) {
                         p.editor.at=.Some(target.0)

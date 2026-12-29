@@ -72,7 +72,16 @@ fn has_relative_resources(source: str) -> bool {
     has_relative_resources_in(tree, bytes)
 }
 
-/// A missing reader still owns the bytes it displayed. Publish a new file exclusively.
+fn choose_save_name(mut o: Office, guard: str, name: str) -> (str, bool) needs { Mac } {
+    if o.headless {
+        o.headless_panel_folder = guard.clone()
+        if o.headless_panel == "" { return ("", false) }
+        return (std.mem.take(mut o.headless_panel), std.mem.take(mut o.headless_existing))
+    }
+    save_name(guard, name)
+}
+
+/// A missing or read-only reader still owns the bytes it displayed. Publish or relocate safely.
 fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: std.sync.Channel<Job>) -> bool
     needs { ui.WindowHost, Mac } {
     if p.copying {
@@ -91,23 +100,34 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
     }
     if p.editor.commands.is_empty() { return false }
     let tag = p.editor.commands[0]
-    if tag != RECREATE && tag != SAVE_AS && tag != DUPLICATE { return false }
+    if tag != RECREATE && tag != SAVE_AS && tag != DUPLICATE && tag != MOVE { return false }
     if tag != RECREATE && !p.missing && p.identity is .Some(id) {
         if id.writable != 0 && id.links == 1 { return false }
     }
     p.editor.commands.clear()
     p.editor.allow_autosave = false
-    if p.damaged || p.part || !p.ready || o.headless || (p.locked && !p.missing) { return true }
+    if p.damaged || p.part || !p.ready || (p.locked && !p.missing) { return true }
     let i = paper_of(papers,p.id) ?? { return true }
     let path = p.path.clone()
+    let existing = false
     if tag == RECREATE {
         if !p.missing || !p.editor.authorized { return true }
     } else {
-        let (name,_) = save_name(save_folder(path, o.last_folder, o.home, o.guard),suggestion(path,tag))
+        if tag == MOVE && (p.missing || !p.editor.authorized) { return true }
+        let (name, ex) = choose_save_name(mut o, save_folder(path, o.last_folder, o.home, o.guard), suggestion(path, tag))
         if name == "" { return true }
         path = name
+        existing = ex
     }
     if !allowed(o,path) { p.tell("Choose a writable folder."); return true }
+    if tag == MOVE {
+        if o.other_files.contains(path) { p.tell("Close the destination tab before moving."); return true }
+        if existing && !(path.lower() == p.path.lower() && path != p.path) { p.tell("Choose a new name."); return true }
+        let .Some(id) = p.identity else { p.tell(session.reason(.Missing)); return true }
+        if id.links != 1 { p.tell(session.reason(.ReadOnly)); return true }
+        p.copying = jobs.send(.Move { pane: p.id, turn: p.turn, from: p.path.clone(), to: path, expected: id.clone() }) is .Ok(_)
+        return true
+    }
     let bytes: Vec<u8> = []
     papers[i].content().read_file() { part => bytes.push_bytes(part) }
     p.copying = jobs.send(.Copy { pane: p.id, turn: p.turn, path, bytes: move bytes }) is .Ok(_)

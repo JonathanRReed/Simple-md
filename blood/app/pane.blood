@@ -64,6 +64,7 @@ pub struct Pane {
     pub page: page.Page
     pub ready: bool
     pub path: str
+    pub resolved: str = ""
     pub turn: u64
     pub identity: Option<store.Identity>
     /// Only the first screens are there.

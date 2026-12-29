@@ -285,7 +285,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let _ = s.poll(io, now, o.settings.prefs.autosave && !p.locked && !p.editor.closing && !p.closing)
     p.missing = s.missing
     if s.missing { p.identity = .None }
-    else if s.identity() is .Some(id) { p.identity = .Some(id) }
+    else if s.identity() is .Some(id) { p.identity = .Some(id); p.resolved = s.resolved() }
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     if std.mem.take(mut p.editor.jump) is .Some(jump) {
         if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
@@ -370,8 +370,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 let _ = s.save(io,now,"")
                 continue
             }
-            if o.headless { continue }
-            let (path, existing) = save_name(save_folder(s.path, o.last_folder, o.home, o.guard), suggestion(s.path,tag))
+            let (path, existing) = choose_save_name(mut o, save_folder(s.path, o.last_folder, o.home, o.guard), suggestion(s.path, tag))
             if path == "" { continue }
             if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
@@ -390,7 +389,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                     continue
                 }
                 if s.alias(target) { p.tell("Choose a different file."); continue }
-                if Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); continue }
+                if !o.headless && Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); continue }
                 request.approved = .Some(move target)
             }
             if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
@@ -468,7 +467,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     }
     p.missing = s.missing
     if s.missing { p.identity = .None }
-    else if s.identity() is .Some(id) { p.identity = .Some(id) }
+    else if s.identity() is .Some(id) { p.identity = .Some(id); p.resolved = s.resolved() }
     if p.editor.search && p.editor.search_rev!=s.rev() && p.editor.marked.at==ui.MAC_NONE &&
         p.editor.recount.ready(s.rev(),now) { p.find_source(mut s,76,now) }
     p.editor.waiting = s.state(now) == .Slow
