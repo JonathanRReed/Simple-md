@@ -8,3 +8,23 @@ test "MDX heading identifiers keep the words on a following underlined heading l
         assert s.contains("#two") && s.contains("more title") && s.contains("After") && !s.contains("===")
     }
 }
+
+test "MDX apostrophes in exported markup never fold the prose after it" {
+    let title="export const Note = () => <p>Don't stop</p>\n\n# Kept title\n\nKept words. It's here.\n\nLast."
+    let words="export const is how it's written.\n\nKept words here.\n\nThat's the end."
+    let two="{a && <p>Don't</p>}\n\n# Kept title\n\nKept words.\n\n{b && <p>Can't</p>}\n\nLast."
+    let tag="<Row a={<p>Don't</p>} />\n\nKept words.\n\n<Row a={<p>Can't</p>} />\n\nLast."
+    for raw in [title,words,two,tag] {
+        for expand in [false,true] { assert page_words(raw,expand)?.contains("Kept words") }
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+        let s=read.excerpt(tree,doc.text(),"")
+        assert s.plain(0,s.here()).contains("Kept words")
+    }
+    // Valid strings that cross a blank line stay one value.
+    let whole=page_words("export const a = `it's\n\nhidden`\n\nexport const b = \"it's\" // don't\n\nKept words.",false)?
+    assert whole.contains("Kept words") && !whole.contains("hidden")
+}
