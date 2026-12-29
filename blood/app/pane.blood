@@ -48,6 +48,7 @@ pub struct Pane {
     pub host: u64
     selected: bool = true
     tab_changed: bool = true
+    peer_title: bool = false
     used: u64 = 0
     previous_tab: u64 = 0
     previous_turn: u64 = 0

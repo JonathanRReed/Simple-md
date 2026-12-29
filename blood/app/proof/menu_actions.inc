@@ -113,7 +113,6 @@ void sm_menu_probe(uint32_t step) {
             assert([[field labelForSegment:0] isEqual:@"Top"] && [[field labelForSegment:1] isEqual:@"Sidebar"]);
             if (step==4) {
                 assert(field.selectedSegment==0);
-                recorder=nil;
                 fprintf(stderr,"Detached menus passed\n");
                 return;
             }

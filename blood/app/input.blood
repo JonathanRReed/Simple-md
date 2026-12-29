@@ -101,7 +101,7 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
         if !p.part && p.count_due==0 && !p.summary.done && !p.dirty && (p.editor.client==0 || p.info_visible()) {
             p.summary.step(paper.syntax(), paper.content())
             if p.summary.done {
-                Mac.title(p.host,p.summary.title_of(name_of(p.path)),p.path)
+                if !p.split.focused { Mac.title(p.host,p.summary.title_of(name_of(p.path)),p.path) }
                 p.dirty = true
             } else { more = true }
         }

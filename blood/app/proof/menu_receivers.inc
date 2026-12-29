@@ -9,6 +9,7 @@
 @property (getter=isDocumentEdited) BOOL documentEdited;
 @property NSView *contentView, *initialFirstResponder;
 @property NSString *title;
+@property NSURL *representedURL;
 @property NSColor *backgroundColor;
 @property NSAppearance *appearance;
 @property NSSize contentMinSize;
@@ -44,8 +45,15 @@
 @property TestWindow *keyWindow,*modalWindow;
 @property NSString *received;
 @property NSArray *selection;
+@property NSMutableArray *recentDocumentURLs;
+@property NSUInteger writes;
 @end
 @implementation TestDesktop
+- (void)noteNewRecentDocumentURL:(NSURL *)url {
+    assert(url.isFileURL);
+    self.writes++;
+    [self.recentDocumentURLs insertObject:url atIndex:0];
+}
 - (NSAppearance *)effectiveAppearance { return [NSAppearance appearanceNamed:NSAppearanceNameAqua]; }
 - (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)date inMode:(NSString *)mode dequeue:(BOOL)remove { return nil; }
 - (void)postEvent:(NSEvent *)event atStart:(BOOL)first { assert(event.type==NSEventTypeApplicationDefined && !first); }
@@ -74,7 +82,7 @@
 @implementation TestPanel
 - (void)beginWithCompletionHandler:(void (^)(NSModalResponse))reply { reply(self.result); }
 @end
-static TestWindow *tabWindow;
+static TestWindow *tabWindow, *captionWindow;
 static TestPanel *panel;
 static TestDesktop *recorder;
 #undef NSApp

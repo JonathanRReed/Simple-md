@@ -37,9 +37,15 @@ fn Pane.resume(mut p: Pane) needs { Mac } {
     }
     p.selected = true
     p.dirty = true
+    if p.split.focused { p.tab_changed=true; return }
     if !p.tab_changed { Mac.select_tab(p.host,p.id) }
+    p.peer_title=false
+    p.show_title(p.host)
+}
+
+fn Pane.show_title(p: Pane,host:u64) needs { Mac } {
     let title = if p.path != "" { p.summary.title_of(name_of(p.path)) } else if p.stdin_name != "" { p.stdin_name.clone() } else { "Untitled" }
-    Mac.title(p.host,title,p.path)
+    Mac.title(host,title,p.path)
 }
 
 // User navigation can focus the borrowed reader without parking its owner.
@@ -119,7 +125,14 @@ fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } 
         if single != d.panes[k].single { d.panes[k].dirty = true }
         let selected=d.panes[k].id
         if d.panes[k].split.focused {
+            if d.pane_of(d.panes[k].split.id,0) is .Some(peer) {
+                d.panes[peer].show_title(host)
+                d.panes[k].peer_title=true
+            }
             for j in group { if d.panes[j].id==d.panes[k].split.id { selected=d.panes[j].id } }
+        } else if d.panes[k].peer_title {
+            d.panes[k].show_title(host)
+            d.panes[k].peer_title=false
         }
         Mac.tabs(host,count,selected,d.panes[k].theme.back,d.panes[k].theme.ink,
             (if d.office.settings.prefs.tab_side { 1u32 } else { 0 }) | if d.panes[k].theme.family==3 { 2u32 } else { 0 })

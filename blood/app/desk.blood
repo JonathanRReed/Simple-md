@@ -616,6 +616,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     else {
                         let p = std.mem.replace(mut d.panes[k].picker,Picker {})
                         let _=p.finish_folder(true,o.kind==19)
+                        if p.direction==2 && p.items.is_empty() {
+                            d.panes[k].dismiss_picker()
+                            d.panes[k].tell("This folder has no Markdown files.")
+                            continue
+                        }
                         if p.docked || o.kind==19 {
                             for i in 0..p.rows.len() { if p.items[p.rows[i]].path == d.panes[k].path { p.selected = i } }
                         }
