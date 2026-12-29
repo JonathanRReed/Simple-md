@@ -1213,14 +1213,16 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             return true
         }
         "panel" => {
-            if !d.office.headless { return false }
+            // A window answers its real dialog itself.
+            if !d.office.headless { return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0 }
             let target = input_path(rest)
             d.office.headless_panel = if std.os.target_os() == 2u8 { target } else { page.joined("/", target) }
             d.office.headless_existing = false
             return true
         }
         "approved-panel" => {
-            if !d.office.headless { return false }
+            // A window answers its real dialog itself.
+            if !d.office.headless { return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0 }
             let target = input_path(rest)
             d.office.headless_panel = if std.os.target_os() == 2u8 { target } else { page.joined("/", target) }
             d.office.headless_existing = true
