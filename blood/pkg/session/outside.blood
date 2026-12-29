@@ -161,12 +161,16 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // A merge can advance the baseline without changing the editor at all.
     // Undo must not call the previous baseline saved.
     else if s.base is .Some(old) { if old.bytes != file.bytes { s.doc.mark_saved(std.u64.MAX) } }
+    let changed_on_disk = if s.base is .Some(old) { old.bytes != file.bytes || old.id != file.id } else { true }
     let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
     s.base = .Some(move file)
     s.incoming = .None
     s.offer()
     // An unrelated directory notification cannot acknowledge a failed publication.
-    if !s.failed_destination() && (s.saved() || restored || s.failure == .Some(.Busy) || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
+    // A read-only disk sample that sees unchanged bytes cannot clear a Busy save
+    // failure (such as a Windows FILE_SHARE_READ lock held by another program).
+    let busy_resolved = s.failure == .Some(.Busy) && changed_on_disk
+    if !s.failed_destination() && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
         s.save_retry = .None
     }

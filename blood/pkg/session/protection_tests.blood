@@ -252,7 +252,7 @@ test "an unchanged read-only disk sample never clears a Busy save failure" {
         defer std.r#test.TempDir.close_quiet(move td)
         let root = std.r#test.TempDir.path(td)
         let path = "$root/doc.md"
-        std.sys.write_text(path, "initial")?
+        std.sys.write_text(path, "first\nsecond\nthird\n")?
         let w = Workers.new()
         defer w.close()?
         let s = open("$root/log", .Some(store.open(path)?), false, w)?
@@ -275,8 +275,8 @@ test "an unchanged read-only disk sample never clears a Busy save failure" {
         let _ = s.outside(w, 250, true)?
         assert s.failure == .Some(.Busy) && !s.saved()
 
-        // Once the disk actually changes, a disk sample clears Busy and merges.
-        std.sys.write_text(path, "initial\noutside")?
+        // Once the disk actually changes (disjoint edit), a disk sample clears Busy and merges.
+        std.sys.write_text(path, "first\nsecond\nthird\noutside\n")?
         assert s.check_disk(w)
         let .Ok(check_job2) = w.jobs.try_recv() else { assert false; return }
         assert w.samples.send(inspect(move check_job2)) is .Ok(_)

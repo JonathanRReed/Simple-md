@@ -12,6 +12,7 @@ struct Editor {
     mode_place: Option<ModePlace> = .None
     entering_source: bool = false
     waiting: bool = false
+    busy_checked: bool = false
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
@@ -391,7 +392,9 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
     }
     if s.saved() && s.path != "" { p.editor.authorized = true }
-    if s.failure == .Some(.Busy) && !s.failed_destination() && p.check_at == 0 && !s.checking {
+    if s.failure != .Some(.Busy) { p.editor.busy_checked = false }
+    if s.failure == .Some(.Busy) && !s.failed_destination() && !p.editor.busy_checked && p.check_at == 0 && !s.checking {
+        p.editor.busy_checked = true
         p.check_at = (now + 150)*1_000_000
     }
     if p.check_at != 0 && now >= p.check_at / 1_000_000 && s.path == p.path {
