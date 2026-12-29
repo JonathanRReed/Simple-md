@@ -159,6 +159,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // An unrelated directory notification cannot acknowledge a failed publication.
     if !s.failed_destination() && (s.saved() || restored || s.failure == .Some(.Busy) || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
+        s.moved_unsynced = false
         s.save_retry = .None
     }
     queued(mut s, w, now)

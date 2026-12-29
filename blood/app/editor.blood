@@ -214,6 +214,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
         let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
         return "Draft: $draft    Disk: $disk    File > Compare Versions"
     }
+    if s.moved_unsynced { return "Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ⌘S to verify." }
     if s.failure is .Some(e) { return "${session.reason(e)}  ⌘S to retry." }
     if s.read_only() { return session.reason(.ReadOnly) }
     if s.notice != (store.Notice {}) { return "Saved, but some permissions, tags or file details could not be copied." }
@@ -416,6 +417,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         if p.editor.draft == "" || s.saved() { s.record_path() }
         p.editor.draft = ""
+        if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.") }
         if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {
             p.page.room.folder = folder_of(s.path)

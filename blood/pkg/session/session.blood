@@ -49,6 +49,7 @@ pub linear struct Session {
     priv save_retry: Option<u64> = .None
     priv backoff: u64 = 2000
     pub missing: bool = false
+    pub moved_unsynced: bool = false
     priv started: Option<u64> = .None
     pub failure: Option<store.Problem> = .None
     pub notice: store.Notice = store.Notice {}

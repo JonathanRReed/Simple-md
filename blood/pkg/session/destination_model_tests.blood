@@ -2,7 +2,7 @@ namespace session
 
 // A file descriptor indexes an inode, independent of its current name.
 // The journal is read at simulated crash points, even while the writer holds its lock.
-priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false, limit: bool = false }
+priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false, limit: bool = false, fail_sync: bool = false }
 
 priv fn MemoryDisk.find(d: MemoryDisk, path: str) -> Option<u64> {
     if path != "" { for i in 0..d.files.len() { if d.files[i].path == path { return .Some(i) } } }
@@ -72,7 +72,11 @@ priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk
             d.files[i].path = ""
         }
     }
-    fn sync(_dir: str) {}
+    fn sync(dir: str) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            if d.fail_sync && !dir.ends_with("/log") { fail store.Problem.Io }
+        }
+    }
     fn lock_dir(_dir: str) -> i32 { 0 }
     fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> store.File fails { store.Problem } {
