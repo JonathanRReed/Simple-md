@@ -25,6 +25,7 @@
 - (instancetype)initWithUTF8Bytes:(const uint8_t *)src length:(size_t)n {
     self = [super init];
     if (!self) return nil;
+    if (n && !src) return nil;
     size_t i = 0, utf16 = 0;
     while (i < n) {
         if (i + 8 <= n) {
