@@ -282,7 +282,7 @@ fn content_hash(c: text.Content) -> u64 {
 
 /// Takes what a worker brings. True when there is a new document.
 fn Pane.accepts_imports(p: Pane, turn: u64, path: str, id: store.Identity) -> bool {
-    turn==p.turn && path==p.path && p.ready && !p.part && !p.editor.active && !p.missing && p.identity==.Some(id)
+    turn==p.turn && path==p.path && p.ready && !p.part && !p.editor.active && !p.missing && p.identity==.Some(id.clone())
 }
 
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper, store.Native, store.Disk } {
