@@ -75,7 +75,7 @@ pub fn Picture.clear(mut p: Picture) {
 
 pub fn Rect.holds(r: Rect, x: f32, y: f32) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 
-priv fn meet(a: Rect, b: Rect) -> Rect {
+fn meet(a: Rect, b: Rect) -> Rect {
     let x = std.num.max(a.x, b.x)
     let y = std.num.max(a.y, b.y)
     Rect { x, y, w: std.num.max(std.num.min(a.x + a.w, b.x + b.w) - x, 0.0), h: std.num.max(std.num.min(a.y + a.h, b.y + b.h) - y, 0.0) }

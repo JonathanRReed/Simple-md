@@ -473,8 +473,6 @@ priv fn lay_deleted_paragraph(mut out: Laid, index: u64, text: str, x: f32, y: f
     let at = y
     let first_para = true
     let group_top = y
-    let group_left = x + width
-    let group_right = x
     for para in text.split("\n") {
         let trimmed = para.trim()
         if trimmed.is_empty() { continue }
@@ -496,16 +494,13 @@ priv fn lay_deleted_paragraph(mut out: Laid, index: u64, text: str, x: f32, y: f
             out.labels.push(Label { text: id, line: i.to_u32(), x: left, base, width: l.width, size: style.size, area: 0, quiet: false })
             if l.width > 0.0 {
                 out.marks.push(plain_mark(left, base - style.size * 0.27, l.width, strike_h, strike_ink))
-                if left < group_left { group_left = left }
-                if left + l.width > group_right { group_right = left + l.width }
+                let rect = Rect { x:left, y:at, w:l.width, h:above+below }
+                out.deleted_hits.push(DeletedHit { index, rect, area:0, block:true })
             }
             at += above + below
         }
     }
     if at > group_top {
-        let hit_x = if group_left < group_right { group_left } else { x }
-        let hit_w = if group_right > hit_x { group_right - hit_x } else { std.num.min(width, 120.0) }
-        out.deleted_hits.push(DeletedHit { index, rect: Rect { x: hit_x, y: group_top, w: hit_w, h: at - group_top }, area: 0, block: true })
         // Thin quiet muted-red margin line beside the deleted paragraph.
         let bar = plain_mark(-10.0, group_top, 3.0, std.num.max(at - group_top, 4.0), solid(del_rgb, 180))
         bar.radii = [1.5, 1.5, 1.5, 1.5]

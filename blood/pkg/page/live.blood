@@ -406,6 +406,7 @@ pub fn Page.cell_hit(p: Page, x: f32, y: f32) -> Option<u64> needs { Shaper } {
     for k in p.slot(p.first)..p.blocks.len() {
         let b: view Block = p.blocks[k]
         if top>y { break }
+        if p.over_deleted(b,top,x,y) { return .None }
         for cell in b.laid.cell_boxes {
             let left = p.left+cell.rect.x-p.shift_of(b,cell.area)
             if x<left || x>=left+cell.rect.w || y<top+cell.rect.y || y>=top+cell.rect.y+cell.rect.h { continue }

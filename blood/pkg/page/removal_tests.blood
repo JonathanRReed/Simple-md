@@ -1,0 +1,114 @@
+namespace page
+
+test "shown removals cannot start a selection, activate a table header or claim a link" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let now = "See [north pier](pier.md) today.\n\n| Name | Time |\n| --- | --- |\n| Ferry | Noon |\n"
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        p.removals = [
+            Removal { at: now.find("pier")?, text: "old", inline: "old" },
+            Removal { at: now.find("Name")?, text: "former", inline: "former" }
+        ]
+        p.set_show_deleted(tree, doc.text(), true)
+        while !p.settle(tree, doc.text()) {}
+        let visible = p.visible_removals()
+        assert visible.len() == 2
+        p.pick_all()
+        let pic = Picture.new()
+        p.paint(mut pic)
+        for v in visible {
+            let x = v.hit.x + v.hit.w/2.0
+            let y = v.hit.y + v.hit.h/2.0
+            assert p.under(x,y) is .Nothing
+            assert p.place_at(x,y) is .None
+            assert p.cell_hit(x,y) is .None
+            for grain in [Grain.Letter, Grain.Word, Grain.Block] {
+                assert p.piece_at(x,y,grain) is .None
+            }
+            for q in pic.quads {
+                if q.fill == solid(p.theme.select,OPAQUE) { assert !q.at.holds(x,y) }
+            }
+        }
+        let link = visible[0].hit
+        let y = link.y + link.h/2.0
+        for x in [link.x-16.0,link.x+link.w+14.0] {
+            let .Link { url,.. } = p.under(x,y) else { assert false; return }
+            assert url == "pier.md"
+        }
+        let refs = p.references_in_view(true)
+        assert refs.len() == 1 && refs[0].url == "pier.md"
+        let read_link = false
+        for voice in p.voices() {
+            if voice.role == .Link { assert voice.label == "north pier"; read_link = true }
+        }
+        assert read_link
+        let search = Search.new("north pier", true)
+        p.search_on(tree, doc.text(), mut search, 65536)
+        assert p.matches.len() == 1 && p.matches[0].from == 5 && p.matches[0].to == 15
+        let caret = p.focus(tree, doc.text(), now.find("pier")?)
+        defer caret.close()
+        assert caret.found && !link.holds(caret.caret,y)
+    }
+}
+
+test "shown removals stay out of print layout and clipped code has no hidden hit target" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let now = "```txt\nabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz here\n```\n"
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree, doc.text())
+        defer p.forget_all()
+        p.removals = [Removal { at: now.find("here")?, text: "old", inline: "old" }]
+        p.show_deleted = true
+        while !p.settle(tree, doc.text()) {}
+        assert !p.blocks[0].laid.deleted_hits.is_empty()
+        assert p.visible_removals().is_empty()
+        let sheet = paper(tree,doc.text(),".",500.0,700.0)
+        defer sheet.forget_all()
+        sheet.show_deleted = true
+        sheet.removals = p.removals.clone()
+        let laid = sheet.next_print_block(tree,doc.text(),false) ?? { assert false; return }
+        defer laid.drop()
+        assert laid.shown.inline_deleted.is_empty() && laid.deleted_hits.is_empty()
+        assert !std.text.from_utf8_lossy(laid.shown.text.view_of()).contains("old")
+    }
+}
+
+test "shown removals keep a scrolled line fixed on a short screen in both directions" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let now = ""
+        for i in 0..40 { now.push("Stop $i near the ferry landing.\n\n") }
+        let doc = text.Document.open(std.bytes.of_str(now), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(now, markdown.Options.github())
+        defer tree.close()
+        let p = new_page(tree,doc.text())
+        defer p.forget_all()
+        p.height = 146.0
+        let at = now.find("Stop 20 ")?
+        let before = "An earlier paragraph with enough words to wrap onto several lines on this page."
+        p.removals = [Removal { at, block:true, text:before.clone(), inline:before }]
+        p.go(tree,doc.text(),at,-4.0)
+        while !p.settle(tree,doc.text()) {}
+        let anchor = p.reading()
+        assert anchor.0 == at && anchor.1 < 0.0
+        for show in [true,false,true,false] {
+            p.set_show_deleted(tree,doc.text(),show)
+            while !p.settle(tree,doc.text()) {}
+            let read = p.reading()
+            assert read.0 == at && std.f32.abs(read.1-anchor.1) <= 0.5
+        }
+    }
+}

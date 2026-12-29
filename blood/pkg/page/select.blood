@@ -19,6 +19,13 @@ pub enum Under {
 @derive(Copy)
 priv struct Spot { block: u64, row: u64, x: f32, y: f32 }
 
+fn Page.over_deleted(p: Page, b: Block, top: f32, x: f32, y: f32) -> bool {
+    for dh in b.laid.deleted_hits {
+        if p.deleted_rect(b,top,dh).holds(x,y) { return true }
+    }
+    false
+}
+
 /// The row nearest to a point of the view. Rows beside each other are the cells of a table.
 fn Page.spot(p: Page, x: f32, y: f32) -> Option<Spot> {
     let best: Option<Spot> = .None
@@ -34,6 +41,7 @@ fn Page.spot(p: Page, x: f32, y: f32) -> Option<Spot> {
     for k in first..end {
         let b: view Block = p.blocks[k]
         if top > p.height { break }
+        if p.over_deleted(b,top,x,y) { return .None }
         for i in 0..b.laid.rows.len() {
             let r = b.laid.rows[i]
             let left = p.left + r.x - p.shift_of(b, r.area)
@@ -184,6 +192,7 @@ pub fn Page.under(p: Page, x: f32, y: f32) -> Under needs { Shaper } {
         let b: view Block = p.blocks[k]
         if top > y { break }
         if y < top + b.laid.height {
+            if p.over_deleted(b,top,x,y) { return .Nothing }
             for target in b.laid.targets {
                 let r = target.rect
                 if x<p.left+r.x || x>=p.left+r.x+r.w || y<top+r.y || y>=top+r.y+r.h { continue }

@@ -237,7 +237,7 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     if a.me.leaf.kind==markdown.TABLE && f.from==a.me.leaf.from && f.entry.flags & COUNTS!=0 {
         shown.join_table = p.table_end(f,a.me.leaf.value)>f.i+1
     }
-    if p.show_deleted && !p.removals.is_empty() && f.from < p.len {
+    if p.show_deleted && !p.room.printing && !p.removals.is_empty() && f.from < p.len {
         let end = from + f.entry.len
         let prev_end = if f.i > 0 {
             if p.shown_from(f.i, true) is .Some(pb) { p.source_of(pb.from) + pb.entry.len } else { 0u64 }
@@ -741,6 +741,23 @@ pub struct VisibleRemoval {
     pub block: bool
 }
 
+// Clip the hit area just like the corresponding row, including horizontally scrolled code and tables.
+fn Page.deleted_rect(p: Page, b: Block, y: f32, dh: DeletedHit) -> Rect {
+    let r = Rect { x:p.left + dh.rect.x - p.shift_of(b,dh.area), y:y + dh.rect.y, ..dh.rect }
+    if dh.area == 0 { return r }
+    let a = b.laid.areas[dh.area.to_u64()-1]
+    meet(r,Rect { x:p.left+a.x, y:y+a.y, w:a.w, h:a.h })
+}
+
+priv fn Page.shown_hits(p: Page, b: Block, y: f32, clip: Rect, mut out: Vec<VisibleRemoval>) {
+    for dh in b.laid.deleted_hits {
+        let rect = meet(p.deleted_rect(b,y,dh),clip)
+        if rect.w > 0.0 && rect.h > 0.0 {
+            out.push(VisibleRemoval { index:dh.index, mark:rect, anchor:rect, hit:rect, block:dh.block })
+        }
+    }
+}
+
 /// Visible removals with their page-space mark, popup anchor, and pointer hit rect.
 pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
     let out: Vec<VisibleRemoval> = []
@@ -753,6 +770,12 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
         }
         return out
     }
+    let clip = Rect { x:0.0, y:0.0, w:p.width, h:p.height }
+    if p.show_deleted && p.pinned_header() is .Some(header) {
+        p.shown_hits(p.blocks[header.slot],header.top,Rect { h:header.height, ..clip },mut out)
+        clip.y = header.height
+        clip.h -= header.height
+    }
     let para_gap = if p.theme.github { 16.0 } else { p.theme.size * 0.9 }
     let y = -p.into
     let k = p.slot(p.first)
@@ -761,13 +784,7 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
         let bottom = y + b.laid.height
         if bottom > 0.0 && y < p.height {
             if p.show_deleted {
-                for dh in b.laid.deleted_hits {
-                    let shift = p.shift_of(b, dh.area)
-                    let rect = Rect { x: p.left + dh.rect.x - shift, y: y + dh.rect.y, w: dh.rect.w, h: dh.rect.h }
-                    if rect.y + rect.h > 0.0 && rect.y < p.height {
-                        out.push(VisibleRemoval { index: dh.index, mark: rect, anchor: rect, hit: rect, block: dh.block })
-                    }
-                }
+                p.shown_hits(b,y,clip,mut out)
             } else {
                 let size = p.block_len(b)
                 let end = b.from + size
