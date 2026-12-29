@@ -45,7 +45,7 @@ fn state_link(mut f: Flow,mut a: Source,u: u64,v: u64,op: str,label: str,at: Ran
 fn state_note(mut f: Flow,mut a: Source,name: str,body: str,left: bool,at: Range) {
     let host = state_id(mut f,mut a,name,false,at)
     let key = "${name}----note-${f.graph.edges.len()}"
-    let id = vertex(mut f.graph,key,clean(body.replace("<br\t/>","\n")))
+    let id = vertex(mut f.graph,key,clean(body.replace("<br\t/>","\n").replace("\\n","\n")))
     a.sites.insert(key.clone(),at)
     let owner = f.graph.nodes[host].subgraph
     let attached = if owner is .Some(group) { f.graph.groups[group.index()].key.starts_with("note-group-") } else { false }

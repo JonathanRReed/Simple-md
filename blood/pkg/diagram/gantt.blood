@@ -175,8 +175,13 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let lanes: Vec<f32> = []
     let base: u64 = 0
     let ti: u64 = 0
+    let section_open = false
     for task in mut tasks {
         if task.role=="section" {
+            // A section with only vertical markers still needs a row
+            // for its heading, even in compact mode.
+            if section_open && lanes.len()==base { lanes.push(0.0) }
+            section_open=true
             base = lanes.len()
             task.group = base.to_u32()
             continue
@@ -198,6 +203,7 @@ fn gantt<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         lanes[row] = end+pad
         task.group = row.to_u32()
     }
+    if section_open && lanes.len()==base { lanes.push(0.0) }
     let bottom = 50.0+lanes.len().to_f32()*40.0
     d.scene.width = gutter+span+80.0
     d.scene.height = bottom+50.0

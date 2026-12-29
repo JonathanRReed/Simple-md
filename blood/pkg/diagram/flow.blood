@@ -93,7 +93,12 @@ fn decoded(text: str) -> str {
     if text.is_empty() { return "" }
     if text.starts_with("\"`") && text.ends_with("`\"") { return clean(service_title(text,true).plain) }
     let s = clean(unquote(text)).replace("\\n","\n").replace("**","").replace("#quot;","\"").replace("#amp;","&").replace("#colon;",":").replace("#semi;",";").replace("&quot;","\"")
-    if s.starts_with("<strong>") && s.ends_with("</strong>") && s.len()>17 { s = s[8..s.len()-9].clone() }
+    if s.contains("<") {
+        s=s.replace("</br>","\n").replace("<hr>","\n").replace("<hr/>","\n").replace("<align=left>","").replace("</align>","")
+        for tag in ["b","i","em","strong","sub","sup","u","s"] {
+            if s.contains("<$tag>") && s.contains("</$tag>") { s=s.replace("<$tag>","").replace("</$tag>","") }
+        }
+    }
     if s.starts_with("fa:fa-") || s.starts_with("fab:fa-") || s.starts_with("fas:fa-") { s = after(s," ") }
     if text.contains("`") && s.contains("_") {
         let words = s.split(" ")

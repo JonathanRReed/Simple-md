@@ -75,3 +75,10 @@ test "diagram.ABNF repetition and Wardley strategy" {
     assert(d.line==0 && d.items[0].target=="(buy) inertia")
     assert(example("wardley-beta\ncomponent Goods [0.7, 0.3] (unknown)").line==2)
 }
+
+test "diagram.marker-only Gantt sections and HTML breaks retain text" {
+    drawn_words("gantt\nsection Gates\nReview :vert, r1, 2025-01-15, 0d\nsection Work\nShip :2025-01-16, 2d","Gates Review Work Ship")
+    let d = example("flowchart LR\nA[\"<b>Title</b><hr>Next</br>Last\"]")
+    assert(d.error=="" && d.scene.nodes[0].lines.len()==3)
+    assert(d.scene.nodes[0].lines[0]=="Title" && d.scene.nodes[0].lines[2]=="Last")
+}
