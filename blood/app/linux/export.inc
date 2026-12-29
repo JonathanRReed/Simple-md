@@ -117,13 +117,13 @@ uint32_t sm_publish_export(const uint8_t *input, size_t a, const uint8_t *out, s
 static bool dialogs(void) {
     return !offscreen && gtk_init_check(NULL, NULL);
 }
-static char *choose_file(const char *folder, const char *name, const char *extensions) {
+static char *choose_file(const char *folder, const char *name, const char *extensions, bool insert) {
     if (!dialogs())
         return NULL;
     GtkFileChooserNative *dialog =
-        gtk_file_chooser_native_new(name ? "Export" : "Insert Image", NULL,
+        gtk_file_chooser_native_new(name ? "Export" : insert ? "Insert Image" : "Open", NULL,
                                     name ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
-                                    name ? "Export" : "Insert", "Cancel");
+                                    name ? "Export" : insert ? "Insert" : "Open", "Cancel");
     GtkFileChooser *picker = GTK_FILE_CHOOSER(dialog);
     gtk_file_chooser_set_local_only(picker, TRUE);
     if (folder && *folder)
@@ -200,7 +200,7 @@ uint64_t sm_export_panel(const uint8_t *root, size_t n, const uint8_t *prepared,
         fprintf(stderr, "prepared: %s in %s filter %s\n", file, folder,
                 *ext == 'h' ? "public.html" : "com.adobe.pdf");
     } else {
-        path = choose_file(folder, name, ext);
+        path = choose_file(folder, name, ext, false);
         sm_drop_export(prepared, m);
     }
     if (!path || strlen(path) > cap)
