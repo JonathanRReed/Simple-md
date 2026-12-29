@@ -29,8 +29,8 @@ env:
 # - Physical display, audio/sound, hardware printer, and real desktop session checks
 #   (macOS Finder Quick Look registration, VoiceOver, real IME candidate windows,
 #   multi-monitor DPI, Linux desktop tray/portal mail handoff/physical print,
-#   Windows Explorer drag-drop/Narrator/real IME/print dialog/system default picker):
-#   hosted runners have no interactive user desktop, sound device, or physical printer.
+#   Windows Narrator/real IME/print dialog/system default picker):
+#   a hosted desktop cannot verify real displays, audio hardware or physical printers.
 # - Interactive macOS window-driving proofs (blood/tools/proofs): require an active
 #   logged-in Aqua desktop session and accessibility permissions unavailable on CI.
 # - pkg/store, pkg/session, and saving proofs: excluded while separate work is active there.
@@ -624,3 +624,76 @@ jobs:
           done
           echo "$failed failures in 30 trials"
           test "$failed" -eq 0
+
+  linux-window:
+    name: Linux packaged window
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-linux-x86_64
+          path: blood/build
+      - name: Install the desktop and input tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth openbox xdotool xclip python3-pil python3-xlib libgtk-3-0t64 \
+            libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
+            fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji
+          tar -xzf build/simplemd-blood-linux-x86_64.tar.gz -C build
+      - name: Work in a normal window on a private X server
+        run: |
+          SIMPLEMD_XVFB=1 xvfb-run -a -s '-screen 0 2200x1900x24' bash -ec '
+            openbox --sm-disable &
+            trap "kill $!" EXIT
+            sleep 1
+            /usr/bin/python3 -Bu app/proof/desktop.py build/simplemd-blood/bin/simplemd-blood
+          '
+      - name: Keep the Linux window pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-desktop
+          path: blood/build/linux-desktop
+          retention-days: 7
+          if-no-files-found: error
+
+  windows-window:
+    name: Windows packaged window
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: blood
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-windows-x64
+          path: blood/build
+      - name: Work in a normal window on the Windows desktop
+        run: |
+          python -m pip install --quiet pillow pywin32
+          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' build
+          python -Bu app/proof/desktop.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
+      - name: Keep the Windows window pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-desktop
+          path: blood/build/windows-desktop
+          retention-days: 7
+          if-no-files-found: error

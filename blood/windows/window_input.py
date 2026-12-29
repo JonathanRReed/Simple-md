@@ -1,0 +1,117 @@
+"""Use system input and capture only the foreground app's client rectangle."""
+import ctypes
+import time
+from PIL import ImageGrab
+import win32api as api
+import win32clipboard as board
+import win32con as con
+import win32gui as gui
+import win32process as processes
+
+ctypes.windll.user32.SetProcessDPIAware()
+
+
+def key(*names):
+    names=[{"ctrl":"control","alt":"menu","comma":"oem_comma"}.get(n,n) for n in names]
+    codes=[ord(name.upper()) if len(name)==1 else 0xbc if name=="oem_comma" else getattr(con,"VK_"+name.upper()) for name in names]
+    for code in codes:
+        api.keybd_event(code,api.MapVirtualKey(code,0),0,0)
+        time.sleep(.012)
+    for code in reversed(codes):
+        api.keybd_event(code,api.MapVirtualKey(code,0),con.KEYEVENTF_KEYUP,0)
+
+
+def type_text(value):
+    for char in value:
+        key(char)
+        time.sleep(.014)
+
+
+def clipboard(value=None):
+    for attempt in range(30):
+        try:
+            board.OpenClipboard()
+            break
+        except api.error:
+            if attempt==29:
+                raise
+            time.sleep(.01)
+    try:
+        if value is None:
+            return board.GetClipboardData(con.CF_UNICODETEXT).replace("\r\n","\n")
+        board.EmptyClipboard()
+        board.SetClipboardText(value,con.CF_UNICODETEXT)
+    finally:
+        board.CloseClipboard()
+
+
+def pid(win):
+    return processes.GetWindowThreadProcessId(win)[1]
+
+
+def find(process):
+    win=gui.FindWindow("SimpleMDBlood",None)
+    if win and pid(win)==process and gui.IsWindowVisible(win):
+        return win
+
+
+def active(win):
+    return gui.GetForegroundWindow()==win
+
+
+def focus(win):
+    if not active(win):
+        key("menu")
+        gui.SetForegroundWindow(win)
+
+
+def title(win):
+    return gui.GetWindowText(win)
+
+
+def available():
+    x,y,w,h=api.SystemParametersInfo(con.SPI_GETWORKAREA)
+    print("Work area",w-x,h-y,flush=True)
+    return w-x-32,h-y-90
+
+
+def size(win):
+    return gui.GetClientRect(win)[2:]
+
+
+def resize(win,w,h):
+    left,top,right,bottom=gui.GetWindowRect(win)
+    cw,ch=size(win)
+    gui.SetWindowPos(win,con.HWND_TOP,8,6,w+right-left-cw,h+bottom-top-ch,con.SWP_SHOWWINDOW)
+
+
+def shot(win):
+    assert active(win) and not gui.IsIconic(win), "app must be in front"
+    x,y=gui.ClientToScreen(win,(0,0))
+    w,h=size(win)
+    assert x>=0 and y>=0 and x+w<=api.GetSystemMetrics(0) and y+h<=api.GetSystemMetrics(1),(x,y,w,h)
+    return ImageGrab.grab((x,y,x+w,y+h)).convert("RGB")
+
+
+def click(win,x,y):
+    assert active(win)
+    api.SetCursorPos(gui.ClientToScreen(win,(x,y)))
+    time.sleep(.045)
+    api.mouse_event(con.MOUSEEVENTF_LEFTDOWN,0,0,0,0)
+    time.sleep(.04)
+    api.mouse_event(con.MOUSEEVENTF_LEFTUP,0,0,0,0)
+
+
+def dialog(win):
+    child=gui.GetForegroundWindow()
+    if child and child!=win and pid(child)==pid(win) and gui.GetClassName(child)=="#32770":
+        return title(child)
+
+
+def open_file(win,path):
+    assert dialog(win)=="Open",dialog(win)
+    clipboard(str(path))
+    key("control","a")
+    key("control","v")
+    time.sleep(.25)
+    key("return")
