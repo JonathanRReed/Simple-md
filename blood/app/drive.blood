@@ -1573,7 +1573,6 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "native-menus" => {
             if !d.office.headless { return false }
-            d.office.recent_menu=true
             d.office.list_recent()
         }
         "native-row" | "native-pick" => {
