@@ -42,7 +42,7 @@ priv fn measured_lines<M: mermaid.TextMeasure>(s: str,m: M,pt: f32,limit: f32,ba
             let next = if line.is_empty() { word.clone() } else { "$line $word" }
             let size = m.measure_line(next,font).w
             let over = if balance { size>limit || (size>wrap && size-wrap>wrap-width) } else { size>wrap }
-            if over && !line.is_empty() {
+            if over && !line.is_empty() && !(balance && line.ends_with(".") && line.len()<=3 && size<=limit+pt*2.0) {
                 t.lines.push(move line)
                 t.w = std.num.max(t.w,width)
                 line = word.clone()
@@ -228,6 +228,7 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
         }
         if d.kind=="requirementDiagram" && node.label.contains("\n") { t = property_text(node.label,m,st.font_pt) }
         let r = dimensions(node,t,st)
+        if g.flowchart && node.shape==.Rect { r.h=std.num.max(r.h,t.h+20.0) }
         if forks && n>=12 && node.shape==.Rect {
             // Keep each returning branch on its own port even when the
             // destination has a very short name.
@@ -385,6 +386,27 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             if g.icons.lookup(sub.key) is .Some(icon) {
                 symbol(mut d,icon,area.x+10.0,area.y+t.pitch/2.0,st.text)
                 area.x+=28.0
+            }
+        }
+        if (g.flowchart || d.kind=="agentflow-beta") && b.exits[n+i]>1 && r.w>t.w+36.0 {
+            // Put the heading above the least busy part of this face.
+            let best=std.u64.MAX
+            for x in [r.x+14.0,r.right()-14.0-t.w,r.center().x-t.w/2.0] {
+                let cost:u64=0
+                for edge in g.edges {
+                    let u=end_id(edge,true,n)
+                    let v=end_id(edge,false,n)
+                    for (node,other) in [(u,v),(v,u)] {
+                        if b.parent[node]!=n+i || b.rects[other].center().y>=r.y { continue }
+                        let px=b.rects[node].center().x
+                        if px>x-28.0 && px<x+t.w+28.0 { cost+=1 }
+                    }
+                }
+                if cost<best {
+                    best=cost
+                    area.x=x
+                    area.w=t.w
+                }
             }
         }
         let stripe = lanes && sub.parent is .None

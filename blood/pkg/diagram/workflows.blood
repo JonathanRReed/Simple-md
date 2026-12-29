@@ -8,6 +8,7 @@ fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
     let dirs: Vec<str> = ["TD","TB","BT","LR","RL"]
     let f = Flow {}
     f.graph.dir = direction(dir)
+    f.graph.flowchart = agents
     if !dir.is_empty() && !dirs.contains(dir) {
         problem(mut d,a.header,"unsupported diagram direction")
         return f.graph
@@ -312,7 +313,11 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
         }
         let id = vertex(mut g,f[1],"${f[3]}\n${f[2]} ${f[1]}")
         if !data.is_empty() { member(mut g,id,data) }
-        g.nodes[id].style.stroke = .Some(series_color(lane,dark))
+        let tone=series_color(lane,dark)
+        g.nodes[id].style.stroke = .Some(tone)
+        tone.a=if dark { 0.16 } else { 0.10 }
+        g.nodes[id].style.fill = .Some(over_page(tone,st.surface))
+        let _=g.bold.insert(f[1].clone())
         a.sites.insert(f[1].clone(),row.at)
         let prev: u64 = 600
         for k in 0u64..3 {

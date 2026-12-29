@@ -242,6 +242,32 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     let boundary = if h { if sign>0.0 { r.right() } else { r.x } } else if sign>0.0 { r.bottom() } else { r.y }
     let node = b.rects[id]
     let face = if h { if sign>0.0 { node.right() } else { node.x } } else if sign>0.0 { node.bottom() } else { node.y }
+    if !h && g.flowchart {
+        // A top or bottom port faces its own column. Cross there when
+        // the column is clear instead of routing every port to one edge.
+        let title=s.subgraphs[parent-g.nodes.len()].title_rect
+        let clear=for child in b.children[parent] {
+            if child==id { continue }
+            let other=b.rects[child]
+            if other.x<=v+4.0 && other.right()>=v-4.0 && (other.center().y-face)*sign>0.0 { break false }
+        } else { true }
+        if clear && (boundary-u)*sign>0.0 {
+            let lane=v
+            if sign<0.0 && title.h>0.0 && v>title.x-8.0 && v<title.right()+8.0 {
+                lane=if v<title.center().x { title.x-12.0 } else { title.right()+12.0 }
+            }
+            if lane>r.x+4.0 && lane<r.right()-4.0 {
+                if lane!=v {
+                    let turn=title.bottom()+6.0
+                    if u>turn { bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
+                        u=turn }
+                    else { lane=v }
+                }
+                bend(mut s,h,u,lane,boundary,lane,stroke.group,stroke)
+                return point(h,boundary,lane)
+            }
+        }
+    }
     if (boundary-face)*sign<group_padding(b,parent)+6.0 { return p }
     if h {
         // Unequal widths alone do not justify a trip around the group.
@@ -271,7 +297,7 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
     lanes[slot]+=1
     // Use the nearer free corridor. Its upper lane sits below the
     // title, above every child, with the same inset as the lower lane.
-    let top = h && v<node.center().y && (lanes[slot]==1 || (!g.icons.is_empty() && node.y<r.center().y))
+    let top = h && (if g.flowchart { v<r.center().y } else { v<node.center().y && (lanes[slot]==1 || (!g.icons.is_empty() && node.y<r.center().y)) })
     let lane = if top {
         // Use the gap above this row when it reaches the boundary.
         // The top of the whole group may lie behind another rank.
@@ -280,11 +306,15 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
             let other = b.rects[child]
             if other.bottom()>=node.y-10.0 && other.y<edge { edge = other.y }
         }
-        edge-10.0
+        if g.flowchart {
+            for child in b.children[parent] { edge=std.num.min(edge,b.rects[child].y) }
+            edge-inset
+        } else { edge-10.0 }
     } else if h { r.bottom()-inset } else if left { r.x+inset } else { r.right()-inset }
     let reach: f32 = if !h && sign<0.0 && !g.icons.is_empty() {
         if lanes[slot]%2==1 { 12.0 } else { 36.0 }
     } else if lanes[slot]%2==1 { 30.0 } else { 12.0 }
+    if h && g.flowchart { reach=10.0 }
     let turn = u+sign*std.num.min(reach,std.f32.abs(boundary-u)/2.0)
     bend(mut s,h,u,v,turn,lane,stroke.group,stroke)
     bend(mut s,h,turn,lane,boundary,lane,stroke.group,stroke)
@@ -361,7 +391,7 @@ fn route_graph(mut d: Drawing,g: Graph,b: Placement,text: Vec<Text>,st: mermaid.
         let col = style.stroke ?? st.line
         let stroke = mermaid.Stroke { p0:start,p1:end,group,kind:.Line,color:col,
             width:style.stroke_width ?? (if e.line==.Thick { 2.5 } else { st.stroke_width }),
-            dash_period:if e.line==.Dotted || (style.dashed ?? false) { 5.0 } else { 0.0 } }
+            dash_period:if e.line==.Dotted || (style.dashed ?? false) { 10.0 } else { 0.0 } }
         if !t.looped && t.points.len()>1 && (!g.flowchart || !g.groups.is_empty()) { align_track(mut t,start,end) }
         let r = t.label
         let has = r.h>0.0 && e.line!=.Invisible

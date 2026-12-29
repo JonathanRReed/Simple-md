@@ -238,7 +238,8 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
     if branch {
         for e in s.edges { p.ports.push((e.waypoints[0],e.waypoints[e.waypoints.len()-1])) }
     }
-    let tree = n>=12 && (d.kind=="flowchart" || d.kind=="graph")
+    let flow = d.kind=="flowchart" || d.kind=="graph"
+    let tree = n>=12 && flow
     let incoming = Vec.filled(if tree { n } else { 0 },0u64)
     if tree {
         for e in s.edges { if e.to_subgraph is .None { incoming[e.to.index()]+=1 } }
@@ -280,13 +281,22 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
                 } else {
                     let whole = stroke
                     whole.p1 = next.p1
-                    if !detour(mut p,whole) { return false }
+                    if !detour(mut p,whole) {
+                        // The layout already reserved a route through each rank.
+                        // Keep both halves when no cleaner local reroute fits.
+                        if !flow { return false }
+                        keep(mut p,stroke)
+                        keep(mut p,next)
+                    }
                 }
                 continue
             }
         }
         if clear { keep(mut p,stroke) }
-        else if !detour(mut p,stroke) { return false }
+        else if !detour(mut p,stroke) {
+            if !flow { return false }
+            keep(mut p,stroke)
+        }
     }
     if d.kind=="architecture-beta" { round_elbows(mut p) }
     s.strokes = move p.lines

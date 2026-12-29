@@ -345,6 +345,41 @@ fn flow_columns(mut p: Plane,real: u64,size: mermaid.Pt) -> mermaid.Pt {
     if real<2 || p.edges.is_empty() { return size }
     let simple = for layer in p.layers { if layer.len()>1 { break false } } else { true }
     if simple { return size }
+    // A single chain with feedback has one forward slot per rank.
+    // Put the shortest returns next to it, so outer ones can pass
+    // the inner captions without weaving through the chain.
+    let chain=true
+    let span:f32=0.0
+    for layer in p.layers {
+        let count:u64=0
+        for id in layer {
+            let node=p.nodes[id]
+            if node.returning { continue }
+            count+=1
+            span=std.num.max(span,node.across+2.0*node.apron)
+        }
+        if count!=1 { chain=false
+            break }
+    }
+    if chain {
+        let returns:Vec<(u64,u64)> = []
+        for i in 0..p.edges.len() {
+            let e=p.edges[i]
+            if e.reverse && !e.middle.is_empty() { returns.push((e.middle.len(),i)) }
+        }
+        if returns.len()>=2 && returns.len()<=8 {
+            returns.sort()
+            for v in mut p.nodes { v.x=span/2.0 }
+            for (_,i) in returns {
+                let w:f32=0.0
+                for k in p.edges[i].middle { w=std.num.max(w,p.nodes[k].across) }
+                span+=28.0+w/2.0
+                for k in p.edges[i].middle { p.nodes[k].x=span }
+                span+=w/2.0
+            }
+            return point(p.horizontal,along(size,p.horizontal),span)
+        }
+    }
     let prior=Vec.filled(p.nodes.len(),std.u64.MAX)
     let next=prior.clone()
     for layer in p.layers {

@@ -15,7 +15,7 @@ from xml.etree import ElementTree as ET
 
 def decoded(value):
     value = html.unescape(value).casefold().replace(r'\n', ' ')
-    value = re.sub(r'</?(?:strong|em|b|i|u|s|sub|sup|br)\s*/?>', '', value)
+    value = re.sub(r'</?(?:strong|em|b|i|u|s|sub|sup|ins|br)\s*/?>', '', value)
     value = re.sub(r'</?(?:hr|align(?:=left)?)\s*/?>', '', value)
     value = value.replace('#quot;', '"').replace('#amp;', '&').replace('#colon;', ':').replace('#semi;', ';')
     return unicodedata.normalize('NFC', value)
