@@ -163,6 +163,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
     }
     let key = ""
     let api=r.name=="APIMethod"
+    let version_only=r.name=="ApiMeta"
     let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
     let field = api || r.name=="ParamField" || r.name=="ResponseField"
     let name = ""
@@ -234,6 +235,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             value=property_text(values,raw)
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
+            if key!="addedVersion" { version_only=false }
             if key=="required" { required=true }
             if api && key=="requireSession" { c.session=true }
             if r.name=="PlatformCompatibility" {
@@ -293,9 +295,13 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
+            if key=="addedVersion" && r.name=="ApiMeta" {
+                c.hint=value.clone()
+            }
             if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
                 c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
-                c.title=.Some(span)
+                if c.title is .Some(_) { c.credits.push(" · $value") }
+                else { c.hint=value.clone() }
             }
             if (key=="version" && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
@@ -337,6 +343,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         }
         key=""
     }
+    if version_only && c.hint!="" { c.preview="Since" }
     if r.name=="APIInstallSection" && c.hint=="" && c.choices.is_empty() {
         if values.get_view("frontmatter.packageName") is .Some(package_name) { c.hint=package_name.to_owned() }
     }

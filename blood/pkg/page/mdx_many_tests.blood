@@ -110,3 +110,13 @@ test "MDX imported callouts keep the alert once before every group" {
     assert s.contains("Warning\nTake care.\nStop here.") && s.contains("Note\nContinue.")
     assert !s.contains("[!") && out.map.is_empty()
 }
+
+test "MDX release metadata keeps versions and unrecognized fields visible" {
+    let simple=page_words("<ApiMeta addedVersion='3.1.0' />",true)?
+    assert simple.contains("Since") && simple.contains("3.1.0") && !simple.contains("unavailable")
+    let mixed=page_words("<ApiMeta stability={load()} addedVersion='3.2.0' />",true)?
+    assert mixed.contains("3.2.0") && mixed.contains("unavailable") && !mixed.contains("load")
+    let before=page_words("<VersionBadge title='New' version='3.0' />",true)?
+    let after=page_words("<VersionBadge version='3.0' title='New' />",true)?
+    assert before.contains("3.0") && before.contains("New") && after.contains("3.0") && after.contains("New")
+}
