@@ -25,7 +25,7 @@ echo "=== Linux store tests (release, real disk) ==="
 (cd pkg/store && "$blood" test --engine native --release -k "store.")
 
 echo "=== Linux session tests (release, real disk + 200,000 random edits) ==="
-(cd pkg/session && "$blood" test --engine native --release -k "session.")
+(cd pkg/session && ./alone test --engine native --release -k "session.")
 
 echo "=== Build Linux storebench (release) ==="
 mkdir -p build
@@ -47,7 +47,7 @@ import attack
 attack.exe = Path(sys.argv[1]).resolve()
 attack.kills()
 with tempfile.TemporaryDirectory() as td:
-    attack.race(Path(td), 3200, allowed=("outside lost 3",))
+    attack.race(Path(td), 3200)
 ' "$bench"
 
 if [ -d /dev/shm ] && [ -w /dev/shm ]; then
