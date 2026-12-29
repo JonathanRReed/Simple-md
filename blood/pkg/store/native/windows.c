@@ -935,6 +935,11 @@ int smd_sync(const char *s, size_t n) {
         }
         return win_error(e);
     }
+    BY_HANDLE_FILE_INFORMATION dinfo;
+    if (!GetFileInformationByHandle(h, &dinfo) || !(dinfo.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        CloseHandle(h);
+        return -1;
+    }
     int rc = 0;
     if (!FlushFileBuffers(h)) {
         DWORD e = GetLastError();
