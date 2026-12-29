@@ -12,14 +12,34 @@ import win32process as processes
 ctypes.windll.user32.SetProcessDPIAware()
 
 
+class Keyboard(ctypes.Structure):
+    _fields_=[("vk",ctypes.c_ushort),("scan",ctypes.c_ushort),("flags",ctypes.c_ulong),
+              ("time",ctypes.c_ulong),("extra",ctypes.c_size_t)]
+
+
+class Payload(ctypes.Union):
+    _fields_=[("key",Keyboard),("mouse",ctypes.c_byte*32)]
+
+
+class Input(ctypes.Structure):
+    _fields_=[("kind",ctypes.c_ulong),("data",Payload)]
+
+
 def key(*names):
-    names=[{"ctrl":"control","alt":"menu","comma":"oem_comma"}.get(n,n) for n in names]
-    codes=[ord(name.upper()) if len(name)==1 else 0xbc if name=="oem_comma" else getattr(con,"VK_"+name.upper()) for name in names]
-    for code in codes:
-        api.keybd_event(code,api.MapVirtualKey(code,0),0,0)
-        time.sleep(.012)
-    for code in reversed(codes):
-        api.keybd_event(code,api.MapVirtualKey(code,0),con.KEYEVENTF_KEYUP,0)
+    aliases={"ctrl":con.VK_CONTROL,"alt":con.VK_MENU,"comma":0xbc}
+    def code(name):
+        if name in aliases: return aliases[name]
+        return ord(name.upper()) if len(name)==1 else getattr(con,"VK_"+name.upper())
+    def event(vk,up):
+        flags=con.KEYEVENTF_EXTENDEDKEY if con.VK_PRIOR<=vk<=con.VK_DOWN else 0
+        if up: flags|=con.KEYEVENTF_KEYUP
+        return Input(1,Payload(key=Keyboard(vk,api.MapVirtualKey(vk,0),flags,0,0)))
+    codes=[code(name) for name in names]
+    # Submit each chord as one ordered batch, checking the OS accepted it.
+    batch=[event(k,False) for k in codes]+[event(k,True) for k in reversed(codes)]
+    events=(Input*len(batch))(*batch)
+    sent=ctypes.windll.user32.SendInput(len(batch),events,ctypes.sizeof(Input))
+    if sent!=len(batch): raise ctypes.WinError()
 
 
 def type_text(value):

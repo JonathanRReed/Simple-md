@@ -31,6 +31,7 @@ def until(condition, check, timeout=5):
 
 
 def press(*keys):
+    until(lambda:ui.active(window),"keyboard focus")
     ui.key(*keys)
     time.sleep(.18)
 
@@ -39,7 +40,7 @@ def copy(expected):
     ui.clipboard("pending")
     press("ctrl","a")
     press("ctrl","c")
-    text=ui.clipboard()
+    text=until(lambda: (v if (v:=ui.clipboard())!="pending" else None),"clipboard update")
     assert text==expected,(text[:50],expected)
 
 
@@ -66,6 +67,7 @@ def verify_keys():
     press("ctrl","alt","0")
     press("ctrl","shift","o")
     ui.type_text("south")
+    time.sleep(.35)
     press("Return")
     until(lambda:"south" in ui.title(window).lower(),"Open Quickly")
     press("ctrl","Tab")
