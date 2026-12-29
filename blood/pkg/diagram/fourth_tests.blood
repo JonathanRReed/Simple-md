@@ -23,3 +23,16 @@ test "diagram.generic class after reference" {
     assert((d.scene.labels.filter { l => l.text=="Cache<Value>" }).len()==1)
     assert((d.scene.labels.filter { l => l.text=="+clear()" }).len()==1)
 }
+
+test "diagram.multiple arrows attach to the outline" {
+    for shape in ["{{Finish}}","((Finish))","[/Finish/]","[\\Finish/]"] {
+        let d = example("flowchart LR\nA & B & C & D & E --> Z$shape")
+        assert(d.error.is_empty() && d.scene.edges.len()==5)
+        let tips: Vec<f32> = []
+        for e in d.scene.edges {
+            let tip = e.waypoints[e.waypoints.len()-1]
+            for other in tips { assert(std.f32.abs(tip.y-other)>2.0) }
+            tips.push(tip.y)
+        }
+    }
+}

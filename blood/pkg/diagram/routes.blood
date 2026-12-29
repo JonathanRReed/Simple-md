@@ -55,14 +55,16 @@ fn anchor(r: mermaid.Rect,shape: mermaid.NodeShape,h: bool,sign: f32,delta: f32)
             extent+=std.f32.sqrt(std.num.max(0.0,radius*radius-bend*bend))-radius
         },
         .Asymmetric => {
-            offset = 0.0
-            if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w) }
+            if h && sign<0.0 { extent-=std.num.min(0.3*r.h,0.22*r.w)*(1.0-std.f32.abs(offset)/cross) }
         }
         .Trapezoid | .TrapezoidAlt | .Parallelogram | .ParallelogramAlt => {
-            if h { offset = 0.0 }
-            if h { extent-=0.5*std.num.min(r.h*0.25,r.w*0.2) }
+            if h {
+                let top = shape==.Trapezoid || (shape==.Parallelogram && sign<0.0) || (shape==.ParallelogramAlt && sign>0.0)
+                let slope: f32 = if top { -1.0 } else { 1.0 }
+                extent-=0.5*std.num.min(r.h*0.25,r.w*0.2)*(1.0+slope*offset/cross)
+            }
         }
-        .Hexagon => { offset = 0.0 }
+        .Hexagon => { if h { extent-=std.num.min(r.h*0.28,r.w*0.25)*std.f32.abs(offset)/cross } }
     }
     point(h,along(p,h)+sign*extent,along(p,!h)+offset)
 }
@@ -148,7 +150,14 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
         }
         let r = b.rects[index/4]
         let across = if index%4>=2 { r.h } else { r.w }
-        let step = std.num.min(if g.multiplicities && face.len()>=3 { 44.0 } else { 16.0 },std.num.max(across*0.45,across-16.0)/std.num.max(1.0,(face.len()-1).to_f32()))
+        // Distribute ports inside the interval anchor() can actually use.
+        // Clamping a wider fan afterwards stacks its outer arrowheads.
+        let span = std.num.max(across*0.45,across-16.0)
+        if index/4<n {
+            let shape = g.nodes[index/4].shape
+            if shape!=.Rect && shape!=.Rounded && shape!=.Subroutine { span = across*0.45 }
+        }
+        let step = std.num.min(if g.multiplicities && face.len()>=3 { 44.0 } else { 16.0 },span/std.num.max(1.0,(face.len()-1).to_f32()))
         for k in 0..face.len() {
             let (_,idx) = face[k]
             offsets[idx] = (k.to_f32()-(face.len()-1).to_f32()/2.0)*step
