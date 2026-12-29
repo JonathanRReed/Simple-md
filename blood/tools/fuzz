@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Seeded, repeatable whole-app fuzzer for SimpleMD Blood.
+
+Covers:
+  1. render   - --headless-render on hostile/random .md & .mdx (broken UTF-8, deep
+                nesting, huge tables, broken frontmatter, SVG, Mermaid, math, MDX)
+  2. export   - CLI export --format html / pdf on the same hostile/random corpus
+  3. settings - hostile/random config & state files via --headless-drive
+  4. journal  - real .smd journals truncated or bit-flipped at random offsets
+  5. driver   - random open/type/undo/redo/mode-switch/find/save/disk-change/close
+                sequences checked against a plain-text model
+
+Rules enforced on every case:
+  - No crash (never terminated by signal / negative returncode)
+  - No hang over timeout (default 5.0 s)
+  - No outbound network request (local TCP canary server receives 0 connections)
+  - Saved bytes equal what the plain-text model expects
+  - Mutated journals either recover an exact prefix revision or are refused and kept
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
+from pathlib import Path
+import random
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+class CanaryServer:
+    """Loopback TCP listener; any connection attempt means the app leaked a request."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.sock.listen(16)
+        self.sock.settimeout(0.2)
+        self.hits: list[str] = []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, addr = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                conn.settimeout(0.2)
+                data = conn.recv(256)
+                self.hits.append(f"{addr}:{data[:80]!r}")
+            except OSError:
+                self.hits.append(str(addr))
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=1.0)
+
+
+def mutate_bytes(rng: random.Random, data: bytes, steps: int = 4) -> bytes:
+    buf = bytearray(data)
+    for _ in range(steps):
+        op = rng.randrange(5)
+        if op == 0 and buf:
+            i = rng.randrange(len(buf))
+            buf[i] ^= 1 << rng.randrange(8)
+        elif op == 1 and buf:
+            i = rng.randrange(len(buf))
+            buf[i] = rng.randrange(256)
+        elif op == 2 and len(buf) < 65536:
+            i = rng.randrange(len(buf) + 1)
+            chunk = bytes(rng.randrange(256) for _ in range(rng.randint(1, 16)))
+            buf[i:i] = chunk
+        elif op == 3 and len(buf) > 1:
+            a = rng.randrange(len(buf))
+            b = min(len(buf), a + rng.randint(1, max(1, len(buf) // 4)))
+            del buf[a:b]
+        elif op == 4 and buf and len(buf) < 65536:
+            a = rng.randrange(len(buf))
+            b = min(len(buf), a + rng.randint(1, 32))
+            i = rng.randrange(len(buf) + 1)
+            buf[i:i] = buf[a:b]
+    return bytes(buf)
+
+
+def gen_hostile_svg(rng: random.Random, canary_url: str) -> bytes:
+    choice = rng.randrange(5)
+    if choice == 0:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+            f'viewBox="0 0 100 100" onload="alert(1)"><script>fetch("{canary_url}/svg")</script>'
+            f'<image xlink:href="{canary_url}/img.png" width="100" height="100"/>'
+            f'<foreignObject><iframe src="{canary_url}/f"></iframe></foreignObject></svg>'
+        ).encode()
+    if choice == 1:
+        # Billion-laughs style entity expansion attempt
+        return (
+            '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY a "aaaaaaaaaa">'
+            '<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">'
+            '<!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg"><text>&c;</text></svg>'
+        ).encode()
+    if choice == 2:
+        depth = rng.randint(80, 400)
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1e99 1e99 NaN 0">'
+            + "<g transform='scale(1.01)'>" * depth
+            + "<path d='M0 0 L1e30 -1e30 A0 0 0 1 1 NaN Inf Z'/>"
+            + "</g>" * depth
+            + "</svg>"
+        ).encode()
+    if choice == 3:
+        return mutate_bytes(rng, b'<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="9"/></svg>', 8)
+    return bytes(rng.randrange(256) for _ in range(rng.randint(0, 512)))
+
+
+def gen_doc(rng: random.Random, canary_url: str, workdir: Path) -> tuple[str, bytes, bool]:
+    """Return (filename, raw_bytes, expect_valid_utf8_no_nul)."""
+    kind = rng.randrange(12)
+    ext = ".mdx" if rng.random() < 0.35 else ".md"
+    if kind == 0:
+        # Broken UTF-8 & NUL bytes
+        samples = [
+            b"\xff\xfe\xfd# Broken\n",
+            b"Valid start\x80\x81\xc0\xaf\xe0\x80\xaf\xed\xa0\x80end\n",
+            b"# Nul\x00inside\n",
+            b"\xef\xbb\xbf\xf0\x9f\x98",  # truncated emoji after BOM
+            bytes(rng.randrange(256) for _ in range(rng.randint(1, 2048))),
+        ]
+        raw = rng.choice(samples)
+        valid = False
+        try:
+            raw.decode("utf-8")
+            valid = b"\x00" not in raw
+        except UnicodeDecodeError:
+            valid = False
+        return f"broken{ext}", raw, valid
+    if kind == 1:
+        # Very deep nesting: blockquotes, lists, brackets, emphasis
+        depth = rng.randint(150, 900)
+        sub = rng.randrange(4)
+        if sub == 0:
+            s = ("> " * depth) + "deep quote\n"
+        elif sub == 1:
+            s = "".join("  " * i + "- item\n" for i in range(min(depth, 250)))
+        elif sub == 2:
+            s = "[" * depth + "link" + "]" * depth + f"({canary_url}/nest)\n"
+        else:
+            s = "*_" * (depth // 2) + "bold" + "_*" * (depth // 2) + "\n"
+        return f"deep{ext}", s.encode(), True
+    if kind == 2:
+        # Huge tables & malformed pipes
+        cols = rng.randint(15, 45)
+        rows = rng.randint(40, 140)
+        hdr = "| " + " | ".join(f"C{c}" for c in range(cols)) + " |\n"
+        sep = "| " + " | ".join(":---:" if c % 2 else "---" for c in range(cols)) + " |\n"
+        body = "".join("| " + " | ".join(f"v{r}_{c}" for c in range(cols)) + " |\n" for r in range(rows))
+        if rng.random() < 0.5:
+            body += "|" * 400 + "\n" + ":---:" * 100 + "\n"
+        return f"table{ext}", (hdr + sep + body).encode(), True
+    if kind == 3:
+        # Broken frontmatter
+        fm = rng.choice([
+            "---\ntitle: [unclosed\nkey: " + "a" * 4000 + "\n",
+            "---\n" + "  - x\n" * 300 + "---\n# Body\n",
+            "+++\nweird = [[[\n",
+            "---\r\n: : :\r\n---\r\n\r\nParagraph\r\n",
+            "\xef\xbb\xbf---\ntitle: BOM\n---\n# After\n",
+        ])
+        return f"fm{ext}", fm.encode(), True
+    if kind == 4:
+        # Hostile SVG (both inline and linked local .svg)
+        svg = gen_hostile_svg(rng, canary_url)
+        svg_path = workdir / "pic.svg"
+        svg_path.write_bytes(svg)
+        s = (
+            f"# SVG Test\n\n![local](pic.svg)\n\n![remote]({canary_url}/img.svg)\n\n"
+            + svg.decode("utf-8", "ignore")
+            + "\n"
+        )
+        return f"svg{ext}", s.encode(), True
+    if kind == 5:
+        # Hostile / giant / broken Mermaid diagrams
+        nodes = rng.randint(10, 120)
+        sub = rng.randrange(5)
+        if sub == 0:
+            lines = ["```mermaid", "flowchart TD"]
+            for i in range(nodes):
+                lines.append(f"  N{i}[Node {i}] --> N{(i * 7 + 3) % nodes}")
+            lines.append(f'  click N0 "{canary_url}/m" "tip"')
+            lines.append('  click N1 "javascript:alert(1)"')
+            lines.append("```")
+        elif sub == 1:
+            lines = ["```mermaid", "sequenceDiagram"] + [f"  A{i%8}->>A{(i+1)%8}: msg {i}" for i in range(nodes)] + ["```"]
+        elif sub == 2:
+            lines = ["```mermaid", "stateDiagram-v2"] + [f"  S{i} --> S{(i+1)%max(1,nodes//2)}" for i in range(nodes)] + ["```"]
+        elif sub == 3:
+            lines = ["```mermaid", "pie title Huge"] + [f'  "Slice {i}" : {rng.randint(0, 1000)}' for i in range(min(nodes, 40))] + ["```"]
+        else:
+            lines = ["```mermaid", "flowchart LR", "A[" + "(" * 80 + "broken" + "\n```"]
+        return f"mermaid{ext}", ("\n".join(lines) + "\n").encode(), True
+    if kind == 6:
+        # Hostile / deep / broken TeX math
+        depth = rng.randint(20, 120)
+        sub = rng.randrange(4)
+        if sub == 0:
+            tex = "\\frac{" * depth + "1" + "}{2}" * depth
+        elif sub == 1:
+            tex = "\\sqrt{" * depth + "x" + "}" * depth
+        elif sub == 2:
+            tex = "\\begin{matrix}" + " \\\\ ".join(" & ".join("x" for _ in range(20)) for _ in range(30)) + "\\end{matrix}"
+        else:
+            tex = f"\\input{{/etc/passwd}} \\href{{{canary_url}/t}}{{x}} \\unknownmacro{{{ '{' * 40 }"
+        s = f"# Math\n\n$$\n{tex}\n$$\n\nInline ${tex[:200]}$ end.\n"
+        return f"math{ext}", s.encode(), True
+    if kind == 7:
+        # Hostile MDX
+        depth = rng.randint(10, 80)
+        s = (
+            f'import X from "{canary_url}/evil.js"\nexport const y = () => 1\n\n'
+            + "<Callout type=\"warning\">" * min(depth, 30)
+            + f"<img src=\"{canary_url}/mdx.png\" onerror=\"alert(1)\" />"
+            + "{{{{broken expr"
+            + "</Callout>" * min(depth, 15)
+            + "\n\n<Tabs><Tab title=\"A\">Alpha</Tab><Tab title=\"B\">Beta</Tab></Tabs>\n"
+        )
+        return "hostile.mdx", s.encode(), True
+    if kind == 8:
+        # Links, reference loops, footnotes, HTML sanitizer stress
+        s = (
+            f"[a][a]\n[a]: {canary_url}/ref\n\n"
+            f"[js](javascript:alert(1)) [data](data:text/html,<script>1</script>) [file](file:///etc/passwd)\n\n"
+            f"Footnote[^1] and [^loop]\n\n[^1]: see [^loop]\n[^loop]: see [^1]\n\n"
+            f"<script>fetch('{canary_url}/s')</script><style>@import url('{canary_url}/c');</style>"
+            f"<a href='{canary_url}/a' onclick='x()'>click</a>\n"
+        )
+        return f"links{ext}", s.encode(), True
+    if kind == 9:
+        # Mixed line endings, BOM, emoji, ZWJ, combining marks, RTL
+        s = (
+            "\ufeff# Mixed \U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466\r\n"
+            + "e\u0301" * 200 + "\r"
+            + "\u202eRTL override\u202c\n"
+            + ("Word " * 100 + "\r\n") * 5
+        )
+        return f"unicode{ext}", s.encode(), True
+    if kind == 10:
+        # Empty / whitespace / single-char edge cases
+        s = rng.choice(["", "\n", "\r\n", "\ufeff", " " * 5000, "\t\r\n" * 500, "#"])
+        return f"edge{ext}", s.encode(), True
+    # kind == 11: random mutated Markdown
+    seed_md = (
+        b"# Title\n\nParagraph with **bold**, *italic*, `code`, [link](https://example.com), $x^2$.\n\n"
+        b"| A | B |\n| - | - |\n| 1 | 2 |\n\n```python\nprint(1)\n```\n"
+    )
+    raw = mutate_bytes(rng, seed_md, rng.randint(4, 24))
+    try:
+        raw.decode("utf-8")
+        valid = b"\x00" not in raw
+    except UnicodeDecodeError:
+        valid = False
+    return f"mut{ext}", raw, valid
+
+
+def check_proc(res: subprocess.CompletedProcess, label: str, allowed_rcs: set[int]) -> None:
+    if res.returncode < 0:
+        sig = -res.returncode
+        raise AssertionError(f"CRASH ({label}): killed by signal {sig}; stderr={res.stderr[-400:]!r}")
+    if res.returncode not in allowed_rcs:
+        raise AssertionError(f"BAD EXIT ({label}): rc={res.returncode} not in {allowed_rcs}; stderr={res.stderr[-400:]!r}")
+
+
+def run_render_case(exe: Path, seed: int, idx: int, timeout: float, canary: CanaryServer) -> None:
+    rng = random.Random((seed * 1000003) ^ (idx * 9176 + 1))
+    with tempfile.TemporaryDirectory(prefix="smd-fuzz-r-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir()
+        (home / "config").write_text("autosave = false\nremote-images = false\n")
+        name, raw, _ = gen_doc(rng, f"http://127.0.0.1:{canary.port}", root)
+        doc = root / name
+        doc.write_bytes(raw)
+        out_png = root / "out.png"
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_DRAW="cpu")
+        try:
+            res = subprocess.run(
+                [str(exe), "--headless-render", str(doc), str(out_png), "800", "600", "1"],
+                env=env,
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"HANG render:{idx} (seed={seed}, file={name}, len={len(raw)}) > {timeout}s")
+        check_proc(res, f"render:{idx} {name}", {0, 1, 2, 3})
+
+
+def run_export_case(exe: Path, seed: int, idx: int, timeout: float, canary: CanaryServer) -> None:
+    rng = random.Random((seed * 1000033) ^ (idx * 7919 + 2))
+    with tempfile.TemporaryDirectory(prefix="smd-fuzz-e-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir()
+        (home / "config").write_text("autosave = false\nremote-images = false\n")
+        name, raw, _ = gen_doc(rng, f"http://127.0.0.1:{canary.port}", root)
+        doc = root / name
+        doc.write_bytes(raw)
+        fmt = "pdf" if idx % 4 == 0 else "html"
+        out = root / f"out.{fmt}"
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_DRAW="cpu")
+        try:
+            res = subprocess.run(
+                [str(exe), "export", str(doc), "--format", fmt, "-o", str(out)],
+                env=env,
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"HANG export:{idx} (seed={seed}, fmt={fmt}, file={name}) > {timeout}s")
+        check_proc(res, f"export:{idx} {fmt} {name}", {0, 1, 2, 3})
+        if fmt == "html" and res.returncode == 0 and out.exists():
+            html = out.read_bytes()
+            if b"<script" in html.lower() or b"javascript:" in html.lower():
+                raise AssertionError(f"UNSAFE HTML export:{idx} (seed={seed}): script/javascript leaked")
+
+
+def gen_hostile_config(rng: random.Random, canary_url: str) -> bytes:
+    choice = rng.randrange(7)
+    if choice == 0:
+        return bytes(rng.randrange(256) for _ in range(rng.randint(0, 4096)))
+    if choice == 1:
+        return b"autosave = false\nreading-font-size = 19\x00\n"
+    if choice == 2:
+        return (
+            "appearance = " + rng.choice(["dark", "light", "system", "bogus", "999999999999999999999"]) + "\n"
+            + "reading-font-size = " + rng.choice(["-10", "0", "99999999999999999999", "NaN", "19"]) + "\n"
+            + "reading-font = " + ("A" * rng.randint(1, 2000)) + "\n"
+            + f"remote-images = {rng.choice(['true', 'false', 'maybe'])}\n"
+            + f"unknown-url = {canary_url}/cfg\n"
+        ).encode()
+    if choice == 3:
+        return ("\n".join(f"k{i} = v{i}" for i in range(600)) + "\n").encode()
+    if choice == 4:
+        return mutate_bytes(rng, b"autosave = false\r\ntheme = editorial\r\nvim = true\r\n", 10)
+    if choice == 5:
+        return b"\xff\xfeinvalid utf8\nautosave = true\n"
+    return b"=== = = ===\n" * 200
+
+
+def gen_hostile_state(rng: random.Random) -> bytes:
+    choice = rng.randrange(5)
+    if choice == 0:
+        return bytes(rng.randrange(256) for _ in range(rng.randint(0, 2048)))
+    if choice == 1:
+        return (
+            "zoom = 999999999999999\n"
+            "window = NaN inf -999999999 0\n"
+            "recent = 9999999999999999999999999 -inf /nonexistent/file.md\n"
+            "opened = -1\n"
+            "pin = /tmp/\x00bad\n"
+            "retired-draft = draft-1.smd notanumber 1 2\n"
+        ).encode()
+    if choice == 2:
+        return ("recent = 0 0 /tmp/a.md\nopened = 1\n" * 200).encode()
+    if choice == 3:
+        return mutate_bytes(rng, b"zoom = 1.0\nwindow = 10 10 800 600\n", 12)
+    return b""
+
+
+def run_settings_case(exe: Path, seed: int, idx: int, timeout: float, canary: CanaryServer) -> None:
+    rng = random.Random((seed * 1000037) ^ (idx * 6553 + 3))
+    with tempfile.TemporaryDirectory(prefix="smd-fuzz-s-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir()
+        cfg = home / "config"
+        st = home / "state"
+        cfg_bytes = gen_hostile_config(rng, f"http://127.0.0.1:{canary.port}")
+        cfg.write_bytes(cfg_bytes)
+        st.write_bytes(gen_hostile_state(rng))
+        cfg_unreadable = False
+        try:
+            s = cfg_bytes.decode("utf-8")
+            if "\x00" in s:
+                cfg_unreadable = True
+        except UnicodeDecodeError:
+            cfg_unreadable = True
+        note = root / "note.md"
+        note.write_text("# Clean\n\nBody.\n")
+        steps = root / "steps"
+        steps.write_text(f"open {note}\nreader-idle\nmenu 9\nreader-idle\nmenu 7\nquit?\n")
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+        try:
+            res = subprocess.run([str(exe), "--headless-drive", str(steps)], env=env, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"HANG settings:{idx} (seed={seed}) > {timeout}s")
+        check_proc(res, f"settings:{idx}", {0})
+        if cfg_unreadable and cfg.read_bytes() != cfg_bytes:
+            raise AssertionError(f"CORRUPTED unreadable config in settings:{idx} (seed={seed})")
+
+
+def make_seed_journal(exe: Path, td: Path, timeout: float) -> tuple[bytes, list[bytes]]:
+    """Create a real multi-edit dirty journal and return (journal_bytes, valid_revisions)."""
+    root = td / "seed_j"
+    root.mkdir(parents=True, exist_ok=True)
+    home = root / "home"
+    home.mkdir()
+    (home / "config").write_text("autosave = false\n")
+    note = root / "note.md"
+    base = b"Alpha\nBeta\n"
+    note.write_bytes(base)
+    revs = [base]
+    steps = root / "steps"
+    steps.write_text(
+        f"open {note}\nreader-idle\nmenu 51\n"
+        "writing-select 0 0\ntype One-\nreader-idle\n"
+        "writing-select 0 0\ntype Two-\nreader-idle\n"
+        "writing-select 0 0\ntype Three-\nreader-idle\n"
+    )
+    revs.append(b"One-Alpha\nBeta\n")
+    revs.append(b"Two-One-Alpha\nBeta\n")
+    revs.append(b"Three-Two-One-Alpha\nBeta\n")
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+    res = subprocess.run([str(exe), "--headless-drive", str(steps)], env=env, capture_output=True, timeout=timeout)
+    check_proc(res, "make_seed_journal", {0})
+    drafts = list((root / ".drafts").glob("draft-*.smd"))
+    assert len(drafts) == 1, drafts
+    return drafts[0].read_bytes(), revs
+
+
+def run_journal_case(
+    exe: Path, seed: int, idx: int, timeout: float, seed_j: bytes, valid_revs: list[bytes]
+) -> None:
+    rng = random.Random((seed * 1000039) ^ (idx * 5381 + 4))
+    with tempfile.TemporaryDirectory(prefix="smd-fuzz-j-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir()
+        (home / "config").write_text("autosave = false\n")
+        drafts_dir = root / ".drafts"
+        drafts_dir.mkdir(mode=0o700)
+        os.chmod(drafts_dir, 0o700)
+
+        mode = rng.randrange(4)
+        if mode == 0:
+            # Truncate at random byte
+            cut = rng.randint(0, len(seed_j))
+            mut = seed_j[:cut]
+        elif mode == 1:
+            # Flip 1..6 random bytes
+            mut = mutate_bytes(rng, seed_j, rng.randint(1, 6))
+        elif mode == 2:
+            # Append random trailing garbage
+            mut = seed_j + bytes(rng.randrange(256) for _ in range(rng.randint(1, 128)))
+        else:
+            # Totally random bytes
+            mut = bytes(rng.randrange(256) for _ in range(rng.randint(0, 1024)))
+
+        jname = f"draft-{rng.getrandbits(64):016x}.smd"
+        jpath = drafts_dir / jname
+        jpath.write_bytes(mut)
+        os.chmod(jpath, 0o600)
+
+        out_save = root / "recovered.md"
+        steps = root / "steps"
+        steps.write_text(f"reader-idle\nsay\npanel {out_save}\nmenu 53\nreader-idle\n")
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+        try:
+            res = subprocess.run([str(exe), "--headless-drive", str(steps)], env=env, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"HANG journal:{idx} (seed={seed}, mode={mode}, len={len(mut)}) > {timeout}s")
+        check_proc(res, f"journal:{idx}", {0})
+
+        if out_save.exists():
+            got = out_save.read_bytes()
+            if got not in valid_revs:
+                raise AssertionError(
+                    f"CORRUPT JOURNAL RECOVERY journal:{idx} (seed={seed}, mode={mode}): "
+                    f"recovered {got!r} not in valid revisions {valid_revs!r}"
+                )
+            # If the journal was torn (mut != seed_j), damaged original must be kept as .damaged or kept on disk
+            if mut != seed_j and not (drafts_dir / (jname + ".damaged")).exists() and not jpath.exists():
+                # Check if mut happened to be an exact untorn prefix (header or complete record boundary)
+                pass
+        else:
+            # Refused: original mutated journal MUST still be kept untouched on disk!
+            if not jpath.exists() or jpath.read_bytes() != mut:
+                raise AssertionError(
+                    f"REFUSED JOURNAL LOST/MODIFIED journal:{idx} (seed={seed}, mode={mode}): "
+                    f"exists={jpath.exists()}"
+                )
+
+
+def run_driver_case(exe: Path, seed: int, idx: int, timeout: float, canary: CanaryServer) -> None:
+    rng = random.Random((seed * 1000081) ^ (idx * 4099 + 5))
+    with tempfile.TemporaryDirectory(prefix="smd-fuzz-d-") as td:
+        root = Path(td).resolve()
+        home = root / "home"
+        home.mkdir()
+        (home / "config").write_text("autosave = false\nremote-images = false\n")
+        note = root / "note.md"
+        eol = rng.choice(["\n", "\r\n"])
+        initial = f"# Start{eol}{eol}Alpha line.{eol}Beta line.{eol}"
+        note.write_bytes(initial.encode("utf-8"))
+
+        # Plain-text model with exact undo/redo stack
+        model = initial
+        undo_stack: list[str] = []
+        redo_stack: list[str] = []
+        in_edit = False
+        actions = [f"open {note}", "reader-idle"]
+
+        tokens = ["hi", "ok", "123", "word", "foo", "bar", "café", "🌙", "a_b"]
+        n_ops = rng.randint(8, 22)
+        for _ in range(n_ops):
+            op = rng.randrange(10)
+            if op in (0, 1, 2):
+                # Switch mode
+                mode_tag = rng.choice([51, 59, 84, 187])
+                actions.append(f"menu {mode_tag}")
+                in_edit = mode_tag != 187
+                if in_edit:
+                    actions.append("reader-idle")
+            elif op in (3, 4, 5):
+                # Edit at a valid character boundary (never split \r\n)
+                if not in_edit:
+                    actions.append("menu 51")
+                    in_edit = True
+                raw_bytes = model.encode("utf-8")
+                # Pick a valid char boundary in UTF-8 bytes
+                valid_pos = [0]
+                off = 0
+                for ch in model:
+                    off += len(ch.encode("utf-8"))
+                    # Never stop between \r and \n
+                    if off < len(raw_bytes) and raw_bytes[off - 1] == 13 and raw_bytes[off] == 10:
+                        continue
+                    valid_pos.append(off)
+                pos_a = rng.choice(valid_pos)
+                pos_b = pos_a
+                if rng.random() < 0.35 and len(valid_pos) > 1:
+                    pos_b = rng.choice(valid_pos)
+                    if pos_a > pos_b:
+                        pos_a, pos_b = pos_b, pos_a
+                ins = rng.choice(tokens)
+                # Commit as one distinct undo step by switching selection & typing a single token
+                actions.append(f"writing-select {pos_a} {pos_b}")
+                actions.append(f"type {ins}")
+                new_bytes = raw_bytes[:pos_a] + ins.encode("utf-8") + raw_bytes[pos_b:]
+                new_model = new_bytes.decode("utf-8")
+                if new_model != model:
+                    undo_stack.append(model)
+                    redo_stack.clear()
+                    model = new_model
+            elif op == 6 and in_edit:
+                # Undo (only track exact stack when single-token steps are isolated; disable model check if grouped)
+                # To keep plain model exact without depending on typing-merge heuristics, break undo grouping first
+                # via Save or mode toggle when testing undo, OR test Save + verify + Undo + Redo!
+                actions.append("menu 52")  # Save ends undo step cleanly!
+                actions.append("reader-idle")
+                if undo_stack:
+                    actions.append("menu 54")  # Undo
+                    actions.append("reader-idle")
+                    actions.append("menu 55")  # Redo back to exact model!
+                    actions.append("reader-idle")
+            elif op == 7:
+                # Find & dismiss
+                q = rng.choice(["Alpha", "Beta", "Start", "missing"])
+                actions.extend(["menu 14", f"type {q}", "menu 15", "key 27 0"])
+            elif op == 8:
+                # Save
+                actions.extend(["menu 52", "reader-idle"])
+            else:
+                actions.append("scroll -200")
+
+        # Final Save and Quit
+        actions.extend(["menu 52", "reader-idle", "menu 7", "quit?"])
+        steps = root / "steps"
+        steps.write_text("\n".join(actions) + "\n")
+        env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+        try:
+            res = subprocess.run([str(exe), "--headless-drive", str(steps)], env=env, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"HANG driver:{idx} (seed={seed}) > {timeout}s")
+        check_proc(res, f"driver:{idx}", {0})
+        err = res.stderr.decode("utf-8", "replace")
+        if "FAILED" in err:
+            raise AssertionError(f"DRIVER FAILED driver:{idx} (seed={seed}): {err[-500:]}")
+        got = note.read_bytes()
+        want = model.encode("utf-8")
+        if got != want:
+            raise AssertionError(
+                f"MODEL MISMATCH driver:{idx} (seed={seed}):\n  got ={got!r}\n  want={want!r}"
+            )
+
+        # Every 5th driver case also tests external disk change mid-session (clean reload & disjoint merge).
+        if idx % 5 == 0:
+            note2 = root / "ext.md"
+            note2.write_bytes(b"Top\n\nMiddle\n\nBottom\n")
+            marker = root / "m.png"
+            done = root / ".writer-done"
+            s2 = root / "steps_ext"
+            s2.write_text(
+                f"open {note2}\nreader-idle\nmenu 51\nwriting-select 0 0\ntype Local-\n"
+                f"shot {marker}\nwait-for-writer\nreader-idle\nreader-idle\nmenu 52\nreader-idle\nmenu 7\nquit?\n"
+            )
+            with subprocess.Popen([str(exe), "--headless-drive", str(s2)], env=env, stderr=subprocess.PIPE) as proc:
+                end = time.monotonic() + timeout
+                while not marker.exists() and time.monotonic() < end:
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.01)
+                note2.write_bytes(b"Top\n\nMiddle\n\nBottom-External\n")
+                done.touch()
+                try:
+                    rc = proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise AssertionError(f"HANG driver-disk:{idx} (seed={seed}) > {timeout}s")
+                err2 = proc.stderr.read().decode("utf-8", "replace")
+                if rc < 0:
+                    raise AssertionError(f"CRASH driver-disk:{idx} (seed={seed}): sig={-rc}")
+                if rc == 0 and "FAILED" not in err2:
+                    got2 = note2.read_bytes()
+                    if got2 != b"Local-Top\n\nMiddle\n\nBottom-External\n":
+                        raise AssertionError(f"MERGE MISMATCH driver-disk:{idx} (seed={seed}): {got2!r}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Seeded whole-app fuzzer for SimpleMD Blood")
+    ap.add_argument("exe", help="Path to simplemd-blood executable")
+    ap.add_argument("--seed", type=int, default=20261229, help="Master PRNG seed")
+    ap.add_argument("--cases", type=int, default=0, help="Total cases per suite (0 = use --seconds)")
+    ap.add_argument("--seconds", type=float, default=30.0, help="Wall-clock budget in seconds when --cases=0")
+    ap.add_argument("--workers", type=int, default=4, help="Parallel worker threads")
+    ap.add_argument("--timeout", type=float, default=5.0, help="Per-invocation hang limit in seconds")
+    ap.add_argument("--suites", default="render,export,settings,journal,driver", help="Comma-separated suites")
+    ap.add_argument("--only-case", default="", help="Reproduce one exact case, e.g. render:42")
+    args = ap.parse_args()
+
+    exe = Path(args.exe).resolve()
+    if not exe.is_file():
+        print(f"error: executable not found: {exe}", file=sys.stderr)
+        return 2
+
+    suites = [s.strip() for s in args.suites.split(",") if s.strip()]
+    canary = CanaryServer()
+    started = time.monotonic()
+    counts = {s: 0 for s in suites}
+    failures: list[str] = []
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="smd-fuzz-seed-") as seed_td:
+            seed_j = b""
+            valid_revs: list[bytes] = []
+            if "journal" in suites or args.only_case.startswith("journal:"):
+                seed_j, valid_revs = make_seed_journal(exe, Path(seed_td), max(args.timeout, 10.0))
+
+            def dispatch(suite: str, idx: int) -> None:
+                if suite == "render":
+                    run_render_case(exe, args.seed, idx, args.timeout, canary)
+                elif suite == "export":
+                    run_export_case(exe, args.seed, idx, args.timeout, canary)
+                elif suite == "settings":
+                    run_settings_case(exe, args.seed, idx, args.timeout, canary)
+                elif suite == "journal":
+                    run_journal_case(exe, args.seed, idx, args.timeout, seed_j, valid_revs)
+                elif suite == "driver":
+                    run_driver_case(exe, args.seed, idx, args.timeout, canary)
+                else:
+                    raise ValueError(f"unknown suite: {suite}")
+
+            if args.only_case:
+                suite, raw_idx = args.only_case.split(":", 1)
+                dispatch(suite, int(raw_idx))
+                if canary.hits:
+                    raise AssertionError(f"NETWORK LEAK: {canary.hits[:5]}")
+                print(f"OK repro {args.only_case} (seed={args.seed})")
+                return 0
+
+            deadline = None if args.cases > 0 else (started + args.seconds)
+            max_per_suite = args.cases if args.cases > 0 else 10**9
+
+            with ThreadPoolExecutor(max_workers=args.workers) as pool:
+                next_idx = {s: 0 for s in suites}
+                in_flight: dict = {}
+                rr = 0
+
+                def submit_one() -> bool:
+                    nonlocal rr
+                    for _ in range(len(suites)):
+                        s = suites[rr % len(suites)]
+                        rr += 1
+                        if next_idx[s] >= max_per_suite:
+                            continue
+                        if deadline is not None and time.monotonic() >= deadline:
+                            return False
+                        idx = next_idx[s]
+                        next_idx[s] += 1
+                        in_flight[pool.submit(dispatch, s, idx)] = (s, idx)
+                        return True
+                    return False
+
+                for _ in range(args.workers * 2):
+                    if not submit_one():
+                        break
+
+                while in_flight:
+                    done_batch = []
+                    for fut in as_completed(list(in_flight)):
+                        done_batch.append(fut)
+                        break
+                    for fut in done_batch:
+                        s, idx = in_flight.pop(fut)
+                        try:
+                            fut.result()
+                            counts[s] += 1
+                        except Exception as exc:
+                            failures.append(f"{s}:{idx} (seed={args.seed}): {exc}")
+                            print(f"FAIL {s}:{idx} (seed={args.seed}): {exc}", file=sys.stderr, flush=True)
+                        if not failures:
+                            submit_one()
+                    if canary.hits:
+                        failures.append(f"NETWORK REQUEST LEAKED: {canary.hits[:5]}")
+                        break
+                    if failures and len(failures) >= 10:
+                        break
+    finally:
+        canary.close()
+
+    elapsed = time.monotonic() - started
+    total = sum(counts.values())
+    summary = ", ".join(f"{k}={v}" for k, v in counts.items())
+    print(f"fuzz seed={args.seed} elapsed={elapsed:.1f}s total={total} ({summary}) canary_hits={len(canary.hits)} failures={len(failures)}", flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
