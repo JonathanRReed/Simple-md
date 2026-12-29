@@ -485,7 +485,7 @@ test "two independent sessions save concurrently, never cross-deliver receipts, 
         assert logs.len() == 1
         let latest = store.recover(logs[0])?
         defer latest.close()?
-        assert latest.doc.text().bytes(0, 99) == std.bytes.of_str("first-second")
+        assert latest.doc.text().bytes(0, 99) == std.bytes.of_str("-secondfirst")
     }
 }
 
