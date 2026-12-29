@@ -252,6 +252,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "wait-for-writer",
         "reader-idle",
         "reader-idle",
+        "folder-refreshes-max 2",
         "folder-section Alpha.md|Gamma.md",
     ]))
     with subprocess.Popen([exe, "--headless-drive", steps40], env=f_env, stderr=subprocess.PIPE, text=True) as pf:
@@ -259,9 +260,14 @@ with tempfile.TemporaryDirectory() as tmp:
         while not ready40.exists():
             assert pf.poll() is None and time.monotonic() < until
             time.sleep(0.01)
-        # Burst multiple changes including a hidden file (.hidden.md) and non-Markdown (tmp.log):
+        # Continuous burst of 8 separate folder changes over ~200 ms, plus hidden/non-Markdown noise:
         (f_dir / ".hidden.md").write_text("Hidden")
         (f_dir / "tmp.log").write_text("Log")
+        for idx in range(6):
+            tmp_md = f_dir / f"Churn{idx}.md"
+            tmp_md.write_text("Churn")
+            time.sleep(0.03)
+            tmp_md.unlink()
         (f_dir / "Gamma.md").write_text("Gamma")
         fb.unlink()
         # Wait past the 300 ms folder throttle before releasing writer barrier.

@@ -899,13 +899,16 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         if p.picker.kind == SIBLINGS && p.picker.deadline != 0 && now >= p.picker.deadline {
             let query = p.picker.query.clone()
             let file = p.path.clone()
+            let refreshes = p.picker.folder_refreshes + 1
             p.browse(file,0)
             p.picker.query = query
+            p.picker.folder_refreshes = refreshes
         }
         if p.picker.kind == TAB_LIST && p.picker.deadline != 0 && now >= p.picker.deadline {
             p.picker.deadline = 0
             if p.picker.section.path != "" && !p.picker.section.closed && p.path != "" {
                 p.choice += 1
+                p.picker.folder_refreshes += 1
                 p.picker.section.entries.clear()
                 p.picker.loading = true
                 Mac.siblings(p.id, p.choice, 4, p.path)

@@ -124,3 +124,16 @@ test "image import summary distinguishes partial failures, total failures and un
     assert import_summary(0, 1, "Unsupported image type.", []) == "Unsupported image type."
     assert import_summary(0, 0, "", ["assets/a.png", "assets/b.png"]) == "Saved without a link: assets/a.png, assets/b.png"
 }
+
+test "rename_recent preserves non-first order, reading place and timestamp" {
+    let s = Settings { dir: "", zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
+    s.seen("/a/first.md", .Some((10, 1.0)), 100)
+    s.seen("/a/second.md", .Some((20, 2.0)), 200)
+    s.seen("/a/third.md", .Some((30, 3.0)), 300)
+    // Order is third (300), second (200), first (100). Renaming second must keep it at index 1.
+    s.rename_recent("/a/second.md", "/a/moved.md")
+    assert s.recent.len() == 3
+    assert s.recent[0].path == "/a/third.md" && s.recent[0].opened == 300
+    assert s.recent[1].path == "/a/moved.md" && s.recent[1].place == 20 && s.recent[1].opened == 200
+    assert s.recent[2].path == "/a/first.md" && s.recent[2].opened == 100
+}

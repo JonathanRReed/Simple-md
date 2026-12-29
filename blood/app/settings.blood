@@ -217,28 +217,27 @@ pub fn Settings.seen(mut s: Settings, path: str, place: Option<(u64, f32)>, open
     for r in move rest { if s.recent.len() < MOST_RECENT { s.recent.push(r) } }
 }
 
-/// Updates a moved file's path in recents, preserving its reading place and timestamp.
+/// Updates a moved file's path in recents, preserving its reading place, timestamp and order.
 pub fn Settings.rename_recent(mut s: Settings, old_path: str, new_path: str) {
     if old_path == new_path || new_path.contains("\n") { return }
     let old = std.mem.take(mut s.recent)
-    let moved: Option<Recent> = .None
-    let rest: Vec<Recent> = []
+    let seen_new = false
     for r in move old {
         if r.path == old_path {
-            let updated = r
-            updated.path = new_path.clone()
-            moved = .Some(updated)
+            if !seen_new {
+                let updated = r
+                updated.path = new_path.clone()
+                s.recent.push(updated)
+                seen_new = true
+            }
         } else if r.path == new_path {
-            if moved is .None { moved = .Some(r) }
+            if !seen_new {
+                s.recent.push(r)
+                seen_new = true
+            }
         } else {
-            rest.push(r)
+            s.recent.push(r)
         }
-    }
-    if move moved is .Some(m) {
-        s.recent.push(m)
-        for r in move rest { if s.recent.len() < MOST_RECENT { s.recent.push(r) } }
-    } else {
-        s.recent = move rest
     }
 }
 

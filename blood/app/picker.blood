@@ -31,6 +31,7 @@ struct Picker {
     wheel: f32 = 0.0
     revision: u64 = 0
     deadline: u64 = 0
+    folder_refreshes: u64 = 0
     incomplete: bool = false
     blocked_links: u64 = 0
     zoom: f32 = 1.0

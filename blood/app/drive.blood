@@ -1001,6 +1001,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         }
         "menu-has-path" => return d.menu_for(k).has_path == (rest == "1")
         "feed-renders-max" => return d.office.feed.renders >= 1 && d.office.feed.renders <= n.to_u64()
+        "folder-refreshes-max" => return d.panes[k].picker.folder_refreshes >= 1 && d.panes[k].picker.folder_refreshes <= n.to_u64()
         "notice-ms-range" => {
             let p: view Pane = d.panes[k]
             if p.toast == "" || p.toast_until == 0 { return false }

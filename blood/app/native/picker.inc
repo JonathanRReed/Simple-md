@@ -59,6 +59,7 @@ static NSArray *readFolder(NSString *folder, BOOL noFollow, NSString **failure) 
 
 static NSMutableDictionary *pendingFolders;
 static NSMutableDictionary<NSString *, NSNumber *> *folderGen;
+static NSUInteger inFlightScans;
 
 static void invalidateFolder(NSString *folder) {
     if (!folder.length) return;
@@ -79,11 +80,13 @@ static void invalidateFolder(NSString *folder) {
 
 static void startFolderScan(NSString *folder,BOOL noFollow,NSMutableDictionary *entry,NSArray *key) {
     NSUInteger gen=[folderGen[folder] unsignedIntegerValue];
+    inFlightScans++;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         @autoreleasepool {
             NSString *failure=nil;
             NSArray *names=readFolder(folder,noFollow,&failure);
             dispatch_async(folderReplies(),^{
+                inFlightScans--;
                 NSMutableArray *listeners=entry[@"listeners"];
                 if (!listeners.count) {
                     if (pendingFolders[key]==entry) [pendingFolders removeObjectForKey:key];
@@ -124,7 +127,7 @@ static void listFolder(NSString *folder,BOOL noFollow,FolderReply reply) {
             else reply(@[],@"This folder took too long to open.");
             return;
         }
-        if (pendingFolders.count>=2) { reply(@[],@"Two folders are still loading."); return; }
+        if (inFlightScans>=2 || pendingFolders.count>=2) { reply(@[],@"Two folders are still loading."); return; }
         NSMutableArray *listeners=[NSMutableArray arrayWithObject:reply];
         NSMutableDictionary *entry=[NSMutableDictionary dictionaryWithDictionary:@{@"listeners":listeners,@"stale":@NO}];
         pendingFolders[key]=entry;
