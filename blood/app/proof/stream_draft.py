@@ -6,9 +6,11 @@
 - When the stream breaks off with an error, the text that did arrive is kept in the same way.
 - Closing a stream that is still running asks. Cancel lets it go on, Save and Don't Save end it,
   and quitting keeps the text. The command ends when the tab closes, with its pipe still open.
+- A kill while the stream runs gives back what was on the page.
 """
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -182,6 +184,49 @@ with tempfile.TemporaryDirectory() as tmp:
     c, p = live("quit", ["menu 7", "close-asked", "quit?"])
     c.finish(p)
     c.comes_back(b"Live")
+
+    # A kill at any moment while the stream runs: everything that was on the page comes back.
+    c, p = live("kill", ["shot GUARD/first.png", "wait-for-writer", "feed 14 0", "shot GUARD/second.png", "wait-for-writer 2"])
+    c.until(p, c.guard / "first.png")
+    end = time.monotonic() + 5
+    while read_drafts(c.guard) != [b"Live"]:
+        assert time.monotonic() < end, read_drafts(c.guard)
+        time.sleep(0.02)
+    (c.guard / ".writer-done").touch()
+    p.stdin.write("\nmore 🌙".encode())
+    p.stdin.flush()
+    c.until(p, c.guard / "second.png")
+    end = time.monotonic() + 2
+    while read_drafts(c.guard) != ["Live\nmore 🌙".encode()]:
+        assert time.monotonic() < end, read_drafts(c.guard)
+        time.sleep(0.02)
+    p.kill()
+    p.wait()
+    c.comes_back("Live\nmore 🌙".encode())
+
+    # Kills at random moments of a fast stream. What comes back is an unbroken beginning of what was sent.
+    rng, latest = random.Random(8), 0
+    for i in range(8):
+        c = Case(root, f"random{i}")
+        p = c.start(["reader-idle"] * 40, "--follow", "-")
+        sent, end = bytearray(), time.monotonic() + rng.uniform(1.2, 3)
+        at = {}
+        while time.monotonic() < end and len(sent) < 900_000:
+            line = f"{len(sent)} wörter 🌙\r\n".encode()
+            p.stdin.write(line)
+            p.stdin.flush()
+            sent += line
+            at[len(sent)] = time.monotonic()
+            time.sleep(rng.uniform(0, 0.002))
+        p.kill()
+        killed = time.monotonic()
+        p.wait()
+        body = b"".join(read_drafts(c.guard))
+        assert len(body) > 1000 and sent.startswith(body), (len(body), len(sent), body[-60:])
+        first_lost = min((t for n, t in at.items() if n > len(body)), default=killed)
+        latest = max(latest, killed - first_lost)
+        assert latest < 3, latest
+    print(f"A running stream survives a kill. At most the last {latest:.2f} s were lost.", flush=True)
 
     c, p = live("empty", ["menu 101", "reader-idle", "close-asked", "tab-count 0"], b"")
     c.finish(p)

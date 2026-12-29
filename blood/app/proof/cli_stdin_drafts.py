@@ -203,7 +203,7 @@ with tempfile.TemporaryDirectory() as tmp:
     h3 = d3 / "home"
     h3.mkdir()
     (h3 / "config").write_text("autosave = false\n")
-    # First verify that an active stream writes ZERO recovery drafts and that EOF alone writes one (CLI-42, CLI-88, CLI-146)
+    # An active stream has one recovery draft, and EOF alone replaces it with one for the finished text (CLI-42, CLI-88, CLI-146)
     g3a = d3 / "guard3a"
     g3a.mkdir()
     h3a = d3 / "home3a"
@@ -231,7 +231,10 @@ with tempfile.TemporaryDirectory() as tmp:
         p.stdin.write(b"Alpha")
         p.stdin.flush()
         until(p, marker_mid)
-        assert not list((g3a / ".drafts").glob("draft-*.smd")) if (g3a / ".drafts").exists() else True
+        end = time.monotonic() + 5
+        while len(list((g3a / ".drafts").glob("draft-*.smd"))) != 1:
+            assert time.monotonic() < end, "A running stream needs exactly one recovery draft."
+            time.sleep(0.01)
         p.stdin.write(b"\n\nOmega")
         p.stdin.close()
         done3a.touch()
@@ -299,7 +302,7 @@ with tempfile.TemporaryDirectory() as tmp:
         guard=g3b,
     )
     assert out3b.read_bytes() == b"StreamEnd!"
-    print("CLI-42, CLI-43, CLI-88, SAVE-89 & CLI-146 passed: active stream excluded, EOF unlocks and writes a recovery draft, post-EOF edits recover & save.", flush=True)
+    print("CLI-42, CLI-43, CLI-88, SAVE-89 & CLI-146 passed: an active stream has one recovery draft, EOF unlocks and leaves one, post-EOF edits recover & save.", flush=True)
 
     # ------------------------------------------------------------------
     # 4. CLI-17, TAB-70, TAB-73, TAB-90, OPEN-02: CLI missing-file bound

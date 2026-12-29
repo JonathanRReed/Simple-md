@@ -1,0 +1,102 @@
+namespace session
+
+priv fn stored(dir: str) -> Vec<Vec<u8>> needs { store.Disk, std.sys.Fs } fails { store.Problem, std.sys.IoError } {
+    let out: Vec<Vec<u8>> = []
+    for log in store.drafts(dir)? {
+        let draft = store.recover(log)?
+        assert !draft.torn
+        let file: Vec<u8> = []
+        draft.doc.text().read_file() { part => file.push_bytes(part) }
+        out.push(move file)
+        draft.close()?
+    }
+    out
+}
+
+priv fn bytes_of(value: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str(value))
+    out
+}
+
+priv fn page(value: str) -> text.Snapshot fails { text.Refused } {
+    let doc = text.Document.open(std.bytes.of_str(value), text.Options {})?
+    defer doc.close()
+    doc.snapshot()
+}
+
+test "a running stream is in its log byte for byte after every piece" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-stream")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        // A line break and an emoji family fall apart between two pieces. The first text has a byte order mark.
+        for start in ["a\r", "\u{feff}a\r"] {
+            let dir = "${std.r#test.TempDir.path(td)}/${start.len()}"
+            let whole = start.clone()
+            let at = start.len() - if start.len() > 2 { 3 } else { 0 }
+            for pieces in 0..6 {
+                let pool = Pool.new()
+                defer pool.close()?
+                pool.start_copy(1, dir, "", page(start)?)
+                whole = start.clone()
+                let end = at
+                for i in 0..pieces {
+                    let more = ["\nb", "\r", "\n\r\n👩", "\u{200d}🌙", "end"][i].clone()
+                    pool.extend_copy(1, end, bytes_of(more))
+                    end += more.len()
+                    whole.push(more)
+                }
+                pool.finish()
+                pool.keep_copies()?
+                for _ in 0..pieces+1 { assert pool.copied() == .Some((1u64, .None)) }
+                assert pool.copied() is .None
+                let found = stored(dir)?
+                assert found.len() == 1 && found[0].view_of() == std.bytes.of_str(whole)
+                for log in store.drafts(dir)? { std.sys.Fs.remove(log)? }
+            }
+        }
+    }
+}
+
+test "a copy goes only when its page lets go of it, and never takes another one along" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-copies")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let dir = "$root/log"
+        let pool = Pool.new()
+        defer pool.close()?
+        pool.start_copy(1, dir, "$root/gone.md", page("one")?)
+        pool.start_copy(2, dir, "$root/other.md", page("two")?)
+        pool.start_copy(3, dir, "", page("three")?)
+        pool.start_copy(1, dir, "$root/gone.md", page("one again")?)
+        pool.end_copy(3, true)
+        pool.end_copy(2, false)
+        // No page 9, and page 3 has let go.
+        pool.end_copy(9, true)
+        pool.extend_copy(3, 5, bytes_of("late"))
+        pool.finish()
+        pool.keep_copies()?
+        for key in [1u64, 2u64, 3u64, 1u64] { assert pool.copied() == .Some((key, .None)) }
+        assert pool.copied() == .Some((3u64, .Some(.Sequence)))
+        let found = stored(dir)?
+        assert found.len() == 2
+        assert found.contains(bytes_of("one again")) && found.contains(bytes_of("two"))
+    }
+}
+
+test "a copy that can not be written says so" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("session-refused")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let file = "${std.r#test.TempDir.path(td)}/file"
+        std.sys.Fs.write(file, b"")?
+        let pool = Pool.new()
+        defer pool.close()?
+        pool.start_copy(1, file, "", page("text")?)
+        pool.finish()
+        pool.keep_copies()?
+        let .Some((key, problem)) = pool.copied() else { assert false; return }
+        assert key == 1 && problem is .Some(_)
+    }
+}

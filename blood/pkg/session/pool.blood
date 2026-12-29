@@ -6,6 +6,8 @@ pub struct Pool {
     files: std.sync.Channel<FileJob>
     logs: std.sync.Channel<Batch>
     replies: std.sync.Channel<Reply>
+    steps: std.sync.Channel<Step>
+    copied: std.sync.Channel<(u64, Option<store.Problem>)>
 }
 
 linear struct FileJob { key: u64, job: Write }
@@ -27,11 +29,13 @@ pub linear struct Reply {
 }
 
 pub fn Pool.new() -> Pool {
-    Pool { files: std.sync.Channel.new(0), logs: std.sync.Channel.new(0), replies: std.sync.Channel.new(0) }
+    Pool { files: std.sync.Channel.new(0), logs: std.sync.Channel.new(0), replies: std.sync.Channel.new(0),
+        steps: std.sync.Channel.new(0), copied: std.sync.Channel.new(0) }
 }
 
 pub fn Pool.finish(p: Pool) {
     std.sync.Channel.close(p.logs)
+    std.sync.Channel.close(p.steps)
     std.sync.Channel.close(p.files)
 }
 
@@ -41,7 +45,9 @@ pub fn Reply.close(move r: Reply) needs { store.Disk } fails { store.Problem } {
 }
 
 pub fn Pool.close(move p: Pool) needs { store.Disk } fails { store.Problem } {
-    let Pool { files, logs, replies } = move p
+    let Pool { files, logs, replies, steps, copied } = move p
+    std.sync.Channel.close_drain(move steps) { move step => forget(move step) }
+    std.sync.Channel.release(move copied)
     std.sync.Channel.close_drain(move files) { move item =>
         let FileJob { job, .. } = move item
         job.close()

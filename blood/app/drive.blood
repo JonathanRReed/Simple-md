@@ -145,7 +145,8 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             std.hot.box_put<Desk>(id,move d)
             if !enabled { return 1 }
             let end = ui.WindowHost.now_ns() + 3_000_000_000
-            while (try store.open("$guard/.writer-done")) is .Err(_) {
+            // A script with more than one stop names each: `wait-for-writer 2` waits for `.writer-done2`.
+            while (try store.open("$guard/.writer-done$rest")) is .Err(_) {
                 if ui.WindowHost.now_ns() >= end { return 1 }
                 Mac.pump(0.002)
             }
