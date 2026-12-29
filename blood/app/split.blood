@@ -100,6 +100,20 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
             let imports=d.panes[other].page.facts.includes()
             d.panes[k].second_page(papers[i],path,rev,at,imports)
         }
+        if !d.panes[k].split.right.is_empty() {
+            let need = d.panes[k].split.right[0].marks != d.panes[other].page.marks ||
+                d.panes[k].split.right[0].word_marks != d.panes[other].page.word_marks ||
+                d.panes[k].split.right[0].removals != d.panes[other].page.removals ||
+                d.panes[k].split.right[0].show_deleted != d.panes[other].page.show_deleted
+            if need {
+                d.panes[k].split.right[0].changed = d.panes[other].page.changed
+                d.panes[k].split.right[0].marks = d.panes[other].page.marks.clone()
+                d.panes[k].split.right[0].word_marks = d.panes[other].page.word_marks.clone()
+                d.panes[k].split.right[0].removals = d.panes[other].page.removals.clone()
+                d.panes[k].split.right[0].show_deleted = d.panes[other].page.show_deleted
+                d.panes[k].dirty = true
+            }
+        }
         // The owner grants and cancels downloads. A split only borrows handles.
         if d.panes[k].split.web_action!=d.panes[other].web.action ||
             d.panes[k].split.right[0].room.web!=d.panes[other].page.room.web {

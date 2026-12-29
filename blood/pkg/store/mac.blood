@@ -16,9 +16,14 @@ pub shareable extern service Native {
     fn remove_version(path: [u8], expected: Identity) -> i32 = "smd_remove_version"
     fn remove(path: [u8]) -> i32 = "smd_remove"
     fn sync(dir: [u8]) -> i32 = "smd_sync"
+    fn lock_dir(dir: [u8]) -> i32 = "smd_lock_dir"
+    fn unlock_dir(fd: i32) -> i32 = "smd_unlock_dir"
     fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
     fn load(fd: i32, path: [u8], id: Identity, mut out: [u8]) -> i32 = "smd_load"
     fn finish(fd: i32) -> i32 = "smd_close"
+    fn realpath(path: [u8], mut out: [u8]) -> i64 = "smd_realpath"
+    fn stat_stamp(path: [u8], mut out: [u8]) -> i64 = "smd_stat_stamp"
+    fn git_run(prog: [u8], cwd: [u8], args: [u8], timeout_ms: u64, max_bytes: u64, mut out: [u8], mut err_out: [u8], mut err_len: u64) -> i64 = "smd_git_run"
 }
 
 priv fn checked(n: i32) -> i32 fails { Problem } {
@@ -98,6 +103,8 @@ pub layer Mac: Disk needs { Native } {
     }
     fn remove(path: str) fails { Problem } { let _ = checked(Native.remove(std.bytes.of_str(path)))? }
     fn sync(dir: str) fails { Problem } { let _ = checked(Native.sync(std.bytes.of_str(dir)))? }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { checked(Native.lock_dir(std.bytes.of_str(dir)))? }
+    fn unlock_dir(fd: i32) { let _ = Native.unlock_dir(fd) }
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
         let name = std.bytes.of_str(path)
         let target = Vec.filled<u8>(1024, 0)

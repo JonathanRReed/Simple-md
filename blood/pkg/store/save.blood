@@ -177,11 +177,26 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     let dir = folder(base.resolved)
     let tmp = "$dir/simplemd-conflict-${Disk.nonce()}"
     let data = encoded(shot)?
-    let notice = stage(tmp, data, .Some(base))?
+    let notice = stage(tmp, data, .Some(base)) catch {
+        Problem.Busy => {
+            let lk = try Disk.lock_dir(dir)
+            defer { if lk is .Ok(lock) { Disk.unlock_dir(lock) } }
+            let current = open(base.path)?
+            if !unchanged(current, base) { fail .Conflict(base.path.clone()) }
+            fail .Busy
+        }
+        e => fail e
+    }
     let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
+    if cancelled(stop) { Disk.remove_version(tmp, staged.id)?; fail .Cancelled }
+    let dir_lock = try Disk.lock_dir(dir)
+    defer { if dir_lock is .Ok(lock) { Disk.unlock_dir(lock) } }
     let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
-    if !unchanged(current, base) { fail .Conflict(tmp) }
+    if !unchanged(current, base) {
+        if (try Disk.remove_version(tmp, staged.id)) is .Ok(_) { fail .Conflict(base.path.clone()) }
+        fail .Conflict(tmp)
+    }
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
@@ -211,7 +226,8 @@ pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem 
 }
 
 pub fn move_unless_stopped(base: File, target: str, stop: Option<view Stop>) -> File needs { Disk } fails { Problem } {
-    if base.id.links != 1 || base.id.writable == 0 { fail .ReadOnly }
+    if base.id.links != 1 { fail .ReadOnly }
+    if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     if !unchanged(open(base.path)?, base) { fail .Conflict(base.path.clone()) }
     if base.path != base.resolved { fail .Unsupported }
     if cancelled(stop) { fail .Cancelled }

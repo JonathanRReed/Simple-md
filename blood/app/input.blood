@@ -190,6 +190,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if (ev.kind==7 || ev.kind==8) && d.panes[k].editor.marked.at!=ui.MAC_NONE { return }
     if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
         let tag=physical_command(ev.b,ev.mods)
+        if tag==0 && (ev.mods&15)==5 { tag = if ev.a==63233 { NEXT_CHANGE } else if ev.a==63232 { PREV_CHANGE } else { 0 } }
         if tag!=0 { return d.command(papers,tag,host,jobs) }
     }
     if d.panes[k].picker.kind==TAB_LIST && d.drag_sidebar(k,ev) { return }
@@ -754,7 +755,30 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
                 p.find.search.exact = !p.find.search.exact
                 p.look_for()
             }
+            .OpenRemoval { index } => {
+                if index < p.page.removals.len() {
+                    p.removal_popup = .Some(p.page.removals[index].clone())
+                    p.dirty = true
+                }
+            }
+            .CopyRemoval => p.copy_removal(mut o)
+            .RestoreRemoval => { let _ = p.restore_removal(o) }
+            .JumpChangeAbove => {
+                if paper_of(papers, p.id) is .Some(i) {
+                    if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), true) is .Some(_) { p.dirty = true }
+                }
+            }
+            .JumpChangeBelow => {
+                if paper_of(papers, p.id) is .Some(i) {
+                    if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), false) is .Some(_) { p.dirty = true }
+                }
+            }
         }
+        return
+    }
+    if p.removal_popup is .Some(_) && !p.removal_bounds.holds(x, y) {
+        p.removal_popup = .None
+        p.dirty = true
         return
     }
     let down = p.down()
@@ -1010,6 +1034,11 @@ fn Pane.close_find(mut p: Pane) {
 }
 
 fn Pane.key(mut p: Pane, papers: Vec<Paper>, key: i32, mods: u32) needs { ui.WindowHost, Mac, page.Shaper } {
+    if key == 27 && p.removal_popup is .Some(_) {
+        p.removal_popup = .None
+        p.dirty = true
+        return
+    }
     if mods & 1 != 0 { return }
     if !p.split.routing && (key == 63232 || key == 63276 || key == 63273) { p.pause_tail() }
     if p.outline.focus {
@@ -1382,6 +1411,7 @@ fn Pane.toggle_read_task(mut p: Pane, o: Office, papers: Vec<Paper>, start: u64,
     let i=paper_of(papers,p.id) ?? { return }
     let at=page.selected_task(papers[i].syntax(),papers[i].content(),start,end) ?? { return }
     p.editor.at=.Some(at)
+    p.editor.allow_autosave=true
     p.editor.commands.push(SOURCE)
     p.editor.commands.push(TASK)
     p.editor.commands.push(EDIT)
@@ -1442,8 +1472,9 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         return
     }
     if tag == NEXT_CHANGE || tag == PREV_CHANGE {
+        if !p.ready || p.editor.client != 0 { return }
         let n = p.page.marks.len()
-        if n == 0 || !p.ready || p.editor.client != 0 { return }
+        if n == 0 { p.tell("No changes"); return }
         let i = paper_of(papers,p.id) ?? { return }
         let next = tag == NEXT_CHANGE
         let k = if p.page.mark_index is .Some(last) {
@@ -1460,11 +1491,49 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         p.tell("Change ${k+1} of $n")
         return
     }
+    if tag == SHOW_DELETED {
+        if !p.ready || p.editor.client != 0 { return }
+        p.page.show_deleted = !p.page.show_deleted
+        if !p.split.right.is_empty() { p.split.right[0].show_deleted = p.page.show_deleted }
+        p.dirty = true
+        return
+    }
+    if tag == GIT_COMPARE {
+        if !p.ready || p.editor.client != 0 { return }
+        if p.git_compare {
+            // Return to watch mode with current changes seen (WATCH-23).
+            p.git_compare = false
+            p.git_reason = ""
+            p.git_last_good = .None
+            p.git_watch = .None
+            p.changes = page.ChangesOnDisk {}
+            p.page.changed = .None
+            p.page.marks.clear()
+            p.page.word_marks.clear()
+            p.page.removals.clear()
+            p.page.mark_index = .None
+            p.removal_popup = .None
+            p.dirty = true
+            return
+        }
+        if p.path == "" {
+            p.git_reason = "Save the file in a Git repository first."
+            p.tell(p.git_reason)
+            return
+        }
+        p.git_compare = true
+        p.git_reason = ""
+        let _ = jobs.send(.GitHead { pane: p.id, turn: p.turn, path: p.path.clone() })
+        return
+    }
     if tag == MARK_SEEN {
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
         p.page.marks.clear()
+        p.page.word_marks.clear()
+        p.page.removals.clear()
         p.page.mark_index = .None
+        p.removal_popup = .None
         p.dirty = true
         return
     }

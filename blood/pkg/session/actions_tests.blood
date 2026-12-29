@@ -98,3 +98,57 @@ test "stop waiting retires queued saves and a late acknowledgement cannot say Sa
         w.drain()?
     }
 }
+
+test "a move whose last sync fails follows the new name and never recreates or overwrites the old name" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let disk = std.sync.Shared.new_mutex(MemoryDisk {})
+        defer std.sync.Shared.release_mutex(move disk)
+        provide { ModelDisk(disk) } {
+            let old_path = "/dir/old.md"
+            let new_path = "/dir/new.md"
+            let d0 = text.Document.open(std.bytes.of_str("original text"), text.Options {})?
+            defer d0.close()
+            let s0 = d0.snapshot()
+            defer s0.close()
+            store.create(old_path, s0)?
+            let base = store.open(old_path)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("/root/log", .Some(move base), false, w)?
+            defer s.close()
+            std.sync.Shared.with_mutex(disk) { mut d => d.fail_sync = true }
+            scope {
+                let worker = fork { w.save_files() }
+                defer std.tasks.Task.join_ok(move worker)
+                defer w.finish()
+                assert s.request(w, 10, Request { path: new_path.clone(), action: .Move })
+                assert s.receive(w, true)
+                // Session must follow the moved file, report what happened, and never mark old path missing.
+                assert s.path == new_path
+                assert s.moved_unsynced
+                assert s.failure is .Some(_)
+                assert !s.missing
+                assert (try store.open(old_path)) is .Err(.Missing)
+                assert store.open(new_path)?.bytes == std.bytes.of_str("original text")
+
+                // Another program creates an unrelated file at the old name.
+                let df = text.Document.open(std.bytes.of_str("brand new foreign note"), text.Options {})?
+                defer df.close()
+                let sf = df.snapshot()
+                defer sf.close()
+                std.sync.Shared.with_mutex(disk) { mut d => d.fail_sync = false }
+                store.create(old_path, sf)?
+
+                // Save a new edit: it must write to new.md and never touch old.md.
+                let _ = s.insert("edited ", .Typing, 20)?
+                assert s.save(w, 30, "")
+                assert s.receive(w, true)
+                assert s.saved() && !s.moved_unsynced && s.failure is .None
+                assert s.path == new_path
+                assert store.open(new_path)?.bytes == std.bytes.of_str("edited original text")
+                assert store.open(old_path)?.bytes == std.bytes.of_str("brand new foreign note")
+            }
+            w.drain()?
+        }
+    }
+}

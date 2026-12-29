@@ -82,6 +82,8 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
     fn sync(_dir: str) fails { Problem } {
         Shared.with_mutex(m) { mut s => tick(mut s)?; s.stable = s.target.clone(); s.flushed = s.temp.clone() }
     }
+    fn lock_dir(_dir: str) -> i32 { 0 }
+    fn unlock_dir(_fd: i32) {}
     fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
         Shared.with_mutex(m) { mut s =>
             tick(mut s)?
@@ -155,7 +157,12 @@ test "fallback never overwrites and a second writer during rollback keeps both f
     for at in 9u64..14 {
         let m = Shared.new_mutex(Medium { at, fault: 3, racing: true })
         defer Shared.release_mutex(move m)
-        provide { Sim(m) } { assert (try save(base, shot)) is .Err(.Conflict(_)) }
+        provide { Sim(m) } {
+            match try save(base, shot) {
+                .Err(.Conflict(kept)) => assert kept.ends_with("/simplemd-conflict-10")
+                _ => assert false
+            }
+        }
         Shared.with_mutex(m) { mut s =>
             if s.step >= at {
                 assert s.target == [121]
@@ -220,5 +227,29 @@ test "a full disk or a failed staging close leaves the original ready for retry"
             let _ = save(base,shot)?
             Shared.with_mutex(m) { mut s => assert s.stable == [98] && s.temp.is_empty() }
         }
+    }
+}
+
+test "failed flush during create never exposes a file and failed baseline removal rolls back" {
+    let d = text.Document.open([98], text.Options {})?
+    defer d.close()
+    let shot = d.snapshot()
+    defer shot.close()
+    // Failing flush (step 3 in create: 1=create, 2=write, 3=flush) never exposes /doc and removes temp.
+    let m1 = Shared.new_mutex(Medium { at: 3, fault: 0, target: [], stable: [] })
+    defer Shared.release_mutex(move m1)
+    provide { Sim(m1) } {
+        assert (try create("/doc", shot)) is .Err(.Io)
+        Shared.with_mutex(m1) { mut s => assert s.target.is_empty() && s.temp.is_empty() }
+    }
+    // Failing remove_version (step 13 in save) while temp still holds verified baseline [97] restores [97].
+    // Steps: 1=create, 2=write, 3=metadata, 4=flush, 5=close, 6=read(tmp), 7=open(path),
+    // 8=publish(Swap), 9=read(tmp), 10=sync(dir), 11=read(target), 12=read(tmp), 13=remove_version.
+    let m2 = Shared.new_mutex(Medium { at: 13, fault: 0 })
+    defer Shared.release_mutex(move m2)
+    provide { Sim(m2) } {
+        let base = simulated([97], 1)
+        assert (try save(base, shot)) is .Err(.Conflict(_))
+        Shared.with_mutex(m2) { mut s => assert s.target == [97] && s.stable == [97] }
     }
 }

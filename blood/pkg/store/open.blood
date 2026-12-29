@@ -64,9 +64,16 @@ pub shareable service Disk {
     fn remove_version(path: str, expected: Identity) fails { Problem }
     fn remove(path: str) fails { Problem }
     fn sync(dir: str) fails { Problem }
+    fn lock_dir(dir: str) -> i32 fails { Problem }
+    fn unlock_dir(fd: i32)
     fn read(path: str, follow: bool, limit: u64) -> File fails { Problem }
 }
 
 pub fn open(path: str) -> File needs { Disk } fails { Problem } {
-    Disk.read(path, true, LIMIT)?
+    for _ in 0u64..3 {
+        let result = try Disk.read(path, true, LIMIT)
+        if result is .Err(.Busy) { continue }
+        return result?
+    }
+    fail .Busy
 }

@@ -108,8 +108,14 @@ fn Desk.scheme_reply(mut d:Desk,ticket:u64,file:str,papers:Vec<Paper>,jobs:std.s
             if target.line==0 { return }
             if p.ready && !p.part && paper_of(papers,p.id) is .Some(j) {
                 let c=papers[j].content()
-                p.editor.at=.Some(c.line_start(std.num.min(target.line,c.line_count())-1))
-                p.editor.commands.push(SOURCE)
+                let at=c.line_start(std.num.min(target.line,c.line_count())-1)
+                if p.locked {
+                    p.page.go(papers[j].syntax(),c,p.page.display_place(at),36.0)
+                    p.dirty=true
+                } else {
+                    p.editor.at=.Some(at)
+                    p.editor.commands.push(SOURCE)
+                }
             } else { p.launch_line=target.line }
             return
         }

@@ -45,8 +45,13 @@ static BOOL gitNotes(int fd,NSString *folder,unsigned *left,NSMutableArray<NSStr
     task.currentDirectoryURL=[NSURL fileURLWithPath:folder isDirectory:YES];
     task.environment=@{@"PATH":@"/usr/bin:/bin",@"GIT_CONFIG_NOSYSTEM":@"1",@"GIT_CONFIG_GLOBAL":@"/dev/null",
                        @"GIT_OPTIONAL_LOCKS":@"0",@"GIT_TERMINAL_PROMPT":@"0",@"GIT_NO_LAZY_FETCH":@"1",
-                       @"GIT_ALLOW_PROTOCOL":@"",@"HOME":@"/var/empty"};
-    task.arguments=@[@"--no-pager",@"-c",@"core.fsmonitor=false",@"-c",@"core.hooksPath=/dev/null",
+                       @"GIT_ALLOW_PROTOCOL":@"",@"GIT_NO_REPLACE_OBJECTS":@"1",@"GIT_ATTR_NOSYSTEM":@"1",
+                       @"HOME":@"/var/empty"};
+    task.arguments=@[@"--no-pager",@"--no-lazy-fetch",@"-c",@"safe.bareRepository=explicit",
+                     @"-c",@"core.fsmonitor=false",@"-c",@"core.hooksPath=/dev/null",
+                     @"-c",@"protocol.allow=never",@"-c",@"core.attributesFile=/dev/null",
+                     @"-c",@"diff.external=",@"-c",@"core.pager=cat",
+                     @"-c",@"gc.auto=0",@"-c",@"maintenance.auto=false",
                      @"ls-files",@"-z",@"--cached",@"--others",@"--exclude-standard",@"--",
                      @":(icase)*.md",@":(icase)*.mdx",@":(icase)*.markdown",@":(icase)*.mdown",@":(icase)*.mkd"];
     NSData *data=indexOutput(task,8u<<20,10,scan);

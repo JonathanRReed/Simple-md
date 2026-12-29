@@ -46,3 +46,314 @@ test "a long insertion does not absorb the next isolated rewrite" {
     let back = change_marks(now,old)
     assert back.len()==2 && back[0].from==6 && back[0].to==6
 }
+
+test "moved block, multiline paragraph, duplicate paragraphs, nested list and many blocks" {
+    // Moved block gets a deletion where it left and an insertion where it landed, keeping others clear.
+    let moved = change_marks("Alpha\n\nBravo\n\nCharlie\n\nDelta\n", "Alpha\n\nCharlie\n\nDelta\n\nBravo\n")
+    assert moved.len() == 2 && moved[0].from == moved[0].to && moved[1].to > moved[1].from
+    // Edit inside a long multiline paragraph marks only the changed line.
+    let before = "Intro\n\nLine 1\nLine 2\nLine 3\nLine 4\nLine 5\n\nOutro\n"
+    let after = "Intro\n\nLine 1\nLine 2\nLine THREE\nLine 4\nLine 5\n\nOutro\n"
+    let para = change_marks(before, after)
+    assert para.len() == 1 && after[para[0].from..para[0].to] == "Line THREE\n"
+    // Duplicate paragraphs preserve ordered identities when the last one changes.
+    let dup_a = "same\n\nsame\n\nsame\n"
+    let dup_b = "same\n\nsame\n\nchanged\n"
+    let dup = change_marks(dup_a, dup_b)
+    assert dup.len() == 1 && dup[0].from == 12 && dup_b[dup[0].from..dup[0].to] == "changed\n"
+    // Nested list edit marks only the edited nested item line.
+    let list_a = "- top\n  - child one\n  - child two\n- tail\n"
+    let list_b = "- top\n  - child one\n  - child TWO\n- tail\n"
+    let list_m = change_marks(list_a, list_b)
+    assert list_m.len() == 1 && list_b[list_m[0].from..list_m[0].to] == "  - child TWO\n"
+    // Many small blocks (2,000 paragraphs) stay bounded and mark only the 2 edited lines.
+    let many_a = ""
+    let many_b = ""
+    for i in 0u64..2000 {
+        many_a.push("item $i\n")
+        if i == 10 || i == 1990 { many_b.push("ITEM $i\n") }
+        else { many_b.push("item $i\n") }
+    }
+    let many = change_marks(many_a, many_b)
+    assert many.len() == 2
+}
+
+test "CRLF and BOM preserve equivalent content fingerprints and reference changes mark rendered links" {
+    // WATCH-29: CRLF + BOM vs LF without BOM produces zero change marks.
+    let bom_crlf: Vec<u8> = [239u8, 187, 191]
+    bom_crlf.push_bytes(std.bytes.of_str("# Same\r\n\r\nParagraph\r\n"))
+    let plain_lf = std.bytes.of_str("# Same\n\nParagraph\n")
+    let eq = diff_document_changes(bom_crlf, plain_lf, .None, .None)
+    assert eq.marks.is_empty() && eq.span is .None
+
+    let crlf_a = std.bytes.of_str("# Same\r\n\r\nOld\r\n")
+    let crlf_b = std.bytes.of_str("# Same\r\n\r\nNew\r\n")
+    let diff = diff_document_changes(crlf_a, crlf_b, .None, .None)
+    assert diff.marks.len() == 1 && diff.marks[0].from == 10
+
+    // WATCH-32: changed reference definition marks the paragraph whose rendered link changed.
+    let ref_a = "# Same\n\nA [reference][target].\n\nUnchanged.\n\n[target]: https://before.example\n"
+    let ref_b = "# Same\n\nA [reference][target].\n\nUnchanged.\n\n[target]: https://after.example\n"
+    let ta = markdown.parse(std.bytes.of_str(ref_a), markdown.Options.github())
+    defer ta.close()
+    let tb = markdown.parse(std.bytes.of_str(ref_b), markdown.Options.github())
+    defer tb.close()
+    let ref_diff = diff_document_changes(std.bytes.of_str(ref_a), std.bytes.of_str(ref_b), .Some(ta), .Some(tb))
+    let marked_para = false
+    for m in ref_diff.marks {
+        if m.from >= 8 && m.to <= 30 { marked_para = true }
+    }
+    assert marked_para
+
+    // WATCH-35: reference changes still mark a list item whose source text stayed unchanged.
+    let list_a = "- [Link][target]\n\n[target]: https://before.example\n"
+    let list_b = "- [Link][target]\n\n[target]: https://after.example\n"
+    let lta = markdown.parse(std.bytes.of_str(list_a), markdown.Options.github())
+    defer lta.close()
+    let ltb = markdown.parse(std.bytes.of_str(list_b), markdown.Options.github())
+    defer ltb.close()
+    let list_diff = diff_document_changes(std.bytes.of_str(list_a), std.bytes.of_str(list_b), .Some(lta), .Some(ltb))
+    let marked_list = false
+    for m in list_diff.marks {
+        if m.from <= 16 && m.to <= 16 { marked_list = true }
+    }
+    assert marked_list
+}
+
+test "word changes enforce cell, block, edit, budget, CJK, punctuation, anchor and excerpt bounds" {
+    // WATCH-38: agent rewrite marks replacement words and a deletion inside a retained paragraph.
+    let b0 = WordBudget {}
+    let old_p = "The quick brown fox jumps over the lazy dog in the quiet meadow."
+    let new_p = "The fast brown fox leaps over the dog in the quiet meadow."
+    let .Some(e38) = word_changes(old_p, new_p, mut b0) else { assert false; return }
+    assert e38.len() == 3
+    assert new_p[e38[0].from..e38[0].to] == "fast" && e38[0].removed == "quick"
+    assert new_p[e38[1].from..e38[1].to] == "leaps" && e38[1].removed == "jumps"
+    assert e38[2].from == e38[2].to && e38[2].removed.contains("lazy")
+
+    // WATCH-39: deleted sentence includes its own final punctuation.
+    let b1 = WordBudget {}
+    let .Some(e39) = word_changes("First sentence. Second sentence. Third sentence.", "First sentence. Third sentence.", mut b1) else { assert false; return }
+    assert e39.len() == 1 && e39[0].removed.contains("Second sentence.")
+
+    // WATCH-44: short headings and bullets keep word-level diffs for genuine 1-word edits.
+    let b44 = WordBudget {}
+    let .Some(eh) = word_changes("# Release Plan", "# Launch Plan", mut b44) else { assert false; return }
+    assert eh.len() == 1 && "# Launch Plan"[eh[0].from..eh[0].to] == "Launch" && eh[0].removed == "Release"
+    let .Some(eb) = word_changes("- Ship beta", "- Ship final", mut b44) else { assert false; return }
+    assert eb.len() == 1 && "- Ship final"[eb[0].from..eb[0].to] == "final"
+
+    // WATCH-45: CJK text diffs cleanly at character granularity.
+    let b45 = WordBudget {}
+    let cjk_a = "今天天气很好我们在公园散步"
+    let cjk_b = "今天天气很暖我们在公园散步"
+    let .Some(ecjk) = word_changes(cjk_a, cjk_b, mut b45) else { assert false; return }
+    assert ecjk.len() == 1 && cjk_b[ecjk[0].from..ecjk[0].to] == "暖" && ecjk[0].removed == "好"
+
+    // WATCH-11: blocks above 20,000 units bail out cleanly.
+    let big = ""
+    for _ in 0u64..2001 { big.push("abcdefghij") }
+    let big2 = "${big}x"
+    let b11 = WordBudget {}
+    assert word_changes(big, big2, mut b11) is .None
+
+    // WATCH-12: more than 24 fine edits falls back to block mark.
+    let many_a = ""
+    let many_b = ""
+    for i in 0u64..60 {
+        if i % 2 == 0 {
+            many_a.push("old$i keep$i ")
+            many_b.push("new$i keep$i ")
+        } else {
+            many_a.push("same$i ")
+            many_b.push("same$i ")
+        }
+    }
+    let b12 = WordBudget {}
+    assert word_changes(many_a, many_b, mut b12) is .None
+
+    // WATCH-10 & WATCH-43: widely spaced edits in a long paragraph exceeding 65,536 cells still diff via 5-token Patience anchors.
+    let long_a = ""
+    let long_b = ""
+    for i in 0u64..220 {
+        let w = if i == 10 { "alpha" } else if i == 200 { "omega" } else { "word$i" }
+        let w2 = if i == 10 { "ALPHA" } else if i == 200 { "OMEGA" } else { "word$i" }
+        long_a.push("$w ")
+        long_b.push("$w2 ")
+    }
+    let b43 = WordBudget {}
+    let .Some(e43) = word_changes(long_a, long_b, mut b43) else { assert false; return }
+    assert e43.len() == 2
+    assert long_b[e43[0].from..e43[0].to] == "ALPHA"
+    assert long_b[e43[1].from..e43[1].to] == "OMEGA"
+
+    // WATCH-15: inline deletion excerpt collapses whitespace and caps at 240 chars.
+    let long_del = ""
+    for _ in 0u64..60 { long_del.push("removed  word\n") }
+    let inl = inline_deletion_excerpt(long_del)
+    assert utf16_len(inl) <= 240 && inl.ends_with("…") && !inl.contains("\n") && !inl.contains("  ")
+
+    // WATCH-96: surrogate pairs (emoji) are never split when clipping removal excerpts.
+    let emojis = ""
+    for _ in 0u64..100 { emojis.push("😀") }
+    let clipped = clip_removal_excerpt(emojis, 5)
+    assert std.bytes.is_valid_utf8(std.bytes.of_str(clipped)) && clipped == "😀😀…"
+}
+
+test "block pairing handles insertions, repeated separators, dissimilar rewrites, and shared budgets" {
+    // WATCH-40 & WATCH-46: multi-paragraph insertions before a rewrite pair only the rewritten paragraph
+    // and never attach bogus previous text to inserted paragraphs.
+    let before = "Intro paragraph stays the same.\n\nOriginal paragraph about coffee brewing methods and grind size.\n\nClosing paragraph stays the same.\n"
+    let after = "Intro paragraph stays the same.\n\nBrand new inserted paragraph one about astronomy.\n\nBrand new inserted paragraph two about geology.\n\nOriginal paragraph about coffee brewing methods and water temperature.\n\nClosing paragraph stays the same.\n"
+    let d46 = diff_document_changes(std.bytes.of_str(before), std.bytes.of_str(after), .None, .None)
+    assert d46.word_marks.len() >= 1
+    // Inserted paragraphs have no bogus removals attached to them; only the rewritten paragraph has a removal.
+    assert d46.removals.len() == 1 && d46.removals[0].text.contains("grind size")
+
+    // WATCH-47: repeated separators `---` do not fracture Patience anchor alignment.
+    let sep_a = "One\n\n---\n\nTwo\n\n---\n\nThree\n\n---\n\nFour\n"
+    let sep_b = "One\n\n---\n\nTwo edited\n\n---\n\nThree\n\n---\n\nFour\n"
+    let d47 = diff_document_changes(std.bytes.of_str(sep_a), std.bytes.of_str(sep_b), .None, .None)
+    assert d47.marks.len() == 1 && d47.word_marks.len() == 1
+    assert sep_b[d47.word_marks[0].from..d47.word_marks[0].to] == "edited"
+
+    // WATCH-41: small audit-style rewrites mark exact source words across a document.
+    let aud_a = "# Overview\n\nLatency stayed under ten milliseconds.\n\nStorage remained durable across restarts.\n"
+    let aud_b = "# Overview\n\nLatency stayed under five milliseconds.\n\nStorage remained reliable across restarts.\n"
+    let d41 = diff_document_changes(std.bytes.of_str(aud_a), std.bytes.of_str(aud_b), .None, .None)
+    assert d41.word_marks.len() == 2
+    assert aud_b[d41.word_marks[0].from..d41.word_marks[0].to] == "five"
+    assert aud_b[d41.word_marks[1].from..d41.word_marks[1].to] == "reliable"
+
+    // WATCH-42: long dissimilar rewrite keeps block mark and bounds previous-text excerpt at 4096 UTF-16 units + ellipsis.
+    let huge_old = ""
+    let huge_new = ""
+    for i in 0u64..600 {
+        huge_old.push("ancient$i ")
+        huge_new.push("modern$i ")
+    }
+    let d42 = diff_document_changes(std.bytes.of_str(huge_old), std.bytes.of_str(huge_new), .None, .None)
+    assert d42.word_marks.is_empty() && d42.marks.len() == 1 && d42.removals.len() == 1
+    assert utf16_len(d42.removals[0].text) <= MAX_REMOVAL_ITEM_UNITS + 1 && d42.removals[0].text.ends_with("…")
+
+    // WATCH-96 & WATCH-97: > 96 deletions and > 512 word marks enforce hard caps while retaining broader block changes.
+    let cap_a = ""
+    let cap_b = ""
+    for i in 0u64..600 {
+        cap_a.push("Paragraph $i keeps common words plus old$i.\n\n")
+        cap_b.push("Paragraph $i keeps common words plus new$i.\n\n")
+    }
+    let d97 = diff_document_changes(std.bytes.of_str(cap_a), std.bytes.of_str(cap_b), .None, .None)
+    assert d97.word_marks.len() <= MAX_WORD_MARKS
+    assert d97.marks.len() == 600
+    assert d97.removals.len() <= MAX_REMOVAL_EXCERPTS
+    let total_u16 = 0u64
+    for r in d97.removals { total_u16 += utf16_len(r.text) }
+    assert total_u16 <= MAX_REMOVAL_TOTAL_UNITS + MAX_REMOVAL_EXCERPTS
+}
+
+test "word diff preserves emoji ZWJ clusters, combining accents, CRLF byte offsets, restore safety, and 10 MB speed" {
+    // Emoji ZWJ sequences must stay atomic and never produce a stray U+200D ZWJ mark or removal.
+    let b_em = WordBudget {}
+    let em_a = "Family 👨‍👩‍👧‍👦 picture today."
+    let em_b = "Family 👨‍👩‍👧 picture today."
+    let .Some(em_edits) = word_changes(em_a, em_b, mut b_em) else { assert false; return }
+    assert em_edits.len() == 1
+    assert em_b[em_edits[0].from..em_edits[0].to] == "👨‍👩‍👧"
+    assert em_edits[0].removed == "👨‍👩‍👧‍👦"
+
+    // Combining accents on Latin and CJK must stay attached to their base character.
+    let b_cb = WordBudget {}
+    let cb_a = "A か\u{3099} mid cafe\u{0301} end"
+    let cb_b = "A か\u{309A} mid cafe\u{0300} end"
+    let .Some(cb_edits) = word_changes(cb_a, cb_b, mut b_cb) else { assert false; return }
+    assert cb_edits.len() == 2
+    assert cb_b[cb_edits[0].from..cb_edits[0].to] == "か\u{309A}"
+    assert cb_edits[0].removed == "か\u{3099}"
+    assert cb_b[cb_edits[1].from..cb_edits[1].to] == "cafe\u{0300}"
+    assert cb_edits[1].removed == "cafe\u{0301}"
+
+    // Multi-line CRLF paragraph: word mark and removal offsets must index exact bytes in `after`.
+    let crlf_a = "Line one\r\nLine old here\r\nLine three\r\n"
+    let crlf_b = "Line one\r\nLine new here\r\nLine three\r\n"
+    let d_crlf = diff_document_changes(std.bytes.of_str(crlf_a), std.bytes.of_str(crlf_b), .None, .None)
+    assert d_crlf.word_marks.len() == 1
+    assert crlf_b[d_crlf.word_marks[0].from..d_crlf.word_marks[0].to] == "new"
+    assert d_crlf.removals.len() == 1
+    assert crlf_b[d_crlf.removals[0].replace_from..d_crlf.removals[0].replace_to] == "new"
+    assert d_crlf.removals[0].text == "old"
+
+    // A clipped removal (> 4096 UTF-16 units) must set can_restore = false so Restore cannot paste "...".
+    let huge_a = ""
+    let huge_b = ""
+    for i in 0u64..600 {
+        huge_a.push("ancient$i ")
+        huge_b.push("modern$i ")
+    }
+    let d_clip = diff_document_changes(std.bytes.of_str(huge_a), std.bytes.of_str(huge_b), .None, .None)
+    assert d_clip.removals.len() == 1 && !d_clip.removals[0].can_restore
+}
+
+test "word diff 10 MB full change stays fast and bounded" {
+    // 10 MB with every paragraph changed must stay fast (< 500 ms) so it never freezes the drawing thread.
+    let big_a: Vec<u8> = Vec.with_capacity<u8>(10_200_000)
+    let big_b: Vec<u8> = Vec.with_capacity<u8>(10_200_000)
+    for i in 0u64..100_000 {
+        let la = "Paragraph $i alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi!\n\n"
+        let lb = "Paragraph $i ALPHA BETA GAMMA DELTA EPSILON ZETA ETA THETA IOTA KAPPA LAMBDA MU NU XI OMICRON PI!\n\n"
+        big_a.push_bytes(std.bytes.of_str(la))
+        big_b.push_bytes(std.bytes.of_str(lb))
+    }
+    let t0 = std.perf.now_ns()
+    let d_big = diff_document_changes(big_a.view_of(), big_b.view_of(), .None, .None)
+    let ms = std.perf.now_ns().saturating_sub(t0) / 1_000_000
+    assert d_big.span is .Some(_) && !d_big.marks.is_empty()
+    assert ms < 500
+}
+
+test "word comparison enforces exact 65536 cell bound, single pair budget, and 512000 work budget" {
+    // WATCH-10: two 160-word blocks (~300 tokens between edits -> ~90,000 cells > 65,536) with spaced edits
+    // must NOT spend > 65,536 DP cells (falls back to 5-token Patience anchors using < 20,000 budget).
+    let a = ""
+    let b = ""
+    for i in 0u64..160 {
+        let wa = if i == 5 { "old1" } else if i == 155 { "old2" } else { "tok$i" }
+        let wb = if i == 5 { "new1" } else if i == 155 { "new2" } else { "tok$i" }
+        a.push("$wa ")
+        b.push("$wb ")
+    }
+    let b_cell = WordBudget {}
+    let start_rem = b_cell.remaining
+    let .Some(edits_cell) = word_changes(a, b, mut b_cell) else { assert false; return }
+    assert edits_cell.len() == 2 && start_rem - b_cell.remaining < 20_000
+
+    // Two 160-word blocks with every 3rd word changed (no 5-token anchor, > 65,536 cells) bail out cleanly.
+    let c = ""
+    let d = ""
+    for i in 0u64..160 {
+        c.push(if i % 3 == 0 { "aa$i " } else { "k$i " })
+        d.push(if i % 3 == 0 { "bb$i " } else { "k$i " })
+    }
+    let b_over = WordBudget {}
+    let rem0 = b_over.remaining
+    assert word_changes(c, d, mut b_over) is .None
+    assert rem0 - b_over.remaining < 20_000
+
+    // WATCH-40 & WATCH-97: 30 blocks of ~100 words each with 2 edits (~25,600 cells each -> ~768,000 > 512,000)
+    // exhausts WORD_WORK_BUDGET well before 512 word marks while keeping all 30 block marks.
+    let many_a = ""
+    let many_b = ""
+    for blk in 0u64..30 {
+        for w in 0u64..100 {
+            let wa = if w == 10 { "oldA$blk" } else if w == 90 { "oldB$blk" } else { "b${blk}w$w" }
+            let wb = if w == 10 { "newA$blk" } else if w == 90 { "newB$blk" } else { "b${blk}w$w" }
+            many_a.push("$wa ")
+            many_b.push("$wb ")
+        }
+        many_a.push("\n\n")
+        many_b.push("\n\n")
+    }
+    let d_bud = diff_document_changes(std.bytes.of_str(many_a), std.bytes.of_str(many_b), .None, .None)
+    assert d_bud.word_marks.len() > 0 && d_bud.word_marks.len() < 60
+    assert d_bud.marks.len() >= 30
+}

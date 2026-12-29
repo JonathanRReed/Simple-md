@@ -96,4 +96,81 @@ for apart in (True,False):
         if apart: assert text == "first-one\ntwo\nthree\nfour\nlast"
         else: assert text == "first-lastone\ntwo\nthree\nfour\n"
         assert not left
+
+# After an atomic save swaps in a new inode, opening the same file via a case variant,
+# symlink, or Unicode NFC/NFD variant must still deduplicate to the existing editor tab.
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    note = root/"note.md"
+    note.write_text("one\n")
+    alias = root/"alias.md"
+    os.symlink(note, alias)
+    log = play(root, "open @/note.md\nmenu 51\ntype first-\nmenu 52\n"+PAUSE+
+               "open @/NOTE.md\nsay\nopen @/alias.md\nsay\ntype second-\nmenu 52\n"+PAUSE+
+               "menu 7\n"+PAUSE)
+    assert b"windows 2 " not in log, log[-900:]
+    assert note.read_text() == "first-second-one\n", (note.read_text(), log[-900:])
+    assert not drafts(root)
+
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    nfc = root/"caf\u00e9.md"
+    nfd = root/"cafe\u0301.md"
+    nfc.write_text("base\n")
+    log = play(root, f"open {nfc}\nmenu 51\ntype a-\nmenu 52\n"+PAUSE+
+               f"open {nfd}\nsay\ntype b-\nmenu 52\n"+PAUSE+"menu 7\n"+PAUSE)
+    assert b"windows 2 " not in log, log[-900:]
+    assert nfc.read_text() == "a-b-base\n", (nfc.read_text(), log[-900:])
+    assert not drafts(root)
+
+# Hard links must NOT join into one tab: they are distinct directory entries.
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    a = root/"hard_a.md"
+    b = root/"hard_b.md"
+    a.write_text("shared-hard-link\n")
+    os.link(a, b)
+    log = play(root, f"open {a}\nsay\nopen {b}\nsay\nmenu 7\nmenu 7\n")
+    assert b"windows 2 file hard_b.md" in log, log[-900:]
+
+# A note replaced by another program (old inode moved to old.md, new inode at note.md)
+# must NOT collapse old.md into note.md's tab even while note.md is dirty in conflict.
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    note = root/"note.md"
+    old_copy = root/"old.md"
+    note.write_text("before\n")
+    def replace_and_keep_old():
+        note.rename(old_copy)
+        note.write_text("brand new replacement\n")
+    log = play(root, f"open {note}\nmenu 51\ntype dirty-\nprivate-paste now\nsay\nwait-for-writer\n"
+               + PAUSE + f"open {old_copy}\nsay\n", replace_and_keep_old)
+    assert b"windows 2 file old.md" in log, log[-900:]
+    assert old_copy.read_text() == "before\n"
+    assert note.read_text() == "brand new replacement\n"
+
+# A missing note (moved to a hidden backup name that watch does not follow, leaving orig missing)
+# must NOT join when opening that hidden file even though it keeps the exact original inode.
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    orig = root/"orig.md"
+    hidden = root/".backup.md"
+    orig.write_text("hello\n")
+    def hide_orig():
+        orig.rename(hidden)
+    log = play(root, f"open {orig}\nmenu 51\ntype edit-\nprivate-paste now\nsay\nwait-for-writer\n"
+               + PAUSE + f"open {hidden}\nsay\n", hide_orig)
+    assert b"windows 2 file .backup.md" in log, log[-900:]
+
+with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    root = room(tmp)
+    orig = root/"orig.md"
+    saved_as = root/"copy.md"
+    orig.write_text("start\n")
+    log = play(root, f"open {orig}\nmenu 51\ntype new-\npanel {saved_as}\nmenu 53\n"
+               + PAUSE + f"open {orig}\nsay\nmenu 7\nmenu 7\n")
+    assert b"windows 2 file orig.md" in log, log[-900:]
+    assert orig.read_text() == "start\n"
+    assert saved_as.read_text() == "new-start\n"
+
 print("mixed quit and shared file passed")

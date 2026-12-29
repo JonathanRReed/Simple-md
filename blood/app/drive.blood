@@ -8,7 +8,7 @@ namespace app
 @derive(Copy)
 struct Driver { linked_top: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, below: f32 = -1.0 }
 
-fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs, std.sys.Stdio } {
     let at = Driver {}
     let held_output: Option<Output> = .None
     settle(id, mut papers, jobs, news, io)
@@ -242,7 +242,7 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
 }
 
 /// Rounds until nothing has come for a while and no document is awaited, for 5 seconds at most.
-fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs } {
+fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool) needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs } {
     let quiet: u64 = 0
     let end = ui.WindowHost.now_ns() + 5_000_000_000
     let short = steps_for_probe(id)
@@ -261,7 +261,7 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 // A reload clears the timer when it starts. The old page stays ready
 // until the worker replies, so readiness alone cannot settle a drive.
 fn Pane.waits(p: Pane) -> bool {
-    p.checking || p.copying || p.picker.loading || !p.photos.pending.is_empty() ||
+    p.checking || p.copying || p.git_polling || p.picker.loading || !p.photos.pending.is_empty() ||
         p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "")
 }
 
@@ -272,7 +272,7 @@ fn Desk.waits(d: Desk) -> bool {
     false
 }
 
-fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, std.sys.Stdio } {
+fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, rest: str, jobs: std.sync.Channel<Job>) -> bool needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Stdio } {
     if what=="hidden-launch" { return d.office.headless && d.office.background && d.panes.is_empty() }
     if what=="reopen" && d.office.headless {
         d.reopen(rest=="new-window")
@@ -1094,6 +1094,96 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if actual!=rest { std.sys.Stdio.eprintln("Writing menu $actual"); return false }
             return true
         }
+        "save-as-menu" => {
+            let s=d.menu_for(k)
+            let actual="${s.can_save_as()} ${s.damaged} ${s.locked}"
+            if actual!=rest { std.sys.Stdio.eprintln("Save-As menu $actual"); return false }
+            return true
+        }
+        "panel" => {
+            if !d.office.headless { return false }
+            let p = input_path(rest)
+            d.office.headless_panel = if std.os.target_os()==2u8 { p } else { page.joined("/", p) }
+            d.office.headless_existing = false
+            return true
+        }
+        "approved-panel" => {
+            if !d.office.headless { return false }
+            let p = input_path(rest)
+            d.office.headless_panel = if std.os.target_os()==2u8 { p } else { page.joined("/", p) }
+            d.office.headless_existing = true
+            return true
+        }
+        "panel-folder" => {
+            let p = input_path(rest)
+            let expected = if std.os.target_os()==2u8 { p } else { page.joined("/", p) }
+            if d.office.headless_panel_folder != expected {
+                std.sys.Stdio.eprintln("Panel folder [${d.office.headless_panel_folder}] expected [$expected]")
+                return false
+            }
+            return true
+        }
+        "offscreen-changes" => {
+            let (ab, bl) = if d.panes[k].split.focused && !d.panes[k].split.right.is_empty() {
+                d.panes[k].split.right[0].offscreen_changes()
+            } else {
+                d.panes[k].page.offscreen_changes()
+            }
+            let actual = "$ab $bl"
+            if actual != rest {
+                std.sys.Stdio.eprintln("Offscreen changes [$actual] expected [$rest]")
+                return false
+            }
+            return true
+        }
+        "jump-offscreen" => {
+            let above = rest == "above"
+            if d.panes[k].split.focused && !d.panes[k].split.right.is_empty() {
+                let other = d.pane_of(d.panes[k].split.id, 0) ?? { return false }
+                let i = paper_of(papers, d.panes[other].id) ?? { return false }
+                if d.panes[k].split.right[0].jump_nearest_change(papers[i].syntax(), papers[i].content(), above) is .None { return false }
+            } else {
+                let i = paper_of(papers, d.panes[k].id) ?? { return false }
+                if d.panes[k].page.jump_nearest_change(papers[i].syntax(), papers[i].content(), above) is .None { return false }
+            }
+            d.panes[k].dirty = true
+            return true
+        }
+        "open-removal" => {
+            let idx = std.num.parse_u64(rest) ?? 0
+            if idx >= d.panes[k].page.removals.len() { return false }
+            d.panes[k].removal_popup = .Some(d.panes[k].page.removals[idx].clone())
+            d.panes[k].dirty = true
+            return true
+        }
+        "removal-copy" => {
+            if d.panes[k].removal_popup is .None { return false }
+            d.panes[k].copy_removal(mut d.office)
+            return true
+        }
+        "removal-restore" => {
+            return d.panes[k].restore_removal(d.office)
+        }
+        "removal-state" => {
+            let open = d.panes[k].removal_popup is .Some(_)
+            let can_r = d.panes[k].can_restore_removal(d.office)
+            let show = d.panes[k].page.show_deleted
+            let actual = "$open $can_r $show"
+            if actual != rest {
+                std.sys.Stdio.eprintln("Removal state [$actual] expected [$rest]")
+                return false
+            }
+            return true
+        }
+        "git-state" => {
+            let p: view Pane = d.panes[k]
+            let actual = "${p.git_compare} ${p.page.marks.len()} ${p.page.word_marks.len()} ${p.page.removals.len()} [${p.git_reason}]"
+            if actual != rest {
+                std.sys.Stdio.eprintln("Git state [$actual] expected [$rest]")
+                return false
+            }
+            return true
+        }
         "layout-options" => {
             let state=d.menu_for(k)
             let p: view Pane=d.panes[k]
@@ -1866,7 +1956,7 @@ priv fn steps_for_probe(id: u64) -> bool {
 }
 
 priv fn play_keys(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool)
-    -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, std.sys.Fs, std.sys.Stdio } {
+    -> u8 needs { ui.WindowHost, Mac, page.Shaper, ui.MacTextHost, store.Disk, store.Native, std.sys.Fs, std.sys.Stdio } {
     if !steps_for_probe(id) || papers.len() != 1 || papers[0].content().len() != 0 { return 2 }
     for i in 0u64..32 {
         let desk = std.hot.box_take<Desk>(id)

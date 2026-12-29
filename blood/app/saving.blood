@@ -10,7 +10,78 @@ fn suggestion(path: str, tag: i32) -> str {
     "${name[0..at-1]}$suffix${name[at-1..name.len()]}"
 }
 
-/// A missing reader still owns the bytes it displayed. Publish a new file exclusively.
+fn save_folder(path: str, last: str, home: str, guard: str) -> str {
+    if path != "" { return folder_of(path) }
+    if last != "" { return last.clone() }
+    if guard != "" { return guard.clone() }
+    if home != "" { return "$home/Documents" }
+    ""
+}
+
+priv fn relative_target(raw: str) -> bool {
+    let s = raw.trim()
+    if s.starts_with("<") && s.ends_with(">") && s.len() >= 2 { s = s[1..s.len()-1].trim() }
+    if s.is_empty() || s.starts_with("#") || s.starts_with("/") { return false }
+    let cut = 0u64
+    while cut < s.len() {
+        let c = s.byte(cut)
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' { break }
+        cut += 1
+    }
+    let url = s[0..cut]
+    if url.is_empty() || url.starts_with("#") || url.starts_with("/") { return false }
+    let colon = 0u64
+    while colon < url.len() {
+        let c = url.byte(colon)
+        if c == ':' {
+            if colon > 0 { return false }
+            break
+        }
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') { break }
+        colon += 1
+    }
+    true
+}
+
+fn has_relative_resources_in(tree: markdown.Tree, bytes: [u8]) -> bool {
+    for link in tree.links(bytes) {
+        if relative_target(link.url) { return true }
+    }
+    for def in tree.definitions(bytes) {
+        if !def.note && relative_target(def.url) { return true }
+    }
+    for node in tree.html_nodes(bytes) {
+        for attr in node.attributes {
+            let name = attr.name.lower()
+            if name == "src" || name == "href" || name == "poster" || name == "data" {
+                if relative_target(attr.value) { return true }
+            } else if name == "srcset" {
+                for entry in attr.value.split(",") {
+                    if relative_target(entry) { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_relative_resources(source: str) -> bool {
+    let bytes = std.bytes.of_str(source)
+    let tree = markdown.parse(bytes, markdown.Options.github())
+    defer tree.close()
+    has_relative_resources_in(tree, bytes)
+}
+
+fn choose_save_name(mut o: Office, guard: str, name: str) -> (str, bool) needs { Mac } {
+    if o.headless {
+        o.headless_panel_folder = guard.clone()
+        if o.headless_panel == "" { return ("", false) }
+        return (std.mem.take(mut o.headless_panel), std.mem.take(mut o.headless_existing))
+    }
+    save_name(guard, name)
+}
+
+/// A missing or read-only reader still owns the bytes it displayed. Publish or relocate safely.
 fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: std.sync.Channel<Job>) -> bool
     needs { ui.WindowHost, Mac } {
     if p.copying {
@@ -29,22 +100,34 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
     }
     if p.editor.commands.is_empty() { return false }
     let tag = p.editor.commands[0]
-    if tag != RECREATE && tag != SAVE_AS && tag != DUPLICATE { return false }
+    if tag != RECREATE && tag != SAVE_AS && tag != DUPLICATE && tag != MOVE { return false }
     if tag != RECREATE && !p.missing && p.identity is .Some(id) {
         if id.writable != 0 && id.links == 1 { return false }
     }
     p.editor.commands.clear()
-    if p.damaged || p.part || !p.ready || o.headless || (p.locked && !p.missing) { return true }
+    p.editor.allow_autosave = false
+    if p.damaged || p.part || !p.ready || (p.locked && !p.missing) { return true }
     let i = paper_of(papers,p.id) ?? { return true }
     let path = p.path.clone()
+    let existing = false
     if tag == RECREATE {
         if !p.missing || !p.editor.authorized { return true }
     } else {
-        let (name,_) = save_name(folder_of(path),suggestion(path,tag))
+        if tag == MOVE && (p.missing || !p.editor.authorized) { return true }
+        let (name, ex) = choose_save_name(mut o, save_folder(path, o.last_folder, o.home, o.guard), suggestion(path, tag))
         if name == "" { return true }
         path = name
+        existing = ex
     }
     if !allowed(o,path) { p.tell("Choose a writable folder."); return true }
+    if tag == MOVE {
+        if o.other_files.contains(path) { p.tell("Close the destination tab before moving."); return true }
+        if existing && !(path.lower() == p.path.lower() && path != p.path) { p.tell("Choose a new name."); return true }
+        let .Some(id) = p.identity else { p.tell(session.reason(.Missing)); return true }
+        if id.links != 1 { p.tell(session.reason(.ReadOnly)); return true }
+        p.copying = jobs.send(.Move { pane: p.id, turn: p.turn, from: p.path.clone(), to: path, expected: id.clone() }) is .Ok(_)
+        return true
+    }
     let bytes: Vec<u8> = []
     papers[i].content().read_file() { part => bytes.push_bytes(part) }
     p.copying = jobs.send(.Copy { pane: p.id, turn: p.turn, path, bytes: move bytes }) is .Ok(_)
@@ -76,6 +159,29 @@ fn compare_versions(host: u64, local: text.Content, disk: [u8]) -> i32 needs { M
     let left = comparison_ranges(disk,raw)
     let right = comparison_ranges(raw,disk)
     Mac.compare(host,raw,disk,left,right)
+}
+
+fn next_watch_delay(current_ms: u64) -> u64 {
+    if current_ms == 0 { 1000 } else { std.num.min(30_000, current_ms * 2) }
+}
+
+fn Pane.can_restore_removal(p: Pane, o: Office) -> bool {
+    let .Some(r) = p.removal_popup else { return false }
+    r.can_restore && p.can_edit_reading(o)
+}
+
+fn Pane.copy_removal(mut p: Pane, mut o: Office) needs { Mac, ui.WindowHost } {
+    if p.removal_popup is .Some(r) {
+        p.put_away(mut o, r.text.clone(), "Copied removed text.")
+    }
+}
+
+fn Pane.restore_removal(mut p: Pane, o: Office) -> bool {
+    if !p.can_restore_removal(o) { return false }
+    let .Some(r) = std.mem.take(mut p.removal_popup) else { return false }
+    p.pending_restore = .Some(r)
+    p.dirty = true
+    true
 }
 
 fn Pane.moved_to(p: Pane, o: Office, id: store.Identity) -> str needs { Mac } {

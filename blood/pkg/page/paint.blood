@@ -108,6 +108,11 @@ pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
     if p.blocks.is_empty() && !p.marks.is_empty() {
         deletion(mut out,view_,p.left,16.0,p.theme.keyword)
     }
+    if p.show_deleted {
+        for (_, chip, _) in p.visible_removals() {
+            out.quads.push(Quad { at: chip, clip: view_, fill: solid(p.theme.keyword, 36), edge: solid(p.theme.keyword, 128), line: 1.0, radii: [4.0,4.0,4.0,4.0] })
+        }
+    }
     p.paint_bar(mut out)
 }
 
@@ -253,6 +258,15 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
             out.quads.push(Quad { at, clip: clips[0], fill: solid(p.theme.link,OPAQUE), edge: 0, line: 0.0, radii: [1.5,1.5,1.5,1.5] })
         }
     }
+    // Underline mapped word-level changes in Read mode (WATCH-13).
+    for wm in p.word_marks {
+        if wm.from >= b.from + size { break }
+        if wm.to > b.from && wm.from < b.from + size {
+            let a = b.place + wm.from.saturating_sub(b.from)
+            let z = b.place + std.num.min(size, wm.to - b.from)
+            p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.link, OPAQUE), mut out)
+        }
+    }
     for k in p.matches_in(b.place, b.place + size) {
         let m = p.matches[k]
         let now = k == p.match_now
@@ -265,6 +279,28 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
 }
 
 fn Page.block_len(p: Page, b: Block) -> u64 { p.index.at(b.i).entry.len }
+
+/// Draws a crisp 2 px underline under the rendered text spans of a mapped word change.
+fn Page.paint_underline(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], from: u64, to: u64, color: u32, mut out: Picture) needs { Shaper } {
+    let (a, z) = p.shown_range(b, from, to)
+    if a >= z { return }
+    for r in b.laid.rows {
+        if r.to <= a || r.from >= z || y + r.top + r.height < 0.0 || y + r.top > p.height { continue }
+        let i = r.area.to_u64()
+        let spans: Vec<f32> = []
+        Shaper.spans(r.text, r.line, std.num.max(a, r.from) - r.origin, std.num.min(z, r.to) - r.origin, mut spans)
+        let k: u64 = 0
+        while k + 1 < spans.len() {
+            let x0 = shifts[i] + r.x + spans[k]
+            let x1 = shifts[i] + r.x + spans[k + 1]
+            k += 2
+            if x1 > x0 {
+                let at = Rect { x: x0, y: p.snap(y + r.top + r.height) - 2.0, w: x1 - x0, h: 2.0 }
+                out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [1.0,1.0,1.0,1.0] })
+            }
+        }
+    }
+}
 
 /// Colors the part of a block between two places. With `through` the room at the end of a line that
 /// goes on in the selection is colored too.

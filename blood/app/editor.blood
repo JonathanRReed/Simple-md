@@ -11,6 +11,7 @@ struct ModePlace {
 struct Editor {
     mode_place: Option<ModePlace> = .None
     entering_source: bool = false
+    allow_autosave: bool = false
     waiting: bool = false
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
@@ -86,9 +87,9 @@ fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
 
 fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
-    if p.locked { p.tell("Unlock review to edit this file."); p.editor.commands.clear(); p.editor.at = .None; return }
-    if p.part || (!p.path.is_empty() && !p.ready) { p.tell("Read only while loading."); p.editor.commands.clear(); return }
-    if p.path != "" && !p.editor.authorized { p.tell("Open this file directly to edit it."); p.editor.commands.clear(); return }
+    if p.locked { p.tell("Unlock review to edit this file."); p.editor.commands.clear(); p.editor.allow_autosave = false; p.editor.at = .None; return }
+    if p.part || (!p.path.is_empty() && !p.ready) { p.tell("Read only while loading."); p.editor.commands.clear(); p.editor.allow_autosave = false; return }
+    if p.path != "" && !p.editor.authorized { p.tell("Open this file directly to edit it."); p.editor.commands.clear(); p.editor.allow_autosave = false; return }
     let base: Option<store.File> = .None
     if !p.path.is_empty() {
         if !allowed(o,p.path) { fail .ReadOnly }
@@ -118,7 +119,10 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     p.changes = page.ChangesOnDisk {}
     p.page.changed = .None
     p.page.marks.clear()
+    p.page.word_marks.clear()
+    p.page.removals.clear()
     p.page.mark_index = .None
+    p.removal_popup = .None
     p.tab_changed = true
     p.editor.active = true
     p.editor.spelling = o.settings.prefs.spelling
@@ -166,7 +170,15 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
         p.page.marks.clear()
+        p.page.word_marks.clear()
+        p.page.removals.clear()
         p.page.mark_index = .None
+        p.removal_popup = .None
+        p.git_compare = false
+        p.git_reason = ""
+        p.git_last_good = .None
+        p.git_head_stamp = ""
+        p.git_watch = .None
         p.editor.client = id
         if s.tree().options.mdx { p.page.expand_components() }
         p.page.height = p.room()
@@ -213,7 +225,9 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
         let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
         return "Draft: $draft    Disk: $disk    File > Compare Versions"
     }
+    if s.moved_unsynced { return "Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ⌘S to verify." }
     if s.failure is .Some(e) { return "${session.reason(e)}  ⌘S to retry." }
+    if s.read_only() { return session.reason(.ReadOnly) }
     if s.notice != (store.Notice {}) { return "Saved, but some permissions, tags or file details could not be copied." }
     if s.pending(io) > 0 { return "Writing recovery draft…" }
     match s.state(now) {
@@ -245,12 +259,13 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
         if p.locked && !p.editor.commands.is_empty() && !(p.missing && p.editor.commands.len() == 1 && (p.editor.commands[0] == RECREATE || p.editor.commands[0] == SAVE_AS)) {
             p.editor.commands.clear()
+            p.editor.allow_autosave = false
             p.editor.at = .None
             p.tell("Unlock review to edit this file.")
         }
         if !p.selected && !p.editor.active { continue }
-        if !p.editor.active && !p.editor.commands.is_empty() {
-            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); continue } }
+        if !p.editor.active && (!p.editor.commands.is_empty() || p.pending_restore is .Some(_)) {
+            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); p.editor.allow_autosave = false; p.pending_restore = .None; continue } }
         }
         if !p.editor.active { continue }
         if p.editor.client != 0 { p.paused_tail = false }
@@ -279,12 +294,53 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
 fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, now: u64) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
     let _ = s.poll(io, now, o.settings.prefs.autosave && !p.locked && !p.editor.closing && !p.closing)
+    let prev_id = p.identity.clone()
     p.missing = s.missing
+    if s.missing { p.identity = .None }
+    else if s.identity() is .Some(id) {
+        p.identity = .Some(id)
+        p.resolved = s.resolved()
+        if p.identity != prev_id && p.path != "" { Mac.watch(p.id.to_i32(), p.path) }
+    }
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     if std.mem.take(mut p.editor.jump) is .Some(jump) {
         if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
             p.editor.source.folds.clear()
             p.select(mut s,jump.0,false)
+        }
+    }
+    if std.mem.take(mut p.pending_restore) is .Some(rem) {
+        if !p.locked && p.editor.marked.at == ui.MAC_NONE {
+            let cur_len = s.text().len()
+            let cur_hash = content_hash(s.text())
+            let ok = rem.can_restore && !rem.restore_text.is_empty() &&
+                rem.replace_from <= rem.replace_to && rem.replace_to <= cur_len &&
+                cur_len == p.changes_len && cur_hash == p.changes_hash &&
+                s.text().bytes(rem.replace_from, rem.replace_to) == std.bytes.of_str(rem.expected_text)
+            if !ok {
+                p.tell("Text changed since this removal.")
+            } else {
+                let old = s.snapshot()
+                defer old.close()
+                let edit = session.Action.Edit {
+                    changes: [text.Change { from: rem.replace_from, to: rem.replace_to, text: rem.restore_text.clone() }]
+                    kind: .Other
+                    after: .Some(text.Selection.caret(rem.replace_from + rem.restore_text.len()))
+                }
+                if (try s.apply(move edit, now)) is .Ok(.Some(u)) {
+                    p.changed(s, old.text(), u)
+                    p.changes = page.ChangesOnDisk {}
+                    p.page.changed = .None
+                    p.page.marks.clear()
+                    p.page.word_marks.clear()
+                    p.page.removals.clear()
+                    p.page.mark_index = .None
+                    p.removal_popup = .None
+                    p.changes_hash = 0
+                    p.changes_len = 0
+                    p.tell("Restored removed text.")
+                }
+            }
         }
     }
     let commands = std.mem.take(mut p.editor.commands)
@@ -364,8 +420,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 let _ = s.save(io,now,"")
                 continue
             }
-            if o.headless { continue }
-            let (path, existing) = save_name(if s.path == "" { o.guard.clone() } else { folder_of(s.path) }, suggestion(s.path,tag))
+            let (path, existing) = choose_save_name(mut o, save_folder(s.path, o.last_folder, o.home, o.guard), suggestion(s.path, tag))
             if path == "" { continue }
             if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
             let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
@@ -384,12 +439,20 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                     continue
                 }
                 if s.alias(target) { p.tell("Choose a different file."); continue }
-                if Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); continue }
+                if !o.headless && Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); continue }
                 request.approved = .Some(move target)
             }
             if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
-        } else if p.editor.client != 0 { p.edit_command(mut s, mut o, tag, now) }
+        } else if p.editor.client != 0 {
+            let rev = s.rev()
+            p.edit_command(mut s, mut o, tag, now)
+            if tag == TASK && p.editor.allow_autosave {
+                p.editor.allow_autosave = false
+                if s.rev() != rev { s.allow_autosave() }
+            }
+        }
     }
+    p.editor.allow_autosave = false
     if s.saved() && s.path != "" { p.editor.authorized = true }
     if s.failure == .Some(.Busy) && !s.failed_destination() && p.check_at == 0 && !s.checking {
         p.check_at = (now + 150)*1_000_000
@@ -403,16 +466,28 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         if p.editor.draft == "" || s.saved() { s.record_path() }
         p.editor.draft = ""
+        if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.") }
+        if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {
             p.page.room.folder = folder_of(s.path)
             p.page.forget_all()
             p.dirty = true
-            if p.path != "" { p.tell("Check relative links and images in the new folder.") }
+            if p.path != "" && has_relative_resources_in(s.tree(), s.text().bytes(0, s.text().len())) {
+                p.tell("Check relative links and images in the new folder.")
+            }
         }
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
         p.page.marks.clear()
+        p.page.word_marks.clear()
+        p.page.removals.clear()
         p.page.mark_index = .None
+        p.removal_popup = .None
+        p.git_compare = false
+        p.git_reason = ""
+        p.git_last_good = .None
+        p.git_head_stamp = ""
+        p.git_watch = .None
         if p.pinned {
             o.settings.pin(p.path,false)
             o.settings.pin(s.path,true)
@@ -431,10 +506,19 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if update is .Some(u) {
             p.changed(s, old.text(), u)
             if p.editor.client == 0 {
-                p.changes.accept(old.text(),s.text())
+                p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree()))
+                if p.changes.span is .Some(_) {
+                    p.changes_seen_since = 0
+                    p.changes_seen_ready = false
+                }
                 p.page.changed = p.changes.span
                 p.page.marks = std.mem.take(mut p.changes.marks)
+                p.page.word_marks = std.mem.take(mut p.changes.word_marks)
+                p.page.removals = std.mem.take(mut p.changes.removals)
+                p.changes_hash = content_hash(s.text())
+                p.changes_len = s.text().len()
                 p.page.mark_index = .None
+                p.removal_popup = .None
                 if p.following { p.jump(true) }
                 else {
                     let at = moved_place(old.text(),s.text(),place.0)
@@ -449,12 +533,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
     }
     p.missing = s.missing
+    if s.missing { p.identity = .None }
+    else if s.identity() is .Some(id) { p.identity = .Some(id); p.resolved = s.resolved() }
     if p.editor.search && p.editor.search_rev!=s.rev() && p.editor.marked.at==ui.MAC_NONE &&
         p.editor.recount.ready(s.rev(),now) { p.find_source(mut s,76,now) }
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
-    let words = if p.editor.client == 0 && p.editor.clean && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
+    let words = if p.editor.client == 0 && p.editor.clean && !s.read_only() && s.notice == (store.Notice {}) { "" } else { status(s, io, now) }
     if words != p.editor.status { p.editor.status = words; p.dirty = true }
     if p.closing || p.editor.closing {
         if p.editor.waiting && !s.only_checking(now) {
@@ -479,9 +565,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             } else if s.failure is .Some(e) {
                 p.tell(session.reason(e))
                 if !o.headless {
+                    let rev = s.rev()
                     let choice = Mac.save_problem(s.path,session.reason(e),if s.missing { 1 } else { 0 })
                     if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
-                        io.seal_revision(s,.Some(s.rev())) catch { err => { p.tell(session.reason(err)); return 50 } }
+                        io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
                         p.closing = true
                         o.quitting = quitting
                         return 0

@@ -326,6 +326,18 @@ test "outside BOM alone is undoable and a stale merge cannot replace later typin
             assert !s.text().file().bom && !s.saved()
             let _ = s.apply(.Redo, 3)?
             assert s.text().file().bom && s.saved()
+            // Line-ending-only disk reload updates bytes cleanly and is undoable.
+            std.sys.write_text(path, "﻿a\r\nb\r\nc")?
+            assert s.check_disk(w)
+            assert s.outside(w, 3, true)? is .Some(_) && s.saved() && s.text().bytes(0, 100) == std.bytes.of_str("a\r\nb\r\nc")
+            let _ = s.apply(.Undo, 3)?
+            assert !s.saved() && s.text().bytes(0, 100) == std.bytes.of_str("a\nb\nc")
+            let _ = s.apply(.Redo, 3)?
+            assert s.saved() && s.text().bytes(0, 100) == std.bytes.of_str("a\r\nb\r\nc")
+            // Restore LF version before the stale-merge test below.
+            std.sys.write_text(path, "﻿a\nb\nc")?
+            assert s.check_disk(w)
+            assert s.outside(w, 3, true)? is .Some(_) && s.saved() && s.text().bytes(0, 100) == std.bytes.of_str("a\nb\nc")
             std.sys.write_text(path, "a\nb\ncat")?
             assert s.check_disk(w)
             let _ = s.insert("x", .Typing, 4)?
