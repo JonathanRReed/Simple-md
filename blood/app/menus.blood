@@ -233,7 +233,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(RELOAD, "Reload", "r", CMD)
     book.item(COPY_PATH, "Copy Path", "", 0)
     book.item(RELATIVE_PATH, "Copy Relative Path", "", 0)
-    book.item(REVEAL, "Show in Finder", "", 0)
+    book.item(REVEAL, if os==1 { "Show in Finder" } else if os==2 { "Show in File Explorer" } else { "Show in Folder" }, "", 0)
     book.menu("Edit", 2, 0)
     if editable {
         book.item(UNDO, "Undo", "z", CMD)
