@@ -26,6 +26,7 @@ extern int smd_metadata(int fd, const char *s, size_t n, const Identity *expecte
 extern int smd_private(const char *s, size_t n);
 extern int smd_lock_dir(const char *s, size_t n);
 extern int smd_unlock_dir(int fd);
+extern int64_t smd_realpath(const char *s, size_t n, char *out, size_t cap);
 extern int64_t smd_git_run(
     const char *prog, size_t prog_n,
     const char *cwd, size_t cwd_n,
@@ -626,12 +627,34 @@ static int test_git_ignores_cwd_and_note_folder(void) {
     int64_t bad_rc = smd_git_run("git.cmd", 7, dir_u8, strlen(dir_u8), args, sizeof(args) - 1,
                                  2000, sizeof(out) - 1, out, sizeof(out) - 1, err, sizeof(err) - 1, &err_len);
 
+    // Drive root realpath must succeed (\\?\C:\ has length 7).
+    char root_real[64] = {0};
+    int64_t root_rc = smd_realpath("C:/", 3, root_real, sizeof root_real);
+
+    // Over-32 caller arguments must fail (-8) rather than silently truncate.
+    char many_args[128];
+    size_t many_len = 0;
+    for (int i = 0; i < 33; i++) {
+        many_args[many_len++] = 'a';
+        many_args[many_len++] = '\0';
+    }
+    int64_t many_rc = smd_git_run("C:/Windows/System32/cmd.exe", 27, dir_u8, strlen(dir_u8),
+                                  many_args, many_len, 2000, sizeof(out) - 1, out, sizeof(out) - 1,
+                                  err, sizeof(err) - 1, &err_len);
+
+    // NULL output buffer with nonzero capacity must be rejected safely (-8).
+    int64_t null_rc = smd_git_run("git", 3, dir_u8, strlen(dir_u8), args, sizeof(args) - 1,
+                                  2000, 16, NULL, 16, err, sizeof(err) - 1, &err_len);
+
     DeleteFileW(fake_exe);
     DeleteFileW(fake_cmd);
     RemoveDirectoryW(dir);
 
-    if (bad_rc != -8) {
-        fprintf(stderr, "FAIL git_ignores_cwd: bad_rc=%lld (want -8)\n", (long long)bad_rc);
+    if (bad_rc != -8 || root_rc != 3 || strncmp(root_real, "C:/", 3) != 0 ||
+        many_rc != -8 || null_rc != -8) {
+        fprintf(stderr, "FAIL git_ignores_cwd: bad_rc=%lld root_rc=%lld(%.*s) many_rc=%lld null_rc=%lld\n",
+                (long long)bad_rc, (long long)root_rc, (int)(root_rc > 0 ? root_rc : 0), root_real,
+                (long long)many_rc, (long long)null_rc);
         return 1;
     }
     if (running_under_wine()) {

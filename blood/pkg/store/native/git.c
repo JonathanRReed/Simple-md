@@ -21,7 +21,7 @@ static int64_t git_mono_ms(void) {
 }
 
 static int copy_cstr(char *dst, size_t cap, const char *s, size_t n) {
-    if (!n || n >= cap || memchr(s, 0, n)) return 0;
+    if (!s || !n || n >= cap || memchr(s, 0, n)) return 0;
     memcpy(dst, s, n);
     dst[n] = 0;
     return 1;
@@ -101,13 +101,14 @@ int64_t smd_git_run(
 ) {
     char prog_buf[PATH_MAX], exec_buf[PATH_MAX], cwd_buf[PATH_MAX];
     if (err_len_out) *err_len_out = 0;
+    if ((!out && out_cap) || (!err_out && err_cap) || (!args_nul && args_len)) return -8;
     if (!copy_cstr(prog_buf, sizeof prog_buf, prog, prog_n)) return -8;
     if (!copy_cstr(cwd_buf, sizeof cwd_buf, cwd, cwd_n)) return -8;
     int bin_rc = resolve_git_bin(prog_buf, exec_buf, sizeof exec_buf);
     if (bin_rc < 0) return bin_rc;
     if (max_bytes > out_cap) max_bytes = out_cap;
 
-    // Parse NUL-delimited caller args (up to 32).
+    // Parse NUL-delimited caller args (up to 32; refuse truncation).
     const char *extra[32];
     size_t extra_n = 0;
     char *args_copy = NULL;
@@ -117,7 +118,8 @@ int64_t smd_git_run(
         memcpy(args_copy, args_nul, args_len);
         args_copy[args_len] = 0;
         size_t i = 0;
-        while (i < args_len && extra_n < 32) {
+        while (i < args_len) {
+            if (extra_n >= 32) { free(args_copy); return -8; }
             extra[extra_n++] = args_copy + i;
             size_t step = strnlen(args_copy + i, args_len - i);
             i += step + 1;
