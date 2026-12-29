@@ -2,6 +2,7 @@
 # The prefix must give way to the whole file, its saved place or a late binary error.
 set -eu
 tmp=$(mktemp -d)
+if command -v cygpath >/dev/null; then tmp=$(cygpath -m "$tmp"); fi
 trap 'rm -rf "$tmp"' EXIT
 export SIMPLEMD_BLOOD_HOME="$tmp/settings"
 mkdir "$SIMPLEMD_BLOOD_HOME"
@@ -9,10 +10,11 @@ python3 - "$tmp" <<'PY'
 import sys
 from pathlib import Path
 d = Path(sys.argv[1])
+state_path = d.as_posix()
 body = "Line of ordinary text.\n\n" * 22000
-(d/"note.md").write_text(body + "lastword\n")
-(d/"binary.md").write_text(body + "\x00")
-(d/"settings/state").write_text(f"recent = {len(body)} 0 {d}/note.md\n")
+(d/"note.md").write_text(body + "lastword\n",newline="")
+(d/"binary.md").write_text(body + "\x00",newline="")
+(d/"settings/state").write_text(f"recent = {len(body)} 0 {state_path}/note.md\n")
 PY
 cat > "$tmp/steps" <<STEPS
 open $tmp/note.md

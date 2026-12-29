@@ -4,7 +4,7 @@ namespace app
 const SHARE_FILE:i32=310
 
 fn Pane.can_share(p:Pane) -> bool {
-    !p.split.routing && p.ready && !p.part && !p.missing && p.path.starts_with("/") && (!p.editor.active ||
+    !p.split.routing && p.ready && !p.part && !p.missing && page.absolute(p.path) && (!p.editor.active ||
         (!p.editor.edited && p.editor.marked.at==ui.MAC_NONE && p.editor.recovery.is_empty()))
 }
 
@@ -87,7 +87,7 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
         }
         return
     }
-    if !path.starts_with("/") { return }
+    if !page.absolute(path) { return }
     if tag==REVEAL_IMAGE {
         if o.testing || o.headless { o.copied="reveal $path" }
         else { Mac.reveal(path) }
@@ -109,7 +109,7 @@ fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
     if checked_note(folder,link) is .Some(_) { return .Follow }
     let (file,_)=cut(link,35)
     let raw=unescaped(file)
-    if !folder.starts_with("/") || raw=="" || raw.starts_with("/") || raw.contains(":") || raw.contains("\\") { return .Blocked }
+    if !page.absolute(folder) || raw=="" || raw.starts_with("/") || raw.contains(":") || raw.contains("\\") { return .Blocked }
     let base=page.Shaper.real_folder(folder)
     if base=="" || base=="/" { return .Blocked }
     let (project,_)=page.Shaper.picture_root(base)
@@ -118,7 +118,7 @@ fn menu_target(folder:str, link:str) -> MenuTarget needs { Mac,page.Shaper } {
     let relative=project_path(sub,raw) ?? { return .Blocked }
     let kind=Mac.context_target(root,relative)
     if kind==0 { return .Blocked }
-    .Reveal("$root/$relative")
+    .Reveal(page.joined(root,relative))
 }
 
 // An invalid link must not erase an already validated selection, spelling
@@ -144,8 +144,8 @@ fn Pane.media_items(p:Pane,mut o:Office,candidate:str,screen_x:f32,y:f32) needs 
         if !shot.at.holds(screen_x,y) || !shot.clip.holds(screen_x,y) || page.is_chart(shot.path) || !p.photos.loaded(shot.path) { continue }
         path=shot.path.clone()
         Mac.item(VIEW_IMAGE,"View Image","",0)
-        if path.starts_with("/") || path.starts_with("web:") { Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0) }
-        if path.starts_with("/") { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
+        if page.absolute(path) || path.starts_with("web:") { Mac.item(IMAGE_ADDRESS,"Copy Image Address","",0) }
+        if page.absolute(path) { Mac.item(REVEAL_IMAGE,"Reveal in Finder","",0) }
         break
     }
     o.asked=(p.reader_id(),link,path,screen_x,y)

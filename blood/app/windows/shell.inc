@@ -4,17 +4,9 @@
 #include <imm.h>
 static const wchar_t pictures[] = L"Images\0*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg;*.avif\0";
 static const wchar_t documents[] = L"Markdown and text\0*.md;*.mdx;*.markdown;*.mdown;*.mkd;*.txt\0All files\0*.*\0";
-// The Blood desk uses slash paths on the current volume. Never drop the
-// letter from a different drive or allow a path to turn into a UNC name.
 static string slash(wstring path) {
-    wchar_t cwd[32768];
-    auto n = GetCurrentDirectoryW(32768, cwd);
-    if (n < 3 || n >= 32768 || path.size() <= 3 || path[1] != ':' || path[2] != '\\' ||
-        towupper(path[0]) != towupper(cwd[0])) return {};
-    std::replace(path.begin(), path.end(), L'\\', L'/');
-    path.erase(0, 2);
-    if (!local(path)) return {};
-    auto text = utf8(path.data(), path.size());
+    path = drive_name(std::move(path));
+    auto text = utf8(path.data(),path.size());
     return text.size() <= 8192 ? text : "";
 }
 static string choose_file(const wchar_t *filter, const wchar_t *ext = nullptr) {
@@ -30,7 +22,7 @@ static string choose_file(const wchar_t *filter, const wchar_t *ext = nullptr) {
     if (!(ext ? GetSaveFileNameW(&picker) : GetOpenFileNameW(&picker))) return {};
     auto path = slash(name.data());
     if (path.empty())
-        MessageBoxW(picker.hwndOwner, L"Choose a file on the drive where you started SimpleMD Blood.", L"SimpleMD Blood", MB_OK);
+        MessageBoxW(picker.hwndOwner, L"Choose a file on a local drive. Network shares are not supported.", L"SimpleMD Blood", MB_OK);
     return path;
 }
 static void dropped(HDROP drop, u64 host) {
@@ -39,8 +31,9 @@ static void dropped(HDROP drop, u64 host) {
     for (UINT i = 0; i < count; ++i) {
         if (!DragQueryFileW(drop, i, path.data(), path.size())) continue;
         auto name = slash(path.data());
+        if (name.empty()) continue;
         DWORD flags = GetFileAttributesW(path.data());
-        if (name.empty() || flags == INVALID_FILE_ATTRIBUTES || flags & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        if (flags == INVALID_FILE_ATTRIBUTES || flags & FILE_ATTRIBUTE_REPARSE_POINT) continue;
         int kind = flags & FILE_ATTRIBUTE_DIRECTORY ? 1 :
             PathMatchSpecW(path.data(), pictures + 7) ? 2 : 0;
         post(8, kind, host, name);
@@ -162,8 +155,9 @@ extern "C" u64 blood_ui_set_ime_cursor(u64 host, const UiImeCursor *cursor, u64 
 static string board_file;
 extern "C" u32 sm_allowed(const u8 *, size_t, const u8 *, size_t);
 extern "C" u32 sm_test_image(const u8 *p, size_t n, u32 dialog) {
-    auto guard = getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
-    if (!offscreen || !guard || !sm_allowed((const u8 *)guard, strlen(guard), p, n)) return 0;
+    auto wguard = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+    auto guard = utf8(wguard.data(), wguard.size());
+    if (!offscreen || guard.empty() || !sm_allowed((const u8 *)guard.data(), guard.size(), p, n)) return 0;
     (dialog ? panel : board_file).assign((const char *)p, n);
     return 1;
 }
@@ -247,7 +241,8 @@ extern "C" u64 sm_prepare_drag(const u8 *, size_t, u32 html, u8 *out, size_t cap
     html_panel = html;
     if (sm_output_proof()) {
         static unsigned count;
-        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        auto wfolder = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+        string folder = utf8(wfolder.data(), wfolder.size());
         return copy_bytes(folder+"/prepared"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++count)+(html?".html":".pdf"),out,cap);
     }
     return copy_bytes(html ? "Export.html" : "Export.pdf", out, cap);
@@ -256,7 +251,8 @@ extern "C" u64 sm_export_panel(const u8 *dir, size_t n, const u8 *file, size_t m
     if (sm_output_proof()) {
         static unsigned calls;
         fprintf(stderr,"prepared: %.*s in %.*s filter %s\n",int(m),file,int(n),dir,html_panel?"public.html":"com.adobe.pdf");
-        string folder=getenv("SIMPLEMD_BLOOD_EDIT_ONLY");
+        auto wfolder = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
+        string folder = utf8(wfolder.data(), wfolder.size());
         return copy_bytes(folder+"/result"+std::to_string(++calls)+(html_panel?".html":".pdf"),out,cap);
     }
     auto path = html_panel ? choose_file(L"HTML\0*.html\0", L"html") : choose_file(L"PDF\0*.pdf\0", L"pdf");

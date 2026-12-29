@@ -48,13 +48,13 @@ static vector<u8> load_image(const wstring &path, bool &blocked) {
         return picture_bytes(path,id);
     }
     if (!local(path)) return {};
-    auto parent = directory(path.substr(0, path.rfind('/')));
+    auto parent = directory(parent_of(path));
     if (parent.empty()) {
         auto error = GetLastError();
         blocked = error != ERROR_PATH_NOT_FOUND && error != ERROR_FILE_NOT_FOUND;
         return {};
     }
-    if (parent.substr(2) != path.substr(0, path.rfind('/'))) return {};
+    if (parent != parent_of(path)) return {};
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
@@ -66,7 +66,7 @@ static vector<u8> load_image(const wstring &path, bool &blocked) {
     vector<u8> data;
     if (GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h, &info) &&
         !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
-        final_path(h) == parent.substr(0, 2) + path) {
+        final_path(h,path) == path) {
         blocked = info.nFileSizeHigh || info.nFileSizeLow > input_limit;
         if (!blocked && info.nFileSizeLow) {
             data.resize(info.nFileSizeLow);
@@ -170,14 +170,14 @@ struct Parents {
         if (h == INVALID_HANDLE_VALUE) return false;
         pins.push_back(h);
         BY_HANDLE_FILE_INFORMATION info;
-        auto real = final_path(h);
+        auto real = final_path(h,name);
         return GetFileInformationByHandle(h, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-               !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && real.size() > 2 && real.substr(2) == name;
+               !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && real == name;
     }
 };
 extern "C" u32 sm_asset(const u8 *root, size_t n, const u8 *relative, size_t m, const u8 *data, size_t len) {
     auto dir = wide(root, n), file = wide(relative, m);
-    if (!local(dir) || !local(L"/" + file) || !len || len > input_limit) return 0;
+    if (!local(dir) || !relative_name(file) || !len || len > input_limit) return 0;
     auto ext = file.rfind('.');
     if (ext == wstring::npos || (file.substr(ext) != L".png" && file.substr(ext) != L".jpg" &&
         file.substr(ext) != L".jpeg" && file.substr(ext) != L".gif")) return 0;

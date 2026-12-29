@@ -620,7 +620,7 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
 }
 
 fn allowed(o: Office, path: str) -> bool needs { Mac } {
-    if !path.starts_with("/") || path.starts_with("${o.logs}/") { return false }
+    if !page.absolute(path) || path.starts_with("${o.logs}/") { return false }
     if o.guard == "" { return o.logs != "" && !o.headless && !o.testing }
     Mac.allowed(o.guard,path) != 0
 }

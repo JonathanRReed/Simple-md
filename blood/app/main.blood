@@ -29,6 +29,17 @@ priv fn render_job(args: [str]) -> Option<RenderJob> {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, ui.WindowHost, mactext.Native, ChartInk, mactext.Pixels, mactext.CoreText } {
+        if std.os.target_os()==2u8 {
+            provide { Mac } {
+                if std.sys.Env.var("SIMPLEMD_BLOOD_EDIT_ONLY") is .Some(raw) {
+                    let guard=local_path(raw)
+                    if guard=="" || Mac.allowed(guard,"$guard/probe")==0 {
+                        return diagnostic("The edit folder must be an existing folder on a local drive.",1)
+                    }
+                }
+                if profile_path()=="" { return diagnostic("Choose a settings folder on a local drive.",1) }
+            }
+        }
         let args = std.os.args()
         let first = if args.len() > 0 { args[0].clone() } else { "" }
         if first == "--journal-probe" || first == "--journal-read" {
@@ -41,7 +52,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         if first == "--headless-render" && args.len() >= 4 && (args[3] == "--pdf" || args[3] == "--html") {
             provide { Bell, Mac, store.Native, store.Mac } {
-                return render_output(args[1],args[2],args[3] == "--html")?
+                return render_output(input_path(args[1]),input_path(args[2]),args[3] == "--html")?
             }
         }
         if first == "--headless-render" {
@@ -49,7 +60,14 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 std.sys.Stdio.eprintln("simplemd-blood --headless-render IN OUT [--width N] [--height N] [--theme light|dark] [--scroll N] [--zoom N]")
                 return 1
             }
-            provide { Bell } { return render_page(job)? }
+            provide { Bell, Mac } {
+                job.file = input_path(job.file)
+                job.out = input_path(job.out)
+                if job.beside != "" { job.beside = input_path(job.beside) }
+                if job.previous != "" { job.previous = input_path(job.previous) }
+                for i in 0..job.tabs.len() { job.tabs[i] = input_path(job.tabs[i]) }
+                return render_page(job)?
+            }
         }
         let steps: Option<str> = .None
         let window = first == "--window-drive"
@@ -77,10 +95,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             }
             let start = if steps is .None { 0u64 } else { 2u64 }
             if (mode == 0 || first=="--background" || first=="--new-window") && args.len() > start {
-                let buf: [u8;4096] = [0;4096]
-                let n = Mac.cwd(mut buf)
-                if n == 0 { return diagnostic("Cannot read working directory",1) }
-                let here = std.text.from_utf8_lossy(buf[0..n])
+                let here=host_directory()
+                if here=="" { return diagnostic("Cannot read working directory",1) }
                 if start==0 && first=="--install-command" { return install_command(args,here) }
                 if start == 0 && first == "export" {
                     let job = Export {}
@@ -111,7 +127,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
     let news: std.sync.Channel<News> = std.sync.Channel.new(0)
     let code: u8 = 0
     let io = session.Pool.new()
-    let guard = std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? ""
+    let guard = local_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_EDIT_ONLY") ?? "")
     scope {
         let one = fork { work(jobs, news) }
         let settings = read_settings()
@@ -124,7 +140,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             d.office.associations.native=true
             d.office.associations.clock=.Some(ui.WindowHost.now_ns()/1_000_000)
         }
-        d.office.home=std.sys.Env.var_non_empty("HOME") ?? ""
+        d.office.home=home_path()
         if !d.office.settings.imported && d.office.settings.issue=="" &&
             std.sys.Env.var_non_empty("SMD_USER_DATA").is_none() && (d.office.associations.native ||
             (d.office.headless && guard.ends_with("/import-proof") && guard==d.office.home)) {
@@ -135,15 +151,15 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         }
         // Drives only edit disposable inputs. A normal launch authorizes
         // documents opened by the user and explicit panel destinations.
-        if guard.starts_with("/") && guard != "/" {
+        if page.absolute(guard) && guard != "/" {
             d.office.guard = guard.clone()
             if d.office.headless {
-                let first=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_OPEN") ?? ""
-                let during=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_DURING_OPEN") ?? ""
+                let first=local_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_OPEN") ?? "")
+                let during=local_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_TEST_DURING_OPEN") ?? "")
                 if first!="" && Mac.allowed(guard,first)!=0 && (during=="" || Mac.allowed(guard,during)!=0) {
                     Mac.test_open(first,during)
                 }
-                d.office.held_pin=std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOLD_PIN") ?? ""
+                d.office.held_pin=local_path(std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_HOLD_PIN") ?? "")
             }
             d.office.logs = "$guard/.drafts"
         } else if steps is .None && guard == "" {
@@ -154,7 +170,7 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         let hidden=(launch.background || login) && !launch.new_window && launch.files.is_empty() && launch.stdin_name==""
         d.office.background=hidden
         if hidden && steps is .None { Mac.background(1) }
-        if steps is .None || (window && std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_RESTORE") is .Some(_)) {
+        if steps is .None || std.sys.Env.var_non_empty("SIMPLEMD_BLOOD_RESTORE") is .Some(_) {
             let folder = d.office.settings.journal_dir()
             if folder != "" {
                 d.office.tab_file = "${folder_of(folder)}/tabs"

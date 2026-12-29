@@ -17,13 +17,20 @@ with tempfile.TemporaryDirectory() as tmp:
     south=root/"South.md"
     south.write_text("South")
     running=[]
+    win = sys.platform == "win32"
+    interrupt = signal.CTRL_BREAK_EVENT if win else signal.SIGINT
+    if win:
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        if not kernel.GetConsoleCP():
+            assert kernel.AllocConsole()
     def start(name,steps,*args):
         script=root/name
         script.write_text("\n".join(steps))
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"home"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
                  SIMPLEMD_BLOOD_DRAW="cpu",SIMPLEMD_BLOOD_CALLER_TEST="1")
         p=subprocess.Popen([exe,"--headless-drive",script,*args],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE,env=env)
+                           stderr=subprocess.PIPE,env=env,creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if win else 0)
         running.append(p)
         return p
     def until(p,path):
@@ -52,7 +59,7 @@ with tempfile.TemporaryDirectory() as tmp:
         clients=[start("peer"+str(i),["unexpected-second-reader"],"--wait",file) for i,file in enumerate([note,note,south])]
         time.sleep(.3)
         assert all(p.poll() is None for p in [held,*clients])
-        clients[0].send_signal(signal.SIGINT)
+        clients[0].send_signal(interrupt)
         assert clients[0].wait(timeout=2)==1
         assert all(p.poll() is None for p in [held,*clients[1:]])
         done.touch()
@@ -85,7 +92,7 @@ with tempfile.TemporaryDirectory() as tmp:
         peer=start("same",["unexpected-second-reader"],"--wait",note)
         time.sleep(.2)
         assert owner.poll() is None and peer.poll() is None
-        owner.send_signal(signal.SIGINT)
+        owner.send_signal(interrupt)
         assert owner.wait(timeout=2)==1 and peer.poll() is None
         done.touch()
         finished(peer)

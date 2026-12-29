@@ -19,9 +19,9 @@ with tempfile.TemporaryDirectory() as tmp:
     if "--before" in sys.argv:
         actions.append(f"shot {build}/paths-before.png")
     else:
-        actions+=["hints Trips/East|Trips/West",f"shot {build}/paths-after.png","key 63233 0",
+        actions+=["hints Trips/East|Trips/West".replace("/",os.sep),f"shot {build}/paths-after.png","key 63233 0",
                   f"shot {build}/paths-next.png","key 13 0","source-bytes West","menu 35","type East pier","choices West pier.md",
-                  "hints Trips/East",f"shot {build}/paths-filter.png","key 13 0","source-bytes East"]
+                  "hints Trips/East".replace("/",os.sep),f"shot {build}/paths-filter.png","key 13 0","source-bytes East"]
     steps=root/"steps"
     steps.write_text("\n".join(actions))
     result=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,

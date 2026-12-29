@@ -196,6 +196,7 @@ fn Picker.filter(mut p: Picker) {
     p.selected = 0
     p.rows.clear()
     let q = p.query.trim().lower()
+    if std.os.target_os()==2u8 && p.kind==QUICK { q=q.replace("\\","/") }
     let tokens=q.split(" ")
     let scores: Vec<u64> = []
     for x in p.items {
@@ -303,7 +304,9 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         }
         picker.commands(d.office.logs != "",state)
     } else if kind == SORT_TABLE {
-        let table = d.panes[k].page.table_choice() ?? { return }
+        let p: view Pane = d.panes[k]
+        let reader: view page.Page = if p.split.focused { p.split.right[0] } else { p.page }
+        let table = reader.table_choice() ?? { return }
         if table.labels.is_empty() { return }
         for i in 0..table.labels.len() {
             picker.items.push(Choice { title: table.labels[i].clone(), hint: "Column ${i+1}", at: table.at })
@@ -476,6 +479,12 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
             if row < picker.rows.len() {
+                if picker.kind==TAB_LIST && ev.kind==4 && (ev.mods>>16)&3==2 {
+                    let target=picker.items[picker.rows[row]].host
+                    d.panes[k].picker=move picker
+                    if d.pane_of(target,0) is .Some(j) { d.close_tab(j) }
+                    return
+                }
                 if picker.selected!=row { d.panes[k].dirty=true }
                 picker.selected=row
                 picker.scope_focus=false
@@ -529,8 +538,11 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
                 d.panes[k].page.navigate(papers[i].syntax(),content,d.panes[k].page.display_place(item.at),12.0)
             }
         } else if picker.kind == SORT_TABLE {
+            let right = d.panes[k].split.focused
+            if right { d.panes[k].swap_reader() }
             d.panes[k].page.cycle(page.Column { at: item.at, index: picker.rows[picker.selected] })
-            if d.panes[k].find.open && !d.panes[k].split.focused { d.panes[k].look_for() }
+            if d.panes[k].find.open { d.panes[k].look_for() }
+            if right { d.panes[k].swap_reader() }
         } else if item.setting != 0 { d.office.settings.prefs.select(item.setting,item.at) }
         else if item.tag != 0 {
             if item.tag==LOAD_PICTURES && (picker.revision!=d.panes[k].revision || item.title!=d.panes[k].web.action) { return }
@@ -620,7 +632,8 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let active=if p.kind==TAB_LIST { id!=0 && item.host==id } else { p.docked && current==item.path }
         let focus=i==p.selected && p.focus && !p.scope_focus
         let pressed=p.tab_drag.source!=0 && p.tab_drag.source==item.host
-        s.row_state(t,row,r,active || (!p.docked && focus),focus,p.hot_y==y,pressed)
+        // The tab sidebar draws its moving focus outline after all the rows.
+        s.row_state(t,row,r,active || (!p.docked && focus),focus && p.kind!=TAB_LIST,p.hot_y==y,pressed)
         let right = r.x+r.w-18.0
         let hint = if p.kind == SIBLINGS || item.hint=="" || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
@@ -737,7 +750,7 @@ fn quick_parent(path:str,roots:[str],home:str="") -> str {
             units+=if ch.to_u64()>65535 { 2 } else { 1 }
             if units<=30 { prefix.push_char(ch) }
         }
-        if units<=66 { return label.clone() }
+        if units<=66 { return display_path(label.clone()) }
         let end=label.len()
         let left=36u64
         while end>0 && left!=0 {
@@ -748,11 +761,11 @@ fn quick_parent(path:str,roots:[str],home:str="") -> str {
             end=at
             left-=size
         }
-        return "${prefix}…${label[end..label.len()]}"
+        return display_path("${prefix}…${label[end..label.len()]}")
     }
-    if home.starts_with("/") && home!="/" {
+    if page.absolute(home) && home!="/" {
         if folder==home { return "~" }
-        if folder.starts_with("$home/") { return "~${folder[home.len()..folder.len()]}" }
+        if folder.starts_with("$home/") { return display_path("~${folder[home.len()..folder.len()]}") }
     }
     name_of(folder)
 }

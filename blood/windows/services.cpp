@@ -62,7 +62,8 @@ static wstring read_value(const wstring &key,const wchar_t *name) {
     return value;
 }
 int main() {
-    assert(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version"));
+    bool wine=GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"wine_get_version")!=nullptr;
+    assert(wine || getenv("SIMPLEMD_BLOOD_TEST_SERVICES"));
     HKEY scratch;
     DWORD created;
     auto root=L"Software\\SimpleMDBloodTest-"+std::to_wstring(GetCurrentProcessId());
@@ -83,7 +84,7 @@ int main() {
     sm_service_notice((const u8 *)"Hello",5);
     assert(notifications==1);
     assert(SUCCEEDED(CoInitialize(nullptr)));
-    auto file=executable().substr(2);
+    auto file=executable();
     std::replace(file.begin(),file.end(),wchar_t(92),L'/');
     auto path=utf8(file.data(),file.size());
     for (int pass=0;pass<2;pass++) {

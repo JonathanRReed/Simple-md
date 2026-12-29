@@ -36,7 +36,7 @@ quit?
     run = subprocess.run([exe,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=40)
     output = run.stderr
     assert run.returncode == 0, output
-    assert f"copied [{path}]" in output and "copied [notes/Night sky.md]" in output, output
+    assert f"copied [{path}]" in output and f"copied [{path.relative_to(root/'repo')}]" in output, output
     assert "outside a Git repository" in output
     assert output.count("review locked true") == len(blocked), output
     assert output.count("Unlock review to edit this file.") == len(blocked)

@@ -24,18 +24,24 @@ priv fn url_text(raw: str, query: bool) -> Option<str> {
     value
 }
 
-fn local_url(arg: str) -> Option<str> {
+fn local_url(arg: str, here: str) -> Option<str> {
     let lower=arg.lower()
     if !lower.starts_with("file:/") || arg.contains("?") || arg.contains("#") { return .None }
     let start:u64=if lower.starts_with("file://localhost/") { 16 } else if lower.starts_with("file:///") { 7 } else { 5 }
-    let path=url_text(arg[start..arg.len()],false) ?? { return .None }
-    if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") { return .None }
+    let raw=url_text(arg[start..arg.len()],false) ?? { return .None }
+    if !raw.starts_with("/") || raw.starts_with("//") || raw.contains("\\") { return .None }
+    let path=raw.clone()
+    if page.drive_path(here) {
+        path=raw[1..raw.len()].clone()
+        if !page.drive_path(path) || path[2..path.len()].contains(":") { return .None }
+        path=page.joined(here,path)
+    }
     let name=name_of(path)
     if name.contains(".") && !markdown_path(name) && !name.lower().ends_with(".txt") { return .None }
     .Some(path)
 }
 
-fn open_url(arg: str) -> Option<Opening> {
+fn open_url(arg: str, here: str) -> Option<Opening> {
     let (prefix,query)=cut(arg,'?')
     let scheme=prefix.lower()
     if (scheme!="simplemd://open" && scheme!="simplemd://open/" && scheme!="simplemd-blood://open" &&
@@ -46,7 +52,12 @@ fn open_url(arg: str) -> Option<Opening> {
         let key=url_text(name,true) ?? { return .None }
         let value=url_text(raw,true) ?? { return .None }
         if key=="path" && target.path=="" {
-            if !value.starts_with("/") || value.starts_with("//") || !markdown_path(value) || !path_fits(value) { return .None }
+            if page.drive_path(here) {
+                value=value.replace("\\","/")
+                if !page.drive_path(value) || value[2..value.len()].contains(":") { return .None }
+                value=page.joined(here,value)
+            } else if !value.starts_with("/") || value.starts_with("//") { return .None }
+            if !markdown_path(value) || !path_fits(value) { return .None }
             target.path=value
         } else if key=="line" && target.line==0 && target.slug=="" {
             if value=="" || value.starts_with("0") { return .None }
@@ -72,7 +83,7 @@ fn Desk.refuse_scheme(mut d:Desk,now:u64) needs { Mac,ui.WindowHost,page.Shaper 
 }
 
 fn Desk.open_scheme(mut d:Desk,url:str,now:u64) needs { Mac,ui.WindowHost,page.Shaper } {
-    let target=open_url(url) ?? { return d.refuse_scheme(now) }
+    let target=open_url(url,host_directory()) ?? { return d.refuse_scheme(now) }
     if d.office.scheme_requests.len()>=16 || ((d.office.headless || d.office.testing) &&
         (d.office.guard=="" || Mac.allowed(d.office.guard,target.path)==0)) { return d.refuse_scheme(now) }
     let ticket=d.office.next
@@ -86,7 +97,7 @@ fn Desk.scheme_reply(mut d:Desk,ticket:u64,file:str,papers:Vec<Paper>,jobs:std.s
         if d.office.scheme_requests[i].0!=ticket { continue }
         let (_,target)=d.office.scheme_requests.remove(i) ?? { return }
         if d.office.quitting { return }
-        if !file.starts_with("/") || !markdown_path(file) || file.contains("\n") || file.contains("\r") ||
+        if !page.absolute(file) || !markdown_path(file) || file.contains("\n") || file.contains("\r") ||
             ((d.office.headless || d.office.testing) && Mac.allowed(d.office.guard,file)==0) {
             return d.refuse_scheme(ui.WindowHost.now_ns()/1_000_000)
         }

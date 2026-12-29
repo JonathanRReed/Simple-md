@@ -4,6 +4,8 @@
 #define UNICODE
 #include <windows.h>
 #include <stdint.h>
+#include <cstdlib>
+#include <cwctype>
 #include <string>
 #include <vector>
 #include <map>
@@ -41,17 +43,51 @@ inline u64 copy_bytes(const string &s, u8 *out, u64 cap) {
     memcpy(out, s.data(), s.size());
     return s.size();
 }
-inline bool local(const wstring &s) {
-    return s.size() > 1 && s.size() <= 32767 && s[0] == '/' && s[1] != '/' &&
+inline bool relative_name(const wstring &s) {
+    return !s.empty() && s[0] != '/' && s.size() <= 32767 &&
            s.find_first_of(L"\\:*?\"<>|") == wstring::npos && s.find(L'\0') == wstring::npos;
 }
-inline wstring final_path(HANDLE h) {
+// Blood always passes a drive and forward slashes. Convert separators only
+// where a path enters through Win32 (dialogs, environment or a file handle).
+inline bool local(const wstring &s) {
+    return s.size() >= 3 && s.size() <= 32767 && s[0] >= 'A' && s[0] <= 'Z' &&
+           s[1] == ':' && s[2] == '/' && s.find_first_of(L"\\:*?\"<>|", 3) == wstring::npos &&
+           s.find(L'\0') == wstring::npos;
+}
+inline wstring drive_name(wstring path) {
+    std::replace(path.begin(),path.end(),L'\\',L'/');
+    if (!path.empty()) path[0]=towupper(path[0]);
+    return local(path) ? path : wstring{};
+}
+inline wstring environment_path(const wchar_t *name) {
+    auto raw = _wgetenv(name);
+    return raw && *raw ? drive_name(raw) : wstring{};
+}
+inline wstring parent_of(const wstring &file) {
+    auto pos = file.rfind('/');
+    return file.substr(0,pos == 2 ? 3 : pos);
+}
+inline wstring child_prefix(const wstring &folder) {
+    return folder.back() == '/' ? folder : folder + L"/";
+}
+inline wstring final_path(HANDLE h, const wstring &opened) {
     vector<wchar_t> path(32768);
     DWORD n = GetFinalPathNameByHandleW(h, path.data(), path.size(), FILE_NAME_NORMALIZED);
-    if (n <= 7 || n >= path.size() || path[5] != ':' || path[6] != '\\')
+    if (n < 7 || n >= path.size() || path[5] != ':' || path[6] != '\\')
         return {};
-    std::replace(path.begin(), path.begin() + n, L'\\', L'/');
-    return wstring(path.data() + 4, n - 4);
+    auto real = drive_name(wstring(path.data()+4,n-4));
+    if (real.empty() || !local(opened) || real[0] == opened[0]) return real;
+    // A SUBST handle can report the backing directory. Retain the alias
+    // only when the resolved file is actually below that drive's root.
+    auto drive = opened.substr(0,2);
+    if (QueryDosDeviceW(drive.c_str(),path.data(),path.size()) && !wcsncmp(path.data(),L"\\??\\",4)) {
+        auto base = drive_name(path.data()+4);
+        if (!base.empty() && !_wcsnicmp(real.c_str(),base.c_str(),base.size())) {
+            if (real.size()==base.size()) return drive + L"/";
+            if (real[base.size()]=='/') return drive + real.substr(base.size());
+        }
+    }
+    return real;
 }
 inline wstring directory(const wstring &s) {
     if (!local(s))
@@ -62,7 +98,7 @@ inline wstring directory(const wstring &s) {
         return {};
     BY_HANDLE_FILE_INFORMATION info;
     bool ok = GetFileInformationByHandle(h, &info) && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
-    auto dir = ok ? final_path(h) : wstring{};
+    auto dir = ok ? final_path(h,s) : wstring{};
     CloseHandle(h);
     return dir;
 }

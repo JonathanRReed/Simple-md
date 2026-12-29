@@ -1,13 +1,14 @@
 # SimpleMD Blood by platform
 
-Linux and the Windows build (tested **only under Wine 9 on Linux**) now save
-notes, keep private recovery journals, watch open files and handle outside
-changes through the shared `store` and `session` packages. Both packages are
-unsigned. Unpacking them leaves desktop settings alone. You can choose
-Launch at Login, Autosave and the default app in Settings. The editor opens
-at 860 by 700 points unless the profile has a saved size. Try two notes
-called Plan.md. The tab strip puts the different folder first, so you can
-still tell the tabs apart in a narrow window.
+Linux and the Windows build save notes, keep private recovery journals,
+watch open files and handle outside changes through the shared `store`
+and `session` packages. Saving on Windows has been verified under Wine 9
+on Linux; GitHub runs the Windows package on a Windows runner. Both
+packages are unsigned. Unpacking them leaves desktop settings alone. You
+can choose Launch at Login, Autosave and the default app in Settings. The
+editor opens at 860 by 700 points unless the profile has a saved size.
+Try two notes called Plan.md. The tab strip puts the different folder
+first, so you can still tell the tabs apart in a narrow window.
 
 ## Mac
 
@@ -61,6 +62,26 @@ desktop recent list. System dictionary lookup, automatic correction and the Mac 
 are unavailable. The tray, portal handoff to a mail app,
 assistive devices, real monitor changes and physical printing need checks
 on the intended desktop. No message went out.
+
+## Windows paths
+
+Keep the drive letter and use forward slashes in the app, including the
+paths in recents, pins and reopened tabs. For example, `D:/Notes/Plan.md`
+and `C:/Notes/Plan.md` are separate notes. Use `page.absolute(path)` to
+check a path and `page.joined(folder, path)` to resolve a relative link.
+The root of a drive is `D:/`. A parent step at the root stays there.
+
+At the Windows boundary, `local_path` accepts a full path and `display_path`
+uses backslashes for display and copying. A relative command argument
+starts in the caller's working directory. For old entries without a drive,
+`stored_path` uses the system drive only if the file exists there. Otherwise
+the app drops the entry. Network shares such as `//server/share` and
+drive-relative names such as `D:Plan.md` are unsupported.
+
+In `pkg/store/save.blood`, `folder("C:/note.md")` returns `C:/` for a file
+at the root of a drive, `import_image` does not double-count that slash,
+and journals always record and match full drive-qualified paths so a draft
+for `D:/a.md` never lands on `C:/a.md`.
 
 ## Windows under Wine
 

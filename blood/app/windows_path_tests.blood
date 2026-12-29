@@ -1,11 +1,26 @@
 namespace app
 
-test "Windows arguments cannot switch volumes or become network paths" {
-    assert absolute_path("C:/Docs","C:\\Work\\one.md")=="/Work/one.md"
-    assert absolute_path("C:/Docs","c:/Work/one.md")=="/Work/one.md"
-    assert absolute_path("C:/Docs","sub\\a.md")=="/Docs/sub/a.md"
-    assert absolute_path("C:/","a.md")=="/a.md"
-    assert absolute_path("C:/Docs","D:\\Work\\one.md")==""
+test "Windows drive paths keep the selected drive and never become network paths" {
+    assert absolute_path("C:/Docs","C:\\Work\\one.md")=="C:/Work/one.md"
+    assert absolute_path("C:/Docs","c:/Work/one.md")=="C:/Work/one.md"
+    assert absolute_path("C:/Docs","sub\\a.md")=="C:/Docs/sub/a.md"
+    assert absolute_path("C:/","a.md")=="C:/a.md"
+    assert absolute_path("C:/Docs","D:\\Work\\one.md")=="D:/Work/one.md"
+    assert absolute_path("C:/Docs","D:relative.md")==""
     assert absolute_path("C:/Docs","\\\\server\\work")==""
     assert absolute_path("/tmp","a\\b.md")=="/tmp/a\\b.md"
+    assert folder_of("D:/note.md")=="D:/" && name_of("D:/note.md")=="note.md"
+    assert page.joined("D:/Work","../../x.md")=="D:/x.md"
+    assert page.path_of("D:/Work","../a%20b.png")=="D:/a b.png"
+    assert !page.is_chart("D:/Work/photo.png") && !page.is_chart("L:/Work/photo.png")
+}
+
+test "Windows URLs do not depend on the startup drive" {
+    assert local_url("file:///D:/North%20Pier.md","D:/Docs")==.Some("D:/North Pier.md")
+    assert local_url("file:///C:/Trip.md","D:/Docs")==.Some("C:/Trip.md")
+    assert local_url("file:///C:/Trip.md","/tmp")==.Some("/C:/Trip.md")
+    assert local_url("file://server/folder/Trip.md","D:/Docs").is_none()
+    assert open_url("simplemd://open?path=notes%5CTrip.md","D:/Docs").is_none()
+    assert open_url("simplemd://open?path=%2F%2Fhost%2FTrip.md","D:/Docs").is_none()
+    assert destination("D:/docs","file:///D:/notes/A.md#b")=="../notes/A.md#b"
 }
