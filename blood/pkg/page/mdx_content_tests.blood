@@ -34,3 +34,13 @@ test "MDX link rows and guide cards keep the written destination and description
     let unknown=page_words("<ViewContractCodeButton link={run()} />",true)?
     assert unknown.contains("unavailable") && !unknown.contains("run()")
 }
+
+test "MDX site documentation aliases stay inside the named Markdown roots" {
+    let raw="import One from '@site/docs/guide.mdx'\nimport Two from '@/components/Note.mdx'\nimport Bad from '@site/docs/../other.mdx'\nimport Script from '@/components/app.js'\n\n<One />\n\n<Two />\n\n<Bad />\n\n<Script />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2 && c.includes[0].file=="/docs/guide.mdx" && c.includes[1].file=="/src/components/Note.mdx"
+}

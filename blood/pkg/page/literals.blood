@@ -111,6 +111,18 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         return
     }
     if raw { return }
+    // Only these literal Markdown aliases can use the existing site-root
+    // lookup. Neither an alias nor a filename grants the reader file access.
+    if (path.ends_with(".md") || path.ends_with(".mdx")) && relative_asset(path) {
+        if path.starts_with("@site/docs/") {
+            c.files.insert(name.clone(),path[5..path.len()].clone())
+            return
+        }
+        if path.starts_with("@/components/") {
+            c.files.insert(name.clone(),"/src${path[1..path.len()]}")
+            return
+        }
+    }
     if path.starts_with("@site/static/") {
         let asset=path[13..path.len()]
         if !asset.starts_with(".") && relative_asset(asset) &&

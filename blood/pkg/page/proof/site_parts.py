@@ -45,4 +45,24 @@ Finish"""
         for word in ("Train station", "Go west", "Empty file", "Missing absent.mdx", "Finish"):
             assert word in text, (folder, word, text[:280])
             text = text.partition(word)[2]
-print("Site snippets, partials, empty files and missing files passed")
+    print("Site snippets, partials, empty files and missing files passed")
+
+    (root / "docs").mkdir()
+    (root / "src/components").mkdir()
+    (root / "docs/guide.mdx").write_text("First **stop**")
+    (root / "src/components/Note.mdx").write_text("Then home")
+    note = root / "src/topic/aliases.mdx"
+    raw = """import One from '@site/docs/guide.mdx'
+import Two from '@/components/Note.mdx'
+
+<One />
+
+<Two />
+"""
+    note.write_text(raw)
+    dest = root / "aliases.html"
+    subprocess.run([sys.argv[1], "--headless-render", note, dest, "--html"], env=env, check=True, timeout=3)
+    text = html.parse(str(dest)).xpath("//article")[0].text_content()
+    assert text.index("First stop") < text.index("Then home")
+    assert note.read_text() == raw
+    print("Two explicit aliases supplied the Markdown in source order.")
