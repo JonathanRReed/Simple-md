@@ -452,6 +452,14 @@ test "drive root folder, image import and equal paths on two drives" {
             assert (try open("/a.md")) is .Err(.InvalidPath)
             assert (try open("D:a.md")) is .Err(.InvalidPath)
             assert (try open("//server/share/a.md")) is .Err(.InvalidPath)
+            let root_file = "C:/simplemd-root-${Disk.nonce()}.md"
+            if (try create_bytes(root_file, b"root")) is .Ok(_) {
+                defer { let _ = try Disk.remove(root_file) }
+                let base = open(root_file)?
+                assert Disk.elsewhere(base)
+                Disk.remove(root_file)?
+                assert !Disk.elsewhere(base)
+            }
         }
     }
 }
