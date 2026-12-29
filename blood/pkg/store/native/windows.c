@@ -178,9 +178,10 @@ static int is_ascii_letter(wchar_t c) {
 }
 
 static int is_reserved_device_component(const wchar_t *seg, size_t len) {
-    // Strip extension (first dot) to catch CON.md, NUL.txt, etc.
+    // Strip extension (first dot) and trailing spaces before it to catch CON.md, NUL .md, etc.
     size_t stem = 0;
     while (stem < len && seg[stem] != L'.') stem++;
+    while (stem > 0 && seg[stem - 1] == L' ') stem--;
     if (stem == 3) {
         if (!_wcsnicmp(seg, L"CON", 3) || !_wcsnicmp(seg, L"PRN", 3) ||
             !_wcsnicmp(seg, L"AUX", 3) || !_wcsnicmp(seg, L"NUL", 3))
@@ -191,6 +192,16 @@ static int is_reserved_device_component(const wchar_t *seg, size_t len) {
             return 1;
     }
     return 0;
+}
+
+static int ensure_extended_path(wchar_t *p, size_t cap) {
+    size_t len = wcslen(p);
+    if (len < 240) return 1;
+    if (len >= 4 && p[0] == L'\\' && p[1] == L'\\' && p[2] == L'?' && p[3] == L'\\') return 1;
+    if (len + 5 > cap) return 0;
+    memmove(p + 4, p, (len + 1) * sizeof(wchar_t));
+    memcpy(p, L"\\\\?\\", 4 * sizeof(wchar_t));
+    return 1;
 }
 
 static int valid_win_components(const wchar_t *p, int allow_dots) {
@@ -257,6 +268,9 @@ static int to_wide_path(const char *s, size_t n, wchar_t *out, size_t cap, int r
         flen = got;
     }
     if (!valid_win_components(full + 2, 0)) return 0;
+    // Refuse mapped network drives just like UNC shares.
+    wchar_t drive_root[4] = {full[0], L':', L'\\', 0};
+    if (GetDriveTypeW(drive_root) == DRIVE_REMOTE) return 0;
     // Strip trailing backslash except on drive root "X:\"
     while (flen > 3 && full[flen - 1] == L'\\') full[--flen] = 0;
     if (flen >= 240) {
@@ -406,7 +420,8 @@ static int identify_handle(HANDLE h, Identity *id, DWORD *attrs_out) {
 
 static int check_writable(const wchar_t *wpath, const char *resolved_utf8, DWORD attrs) {
     if (attrs & FILE_ATTRIBUTE_READONLY) return 0;
-    HANDLE wh = CreateFileW(wpath, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    HANDLE wh = CreateFileW(wpath, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             NULL, OPEN_EXISTING, 0, NULL);
     if (wh == INVALID_HANDLE_VALUE) {
         DWORD e = GetLastError();
@@ -630,12 +645,13 @@ enum { SMD_OWNER = 1, SMD_GROUP = 2, SMD_MODE = 4, SMD_ACL = 8, SMD_BIRTH = 16, 
 
 static int copy_stream(const wchar_t *src_path, const wchar_t *dst_path, const wchar_t *stream) {
     size_t slen = wcslen(src_path), dlen = wcslen(dst_path), nlen = wcslen(stream);
-    if (slen + nlen + 1 >= 32768 || dlen + nlen + 1 >= 32768) return 0;
+    if (slen + nlen + 5 >= 32768 || dlen + nlen + 5 >= 32768) return 0;
     wchar_t sp[32768], dp[32768];
     memcpy(sp, src_path, slen * sizeof(wchar_t));
     memcpy(sp + slen, stream, (nlen + 1) * sizeof(wchar_t));
     memcpy(dp, dst_path, dlen * sizeof(wchar_t));
     memcpy(dp + dlen, stream, (nlen + 1) * sizeof(wchar_t));
+    if (!ensure_extended_path(sp, 32768) || !ensure_extended_path(dp, 32768)) return 0;
     HANDLE in = CreateFileW(sp, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             NULL, OPEN_EXISTING, 0, NULL);
     if (in == INVALID_HANDLE_VALUE) return 0;
@@ -817,17 +833,8 @@ static int same_parent_dir(const wchar_t *a, const wchar_t *b) {
              ia.nFileIndexHigh == ib.nFileIndexHigh && ia.nFileIndexLow == ib.nFileIndexLow;
     CloseHandle(hb);
     CloseHandle(ha);
-    return eq;
-}
-
-static int ensure_extended_path(wchar_t *p, size_t cap) {
-    size_t len = wcslen(p);
-    if (len < 240) return 1;
-    if (len >= 4 && p[0] == L'\\' && p[1] == L'\\' && p[2] == L'?' && p[3] == L'\\') return 1;
-    if (len + 5 > cap) return 0;
-    memmove(p + 4, p, (len + 1) * sizeof(wchar_t));
-    memcpy(p, L"\\\\?\\", 4 * sizeof(wchar_t));
-    return 1;
+    if (eq) return 1;
+    return 0;
 }
 
 static int is_wine(void) {
@@ -978,16 +985,18 @@ int smd_remove(const char *s, size_t n) {
                 wchar_t gone[32768];
                 memcpy(gone, wpath, plen * sizeof(wchar_t));
                 swprintf(gone + plen, 48, L".simplemd-rm-%016llx", (unsigned long long)smd_nonce());
-                size_t glen = wcslen(gone);
-                size_t sz = sizeof(FILE_RENAME_INFO) + glen * sizeof(wchar_t);
-                FILE_RENAME_INFO *ri = (FILE_RENAME_INFO *)calloc(1, sz);
-                if (ri) {
-                    ri->ReplaceIfExists = FALSE;
-                    ri->RootDirectory = NULL;
-                    ri->FileNameLength = (DWORD)(glen * sizeof(wchar_t));
-                    memcpy(ri->FileName, gone, (glen + 1) * sizeof(wchar_t));
-                    SetFileInformationByHandle(h, FileRenameInfo, ri, (DWORD)sz);
-                    free(ri);
+                if (ensure_extended_path(gone, 32768)) {
+                    size_t glen = wcslen(gone);
+                    size_t sz = sizeof(FILE_RENAME_INFO) + glen * sizeof(wchar_t);
+                    FILE_RENAME_INFO *ri = (FILE_RENAME_INFO *)calloc(1, sz);
+                    if (ri) {
+                        ri->ReplaceIfExists = FALSE;
+                        ri->RootDirectory = NULL;
+                        ri->FileNameLength = (DWORD)(glen * sizeof(wchar_t));
+                        memcpy(ri->FileName, gone, (glen + 1) * sizeof(wchar_t));
+                        SetFileInformationByHandle(h, FileRenameInfo, ri, (DWORD)sz);
+                        free(ri);
+                    }
                 }
             }
         }
@@ -1273,9 +1282,10 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     int created = 0;
     for (int attempt = 0; attempt < 8; attempt++) {
         uint64_t nonce = smd_nonce();
-        if (plen + 48 >= 32768) { if (dacl) LocalFree(dacl); return -8; }
+        if (plen + 52 >= 32768) { if (dacl) LocalFree(dacl); return -8; }
         memcpy(tmp_dir, wpath, plen * sizeof(wchar_t));
         swprintf(tmp_dir + plen, 48, L".simplemd-%016llx", (unsigned long long)nonce);
+        if (!ensure_extended_path(tmp_dir, 32768)) { if (dacl) LocalFree(dacl); return -8; }
         if (CreateDirectoryW(tmp_dir, sa.lpSecurityDescriptor ? &sa : NULL)) { created = 1; break; }
         if (GetLastError() != ERROR_ALREADY_EXISTS) {
             DWORD e = GetLastError();
@@ -1286,9 +1296,10 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     if (dacl) LocalFree(dacl);
     if (!created) return -4;
     size_t dlen = wcslen(tmp_dir);
-    if (dlen + 5 >= 32768) { RemoveDirectoryW(tmp_dir); return -8; }
+    if (dlen + 10 >= 32768) { RemoveDirectoryW(tmp_dir); return -8; }
     memcpy(tmp_old, tmp_dir, dlen * sizeof(wchar_t));
     memcpy(tmp_old + dlen, L"\\old", 5 * sizeof(wchar_t));
+    if (!ensure_extended_path(tmp_old, 32768)) { RemoveDirectoryW(tmp_dir); return -8; }
 
     int rc = 0;
     if (!MoveFileExW(wpath, tmp_old, MOVEFILE_WRITE_THROUGH)) {
@@ -1330,9 +1341,10 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     if (!to_wide_path(s, n, wdir, 32768, 0)) return -8;
     size_t dlen = wcslen(wdir);
     size_t prefix = (dlen > 0 && wdir[dlen - 1] == L'\\') ? dlen - 1 : dlen;
-    if (prefix + 20 >= 32768) return -8;
+    if (prefix + 24 >= 32768) return -8;
     memcpy(lock_path, wdir, prefix * sizeof(wchar_t));
     memcpy(lock_path + prefix, L"\\.reserve.lock", 15 * sizeof(wchar_t));
+    if (!ensure_extended_path(lock_path, 32768)) return -8;
     SECURITY_DESCRIPTOR lsd;
     PACL ldacl = NULL;
     SECURITY_ATTRIBUTES lsa = {sizeof lsa, NULL, FALSE};
@@ -1369,6 +1381,7 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
     }
     memcpy(pattern, wdir, prefix * sizeof(wchar_t));
     memcpy(pattern + prefix, L"\\draft-*.smd", 13 * sizeof(wchar_t));
+    if (!ensure_extended_path(pattern, 32768)) { CloseHandle(lh); return -8; }
     WIN32_FIND_DATAW fdata;
     HANDLE find = FindFirstFileW(pattern, &fdata);
     int status = 0;
@@ -1378,11 +1391,12 @@ int smd_reserve(const char *s, size_t n, uint64_t bytes, int replacing) {
             if (fdata.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
             size_t flen = wcslen(fdata.cFileName);
             if (flen < 10 || wcsncmp(fdata.cFileName, L"draft-", 6) || wcscmp(fdata.cFileName + flen - 4, L".smd")) continue;
-            if (prefix + 1 + flen + 1 >= 32768) continue;
+            if (prefix + 1 + flen + 6 >= 32768) continue;
             wchar_t fpath[32768];
             memcpy(fpath, wdir, prefix * sizeof(wchar_t));
             fpath[prefix] = L'\\';
             memcpy(fpath + prefix + 1, fdata.cFileName, (flen + 1) * sizeof(wchar_t));
+            if (!ensure_extended_path(fpath, 32768)) continue;
             HANDLE fh = CreateFileW(fpath, FILE_READ_ATTRIBUTES,
                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                     NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
