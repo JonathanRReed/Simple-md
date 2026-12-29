@@ -18,9 +18,10 @@ fn multiline<M: mermaid.TextMeasure>(mut d: Drawing,m: M,at: Range,text: str,cx:
         let label = line.trim()
         if label.is_empty() { continue }
         let b = m.measure_line(label,font)
-        let x = std.num.max(4.0,cx-b.w/2.0)
-        d.scene.width = std.num.max(d.scene.width,x+b.w+10.0)
-        d.scene.labels.push(mermaid.Label { key:d.labels.len(),text:move label,x,y:top,w:b.w,h:b.h,font,color:c,group })
+        let width=wide_width(label,size,b.w)
+        let x = std.num.max(4.0,cx-width/2.0)
+        d.scene.width = std.num.max(d.scene.width,x+width+10.0)
+        d.scene.labels.push(mermaid.Label { key:d.labels.len(),text:move label,x,y:top,w:width,h:b.h,font,color:c,group })
         d.labels.push(at)
         top+=b.h
     }
@@ -29,7 +30,7 @@ fn multiline<M: mermaid.TextMeasure>(mut d: Drawing,m: M,at: Range,text: str,cx:
 
 fn seq_width<M: mermaid.TextMeasure>(text: str,m: M,size: f32) -> f32 {
     let w: f32 = 0.0
-    for part in text.split("\n") { w = std.num.max(w,m.measure_line(part,mermaid.FontSpec { size_pt:size }).w) }
+    for part in text.split("\n") { w = std.num.max(w,wide_width(part,size,m.measure_line(part,mermaid.FontSpec { size_pt:size }).w)) }
     w
 }
 
@@ -147,8 +148,8 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         if item.text.starts_with("noteAlign:") { note_align = unquote(after(item.text,":")) }
     }
     let size = st.font_pt
-    let gaps: Vec<f32> = Vec.filled(n+1,96.0f32)
-    let height: f32 = if compact { 36.0 } else { 48.0 }
+    let gaps: Vec<f32> = Vec.filled(n+1,std.num.max(116.0,size*8.0))
+    let height: f32 = if compact { 40.0 } else { 48.0 }
     let band: f32 = 0.0
     let widest: f32 = 0.0
     let widths: Vec<f32> = []
@@ -185,19 +186,16 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if e.kind=="create" { next_created = .Some(e.src) }
             let reserve = if e.kind=="message" && next_created is .Some(id) && id==e.dst { widths[id]/2.0 } else { 0.0 }
             if e.kind=="message" { next_created = .None }
-            let inset = if e.number.is_empty() { if compact { 16.0f32 } else { 30.0 } } else { std.num.max(40.0,seq_width(e.number,m,size)+12.0) }
+            let inset = if e.number.is_empty() { 32.0f32 } else { std.num.max(40.0,seq_width(e.number,m,size)+12.0) }
             let text_width = seq_width(e.text,m,size)
             let w = text_width+inset+reserve
-            // The text sits above its shaft. It can extend beyond an
-            // adjacent lifeline if we interrupt the rule under the text.
-            if compact && e.kind=="message" && e.number.is_empty() && !e.nowrap && reserve==0.0 {
-                w = std.num.max(72.0,text_width*0.69+inset)
-            }
             if e.kind=="box" { band = std.num.max(band,38.0) }
             else if e.kind=="note" || e.kind=="message" {
                 if e.src==e.dst {
                     let k = if e.op=="left" { e.src } else { e.src+1 }
-                    let need = if e.kind=="note" && e.op=="over" { w/2.0+14.0 }
+                    let need = if e.kind=="note" && e.op=="over" {
+                            gaps[e.src]=std.num.max(gaps[e.src],w/2.0+14.0)
+                            w/2.0+14.0 }
                         else if e.kind=="message" { text_width+52.0+inset }
                         else { w+16.0 }
                     gaps[k] = std.num.max(gaps[k],need)
@@ -219,14 +217,14 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         if pass==1 || q.events.len()>36 { break }
         let total:f32 = 0.0
         for gap in gaps { total+=gap }
-        let budget = size*68.0
+        let budget = size*76.0
         if total<=budget || total<q.events.len().to_f32()*size*2.6 { break }
         let changed = false
         for e in mut q.events {
             if (e.kind!="message" && e.kind!="note") || e.nowrap || e.wrap || !e.text.contains(" ") { continue }
             let steps = std.num.max(e.src,e.dst)-std.num.min(e.src,e.dst)
-            let limit = std.num.clamp(budget/std.num.max(n-1,1u64).to_f32(),size*14.0,size*32.0)*std.num.max(1.0,steps.to_f32())
-            if seq_width(e.text,m,size)<=limit { continue }
+            let limit = std.num.clamp(budget/std.num.max(n-1,1u64).to_f32(),size*18.0,size*32.0)*std.num.max(1.0,steps.to_f32())
+            if (e.text.contains("(") && e.text.ends_with(")") && seq_width(e.text,m,size)<=size*30.0) || seq_width(e.text,m,size)<=limit*1.16 { continue }
             let lines = measure(e.text,m,size,limit)
             if lines.lines.len()<=4 && lines.w<seq_width(e.text,m,size) {
                 e.text = std.text.join(lines.lines,"\n")
@@ -258,9 +256,11 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     let heading = band==0.0 && !q.events.is_empty() && q.events[0].kind=="title"
     if heading {
         let title = q.events[0]
+        let first=d.scene.labels.len()
         top = multiline(mut d,m,title.at,title.text,width/2.0,8.0,st.text,size,1000)+q.margin_y
+        for j in first..d.scene.labels.len() { d.scene.labels[j].font.weight=600 }
     }
-    let y = top+height+if compact { 10.0 } else { 22.0 }
+    let y = top+height+if compact { 16.0 } else { 22.0 }
     let frames: Vec<FrameSpan> = []
     let badges: Vec<mermaid.Fill> = []
     let creating: Option<u64> = .None
@@ -298,28 +298,12 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let self_call = x==u
             let badge = if e.number.is_empty() { 0.0f32 } else { std.num.max(size*1.35+4.0,seq_width(e.number,m,size)+12.0)/2.0 }
             let cx = if self_call { start_x+badge+46.0+w/2.0 } else { (start_x+end_x)/2.0 }
-            // Keep a long message beside intervening lifelines where
-            // there is room above the shaft, without changing its ends.
-            if !self_call && w>0.0 {
-                let center=cx
-                let best:f32=1e9
-                let lo=std.num.min(e.src,e.dst)
-                let hi=std.num.max(e.src,e.dst)
-                for i in lo..hi {
-                    let left=xs[i]+10.0+w/2.0+if i==e.src { badge } else { 0.0 }
-                    let right=xs[i+1]-10.0-w/2.0-if i+1==e.src { badge } else { 0.0 }
-                    if left>right { continue }
-                    let at=std.num.clamp(center,left,right)
-                    if std.f32.abs(at-center)<best { best=std.f32.abs(at-center)
-                        cx=at }
-                }
-            }
             let first_label = d.scene.labels.len()
             let bg = if frames.is_empty() { st.surface } else { frames[frames.len()-1].background ?? st.surface }
             let label_top = y+if self_call { badge+3.0 } else { 0.0 }
             let bottom = multiline(mut d,m,e.at,e.text,cx,label_top,ink(d.signal ?? st.text,bg),size,g)
             let loop_h=std.num.max(22.0,bottom-label_top)
-            y = if self_call { label_top } else { bottom+if compact { 4.0 } else { 6.0 } }
+            y = if self_call { label_top } else { bottom+6.0 }
             let cover = mermaid.Rect.new(cx-w/2.0-4.0,label_top-1.0,w+8.0,bottom-label_top+2.0)
             for j in 0..n {
                 if xs[j]>=cover.x-6.0 && xs[j]<=cover.right()+6.0 { blocked[j].push(cover) }
@@ -329,6 +313,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 let diameter = size*1.35+4.0
                 let wnum = std.num.max(diameter,seq_width(e.number,m,size)+12.0)
                 let pad = mermaid.Rect.new(start_x-wnum/2.0,y-diameter/2.0,wnum,diameter)
+                blocked[e.src].push(pad)
                 badges.push(.Rect { x:pad.x,y:pad.y,w:wnum,h:diameter,radius:diameter/2.0,corners:.Capsule,color:st.line,layer:2 })
                 let _ = multiline(mut d,m,e.at,e.number,start_x,y-size*0.675,ink(st.surface,st.line),size,3000+k.to_u32())
                 start_x+=sign*wnum/2.0
@@ -343,7 +328,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if e.op.ends_with("-") && !e.op.ends_with("--") && !e.op.contains("/") && !e.op.contains("\\") { close_bar(mut d,mut q.actors[e.src],x,y,st,blocked[e.src]) }
             if pending is .Some(id) { q.actors[id].died = y+13.0
                 pending = .None }
-            y+=if !compact { 26.0 } else if e.number.is_empty() { if e.op.contains("--") { 10.0 } else { 7.0 } } else { size*0.8+5.0 }
+            y+=if !compact { 26.0 } else if e.number.is_empty() { 13.0 } else { size*0.8+5.0 }
         } else if e.kind=="note" {
             let span = if e.op=="over" { std.f32.abs(xs[e.src]-xs[e.dst]) } else { 0.0 }
             let w = std.num.max(span,seq_width(e.text,m,size))+24.0
@@ -353,7 +338,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let first_label = d.scene.labels.len()
             let fill = d.note.fill ?? st.node_fill
             let col = ink(d.note.text_color ?? st.text,fill)
-            let inset:f32 = if compact { 4.0 } else { 8.0 }
+            let inset:f32 = 7.0
             let bottom = multiline(mut d,m,e.at,e.text,x,y+inset,col,size,g)+inset
             align_labels(mut d.scene,first_label,note_align,x-w/2.0+12.0,w-24.0)
             box(mut d,x-w/2.0,y,w,bottom-y,fill,2.0)
@@ -361,7 +346,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             for j in 0..n {
                 if xs[j]>=x-w/2.0 && xs[j]<=x+w/2.0 { blocked[j].push(mermaid.Rect.new(x,y,w,bottom-y)) }
             }
-            y = bottom+if compact { 5.0 } else { 14.0 }
+            y = bottom+if compact { 10.0 } else { 14.0 }
         } else if e.kind=="title" {
             if k==0 && heading { continue }
             let w = seq_width(e.text,m,size)+16.0
@@ -409,7 +394,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if e.kind=="divider" {
                 if !frames.is_empty() { frame = frames[frames.len()-1] }
                 tx = frame.left+12.0
-                rule(mut d,frame.left,y,frame.right,y,st.node_border,true)
+                rule(mut d,frame.left,y,frame.right,y,st.line,true)
             } else {
                 if !frames.is_empty() { frame.background = frames[frames.len()-1].background }
                 if e.kind=="rect" || e.kind=="par_over" {
@@ -477,15 +462,32 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         let x = xs[i]
         let start = std.num.max(top,q.actors[i].born)
         let end = if q.actors[i].died>0.0 { q.actors[i].died } else { y }
+        while !q.actors[i].active.is_empty() { close_bar(mut d,mut q.actors[i],x,end,st,blocked[i]) }
+        // Strokes paint above fills. Omit the lifeline behind a bar.
+        let cuts=blocked[i].clone()
+        for f in d.scene.fills {
+            if f is .Rect { x:left,y:begin,w,h,layer:1,.. } && w==10.0 && left==x-5.0 {
+                let cut=mermaid.Rect.new(left,begin,w,h)
+                let pos=cuts.len()
+                cuts.push(cut)
+                while pos>0 && cuts[pos-1].y>begin {
+                    cuts[pos]=cuts[pos-1]
+                    pos-=1
+                }
+                cuts[pos]=cut
+            }
+        }
         let first = d.scene.strokes.len()
         let cursor = start+height
-        for cut in blocked[i] {
+        for cut in cuts {
             if cut.y>cursor && cut.y<end { rule(mut d,x,cursor,x,cut.y,st.node_border,true) }
             cursor = std.num.max(cursor,cut.bottom())
         }
         if cursor<end { rule(mut d,x,cursor,x,end,st.node_border,true) }
-        for j in first..d.scene.strokes.len() { d.scene.strokes[j].layer = 0 }
-        while !q.actors[i].active.is_empty() { close_bar(mut d,mut q.actors[i],x,end,st,blocked[i]) }
+        for j in first..d.scene.strokes.len() {
+            d.scene.strokes[j].layer = 0
+            d.scene.strokes[j].dash_period = 9.0
+        }
         person(mut d,m,st,q.actors[i],x,start,height,i.to_u32())
         if q.actors[i].died==0.0 { person(mut d,m,st,q.actors[i],x,y,height,i.to_u32()) }
         else { message_tip(mut d,x,end,1.0,"x",st) }

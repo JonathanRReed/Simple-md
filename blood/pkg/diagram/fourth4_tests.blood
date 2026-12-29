@@ -17,6 +17,35 @@ test "diagram.group captions follow the innermost fill" {
     }
 }
 
+test "diagram.wide self call clears the loop and next lifeline" {
+    let d=example("sequenceDiagram\nA->>B: start\nA->>C: long span\nA->>A: 自分にメッセージを送信\nC-->>A: end")
+    assert(d.error=="")
+    let l=d.scene.labels[2]
+    assert(l.w>=11.0*l.font.size_pt)
+    let a=d.scene.labels[4]
+    let b=d.scene.labels[6]
+    let c=d.scene.labels[8]
+    assert(l.x+l.w<b.x+b.w/2.0)
+    let msg=d.scene.labels[1]
+    assert(std.f32.abs(2.0*msg.x+msg.w-(a.x+a.w/2.0+c.x+c.w/2.0))<0.1)
+    for s in d.scene.strokes {
+        if s.group==1002 { assert(l.x>s.p0.x && l.x>s.p1.x) }
+    }
+}
+
+test "diagram.long calls leave one continuous activation" {
+    let d=example("sequenceDiagram\nA->>+B: Begin processing the newly received data\nB->>C: Save the complete payload in storage\nC-->>B: Receive the result of the request\nB-->>-A: Result")
+    assert(d.error=="")
+    let count:u64=0
+    for f in d.scene.fills {
+        if f is .Rect { w,h,layer:1,.. } && w==10.0 {
+            assert(h>75.0)
+            count+=1
+        }
+    }
+    assert(count==1)
+}
+
 test "diagram.cross ended links preserve their line and both markers" {
     let d=example("flowchart LR\nA edge@x-. \"Missing\" .-x B\nB ==>|Heavy| C\nC -.-> D\nD --> E\nE ~~~ F")
     assert(d.error=="" && d.scene.edges.len()==5)
