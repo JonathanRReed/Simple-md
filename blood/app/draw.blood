@@ -52,6 +52,7 @@ pub fn Stage.words(mut s: Stage, w: page.Words, over: bool) {
 
 /// An SF Symbol.
 pub fn Stage.symbol(mut s: Stage, name: str, x: f32, y: f32, size: f32, rgba: u32, clip: page.Rect, weight: u8, over: bool) {
+    if std.os.target_os()!=1u8 && s.reader_symbol(name,x,y,size,rgba,clip,over) { return }
     let off = s.names.len().to_u32()
     s.names.push_str(name)
     s.icons.push(ui.engine.icon_symbol(ui.Rect.new(x, y, size, size), rect(clip), off, name.len().to_u32(), size, weight, over, (rgba >> 24).to_u8(), ((rgba >> 16) & 255).to_u8(), ((rgba >> 8) & 255).to_u8(), (s.fade(rgba) & 255).to_u8()))

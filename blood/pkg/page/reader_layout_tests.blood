@@ -92,3 +92,28 @@ test "GitHub reader keeps local references, punctuated URLs and repeated note ta
         assert notes==[1,1,2]
     }
 }
+
+test "portable wrapped inline code keeps both insets and linked hit positions on continuation lines" {
+    if std.os.target_os()==1u8 { return }
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let body="See [`one two three four five six seven eight nine ten eleven twelve`](https://example.org)"
+        let doc=text.Document.open(std.bytes.of_str(body),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(body,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.room.width=160.0
+        while !p.settle(tree,doc.text()) {}
+        let l:view Laid=p.blocks[0].laid
+        assert l.rows.len()>=3
+        for i in 1..l.rows.len() {
+            let row=l.rows[i]
+            assert row.x>=6.0 && row.x+row.width<=p.room.width+0.5
+            let x=p.left+row.x+Shaper.caret(row.text,row.line,row.from-row.origin)+2.0
+            assert p.under(x,row.top+row.height*0.5-p.into) is .Link { .. }
+        }
+    }
+}

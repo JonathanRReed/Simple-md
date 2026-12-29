@@ -1,0 +1,260 @@
+namespace page
+
+// Accept one export with one markup return. No callbacks, expressions,
+// component evaluation, module lookup or recursive imports from its source.
+priv fn markup_body(raw: str,demo: bool) -> Option<(str,str,Vec<str>)> {
+    let d=std.bytes.of_str(raw)
+    let i=0u64
+    space(d,mut i)
+    if demo {
+        while d[i..d.len()].starts_with("import ") {
+            let end=std.bytes.find_byte(d,i,d.len(),10)
+            let line=raw[i..end].trim()
+            if !line.contains(" from ") || line.contains("(") || line.contains("=") { return .None }
+            i=end
+            space(d,mut i)
+        }
+    }
+    if word(d,mut i)!="export" { return .None }
+    let kind=word(d,mut i)
+    if kind=="default" { kind=word(d,mut i) }
+    let arrow=kind=="const"
+    if !arrow && kind!="function" { return .None }
+    let name=word(d,mut i)
+    if arrow && (name=="" || !take_byte(d,mut i,61)) { return .None }
+    if !take_byte(d,mut i,40) { return .None }
+    let props=""
+    let fields: Vec<str>=[]
+    if take_byte(d,mut i,123) {
+        while !take_byte(d,mut i,125) {
+            let field=word(d,mut i)
+            if field=="" || fields.len()>=32 || fields.contains(field) { return .None }
+            fields.push(field)
+            if take_byte(d,mut i,125) { break }
+            if !take_byte(d,mut i,44) { return .None }
+        }
+    } else { props=word(d,mut i) }
+    if !take_byte(d,mut i,41) { return .None }
+    if arrow && (!take_byte(d,mut i,61) || !take_byte(d,mut i,62)) { return .None }
+    let block=take_byte(d,mut i,123)
+    if !block && !arrow { return .None }
+    if block && word(d,mut i)!="return" { return .None }
+    let parens=take_byte(d,mut i,40)
+    space(d,mut i)
+    let tail=raw[i..raw.len()].trim()
+    if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
+    if block {
+        if !tail.ends_with("}") { return .None }
+        tail=tail[0..tail.len()-1].trim()
+        if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
+    }
+    if parens {
+        if !tail.ends_with(")") { return .None }
+        tail=tail[0..tail.len()-1].trim()
+    }
+    if !tail.starts_with("<") || !tail.ends_with(">") { return .None }
+    .Some((tail.clone(),move props,move fields))
+}
+
+priv fn static_text(body: str,props: str,fields: Vec<str>,tag: Tag,demo: bool,paired: bool) -> Option<(str,str)> {
+    let d=std.bytes.of_str(body)
+    let stack: Vec<str>=[]
+    let used: Set<str>=Set.new()
+    let first=""
+    let text=""
+    let child=false
+    let i=0u64
+    while i<d.len() {
+        if d[i]=='<' {
+            let end=markdown.tag_end(d,i)
+            if end==0 || end-i>2048 { return .None }
+            let token=body[i..end]
+            if token.contains("{") || token.contains("}") || token.contains("`") { return .None }
+            let (element,n)=read_tag(d[i..end])
+            if n==0 { return .None }
+            let name=element.name
+            for (attr,_) in element.attributes {
+                if attr.starts_with("on") || attr=="dangerouslysetinnerhtml" { return .None }
+            }
+            let allowed=match name {
+                "article" | "aside" | "section" | "div" | "span" | "header" | "footer" | "main" |
+                "p" | "strong" | "b" | "em" | "i" | "code" | "h1" | "h2" | "h3" | "h4" | "br" => true
+                _ => demo && name!="script" && name!="style" && name!="iframe" && name!="object" && name!="embed"
+            }
+            if !allowed { return .None }
+            if element.close {
+                let last=stack.pop() ?? { return .None }
+                if last!=name { return .None }
+            } else if !token.ends_with("/>") && name!="br" {
+                if stack.len()>=32 { return .None }
+                stack.push(name.clone())
+            }
+            if name!="span" && name!="strong" && name!="b" && name!="em" && name!="i" && name!="code" && text!="" && !text.ends_with(" ") {
+                text.push(" ")
+            }
+            i=end
+        } else if d[i]=='{' {
+            let stop=std.bytes.find_byte(d,i+1,d.len(),125)
+            if stop==d.len() || stop-i>128 { return .None }
+            let key=body[i+1..stop].trim().clone()
+            if props!="" && key.starts_with("$props.") { key=key[props.len()+1..key.len()].clone() }
+            else if !fields.contains(key) { return .None }
+            let k=0u64
+            if key=="" || word(std.bytes.of_str(key),mut k)!=key { return .None }
+            if key=="children" {
+                if child { return .None }
+                first=std.mem.take(mut text)
+                child=true
+            } else {
+                let low=key.lower()
+                if !tag.has(low) { return .None }
+                let _=used.insert(low.clone())
+                text.push(tag.get(low))
+            }
+            i=stop+1
+        } else {
+            if stack.is_empty() && d[i]>32 { return .None }
+            let start=i
+            while i<d.len() && d[i]!='<' && d[i]!='{' { i+=1 }
+            text.push(body[start..i])
+        }
+        if first.len()+text.len()>32768 { return .None }
+    }
+    if !stack.is_empty() || (paired && !child) { return .None }
+    if !demo {
+        for (attr,val) in tag.attributes {
+            if val!="" && (attr=="title" || attr=="label" || attr=="caption" || attr=="description" || attr=="teaser" || attr=="supportingtext") && !used.contains(attr) {
+                return .None
+            }
+        }
+    }
+    if !child { first=std.mem.take(mut text) }
+    if !demo && !child && first.trim()=="" { return .None }
+    .Some((move first,move text))
+}
+
+pub fn Include.component(mut item: Include,raw: [u8],left: u64) -> u64 {
+    if raw.len()>32768 || item.tag=="" || item.tag.contains("{") || !std.bytes.is_valid_utf8(raw) { return 0 }
+    let demo=item.area=="demo" || item.area=="example"
+    let source=std.text.from_utf8_lossy(raw).trim().clone()
+    let parsed=if item.file.ends_with(".astro") { astro_body(source) } else { markup_body(source,demo) }
+    let (body,props,fields)=parsed ?? { return 0 }
+    let (tag,n)=read_tag(std.bytes.of_str(item.tag))
+    if n!=item.tag.len() { return 0 }
+    let paired=!item.tag.ends_with("/>")
+    let (before,after)=static_text(body,props,fields,tag,demo,paired) ?? { return 0 }
+    if demo {
+        if paired || raw.len()+16>left { return 0 }
+        item.snippet(raw)
+        return raw.len()+16
+    }
+    let size=before.len()+after.len()
+    if size>left { return 0 }
+    item.before=.Some(before)
+    item.after=after
+    size
+}
+
+fn Components.request_template(mut c: Components,r: markdown.MdxRange,d: [u8],body: u64,end: u64) {
+    match r.name {
+        "Accordion" | "Details" | "details" | "Expandable" | "Tabs" | "CodeTabs" | "CodeGroup" |
+        "TabGroup" | "Tab" | "TabItem" | "Tabs.Tab" | "TabPanel" | "TabsContent" | "TabsTrigger" |
+        "CardGrid" | "CardGroup" | "Cards" | "Columns" => return
+        _ => ()
+    }
+    let file=""
+    let area="component"
+    if c.modules.get_view(r.name) is .Some(path) {
+        file=path.to_owned()
+        if r.name.ends_with("Demo") || r.name.ends_with("Example") { area="demo" }
+    } else if r.name=="ExampleTabs" || r.name=="ExampleCode" || r.name=="ComponentPreview" {
+        let (tag,n)=read_tag(d[r.start..body])
+        let name=tag.get("name")
+        if n==0 || !relative_asset(name) || name.starts_with(".") || name.len()>192 { return }
+        let style=tag.get("stylename")
+        if style!="" {
+            let parts=style.split("-")
+            if parts[0]=="" || parts[0].contains("/") || parts[0].contains(".") || !relative_asset(parts[0]) { return }
+            file="examples/${parts[0]}/$name.tsx"
+        } else { file="examples/$name.tsx" }
+        area="example"
+    } else { return }
+    if area!="component" && body!=r.end { return }
+    c.by_template.insert(r.start,c.templates.len())
+    c.templates.push(Include { at:r.start,file,area:area.clone(),tag:std.text.from_utf8_lossy(d[r.start..body]),
+        extent:r.end-r.start,close:if body==r.end { 0u64 } else { end } })
+    if area!="component" {
+        c.cuts.push(r.start)
+        c.cuts.push(r.end)
+    }
+}
+
+// A single exported type or interface with simple fields, never a type
+// evaluator. Reject the whole table if even one field needs inference.
+pub fn Include.type_fields(mut item: Include,d: [u8]) {
+    if d.len()>16384 || !std.bytes.is_valid_utf8(d) || item.binding=="" { return }
+    let i=0u64
+    if word(d,mut i)!="export" { return }
+    let kind=word(d,mut i)
+    if (kind!="interface" && kind!="type") || word(d,mut i)!=item.binding { return }
+    if kind=="type" && !take_byte(d,mut i,61) { return }
+    if !take_byte(d,mut i,123) { return }
+    let fields: Map<str,str>=Map.new()
+    let seen: Set<str>=Set.new()
+    let n=0u64
+    while !take_byte(d,mut i,125) {
+        let name=word(d,mut i)
+        if name=="" || n>=128 || !seen.insert(name.clone()) { return }
+        let optional=take_byte(d,mut i,63)
+        if !take_byte(d,mut i,58) { return }
+        let value=word(d,mut i)
+        if value!="string" && value!="number" && value!="boolean" && value!="null" && value!="unknown" { return }
+        if take_byte(d,mut i,91) {
+            if !take_byte(d,mut i,93) { return }
+            value.push("[]")
+        }
+        let key="${item.binding}.$n"
+        fields.insert("$key.name",name)
+        fields.insert("$key.type",value)
+        fields.insert("$key.required",if optional { "false" } else { "true" })
+        n+=1
+        if !take_byte(d,mut i,59) && !take_byte(d,mut i,44) && (i>=d.len() || d[i]!=125) { return }
+    }
+    let _=take_byte(d,mut i,59)
+    space(d,mut i)
+    if i!=d.len() || n==0 { return }
+    fields.insert(":${item.binding}","$n")
+    item.data=move fields
+}
+
+// Astro's header is not a program here. Accept a single props binding,
+// optionally preceded by a simple type declaration. A slot keeps children
+// in the host document with their normal Markdown formatting.
+priv fn astro_body(raw: str) -> Option<(str,str,Vec<str>)> {
+    let text=raw.replace("\r\n","\n").trim().clone()
+    let body=text.clone()
+    let fields: Vec<str>=["children"]
+    if text.starts_with("---\n") {
+        let end=std.bytes.find(std.bytes.of_str(text),4,text.len(),"\n---\n")
+        if end>=text.len() { return .None }
+        body=text[end+5..text.len()].trim().clone()
+        let header=text[4..end].trim().clone()
+        if header.starts_with("interface Props") {
+            let stop=header.find("}") ?? { return .None }
+            if header[0..stop].contains("(") || header[0..stop].contains("=") { return .None }
+            header=header[stop+1..header.len()].trim().clone()
+        }
+        if header.ends_with(";") { header=header[0..header.len()-1].trim().clone() }
+        if !header.starts_with("const {") || !header.ends_with("} = Astro.props") { return .None }
+        let close=header.find("}") ?? { return .None }
+        if header[close..header.len()]!="} = Astro.props" { return .None }
+        for part in header[7..close].clone().split(",") {
+            let key=part.trim()
+            let i=0u64
+            if key=="" || word(std.bytes.of_str(key),mut i)!=key || fields.len()>32 { return .None }
+            fields.push(key.clone())
+        }
+    }
+    if !body.starts_with("<") || !body.ends_with(">") { return .None }
+    .Some((body.replace("<slot />","{children}").replace("<slot/>","{children}"),"Astro.props",move fields))
+}

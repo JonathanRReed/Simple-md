@@ -86,3 +86,18 @@ test "HTML keeps adjacent raw bullets together without merging distinct Markdown
     assert html.contains("<ul><li>a</li><li>b</li></ul>")
     assert html.contains("<ul><li><p>one</p></li></ul><ul><li><p>two</p></li></ul>")
 }
+
+test "HTML keeps the alignment and caption of a multi-line README picture" {
+    for gap in ["\n","\r\n"] {
+        let source="<img$gap  src='missing.gif'$gap  alt='Demo in a terminal'$gap  width='50%'$gap  align='right'$gap/>${gap}${gap}**Next**"
+        let html=article_for(source)?
+        assert html.contains("<p style=\"text-align:right\"><span role=\"img\" aria-label=\"Demo in a terminal\"")
+        assert html.contains("<strong>Next</strong>") && !html.contains("missing.gif")
+    }
+}
+
+test "HTML carries explicit left alignment to compact cells only in its own column" {
+    let html=article_for("| Name | Place |\n| :--- | --- |\n| Pier | Lake |\n| Fort | River |")?
+    assert html.contains("<td style=\"text-align:left\">Pier</td><td>Lake</td>")
+    assert html.contains("<td style=\"text-align:left\">Fort</td><td>River</td>")
+}

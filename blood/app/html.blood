@@ -134,9 +134,9 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
         if c.span==0 { if (i+1)%columns.to_u64()==0 { out.push("</tr>") }; continue }
         let span=if c.span>1 { " colspan=\"${c.span}\"" } else { "" }
         // Compact Markdown cells omit the alignment carried by the
-        // header. Left is already the default for ordinary body text.
+        // header. Keep explicit left alignment when copied into other pages.
         let col=i%columns.to_u64()
-        let align=if c.align==0 && c.source!=std.u64.MAX && col<aligns.len() && aligns[col]!=page.LEFT { aligns[col] } else { c.align }
+        let align=if c.align==0 && c.source!=std.u64.MAX && col<aligns.len() { aligns[col] } else { c.align }
         out.push("<$tag$span${alignment(align)}>")
         inline_html(mut out,l,c.from,c.to,false,copy)
         out.push("</$tag>")

@@ -39,12 +39,12 @@ priv fn quoted_data(d: [u8],mut i: u64) -> Option<str> {
         i+=1
         if b==q {
             if i-a>4098 { return .None }
-            if q==39 { return .Some(std.text.from_utf8_lossy(d[a+1..i-1])) }
+            if q==39 || q==96 { return .Some(std.text.from_utf8_lossy(d[a+1..i-1])) }
             return try std.json.decode_bytes<str>(d[a..i])
         }
-        if b<32 { return .None }
+        if b<32 || (q==96 && b==36 && i<d.len() && d[i]==123) { return .None }
         if b==92 {
-            if q==39 || i==d.len() { return .None }
+            if q!=34 || i==d.len() { return .None }
             i+=1
         }
     }
@@ -80,7 +80,7 @@ priv fn DataReader.read(mut r: DataReader,d: [u8],path: str,depth: u64) -> bool 
         return true
     }
     let value=""
-    if b==34 || b==39 {
+    if b==34 || b==39 || b==96 {
         value=quoted_data(d,mut r.i) ?? { return false }
     } else {
         let a=r.i
@@ -201,7 +201,7 @@ struct Choice { label: str, href: str }
 
 /// A language picker often carries every destination in a literal array.
 /// Read those pairs together or keep the original component caption.
-fn language_choices(raw: str) -> Vec<Choice> {
+fn language_choices(raw: str,form: str = "languages") -> Vec<Choice> {
     if raw.len()>16384 { return [] }
     let fields: Map<str,str>=Map.new()
     read_data(mut fields,"links",std.bytes.of_str(raw))
@@ -209,8 +209,12 @@ fn language_choices(raw: str) -> Vec<Choice> {
     if n>32 { return [] }
     let choices: Vec<Choice>=[]
     for i in 0..n {
-        let label=fields.get("links.$i.label") ?? { return [] }
-        let href=fields.get("links.$i.href") ?? { return [] }
+        let pair=form=="links"
+        if pair && fields.lookup(":links.$i")!=.Some("2") { return [] }
+        let title=if pair { "0" } else if form=="items" { "text" } else { "label" }
+        let path=if pair { "1" } else if form=="items" { "link" } else { "href" }
+        let label=fields.get("links.$i.$title") ?? { return [] }
+        let href=fields.get("links.$i.$path") ?? { return [] }
         if label=="" || href=="" || href.contains(":") || href.starts_with("//") || href.contains("\\") { return [] }
         choices.push(Choice { label,href })
     }

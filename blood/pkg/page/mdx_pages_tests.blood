@@ -1,0 +1,408 @@
+namespace page
+
+// Inspect mounted reader text with folded and expanded panels. A tag kept only
+// in an attribute disclosure is not a substitute for a caption.
+fn page_words(raw: str,expand: bool) -> str fails { text.Refused } {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        if expand { p.expand_components() }
+        while !p.settle(tree,doc.text()) {}
+        let words=""
+        for b in p.blocks {
+            let s:view Shown=b.laid.shown
+            words.push(s.plain(0,s.here()))
+            words.push("\n")
+        }
+        assert p.source(tree,doc.text(),0,tree.len)==raw
+        return words
+    }
+}
+
+test "MDX pages label generated panels and preserve embedded titles without a live frame" {
+    let raw="<ExampleTabs name='charts/radar' />\n\n<APISection packageName='sensors' />\n\n<iframe\n title='Tour' src='https://example.org' />\n\nNext"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("Example · charts/radar") && s.contains("API reference · sensors")
+        assert s.contains("Tour") && s.contains("Next") && !s.contains("https:") && !s.contains("iframe")
+    }
+}
+
+test "MDX pages keep literal expression text and collapse calls and JSX to a label" {
+    let raw="Before {'sunrise'} {build(<Thing name='x' />)} after."
+    let s=page_words(raw,false)?
+    assert s.contains("Before sunrise") && s.contains("after.") && !s.contains("<Thing") && !s.contains("build(")
+    assert s.contains("Expression")
+}
+
+test "MDX pages show the session requirement and parameter defaults and explanations" {
+    let raw="<APIMethod method='POST' path='/walk' requireSession>Start</APIMethod>\n\n<ParamField query='days' type='number' default={3} description='Trip length' required />\n\n<ResponseField name='status' type='string' default='ready'>Details</ResponseField>"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("POST /walk") && s.contains("Session required") && s.contains("Start")
+        assert s.contains("days") && s.contains("number") && s.contains("required") && s.contains("Default: 3") && s.contains("Trip length")
+        assert s.contains("Default: ready") && s.contains("Details")
+    }
+    let optional=page_words("<APIMethod method='GET' path='/walk' requireSession={false} />",false)?
+    assert !optional.contains("Session required")
+}
+
+test "MDX pages recognize local raw code imports and reject remote and parent paths" {
+    let raw="import Demo from './demo.tsx?raw'\nimport Other from '../bad.js?raw'\nimport Web from 'https://example.org/file.js?raw'\nimport Widget from './widget.tsx'\n\n<Demo />\n\n<Other />\n\n<Web />\n\n<Widget />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==1 && c.includes[0].file=="demo.tsx"
+}
+
+test "MDX pages keep badge text and file labels and use explicit fence titles in tabs" {
+    let raw="<Badge text='Stable' />\n\n<Files><Files.Folder name='lib'><Files.File name='book.ts' /></Files.Folder></Files>\n\n<CodeGroup>\n```ts showLineNumbers title=\"book.ts\"\npass\n```\n</CodeGroup>"
+    let s=page_words(raw,false)?
+    assert s.contains("Stable") && s.contains("lib") && s.contains("book.ts") && !s.contains("Files.File")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows[0].panels[0].label=="book.ts"
+}
+
+test "MDX pages use the warning variant and keep short notes legible" {
+    let s=page_words("<Callout variant='warning'>Keep dry.</Callout>",false)?
+    assert s.contains("Warning") && s.contains("Keep dry.")
+}
+
+test "MDX pages display a raw binding as code at the expression and the Code tag" {
+    let raw="import code from './demo.js?raw'\n\nBefore\n\n{code}\n\n<Code code={code} />\n\nAfter"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2
+    for item in c.includes { assert item.file=="demo.js" }
+}
+
+test "MDX pages display literal data in a property table and label a dynamic table" {
+    let raw="<PropTable props={[{name:'side',type:'string',description:'Bank of the river'}]} />\n\n<PropTable props={load()} component='Boat' />"
+    let s=page_words(raw,false)?
+    assert s.contains("Bank of the river") && s.contains("Properties · Boat") && !s.contains("load()")
+}
+
+test "MDX pages number steps whose first visible line is a heading" {
+    let raw="<Steps>\n  <Step>\n    ### Start\n\n    Take the train.\n  </Step>\n  <Step>\n    ### Finish\n  </Step>\n</Steps>"
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let numbers: Vec<u64>=[]
+        for b in p.blocks {
+            if b.laid.shown.step==0 { continue }
+            let shown:view Shown=b.laid.shown
+            assert !b.laid.labels.is_empty() && shown.plain(0,shown.here()).trim()==if numbers.is_empty() { "Start" } else { "Finish" }
+            numbers.push(shown.step)
+        }
+        assert numbers==[1u64,2u64]
+    }
+}
+
+test "MDX pages give a generated install panel the package name and retain the caption on a frame" {
+    let raw="---\npackageName: trip-utils\n---\n\n<APIInstallSection />\n\n<Frame caption='The crossing'>\n\nTake the ferry.\n\n</Frame>"
+    let s=page_words(raw,false)?
+    assert s.contains("Installation · trip-utils") && s.contains("The crossing") && s.contains("Take the ferry.")
+}
+
+test "MDX pages expose nested static tabs and keep the heading on each accordion" {
+    let raw="<AccordionGroup><Accordion title='Open me'><Tabs items={['Bus','Train']}><Tabs.Tab>East</Tabs.Tab><Tabs.Tab>West</Tabs.Tab></Tabs></Accordion></AccordionGroup>"
+    let s=page_words(raw,true)?
+    assert s.contains("Open me") && s.contains("East") && s.contains("West") && !s.contains("AccordionGroup")
+}
+
+test "MDX pages show a literal playground snippet as inert code and never evaluate its expression" {
+    let raw="<RulePlaygroundLink rule='paths' language='js' code={\"let route = \\\"<demo>\\\";\\nnext();\"} />\n\n<CodeBlock code={run()} />"
+    let s=page_words(raw,false)?
+    assert s.contains("Playground · paths") && s.contains("let route = \"<demo>\";\nnext();")
+    assert !s.contains("run()")
+}
+
+test "MDX pages bound long generated expressions without dumping their source" {
+    let raw="Start {run('${"x".repeat(9000)}')} End"
+    let s=page_words(raw,false)?
+    assert s.contains("Start") && s.contains("End") && s.contains("Expression") && s.len()<100
+}
+
+test "MDX pages keep quoted fence names before and after highlighting notes" {
+    for meta in ["ts filename='src/a.ts'","js filename=\"src/a.ts\" copy {6}","tsx [src/a.ts] {1,3}","ts title=\"src/a.ts\" showLineNumbers","ts {4} file=src/a.ts","ts {1-3} [src/a.ts] twoslash","ts:src/a.ts","ts [!code focus] filename=src/a.ts","ts {1} filename = 'src/a.ts'","ts {1,3-5} title=src/a.ts"] {
+        assert fence_filename(meta)=="src/a.ts"
+    }
+    assert fence_filename("ts [!code highlight]")=="" && fence_filename("ts {1-3} copy")==""
+    assert fence_filename("ts filename=\"src/one two.ts\"")=="src/one two.ts"
+}
+
+test "MDX pages resolve backtick constants and object headings only for literals" {
+    let raw="---\ntitle: Start\n---\n\nexport const metadata = {\n  title: `Trip plan`,\n}\n\nexport const city = `London`\n\n# {metadata.title}\n\n{frontmatter.title} in {city}."
+    let s=page_words(raw,false)?
+    assert s.contains("Trip plan") && s.contains("Start in London.") && !s.contains("metadata.title")
+    let bad: Map<str,str>=Map.new()
+    read_data(mut bad,"data","{title: `go \u{24}{call()}`}")
+    assert !bad.contains("data.title")
+}
+
+test "MDX pages label banners and typed notes without running their code" {
+    let s=page_words("<Banner type='warning'>Wait.</Banner>\n\n<Note type='danger'>Stop.</Note>\n\n<Alert>Start.</Alert>",false)?
+    assert s.contains("Warning") && s.contains("Caution") && s.contains("Note") && !s.contains("Banner")
+    assert s.contains("Wait.") && s.contains("Stop.") && s.contains("Start.")
+}
+
+test "MDX pages use the labels of bare code tab panels and framework panels" {
+    let raw="<CodeTabs items={[\"HTTP\",\"Sockets\"]}>\n```ts copy\na\n```\n```ts copy\nb\n```\n</CodeTabs>\n\n<Code>\n<Code.Next>\n\nFirst\n\n</Code.Next>\n<Code.Qwik>\n\nSecond\n\n</Code.Qwik>\n</Code>"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("a.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.rows.len()==2 && c.rows[0].panels.len()==2
+    assert c.rows[0].panels[0].label=="HTTP" && c.rows[0].panels[1].label=="Sockets"
+    assert c.rows[1].panels[0].label=="Next.js" && c.rows[1].panels[1].label=="Qwik"
+}
+
+test "MDX pages ignore fences inside JSX comments between nested code examples" {
+    let raw="<Section>\n```ts\nfirst()\n```\n{/* ```sql\nSELECT secret\n``` */}\n</Section>\n\n```ts\nsecond()\n```\n"
+    let s=page_words(raw,false)?
+    assert s.contains("first()") && s.contains("second()") && !s.contains("secret") && !s.contains("Unclosed") && !s.contains("</Section>")
+}
+
+test "MDX pages keep literal snippet text and optional fields in property tables" {
+    let raw="<Snippet text={`import { walk } from 'route'`} prompt={false} />\n\n<PropertiesTable content={[{name:'city', type:'string', isOptional:false, description:'Where to go'}]} />"
+    let s=page_words(raw,false)?
+    assert s.contains("import { walk } from 'route'") && s.contains("Where to go") && s.contains("Optional") && s.contains("false")
+}
+
+test "MDX pages register quoted include directives only outside code" {
+    let raw="@include \"./help.mdx\"\n\n@include \"@global/setup.mdx\"\n\n```md\n@include \"wrong.md\"\n```\n\n@include \"../outside.md\"\n\n@include \"https://example.org/remote.md\""
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2 && c.includes[0].file=="help.mdx" && c.includes[1].file=="@global/setup.mdx"
+}
+
+test "MDX pages preserve the column headings and values of nested table markup" {
+    let raw="<Table>\n  <Table.Header>\n    <Table.Row>\n      <Table.HeaderCell>City</Table.HeaderCell>\n      <Table.HeaderCell>Days</Table.HeaderCell>\n    </Table.Row>\n  </Table.Header>\n  <Table.Body>\n    <Table.Row>\n      <Table.Cell>\n\n      **York**\n\n      </Table.Cell>\n      <Table.Cell>Two</Table.Cell>\n    </Table.Row>\n  </Table.Body>\n</Table>"
+    let s=page_words(raw,false)?
+    assert s.contains("City") && s.contains("York") && s.contains("Two") && !s.contains("Table.")
+}
+
+test "MDX pages reject broken grids and preserve sibling text after valid grids" {
+    let raw="<Table>\n<Table.Row><Table.Cell>Lake</Table.Cell></Table.Row>\n</Table>\n\nAbove.\n\n<Table>Extra text<Table.Row><Table.Cell>Road</Table.Cell></Table.Row></Table>\n\nBelow."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.tables.len()==1
+    let s=page_words(raw,false)?
+    assert s.contains("Lake") && s.contains("Above.") && s.contains("Extra text") && s.contains("Road") && s.contains("Below.")
+}
+
+test "MDX pages keep static related links, prerequisites and property descriptions" {
+    let raw="<LinksList title='Routes' links={[[\"Foo\",\"/foo\"],[\"Bar\",\"/bar\"]]} />\n\n<Prerequisites items={[{text:'Buy a ticket',link:'!guide!/pay'}]} />\n\n<TypeList types={[{name:'quantity',type:'number',optional:false,description:'How many tickets'}]} />"
+    let s=page_words(raw,false)?
+    for word in ["Routes","Foo","Bar","Buy a ticket","quantity","How many tickets"] { assert s.contains(word) }
+    assert !s.contains("unavailable")
+}
+
+test "MDX pages show the exact packages of install instructions without invoking a tool" {
+    let s=page_words("<InstallPackages packages='route-tools trip-map' />",false)?
+    assert s.contains("route-tools trip-map") && !s.contains("InstallPackages")
+}
+
+test "MDX pages keep item labels on paper as well as both code examples" {
+    let raw="<CodeTabs items={['Day','Night']}>\n```js\nfirst\n```\n```js\nsecond\n```\n</CodeTabs>"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=paper(tree,doc.text(),"",640.0,900.0)
+        let names: Vec<str>=[]
+        while p.next_block(tree,doc.text()) is .Some(block) {
+            defer block.drop()
+            for piece in block.shown.pieces {
+                if piece.part is .Code { filename,.. } { names.push(filename.clone()) }
+            }
+        }
+        assert names==["Day","Night"]
+    }
+}
+
+test "MDX pages skip a second walk only when the survey finds no markup or directives" {
+    let prose="A regular paragraph.\n\n".repeat(4000)
+    for suffix in ["<Note>Last</Note>",":::warning\nLast\n:::","@include \"last.md\"","{missing}","<Broken"] {
+        let raw="$prose$suffix"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let read=read_document(tree,doc.text(),Measures { size:19.0,line:27.0,width:520.0,code_line:23.0 })
+        let full=components(tree,doc.text())
+        assert read.facts.components.cuts==full.cuts && read.facts.components.problem==full.problem
+        assert read.facts.components.markup_end==full.markup_end
+        assert read.facts.components.includes.len()==full.includes.len()
+    }
+}
+
+test "MDX pages keep a tab title beside the filename in imported snippet fences" {
+    assert fence_filename("js filename=\".storybook/main.js\" renderer=\"vue\" tabTitle=\"CSF 4\"")=="CSF 4 · .storybook/main.js"
+    assert fence_filename("ts tabTitle='CLI' file='run.ts'")=="CLI · run.ts"
+    assert fence_filename("bash tabTitle='Install'")=="Install"
+}
+
+test "MDX pages retain mounted neighbors for letters inserted and removed inside ordinary prose" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Before\n\nTake the ferry to **York**.\n\nAfter\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find("erry")?
+        for i in 0..2 {
+            let before=p.made
+            let delta=doc.replace(at,at+i,if i==0 { "x" } else { "" })?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,move next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            assert p.made-before==1
+            let fresh=new_page(tree,doc.text())
+            defer fresh.forget_all()
+            while !fresh.settle(tree,doc.text()) {}
+            assert p.blocks.len()==fresh.blocks.len() && p.index.bytes==doc.text().len()
+            for j in 0..fresh.blocks.len() {
+                assert portrait(p.blocks[j])==portrait(fresh.blocks[j])
+                assert p.blocks[j].from==fresh.blocks[j].from
+            }
+        }
+    }
+}
+
+test "MDX pages carry only matching component substitutions through edits" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="import Trip from './Trip.tsx'\n\n<Trip city='York' />\n\nLast stop."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let items=p.facts.includes()
+        assert items.len()==1
+        assert items[0].component("export default function Trip({ city }) { return <p>Welcome {city}!</p> }",4096)>0
+        p.facts.fill(items)
+        assert p.plain(tree,doc.text(),0,tree.len).contains("Welcome York!")
+        let at=raw.find("York")?
+        for i in 0..2 {
+            let delta=if i==0 { doc.replace(tree.len,tree.len," More.")? } else { doc.replace(at,at+4,"Bath")? }
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,move next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            assert p.plain(tree,doc.text(),0,tree.len).contains("Welcome York!")== (i==0)
+        }
+    }
+}
+
+test "MDX pages draw imported code filenames without editor controls" {
+    let raw="<CodeSnippets path='route.ts' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let imports=p.facts.includes()
+        imports[0].snippet("let day = 3")
+        p.facts.fill(imports)
+        while !p.settle(tree,doc.text()) {}
+        let laid:view Laid=p.blocks[0].laid
+        assert laid.labels.len()==1 && !laid.labels[0].quiet && laid.labels[0].width>0.0 && laid.hits.is_empty()
+    }
+}
+
+test "MDX pages retain the declared size and alignment of site and imported pictures" {
+    let raw="import Map from './map.png'\n\n<img src='/logo.svg' width='64' height='64' align='right' />\n\n<Image src={Map} width='64' height='64' align='right' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let count=0u64
+        for block in p.blocks {
+            let shown:view Shown=block.laid.shown
+            for item in shown.items {
+                if item.thing is .Picture { width,height,.. } {
+                    assert width==64.0 && height==64.0 && shown.pieces[0].align==RIGHT
+                    count+=1
+                }
+            }
+        }
+        assert count==2
+    }
+}
+
+test "MDX pages keep following includes intact when editing prose inside a callout" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="<Callout>\n\nTake the ferry today.\n\n</Callout>\n\n@include \"part.md\"\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let items=p.facts.includes()
+        assert items.len()==1
+        items[0].snippet("arrived")
+        p.facts.fill(items)
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find(" today")?
+        let delta=doc.replace(at,at,"s")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        std.mem.replace(mut tree,move next).close()
+        p.edited(tree,doc.text(),delta,changes)
+        let words=p.plain(tree,doc.text(),0,tree.len)
+        assert words.contains("arrived") && words.contains("ferrys")
+    }
+}

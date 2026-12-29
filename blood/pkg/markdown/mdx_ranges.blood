@@ -135,6 +135,11 @@ pub fn Tree.component_ranges(tree: Tree,d: [u8],fences: bool) -> MdxRanges {
     tree.tokens(0,tree.len) { token =>
         let a = token.from
         let k = token.kind
+        if fences && k==TEXT && a>=until && a<d.len() && d[a]=='@' && d[a..d.len()].starts_with("@include ") {
+            let end=a+9
+            while end<d.len() && end-a<=1024 && d[end]!=10 && d[end]!=13 { end+=1 }
+            if end-a<=1024 && own_line(d,a,end) { out.ranges.push(MdxRange { kind:"include",start:a,end }) }
+        }
         if fences && k==TEXT && a>=until && a<d.len() && (d[a]==':' || is_blank_byte(d[a])) { directive(mut out,mut asides,d,a) }
         if fences && k==CODE && token.value==1 && a>=until {
             out.ranges.push(MdxRange { kind:"fence",start:a,end:a })

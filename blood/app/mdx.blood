@@ -108,22 +108,193 @@ fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
     if words!="" { p.tell(words) }
 }
 
-struct ImportBudget { left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
+const IMPORT_WORK_NS: u64 = 1_500_000_000
 
-priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
-    if budget.stack.len()>=4 { return }
+struct ImportBudget { docs: Map<str,str> = Map.new(), project: bool = false, site: str = "", leaf: str = "", left: u64 = 524288, count: u64 = 0, depth: u64 = 0, deadline: u64 = 0, stack: Vec<str> = [] }
+
+priv fn in_stack(stack: [str], candidate: str) -> bool {
+    if std.os.target_os()==0u8 {
+        for item in stack { if item==candidate { return true } }
+        return false
+    }
+    let low=candidate.lower()
+    for item in stack { if item.lower()==low { return true } }
+    false
+}
+
+priv fn import_expired(budget: ImportBudget) -> bool {
+    budget.deadline!=0 && std.perf.now_ns()>=budget.deadline
+}
+
+// Resolve explicit author paths first. A bare package.json is not a grant
+// to read siblings. Every file still goes through the bounded descriptor walk.
+priv fn fill_imports(mut items: Vec<page.Include>,folder: str,mut budget: ImportBudget) needs { Bell } {
+    if folder=="" || folder=="/" || !page.absolute(folder) { return }
+    if budget.deadline==0 { budget.deadline=std.perf.now_ns()+IMPORT_WORK_NS }
+    if import_expired(budget) { return }
+    let marker: [u8;1025]=[0;1025]
+    let empty: Vec<u8>=[]
+    let root=folder.clone()
+    let site=""
+    let here=folder.clone()
+    for _ in 0..8 {
+        let n=Bell.project(here,mut marker)
+        if n<2 { break }
+        let candidate=std.text.from_utf8_lossy(marker[1..n])
+        if candidate=="/" || (candidate!=here && !here.starts_with("$candidate/")) { break }
+        if site=="" { site=candidate.clone() }
+        // An Astro site can live below a repository with shared examples.
+        // Its root remains the site URL base even when the checkout is larger.
+        let git_head=Bell.local_target(candidate,".git/HEAD",mut empty)==0
+        let git_entry=if git_head { 0i64 } else { Bell.local_target(candidate,".git",mut empty) }
+        let git=git_head || git_entry==0
+        if git || (!budget.project && marker[0]==1) {
+            budget.project=true
+            root=candidate.clone()
+            if git { break }
+        }
+        if !git && git_entry== -2 { break }
+        here=folder_of(candidate)
+        if here==candidate || here=="/" { break }
+    }
+    if budget.project && root!=site { budget.site="${site[root.len()+1..site.len()]}/" }
+    let prefix=if root==folder { "" } else { "${folder[root.len()+1..folder.len()]}/" }
+    if budget.leaf!="" { budget.stack.push("$prefix${budget.leaf}") }
+    read_includes(mut items,root,prefix,mut budget)
+    if budget.leaf!="" && !budget.stack.is_empty() { budget.stack.truncate(budget.stack.len()-1) }
+}
+
+priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
+    let name=item.file
+    if name.starts_with("/") {
+        let path=name[1..name.len()]
+        let choices: Vec<str>=[]
+        if prefix.starts_with("${site}docs/") { choices.push("${site}docs/$path") }
+        choices.push("$site$path")
+        if site!="" { choices.push(path.clone()) }
+        return choices
+    }
+    if item.tag!="" && (name.starts_with("@/components/") || name.starts_with("@components/")) {
+        let skip=if name.starts_with("@/") { 2u64 } else { 1u64 }
+        return ["${site}src/${name[skip..name.len()]}"]
+    }
+    if item.area=="example" { return ["$site$name","apps/compositions/src/$name"] }
+    if name.starts_with("@mdx/") { return ["${site}src/mdx/${name[5..name.len()]}"] }
+    if name.starts_with("@global/") && item.area=="includes" {
+        let part=name[8..name.len()]
+        return ["includes/$part","docs/includes/$part","docs/content/partials/$part"]
+    }
+    if name.starts_with("../") {
+        let safe=project_path(prefix,name) ?? { return [] }
+        return [safe]
+    }
+    if item.tag!="" && !name.contains(".") { return ["$prefix$name.tsx","$prefix$name.jsx"] }
+    let paths=["$prefix$name"]
+    if item.area=="includes" { paths.push("includes/$name"); paths.push("docs/includes/$name") }
+    if item.area=="snippets" { paths.push("docs/_snippets/$name"); paths.push("_snippets/$name") }
+    paths
+}
+
+// Cache the bounded declaration text once per owner. A reference list
+// can cite a dozen members of the same class in document order.
+priv fn api_description(mut item: page.Include,root: str,mut budget: ImportBudget) needs { Bell } {
+    if !budget.project || budget.left==0 || import_expired(budget) { return }
+    let key=item.file
+    if !budget.docs.contains(key) {
+        let name=name_of(key)
+        let dir=folder_of(key)
+        let base=if dir=="." { "src" } else { "src/$dir" }
+        let source=""
+        for path in ["$base/$name.ts","$base/core/$name.ts","$base/index.ts","src/errors/$name.ts","src/$name.ts"] {
+            if budget.count>=24 || budget.left==0 || import_expired(budget) { break }
+            let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
+            budget.count+=1
+            let n=Bell.local_target(root,path,mut buf)
+            if n== -1 { continue }
+            if n<=0 { break }
+            budget.left-=n.to_u64()
+            let raw=buf[0..n.to_u64()]
+            if !std.bytes.is_valid_utf8(raw) { break }
+            let text=std.text.from_utf8_lossy(raw)
+            if !text.contains(name) { continue }
+            source=text.clone()
+            break
+        }
+        budget.docs.insert(key.clone(),move source)
+    }
+    let source=budget.docs.get_view(key) ?? { return }
+    let description=item.documentation(source)
+    if description=="" || description.len()>budget.left { return }
+    let doc=match try text.Document.open(std.bytes.of_str(description),text.Options {}) { .Ok(d) => move d, .Err(_) => return }
+    defer doc.close()
+    let tree=markdown.parse(description,markdown.Options.github())
+    defer tree.close()
+    let read=page.read_document(tree,doc.text(),page.Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let child=read.excerpt(tree,doc.text(),"")
+    if child.here().to_u64()>budget.left || !child.items.is_empty() { return }
+    budget.left-=child.here().to_u64()
+    item.preview=.Some(move child)
+}
+
+// Only an exact filename-to-URL mapping is a page address. A project
+// homepage, redirect, computed route or unrelated page is not one.
+fn configured_url(raw: [u8],path: str) -> str {
+    let obj=std.json.decode_value_bytes(raw,12) ?? { return "" }
+    if obj is .Object { keys,values } {
+        for i in 0..keys.len() {
+            if keys[i]!="pages" && keys[i]!="pageUrls" { continue }
+            if values[i] is .Object { keys:names,values:addresses } {
+                for j in 0..names.len() {
+                    if names[j]!=path { continue }
+                    let value=addresses.get(j).as_str() ?? { return "" }
+                    if value.starts_with("https://") && value.len()<=2048 { return value.clone() }
+                }
+            }
+        }
+    }
+    ""
+}
+
+priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
+    if budget.depth>=4 || import_expired(budget) { return }
     for item in mut items {
+        if import_expired(budget) { return }
+        if item.area=="page-url" {
+            if !budget.project || budget.depth!=0 || budget.count>=24 || budget.left==0 || !prefix.starts_with(budget.site) { continue }
+            let name="${prefix[budget.site.len()..prefix.len()]}${budget.leaf}"
+            let buf=Vec.filled<u8>(std.num.min(budget.left,65536u64)+1,0)
+            budget.count+=1
+            let n=Bell.local_target(folder,"${budget.site}docs.json",mut buf)
+            if n>0 {
+                budget.left-=n.to_u64()
+                item.url=configured_url(buf[0..n.to_u64()],name)
+            }
+            continue
+        }
+        if item.area=="api" { api_description(mut item,folder,mut budget); continue }
         if budget.count>=24 || budget.left==0 { return }
-        let file="$prefix${item.file}"
-        if budget.stack.contains(file) { continue }
-        budget.count+=1
+        if !budget.project && item.file.starts_with("/") { continue }
+        let file=""
+        let n=0i64
         let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
-        let n=Bell.local_target(folder,file,mut buf)
+        for candidate in import_paths(item,prefix,budget.site) {
+            if budget.count>=24 || import_expired(budget) || in_stack(budget.stack,candidate) { break }
+            budget.count+=1
+            n=Bell.local_target(folder,candidate,mut buf)
+            if n== -1 { continue }
+            file=candidate.clone()
+            break
+        }
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())
+        if item.tag!="" {
+            let used=item.component(buf,budget.left)
+            budget.left-=used
+            continue
+        }
         if item.binding!="" {
-            item.json(buf)
+            if item.area=="type" { item.type_fields(buf) } else { item.json(buf) }
             continue
         }
         let doc=match try text.Document.open(move buf,text.Options {}) { .Ok(d) => move d, .Err(_) => continue }
@@ -143,8 +314,10 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut bu
         let nested=read.facts.includes()
         if !nested.is_empty() {
             budget.stack.push(file.clone())
+            budget.depth+=1
             let dir=folder_of(file)
-            fill_imports(mut nested,folder,if dir=="." { "" } else { "$dir/" },mut budget)
+            read_includes(mut nested,folder,if dir=="." { "" } else { "$dir/" },mut budget)
+            budget.depth-=1
             budget.stack.truncate(budget.stack.len()-1)
             read.facts.fill(nested)
         }
@@ -157,10 +330,10 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut bu
     }
 }
 
-fn resolve_imports(mut p: page.Page) needs { Bell } {
+fn resolve_imports(mut p: page.Page,file: str) needs { Bell } {
     let items=p.facts.includes()
     if items.is_empty() { return }
-    let budget=ImportBudget {}
-    fill_imports(mut items,p.room.folder,"",mut budget)
+    let budget=ImportBudget { leaf:name_of(file) }
+    fill_imports(mut items,p.room.folder,mut budget)
     p.facts.fill(items)
 }

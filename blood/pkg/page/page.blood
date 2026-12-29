@@ -155,13 +155,13 @@ fn Page.side(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> S
 
 // Tags, indentation and hidden panels can stand between visible siblings.
 // They take no height and cannot start or continue a painted frame.
-priv fn Page.neighbor(mut p: Page,tree: markdown.Tree,now: text.Content,i: u64,back: bool) -> Option<Found> {
+priv fn Page.neighbor(mut p: Page,tree: markdown.Tree,now: text.Content,i: u64,back: bool) -> Option<(u64,Side)> {
     let next = i
     while p.shown_from(next,back) is .Some(f) {
-        if p.facts.components.cuts.is_empty() || f.entry.kind.to_u32()!=markdown.PARA { return .Some(f) }
         let side = p.side(tree,now,f)
+        if p.facts.components.cuts.is_empty() || f.entry.kind.to_u32()!=markdown.PARA { return .Some((f.from,move side)) }
         let shown = p.read(tree,now,f,side.leaf)
-        if !shown.pieces.is_empty() { return .Some(f) }
+        if !shown.pieces.is_empty() { return .Some((f.from,move side)) }
         next = if back { f.i } else { f.i+1 }
     }
     .None
@@ -171,11 +171,13 @@ fn Page.around(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) ->
     let before: Option<Side> = .None
     let after: Option<Side> = .None
     let notes_start = false
-    if p.neighbor(tree,now,f.i,true) is .Some(b) {
-        before = .Some(p.side(tree, now, b))
-        notes_start = f.from >= p.len && b.from < p.len && !p.moved.is_empty()
+    if p.neighbor(tree,now,f.i,true) is .Some((at,side)) {
+        before = .Some(move side)
+        notes_start = f.from >= p.len && at < p.len && !p.moved.is_empty()
     }
-    if p.neighbor(tree,now,f.i+1,false) is .Some(a) { if !(f.from < p.len && a.from >= p.len) { after = .Some(p.side(tree, now, a)) } }
+    if p.neighbor(tree,now,f.i+1,false) is .Some((at,side)) {
+        if !(f.from < p.len && at >= p.len) { after = .Some(move side) }
+    }
     Around { before, me: p.side(tree, now, f), after, notes_start }
 }
 
@@ -216,6 +218,7 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
 
 /// Lays out an entry.
 fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Block needs { Shaper } {
+    p.room.mdx=tree.options.mdx
     p.facts.components.compact = tree.options.mdx && !p.room.printing
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)

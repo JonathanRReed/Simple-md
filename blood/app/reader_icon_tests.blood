@@ -1,0 +1,12 @@
+namespace app
+
+test "portable reader symbols draw their own shapes without a glyph fallback" {
+    if std.os.target_os()==1u8 { return }
+    let clip=page.Rect { x:4.0,y:8.0,w:120.0,h:100.0 }
+    for name in ["info.circle","lightbulb","exclamationmark.bubble","exclamationmark.triangle","exclamationmark.octagon","photo"] {
+        let s=Stage.new()
+        s.symbol(name,5.0,9.0,16.0,0x205977ff,clip,4,false)
+        assert s.icons.is_empty() && s.names.is_empty()
+        assert s.strokes.len()>=5 && s.clips.len()==1
+    }
+}

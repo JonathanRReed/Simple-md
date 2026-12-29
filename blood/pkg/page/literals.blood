@@ -5,7 +5,8 @@ namespace page
 fn scalar(s: str,front: bool) -> str {
     if s=="" || s.len()>1024 { return "" }
     let d=std.bytes.of_str(s)
-    if d[0]==34 || d[0]==39 {
+    if d[0]==34 || d[0]==39 || (d[0]==96 && !front) {
+        if d[0]==96 && s.contains("\u{24}{") { return "" }
         if d.len()<2 || d[d.len()-1]!=d[0] { return "" }
         for b in d[1..d.len()-1] { if b==d[0] || b==92 { return "" } }
         return s[1..s.len()-1].clone()
@@ -74,20 +75,66 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let i=std.bytes.find(std.bytes.of_str(line),7,line.len()," from ")
     if i<=7 || i+6>=line.len() { return }
     let name=line[7..i].trim()
+    let types=name.starts_with("type {") && name.ends_with("}")
+    if types { name=name[6..name.len()-1].trim() }
     let start: u64=0
     if name=="" || word(std.bytes.of_str(name),mut start)!=name { return }
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
-    if !path.starts_with("./") || !relative_asset(path) { return }
-    let file=path[2..path.len()]
+    // Keep absolute filesystem paths out of the reader. A site-root
+    // reference is resolved only by the project's descriptor walk.
+    let raw=path.ends_with("?raw")
+    let request=if raw { path[0..path.len()-4].clone() } else { path.clone() }
+    let file=if request.starts_with("./") { request[2..request.len()].clone() } else { request.clone() }
+    let leaf=file.clone()
+    let parent=file.starts_with("../")
+    let rooted=file.starts_with("/")
+    if rooted { leaf=file[1..file.len()].clone() }
+    else if parent {
+        let offset=0u64
+        while file[offset..file.len()].starts_with("../") { offset+=3 }
+        leaf=file[offset..file.len()].clone()
+    }
+    let safe=(rooted || parent || request.starts_with("./")) && !(parent && request.starts_with("./")) && !leaf.starts_with(".") && relative_asset(leaf)
+    if types {
+        if safe && !raw && file.ends_with(".ts") && c.includes.len()<32 {
+            c.by_start.insert(at,c.includes.len())
+            c.includes.push(Include { at,file:file.clone(),area:"type",binding:name.clone() })
+        }
+        return
+    }
+    if safe && (raw || file.ends_with(".ts")) && snippet_file(leaf) {
+        // A source binding is text, never the implementation of a tag.
+        if !parent && !rooted && raw { c.files.insert(name.clone(),file.clone()) }
+        else { c.sources.insert(name.clone(),file.clone()) }
+        return
+    }
+    if raw { return }
+    if safe && rooted && (file.ends_with(".mdx") || file.ends_with(".md")) {
+        c.files.insert(name.clone(),file.clone())
+        return
+    }
+    if (path.starts_with("@/components/") || path.starts_with("@components/")) && relative_asset(path) && path.ends_with(".astro") {
+        c.modules.insert(name.clone(),path.clone())
+        return
+    }
+    if path.starts_with("@mdx/") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) {
+        c.files.insert(name.clone(),path.clone())
+        return
+    }
+    // A leading parent segment is only a request. The worker resolves
+    // it relative to the document and refuses any climb above the grant.
+    if !safe || rooted { return }
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {
         c.files.insert(name.clone(),file.clone())
-    } else if ext.ends_with(".json") && c.includes.len()<32 {
+    } else if ext.ends_with(".astro") || ext.ends_with(".tsx") || ext.ends_with(".jsx") || (!ext.contains(".") && ext!="") {
+        c.modules.insert(name.clone(),file.clone())
+    } else if !parent && ext.ends_with(".json") && c.includes.len()<32 {
         c.by_start.insert(at,c.includes.len())
         c.includes.push(Include { at,file:file.clone(),binding:name.clone() })
-    } else if ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
+    } else if ext.ends_with(".svg") || ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
         c.pictures.insert(name.clone(),file.clone())
     }
 }
@@ -95,6 +142,16 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
 pub struct Include {
     pub at: u64
     pub file: str
+    pub area: str = ""
+    pub symbol: str = ""
+    pub url: str = ""
+    doc_kind: str = ""
+    display: str = ""
+    pub tag: str = ""
+    before: Option<str> = .None
+    after: str = ""
+    close: u64 = 0
+    extent: u64 = 0
     pub preview: Option<Shown> = .None
     pub binding: str = ""
     data: Map<str,str> = Map.new()
@@ -107,12 +164,36 @@ pub fn Include.json(mut item: Include,raw: [u8]) {
 }
 
 /// Imported text is a projection. No imported byte becomes a document offset.
-pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() }
+pub fn Facts.includes(f: Facts) -> Vec<Include> {
+    let items=f.components.includes.clone()
+    for item in f.components.templates { items.push(item.clone()) }
+    if f.components.has_demo {
+        items.push(Include { at:0,area:"page-url",file:"docs.json",url:f.components.page_url.clone() })
+    }
+    items
+}
 
 pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     for item in items {
+        if item.area=="page-url" {
+            if f.components.has_demo { f.components.page_url=item.url.clone() }
+            continue
+        }
+        if item.tag!="" {
+            if f.components.by_template.get_view(item.at) is .Some(i) {
+                let request=f.components.templates[i]
+                if request.file!=item.file || request.tag!=item.tag || request.area!=item.area { continue }
+                if item.before is .Some(value) {
+                    f.components.replacements.insert(item.at,value.clone())
+                    if request.close>0 { f.components.replacements.insert(request.close,item.after.clone()) }
+                }
+                f.components.templates[i]=Include { close:request.close,..item.clone() }
+            }
+            continue
+        }
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
-            if f.components.includes[i].binding!=item.binding { continue }
+            if f.components.includes[i].binding!=item.binding || f.components.includes[i].area!=item.area ||
+                f.components.includes[i].symbol!=item.symbol || f.components.includes[i].doc_kind!=item.doc_kind || f.components.includes[i].display!=item.display { continue }
             if item.binding!="" {
                 f.components.includes[i].data=item.data.clone()
                 item.data.for_each { key,value => f.components.values.insert(key.clone(),value.clone()) }
@@ -123,11 +204,14 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
 
 pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str) -> Shown {
     read.facts.components.expand=true
+    read.facts.components.imported=true
     let rules=code.rules()
     let colors=code.light()
     let out=Shown.new()
-    out.add("From $file",0,0,Look { to:0,bits:CAPTION | MUTED })
-    out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
+    if file!="" {
+        out.add("From $file",0,0,Look { to:0,bits:CAPTION | MUTED })
+        out.pieces.push(Piece { part:.Text,from:0,to:out.here() })
+    }
     let folder=file.len()
     while folder>0 && file.byte(folder-1)!=47 { folder-=1 }
     let prefix=file[0..folder]
@@ -174,41 +258,65 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
 fn included(facts: Facts,at: u64) -> Option<Shown> {
     let i=facts.components.by_start.get_view(at) ?? { return .None }
     if facts.components.includes[i].preview is .None { return .None }
-    let frame=facts.components.frames[facts.components.last_start(at)-1]
     let out=facts.components.includes[i].preview.clone() ?? { return .None }
-    out.map.push(Stretch { at:0,from:at,len:(frame.after-at).to_u32(),same:false })
+    out.map.push(Stretch { at:0,from:at,len:facts.components.includes[i].extent.to_u32(),same:false })
     .Some(move out)
 }
 
-/// Site generators put the filename in a fence's info string.
+/// Recognize presentation metadata without treating Shiki annotations,
+/// highlighted line ranges or a different option's quoted value as a name.
 fn fence_filename(info: str) -> str {
     let d=std.bytes.of_str(info)
     let i: u64=0
-    while i<d.len() && d[i]>32 { i+=1 }
+    while i<d.len() && d[i]>32 && d[i]!=':' && d[i]!='[' {
+        if d[i]=='=' { i=0; break }
+        i+=1
+    }
+    let bare=""
+    let filename=""
+    let tab=""
     while i<d.len() {
         while i<d.len() && d[i]<=32 { i+=1 }
         if i>=d.len() { break }
-        if d[i..d.len()].starts_with("title=") { i+=6 }
-        else if d[i..d.len()].starts_with("file=") { i+=5 }
-        else if d[i]!='[' {
-            let a=i
-            while i<d.len() && d[i]>32 { i+=1 }
-            let word=std.text.from_utf8_lossy(d[a..i])
-            if word.contains(".") && !word.contains("=") && !word.contains("{") && !word.contains(":") && !word.ends_with(".") {
-                return word
+        let colon=d[i]==':'
+        let bracket=d[i]=='['
+        let start=i
+        let name=colon || bracket
+        let tab_title=false
+        if colon { i+=1 }
+        else if !bracket {
+            while i<d.len() && d[i]>32 && d[i]!='=' { i+=1 }
+            let key=std.text.from_utf8_lossy(d[start..i])
+            while i<d.len() && d[i]<=32 { i+=1 }
+            if i==d.len() || d[i]!='=' {
+                if bare=="" && (key=="Terminal" || key=="Console" || key=="Shell" || key=="Output" || key=="CLI") {
+                    bare=key.clone()
+                }
+                if bare=="" && key.contains(".") && !key.contains("{") && !key.contains(":") && !key.ends_with(".") {
+                    bare=key.clone()
+                }
+                continue
             }
-            continue
+            tab_title=key=="tabTitle"
+            name=key=="title" || key=="filename" || key=="fileName" || key=="file"
+            i+=1
         }
-        if i>=d.len() { return "" }
+        while i<d.len() && d[i]<=32 { i+=1 }
+        if i>=d.len() { break }
         let b=d[i]
-        if b=='[' || b==34 || b==39 {
-            let end=std.bytes.find_byte(d,i+1,d.len(),if b=='[' { 93u8 } else { b })
-            if end==d.len() { return "" }
-            return std.text.from_utf8_lossy(d[i+1..end])
-        }
+        let quoted=b=='[' || b==34 || b==39
+        if quoted { i+=1 }
         let a=i
-        while i<d.len() && d[i]>32 { i+=1 }
-        if b!='{' { return std.text.from_utf8_lossy(d[a..i]) }
+        if quoted {
+            i=std.bytes.find_byte(d,i,d.len(),if b=='[' { 93u8 } else { b })
+            if i==d.len() { break }
+        } else { while i<d.len() && d[i]>32 { i+=1 } }
+        let value=std.text.from_utf8_lossy(d[a..i])
+        if quoted { i+=1 }
+        if value=="" || value.starts_with("!") || value.starts_with("{") { continue }
+        if tab_title { tab=value.clone() }
+        if name && filename=="" { filename=value.clone() }
     }
-    ""
+    if filename=="" { filename=bare }
+    if tab=="" || tab==filename { filename } else if filename=="" { tab } else { "$tab · $filename" }
 }

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Run in blood in the queue. Put the probe beside the Markdown typing probe.
+set -eu
+: "${MAC_SLOT_HELD:?run in mac-slot}"
+app/alone check app
+root="${SIMPLEMD_BLOOD_ROOT:-$HOME/.t3/projects/simple-md-blood}/cache/alone/$(printf %s "$PWD/app" | shasum | cut -c1-12)"
+dir="$root/pkg/page/probe"
+mkdir -p "$dir"
+cp pkg/page/proof/edit.in "$dir/main.blood"
+cat >"$dir/package.blood" <<'END'
+Package {
+    name: "edit-probe"
+    entry: "editprobe.main"
+    caps: [.Env, .Fs, .Stdio, .Clock]
+    deps: [
+        Dep { name: "page", source: .Path { path: ".." } }
+        Dep { name: "markdown", source: .Path { path: "../../markdown" } }
+        Dep { name: "text", source: .Path { path: "../../text" } }
+    ]
+}
+END
+(cd "$root" && "$OLDPWD/bloodw" build editprobe.main --release -o editprobe)
+exec "$root/editprobe"

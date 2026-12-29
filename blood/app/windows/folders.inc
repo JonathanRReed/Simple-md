@@ -29,13 +29,24 @@ static char *rules_file(const wstring &file, DWORD limit, size_t &size) {
 }
 
 
+static bool is_under_ci(const wstring &path, const wstring &root) {
+    return !root.empty() && path.size() >= root.size() && !_wcsnicmp(path.c_str(), root.c_str(), root.size()) &&
+           (root.back() == '/' || path.size() == root.size() || path[root.size()] == '/');
+}
+
 // Never invoke a command in a project. Inspect marker names and enumerate
 // ordinary local files only. Skip hidden folders, junctions and other volumes.
 static wstring project(wstring dir, bool &astro) {
     auto limit = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
     if (getenv("SIMPLEMD_BLOOD_EDIT_ONLY") && limit.empty()) return {};
+    if (limit.empty()) {
+        auto profile = environment_path(L"SIMPLEMD_BLOOD_HOME");
+        if (!profile.empty()) limit = parent_of(profile);
+    }
+    auto home = environment_path(L"USERPROFILE");
     for (int i = 0; i < 32 && local(dir) && dir.size() > 3; ++i) {
-        if (!limit.empty() && dir != limit && dir.find(limit + L"/") != 0) break;
+        if (!limit.empty() && !is_under_ci(dir, limit)) break;
+        if (!home.empty() && is_under_ci(home, dir)) break;
         DWORD a = GetFileAttributesW(dir.c_str());
         if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) break;
         for (size_t j = 0; j < std::size(markers); ++j) {

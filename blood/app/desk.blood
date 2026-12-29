@@ -288,6 +288,10 @@ fn content_hash(c: text.Content) -> u64 {
 }
 
 /// Takes what a worker brings. True when there is a new document.
+fn Pane.accepts_imports(p: Pane, turn: u64, path: str, id: store.Identity) -> bool {
+    turn==p.turn && path==p.path && p.ready && !p.part && !p.editor.active && !p.missing && p.identity==.Some(id.clone())
+}
+
 pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: News) -> bool needs { ui.WindowHost, Mac, page.Shaper, store.Native, store.Disk } {
     if n.git_polled && n.git_head is .None {
         p.git_polling = false
@@ -406,9 +410,10 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         return false
     }
     if n.imports is .Some(items) {
-        if n.turn==p.turn && n.path==p.path && p.ready && !p.part {
+        if p.accepts_imports(n.turn,n.path,n.id.clone()) {
             p.page.facts.fill(items)
             p.page.forget_all()
+            if p.find.open { p.look_for() }
             p.revision+=1
             p.dirty=true
         }

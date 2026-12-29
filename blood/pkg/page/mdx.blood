@@ -25,6 +25,12 @@ struct Caption {
     choices: Vec<Choice> = []
     file: str = ""
     hint: str = ""
+    credits: str = ""
+    original: bool = false
+    actions: Vec<Choice> = []
+    preview: str = ""
+    demo: bool = false
+    wrapper: bool = false
     excerpt: str = ""
     records: str = ""
     initially_open: bool = false
@@ -35,6 +41,8 @@ struct Caption {
     field: str = ""
     kind: str = ""
     required: bool = false
+    session: bool = false
+    default_value: str = ""
     items: Vec<str> = []
     columns: u64 = 0
     image: str = ""
@@ -48,6 +56,11 @@ struct TabRow { triggers: Map<str,str> = Map.new(), items: Vec<str> = [], code: 
 
 struct Components {
     files: Map<str,str> = Map.new()
+    sources: Map<str,str> = Map.new()
+    modules: Map<str,str> = Map.new()
+    templates: Vec<Include> = []
+    by_template: Map<u64,u64> = Map.new()
+    replacements: Map<u64,str> = Map.new()
     pictures: Map<str,str> = Map.new()
     by_start: Map<u64,u64> = Map.new()
     includes: Vec<Include> = []
@@ -58,6 +71,7 @@ struct Components {
     silent: Map<u64,bool> = Map.new()
     directives: Map<u64,u64> = Map.new()
     grids: Map<u64,Vec<CardPart>> = Map.new()
+    tables: Map<u64,Shown> = Map.new()
     headings: Map<u64,u64> = Map.new()
     cuts: Vec<u64> = []
     rows: Vec<TabRow> = []
@@ -68,16 +82,19 @@ struct Components {
     at: u64 = 0
     nested: bool = false
     expand: bool = false
+    has_demo: bool = false
+    page_url: str = ""
     compact: bool = false
+    imported: bool = false
 }
 
 priv fn accent(name: str) -> u32 {
     match name {
-        "Callout" | "Aside" | "Admonition" | "Info" | "Note" => 1
+        "Callout" | "Aside" | "Admonition" | "Info" | "Note" | "Banner" | "Alert" => 1
         "Tip" => 2
         "Warning" => 4
         "Danger" | "Caution" => 5
-        "Tabs" | "CodeTabs" | "Steps" | "CodeGroup" => 3
+        "Tabs" | "CodeTabs" | "TabGroup" | "Steps" | "CodeGroup" => 3
         _ => 0
     }
 }
@@ -103,10 +120,49 @@ fn property_text(values: Map<str,str>,raw: str) -> str {
     scalar(key,false)
 }
 
-priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,values: Map<str,str>) -> u32 {
+// A name and a literal caption can describe a live control without
+// importing its implementation or turning its arguments into a URL.
+priv fn preview_name(name: str) -> str {
+    if name.ends_with("Installation") || name.ends_with("InstallationWrapper") { return "Installation steps unavailable offline" }
+    match name {
+        "ExampleTabs" | "Example" | "SnackInline" => "Example"
+        "ComponentPreview" | "LivePreview" | "Demo" | "Codesandbox" | "CodeSandbox" => "Interactive example"
+        "Since" => "Since"
+        "ProfileContributor" | "ProfileMember" => "Profile"
+        "PostAuthor" => "Author"
+        "DonationItem" => "Donation"
+        "MiddlewareInfo" => "Version"
+        "Gated" => "Restricted content"
+        "ExampleCode" | "ComponentSource" | "Code" | "CodeBlock" => "Source"
+        "Explorer" | "Playground" | "RulePlaygroundLink" => "Playground"
+        "PropTable" | "PropsTable" | "APIPropsTable" => "Properties"
+        "APISection" | "ApiTable" => "API reference"
+        "APIInstallSection" => "Installation"
+        "InstallPackages" => "Install"
+        "ForkButton" => "Fork example"
+        "iframe" | "embed" | "object" => "Embedded content"
+        "video" | "Video" => "Video"
+        "audio" => "Audio"
+        _ => ""
+    }
+}
+
+priv fn file_node(name: str) -> bool {
+    match name {
+        "File" | "Folder" | "FileTree.Folder" | "FileTree.File" | "Files.Folder" | "Files.File" => true
+        _ => false
+    }
+}
+
+priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
+    if color==0 {
+        c.preview=preview_name(r.name)
+        c.demo=c.preview=="Interactive example" || r.name=="ExampleTabs" || r.name=="Example" || r.name=="Explorer" || r.name=="Playground"
+    }
     let key = ""
     let api=r.name=="APIMethod"
+    let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
     let field = api || r.name=="ParamField" || r.name=="ResponseField"
     let name = ""
     let kind = ""
@@ -117,6 +173,24 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
+            if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
+                if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
+                else if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
+                else if raw.contains(".replace(") {
+                    // A site transform is not a literal. Show its input under
+                    // a separate label only for a known source binding.
+                    let n=0u64
+                    let key=word(std.bytes.of_str(raw),mut n)
+                    if key!="" && raw[n..raw.len()].starts_with(".replace(") {
+                        let path=sources.lookup(key) ?? (files.lookup(key) ?? "")
+                        if snippet_file(path) { c.file=path; c.original=true }
+                    }
+                }
+                else if raw.len()<=16384 && raw.starts_with("\"") {
+                    let snippet: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
+                    if snippet is .Some(text) { c.excerpt=text.clone() }
+                } else { c.excerpt=scalar(raw,false) }
+            }
             if key=="set:html" && r.name=="Fragment" && raw.len()<=16384 && raw.starts_with("\"") {
                 let code: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
                 if code is .Some(html) && html.starts_with("<pre") && html.ends_with("</pre>") {
@@ -126,14 +200,33 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                     if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
                 }
             }
-            if (key=="items" && r.name=="ComponentCatalog") ||
-                (key=="props" && (r.name=="PropsTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
+            if key=="primaryButton" || key=="secondaryButton" {
+                let fields: Map<str,str>=Map.new()
+                read_data(mut fields,"button",std.bytes.of_str(raw))
+                if fields.get_view("button.text") is .Some(text) {
+                    let url=fields.lookup("button.url") ?? ""
+                    if literal_site(url) || (url.starts_with("/") && !url.starts_with("//") && !url.contains("\\")) {
+                        c.actions.push(Choice { label:text.to_owned(),href:url })
+                    } else { c.credits.push(" · $text") }
+                }
+            }
+            if (key=="items" && r.name=="Prerequisites") || (key=="links" && r.name=="LinksList") {
+                c.choices=language_choices(raw,key)
+            }
+            if (key=="items" && r.name=="ComponentCatalog") || (key=="types" && r.name=="TypeList") ||
+                (key=="content" && r.name=="PropertiesTable") ||
+                (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
                 c.records=raw.clone()
             }
             if key=="languages" && r.name.ends_with("LanguageLinks") { c.choices=language_choices(raw) }
-            if key=="items" && r.name=="Tabs" { c.items=tab_items(std.bytes.of_str(raw)) }
+            if (key=="items" && (r.name=="Tabs" || r.name=="CodeTabs")) || (key=="buttonLabels" && r.name=="TabGroup") { c.items=tab_items(std.bytes.of_str(raw)) }
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
+                else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
+                    // Recognize the literal site path, never call the helper.
+                    let path=scalar(raw[11..raw.len()-1].trim(),false)
+                    if !path.starts_with(".") && relative_asset(path) { c.image="/$path" }
+                }
             }
             // Never turn a bound name into a link or picture path.
             if key=="href" || key=="src" || key=="icon" { key=""; continue }
@@ -141,6 +234,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
             if key=="required" { required=true }
+            if api && key=="requireSession" { c.session=true }
             if key=="open" && r.name=="details" {
                 let j=mark.end
                 while j<r.end && d[j]<=32 { j+=1 }
@@ -148,7 +242,16 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
-            if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
+            if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
+            if key=="command" && (r.name=="PackageManagerCommand" || r.name=="Command") { c.excerpt=value.clone() }
+            if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" ||
+                ((key=="github" || key=="twitter") && (r.name.starts_with("Profile") || r.name=="PostAuthor")) {
+                c.credits.push(" · $value")
+            }
+            if r.name=="MiddlewareInfo" && (key=="github" || key=="npm") && literal_site(value) {
+                c.choices.push(Choice { label:if key=="github" { "GitHub" } else { "npm" },href:value.clone() })
+            }
+            if key=="href" && r.name=="APIInstallSection" && literal_site(value) {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
             let snippet=r.name=="CodeSnippet" || r.name=="CodeSnippets" || r.name=="Snippet"
@@ -158,7 +261,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
-            if key=="name" || key=="packageName" || key=="component" || key=="part" {
+            if (key=="version" && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
@@ -168,23 +271,27 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="name" || key=="path" || key=="query" || key=="header" || key=="body" || key=="cookie" { name=value.clone() }
             if key=="type" || (api && key=="method") { kind=value.clone() }
             if key=="required" { required=value=="true" }
+            if api && key=="requireSession" { c.session=value=="true" }
+            if key=="default" || key=="defaultValue" { c.default_value=value.clone() }
         }
         if key=="cols" { c.columns=column_count(value) }
-        if key=="description" { c.description=.Some(span) }
-        if key=="name" && (r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File") { c.title=.Some(span) }
+        if key=="description" || key=="teaser" || key=="supportingText" || key=="manual" { c.description=.Some(span) }
+        if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
+        if key=="name" && file_node(r.name) { c.title=.Some(span) }
+        if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
         if key=="icon" { c.icon = .Some(span); c.extra=true }
-        else if key=="href" && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
+        else if (key=="href" || key=="url") && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
         else { c.extra = true }
         if key=="title" || key=="label" || tab_value {
             c.tab = value.clone()
         }
-        if key=="type" && (r.name=="Callout" || r.name=="Admonition" || r.name=="Aside") {
+        if (key=="type" || key=="variant") && color==1 {
             color = match value.lower() {
                 "tip" | "success" => 2
                 "important" => 3
                 "warning" | "warn" => 4
-                "danger" | "caution" | "error" => 5
+                "danger" | "caution" | "error" | "alert" => 5
                 _ => 1
             }
         }
@@ -193,6 +300,9 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="alt" { c.alt = value.clone() }
         }
         key=""
+    }
+    if r.name=="APIInstallSection" && c.hint=="" && c.choices.is_empty() {
+        if values.get_view("frontmatter.packageName") is .Some(package_name) { c.hint=package_name.to_owned() }
     }
     if field {
         c.field=if api { "$kind $name".trim().clone() } else if name=="" { "Field" } else { name }
@@ -236,6 +346,19 @@ priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,ki
     }
 }
 
+priv fn Components.include_file(mut c: Components,r: markdown.MdxRange,file: str) {
+    if c.includes.len()>=32 { return }
+    c.by_start.insert(r.start,c.includes.len())
+    let area=match r.name {
+        "Include" => "includes"
+        "Snippet" | "CodeSnippet" | "CodeSnippets" => "snippets"
+        _ => if r.kind=="include" { "includes" } else { "" }
+    }
+    c.includes.push(Include { at:r.start,file:file.clone(),area,extent:r.end-r.start })
+    c.cuts.push(r.start)
+    c.cuts.push(r.end)
+}
+
 /// Store parents by index. Finding an enclosing component needs one
 /// binary search and a walk up the nesting chain.
 fn components(tree: markdown.Tree,now: text.Content) -> Components {
@@ -249,6 +372,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         out.problem = "Line ${now.point_at(spans.offset).line+1}: ${spans.problem}"
     }
     if out.nested { return out }
+    let capacity=std.num.min(spans.ranges.len(),4096u64)
+    out.frames=Vec.with_capacity<Component>(capacity)
+    out.cuts=Vec.with_capacity<u64>(capacity*3)
     out.constants(tree,source,spans.ranges)
     if out.problem!="" {
         let line = now.line_span(now.point_at(out.at).line)
@@ -259,7 +385,22 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     for r in spans.ranges {
         out.markup_end=std.num.max(out.markup_end,r.end)
         if r.kind=="expression-flow" || r.kind=="expression-text" || r.kind=="mdx-comment" {
+            if r.kind=="expression-flow" && (!out.files.is_empty() || !out.sources.is_empty()) && r.end>r.start+2 && r.end-r.start<=132 {
+                let key=std.text.from_utf8_lossy(source[r.start+1..r.end-1]).trim()
+                let file=out.sources.lookup(key) ?? (out.files.lookup(key) ?? "")
+                if file!="" && snippet_file(file) {
+                    out.include_file(r,file)
+                }
+            }
             out.remember_lines(source,r.start,r.end,if r.kind=="mdx-comment" { markdown.MDX_COMMENT } else { markdown.MDX_EXPRESSION })
+            continue
+        }
+        if r.kind=="include" {
+            let target=scalar(std.text.from_utf8_lossy(source[r.start+9..r.end]).trim(),false)
+            let path=if target.starts_with("./") { target[2..target.len()].clone() } else { target.clone() }
+            if !path.starts_with(".") && relative_asset(path) && (path.ends_with(".md") || path.ends_with(".mdx")) {
+                out.include_file(r,path)
+            }
             continue
         }
         let fence = r.kind=="fence"
@@ -269,14 +410,30 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         while parent>0 && out.frames[parent-1].end<=r.start { parent = out.frames[parent-1].parent }
         let owner = if parent>0 { out.frames[parent-1].group } else { 0u64 }
         if fence && (owner==0 || !out.rows[owner-1].code || out.frames[parent-1].panel!=0) { continue }
+        if parent==0 && (r.name=="Table" || r.name=="table") && r.kind=="jsx-flow" {
+            if component_table(tree,source,r.start,r.end) is .Some(table) {
+                out.tables.insert(r.start,move table)
+                out.cuts.push(r.start)
+                out.cuts.push(r.end)
+            }
+        }
         let label = Caption {}
-        let color = caption(mut label,r,source,out.pictures,out.values)
+        let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        if label.demo { out.has_demo=true }
         let imported=out.files.lookup(r.name) ?? label.file.clone()
-        if imported!="" && source[r.end-2]=='/' && out.includes.len()<32 {
-            out.by_start.insert(r.start,out.includes.len())
-            out.includes.push(Include { at:r.start,file:imported })
-            out.cuts.push(r.start)
-            out.cuts.push(r.end)
+        if out.includes.len()<32 && (r.name=="DocBlock" || r.name=="FunctionDetails" || r.name=="InterfaceDetails") && source[r.end-2]=='/' {
+            let (tag,_)=read_tag(source[r.start..r.end])
+            if api_request(tag.get("canonicalreference"),r.start,r.end-r.start,tag.get("displayname")) is .Some(request) {
+                out.by_start.insert(r.start,out.includes.len())
+                out.includes.push(move request)
+                out.cuts.push(r.start)
+                out.cuts.push(r.end)
+            }
+        }
+        if imported!="" && source[r.end-2]=='/' {
+            let previous=out.includes.len()
+            out.include_file(r,imported)
+            if label.original && out.includes.len()>previous { out.includes[previous].area="original" }
         }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
@@ -292,7 +449,13 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.directives.insert(end,r.end)
         }
         let body = if directive { r.syntax[1].end } else if fence { r.start } else { markdown.tag_end(source,r.start) }
-        if !directive && !fence { out.remember_lines(source,r.start,body,markdown.MDX_TAG) }
+        if !directive && !fence {
+            out.remember_lines(source,r.start,body,markdown.MDX_TAG)
+            if (!out.modules.is_empty() || r.name=="ExampleTabs" || r.name=="ExampleCode" || r.name=="ComponentPreview") &&
+                imported=="" && body>r.start && body-r.start<=4096 && out.templates.len()+out.includes.len()<32 {
+                out.request_template(r,source,body,end)
+            }
+        }
         let trigger=r.name=="TabsTrigger" && parent>0 && out.frames[parent-1].parent>0
         if trigger && label.tab!="" && end>body && end-body<=128 {
             let tabs=out.frames[out.frames[parent-1].parent-1].group
@@ -312,19 +475,24 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
+        label.wrapper=(r.name=="Hero" && label.title is .Some(_)) || end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites" || r.name=="TypeText" || r.name=="OnboardingContentWrapper")
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
-        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" {
-            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" })
+        let frameworks=r.name=="Code" && body<end && std.bytes.find(source,body,std.num.min(body+64,end),"<Code.")<std.num.min(body+64,end)
+        if r.name=="Tabs" || r.name=="CodeTabs" || r.name=="CodeGroup" || r.name=="TabGroup" || frameworks {
+            out.rows.push(TabRow { items:std.mem.take(mut label.items),code:r.name=="CodeGroup" || r.name=="CodeTabs" || r.name=="TabGroup" })
             group = out.rows.len()
-        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent") {
+        } else if owner>0 && out.frames[parent-1].panel==0 && (fence || r.name=="Tab" || r.name=="Tabs.Tab" || r.name=="TabItem" || r.name=="TabPanel" || r.name=="TabsContent" || r.name.starts_with("Code.") || r.name=="Section") {
             group = owner
             panel = out.rows[group-1].panels.len()+1
-            if fence { label.tab = fence_title(source[r.start..r.end]) }
+            if r.name.starts_with("Code.") {
+                label.tab=if r.name=="Code.Next" { "Next.js" } else { r.name[5..r.name.len()].clone() }
+            }
             if label.tab=="" && panel<=out.rows[group-1].items.len() {
                 label.tab=out.rows[group-1].items[panel-1].clone()
             }
+            if fence && label.tab=="" { label.tab = fence_title(source[r.start..r.end]) }
             if out.rows[group-1].triggers.get_view(label.tab) is .Some(text) {
                 label.tab=text.to_owned()
                 label.title=.None
@@ -335,8 +503,8 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
         let card = (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
-        let file = r.name=="File" || r.name=="Folder" || r.name=="FileTree.Folder" || r.name=="FileTree.File" || r.name=="FileTree" || r.name=="Files"
-        let framed = file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
+        let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
+        let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
         if framed || card || grid || panel>0 {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
@@ -344,7 +512,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if end<r.end && !card { out.cuts.push(end) }
         }
         let initially_open=label.initially_open
-        if framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
+        if label.wrapper || label.credits!="" || !label.actions.is_empty() || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
@@ -487,16 +655,21 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if (info.expand && info.compact) || !(src.starts_with("import ") || src.starts_with("export ")) { return .None }
     let esm = false
     let only = true
+    // The index can include the prefix of the next list in this slice.
+    // Only inspect the paragraph containing the module statement.
+    let stop=to
     tree.tokens(from,to) { t =>
-        if t.from>=to || t.kind==markdown.BLANK { return }
+        if t.from>=stop || t.kind==markdown.BLANK { return }
+        if t.kind==markdown.PARA_END && t.from>from { stop=t.from; return }
         if t.kind==markdown.MDX_ESM { esm = true }
         else if t.kind<128 && t.kind!=markdown.PREFIX && t.kind!=markdown.SPACE && t.kind!=markdown.HARD_BREAK &&
             t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }
     }
     if !esm || !only { return .None }
+    if stop<to && trimmed(src[stop-from..src.len()]).is_empty() { stop=to }
     let out = Shown.new()
     let open = facts.flipped.contains(from)
-    if info.expand { out.tags.push(std.text.from_utf8_lossy(src)) }
+    if info.expand { out.tags.push(std.text.from_utf8_lossy(src[0..stop-from])) }
     if src.starts_with("export default function ") {
         let title=if info.values.get_view("description") is .Some(value) { value.to_owned() } else { "Generated content" }
         out.add("$title  ·  Preview unavailable",from,0,Look { to:0,bits:MUTED })
@@ -505,7 +678,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
     if open {
         out.text.push_byte(10)
         let start = out.here()
-        out.add(src,from,src.len(),Look { to:0,bits:CODE })
+        out.add(src[0..stop-from],from,stop-from,Look { to:0,bits:CODE })
         out.pieces.push(Piece { part:.Text,from:start,to:out.here() })
     }
     .Some(move out)
@@ -553,6 +726,9 @@ priv fn fence_title(d: [u8]) -> str {
     let a = i
     while i<d.len() && d[i]>32 { i+=1 }
     let language = std.text.from_utf8_lossy(d[a..i])
+    let line_end=std.bytes.find_byte(d,i,d.len(),10)
+    let filename=fence_filename(std.text.from_utf8_lossy(d[a..line_end]))
+    if filename!="" { return filename }
     while i<d.len() && (d[i]==32 || d[i]==9) { i+=1 }
     let name = i
     while i<d.len() && d[i]!=10 && d[i]!=13 { i+=1 }

@@ -75,8 +75,10 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
         p.index = reading.index
         // Moving a tag does not change the imported content. Never reuse
         // it for a different path or a different JSON binding.
-        if !reading.facts.components.includes.is_empty() {
+        if !reading.facts.components.includes.is_empty() || !reading.facts.components.templates.is_empty() {
             let items=std.mem.take(mut p.facts.components.includes)
+            let templates=std.mem.take(mut p.facts.components.templates)
+            for item in move templates { items.push(move item) }
             for item in mut items { item.at=delta.map(item.at,.After) }
             reading.facts.fill(items)
         }
@@ -186,12 +188,12 @@ fn Page.check_neighbors(mut p: Page, tree: markdown.Tree, now: text.Content) nee
 
 /// The ordinary incremental path is sufficient for prose-only MDX.
 priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,changes: markdown.Changes) -> bool {
-    if !c.frames.is_empty() || c.multiline.len()>0 || c.problem!="" { return true }
+    if !c.frames.is_empty() || !c.includes.is_empty() || c.multiline.len()>0 || c.problem!="" { return true }
     let found = false
     for part in changes.parts {
         if part.old.from<c.declarations_end { return true }
         now.read(part.now.from,part.now.to) { bytes =>
-            if std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() { found=true }
+            if std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() || std.bytes.find_byte(bytes,0,bytes.len(),'@')<bytes.len() { found=true }
         }
         tree.tokens(part.now.from,part.now.to) { t =>
             if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_ESM || t.kind==markdown.MDX_EXPRESSION || t.kind==markdown.MDX_COMMENT || t.kind==markdown.MDX_ERROR { found = true }
@@ -200,29 +202,35 @@ priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,cha
     found
 }
 
-// An ASCII letter at the end of an ordinary word cannot change the
-// footnote after it. Preserve the other paragraphs and their line breaks.
-// Leave structural changes and long, sliced paragraphs to replace_part.
+// Preserve neighboring paragraphs for a letter at the end of a word
+// or inside plain MDX prose. Structural changes and sliced paragraphs
+// still go through replace_part.
 fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
     if delta.len()!=1 || changes.parts.len()!=1 || !changes.labels.is_empty() || !changes.lists.is_empty() ||
         p.facts.marks.len()>64 || !p.collapsed.is_empty() || p.index.count==0 ||
         p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
     let e=delta.splice(0)
-    if e.gone!=0 || e.added!=1 || e.at<2 || e.at>=p.len { return false }
+    let shrink=e.gone==1 && e.added==0
+    if (!shrink && (e.gone!=0 || e.added!=1)) || e.at<2 || e.at+e.gone>=p.len { return false }
+    // Only reuse a deletion inside a plain word. No component offsets,
+    // references, footnotes or HTML regions can depend on the removed byte.
+    if shrink && (!tree.options.mdx || has_far(p.facts) || p.facts.components.markup_end!=0 ||
+        p.facts.components.declarations_end!=0 || !p.facts.links.is_empty()) { return false }
     let part=changes.parts[0]
     if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
     let here=p.index.holding(e.at)
     if tree.options.mdx && !p.facts.components.plain_edit(here.from,e.at) { return false }
     if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | NOTED | GONE)!=COUNTS ||
         here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
-        part.old.to>here.from+here.entry.len || part.now.to!=part.old.to+1 { return false }
-    let text=now.bytes(std.num.max(e.at.saturating_sub(128),here.from),e.at+2)
-    if text.len()<4 || !letter(text[text.len()-2]) || !letter(text[text.len()-3]) { return false }
-    let i=text.len()-2
+        part.old.to>here.from+here.entry.len || part.now.to+e.gone!=part.old.to+e.added { return false }
+    let text=now.bytes(std.num.max(e.at.saturating_sub(128),here.from),e.at+e.added+1)
+    if text.len()<3+e.added || !letter(text[text.len()-2]) || !letter(text[text.len()-2-e.added]) { return false }
+    let i=text.len()-1-e.added
     while i>0 && letter(text[i-1]) { i-=1 }
     if i==0 || text[i-1]!=32 { return false }
     let after=text[text.len()-1]
-    if after!=32 && after!=91 && after!=10 && after!=13 { return false }
+    let interior=tree.options.mdx && letter(after) && p.facts.components.markup_end==0
+    if !interior && (shrink || (after!=32 && after!=91 && after!=10 && after!=13)) { return false }
     let ok=false
     tree.tokens(e.at,e.at+1) { t => if t.kind==markdown.TEXT && t.from<e.at { ok=true } }
     if !ok { return false }
@@ -236,7 +244,7 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
         c.markup_end+=1
         p.facts.components=move c
     }
-    p.index.resize(here.i,here.entry.len+1)
+    p.index.resize(here.i,here.entry.len+e.added-e.gone)
     p.len=now.len()
     if !p.facts.marks.is_empty() {
         for mark in mut p.facts.marks {
@@ -255,9 +263,9 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
     let blocks=std.mem.take(mut p.blocks)
     for b in move blocks {
         if b.i==here.i { b.laid.drop(); continue }
-        if b.place>=e.at { b.place+=1 }
-        if b.from>=e.at { b.from+=1 }
-        b.laid.moved(|at: u64| if at>=e.at { at+1 } else { at })
+        if b.place>=e.at { b.place=b.place+e.added-e.gone }
+        if b.from>=e.at { b.from=b.from+e.added-e.gone }
+        b.laid.moved(|at: u64| if at>=e.at { at+e.added-e.gone } else { at })
         p.blocks.push(b)
     }
     true
@@ -270,7 +278,8 @@ priv fn Components.plain_edit(c:Components,from:u64,at:u64) -> bool {
     if from>=c.markup_end { return true }
     if c.frames.is_empty() || c.frames.len()>64 || c.cuts.len()>256 ||
         !c.rows.is_empty() || !c.multiline.is_empty() || !c.directives.is_empty() ||
-        !c.headings.is_empty() || !c.grids.is_empty() || !c.silent.is_empty() { return false }
+        !c.headings.is_empty() || !c.grids.is_empty() || !c.silent.is_empty() ||
+        !c.includes.is_empty() || !c.templates.is_empty() || !c.tables.is_empty() { return false }
     let inside=false
     for f in c.frames {
         if f.body>from { return false }

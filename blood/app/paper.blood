@@ -274,7 +274,7 @@ fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8
     let tree = markdown.parse(doc.text().bytes(0,doc.text().len()),markdown.Options.for_path(file))
     defer tree.close()
     let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
-    resolve_imports(mut p)
+    resolve_imports(mut p,file)
     let data = if html { make_html(tree,doc.text(),folder_of(file),p.facts.includes()) } else {
         if plain { std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))? }
         make_pdf(tree,doc.text(),folder_of(file),export_size(),name_of(file),p.facts.includes())

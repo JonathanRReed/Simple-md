@@ -23,7 +23,7 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<S
     let fields: Vec<str>=[]
     let titles: Vec<str>=[]
     let known=0u64
-    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("default","Default"),
+    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
         ("defaultValue","Default value"),("description","Description"),("href","Link")] {
         let present=0u64
         for n in 0..count {
@@ -67,10 +67,92 @@ fn snippet_file(path: str) -> bool {
 
 pub fn Include.snippet(mut item: Include,raw: [u8]) {
     let out=Shown.new()
+    if item.tag!="" || item.area=="original" {
+        let title=if item.area=="original" { "Original source · site edits unavailable" } else { "Example" }
+        out.add(title,0,0,Look { to:0,bits:CAPTION | MUTED })
+        out.pieces.push(Piece { imported:true,part:.Text,from:0,to:out.here() })
+        out.text.push_byte(10)
+    }
+    let from=out.here()
     out.add(raw,0,0,Look { to:0,bits:0 })
     let parts=item.file.split(".")
     let language=parts[parts.len()-1].clone()
-    out.pieces.push(Piece { imported:true,part:.Code { filename:item.file.clone(),language,first:true,last:true },from:0,to:out.here() })
+    out.pieces.push(Piece { imported:true,part:.Code { filename:item.file.clone(),language,first:true,last:true },from,to:out.here() })
     out.map.clear()
     item.preview=.Some(move out)
+}
+
+// Accept a complete rectangular table only. Unknown children, spans or
+// extra prose keep the normal block reader, so a partial grid can't lose text.
+fn component_table(tree: markdown.Tree,d: [u8],a: u64,end: u64) -> Option<Shown> {
+    if end-a>65536 { return .None }
+    let html=d[a..end].starts_with("<table")
+    let i=markdown.tag_end(d,a)
+    if i<=a || i>=end || (!html && !d[a..end].starts_with("<Table>")) { return .None }
+    let finish_tag=if html { "</table>" } else { "</Table>" }
+    let row_tag=if html { "<tr>" } else { "<Table.Row>" }
+    let row_end=if html { "</tr>" } else { "</Table.Row>" }
+    let th=if html { "<th>" } else { "<Table.HeaderCell>" }
+    let td=if html { "<td>" } else { "<Table.Cell>" }
+    let cells: Vec<Cell>=[]
+    let columns=0u32
+    let section=""
+    let r=new_reader(tree.options)
+    let facts=Facts.new()
+    loop {
+        space(d,mut i)
+        if i>=end { return .None }
+        if d[i..end].starts_with(finish_tag) && i+finish_tag.len()==end && section=="" { break }
+        if section=="" {
+            let header=if html { "thead" } else { "Table.Header" }
+            let body=if html { "tbody" } else { "Table.Body" }
+            if d[i..end].starts_with("<$header>") { i+=header.len()+2; section=header; continue }
+            if d[i..end].starts_with("<$body>") { i+=body.len()+2; section=body; continue }
+        } else if d[i..end].starts_with("</$section>") {
+            i+=3+section.len()
+            section=""
+            continue
+        }
+        if !d[i..end].starts_with(row_tag) { return .None }
+        i+=row_tag.len()
+        let count=0u32
+        loop {
+            space(d,mut i)
+            if i>=end { return .None }
+            if d[i..end].starts_with(row_end) { i+=row_end.len(); break }
+            let head=d[i..end].starts_with(th)
+            if !head && !d[i..end].starts_with(td) { return .None }
+            i+=if head { th.len() } else { td.len() }
+            let close=if html { if head { "</th>" } else { "</td>" } } else if head { "</Table.HeaderCell>" } else { "</Table.Cell>" }
+            let stop=std.bytes.find(d,i,end,close)
+            if stop>=end || stop-i>4096 || cells.len()>=256 { return .None }
+            let from=r.out.here()
+            let ok=true
+            tree.tokens(i,stop) { t =>
+                if t.from<i || t.from>=stop || t.to>stop { return }
+                if t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR {
+                    let tag=std.text.from_utf8_lossy(d[t.from..t.to])
+                    if tag!="<br>" && tag!="<br/>" && tag!="<br />" { ok=false; return }
+                }
+                if t.kind==markdown.CODE || t.kind==markdown.LIST || t.kind==markdown.TABLE { ok=false }
+                if (t.kind==markdown.HEADING || t.kind==markdown.PARA) && r.out.here()>from { break_line(mut r,t.from,0) }
+                inline_token(mut r,t,d[t.from..t.to],facts)
+            }
+            if !ok || (from==r.out.here() && !trimmed(d[i..stop]).is_empty()) { return .None }
+            finish(mut r)
+            r.gap_len=0
+            cells.push(Cell { from,to:r.out.here(),align:0,head,source:i })
+            r.out.text.push_byte('\t')
+            i=stop+close.len()
+            count+=1
+        }
+        if count==0 || (columns>0 && count!=columns) { return .None }
+        columns=count
+        r.out.text.push_byte('\n')
+    }
+    if columns==0 { return .None }
+    r.out.dress(Look { to:0,bits:0 })
+    r.out.pieces.push(Piece { from:0,to:r.out.here(),part:.Table { cells,columns,first:true,last:true } })
+    let Reader { out,.. }=r
+    .Some(move out)
 }

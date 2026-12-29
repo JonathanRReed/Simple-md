@@ -123,14 +123,16 @@ priv fn lay_code(mut out: Laid, p: Piece, language: str, first: bool, last: bool
     box.radii = [8.0, 8.0, 8.0, 8.0]
     box.cut = cut
     put_below(mut out, place, box)
-    if first && !room.printing && !p.imported {
-        let sans = Style { face: 1, ..small }
-        let failed = p.part is .Diagram { .. } || language=="Diagram exceeds the size limit"
-        let done = room.copied == key + 1
+    if first && !room.printing {
         let right = x + w - 9.0
         let top = y + 6.0
-        right = button(mut out, if done { "Copied" } else if failed { "Copy Source" } else { "Copy" }, Style { ink: if done { solid(t.string_ink, OPAQUE) } else { sans.ink }, ..sans }, right, top, .Copy { at: key }, !done && !failed, t) - 4.0
-        right = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, true, t)
+        if !p.imported {
+            let sans = Style { face: 1, ..small }
+            let failed = p.part is .Diagram { .. } || language=="Diagram exceeds the size limit"
+            let done = room.copied == key + 1
+            right = button(mut out, if done { "Copied" } else if failed { "Copy Source" } else { "Copy" }, Style { ink: if done { solid(t.string_ink, OPAQUE) } else { sans.ink }, ..sans }, right, top, .Copy { at: key }, !done && !failed, t) - 4.0
+            right = button(mut out, if wraps { "Unwrap" } else { "Wrap" }, sans, right, top, .Wrap { at: key }, true, t)
+        }
         if headed {
             let n = out.labels.len()
             let width = put_label(mut out,language,small,0.0,top+14.0*z,0,false)

@@ -1,5 +1,6 @@
 """Headless, disposable directory. No clipboard or application window."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -56,3 +57,29 @@ export const year = 2026
         assert "OUTSIDE_SENTINEL" not in words and "TOO_BIG" not in words
         assert source.read_text() == body
     print("Local imports, cycle, size, parent path, symlink and original bytes passed")
+
+    (folder / "sample.js").write_text('const output = "<button>text</button>";')
+    (folder / "escape.js").symlink_to(base / "outside.md")
+    raw = """import code from './sample.js?raw'
+import blocked from './escape.js?raw'
+
+Before
+
+{code}
+
+<Code code={code} />
+
+{blocked}
+
+After
+"""
+    source.write_text(raw)
+    dest = base / "raw.html"
+    subprocess.run([sys.argv[1], "--headless-render", source, dest, "--html"], timeout=15, check=True)
+    article = re.sub(r' aria-label="[^"]*"', "", dest.read_text().split("<article>")[1])
+    sample = "&lt;button&gt;text&lt;/button&gt;"
+    assert article.count(sample) == 2 and "<button>" not in article
+    assert article.index("Before") < article.index(sample) < article.rindex(sample) < article.index("After")
+    assert "Missing escape.js" in article and "OUTSIDE_SENTINEL" not in article
+    assert source.read_text() == raw
+    print("Raw code imports stayed inert and inside the document folder")

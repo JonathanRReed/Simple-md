@@ -20,6 +20,7 @@ pub struct NoteRef { pub at: u64, pub key: u64 }
 pub struct NoteBody { pub from: u64, pub to: u64, pub key: u64 }
 
 pub struct Survey {
+    has_mdx: bool = false
     priv starts: Vec<Start>
     pub refs: Vec<NoteRef>
     pub notes: Vec<NoteBody>
@@ -75,6 +76,7 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
     tree.tokens(from, to) { t =>
         let kind = t.kind
         if kind < 128 {
+            if kind>=markdown.MDX_TAG && kind<=markdown.MDX_ERROR { out.has_mdx=true }
             if kind == markdown.FOOT_REF { out.refs.push(NoteRef { at: t.from, key: markdown.note_key_of(now.bytes(t.from, t.to), tree.options) }) } else if kind == markdown.FOOT_MARK && !out.notes.is_empty() {
                 out.notes[out.notes.len() - 1].key = markdown.note_key_of(now.bytes(t.from, t.to), tree.options)
             } else if kind == markdown.RULE {
@@ -84,6 +86,7 @@ pub fn survey(tree: markdown.Tree, now: text.Content, from: u64, to: u64, m: Mea
             return
         }
         if is_leaf(kind) {
+            if kind==markdown.FRONT { out.has_mdx=true }
             leaf = .Some(t.from)
             value = t.value
             for b in mut boxes { b.filled = true }
@@ -282,16 +285,21 @@ fn Survey.divide(mut s: Survey,mut c: Components,len: u64) {
     let stop: u64 = 0
     let first: u64 = 0
     let owner: u64 = 0
+    let table_end=0u64
     let parts: Vec<CardPart> = []
     for i in 0..starts.len() {
         let block = starts[i]
         let end = if i+1<starts.len() { starts[i+1].at } else { len }
         let a = block.at
         while a<end {
+            if a<table_end { a=std.num.min(table_end,end); continue }
             while next<c.cuts.len() && c.cuts[next]<=a { next+=1 }
             let kind = block.kind.to_u32()
             let b = if kind==markdown.PARA && next<c.cuts.len() { std.num.min(end,c.cuts[next]) } else { end }
             let j = c.last_start(a)
+            if a>=stop && kind==markdown.PARA && j>0 && c.tables.contains(a) {
+                table_end=c.frames[j-1].after
+            }
             let card = j>0 && c.frames[j-1].start==a && c.frames[j-1].card && kind==markdown.PARA
             if a>=stop {
                 if !parts.is_empty() { c.grids.insert(first,std.mem.take(mut parts)) }
