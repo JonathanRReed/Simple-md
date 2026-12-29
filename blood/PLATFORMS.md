@@ -74,6 +74,10 @@ starts in the caller's working directory. For old entries without a drive,
 the app drops the entry. Network shares such as `//server/share` and
 drive-relative names such as `D:Plan.md` are unsupported.
 
+One change still belongs in the saving code. In `pkg/store/save.blood`,
+`folder("C:/note.md")` returns `C:`, which means the current folder on
+that drive. The saving code must return `C:/` for a file at the root.
+
 ## Windows under Wine
 
 The [PC checklist](windows/CHECKLIST.md) covers the unsigned x64 ZIP.
