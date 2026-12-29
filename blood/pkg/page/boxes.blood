@@ -88,8 +88,13 @@ priv fn parent_path(path: str) -> str {
     if i<=1 { "" } else { path[0..i-1].clone() }
 }
 
+priv fn project_asset(path: str) -> bool {
+    (path.starts_with("images/") || path.starts_with("img/") || path.starts_with("assets/")) &&
+        relative_asset(path) && !path.contains("..")
+}
+
 // A monorepo can have a documentation site's package between the page
-// and the Git root. Only try public/static below an authorized ancestor.
+// and the Git root. Try public/static below an authorized ancestor first.
 // Decoded dot segments may not climb back out of the asset directory.
 priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size)> needs { Shaper } {
     if relative=="" || relative.starts_with("/") || relative.contains("\\") || relative.contains("..") { return .None }
@@ -116,6 +121,14 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
         if here==root { break }
         here=parent_path(here)
         if here=="" { break }
+    }
+    // Documentation-only repositories can publish these folders directly.
+    // Do not search arbitrary parent directories for a matching file.
+    if project_asset(relative) {
+        let path=path_of(root,relative)
+        if !path.starts_with("$root/") || path.contains("\u{0}") { return .None }
+        let size=Shaper.picture(path)
+        if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
     }
     .None
 }

@@ -15,3 +15,12 @@ test "MDX literal icon names keep their enclosing link" {
     let unknown=page_words("<Icon icon={lookup()} />",true)?
     assert unknown.contains("unavailable") && !unknown.contains("lookup")
 }
+
+test "MDX root pictures only try conventional asset folders" {
+    assert project_asset("images/trip/map.png")
+    assert project_asset("img/bus.jpg")
+    assert project_asset("assets/site/logo.svg")
+    for path in ["src/photo.png","images/../private.png","images//other.png","images/%2e%2e/x.png","img/.local/photo.png","assets/../../out.jpg","assets/other\\image.png","images-no/map.png"] {
+        assert !project_asset(path)
+    }
+}
