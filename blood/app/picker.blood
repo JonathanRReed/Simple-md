@@ -232,8 +232,8 @@ fn Picker.filter(mut p: Picker) {
             if q=="" && p.blocked_links<p.items.len() { score=9 }
             if q=="blocked" { score=0 }
         }
-        // Loose letters would match almost any long folder path.
-        if score==9 && !x.path.is_empty() {
+        // Files in This Folder shows names only. Its shared parent would match every row.
+        if score==9 && p.kind!=SIBLINGS && !x.path.is_empty() {
             let from=0u64
             if p.kind==QUICK {
                 for root in p.roots { if x.path.starts_with(root) { from=root.len(); break } }
