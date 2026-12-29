@@ -72,7 +72,7 @@ pub fn Draft.clear_saved(move d: Draft) needs { Disk } fails { Problem } {
     let now = open(d.path)?
     let bytes: Vec<u8> = []
     d.doc.text().read_file() { part => bytes.push_bytes(part) }
-    if now.bytes != bytes || d.torn { fail .Conflict(d.log.clone()) }
+    if now.bytes != bytes || now.id.links != 1 || d.torn { fail .Conflict(d.log.clone()) }
     Disk.verify_name(d.lock, d.log)?
     Disk.remove(d.log)?
     Disk.sync(folder(d.log))?
