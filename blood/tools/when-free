@@ -4,6 +4,7 @@
 # AppKit brings a test app forward at launch when the app it was started from
 # is in front. It would take the keyboard from someone writing there.
 # A command started because of the idle time ends at the first touch.
+# With IDLE_ONLY set it waits for those 15 minutes whichever app is in front.
 # Gives up after WAIT seconds (default 3600) with exit code 75.
 # Never runs CMD between the two times (seconds since 1970) in the project's QUIET file:
 # Jonathan shares the screen then.
@@ -17,10 +18,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 idle=$here/../build/idle-run
 [ "$idle" -nt "$here/idle-run.m" ] || { mkdir -p "$here/../build" && clang -fobjc-arc -framework Cocoa -framework IOKit "$here/idle-run.m" -o "$idle.$$" && mv "$idle.$$" "$idle"; }
 end=$(( $(date +%s) + ${WAIT:-3600} ))
-while lsappinfo info -only name "$(lsappinfo front)" | grep -q 'T3.Code'; do
+while [ -n "$IDLE_ONLY" ] || lsappinfo info -only name "$(lsappinfo front)" | grep -q 'T3.Code'; do
     quiet
     "$idle" && exec "$idle" "$@"
-    [ "$(date +%s)" -ge "$end" ] && { echo "when-free: T3 Code stayed in front, not run" >&2; exit 75; }
+    [ "$(date +%s)" -ge "$end" ] && { echo "when-free: the Mac stayed in use, not run" >&2; exit 75; }
     sleep 5
 done
 quiet
