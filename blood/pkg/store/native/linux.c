@@ -115,11 +115,12 @@ static int is_immutable(int fd) {
 
 static int fd_path(int fd, const struct stat *st, char *out, size_t cap) {
     if (cap < 2) return -8;
+    size_t limit = cap < PATH_MAX ? cap : PATH_MAX;
     char link[64];
     snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-    ssize_t len = readlink(link, out, cap);
+    ssize_t len = readlink(link, out, limit);
     if (len < 0) return error();
-    if (len == 0 || (size_t)len >= cap) return -8;
+    if (len == 0 || (size_t)len >= limit) return -8;
     out[len] = 0;
     struct stat named;
     if (lstat(out, &named)) return errno == ENOENT ? -1 : error();

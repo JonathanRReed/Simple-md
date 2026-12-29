@@ -22,7 +22,7 @@ priv fn checksum(seed: u64, data: [u8]) -> u64 {
 }
 
 priv fn valid_path(path: str) -> bool {
-    path.is_empty() || (abs_path(path) && path.len() < 1024 && !std.bytes.of_str(path).contains(0))
+    path.is_empty() || (abs_path(path) && path.len() < 4096 && !std.bytes.of_str(path).contains(0))
 }
 
 pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk } fails { Problem } {
