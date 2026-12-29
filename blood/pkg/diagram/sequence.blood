@@ -19,6 +19,7 @@ struct Event {
     op: str = ""
     number: str = ""
     wrap: bool = false
+    nowrap: bool = false
     tint: Option<color.Rgba> = .None
 }
 
@@ -146,7 +147,7 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
             return }
         let src = actor(mut q,ids[0].trim(),at)
         let dst = actor(mut q,ids[ids.len()-1].trim(),at)
-        q.events.push(Event { at,kind:"note",src,dst,op:mode.clone(),text:move text })
+        q.events.push(Event { at,kind:"note",src,dst,op:mode.clone(),text:move text,nowrap:body_text.starts_with("nowrap:") })
         return
     }
     let .Some(span) = message_op(head) else { problem(mut d,at.line,"expected a message arrow")
@@ -160,7 +161,7 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
     let op = head[span.start..span.end].clone()
     let num = if q.numbered { decimal(std.f64.round(q.counter*1000000.0)/1000000.0) } else { "" }
     if q.numbered { q.counter+=q.step }
-    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num,wrap:body_text.starts_with("wrap:") })
+    q.events.push(Event { at,kind:"message",src,dst,op:move op,text:move text,number:move num,wrap:body_text.starts_with("wrap:"),nowrap:body_text.starts_with("nowrap:") })
 }
 
 fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {

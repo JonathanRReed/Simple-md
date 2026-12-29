@@ -179,24 +179,56 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     }
     gaps[0] = widths[0]/2.0+q.margin_x
     gaps[n] = widths[n-1]/2.0+q.margin_x
-    let next_created: Option<u64> = .None
-    for e in q.events {
-        if e.kind=="create" { next_created = .Some(e.src) }
-        let reserve = if e.kind=="message" && next_created is .Some(id) && id==e.dst { widths[id]/2.0 } else { 0.0 }
-        if e.kind=="message" { next_created = .None }
-        let inset = if e.number.is_empty() { 30.0 } else { std.num.max(40.0,seq_width(e.number,m,size)+12.0) }
-        let w = seq_width(e.text,m,size)+inset+reserve
-        if e.kind=="box" { band = std.num.max(band,38.0) }
-        else if e.kind=="note" || e.kind=="message" {
-            if e.src==e.dst {
-                let k = if e.op=="left" { e.src } else { e.src+1 }
-                gaps[k] = std.num.max(gaps[k],w+16.0)
-            } else {
-                let left = std.num.min(e.src,e.dst)
-                let right = std.num.max(e.src,e.dst)
-                gaps[left+1] = std.num.max(gaps[left+1],w/(right-left).to_f32())
+    // Wrap prose only when the unbroken messages make a wide chart.
+    // Recompute the gaps from the same actor widths, leaving IDs intact.
+    let minimum = gaps.clone()
+    for pass in 0u64..2 {
+        let next_created: Option<u64> = .None
+        for e in q.events {
+            if e.kind=="create" { next_created = .Some(e.src) }
+            let reserve = if e.kind=="message" && next_created is .Some(id) && id==e.dst { widths[id]/2.0 } else { 0.0 }
+            if e.kind=="message" { next_created = .None }
+            let inset = if e.number.is_empty() { 30.0 } else { std.num.max(40.0,seq_width(e.number,m,size)+12.0) }
+            let w = seq_width(e.text,m,size)+inset+reserve
+            if e.kind=="box" { band = std.num.max(band,38.0) }
+            else if e.kind=="note" || e.kind=="message" {
+                if e.src==e.dst {
+                    let k = if e.op=="left" { e.src } else { e.src+1 }
+                    gaps[k] = std.num.max(gaps[k],w+16.0)
+                } else {
+                    let left = std.num.min(e.src,e.dst)
+                    let right = std.num.max(e.src,e.dst)
+                    // Measure the full span. Dividing the requested width
+                    // and enlarging only the first gap can leave the message
+                    // on top of its number when the far gap is narrower.
+                    let available:f32 = 0.0
+                    for i in left+1..right+1 { available+=gaps[i] }
+                    if w>available {
+                        let extra = (w-available)/(right-left).to_f32()
+                        for i in left+1..right+1 { gaps[i]+=extra }
+                    }
+                }
+            } else { widest = std.num.max(widest,w+100.0) }
+        }
+        if pass==1 || q.events.len()>36 { break }
+        let total:f32 = 0.0
+        for gap in gaps { total+=gap }
+        let budget = size*80.0
+        if total<=budget || total<q.events.len().to_f32()*size*4.0 { break }
+        let changed = false
+        for e in mut q.events {
+            if (e.kind!="message" && e.kind!="note") || e.nowrap || e.wrap || !e.text.contains(" ") { continue }
+            let steps = std.num.max(e.src,e.dst)-std.num.min(e.src,e.dst)
+            let limit = std.num.clamp(budget/n.to_f32(),size*14.0,size*29.0)*std.num.max(1.0,steps.to_f32())
+            if seq_width(e.text,m,size)<=limit { continue }
+            let lines = measure(e.text,m,size,limit)
+            if lines.lines.len()<=4 && lines.w<seq_width(e.text,m,size) {
+                e.text = std.text.join(lines.lines,"\n")
+                changed = true
             }
-        } else { widest = std.num.max(widest,w+100.0) }
+        }
+        if !changed { break }
+        gaps = minimum.clone()
     }
     let xs: Vec<f32> = []
     let width = q.depth.to_f32()*10.0

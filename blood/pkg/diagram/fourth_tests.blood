@@ -36,3 +36,13 @@ test "diagram.multiple arrows attach to the outline" {
         }
     }
 }
+
+test "diagram.wide sequences wrap prose without changing the message" {
+    let text = "Please check the contents of the current remote directory"
+    let src = "sequenceDiagram\nA->>B: $text\nB->>C: $text\nC->>D: $text"
+    let d = example(src)
+    let wide = example(src.replace(": Please",": nowrap:Please"))
+    assert(d.error.is_empty() && wide.error.is_empty())
+    assert(d.scene.width<wide.scene.width && d.scene.height>wide.scene.height)
+    assert(d.items[4].text==text && wide.items[4].text==text)
+}
