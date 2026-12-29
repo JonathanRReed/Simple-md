@@ -361,8 +361,14 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     if !part { p.goal = .None }
                     if !part && p.launch_line != 0 {
                         let c = papers[i].content()
-                        p.editor.at = .Some(c.line_start(std.num.min(p.launch_line,c.line_count())-1))
-                        p.editor.commands.push(SOURCE)
+                        let at = c.line_start(std.num.min(p.launch_line,c.line_count())-1)
+                        if p.locked {
+                            p.page.go(papers[i].syntax(),c,p.page.display_place(at),36.0)
+                            p.dirty = true
+                        } else {
+                            p.editor.at = .Some(at)
+                            p.editor.commands.push(SOURCE)
+                        }
                         p.launch_line = 0
                     }
                     recent = !part

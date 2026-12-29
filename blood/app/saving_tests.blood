@@ -19,4 +19,7 @@ test "saving suggests Markdown names and compares changed lines in UTF16 units" 
     assert comparison_ranges("first","first").is_empty()
     assert comparison_ranges("a\nold\nc\nlast","a\n🐾\nc\n終") == [2,5,7,8]
     assert comparison_ranges("a\nb","a\r\nb") == [0,3]
+    // Conflict comparison marks only lines the other side lacks.
+    assert comparison_ranges("keep\ndisk\nend\n", "keep\nlocal\nend\n") == [5,11]
+    assert comparison_ranges("keep\nlocal\nend\n", "keep\ndisk\nend\n") == [5,10]
 }
