@@ -36,11 +36,13 @@ static HRESULT create_list(REFCLSID cls,IUnknown *,DWORD,REFIID iid,void **out) 
     *out=&destinations;
     return S_OK;
 }
+static wstring opened_url;
 static int choose(const wchar_t *url) {
-    assert(!wcscmp(url,L"ms-settings:defaultapps"));
-    ++chooser;
+    opened_url=url?url:L"";
+    if (!wcscmp(url,L"ms-settings:defaultapps")) ++chooser;
     return 33;
 }
+extern "C" void unavailable(const char *) {}
 static void notice(DWORD action,NOTIFYICONDATAW *icon) {
     if (action==NIM_MODIFY) {
         assert(!wcscmp(icon->szInfoTitle,L"SimpleMD Blood") && !wcscmp(icon->szInfo,L"Hello"));
@@ -75,6 +77,13 @@ int main() {
     assert(sm_login_item(1)==1);
     sm_association(1,42);
     assert(chooser==1 && replies==1);
+    // Verify sm_open_link allows http/https/mailto and refuses file/javascript/bare paths.
+    assert(sm_open_link((const u8 *)"https://example.com/a", 21) == 1 && opened_url == L"https://example.com/a");
+    assert(sm_open_link((const u8 *)"mailto:a@example.com", 20) == 1 && opened_url == L"mailto:a@example.com");
+    opened_url.clear();
+    assert(sm_open_link((const u8 *)"file:///C:/Windows/win.ini", 26) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"javascript:alert(1)", 19) == 0 && opened_url.empty());
+    assert(sm_open_link((const u8 *)"C:\\Windows\\notepad.exe", 22) == 0 && opened_url.empty());
     for (auto ext:{L".md",L".markdown",L".mdown",L".mkd",L".mdx"}) {
         assert(read_value(L"Software\\SimpleMD Blood\\Capabilities\\FileAssociations",ext)==L"SimpleMDBlood.Markdown");
         assert(read_value(wstring(L"Software\\Classes\\")+ext+L"\\OpenWithProgids",L"SimpleMDBlood.Markdown").empty());
