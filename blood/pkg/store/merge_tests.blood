@@ -50,3 +50,17 @@ test "an edit that removes the last newline must not swallow an appended word" {
     rejected("one\n", "first", "one\nsecond\n", 1)
     rejected("one\n", "first\r", "one\n\nsecond\n", 1)
 }
+
+test "three-way merge enforces the exact 4,000,000 byte combined limit" {
+    // base: 1_333_332, local: 1_333_334, disk: 1_333_334 => total 4_000_000 (clean).
+    let mid = std.text.from_utf8(Vec.filled<u8>(1_333_328, 97))?
+    let base = "a\n$mid\nb"
+    let local = "A12\n$mid\nb"
+    let disk = "a\n$mid\nB12"
+    assert base.len() + local.len() + disk.len() == 4_000_000
+    clean(base, local, disk, "A12\n$mid\nB12")
+    // One byte over (4_000_001) bails out cleanly as a conflict.
+    let disk_over = "a\n$mid\nB123"
+    assert base.len() + local.len() + disk_over.len() == 4_000_001
+    rejected(base, local, disk_over, 1)
+}
