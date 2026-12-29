@@ -33,7 +33,21 @@ fn quadrant<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let points: u64 = 0
     let occupied: Vec<mermaid.Rect> = []
     let axes: Map<str,u64> = Map.new()
-    for row in a.rows {
+    let index:u64=0
+    while index<a.rows.len() {
+        let row=a.rows[index].clone()
+        index+=1
+        if row.text.starts_with("\"") && (row.text.find_from("\"",1) ?? row.text.len())==row.text.len() {
+            while index<a.rows.len() && row.text.len()<4096 {
+                let next=a.rows[index]
+                row.text.push(" ${next.text}")
+                row.at.end=next.at.end
+                index+=1
+                if next.text.contains("\"") { break }
+            }
+            if (row.text.find_from("\"",1) ?? row.text.len())==row.text.len() { problem(mut d,row.at.line,"expected closing quote")
+                return }
+        }
         let t = row.text.replace("<b>","").replace("</b>","").replace("<i>","").replace("</i>","").replace("<sub>","").replace("</sub>","").replace("**","").replace("`","")
         let key = part(t)
         let v = after(t," ")

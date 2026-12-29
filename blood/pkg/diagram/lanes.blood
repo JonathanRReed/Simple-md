@@ -27,6 +27,11 @@ fn lane_grid(mut b: Placement,g: Graph,titles: Vec<Text>,st: mermaid.Style) -> b
         band=std.num.max(band,if h { titles[i].h } else { titles[i].w })
     }
     header+=24.0
+    // Place the implicit lane at the entrance instead of sending its
+    // first connection back across every named lane.
+    if g.groups[base-1].key=="default-lane" && g.groups[base-1].title.is_empty() {
+        for slot in mut lane { slot=(slot+1)%count }
+    }
     let owners:Vec<u64> = []
     let widest:f32 = 0.0
     for i in 0..n {
@@ -118,6 +123,12 @@ fn lane_grid(mut b: Placement,g: Graph,titles: Vec<Text>,st: mermaid.Style) -> b
             mid=point(h,along(mid,h),along(mid,!h)+delta)
             clearance=(run-widest-gap)/2.0
         }
+        if axis!=h && b.tracks[i].label.h>0.0 {
+            let label=b.tracks[i].label
+            let direction:f32=if along(z,axis)>along(a,axis) { 1.0 } else { -1.0 }
+            let inset=(if axis { label.w } else { label.h })/2.0+4.0
+            mid=point(axis,along(mid,axis)+direction*inset,along(mid,!axis))
+        }
         b.tracks[i].points.push(mid)
         b.tracks[i].clearance.push(clearance)
         b.tracks[i].label=at_center(b.tracks[i].label,mid)
@@ -156,7 +167,7 @@ fn lane_corner(mut d: Drawing,g: Graph,b: Placement,i: u64,t: Text,st: mermaid.S
     let group=(g.groups.len()+g.nodes.len()+i).to_u32()
     let p=cap(mut d,e.head_from,start,h,s,st.line,0.0)
     let q=cap(mut d,e.head_to,end,!h,back,st.line,0.0)
-    let pen=mermaid.Stroke { kind:.Line,p0:p,p1:elbow,width:st.stroke_width,color:st.line,group,dash_period:if e.line==.Dotted { 5.0 } else { 0.0 } }
+    let pen=mermaid.Stroke { kind:.Line,p0:p,p1:elbow,width:st.stroke_width,color:st.line,group,dash_period:if e.line==.Dotted { 10.0 } else { 0.0 } }
     d.scene.strokes.push(pen)
     pen.p0=elbow
     pen.p1=q

@@ -89,7 +89,7 @@ fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
                     break
                 }
                 if folding { let _ = hidden.insert(t.text.clone()) }
-                else if !agents && f.stack.is_empty() && !f.graph.ids.contains(t.text) && !f.groups.contains(t.text) {
+                else if !agents && f.stack.is_empty() && !f.graph.ids.contains(t.text) && !f.groups.contains(t.text) && (j+1>=ts.len() || ts[j+1].kind!=.Shape) {
                     problem(mut d,r.at.line,"expected a declared lane step")
                     break
                 }
@@ -107,6 +107,17 @@ fn workflow(mut d: Drawing,mut a: Source,src: str) -> Graph {
     }
     a.rows = move rows
     resolve(mut f)
+    if !agents {
+        let loose=mermaid.SubgraphId.of(f.graph.groups.len())
+        let extra=false
+        for node in mut f.graph.nodes {
+            if node.subgraph is .None {
+                node.subgraph=.Some(loose)
+                extra=true
+            }
+        }
+        if extra { f.graph.groups.push(mermaid.Subgraph { id:loose,key:"default-lane",title:"" }) }
+    }
     move f.graph
 }
 

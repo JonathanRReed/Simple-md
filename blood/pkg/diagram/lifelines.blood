@@ -18,7 +18,7 @@ fn multiline<M: mermaid.TextMeasure>(mut d: Drawing,m: M,at: Range,text: str,cx:
         let label = line.trim()
         if label.is_empty() { continue }
         let b = m.measure_line(label,font)
-        let width=wide_width(label,size,b.w)
+        let width=if d.kind=="sequenceDiagram" { message_advance(label,m,font,b.w) } else { wide_width(label,size,b.w) }
         let x = std.num.max(4.0,cx-width/2.0)
         d.scene.width = std.num.max(d.scene.width,x+width+10.0)
         d.scene.labels.push(mermaid.Label { key:d.labels.len(),text:move label,x,y:top,w:width,h:b.h,font,color:c,group })
@@ -28,6 +28,34 @@ fn multiline<M: mermaid.TextMeasure>(mut d: Drawing,m: M,at: Range,text: str,cx:
     top
 }
 
+// Fixed advances overstate narrow names and prose. Keep the host's
+// proportional measurements and account for wide letters in identifiers.
+priv fn message_advance<M: mermaid.TextMeasure>(line:str,m:M,font:mermaid.FontSpec,width:f32) -> f32 {
+    let size=font.size_pt
+    if line.len()!=std.text.char_count(line) { return wide_width(line,size,width) }
+    if m.measure_line("i",font).w!=m.measure_line("W",font).w { return width }
+    let em:f32=0.0
+    for i in 0..line.len() {
+        let c=line.byte(i)
+        em+=match c {
+            32 | 33 | 39 | 44 | 46 | 58 | 59 | 73 | 105 | 106 | 108 | 124 => 0.28f32,
+            40 | 41 | 45 | 91 | 93 | 102 | 114 | 116 => 0.36,
+            77 | 87 | 109 | 119 | 64 => 0.88,
+            _ => if c>=65 && c<=90 { 0.71 } else { 0.56 }
+        }
+    }
+    em*size*1.04
+}
+
+priv fn participant_width<M: mermaid.TextMeasure>(text:str,m:M,size:f32) -> f32 {
+    let width:f32=0.0
+    let font=mermaid.FontSpec { size_pt:size }
+    for line in text.split("\n") {
+        width=std.num.max(width,message_advance(line,m,font,m.measure_line(line,font).w))
+    }
+    width
+}
+
 fn seq_width<M: mermaid.TextMeasure>(text: str,m: M,size: f32) -> f32 {
     let w: f32 = 0.0
     for part in text.split("\n") { w = std.num.max(w,wide_width(part,size,m.measure_line(part,mermaid.FontSpec { size_pt:size }).w)) }
@@ -35,7 +63,7 @@ fn seq_width<M: mermaid.TextMeasure>(text: str,m: M,size: f32) -> f32 {
 }
 
 fn person<M: mermaid.TextMeasure>(mut d: Drawing,m: M,st: mermaid.Style,p: Actor,x: f32,y: f32,h: f32,id: u32) {
-    let w = std.num.max(68.0,seq_width(p.name,m,st.font_pt)+26.0)
+    let w = std.num.max(68.0,participant_width(p.name,m,st.font_pt)+26.0)
     let fill = d.actor.fill ?? st.node_fill
     let border = d.actor.stroke ?? st.node_border
     let actor_icon = p.kind!="participant" && !p.kind.is_empty()
@@ -148,14 +176,14 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         if item.text.starts_with("noteAlign:") { note_align = unquote(after(item.text,":")) }
     }
     let size = st.font_pt
-    let gaps: Vec<f32> = Vec.filled(n+1,std.num.max(116.0,size*8.0))
+    let gaps: Vec<f32> = Vec.filled(n+1,std.num.max(108.0,size*7.0))
     let height: f32 = if compact { 40.0 } else { 48.0 }
     let band: f32 = 0.0
     let widest: f32 = 0.0
     let widths: Vec<f32> = []
     for i in 0..n {
         let p = q.actors[i]
-        let w = std.num.max(68.0,seq_width(p.name,m,size)+26.0)
+        let w = std.num.max(68.0,participant_width(p.name,m,size)+26.0)
         widths.push(w)
         let extra: f32 = if p.kind!="participant" { 44.0 } else if compact { 10.0 } else { 16.0 }
         height = std.num.max(height,extra+size*1.35*p.name.split("\n").len().to_f32())
@@ -165,7 +193,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     // The title and its margin must fit between neighboring boxes.
     for e in q.events {
         if e.kind!="box" || e.src>=e.dst || e.dst>n { continue }
-        let need = seq_width(e.text,m,size)+12.0
+        let need = participant_width(e.text,m,size)+12.0
         let last = e.dst-1
         let extra = std.num.max(0.0,need-(widths[e.src]+widths[last])/2.0)
         widths[e.src]+=extra
@@ -186,8 +214,8 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             if e.kind=="create" { next_created = .Some(e.src) }
             let reserve = if e.kind=="message" && next_created is .Some(id) && id==e.dst { widths[id]/2.0 } else { 0.0 }
             if e.kind=="message" { next_created = .None }
-            let inset = if e.number.is_empty() { 32.0f32 } else { std.num.max(40.0,seq_width(e.number,m,size)+12.0) }
-            let text_width = seq_width(e.text,m,size)
+            let inset = if e.number.is_empty() { 32.0f32 } else { std.num.max(40.0,participant_width(e.number,m,size)+12.0) }
+            let text_width = participant_width(e.text,m,size)
             let w = text_width+inset+reserve
             if e.kind=="box" { band = std.num.max(band,38.0) }
             else if e.kind=="note" || e.kind=="message" {
@@ -214,19 +242,19 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
                 }
             } else { widest = std.num.max(widest,w+100.0) }
         }
-        if pass==1 || q.events.len()>36 { break }
+        if pass==1 { break }
         let total:f32 = 0.0
         for gap in gaps { total+=gap }
         let budget = size*76.0
-        if total<=budget || total<q.events.len().to_f32()*size*2.6 { break }
+        if total<=budget || total<q.events.len().to_f32()*size*2.0 { break }
         let changed = false
         for e in mut q.events {
             if (e.kind!="message" && e.kind!="note") || e.nowrap || e.wrap || !e.text.contains(" ") { continue }
             let steps = std.num.max(e.src,e.dst)-std.num.min(e.src,e.dst)
             let limit = std.num.clamp(budget/std.num.max(n-1,1u64).to_f32(),size*18.0,size*32.0)*std.num.max(1.0,steps.to_f32())
-            if (e.text.contains("(") && e.text.ends_with(")") && seq_width(e.text,m,size)<=size*30.0) || seq_width(e.text,m,size)<=limit*1.16 { continue }
+            if (e.text.contains("(") && e.text.ends_with(")") && participant_width(e.text,m,size)<=size*30.0) || participant_width(e.text,m,size)<=limit*1.05 { continue }
             let lines = measure(e.text,m,size,limit)
-            if lines.lines.len()<=4 && lines.w<seq_width(e.text,m,size) {
+            if lines.lines.len()<=4 && lines.w<participant_width(e.text,m,size) {
                 e.text = std.text.join(lines.lines,"\n")
                 changed = true
             }
@@ -244,7 +272,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
     let right_pad:f32 = 0.0
     for e in q.events {
         if e.kind!="message" { continue }
-        let w = seq_width(e.text,m,size)
+        let w = participant_width(e.text,m,size)
         let cx = if e.src==e.dst { xs[e.src]+48.0+w/2.0 } else { (xs[e.src]+xs[e.dst])/2.0 }
         left_pad=std.num.max(left_pad,w/2.0+20.0-cx)
         right_pad=std.num.max(right_pad,cx+w/2.0+20.0-width)
@@ -283,12 +311,12 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         } else if e.kind=="create" { creating = .Some(e.src)
             y+=height/2.0 }
         else if e.kind=="destroy" { pending = .Some(e.src) }
-        else if e.kind=="activate" { q.actors[e.src].active.push(y-(if compact { 3.0 } else { 17.0 })) }
-        else if e.kind=="deactivate" { close_bar(mut d,mut q.actors[e.src],xs[e.src],y-(if compact { 3.0 } else { 17.0 }),st,blocked[e.src]) }
+        else if e.kind=="activate" { q.actors[e.src].active.push(y-(if compact { 9.0 } else { 17.0 })) }
+        else if e.kind=="deactivate" { close_bar(mut d,mut q.actors[e.src],xs[e.src],y-(if compact { 9.0 } else { 17.0 }),st,blocked[e.src]) }
         else if e.kind=="message" {
             let x = xs[e.src]
             let u = xs[e.dst]
-            let w = seq_width(e.text,m,size)
+            let w = participant_width(e.text,m,size)
             let sign: f32 = if x<=u { 1.0 } else { -1.0 }
             let created = creating is .Some(id) && id==e.dst
             let start_x = bar_edge(x,q.actors[e.src].active.len(),x<=u)
@@ -296,7 +324,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let icon = created && q.actors[e.dst].kind=="actor"
             let end_x = if icon { u-sign*11.0 } else if created { u-sign*widths[e.dst]/2.0 } else { bar_edge(u,depth,x>=u) }
             let self_call = x==u
-            let badge = if e.number.is_empty() { 0.0f32 } else { std.num.max(size*1.35+4.0,seq_width(e.number,m,size)+12.0)/2.0 }
+            let badge = if e.number.is_empty() { 0.0f32 } else { std.num.max(size*1.35+4.0,participant_width(e.number,m,size)+12.0)/2.0 }
             let cx = if self_call { start_x+badge+46.0+w/2.0 } else { (start_x+end_x)/2.0 }
             let first_label = d.scene.labels.len()
             let bg = if frames.is_empty() { st.surface } else { frames[frames.len()-1].background ?? st.surface }
@@ -311,7 +339,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             align_labels(mut d.scene,first_label,message_align,cx-w/2.0,w)
             if !e.number.is_empty() {
                 let diameter = size*1.35+4.0
-                let wnum = std.num.max(diameter,seq_width(e.number,m,size)+12.0)
+                let wnum = std.num.max(diameter,participant_width(e.number,m,size)+12.0)
                 let pad = mermaid.Rect.new(start_x-wnum/2.0,y-diameter/2.0,wnum,diameter)
                 blocked[e.src].push(pad)
                 badges.push(.Rect { x:pad.x,y:pad.y,w:wnum,h:diameter,radius:diameter/2.0,corners:.Capsule,color:st.line,layer:2 })
@@ -331,7 +359,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             y+=if !compact { 26.0 } else if e.number.is_empty() { 13.0 } else { size*0.8+5.0 }
         } else if e.kind=="note" {
             let span = if e.op=="over" { std.f32.abs(xs[e.src]-xs[e.dst]) } else { 0.0 }
-            let w = std.num.max(span,seq_width(e.text,m,size))+24.0
+            let w = std.num.max(span,participant_width(e.text,m,size))+24.0
             let x = if e.op=="left" { xs[e.src]-w/2.0-12.0 } else if e.op=="right" { xs[e.src]+w/2.0+12.0 } else { (xs[e.src]+xs[e.dst])/2.0 }
             x = std.num.max(x,w/2.0+6.0)
             d.scene.width = std.num.max(d.scene.width,x+w/2.0+6.0)
@@ -349,7 +377,7 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             y = bottom+if compact { 10.0 } else { 14.0 }
         } else if e.kind=="title" {
             if k==0 && heading { continue }
-            let w = seq_width(e.text,m,size)+16.0
+            let w = participant_width(e.text,m,size)+16.0
             let bottom = multiline(mut d,m,e.at,e.text,width/2.0,y+4.0,st.text,size,g)+4.0
             let r = mermaid.Rect.new((width-w)/2.0,y,w,bottom-y)
             box(mut d,r.x,y,w,r.h,st.surface,2.0)
@@ -369,8 +397,8 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
         } else {
             let kind = if e.kind=="par_over" { "par" } else { e.kind.clone() }
             let line_height = size*1.35*e.text.split("\n").len().to_f32()
-            let w = seq_width(kind,m,size)+20.0
-            let span = seq_width(e.text,m,size)+w+45.0
+            let w = participant_width(kind,m,size)+20.0
+            let span = participant_width(e.text,m,size)+w+45.0
             let frame = frame_span(q.events,k,xs,width,span,frames.len(),m,size)
             if e.kind=="par_over" {
                 frame.left = 6.0
@@ -416,10 +444,10 @@ fn sequence_layout<M: mermaid.TextMeasure>(mut d: Drawing,mut q: Sequence,st: me
             let right = if e.kind=="divider" { tx-5.0 } else { x+w }
             if !e.text.is_empty() {
                 let label = "[${e.text}]"
-                right = tx+seq_width(label,m,size)+5.0
+                right = tx+participant_width(label,m,size)+5.0
                 box(mut d,tx-5.0,y+2.0,right-tx+5.0,line_height+6.0,st.surface,2.0)
                 d.scene.width = std.num.max(d.scene.width,right+6.0)
-                let _ = multiline(mut d,m,e.at,label,tx+seq_width(label,m,size)/2.0,y+5.0,st.text,size,g)
+                let _ = multiline(mut d,m,e.at,label,tx+participant_width(label,m,size)/2.0,y+5.0,st.text,size,g)
             }
             let left = if e.kind=="divider" { tx-5.0 } else { x }
             for j in 0..n {
@@ -548,7 +576,7 @@ fn frame_span<M: mermaid.TextMeasure>(events: Vec<Event>,index: u64,xs: Vec<f32>
             pad = std.num.max(pad,25.0+depth.to_f32()*10.0)
             lo = std.num.min(lo,std.num.min(xs[e.src],xs[e.dst]))
             hi = std.num.max(hi,std.num.max(xs[e.src],xs[e.dst]))
-            let w = seq_width(e.text,m,size)
+            let w = participant_width(e.text,m,size)
             let cx = (xs[e.src]+xs[e.dst])/2.0
             if e.kind=="message" && e.src==e.dst {
                 cx+=48.0+w/2.0

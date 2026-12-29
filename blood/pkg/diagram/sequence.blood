@@ -70,7 +70,7 @@ fn seq_text(s: str) -> str {
 }
 
 fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
-    let t = if r.text.ends_with(";") && !r.text.contains("#") { r.text[0..r.text.len()-1].trim() } else { r.text.clone() }
+    let t = if r.text.ends_with(";") && !r.text.contains("#") && !r.text.contains("&") { r.text[0..r.text.len()-1].trim() } else { r.text.clone() }
     let cmd = part(t).lower()
     let body = after(t," ")
     let at = r.at
@@ -128,7 +128,7 @@ fn seq_row(mut q: Sequence,mut d: Drawing,r: Row) {
         return
     }
     if cmd=="title" || cmd=="title:" { d.title = body.clone()
-        q.events.push(Event { at,kind:"title",text:body.clone() })
+        q.events.push(Event { at,kind:"title",text:clean(body) })
         return }
     if cmd=="properties" || cmd=="links" || cmd=="link" { return }
     let head = before(t,":")
@@ -168,7 +168,7 @@ fn sequence<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m
     let q = Sequence {}
     for item in d.items {
         if item.role=="config" && item.text.starts_with("title:") {
-            q.events.push(Event { at:item.at,kind:"title",text:unquote(after(item.text,":")) })
+            q.events.push(Event { at:item.at,kind:"title",text:clean(after(item.text,":")) })
         }
     }
     for key in ["diagramMarginX","diagramMarginY"] {

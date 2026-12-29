@@ -35,7 +35,31 @@ struct Graph {
 
 fn clean(text: str) -> str {
     if !text.contains("<") && !text.contains("&") { return unquote(text) }
-    unquote(text).replace("<BR />","\n").replace("<BR/>","\n").replace("<BR>","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&nbsp;"," ").replace("&quot;","\"").replace("&apos;","'").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+    let s=unquote(text).replace("<BR />","\n").replace("<BR/>","\n").replace("<BR>","\n").replace("<br />","\n").replace("<br/>","\n").replace("<br>","\n").replace("&nbsp;"," ").replace("&quot;","\"").replace("&apos;","'").replace("&lt;","<").replace("&gt;",">").replace("&amp;","&")
+    if !s.contains("&#") { return s }
+    let result=""
+    let start:u64=0
+    for i in 0..s.len() {
+        if s.byte(i)!=38 || !starts(s,i,"&#") { continue }
+        let j=i+2
+        let hex=starts(s,j,"x") || starts(s,j,"X")
+        if hex { j+=1 }
+        let radix:u64=if hex { 16 } else { 10 }
+        let value:u64=0
+        while j<s.len() && j-i<10 {
+            let b=s.byte(j).to_u64()
+            let digit=if b>=48 && b<=57 { b-48 } else if hex && b>=65 && b<=70 { b-55 }
+                else if hex && b>=97 && b<=102 { b-87 } else { break }
+            value=value*radix+digit
+            j+=1
+        }
+        if !starts(s,j,";") || value<32 || value>1114111 || (value>=55296 && value<=57343) { continue }
+        result.push(s[start..i])
+        std.text.push_scalar(mut result,value.to_u32())
+        start=j+1
+    }
+    result.push(s[start..s.len()])
+    result
 }
 
 fn vertex(mut g: Graph,key: str,label: str) -> u64 {
@@ -200,7 +224,7 @@ fn entities(mut d: Drawing,mut a: Source) -> Graph {
             let id = mermaid.SubgraphId.of(g.groups.len())
             let parent: Option<mermaid.SubgraphId> = if ns.is_empty() { .None } else { .Some(ns[ns.len()-1]) }
             a.sites.insert(name.clone(),at)
-            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:move label,parent })
+            g.groups.push(mermaid.Subgraph { id,key:name.clone(),title:clean(label),parent })
             ns.push(id)
             continue
         }

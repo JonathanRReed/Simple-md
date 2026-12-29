@@ -110,3 +110,9 @@ test "diagram.feedback paths stay beside the chain" {
         }
     }
 }
+
+test "diagram.multiline points and steps outside named lanes" {
+    drawn_words("quadrantChart\n\"Over\ntwo lines\": [0.4,0.6]","Over two lines")
+    drawn_words("swimlane-beta LR\nsubgraph Sales\nA[Quote]\nend\nStart([New lead]) --> A","Sales New lead Quote")
+    drawn_words("sequenceDiagram\ntitle Get&nbsp;ready\nA->>B: Run &#x41; &amp; &#66;","Get ready Run A & B")
+}

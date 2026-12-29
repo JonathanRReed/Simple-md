@@ -507,7 +507,7 @@ fn flow(mut d: Drawing,mut a: Source,src: str) -> Graph {
     let f = Flow {}
     f.graph.flowchart=true
     for prop in d.items {
-        if prop.role=="config" && prop.text.starts_with("title:") { f.graph.title = .Some(unquote(after(prop.text,":"))) }
+        if prop.role=="config" && prop.text.starts_with("title:") { f.graph.title = .Some(clean(after(prop.text,":"))) }
     }
     let rows = std.mem.take(mut a.rows)
     let pending: Option<Range> = .None
