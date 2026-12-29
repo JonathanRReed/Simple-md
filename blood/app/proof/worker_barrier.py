@@ -20,10 +20,15 @@ with candidate(mirror) as stage:
         assert data.count(old)==1,old
         f.write_text(data.replace(old,new))
     patch("native/app.m",'#include "links.inc"',r'''
-static atomic_int gateState;
+static atomic_int gateState, gateArm;
 void sm_barrier_pause(uint32_t kind) {
     const char *mode=getenv("SIMPLEMD_TEST_BARRIER");
-    if (!mode || atoi(mode)!=(int)kind || atomic_exchange(&gateState,1)) return;
+    if (!mode) return;
+    int want=atoi(mode);
+    if (want==4) {
+        if (kind!=3 || !atomic_load(&gateArm)) return;
+    } else if (want!=(int)kind) return;
+    if (atomic_exchange(&gateState,1)) return;
     for (int i=0;i<3000;i++) {
         if (atomic_load(&gateState)==2) return;
         usleep(1000);
@@ -31,6 +36,7 @@ void sm_barrier_pause(uint32_t kind) {
     atomic_store(&gateState,3);
 }
 uint32_t sm_gate(uint32_t release) {
+    if (release==2) { atomic_store(&gateArm,1); return 0; }
     return release ? atomic_exchange(&gateState,2) : atomic_load(&gateState);
 }
 #include "links.inc"''')
@@ -44,7 +50,31 @@ uint32_t sm_gate(uint32_t release) {
         }
         p.checking = n.part""")
     patch("work.blood","    let tree = markdown.parse_all","    Bell.pause_worker(3)\n    let tree = markdown.parse_all")
-    patch("drive.blood",'        if what=="web-idle" {','''        if what=="hold" {
+    patch("drive.blood",'        if what=="web-idle" {','''        if what=="hold-second" {
+            let _=Mac.gate(2)
+            let d=std.hot.box_take<Desk>(id)
+            let before=ui.WindowHost.now_ns()
+            assert d.play(mut at,mut papers,"open",rest.clone(),jobs)
+            std.hot.box_put<Desk>(id,move d)
+            while Mac.gate(0)==0 {
+                let _=round(id,mut papers,jobs,news,io,0)
+                assert ui.WindowHost.now_ns()-before<1_000_000_000
+            }
+            // Wait past the 32 ms blank-frame grace so a slow second file clears the old note.
+            let waited=ui.WindowHost.now_ns()
+            while ui.WindowHost.now_ns()-waited<55_000_000 {
+                let _=round(id,mut papers,jobs,news,io,10)
+            }
+            let after=std.hot.box_take<Desk>(id)
+            let k=after.driver_pane()
+            assert !after.panes[k].dirty && !after.panes[k].ready && after.panes[k].checking
+            assert after.panes[k].stage.seen.words.is_empty()
+            assert Mac.gate(1)==1
+            std.hot.box_put<Desk>(id,move after)
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
+        if what=="hold" {
             let d=std.hot.box_take<Desk>(id)
             let links=rest=="links"
             let before=ui.WindowHost.now_ns()
@@ -83,6 +113,8 @@ uint32_t sm_gate(uint32_t release) {
         (home/"dir/Next.md").write_text("Pier")
         note=home/"Trip.md"
         note.write_text("Coast [next](dir/Next.md)")
+        second=home/"Second.md"
+        second.write_text("Harbor")
         big=home/"Large.md"
         big.write_text("Coast\n\n"*90000)
         from PIL import Image
@@ -96,7 +128,7 @@ uint32_t sm_gate(uint32_t release) {
         changed.write_text("![Pier](/Pier.png)\n\n"+"Coast\n\n"*90000)
         for n,(kind,actions) in enumerate([(0,["at Coast"]),(1,[f"open {note}","hold links","link-state complete"]),
                     (2,[f"open {note}","hold links","link-state complete"]),
-                    (3,[f"hold {note}","at Coast"]),(3,[f"hold {big}","at Coast"]),
+                    (3,[f"hold {note}","at Coast"]),(4,[f"open {note}","at Coast",f"hold-second {second}","at Harbor"]),(3,[f"hold {big}","at Coast"]),
                     (3,[f"hold {changed}","at Coast","no-image"])]):
             profile=home/f"profile{n}"
             profile.mkdir()

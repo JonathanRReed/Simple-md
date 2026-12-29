@@ -75,6 +75,7 @@ pub struct Pane {
     /// Words instead of a page: a title and a line.
     open_problem: Option<Trouble> = .None
     opening_since: u64 = 0
+    hold_loading: bool = false
     pub words: (str, str)
     pub stage: Stage
     pub photos: Photos

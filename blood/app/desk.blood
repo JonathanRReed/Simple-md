@@ -61,6 +61,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
             if !p.selected || p.host != host || p.suspended { continue }
             p.w = ev.a.to_f32() / 16.0
             p.h = ev.b.to_f32() / 16.0
+            p.hold_loading = false
             let room = p.room()
             let w = p.column()
             if p.ready { p.page.stretch(w, room) }
@@ -225,6 +226,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.goal = goal
     p.open_problem=.None
     p.opening_since=0
+    p.hold_loading=true
     p.words = ("", "")
 }
 
@@ -861,7 +863,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 Mac.announce(p.host,p.toast,0)
             }
         }
-        let loading = p.checking && !p.ready && p.words.0 == ""
+        if p.hold_loading && (!p.checking || p.ready || p.words.0 != "" || p.picker.kind != 0 || p.toast != "" || p.outline.open || (p.opening_since != 0 && now.saturating_sub(p.opening_since) >= 32_000_000)) {
+            p.hold_loading = false
+        }
+        let loading = p.hold_loading && p.checking && !p.ready && p.words.0 == ""
         let folder=p.ready && !p.part && p.path!="" && p.editor.authorized && d.office.settings.prefs.folders &&
             !p.picker.docked && !p.outline.open
         if folder!=p.folder_button { p.folder_button=folder; p.dirty=true }
@@ -869,8 +874,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let mode=if p.source_view.is_some() { 3u32 } else if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
             Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }))
         }
-        if visible && (returning || p.dirty) {
-            if loading { continue }
+        if !loading && visible && (returning || p.dirty) {
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
                 if p.page.chosen() is .Some(_) {
@@ -900,6 +904,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if !moving { busy = true }
         }
         if busy { wait = 0 }
+        if loading && p.opening_since != 0 {
+            let rem = 32_000_000u64.saturating_sub(now.saturating_sub(p.opening_since))
+            wait = std.num.min(wait, rem / 1_000_000 + 1)
+        }
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
         for t in [check, if p.selected { p.count_due } else { 0 }, if p.selected { p.note.due } else { 0 }, p.scroll_until, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
@@ -908,7 +916,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
 
 fn Desk.update_menus(mut d: Desk) needs { Mac } {
     let first = d.office.menu.theme == 9 && !d.office.headless && !d.panes.is_empty()
-    let loading = !first && (if d.pane_of(0, Mac.key()) is .Some(k) { d.panes[k].checking && !d.panes[k].ready && d.panes[k].words.0 == "" } else { false })
+    let loading = !first && (if d.pane_of(0, Mac.key()) is .Some(k) { d.panes[k].hold_loading && d.panes[k].checking && !d.panes[k].ready && d.panes[k].words.0 == "" } else { false })
     if !loading {
         let state = d.state()
         if first {

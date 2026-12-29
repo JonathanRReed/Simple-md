@@ -470,6 +470,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         2 => {
             d.panes[k].w = x
             d.panes[k].h = y
+            d.panes[k].hold_loading = false
             d.panes[k].top = Mac.top(host)
             d.panes[k].fit(papers)
         }
