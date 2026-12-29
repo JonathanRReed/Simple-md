@@ -88,3 +88,10 @@ test "MDX live fence labels keep the original example intact" {
     assert !page_words("```tsx live=false\ncall()\n```",true)?.contains("Interactive example")
     assert !page_words("```tsx title='A live example'\ncall()\n```",true)?.contains("Interactive example")
 }
+
+test "MDX heading suffixes stop at the physical line before a list or quote" {
+    let raw="## Answer \\{#answer\\}\n\n1. First\n2. Second\n\n## Next \\{#next}\n\n> Quoted\n\n## Literal \\{#not-an-anchor\\} in prose"
+    let s=page_words(raw,true)?
+    assert s.contains("Answer #answer") && s.contains("Next #next") && s.contains("{#not-an-anchor} in prose")
+    assert s.contains("First") && s.contains("Second") && s.contains("Quoted")
+}
