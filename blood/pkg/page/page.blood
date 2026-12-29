@@ -458,6 +458,89 @@ pub fn Page.visible_source_span(p: Page) -> (u64, u64) {
     (lo, hi)
 }
 
+/// Compute the chip rect and left-margin indicator hit rect for a removal inside a laid-out block,
+/// shifting horizontally/vertically past `placed` chips so chips never collide with text or each other.
+pub fn Page.removal_chip_rect(p: Page, b: Block, y: f32, r: Removal, placed: [Rect]) -> (Rect, Rect) {
+    let top = if r.at == p.len { b.laid.height } else { b.top_of(b.place + r.at - b.from) }
+    let row_y = y + top
+    let row_right = p.left
+    for row in b.laid.rows {
+        if row.top >= top - 2.0 && row.top <= top + 2.0 {
+            let end_x = p.left + row.x + row.width
+            if end_x > row_right { row_right = end_x }
+        }
+    }
+    let chip_h = 20.0f32
+    let max_w = std.num.max(p.width - p.left - 24.0, 80.0)
+    let est_w = std.num.min(std.num.max(r.inline.len().to_f32() * 7.4 + 18.0, 38.0), max_w)
+    let chip = if !r.block {
+        let start_x = row_right + 12.0
+        let cy = row_y + (p.theme.line - chip_h) * 0.5
+        for prev in placed {
+            if prev.y < cy + chip_h && prev.y + prev.h > cy && prev.x + prev.w + 6.0 > start_x {
+                start_x = prev.x + prev.w + 6.0
+            }
+        }
+        if start_x + est_w <= p.width - 12.0 {
+            Rect { x: start_x, y: cy, w: est_w, h: chip_h }
+        } else {
+            // Place calmly below the line in the paragraph gap, advancing past prior gap chips.
+            let gx = p.left
+            let gy = y + b.laid.height + 2.0
+            for prev in placed {
+                if prev.y < gy + chip_h && prev.y + prev.h > gy {
+                    if prev.x + prev.w + 6.0 + est_w <= p.width - 16.0 {
+                        if prev.x + prev.w + 6.0 > gx { gx = prev.x + prev.w + 6.0 }
+                    } else if prev.y + prev.h + 4.0 > gy {
+                        gy = prev.y + prev.h + 4.0
+                        gx = p.left
+                    }
+                }
+            }
+            Rect { x: gx, y: gy, w: std.num.min(est_w, max_w), h: chip_h }
+        }
+    } else if r.at == p.len {
+        Rect { x: p.left, y: y + b.laid.height + 4.0, w: est_w, h: chip_h }
+    } else {
+        let gy = std.num.max(4.0, row_y - chip_h - 3.0)
+        for prev in placed {
+            if prev.y < gy + chip_h && prev.y + prev.h > gy && prev.y + prev.h + 4.0 > gy {
+                gy = prev.y + prev.h + 4.0
+            }
+        }
+        Rect { x: p.left, y: gy, w: est_w, h: chip_h }
+    }
+    let dot = Rect { x: std.num.max(p.left - 18.0, 2.0), y: row_y + 1.0, w: 16.0, h: 16.0 }
+    (chip, dot)
+}
+
+/// Visible removals with their page-space chip rect and margin indicator hit rect.
+pub fn Page.visible_removals(p: Page) -> Vec<(u64, Rect, Rect)> {
+    let out: Vec<(u64, Rect, Rect)> = []
+    if p.removals.is_empty() || p.blocks.is_empty() { return out }
+    let placed: Vec<Rect> = []
+    let y = -p.into
+    let k = p.slot(p.first)
+    while k < p.blocks.len() && y < p.height {
+        let b: view Block = p.blocks[k]
+        let bottom = y + b.laid.height
+        if bottom > 0.0 && y < p.height {
+            let size = p.index.at(b.i).entry.len
+            for i in 0..p.removals.len() {
+                let r: view Removal = p.removals[i]
+                if r.at >= b.from && (r.at < b.from + size || (r.at == b.from + size && r.at == p.len)) {
+                    let (chip, dot) = p.removal_chip_rect(b, y, r, placed.view_of())
+                    placed.push(chip)
+                    out.push((i, chip, dot))
+                }
+            }
+        }
+        y = bottom
+        k += 1
+    }
+    out
+}
+
 /// Count change marks strictly above and strictly below the current viewport (Read and split preview).
 pub fn Page.offscreen_changes(p: Page) -> (u64, u64) {
     if p.marks.is_empty() { return (0, 0) }

@@ -108,6 +108,11 @@ pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
     if p.blocks.is_empty() && !p.marks.is_empty() {
         deletion(mut out,view_,p.left,16.0,p.theme.keyword)
     }
+    if p.show_deleted {
+        for (_, chip, _) in p.visible_removals() {
+            out.quads.push(Quad { at: chip, clip: view_, fill: solid(p.theme.keyword, 36), edge: solid(p.theme.keyword, 128), line: 1.0, radii: [4.0,4.0,4.0,4.0] })
+        }
+    }
     p.paint_bar(mut out)
 }
 
@@ -260,19 +265,6 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
             let a = b.place + wm.from.saturating_sub(b.from)
             let z = b.place + std.num.min(size, wm.to - b.from)
             p.paint_underline(b, y, clips, shifts, a, z, solid(p.theme.link, OPAQUE), mut out)
-        }
-    }
-    // Inline deleted excerpts when Show Deleted is active (WATCH-94, WATCH-15).
-    if p.show_deleted {
-        for r in p.removals {
-            if r.at >= b.from && (r.at < b.from + size || (r.at == b.from + size && r.at == p.len)) {
-                let top = if r.at == p.len { b.laid.height } else { b.top_of(b.place + r.at - b.from) }
-                let chip_w = std.num.min(std.num.max(r.inline.len().to_f32() * 6.0 + 10.0, 24.0), std.num.max(p.width - p.left - 24.0, 48.0))
-                let chip = Rect { x: p.left, y: y + top + 1.0, w: chip_w, h: p.theme.line - 2.0 }
-                out.quads.push(Quad { at: chip, clip: clips[0], fill: solid(p.theme.keyword, 36), edge: solid(p.theme.keyword, 160), line: 1.0, radii: [3.0,3.0,3.0,3.0] })
-                let strike = Rect { x: chip.x + 4.0, y: chip.y + chip.h * 0.5, w: std.num.max(chip.w - 8.0, 8.0), h: 1.0 }
-                out.over.push(Quad { at: strike, clip: clips[0], fill: solid(p.theme.keyword, OPAQUE), edge: 0, line: 0.0, radii: [0.0,0.0,0.0,0.0] })
-            }
         }
     }
     for k in p.matches_in(b.place, b.place + size) {
