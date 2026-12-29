@@ -311,6 +311,7 @@ jobs:
           tar -C "$dir" -xzf build/simplemd-blood-linux-x86_64.tar.gz
           exe="$dir/simplemd-blood/bin/simplemd-blood"
           ./linux/check_fsync_order.sh
+          ./linux/check_acl_clamp.sh
           ./linux/saving-proofs 2000 "$exe"
 
   windows-build:

@@ -406,3 +406,23 @@ test "clear_saved refuses to discard a draft while the document has extra hard l
         assert drafts(dir)?.len() == 0
     }
 }
+
+test "a hard-linked journal cannot acknowledge a flush" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-link-flush")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let dir = "${std.r#test.TempDir.path(td)}/log"
+        let d = text.Document.open([97], text.Options {})?
+        defer d.close()
+        let base = d.snapshot()
+        defer base.close()
+        let j = begin(dir, "", base)?
+        defer j.close()?
+        let extra = "$dir/extra-link"
+        Disk.publish(j.path, extra, .Link)?
+        defer { let _ = try Disk.remove(extra) }
+        let edit = d.replace(1, 1, "x")?
+        j.append([record(d, edit)?])?
+        assert (try j.flush()) is .Err(.Busy)
+    }
+}
