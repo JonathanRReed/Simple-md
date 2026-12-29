@@ -2,7 +2,7 @@ namespace session
 
 // A file descriptor indexes an inode, independent of its current name.
 // The journal is read at simulated crash points, even while the writer holds its lock.
-priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false, limit: bool = false, fail_sync: bool = false }
+priv struct MemoryDisk { files: Vec<store.File> = [], full: bool = false, limit: bool = false, fail_sync: bool = false, stuck: u64 = 0 }
 
 priv fn MemoryDisk.find(d: MemoryDisk, path: str) -> Option<u64> {
     if path != "" { for i in 0..d.files.len() { if d.files[i].path == path { return .Some(i) } } }
@@ -69,6 +69,7 @@ priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk
     fn remove(path: str) fails { store.Problem } {
         std.sync.Shared.with_mutex(m) { mut d =>
             let i = d.find(path) ?? { fail store.Problem.Missing }
+            if d.stuck > 0 { d.stuck -= 1; fail store.Problem.Io }
             d.files[i].path = ""
         }
     }
@@ -302,4 +303,58 @@ test "destination model compares files, draft, failure and editor after a millio
         for i in 0u64..17 { if i != 11 { total += counts[i] } }
     }
     for n in counts { assert n > 100 }
+}
+
+priv fn MemoryDisk.logs(d: MemoryDisk) -> u64 {
+    let n = 0u64
+    for f in d.files { if f.path.starts_with("/log/draft-") { n += 1 } }
+    n
+}
+
+test "a recovery file that could not be removed at once never outlives the saved note" {
+    let m = std.sync.Shared.new_mutex(MemoryDisk {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { ModelDisk(m) } {
+        std.sync.Shared.with_mutex(m) { mut d => let i = d.add("/note.md"); d.files[i].bytes = [97] }
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log",.Some(store.open("/note.md")?),false,w)?
+        defer s.close()
+        let _ = s.insert("first ",.Other,1)?
+        checkpoint(mut s,w)?
+        // The new checkpoint is durable, only the older log can't be removed yet.
+        s.record_path()
+        std.sync.Shared.with_mutex(m) { mut d => d.stuck = 1 }
+        checkpoint(mut s,w)?
+        let _ = s.poll(w,2,false)
+        assert s.save(w,3,"")
+        let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+        assert w.done.send(write(move job)) is .Ok(_)
+        assert s.receive(w,true) && s.saved()
+        w.seal(s)?
+        s.check_closed(w)?
+        std.sync.Shared.with_mutex(m) { mut d => assert d.logs() == 0 }
+    }
+}
+
+test "opening a draft whose log can't be removed at once leaves one draft" {
+    let m = std.sync.Shared.new_mutex(MemoryDisk {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { ModelDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log",.None,false,w)?
+        defer s.close()
+        let _ = s.insert("words",.Other,1)?
+        checkpoint(mut s,w)?
+        w.seal(s)?
+        std.sync.Shared.with_mutex(m) { mut d => d.stuck = 1 }
+        let again = Workers.new()
+        defer again.close()?
+        let r = resume("/log",store.recover(s.log)?,again)?
+        defer r.close()
+        assert r.text().bytes(0,99) == b"words"
+        again.seal(r)?
+        std.sync.Shared.with_mutex(m) { mut d => assert d.logs() == 1 }
+    }
 }

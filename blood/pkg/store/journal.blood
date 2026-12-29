@@ -12,6 +12,29 @@ pub linear struct Journal {
     priv source: u64
     priv rev: u64
     priv failed: bool = false
+    priv stale: Vec<Stale> = []
+}
+
+/// An older log of the same document that could not be removed yet. Its lock
+/// stays held, so no other window can open that older text.
+priv struct Stale { fd: i32, path: str }
+
+fn Journal.replaces(mut j: Journal, fd: i32, path: str) needs { Disk } {
+    j.stale.push(Stale { fd, path: path.clone() })
+    j.sweep()
+}
+
+priv fn Journal.sweep(mut j: Journal) needs { Disk } {
+    for old in std.mem.take(mut j.stale) {
+        let gone = match try Disk.verify_name(old.fd, old.path) {
+            .Ok(_) => (try Disk.remove(old.path)) is .Ok(_)
+            .Err(e) => e == .Missing
+        }
+        if gone {
+            let _ = try Disk.sync(folder(old.path))
+            let _ = try Disk.close(old.fd)
+        } else { j.stale.push(old.clone()) }
+    }
 }
 
 // FNV-1a chained through all previous records including the exact base.
@@ -123,7 +146,9 @@ pub fn Journal.flush(mut j: Journal) -> u64 needs { Disk } fails { Problem } {
 }
 
 pub fn Journal.close(move j: Journal) needs { Disk } fails { Problem } {
-    let Journal { fd, .. } = move j
+    j.sweep()
+    let Journal { fd, stale, .. } = move j
+    for old in stale { let _ = try Disk.close(old.fd) }
     Disk.close(fd)?
 }
 
@@ -133,8 +158,10 @@ pub fn Journal.retire(move j: Journal, saved_rev: u64) needs { Disk } fails { Pr
     j.remove(saved_rev)?
 }
 
-pub fn Journal.remove(j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
+pub fn Journal.remove(mut j: Journal, saved_rev: u64) needs { Disk } fails { Problem } {
     if j.failed || j.rev != saved_rev { fail .Sequence }
+    j.sweep()
+    if !j.stale.is_empty() { fail .Io }
     Disk.verify_name(j.fd, j.path)?
     Disk.remove(j.path)?
     Disk.sync(folder(j.path))?
@@ -146,7 +173,8 @@ pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { D
 }
 
 /// After a failed append the only safe continuation is a new, fully
-/// flushed checkpoint. A failed cleanup may leave a second complete log.
+/// flushed checkpoint. From then on it is the log, also when the older one
+/// can't be removed yet. That is tried again until the journal closes.
 pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     if shot.source != j.source || shot.rev < j.rev { fail .Sequence }
     let next = checkpoint(folder(j.path),path,shot,j.fd)?
@@ -159,10 +187,7 @@ pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { D
     j.hash = hash
     j.rev = rev
     j.length = length
-    defer Disk.close(old)?
-    Disk.verify_name(old, prior)?
-    Disk.remove(prior)?
-    Disk.sync(folder(prior))?
+    j.replaces(old, prior)
 }
 
 /// Run in a worker. Closing the input drains it. Observe progress with acquire loads.

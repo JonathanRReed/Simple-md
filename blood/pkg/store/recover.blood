@@ -178,15 +178,20 @@ pub fn Draft.restart(move d: Draft, dir: str) -> (text.Document, Journal) needs 
     let shot = doc.snapshot()
     defer shot.close()
     let j = checkpoint(dir,path,shot,lock) catch { e => { Disk.close(lock)?; fail e } }
+    if !torn { j.replaces(lock, log); return (move doc, move j) }
     errdefer { let _ = try j.close() }
-    remove_old(lock, log, torn)?
+    set_aside(lock, log) catch { e => {
+        // The damaged log still holds everything. Don't leave a second draft beside it.
+        if (try Disk.verify_name(lock, log)) is .Ok(_) { let _ = try j.remove(j.rev) }
+        let _ = try Disk.close(lock)
+        fail e
+    } }
+    Disk.close(lock)?
     (move doc, move j)
 }
 
-priv fn remove_old(lock: i32, log: str, torn: bool) needs { Disk } fails { Problem } {
-    defer Disk.close(lock)?
+priv fn set_aside(lock: i32, log: str) needs { Disk } fails { Problem } {
     Disk.verify_name(lock, log)?
-    if torn { Disk.publish(log,"$log.damaged",.Exclusive)? }
-    else { Disk.remove(log)? }
+    Disk.publish(log,"$log.damaged",.Exclusive)?
     Disk.sync(folder(log))?
 }
