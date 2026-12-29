@@ -100,6 +100,7 @@ def read_task_autosave(root):
         "say\n"
         "wait-for-writer\n"
         "menu 51\n"
+        "source-drag 0 0\n"
         "menu 67\n"
         "type x\n"
         + "reader-idle\n" * 4
