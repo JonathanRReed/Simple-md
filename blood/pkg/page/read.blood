@@ -52,6 +52,8 @@ priv struct Reader {
     gap_len: u64
     keep: bool
     picture: bool = false
+    tag_from: u64 = 0
+    tag_parts: std.bytes.Bytes = std.bytes.Bytes.new()
     picture_align: u8 = 0
     image_align: u8 = 0
     writing: bool = false
@@ -406,8 +408,21 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             r.link = 0
         }
         markdown.TAG_OPEN | markdown.TAG_CLOSE => {
-            let (tag, len) = read_tag(d)
-            if len > 0 { let _ = inline_tag(mut r, tag, t.from, d.len()) }
+            // Inline tags arrive one physical line at a time, separated by
+            // container prefixes. Join only tag tokens, as Tree.html_nodes does.
+            if !d.is_empty() && (d[d.len()-1]==10 || d[d.len()-1]==13) {
+                if r.tag_parts.is_empty() { r.tag_from=t.from }
+                r.tag_parts.push_bytes(d)
+            } else if !r.tag_parts.is_empty() {
+                r.tag_parts.push_bytes(d)
+                let (tag,len)=read_tag(r.tag_parts.view_of())
+                r.tag_parts.clear()
+                let start=r.tag_from
+                if len>0 { let _=inline_tag(mut r,tag,start,t.to-start) }
+            } else {
+                let (tag,len)=read_tag(d)
+                if len>0 { let _=inline_tag(mut r,tag,t.from,d.len()) }
+            }
         }
         _ => ()
     }
