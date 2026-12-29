@@ -920,6 +920,10 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         return true
     }
     if !label.choices.is_empty() {
+        if label.title is .Some(title) && title.from>=t.from && title.to<=t.to {
+            let text=d[title.from-t.from..title.to-t.from]
+            if !text.starts_with("{") { r.out.add(text,t.from,0,Look { to:0,bits:BOLD }) }
+        }
         for choice in label.choices {
             if r.out.here()>at { r.out.add("   ",t.from,0,Look { to:0,bits:0 }) }
             let link=begin_link(mut r)

@@ -219,3 +219,36 @@ test "MDX pages reject broken grids and preserve sibling text after valid grids"
     let s=page_words(raw,false)?
     assert s.contains("Lake") && s.contains("Above.") && s.contains("Extra text") && s.contains("Road") && s.contains("Below.")
 }
+
+test "MDX pages keep static related links, prerequisites and property descriptions" {
+    let raw="<LinksList title='Routes' links={[[\"Foo\",\"/foo\"],[\"Bar\",\"/bar\"]]} />\n\n<Prerequisites items={[{text:'Buy a ticket',link:'!guide!/pay'}]} />\n\n<TypeList types={[{name:'quantity',type:'number',optional:false,description:'How many tickets'}]} />"
+    let s=page_words(raw,false)?
+    for word in ["Routes","Foo","Bar","Buy a ticket","quantity","How many tickets"] { assert s.contains(word) }
+    assert !s.contains("unavailable")
+}
+
+test "MDX pages show the exact packages of install instructions without invoking a tool" {
+    let s=page_words("<InstallPackages packages='route-tools trip-map' />",false)?
+    assert s.contains("route-tools trip-map") && !s.contains("InstallPackages")
+}
+
+test "MDX pages keep item labels on paper as well as both code examples" {
+    let raw="<CodeTabs items={['Day','Night']}>\n```js\nfirst\n```\n```js\nsecond\n```\n</CodeTabs>"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let p=paper(tree,doc.text(),"",640.0,900.0)
+        let names: Vec<str>=[]
+        while p.next_block(tree,doc.text()) is .Some(block) {
+            defer block.drop()
+            for piece in block.shown.pieces {
+                if piece.part is .Code { filename,.. } { names.push(filename.clone()) }
+            }
+        }
+        assert names==["Day","Night"]
+    }
+}

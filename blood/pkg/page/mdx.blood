@@ -120,6 +120,7 @@ priv fn preview_name(name: str) -> str {
         "PropTable" | "PropsTable" | "APIPropsTable" => "Properties"
         "APISection" | "ApiTable" => "API reference"
         "APIInstallSection" => "Installation"
+        "InstallPackages" => "Install"
         "ForkButton" => "Fork example"
         "iframe" | "embed" | "object" => "Embedded content"
         "video" | "Video" => "Video"
@@ -167,7 +168,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                     if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
                 }
             }
-            if (key=="items" && r.name=="ComponentCatalog") ||
+            if (key=="items" && r.name=="Prerequisites") || (key=="links" && r.name=="LinksList") {
+                c.choices=language_choices(raw,key)
+            }
+            if (key=="items" && r.name=="ComponentCatalog") || (key=="types" && r.name=="TypeList") ||
                 (key=="content" && r.name=="PropertiesTable") ||
                 (key=="props" && (r.name=="PropsTable" || r.name=="PropTable" || r.name=="ApiTable" || r.name=="APIPropsTable")) {
                 c.records=raw.clone()
@@ -207,7 +211,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
             }
-            if key=="name" || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
+            if key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
                 c.hint.push(value)
             }
