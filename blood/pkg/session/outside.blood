@@ -49,9 +49,14 @@ pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
 /// Undo must not quietly take another program's text out of the file. Once it
 /// crosses the moment that text came in, only the user's choice saves again.
 fn Session.hold(mut s: Session) {
-    let .Some(state) = s.taken else { return }
-    if s.doc.state() < state { s.held = true }
-    else if s.held && s.doc.state() == state { s.held = false; s.incoming = .None }
+    if s.taken.is_empty() { return }
+    let state = s.taken[s.taken.len()-1]
+    let now = s.doc.state()
+    if now < state {
+        s.lowest = if s.held { std.num.min(s.lowest,now) } else { now }
+        s.held = true
+    }
+    else if s.held && now == state { s.held = false; s.incoming = .None }
     s.offer()
 }
 
@@ -60,7 +65,7 @@ fn Session.offer(mut s: Session) {
 }
 
 fn Session.settled(mut s: Session) {
-    s.taken = .None
+    s.taken.clear()
     s.held = false
 }
 
@@ -146,7 +151,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         let changed = s.changed
         let action = Action.Edit { changes: [move c], kind: .Other, after: .None }
         update = apply_file(mut s, move action, now, bom) catch { _ => fail .Encoding }
-        s.taken = .Some(s.doc.state())
+        s.taken.push(s.doc.state())
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
     }
@@ -181,7 +186,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
 pub fn Session.choose(mut s: Session, disk: bool, now: u64) -> Option<Update> needs { store.Disk } fails { store.Problem } {
     let update = s.adopt(disk,now)?
     // Undoing this choice puts the question back.
-    if disk { s.taken = .Some(s.doc.state()) }
+    if disk { s.taken.push(s.doc.state()) }
     move update
 }
 
@@ -218,8 +223,9 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
         update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
+    // Keeping this version settles only the changes Undo went past.
+    while s.held && !disk && !s.taken.is_empty() && s.taken[s.taken.len()-1] > s.lowest { let _ = try s.taken.pop() }
     s.held = false
-    if !disk { s.taken = .None }
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None
@@ -243,7 +249,7 @@ pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.
     let fresh = f.bytes != base.bytes || (f.id.inode != base.id.inode && store.Disk.elsewhere(base))
     s.incoming = .Some(move f)
     let update = s.adopt(true,now)?
-    if fresh { s.taken = .Some(s.doc.state()) }
+    if fresh { s.taken.push(s.doc.state()) }
     move update
 }
 

@@ -59,3 +59,46 @@ test "undo past another program's change asks before the file loses it" {
         }
     }
 }
+
+test "keeping my version still protects what another program added before that" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for typed in [false,true] {
+            let td = std.r#test.TempDir.with_prefix("merge-twice")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"one\ntwo\nthree\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            for text in ["one\ntwo\nthree\nfirst\n","one\ntwo\nthree\nfirst\nsecond\n"] {
+                std.sys.write_text(path,text)?
+                assert s.check_disk(w)
+                answer(mut s,w,1)?
+                assert s.saved() && s.text().bytes(0,99) == std.bytes.of_str(text)
+            }
+            let _ = s.apply(.Undo,2)?
+            assert s.incoming is .Some(_) && !s.save(w,3,"")
+            if typed { let _ = s.insert("mine ",.Typing,4)? }
+            let _ = s.choose(false,5)?
+            let _ = s.save(w,6,"") && s.receive_now(w)
+            let kept = if typed { "mine one\ntwo\nthree\nfirst\n" } else { "one\ntwo\nthree\nfirst\n" }
+            assert s.saved() && std.sys.Fs.read_text(path)? == kept
+            // The answer covers the second line. The first one still needs its own.
+            if typed {
+                let _ = s.apply(.Undo,7)?
+                assert s.incoming is .None && s.save(w,8,"") && s.receive_now(w) && s.saved()
+                kept = "one\ntwo\nthree\nfirst\n"
+            }
+            let _ = s.apply(.Undo,9)?
+            assert s.text().bytes(0,99) == b"one\ntwo\nthree\n"
+            assert !s.due(90_000) && !s.save(w,90_000,"")
+            assert s.incoming is .Some(_) && std.sys.Fs.read_text(path)? == kept
+            w.finish()
+            w.drain()?
+        }
+    }
+}

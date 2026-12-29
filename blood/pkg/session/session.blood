@@ -30,10 +30,12 @@ pub linear struct Session {
     // The ticket and start of the disk check that still counts.
     priv check: u64 = 0
     priv check_since: Option<u64> = .None
-    // The state right after another program's text came in. Undo past it brings
+    // The states right after another program's text came in. Undo past one brings
     // back a version without that text, so the user has to choose.
-    priv taken: Option<u64> = .None
+    priv taken: Vec<u64> = []
     priv held: bool = false
+    // How far back Undo went before that choice.
+    priv lowest: u64 = 0
     pub log: str
     pub place: Place = Place {}
     // Extra selections travel in the document's existing undo records.
