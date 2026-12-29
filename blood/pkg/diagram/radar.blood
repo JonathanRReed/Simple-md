@@ -25,7 +25,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         let row = a.rows[i]
         let s = row.text
         if s.starts_with("title ") && title.is_empty() {
-            title = after(s," ")
+            title = clean(after(s," "))
             title_at = row.at
         } else if s.starts_with("axis ") && curves.is_empty() {
             for field in after(s," ").split(",") {
@@ -33,11 +33,13 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
                     return }
                 if !seen.insert(axis.id.clone()) || axes.len()>=8 { problem(mut d,row.at.line,"expected up to eight unique axes")
                     return }
+                axis.text=clean(axis.text)
                 axes.push(move axis)
             }
         } else if s.starts_with("curve ") && s.ends_with("}") && curves.len()<32 {
             let .Some(series) = named_axis(before(after(s," "),"{"),row.at) else { problem(mut d,row.at.line,"expected a named curve")
                 return }
+            series.text=clean(series.text)
             series.role = "curve"
             series.target = before(after(s,"{"),"}")
             if !seen.insert(series.id.clone()) || (s.find("}") ?? 0)!=s.len()-1 { problem(mut d,row.at.line,"expected a unique curve")
@@ -72,10 +74,11 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
     let pt = st.font_pt
     let pitch = if curves.len()<=4 { 96.0f32 } else { pt*4.0+12.0 }
     let height = std.num.max(466.0,pitch*curves.len().to_f32()+32.0)
-    let center = mermaid.Pt.new(246.0,height/2.0+7.0)
+    let band = if title.is_empty() { 0.0f32 } else { pt*1.35*title.split("\n").len().to_f32()+12.0 }
+    let center = mermaid.Pt.new(246.0,height/2.0+7.0+band)
     let step = std.f64.TAU/axes.len().to_f64()
     d.scene.width = 696.0
-    d.scene.height = height
+    d.scene.height = height+band
     let _ = multiline(mut d,m,title_at,title,center.x,8.0,st.text,pt,2000)
     for j in 1u64..ticks+1 { ring(mut d,center.x,center.y,j.to_f32()*140.0/ticks.to_f32(),st.node_border) }
     for i in 0..axes.len() {
@@ -114,7 +117,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         let y = center.y+(i.to_f32()-curves.len().to_f32()/2.0)*pitch+12.0
         box(mut d,498.0,y+pt*0.3,12.0,12.0,c,3.0)
         let values = measure("${series.target} / ${decimal(limit)}",m,pt*0.8,170.0)
-        if seq_width(series.text,m,pt)>170.0 || values.w>170.0 || values.h+pt*1.4>pitch-6.0 {
+        if seq_width(series.text,m,pt)>170.0 || values.w>170.0 || values.h+pt*1.4*series.text.split("\n").len().to_f32()>pitch-6.0 {
             problem(mut d,series.at.line,"radar key too wide")
             return
         }

@@ -18,6 +18,13 @@ fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     let active: u64 = 5
     let seen: Set<str> = Set.new()
     let title = ""
+    let title_at=a.rows[0].at
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            title=unquote(after(item.text,":"))
+            title_at=item.at
+        }
+    }
     let pt = st.font_pt
     let pitch = pt*1.5
     for i in 1..a.rows.len() {
@@ -25,6 +32,7 @@ fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
         let s = r.text
         if i==1 && s.starts_with("title ") {
             title = after(s," ")
+            title_at=r.at
             continue
         }
         if venn && s.starts_with("set ") && names.len()<2 {
@@ -94,7 +102,7 @@ fn regions<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     }
     d.scene.width = 660.0
     d.scene.height = if venn { 408.0 } else { 588.0 }
-    caption(mut d,m,a.rows[1].at,title,330.0,8.0,st.text,true)
+    caption(mut d,m,title_at,title,330.0,8.0,st.text,true)
     let heights = [166.0f32,166.0,166.0]
     if !venn {
         for i in 0..entries.len() {
@@ -171,6 +179,13 @@ priv fn triple_venn<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid
     let set_keys:Vec<str> = []
     let sites = Vec.filled(8,a.rows[0].at)
     let title = ""
+    let title_at=a.rows[0].at
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            title=unquote(after(item.text,":"))
+            title_at=item.at
+        }
+    }
     let active:u64 = 0
     for i in 1..a.rows.len() {
         let r = a.rows[i]
@@ -210,7 +225,7 @@ priv fn triple_venn<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid
     }
     d.scene.width = 660.0
     d.scene.height = 568.0
-    caption(mut d,m,a.rows[1].at,title,330.0,8.0,st.text,true)
+    caption(mut d,m,title_at,title,330.0,8.0,st.text,true)
     for i in 0u64..3 {
         let x = [230.0f32,430.0,330.0][i]
         let y = if i==2 { 384.0f32 } else { 210.0 }

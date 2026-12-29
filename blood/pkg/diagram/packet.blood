@@ -12,13 +12,20 @@ fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     let unit: f32 = 19.0
     let top: f32 = 8.0
     let title = ""
+    let title_at = a.rows[0].at
+    for item in d.items {
+        if item.role=="config" && item.text.starts_with("title:") {
+            title=clean(after(item.text,":"))
+            title_at=item.at
+        }
+    }
     let lines: u64 = 1
     for i in 1..a.rows.len() {
         let row = a.rows[i]
         let t = row.text
         if i==1 && t.starts_with("title ") {
             title = clean(after(t," "))
-            top+=st.font_pt*(0.85+1.35*title.split("\n").len().to_f32())
+            title_at=row.at
             continue
         }
         let range = before(t,":")
@@ -56,13 +63,14 @@ fn packet<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
     }
     if fields.is_empty() || unit>30000.0 { problem(mut d,a.header,"expected fields that fit a packet row")
         return }
+    if !title.is_empty() { top+=st.font_pt*(0.85+1.35*title.split("\n").len().to_f32()) }
     let size = st.font_pt
     let width = unit*std.num.min(next,32u64).to_f32()
     let height = size*(0.85+1.35*lines.to_f32())
     let pitch = size*2.3+height
     d.scene.width = width+24.0
     d.scene.height = top+((next+31)/32).to_f32()*pitch
-    if title!="" { let _ = multiline(mut d,m,a.rows[1].at,title,width/2.0+12.0,6.0,st.text,size,0) }
+    if title!="" { let _ = multiline(mut d,m,title_at,title,width/2.0+12.0,6.0,st.text,size,0) }
     for field in fields {
         let first = field.values[0].to_u64()
         let last = field.values[1].to_u64()

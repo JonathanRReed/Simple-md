@@ -58,3 +58,13 @@ test "diagram.dark canvas follows the page and two-day ticks fit" {
         if d.kind=="gantt" { assert((d.scene.labels.filter { l => l.text.starts_with("2024-01-") }).len()==9) }
     }
 }
+
+test "diagram.quoted quadrant delimiters and front matter titles" {
+    let d=example("quadrantChart\n\"Day: [A]:::late\": [0.2, 0.4]")
+    assert(d.line==0 && d.items[0].text=="Day: [A]:::late")
+    assert((d.scene.labels.filter { l => l.text=="Day: [A]:::late" }).len()==1)
+    drawn_words("---\ntitle: Protocol\n---\npacket\n0-15: \"Header\"","Protocol Header")
+    drawn_words("---\ntitle: Regions\n---\ncynefin-beta\ncomplex\n\"Test\"","Regions Test")
+    drawn_words("eventmodeling\ntf 01 evt Accounts.Updated","Accounts.Updated")
+    drawn_words("radar-beta\ntitle One<br>Two\naxis a[\"North<br>East\"], b, c\ncurve d{1,2,3}","One Two North East")
+}

@@ -299,7 +299,7 @@ fn events(mut d: Drawing,mut a: Source,st: mermaid.Style) -> Graph {
             return g }
         let f = body.split(" ").filter { v => !v.is_empty() }
         let reset = f.len()==6 && f[0]=="rf" && f[4]=="->>" && g.ids.contains(f[5])
-        if g.nodes.len()>=600 || (!reset && (f.len()!=4 || (f[0]!="tf" && f[0]!="timeframe"))) || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !block_id(f[3]) {
+        if g.nodes.len()>=600 || (!reset && (f.len()!=4 || (f[0]!="tf" && f[0]!="timeframe"))) || f[1].len()>3 || (std.num.parse_u64(f[1]) ?? 1000)>999 || g.ids.contains(f[1]) || !alias_id(f[3]) {
             problem(mut d,row.at.line,"expected a numbered frame with a kind, an entity and a valid reference")
             break
         }
