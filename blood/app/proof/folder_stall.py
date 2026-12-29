@@ -31,8 +31,11 @@ with candidate(mirror) as stage:
     d = stage / "app/drive.blood"
     d.write_text(d.read_text().replace("        let waits = d.waits()", """        let waits = d.waits()
         let any_waiting = for p in d.panes { if p.editor.waiting { break true } } else { false }
-        if any_waiting { wait = 100 }
-        if !d.panes.is_empty() && d.panes[d.driver_pane()].editor.waiting { waits = false }"""))
+        if any_waiting {
+            wait = 100
+            let cur = d.driver_pane()
+            waits = !d.panes.is_empty() && !d.panes[cur].editor.waiting && d.panes[cur].waits()
+        }"""))
     exe = stage / "folder-stall"
     subprocess.run([root / "bloodw", "build", "app.main", "--release", "-o", exe], cwd=stage, check=True)
 
@@ -58,10 +61,13 @@ with candidate(mirror) as stage:
 menu 51
 type a-edit-
 menu 52
+say
 open {note_b}
+say
 menu 51
 type b-edit-
 menu 52
+say
 wait-for-writer
 """)
         env = dict(
@@ -88,7 +94,14 @@ wait-for-writer
                                 b_saved_ms = (time.monotonic() - t_stalled) * 1000.0
                                 break
                             time.sleep(0.01)
-                        assert b_saved_ms is not None, f"Folder B blocked by Folder A stall! note_b={note_b.read_text()!r}"
+                        if b_saved_ms is None:
+                            hold.unlink(missing_ok=True)
+                            (base / ".writer-done").touch()
+                            rest = child.communicate(timeout=10)[1]
+                            raise AssertionError(
+                                f"Folder B blocked by Folder A stall! note_b={note_b.read_text()!r}\n"
+                                + "".join(log) + rest
+                            )
                         # Verify folder A is still stalled (hold file still exists), then release it.
                         assert hold.exists()
                         hold.unlink()
