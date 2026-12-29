@@ -40,9 +40,9 @@ with tempfile.TemporaryDirectory() as work:
     assert (
         "file note.md ready true" in result and "chosen [Wind] copied [Wind]" in result
     )
-    steps.write_text(f"open {note}\nmenu 51\ntype Added \nmenu 52\nsay\n")
+    steps.write_text(f"open {note}\nmenu 51\ntype Added_\nmenu 52\nsay\n")
     result = run("--headless-drive", steps, extra_env={"SIMPLEMD_BLOOD_EDIT_ONLY": str(root)})
-    assert "can't save yet" not in result and note.read_bytes() == b"Added " + source
+    assert "can't save yet" not in result and note.read_bytes() == b"Added_" + source
     note.write_bytes(source)
     for mode in ["light", "dark"]:
         png = out / ("wine-" + mode + ".png")
