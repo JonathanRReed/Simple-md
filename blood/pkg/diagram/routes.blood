@@ -142,11 +142,11 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
             let r=b.rects[index/4]
             let across=if index%4>=2 { r.h } else { r.w }
             let arm=std.num.min(52.0,across*0.15)
-            let (a,lo)=face[0]
-            let (b,hi)=face[1]
+            let (near,lo)=face[0]
+            let (far,hi)=face[1]
             let center=if index%4>=2 { r.center().y } else { r.center().x }
-            let left=center-a.to_f32()/100.0
-            let right=b.to_f32()/100.0-center
+            let left=center-near.to_f32()/100.0
+            let right=far.to_f32()/100.0-center
             // A dummy slot can be near the apex even if its branch
             // is far away. Keep a straight line for nearby outer slots.
             if left>0.0 && right>0.0 {
