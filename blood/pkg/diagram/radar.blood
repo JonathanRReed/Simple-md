@@ -35,7 +35,7 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
                     return }
                 axes.push(move axis)
             }
-        } else if s.starts_with("curve ") && s.ends_with("}") && curves.len()<4 {
+        } else if s.starts_with("curve ") && s.ends_with("}") && curves.len()<32 {
             let .Some(series) = named_axis(before(after(s," "),"{"),row.at) else { problem(mut d,row.at.line,"expected a named curve")
                 return }
             series.role = "curve"
@@ -70,10 +70,12 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         return
     }
     let pt = st.font_pt
-    let center = mermaid.Pt.new(246.0,240.0)
+    let pitch = if curves.len()<=4 { 96.0f32 } else { pt*4.0+12.0 }
+    let height = std.num.max(466.0,pitch*curves.len().to_f32()+32.0)
+    let center = mermaid.Pt.new(246.0,height/2.0+7.0)
     let step = std.f64.TAU/axes.len().to_f64()
     d.scene.width = 696.0
-    d.scene.height = 466.0
+    d.scene.height = height
     let _ = multiline(mut d,m,title_at,title,center.x,8.0,st.text,pt,2000)
     for j in 1u64..ticks+1 { ring(mut d,center.x,center.y,j.to_f32()*140.0/ticks.to_f32(),st.node_border) }
     for i in 0..axes.len() {
@@ -109,10 +111,10 @@ fn radar<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M
         let shade = c
         shade.a = 0.19
         d.scene.fills.push(.Tris { from:start,len:12*axes.len().to_u32(),color:shade,layer:0 })
-        let y = center.y+(i.to_f32()-curves.len().to_f32()/2.0)*96.0+12.0
+        let y = center.y+(i.to_f32()-curves.len().to_f32()/2.0)*pitch+12.0
         box(mut d,498.0,y+pt*0.3,12.0,12.0,c,3.0)
         let values = measure("${series.target} / ${decimal(limit)}",m,pt*0.8,170.0)
-        if seq_width(series.text,m,pt)>170.0 || values.w>170.0 || values.h+pt*1.4>90.0 {
+        if seq_width(series.text,m,pt)>170.0 || values.w>170.0 || values.h+pt*1.4>pitch-6.0 {
             problem(mut d,series.at.line,"radar key too wide")
             return
         }

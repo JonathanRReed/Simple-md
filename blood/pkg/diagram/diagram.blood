@@ -11,7 +11,6 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     if d.error.is_empty() && (!d.scene.nodes.is_empty() || !d.scene.subgraphs.is_empty() || d.kind=="sequenceDiagram") {
         let branch = d.kind=="mindmap" || d.kind.starts_with("gitGraph")
         if !solve(mut d,branch) {
-            d.labels.clear()
             problem(mut d,1,"cannot separate diagram lines and labels")
         }
     }
@@ -21,6 +20,14 @@ pub fn render<M: mermaid.TextMeasure>(src: str, style: mermaid.Style, m: M) -> D
     }
     if d.error.is_empty() && d.scene.fills.len()==(if d.background is .Some(_) { 1u64 } else { 0 }) && d.scene.strokes.is_empty() && d.scene.labels.is_empty() {
         problem(mut d,1,"expected diagram content")
+    }
+    // Retain parsed nodes for diagnostics, but never paint a prefix.
+    if !d.error.is_empty() {
+        let nodes = std.mem.take(mut d.scene.nodes)
+        d.scene = mermaid.Scene { nodes:move nodes }
+        d.labels.clear()
+        d.backdrops.clear()
+        d.vertical_label = .None
     }
     d
 }

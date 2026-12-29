@@ -225,7 +225,7 @@ fn blocks<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
                 if k+1>=tokens.len() || tokens[k+1].kind!=.Arrow { k+=1 }
                 continue
             }
-            let grid = word=="block" || word.starts_with("block:")
+            let grid = word=="block" || word=="block-beta" || word.starts_with("block:")
             let spec = if grid { after(word,":") } else { word.clone() }
             let key = before(spec,":")
             let count = after(spec,":")

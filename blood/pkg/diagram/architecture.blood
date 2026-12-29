@@ -52,7 +52,7 @@ fn architecture(mut d: Drawing,mut a: Source) -> Graph {
             let glyph = if custom { spec.clone() } else if icon.is_empty() { "" } else { "($icon)" }
             let pack = !icon.is_empty() && !icons.contains(icon) &&
                 (alias_id(icon) || (icon.contains(":") && alias_id(before(icon,":")) && alias_id(after(icon,":"))))
-            if !alias_id(id) || groups.contains(id) || g.ids.contains(id) || (!icon.is_empty() && !icons.contains(icon) && !pack) ||
+            if id.is_empty() || !alias_id("_$id") || groups.contains(id) || g.ids.contains(id) || (!icon.is_empty() && !icons.contains(icon) && !pack) ||
                 spec!=glyph || (!rest_text.is_empty() && (!rest_text.starts_with("in ") || tail.is_empty())) ||
                 (role=="junction" && (!name.is_empty() || !icon.is_empty())) {
                 problem(mut d,line,"expected a unique service, group or junction")

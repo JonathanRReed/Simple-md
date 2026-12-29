@@ -63,7 +63,13 @@ priv fn flow_fields(row: str) -> Vec<str> {
 }
 
 fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: M) {
-    if !d.items.is_empty() || !a.styles.is_empty() || a.rows[0].text!=d.kind || a.rows.len()<2 || a.rows.len()>301 {
+    let totals = true
+    for item in d.items {
+        if item.role!="config" { problem(mut d,item.at.line,"unsupported Sankey link")
+            return }
+        if item.text.starts_with("showValues:") { totals = after(item.text,":")!="false" }
+    }
+    if !a.styles.is_empty() || a.rows[0].text!=d.kind || a.rows.len()<2 || a.rows.len()>301 {
         problem(mut d,a.header,"expected a Sankey header and 1 to 300 flows")
         return
     }
@@ -122,7 +128,7 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         rows[k]+=1
         max_sum = std.num.max(max_sum,sums[k])
         height = std.num.max(height,rows[k].to_f32()*space)
-        let label = "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}"
+        let label = if totals { "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}" } else { node.name.clone() }
         gap = std.num.max(gap,seq_width(label,m,st.font_pt)+30.0)
     }
     let scale = 280.0/max_sum
@@ -154,7 +160,7 @@ fn sankey<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m: 
         let h = (std.num.max(node.incoming,node.outgoing)*scale).to_f32()
         let y = std.num.max(node.left,node.right)-h
         box(mut d,node.x-6.0,y,12.0,h,series_color(i,dark),1.0)
-        let label = "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}"
+        let label = if totals { "${node.name}  ${decimal(std.num.max(node.incoming,node.outgoing))}" } else { node.name.clone() }
         let _ = multiline(mut d,m,node.at,label,node.x,y-st.font_pt*1.9,st.text,st.font_pt,0)
     }
 }
