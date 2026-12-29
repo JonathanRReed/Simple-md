@@ -96,19 +96,26 @@ def pair(seed):
         root.mkdir(mode=0o700)
         note = root/"note.md"
         note.write_bytes(b"title\n\n"+b"middle\n\n"*6+b"end\n")
-        apps, words = [], []
+        apps, words, undone = [], [], set()
         for side in range(2):
             home = root/f"home{side}"
             home.mkdir()
             (home/"config").write_text("autosave = true\n")
             steps = [f"open {note}", "menu 51"]+(["key 63233 1"] if side else [])
+            run = []
             for i in range(24):
                 word = f"side{side}n{i:02}x"
                 words.append(word.encode())
                 steps += [f"type {word}"]+["say"]*rng.randrange(1, 14)
-                if rng.random() < .25: steps += ["menu 52"]
+                run.append(word.encode())
+                if rng.random() < .25:
+                    steps += ["menu 52"]
+                    run = []
                 if rng.random() < .3: steps += ["reader-idle"]
-                if rng.random() < .15: steps += ["menu 54", "menu 55"]
+                # The other app's words can land between these two. They clear Redo, so what was undone stays undone.
+                if rng.random() < .15:
+                    steps += ["menu 54", "menu 55"]
+                    undone.update(run or [word.encode()])
             script = root/f"steps{side}"
             script.write_text("\n".join(steps+["reader-idle", "reader-idle"])+"\n")
             env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
@@ -122,7 +129,7 @@ def pair(seed):
         for side, app in enumerate(apps):
             assert app.returncode == 0 or killed and side == 0, (seed, side, app.returncode, logs[side][-600:])
         everything = b"".join(p.read_bytes() for p in root.iterdir() if p.is_file() and not p.name.startswith("steps"))+drafts(root)
-        gone = [w for w in words if w not in everything and (not (killed and b"side0" in w) or w in acknowledged)]
+        gone = [w for w in words if w not in everything and w not in undone and (not (killed and b"side0" in w) or w in acknowledged)]
         final = note.read_bytes()
         doubled = [w for w in words if final.count(w) > 1]
         return seed, gone, doubled, final.count(b"side0"), final.count(b"side1"), sorted(p.name for p in root.iterdir())
