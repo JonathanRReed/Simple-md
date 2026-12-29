@@ -193,6 +193,7 @@ test "remove never deletes a new file created at the same path" {
         let source = "$root/precious.md"
         std.sys.write_text(source, "precious")?
         let round = std.sync.Atomic.new(0u64)
+        let worker_done = std.sync.Atomic.new(0u64)
         let created = std.sync.Atomic.new(false)
         let done = std.sync.Atomic.new(false)
         let worker_src = source.clone()
@@ -214,6 +215,7 @@ test "remove never deletes a new file created at the same path" {
                             break
                         }
                     }
+                    worker_done.store(r, .Release)
                 }
                 0u64
             }
@@ -223,8 +225,7 @@ test "remove never deletes a new file created at the same path" {
                 created.store(false, .Release)
                 round.store(i, .Release)
                 let _ = try Disk.remove(target)
-                let wait = 0u64
-                while !created.load(.Acquire) && wait < 50000 { wait += 1 }
+                while worker_done.load(.Acquire) < i {}
                 if created.load(.Acquire) {
                     raced += 1
                     let .Ok(f) = try open(target) else { stolen += 1; continue }
