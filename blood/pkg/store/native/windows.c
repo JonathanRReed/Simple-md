@@ -1013,7 +1013,7 @@ int smd_elsewhere(const char *s, size_t n, const Identity *id) {
     if (!to_wide_path(s, n, wpath, 32768, 0)) return 1;
     wchar_t *slash = wcsrchr(wpath, L'\\');
     if (!slash) return 1;
-    if (slash > wpath + 2 && slash[-1] == L':') slash[1] = 0;
+    if (slash > wpath && slash[-1] == L':') slash[1] = 0;
     else *slash = 0;
     HANDLE dh = CreateFileW(wpath, FILE_READ_ATTRIBUTES,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -1024,6 +1024,9 @@ int smd_elsewhere(const char *s, size_t n, const Identity *id) {
         CloseHandle(dh);
         return 1;
     }
+    DWORD fs_flags = 0;
+    int supports_id = GetVolumeInformationByHandleW(dh, NULL, 0, NULL, NULL, &fs_flags, NULL, 0) &&
+                      (fs_flags & FILE_SUPPORTS_OPEN_BY_FILE_ID);
     FILE_ID_DESCRIPTOR fid;
     memset(&fid, 0, sizeof fid);
     fid.dwSize = sizeof fid;
@@ -1035,9 +1038,12 @@ int smd_elsewhere(const char *s, size_t n, const Identity *id) {
     DWORD err = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
     CloseHandle(dh);
     if (h == INVALID_HANDLE_VALUE) {
-        // ERROR_FILE_NOT_FOUND / ERROR_INVALID_PARAMETER: the file ID no longer exists on this volume.
-        // Any other error (e.g. ERROR_NOT_SUPPORTED / ERROR_ACCESS_DENIED): answer 1 safely.
-        return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND || err == ERROR_INVALID_PARAMETER) ? 0 : 1;
+        // Only answer 0 when the volume definitively reports the FileId does not exist.
+        // ERROR_INVALID_PARAMETER means missing only on volumes that support OpenFileById (e.g. NTFS);
+        // on FAT/exFAT or unsupported volumes it must answer 1 so the editor asks instead of merging.
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return 0;
+        if (err == ERROR_INVALID_PARAMETER && supports_id) return 0;
+        return 1;
     }
     BY_HANDLE_FILE_INFORMATION fi;
     FILE_STANDARD_INFO si;
