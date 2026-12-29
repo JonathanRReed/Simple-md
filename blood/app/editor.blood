@@ -636,7 +636,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 return 50
             } }
             if s.path != "" && s.saved() {
-                s.check_closed(io) catch { e => { p.tell(session.reason(e)); o.quitting = false } }
+                s.check_closed(io) catch { e => {
+                    let message = "Could not clean up recovery draft: ${session.reason(e)}"
+                    o.cleanup_error = message.clone()
+                    p.tell(message)
+                } }
             }
             p.closing = true
             return 0

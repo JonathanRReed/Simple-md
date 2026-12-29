@@ -214,6 +214,9 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
             }
         }
         let end = std.hot.box_into_inner<Desk>(id)
+        if end.office.cleanup_error!="" {
+            std.sys.Stdio.eprintln("simplemd-blood: ${end.office.cleanup_error}")
+        }
         if end.office.feed.error!="" {
             std.sys.Stdio.eprintln(end.office.feed.error)
             code=1
