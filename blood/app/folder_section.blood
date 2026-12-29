@@ -43,18 +43,18 @@ fn Picker.draw_folder(p: Picker, mut s: Stage,t: page.Theme,r: page.Rect,current
     let muted=page.solid(t.muted,255)
     for row in rows {
         let header=row.path==""
-        let active=row.path==current
+        let active=!header && row.path==current
         let icon=if header { if p.section.closed { "chevron.right" } else { "chevron.down" } }
-            else if row.path=="?" { "magnifyingglass" } else { "doc.text" }
+            else if row.path=="?" { "magnifyingglass" } else if active { "checkmark" } else { "doc.text" }
         let at=row.at
+        let color=if header { muted } else if active || row.path=="?" { page.solid(t.link,255) } else { ink }
         s.row_state(t,at,r,false,false,p.hot_y==at.y)
         if header && s.arrow>0.0 && s.arrow<1.0 {
-            s.disclosure(at.x+14.0,at.y+16.0,s.arrow,muted)
-        } else { s.symbol(icon,at.x+8.0,at.y+10.0,CAPTION,muted,r,ICON,true) }
-        let color=if header { muted } else if active || row.path=="?" { page.solid(t.link,255) } else { ink }
+            s.disclosure(at.x+12.0,at.y+16.0,s.arrow,muted)
+        } else { s.symbol(icon,at.x+6.0,at.y+10.0,CAPTION,if active { color } else { muted },r,ICON,true) }
         let size=if header { CAPTION } else { LABEL }
-        let weight=if header || active { 500u32 } else { 400u32 }
-        let title=s.fitted(row.title,at.w-36.0,size,weight,color)
-        let _=s.say(title,at.x+28.0,at.y+21.0,size,weight,color,at,true)
+        let weight=if header { 500u32 } else { 400u32 }
+        let title=s.fitted(row.title,at.w-28.0,size,weight,color)
+        let _=s.say(title,at.x+24.0,at.y+21.0,size,weight,color,at,true)
     }
 }

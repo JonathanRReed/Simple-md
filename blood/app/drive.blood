@@ -1309,11 +1309,13 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             let g=match rest { "rail"=>p.motion.rail, "tab"=>p.motion.tab, "arrow"=>p.motion.arrow, _=>p.motion.color }
             if !g.ready { return false }
             if rest=="rail" || rest=="tab" {
-                let y=g.current+if rest=="tab" { 8.0 } else { 0.0 }
-                let h=if rest=="tab" { ROW-16.0 } else { 2.0 }
                 let present=for q in p.stage.quads {
                     let r=std.simd.f32x4.to_array(q.rect)
-                    if r[1]==y && r[3]==h { break true }
+                    if r[1]!=g.current { continue }
+                    if rest=="rail" && r[3]==2.0 { break true }
+                    if rest=="tab" && r[0]==INSET && r[2]==p.left()-2.0*INSET && r[3]==ROW &&
+                        std.simd.f16x4.to_array(q.border)[0].to_f32()>0.0 &&
+                        std.simd.f16x4.to_array(q.fill)[3].to_f32()==0.0 { break true }
                 } else { false }
                 if !present { return false }
             }

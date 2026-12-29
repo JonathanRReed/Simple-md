@@ -476,6 +476,12 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
             if row < picker.rows.len() {
+                if picker.kind==TAB_LIST && ev.kind==4 && (ev.mods>>16)&3==2 {
+                    let target=picker.items[picker.rows[row]].host
+                    d.panes[k].picker=move picker
+                    if d.pane_of(target,0) is .Some(j) { d.close_tab(j) }
+                    return
+                }
                 if picker.selected!=row { d.panes[k].dirty=true }
                 picker.selected=row
                 picker.scope_focus=false
@@ -620,7 +626,8 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let active=if p.kind==TAB_LIST { id!=0 && item.host==id } else { p.docked && current==item.path }
         let focus=i==p.selected && p.focus && !p.scope_focus
         let pressed=p.tab_drag.source!=0 && p.tab_drag.source==item.host
-        s.row_state(t,row,r,active || (!p.docked && focus),focus,p.hot_y==y,pressed)
+        // The tab sidebar draws its moving focus outline after all the rows.
+        s.row_state(t,row,r,active || (!p.docked && focus),focus && p.kind!=TAB_LIST,p.hot_y==y,pressed)
         let right = r.x+r.w-18.0
         let hint = if p.kind == SIBLINGS || item.hint=="" || (shared && !item.edited && !item.pinned) { 0.0 } else { std.num.min(135.0,r.w*0.33) }
         let icon = if item.folder { "folder" } else if item.heading { "number" } else if item.path!="" { "doc.text" } else { "command" }
