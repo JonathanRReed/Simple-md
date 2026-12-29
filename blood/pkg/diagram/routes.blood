@@ -250,7 +250,15 @@ fn group_exit(mut s: mermaid.Scene,b: Placement,g: Graph,t: Track,id: u64,p: mer
             let other = b.rects[sibling]
             if other.y<=v && other.bottom()>=v && (other.center().x-face)*sign>0.0 { break false }
         } else { true }
-        if open { return p }
+        if open {
+            // Finish crossing the group before bending to the outer
+            // label. A diagonal here can cut back through earlier rows.
+            if g.flowchart && t.reverse && (boundary-u)*sign>24.0 {
+                bend(mut s,h,u,v,boundary,v,stroke.group,stroke)
+                return point(h,boundary,v)
+            }
+            return p
+        }
     }
     // Leave the bounding rectangle before turning past a sloping face.
     if (face-u)*sign>0.1 {

@@ -328,7 +328,11 @@ fn chain(mut f: Flow,mut a: Source,ts: Vec<Token>,src: str,mut d: Drawing) {
                     if op.contains("=") { f.graph.edges[k].line = .Thick }
                     if op.starts_with("x") { f.graph.edges[k].head_from = .Cross }
                     if op.ends_with("x") { f.graph.edges[k].head_to = .Cross }
-                    if op.len()>3 { f.graph.edges[k].minlen = std.num.min(8u64,op.len()-2).to_u8() }
+                    // Dots and a second arrowhead are part of the
+                    // standard operator. Only extra shaft marks add ranks.
+                    let normal:u64 = if op.starts_with("<") || op.starts_with("x") || op.starts_with("o") { 4 } else { 3 }
+                    if op.contains(".") && op.ends_with(">") { normal+=1 }
+                    if op.len()>normal { f.graph.edges[k].minlen = std.num.min(8u64,op.len()-normal+1).to_u8() }
                     a.edges.push(at)
                     a.edge_labels.push(label)
                 }

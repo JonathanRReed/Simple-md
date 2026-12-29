@@ -82,3 +82,10 @@ test "diagram.marker-only Gantt sections and HTML breaks retain text" {
     assert(d.error=="" && d.scene.nodes[0].lines.len()==3)
     assert(d.scene.nodes[0].lines[0]=="Title" && d.scene.nodes[0].lines[2]=="Last")
 }
+
+test "diagram.standard dotted and two-ended arrows share the next rank" {
+    let d=example("graph LR\nA --> B\nA -.-> C\nA <--> D\nA ----> E")
+    assert(d.error.is_empty())
+    for i in 1..4 { assert(d.scene.nodes[i].rank==1) }
+    assert(d.scene.nodes[4].rank>1)
+}
