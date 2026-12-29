@@ -28,6 +28,22 @@ def again(action):
             time.sleep(.002)
 
 
+def replace(swap, note):
+    """Put the writer's version in place. Returns what the note held at that moment, and what it held when first tried.
+
+    Windows refuses this while the app saves. Then the writer looks again before each new try, or
+    the words of that very save would count as lost by the app.
+    """
+    first = None
+    def once():
+        nonlocal first
+        now = note.read_bytes()
+        first = now if first is None else first
+        os.replace(swap, note)
+        return now
+    return again(once), first
+
+
 def append(note, line):
     # Never make the file: an editor adds to the one it opened.
     with note.open("r+b", buffering=0) as f:
@@ -69,7 +85,7 @@ def attempt(seed):
         steps += ["reader-idle"]*2 + (["menu 7"] if rng.random() < .5 else [])
         (root/"steps").write_text("\n".join(steps)+"\n")
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
-        lost_to_writer = set()
+        lost_to_writer, after_refusal = set(), set()
         with subprocess.Popen([exe, "--headless-drive", root/"steps"], env=env, stderr=subprocess.PIPE) as child:
             end = time.monotonic()+20
             while not ready.exists() and child.poll() is None and time.monotonic() < end: time.sleep(.005)
@@ -87,10 +103,10 @@ def attempt(seed):
                     (root/"swap").write_bytes(old+line)
                     # Its own work takes a moment. What the app saves in between disappears from the file, often right at the app's cursor.
                     time.sleep(rng.random()*.06)
-                    now = again(note.read_bytes)
-                    again(lambda: os.replace(root/"swap", note))
+                    now, first = replace(root/"swap", note)
                     # What the app wrote between that read and that replace is the writer's own doing.
                     lost_to_writer |= {w for w in mine if w in now and w not in old}
+                    after_refusal |= {w for w in mine if w in now and w not in first and w not in old}
                 other.append(line.strip())
                 i += 1
                 time.sleep(rng.random()*.12)
@@ -110,7 +126,7 @@ def attempt(seed):
             child.returncode = 0
         if gone or missing or doubled: print("seed", seed, "note", note.read_bytes(), flush=True)
         assert child.returncode == 0, (seed, child.returncode, log[-500:])
-        return seed, len(other), gone, missing, doubled, log.count(b"Choose which version"), note.read_bytes().count(b"mine"), sorted(p.name for p in root.iterdir())
+        return seed, len(other), gone, missing, doubled, log.count(b"Choose which version"), note.read_bytes().count(b"mine"), sorted(p.name for p in root.iterdir()), len(lost_to_writer), len(after_refusal)
 
 
 def pair(seed):
@@ -160,16 +176,19 @@ def pair(seed):
         return seed, gone, doubled, final.count(b"side0"), final.count(b"side1"), sorted(p.name for p in root.iterdir())
 
 
-bad = writes = merged = conflicts = 0
+bad = writes = merged = conflicts = overwritten = late = 0
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
-    for seed, n, gone, missing, doubled, _, own, names in pool.map(attempt, range(rounds)):
+    for seed, n, gone, missing, doubled, questions, own, names, over, after in pool.map(attempt, range(rounds)):
         writes += n
         merged += own
-        conflicts += _ > 0
+        conflicts += questions > 0
+        overwritten += over
+        late += after
         if gone or missing or doubled:
             bad += 1
-            print("seed", seed, "writes", n, "own words in file", own, "gone", gone, "missing", missing, "doubled", doubled, names, flush=True)
-print("rounds", rounds, "outside writes", writes, "own words in the note", merged, "rounds with a question", conflicts, "bad", bad, flush=True)
+            print("seed", seed, "writes", n, "own words in file", own, "gone", gone, "missing", missing, "doubled", doubled, "questions", questions, names, flush=True)
+print("rounds", rounds, "outside writes", writes, "own words in the note", merged, "rounds with a question", conflicts, "bad", bad,
+      "own words overwritten by the other program", overwritten, "of these after a refused replace", late, flush=True)
 both = 0
 with concurrent.futures.ThreadPoolExecutor(2) as pool:
     for seed, gone, doubled, first, second, names in pool.map(pair, range(rounds//2)):
