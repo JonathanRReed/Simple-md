@@ -404,6 +404,17 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 d.event(mut papers, host, e, jobs)
             }
         }
+        "context-options" => {
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.event(mut papers,host,event(4,(1<<16)|(1<<18),at.x,at.y),jobs)
+            return (Mac.context_item(LOOK_UP)!=0)==(n!=0.0) && (Mac.context_item(SHARE_FILE)!=0)==(m!=0.0)
+        }
+        "right-tab" => {
+            if !d.office.headless || d.panes[k].picker.kind!=TAB_LIST { return false }
+            d.event(mut papers,host,event(4,(1<<16)|(1<<18),at.x,at.y),jobs)
+            d.event(mut papers,host,event(5,1<<16,at.x,at.y),jobs)
+            return d.panes[k].picker.tab_context!=0
+        }
         "context-service" => {
             if !d.office.headless || (n!=19.0 && n!=310.0) { return false }
             d.office.asked=(d.panes[k].id,"","",at.x,at.y)
@@ -1278,6 +1289,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         "login-refuse" => {
             if !d.office.headless { return false }
             d.office.login.refused=n!=0.0
+        }
+        "last-notice" => {
+            if !d.office.headless || d.panes.len()!=2 || d.office.last_host!=host || d.panes[0].host==host { return false }
+            d.office.test_front=0
+            d.office.hidden_host=if n==0.0 { host } else { 0 }
+            let before=d.panes[k].toast.clone()
+            d.background_notice(b)
+            return d.panes[0].toast!=b && d.panes[k].toast==(if n==0.0 { before } else { b.clone() })
         }
         "background-notice" => {
             if !d.office.headless { return false }

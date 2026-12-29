@@ -18,6 +18,7 @@ struct Choice {
 struct Picker {
     hot_y:f32 = -1.0
     tab_drag:TabDrag=TabDrag {}
+    tab_context:u64=0
     section: FolderSection = FolderSection {}
     pan_x:f32 = 0.0
     pan_y:f32 = 0.0
@@ -476,6 +477,16 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
         if r.holds(ev.a.to_f32()/16.0,y) && y >= r.y + picker.head() && y < r.y + r.h - 8.0 {
             let row = picker.first(r) + ((y - r.y - picker.head())/ROW).to_u64()
             if row < picker.rows.len() {
+                if picker.kind==TAB_LIST && ev.kind==4 && ((ev.mods>>16)&3==1 || ev.mods&8!=0) {
+                    // Keep the clicked document, even if the visible rows change during tracking.
+                    picker.tab_context=picker.items[picker.rows[row]].host
+                    d.panes[k].picker=move picker
+                    Mac.popup()
+                    Mac.item(SIDEBAR_OTHERS,"Close Other Tabs","",0)
+                    Mac.item(SIDEBAR_BELOW,"Close Tabs Below","",0)
+                    if !d.office.headless { Mac.popup_show(host,ev.a.to_f32()/16.0,y) }
+                    return
+                }
                 if picker.kind==TAB_LIST && ev.kind==4 && (ev.mods>>16)&3==2 {
                     let target=picker.items[picker.rows[row]].host
                     d.panes[k].picker=move picker

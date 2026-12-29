@@ -23,7 +23,8 @@ with tempfile.TemporaryDirectory() as tmp:
             SIMPLEMD_BLOOD_DRAW="cpu",SIMPLEMD_BLOOD_TEST_PANEL="\n".join(files)))
         assert not p.returncode,(name,p.stderr[-600:])
         return (dest/"config").read_text()
-    config=run("settings",["native-pick 3 2 8 Source","native-row 3 2 8 Source",
+    config=run("settings",["handler 0 other","native-pick 2 0 97 Settings…","handler-calls query .md 5000",
+              "native-pick 3 2 8 Source","native-row 3 2 8 Source",
               "native-pick 4 2 0 Dark","native-row 4 2 0 Dark","native-pick 2 8 311 Launch at Login","login-state 1 1"])
     assert "mode = source" in config and "appearance = dark" in config and "launch-at-login = true" in config
     run("open",["native-pick 2 3 1 Open…","source-bytes Last.txt","menu 194","choices "+"|".join(files),

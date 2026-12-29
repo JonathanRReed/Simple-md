@@ -165,6 +165,12 @@ uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t
             BOOL hide=hideOnClick(!!(index&1),!!(index&2),!!(index&4));
             return [text_of(title,length) isEqual:hide ? @"hide" : @"show"];
         }
+        if (which==7) {
+            if (index>=menu.numberOfItems || enabled!=1) return 0;
+            NSMenuItem *row=[menu itemAtIndex:index];
+            return row.target==target && row.action==@selector(pick:) && row.enabled &&
+                row.tag==tag && [row.title isEqual:text_of(title,length)];
+        }
         NSMenu *list=which==0 ? recent : which==1 ? dockMenu : statusMenu;
         if (which==3 || which==4) list=[list itemWithTitle:which==3 ? @"Editing Mode" : @"Appearance"].submenu;
         if (!length) return !list;
@@ -173,7 +179,7 @@ uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t
         if (item.target!=target || item.action!=(which<3 ? @selector(pick:) : @selector(selectPreference:))) return 0;
         if (enabled==2) {
             if (which<2 || which>4 || !item.enabled || item.tag!=tag || ![item.title isEqual:text_of(title,length)]) return 0;
-            if (which==2 && ![@[@1,@3,@311] containsObject:@(tag)]) return 0;
+            if (which==2 && ![@[@1,@3,@97,@311] containsObject:@(tag)]) return 0;
             // Detached NSMenu still routes its action through NSApplication.
             if (!NSApp) {
                 [NSApplication sharedApplication];

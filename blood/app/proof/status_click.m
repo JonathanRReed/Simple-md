@@ -19,8 +19,10 @@
 @property Document *keyWindow;
 @property NSArray *orderedWindows, *windows;
 @property int activations;
+@property NSApplicationActivationPolicy policy;
 @end
 @implementation Desktop
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy { self.policy=policy; return YES; }
 - (BOOL)isActive { return self.active; }
 - (NSEvent *)currentEvent { return nil; }
 - (void)activateIgnoringOtherApps:(BOOL)flag { assert(flag); self.activations++; }
@@ -56,7 +58,7 @@ static Button *button;
 static SmTarget *target;
 static Desktop *desktop;
 static BOOL privateFind;
-static NSMenu *recent;
+static NSMenu *recent, *menu;
 static int newWindows;
 static void add(int kind,int tag,uint64_t host,NSString *text) {
     assert(kind==1 && tag==2 && !host && !text);
@@ -89,6 +91,10 @@ int main(void) {
         desktop=[Desktop new];
         button=[Button new];
         target=[SmTarget new];
+        sm_background(1);
+        assert(desktop.policy==NSApplicationActivationPolicyAccessory);
+        sm_background(0);
+        assert(desktop.policy==NSApplicationActivationPolicyRegular);
         sm_status_menu(1,0,0,0);
         Document *note=[Document new], *settings=[Document new], *other=[Document new];
         note.document=other.document=YES;

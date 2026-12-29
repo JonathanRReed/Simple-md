@@ -1110,9 +1110,16 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if d.panes[k].pinned { d.panes[k].closing=true }
             return
         }
-        if tag == CLOSE_OTHERS || tag == CLOSE_RIGHT {
+        if tag==CLOSE_OTHERS || tag==CLOSE_RIGHT || tag==SIDEBAR_OTHERS || tag==SIDEBAR_BELOW {
+            let keep=k
+            if tag==SIDEBAR_OTHERS || tag==SIDEBAR_BELOW {
+                let id=std.mem.take(mut d.panes[k].picker.tab_context)
+                keep=d.pane_of(id,0) ?? { return }
+                if d.panes[keep].host!=host || d.panes[keep].closing { return }
+            }
+            let after=tag==CLOSE_RIGHT || tag==SIDEBAR_BELOW
             for i in 0..d.panes.len() {
-                if i == k || (tag == CLOSE_RIGHT && i < k) { continue }
+                if i==keep || (after && i<keep) { continue }
                 if d.panes[i].host == host && !d.panes[i].pinned { d.close_tab(i) }
             }
             return

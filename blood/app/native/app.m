@@ -130,13 +130,15 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
     if (host_of(note.object)) sm_wake();
 }
 - (void)closeTab:(NSMenuItem *)sender {
-    (void)sender;
-    add(1,101,host_of(current()),nil);
+    NSWindow *w=current();
+    if (NSApp.modalWindow || w.attachedSheet) return;
+    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")]) { [w performClose:sender]; return; }
+    add(1,101,host_of(w),nil);
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action != @selector(closeTab:)) return item.enabled;
     NSWindow *w = current();
-    return w && !w.attachedSheet && (w.styleMask & NSWindowStyleMaskClosable);
+    return w && !NSApp.modalWindow && !w.attachedSheet && (w.styleMask & NSWindowStyleMaskClosable);
 }
 - (void)pick:(NSMenuItem *)sender {
     NSWindow *w=current();
@@ -519,7 +521,10 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     menuRevision++;
     @autoreleasepool {
         NSMenuItem *i = find_item(NSApp.mainMenu, tag);
-        if (tag == 194) i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
+        if (tag == 194) {
+            i.title = on ? @"Hide Tab Sidebar" : @"Show Tab Sidebar";
+            find_item(NSApp.mainMenu,185).title = on ? @"Close Tabs Below" : @"Close Tabs to the Right";
+        }
         if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
         if (tag == 37 || tag == 181 || tag == 182) i.hidden = enabled == 2;
@@ -543,6 +548,7 @@ uint32_t sm_context_item(int32_t tag) {
 }
 
 void sm_popup_show(uint64_t host, float x, float y) {
+    if (privateFind && !testBoard) return;
     @autoreleasepool {
         NSView *v = blood_ui_editor_view(host);
         if (testBoard) {
