@@ -53,3 +53,6 @@ int proof_plain(const char *a,size_t n,const char *b,size_t m,const char *data,s
 
 void proof_step(void) { if (getchar() != '.') _exit(44); }
 void proof_signal(void) { if (write(STDOUT_FILENO, ".", 1) != 1) _exit(45); }
+
+// An open file never stops a save here.
+int proof_hold(const char *path, size_t n, int doomed) { (void)path; (void)n; (void)doomed; return -1; }

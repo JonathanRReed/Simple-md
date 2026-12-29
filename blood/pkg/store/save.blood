@@ -189,6 +189,26 @@ priv fn rollback(tmp: str, target: str, data: Vec<u8>, staged: Identity) needs {
     fail .Conflict(tmp.clone())
 }
 
+/// Where two files can't be swapped, a save leaves the name free for a moment. Wait for that save
+/// and look once more. If it is still at work after that, the file is busy, not missing.
+priv fn after_other(base: File) -> File needs { Disk } fails { Problem } {
+    let dir_lock = try Disk.lock_dir(folder(base.resolved))
+    defer { if dir_lock is .Ok(lock) { Disk.unlock_dir(lock) } }
+    open(base.path) catch { e => fail gone(e, dir_lock) }
+}
+
+priv fn gone(e: Problem, dir_lock: Result<i32, Problem>) -> Problem {
+    if e == .Missing && dir_lock is .Err(.Busy) { .Busy } else { e.clone() }
+}
+
+/// Read a file again that was open before. Not while holding its folder.
+pub fn reopen(base: File) -> File needs { Disk } fails { Problem } {
+    open(base.path) catch {
+        Problem.Missing => after_other(base)?
+        e => fail e
+    }
+}
+
 /// Call on a worker with a snapshot and the exact version previously opened.
 pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Problem } {
     save_unless_stopped(base,shot,.None)?
@@ -201,11 +221,8 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     let tmp = child_path(dir, "simplemd-conflict-${Disk.nonce()}")
     let data = encoded(shot)?
     let notice = stage(tmp, data, .Some(base)) catch {
-        Problem.Busy => {
-            let lk = try Disk.lock_dir(dir)
-            defer { if lk is .Ok(lock) { Disk.unlock_dir(lock) } }
-            let current = open(base.path)?
-            if !unchanged(current, base) { fail .Conflict(base.path.clone()) }
+        Problem.Busy | Problem.Missing => {
+            if !unchanged(after_other(base)?, base) { fail .Conflict(base.path.clone()) }
             fail .Busy
         }
         e => fail e
@@ -215,7 +232,7 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     if cancelled(stop) { Disk.remove_version(tmp, staged.id)?; fail .Cancelled }
     let dir_lock = try Disk.lock_dir(dir)
     defer { if dir_lock is .Ok(lock) { Disk.unlock_dir(lock) } }
-    let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
+    let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail gone(e, dir_lock) } }
     if !unchanged(current, base) {
         if (try Disk.remove_version(tmp, staged.id)) is .Ok(_) { fail .Conflict(base.path.clone()) }
         fail .Conflict(tmp)
@@ -223,7 +240,7 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
-            step_in(tmp, base, data, staged.id)?
+            step_in(tmp, base, data, staged.id) catch { e => fail gone(e, dir_lock) }
             return notice
         }
         e => { Disk.remove(tmp)?; fail e }

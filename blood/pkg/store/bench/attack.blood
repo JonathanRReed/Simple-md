@@ -60,69 +60,152 @@ priv fn interrupt(root: str, op: str) needs { store.Disk, Proof, std.sys.Fs } fa
     Proof.done()
 }
 
-priv fn save_outcome(base: store.File, body: str) -> i32 needs { store.Disk } {
-    let .Ok(doc) = try text.Document.open(std.bytes.of_str(body), text.Options {}) else { return -1 }
-    defer doc.close()
-    let shot = doc.snapshot()
-    defer shot.close()
-    match try store.save(base, shot) {
-        .Ok(_) => 1
-        .Err(.Conflict(_)) => if doc.text().bytes(0, body.len() + 1) == std.bytes.of_str(body) { 0 } else { -2 }
-        .Err(_) => -3
+/// Each step that failed, with the system's own number for it.
+struct Trace {
+    log: str = ""
+    /// Refuse to swap two files, as Windows does, so every system takes the same way.
+    apart: bool = false
+    /// Wait for a word from outside while the old version is aside and the name is free.
+    halt: bool = false
+}
+
+priv fn note(state: std.sync.Shared<std.sync.Mutex<Trace>>, step: str, problem: store.Problem) needs { store.Native } {
+    let code = store.Native.last_error()
+    std.sync.Shared.with_mutex(state) { mut t => t.log = "${t.log} $step=${problem}($code)" }
+}
+
+priv layer Traced(state: std.sync.Shared<std.sync.Mutex<Trace>>): store.Disk needs { store.Native, Proof } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { provide { store.Mac } { store.Disk.track(file)? } }
+    fn locate(fd: i32) -> str fails { store.Problem } { provide { store.Mac } { store.Disk.locate(fd)? } }
+    fn elsewhere(file: store.File) -> bool { provide { store.Mac } { store.Disk.elsewhere(file) } }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { provide { store.Mac } { store.Disk.reserve(dir, bytes, replacing)? } }
+    fn secure(dir: str) fails { store.Problem } { provide { store.Mac } { store.Disk.secure(dir)? } }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { provide { store.Mac } { store.Disk.verify_name(fd, path)? } }
+    fn claim(path: str) -> i32 fails { store.Problem } { provide { store.Mac } { store.Disk.claim(path)? } }
+    fn nonce() -> u64 { provide { store.Mac } { store.Disk.nonce() } }
+    fn create(path: str) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.create(path) catch { e => { note(state, "create", e); fail e } } }
+    }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.write(fd, data) catch { e => { note(state, "write", e); fail e } } }
+    }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } {
+        provide { store.Mac } { store.Disk.metadata(fd, file) catch { e => { note(state, "metadata", e); fail e } } }
+    }
+    fn flush(fd: i32) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.flush(fd) catch { e => { note(state, "flush", e); fail e } } }
+    }
+    fn close(fd: i32) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.close(fd) catch { e => { note(state, "close", e); fail e } } }
+    }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
+        let step = match operation { .Swap => "swap", .Exclusive => "publish", .Link => "link" }
+        let (apart, halt) = std.sync.Shared.with_mutex(state) { mut t => (t.apart, t.halt) }
+        if apart && operation is .Swap { fail .Unsupported }
+        provide { store.Mac } { store.Disk.publish(a, b, operation) catch { e => { note(state, step, e); fail e } } }
+        if halt && b.contains("simplemd-old-") { Proof.signal(); Proof.step() }
+    }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.remove_version(path, expected) catch { e => { note(state, "remove_version", e); fail e } } }
+    }
+    fn remove(path: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.remove(path) catch { e => { note(state, "remove", e); fail e } } }
+    }
+    fn sync(dir: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.sync(dir) catch { e => { note(state, "sync", e); fail e } } }
+    }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } {
+        provide { store.Mac } { store.Disk.lock_dir(dir) catch { e => { note(state, "lock", e); fail e } } }
+    }
+    fn unlock_dir(fd: i32) { provide { store.Mac } { store.Disk.unlock_dir(fd) } }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
+        provide { store.Mac } { store.Disk.read(path, follow, limit) catch { e => { note(state, "read", e); fail e } } }
     }
 }
 
-priv fn concurrent_threads(rounds: u64) needs { store.Disk, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { store.Problem, std.sys.IoError } {
+/// One save in one line: ok, conflict, busy, lost or err, then every step that failed.
+priv fn outcome(base: store.File, body: str, mode: str) -> str needs { store.Native, Proof } {
+    let .Ok(doc) = try text.Document.open(std.bytes.of_str(body), text.Options {}) else { return "err no document" }
+    defer doc.close()
+    let shot = doc.snapshot()
+    defer shot.close()
+    let state = std.sync.Shared.new_mutex(Trace { apart: mode != "", halt: mode == "halt" })
+    defer std.sync.Shared.release_mutex(move state)
+    let word = provide { Traced(state) } {
+        match try store.save(base, shot) {
+            .Ok(_) => "ok"
+            .Err(.Conflict(_)) => "conflict"
+            .Err(.Busy) => "busy"
+            .Err(e) => "err ${e}"
+        }
+    }
+    if doc.text().bytes(0, body.len() + 1) != std.bytes.of_str(body) { word = "lost" }
+    let log = std.sync.Shared.with_mutex(state) { mut t => t.log.clone() }
+    "$word$log"
+}
+
+priv fn is_word(line: str, word: str) -> bool { line == word || line.starts_with("$word ") }
+
+priv fn concurrent_threads(rounds: u64) needs { store.Disk, store.Native, Proof, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { store.Problem, std.sys.IoError } {
     let td = std.r#test.TempDir.with_prefix("store-conc-threads")?
     defer std.r#test.TempDir.close_quiet(move td)
     let root = std.r#test.TempDir.path(td)
     let path = "$root/note.md"
     let a_wins = 0u64
     let b_wins = 0u64
+    let retried = 0u64
     for i in 0..rounds {
         std.sys.write_text(path, "initial-$i")?
         let base_a = store.open(path)?
         let base_b = store.open(path)?
-        let ra: i32 = -9
-        let rb: i32 = -9
+        let ra = ""
+        let rb = ""
         let body_a = "first-complete-$i"
         let body_b = "second-complete-$i"
         scope {
-            let ta = fork { save_outcome(base_a, body_a) }
-            let tb = fork { save_outcome(base_b, body_b) }
+            let ta = fork { outcome(base_a, body_a, "") }
+            let tb = fork { outcome(base_b, body_b, "") }
             ra = std.tasks.Task.join_ok(move ta)
             rb = std.tasks.Task.join_ok(move tb)
         }
-        if !((ra == 1 && rb == 0) || (ra == 0 && rb == 1)) {
-            std.sys.Stdio.eprintln("concurrent-threads failed round $i ra=$ra rb=$rb")
+        let first = "$ra / $rb"
+        // Busy says: try again. Straight after the other save that must find the newer version.
+        if is_word(ra, "busy") && is_word(rb, "ok") { retried += 1; ra = outcome(base_a, body_a, "") }
+        else if is_word(rb, "busy") && is_word(ra, "ok") { retried += 1; rb = outcome(base_b, body_b, "") }
+        let a_won = is_word(ra, "ok") && is_word(rb, "conflict")
+        let expected = if a_won { a_wins += 1; body_a } else { b_wins += 1; body_b }
+        let bytes = store.open(path)?.bytes
+        let entries = std.sys.Fs.list(root)?.len()
+        if !(a_won || (is_word(ra, "conflict") && is_word(rb, "ok"))) || bytes != std.bytes.of_str(expected) || entries != 1 {
+            std.sys.Stdio.eprintln("concurrent-threads failed round $i: $first, then $ra / $rb. Disk: ${std.text.from_utf8_lossy(bytes)}, $entries entries")
             fail store.Problem.Corrupt
         }
-        let expected = if ra == 1 { a_wins += 1; body_a } else { b_wins += 1; body_b }
-        if store.open(path)?.bytes != std.bytes.of_str(expected) { fail store.Problem.Corrupt }
-        if std.sys.Fs.list(root)?.len() != 1 { fail store.Problem.Corrupt }
     }
-    std.sys.Stdio.write_out("threads $rounds ok a=$a_wins b=$b_wins double_loss=0\n")?
+    std.sys.Stdio.write_out("threads $rounds ok a=$a_wins b=$b_wins retried=$retried double_loss=0\n")?
 }
 
-priv fn concurrent_worker(path: str, tag: str, rounds: u64) needs { store.Disk, Proof, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
+/// mode: "" as the system does it, "apart" without swapping, "halt" also waits while the name is free.
+priv fn concurrent_worker(path: str, tag: str, rounds: u64, mode: str) needs { store.Disk, store.Native, Proof, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
     for i in 0..rounds {
         Proof.step()
         let base = store.open(path)?
         Proof.signal()
         Proof.step()
         let body = "$tag-$i"
-        let doc = text.Document.open(std.bytes.of_str(body), text.Options {})?
-        defer doc.close()
-        let shot = doc.snapshot()
-        defer shot.close()
-        let out = match try store.save(base, shot) {
-            .Ok(_) => "ok\n"
-            .Err(.Conflict(_)) => if doc.text().bytes(0, body.len() + 1) == std.bytes.of_str(body) { "conflict\n" } else { "lost\n" }
-            .Err(.Busy) => "busy\n"
-            .Err(_) => "err\n"
+        let said = outcome(base, body, mode)
+        std.sys.Stdio.write_out("$said\n")?
+        if is_word(said, "busy") {
+            Proof.step()
+            std.sys.Stdio.write_out("${outcome(base, body, mode)}\n")?
         }
-        std.sys.Stdio.write_out(out)?
     }
+}
+
+/// Another program that keeps the file open. Only Windows lets that stop a save.
+priv fn hold_file(path: str, doomed: bool) needs { Proof } {
+    if Proof.hold(std.bytes.of_str(path), if doomed { 1 } else { 0 }) != 0 { return }
+    Proof.signal()
+    Proof.done()
 }
 
 priv fn hold_lock(dir: str) needs { store.Disk, Proof } fails { store.Problem } {
@@ -132,12 +215,8 @@ priv fn hold_lock(dir: str) needs { store.Disk, Proof } fails { store.Problem } 
     Proof.done()
 }
 
-priv fn save_once(path: str, body: str) needs { store.Disk, std.sys.Stdio } fails { store.Problem, text.Refused, std.sys.IoError } {
-    let base = store.open(path)?
-    let doc = text.Document.open(std.bytes.of_str(body), text.Options {})?
-    defer doc.close()
-    let shot = doc.snapshot()
-    defer shot.close()
-    let _ = store.save(base, shot)?
+priv fn save_once(path: str, body: str) needs { store.Disk, store.Native, Proof, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
+    let said = outcome(store.open(path)?, body, "")
+    if !is_word(said, "ok") { std.sys.Stdio.eprintln(said); fail .Corrupt }
     std.sys.Stdio.write_out("saved\n")?
 }

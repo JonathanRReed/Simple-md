@@ -23,7 +23,19 @@ typedef struct {
 // so ReadFile on real journal bytes (0..512 MiB) is never blocked by another handle's lock.
 #define SMD_LOCK_OFFSET 0x40000000UL
 
+static volatile LONG last_error;
+
+// A deleted file that somebody still has open keeps its name, and Windows then says "access denied"
+// for it. That passes by itself, a file without permission doesn't. Only the NT status tells them apart.
+static int delete_pending(void) {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *last_status)(void) = ntdll ? (LONG (WINAPI *)(void))(void *)GetProcAddress(ntdll, "RtlGetLastNtStatus") : NULL;
+    return last_status && last_status() == (LONG)0xC0000056;
+}
+
 static int win_error(DWORD e) {
+    InterlockedExchange(&last_error, (LONG)e);
+    if (e == ERROR_ACCESS_DENIED && delete_pending()) return -6;
     switch (e) {
         case ERROR_FILE_NOT_FOUND:
         case ERROR_PATH_NOT_FOUND:
@@ -656,6 +668,8 @@ int smd_close(int fd) {
     if (h == INVALID_HANDLE_VALUE) return -9;
     return CloseHandle(h) ? 0 : win_error(GetLastError());
 }
+
+int smd_last_error(void) { return (int)InterlockedExchange(&last_error, 0); }
 
 uint64_t smd_nonce(void) {
     uint64_t v = 0;

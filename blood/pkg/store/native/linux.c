@@ -85,7 +85,10 @@ typedef struct {
     uint64_t mode, links, writable;
 } Identity;
 
+static _Thread_local int last_error;
+
 static int error(void) {
+    last_error = errno;
     switch (errno) {
         case ENOENT: case ENOTDIR: return -1;
         case EROFS: case EPERM: case EACCES: return -2;
@@ -210,6 +213,8 @@ int smd_close(int fd) {
     track_del(fd);
     return close(fd) ? error() : 0;
 }
+
+int smd_last_error(void) { int e = last_error; last_error = 0; return e; }
 
 uint64_t smd_nonce(void) {
     uint64_t n = 0;

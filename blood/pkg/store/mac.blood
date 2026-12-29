@@ -8,6 +8,8 @@ pub shareable extern service Native {
     fn verify_name(fd: i32, path: [u8]) -> i32 = "smd_verify_name"
     fn claim(path: [u8]) -> i32 = "smd_claim"
     fn nonce() -> u64 = "smd_nonce"
+    /// The system's own number for the last failure, then 0. Only tests print it.
+    fn last_error() -> i32 = "smd_last_error"
     fn create(path: [u8]) -> i32 = "smd_create"
     fn write(fd: i32, data: [u8]) -> i32 = "smd_write"
     fn metadata(fd: i32, path: [u8], id: Identity, mut names: [u8]) -> i32 = "smd_metadata"

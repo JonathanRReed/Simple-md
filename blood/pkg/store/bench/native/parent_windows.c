@@ -109,3 +109,21 @@ void proof_signal(void) {
     DWORD wrote = 0;
     if (!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), ".", 1, &wrote, NULL) || wrote != 1) ExitProcess(45);
 }
+
+// Keep a file open as another program does. Plain: others may read it, but not rename or delete it.
+// Doomed: it is deleted while this handle is open, so the name stays and nobody can open it.
+int proof_hold(const char *path, size_t n, int doomed) {
+    wchar_t w[32768];
+    int len = MultiByteToWideChar(CP_UTF8, 0, path, (int)n, w, 32767);
+    if (len <= 0) return -1;
+    w[len] = 0;
+    DWORD all = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE h = CreateFileW(w, GENERIC_READ, doomed ? all : FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    if (!doomed) return 0;
+    HANDLE d = CreateFileW(w, DELETE, all, NULL, OPEN_EXISTING, 0, NULL);
+    FILE_DISPOSITION_INFO gone = {TRUE};
+    if (d == INVALID_HANDLE_VALUE || !SetFileInformationByHandle(d, FileDispositionInfo, &gone, sizeof gone)) return -1;
+    CloseHandle(d);
+    return 0;
+}
