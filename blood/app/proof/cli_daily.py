@@ -137,6 +137,9 @@ with tempfile.TemporaryDirectory() as tmp:
     print("CLI-87 coalesced bursts and exact UTF-8 1 MiB boundary passed", flush=True)
 
     # 5. CLI-123: Live window transfer (detach followed tab via menu 104) ends old render stream without interrupting another doc.
+    # The killed and refused streams above left recovery drafts, which would open as extra tabs.
+    for draft in (root / ".drafts").glob("*.smd"):
+        draft.unlink()
     m123 = root / "move123.png"
     steps123 = root / "steps-cli123"
     steps123.write_text("\n".join([

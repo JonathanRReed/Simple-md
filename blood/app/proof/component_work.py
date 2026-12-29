@@ -25,10 +25,9 @@ with candidate(mirror) as stage:
     text = text[:start]+body+text[end:]
     text = text.replace("priv fn caption(mut c: Caption,", "priv fn caption(mut work:u64,mut c: Caption,",1)
     text = text.replace("    for mark in r.syntax {","    for mark in r.syntax { work+=1",1)
-    text = text.replace("        let color = caption(mut label,r,source,out.pictures,out.values)",
-                        """        let visits=0u64
-        let color=caption(mut visits,mut label,r,source,out.pictures,out.values)
-        out.visits+=visits""",1)
+    text,calls = re.subn(r"        let color = caption\((mut label,[^\n]+)\)\n",
+                         r"        let visits=0u64\n        let color=caption(mut visits,\1)\n        out.visits+=visits\n",text)
+    assert calls==1
     path.write_text(text)
     literals=page/"literals.blood"
     text=literals.read_text()
