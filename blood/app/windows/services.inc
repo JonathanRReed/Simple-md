@@ -198,10 +198,25 @@ extern "C" u32 sm_install_cli(const u8 *raw,size_t n) {
     int result=SHCreateDirectoryExW(nullptr,full,nullptr);
     if (result && result!=ERROR_ALREADY_EXISTS && result!=ERROR_FILE_EXISTS) return 1;
     wstring dest=wstring(full)+L"\\simplemd-blood.exe";
-    if (!CreateHardLinkW(dest.c_str(),file.c_str(),nullptr) && !CopyFileW(file.c_str(),dest.c_str(),TRUE)) {
-        DWORD error=GetLastError();
-        if (error!=ERROR_ALREADY_EXISTS && error!=ERROR_FILE_EXISTS) return 1;
-        if (!same_command(file,dest)) return 3;
+    // CopyFile follows even a dangling destination symlink. Copy only to a
+    // new staging name, then move it into place without replacing any entry.
+    if (!CreateHardLinkW(dest.c_str(),file.c_str(),nullptr)) {
+        auto error = GetLastError();
+        if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) {
+            if (!same_command(file,dest)) return 3;
+        } else {
+            GUID id;
+            wchar_t unique[40];
+            if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,unique,40)) return 1;
+            auto temp = dest + L"." + unique + L".tmp";
+            if (!CopyFileW(file.c_str(),temp.c_str(),TRUE)) return 1;
+            if (!MoveFileW(temp.c_str(),dest.c_str())) {
+                error = GetLastError();
+                DeleteFileW(temp.c_str());
+                if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS) return 1;
+                if (!same_command(file,dest)) return 3;
+            }
+        }
     }
     puts(utf8(dest.data(),dest.size()).c_str());
     return 0;

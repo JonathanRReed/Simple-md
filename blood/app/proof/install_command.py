@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as tmp:
             dest.unlink()
             dest.symlink_to("other")
             assert "already" in install(folder,code=1) and os.readlink(dest)=="other"
+            assert not (folder/"other").exists()
+            (folder/"other").write_text("untouched")
+            assert "already" in install(folder,code=1) and os.readlink(dest)=="other"
+            assert (folder/"other").read_text()=="untouched"
         print("Default, spaces, Unicode, repeat, unrelated file and literal argument passed on Windows")
         sys.exit(0)
     usr=root/"usr/local/bin"
