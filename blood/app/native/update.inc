@@ -1,11 +1,39 @@
 #include "release.h"
+#include "fallback.h"
 #define SM_SYSTEM SM_MAC
+
+// Reaching the reader's main queue is a stronger signal than /usr/bin/open
+// accepting a request. Never confirm another version or a command-only run.
+static void confirmReaderStart(NSBundle *app) {
+    NSURL *work=fallbackFolder(app.bundleURL);
+    NSURL *marker=[work URLByAppendingPathComponent:@"pending.plist"];
+    NSDictionary *pending=[NSDictionary dictionaryWithContentsOfURL:marker error:nil];
+    if(!pending) return;
+    NSURL *backup=[work URLByAppendingPathComponent:app.bundleURL.lastPathComponent];
+    NSString *from=[NSBundle bundleWithURL:backup].infoDictionary[@"CFBundleShortVersionString"];
+    NSString *current=app.infoDictionary[@"CFBundleShortVersionString"];
+    BOOL expected=[current isEqual:pending[@"to"]] && [from isEqual:pending[@"from"]] &&
+        [current compare:from options:NSNumericSearch]==NSOrderedDescending && bloodSigned(backup);
+    switch(startedUpdate(expected,[pending[@"restart"] boolValue])) {
+        case IgnoreStart: return;
+        case ConfirmToHelper:
+            [NSData.data writeToURL:[work URLByAppendingPathComponent:@"started"]
+                           options:NSDataWritingWithoutOverwriting error:nil];
+            return;
+        case RetireOnStart:
+            retireFallback(app.bundleURL);
+            return;
+    }
+}
+
 static bool sm_release(void) {
     NSBundle *app=NSBundle.mainBundle;
     NSString *path=app.bundlePath;
-    return [path.lastPathComponent isEqual:@"SimpleMD Blood.app"] && !blockedInstallPath(path) &&
+    BOOL signedRelease=[path.lastPathComponent isEqual:@"SimpleMD Blood.app"] && !blockedInstallPath(path) &&
         [NSFileManager.defaultManager isWritableFileAtPath:path.stringByDeletingLastPathComponent] &&
-        bloodSigned(app.bundleURL) &&
+        bloodSigned(app.bundleURL);
+    if(signedRelease) dispatch_async(dispatch_get_main_queue(),^{ confirmReaderStart(app); });
+    return signedRelease &&
         load_signatures([app.privateFrameworksPath stringByAppendingPathComponent:@"libsodium.dylib"].fileSystemRepresentation);
 }
 void sm_update_label(const uint8_t *p,size_t n) {

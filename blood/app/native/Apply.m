@@ -3,8 +3,42 @@
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include "fallback.h"
 #include "release.h"
 #include "../shared/update_config.h"
+
+static bool performStep(void *context,ApplyStep step) {
+    NSURL *app=(__bridge NSURL *)context;
+    NSURL *work=fallbackFolder(app);
+    NSURL *other=[work URLByAppendingPathComponent:app.lastPathComponent];
+    switch(step) {
+        case SwapIn:
+        case SwapBack:
+            return renamex_np(app.fileSystemRepresentation,other.fileSystemRepresentation,RENAME_SWAP)==0;
+        case OpenNew:
+        case OpenOld: {
+            NSTask *open=[NSTask new];
+            open.executableURL=[NSURL fileURLWithPath:@"/usr/bin/open"];
+            open.arguments=@[@"-n",app.path];
+            if(![open launchAndReturnError:nil]) return false;
+            for(unsigned i=0;i<600 && open.running;i++) usleep(100000);
+            if(open.running) { [open terminate]; return false; }
+            return open.terminationStatus==0;
+        }
+        case AwaitStart: {
+            NSURL *receipt=[work URLByAppendingPathComponent:@"started"];
+            for(unsigned i=0;i<600;i++) {
+                if([NSFileManager.defaultManager fileExistsAtPath:receipt.path]) return true;
+                usleep(100000);
+            }
+            return false;
+        }
+        case TrashOld:
+            return retireFallback(app);
+    }
+    return false;
+}
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
@@ -23,11 +57,12 @@ int main(int argc,const char **argv) {
         for(unsigned i=0;i<sizeof hash;i++) [digest appendFormat:@"%02x",hash[i]];
         if(![digest isEqual:args[3]]) return 1;
         NSFileManager *fm=NSFileManager.defaultManager;
-        NSURL *work=[app.URLByDeletingLastPathComponent URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
-        if(![fm createDirectoryAtURL:work withIntermediateDirectories:NO attributes:@{NSFilePosixPermissions:@0700} error:nil]) return 1;
+        // Exclusive creation also prevents overwriting an unconfirmed fallback.
+        NSURL *work=fallbackFolder(app);
+        if(mkdir(work.fileSystemRepresentation,0700)) return 1;
         NSURL *archive=[work URLByAppendingPathComponent:@"update.zip"];
         NSURL *next=[work URLByAppendingPathComponent:app.lastPathComponent];
-        BOOL installed=NO;
+        BOOL safeToDiscard=YES;
         @try {
             if(![zip writeToURL:archive options:NSDataWritingWithoutOverwriting error:nil]) return 1;
             NSTask *ditto=[NSTask new];
@@ -41,22 +76,32 @@ int main(int argc,const char **argv) {
             NSString *to=[NSBundle bundleWithURL:next].infoDictionary[@"CFBundleShortVersionString"];
             if(![from isEqual:@SM_UPDATE_VERSION] || ![to isEqual:args[4]] ||
                [to compare:from options:NSNumericSearch]!=NSOrderedDescending) return 1;
-            if(renamex_np(app.fileSystemRepresentation,next.fileSystemRepresentation,RENAME_SWAP)) return 1;
-            installed=YES;
-            if([args[5] isEqual:@"yes"]) {
-                NSTask *reopen=[NSTask new];
-                reopen.executableURL=[NSURL fileURLWithPath:@"/usr/bin/open"];
-                reopen.arguments=@[app.path];
-                if(![reopen launchAndReturnError:nil]) return 1;
-                [reopen waitUntilExit];
-                if(reopen.terminationStatus) return 1;
+            BOOL restart=[args[5] isEqual:@"yes"];
+            NSDictionary *pending=@{@"from":from,@"to":to,@"restart":@(restart)};
+            NSURL *marker=[work URLByAppendingPathComponent:@"pending.plist"];
+            if(![pending writeToURL:marker error:nil]) return 1;
+            // An exception or an unsuccessful swap back must leave both copies.
+            safeToDiscard=NO;
+            ApplyResult result=applyUpdate((__bridge void *)app,performStep,restart);
+            safeToDiscard=candidateCanBeRemoved(result);
+            if(result==Restored || result==OldStartFailed || result==RestoreFailed) {
+                [NSApplication sharedApplication];
+                NSAlert *alert=[NSAlert new];
+                alert.messageText=@"SimpleMD Blood could not finish the update.";
+                if(result==RestoreFailed) alert.informativeText=[NSString stringWithFormat:@"Your previous version is in %@.",work.path];
+                else if(result==OldStartFailed) alert.informativeText=@"Your previous version is back in place. Open it from Applications.";
+                else alert.informativeText=[NSString stringWithFormat:@"Version %@ is back in place. If it doesn’t open, start it from Applications.",from];
+                [alert runModal];
+                return 1;
             }
+            return result==Unchanged ? 1 : 0;
         } @finally {
-            if(installed) [fm trashItemAtURL:next resultingItemURL:nil error:nil];
             [fm removeItemAtURL:archive error:nil];
-            if(!installed) [fm removeItemAtURL:next error:nil];
+            if(safeToDiscard) {
+                [fm removeItemAtURL:next error:nil];
+                clearReceipt(work);
+            }
             rmdir(work.fileSystemRepresentation);
         }
-        return 0;
     }
 }
