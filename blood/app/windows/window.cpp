@@ -125,8 +125,8 @@ u64 blood_ui_open(u64 w, u64 h, const u8 *, u64, u64 kind) {
         z = GetDeviceCaps(dc, LOGPIXELSX) / 96.f;
         ReleaseDC(nullptr, dc);
         const char *scale = getenv("SIMPLEMD_BLOOD_SCALE");
-        if (scale && (!strcmp(scale, "1") || !strcmp(scale, "2")))
-            z = scale[0] - '0';
+        if (scale && !strcmp(scale,"1.5")) z = 1.5f;
+        else if (scale && (!strcmp(scale,"1") || !strcmp(scale,"2"))) z = scale[0] - '0';
     }
     if (!w || !h || w > 16384 / z || h > 16384 / z || w * h * z * z > 64000000)
         return 0;

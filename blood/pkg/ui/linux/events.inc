@@ -36,7 +36,7 @@ static gboolean draw(GtkWidget *area, cairo_t *cr, Surface *s) {
 }
 static void resize(GtkWidget *area, GtkAllocation *bounds, Surface *s) {
     int factor = gtk_widget_get_scale_factor(area);
-    int z = forced_scale ? forced_scale : factor;
+    float z = forced_scale ? forced_scale : factor;
     int w = CLAMP(bounds->width * factor, 1, 16384), h = CLAMP(bounds->height * factor, 1, 16384);
     if (s->w == w && s->h == h && s->z == z)
         return;

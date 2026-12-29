@@ -1,5 +1,6 @@
 """Use system input and capture only the foreground app's client rectangle."""
 import ctypes
+from ctypes.wintypes import RECT
 import time
 from PIL import ImageGrab
 import win32api as api
@@ -70,9 +71,12 @@ def title(win):
 
 
 def available():
-    x,y,w,h=api.SystemParametersInfo(con.SPI_GETWORKAREA)
-    print("Work area",w-x,h-y,flush=True)
-    return w-x-32,h-y-90
+    bounds=RECT()
+    if not ctypes.windll.user32.SystemParametersInfoW(con.SPI_GETWORKAREA,0,ctypes.byref(bounds),0):
+        raise ctypes.WinError()
+    w,h=bounds.right-bounds.left,bounds.bottom-bounds.top
+    print("Work area",w,h,flush=True)
+    return w-32,h-90
 
 
 def size(win):

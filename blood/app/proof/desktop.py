@@ -120,6 +120,7 @@ def exercise(path,second,config,log):
     height=min(700,int(mh/scale)//2*2)
     assert width>=420 and height>=320,(width,height)
     target=(round(width*scale),round(height*scale))
+    print("Initial client",ui.size(window),"requested scale",scale,flush=True)
     if win or ui.size(window)!=target:
         ui.resize(window,*target)
         wait(lambda: ui.size(window)==target)
@@ -252,7 +253,7 @@ for scale in (1,1.5):
                 traceback.print_exc()
                 failures.append((scale,stage))
                 print(log.read_text(errors="replace")[-700:],flush=True)
-                if window and proc.poll() is None and ui.active(window):
+                if stage!="launch" and window and proc.poll() is None and ui.active(window):
                     ui.shot(window).save(folder/"failure.png")
             finally:
                 if proc.poll() is None:
