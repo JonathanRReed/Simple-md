@@ -126,9 +126,16 @@ def component_causes(root, page, article, tags, targets, pictures):
             continue
         if "unavailable" not in txt:
             continue
-        name = txt.split()[0]
-        if name == "Interactive":
-            name = next((t for t in ("Demo", "ComponentPreview", "LivePreview", "CodeSandbox") if t in tags), name)
+        prefix = txt.split(" · ")[0].partition(" unavailable")[0].strip()
+        name = next((t for t in tags if t.lower() == prefix.lower().replace(" ", "")), txt.split()[0])
+        if prefix == "Interactive example":
+            name = next((t for t in ("Demo", "ComponentPreview", "LivePreview", "CodeSandbox",
+                                      "InteractiveExample", "Play", "SandpackEmbed") if t in tags), name)
+        aliases = {"Embedded content": "iframe", "YouTube video": "YouTube", "Thread simulation": "ThreadingSimulation",
+                   "Prompt": "PromptCta", "API details": "ApiMeta", "Verification steps": "LogVerify",
+                   "Troubleshooting steps": "LogTroubleshooting"}
+        if aliases.get(prefix) in tags:
+            name = aliases[prefix]
         if name in IMG:
             result.update((name, reason) for _, reason in pictures)
             continue
