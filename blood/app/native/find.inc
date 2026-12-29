@@ -122,7 +122,7 @@ uint32_t sm_find_write(const uint8_t *data, size_t n) {
 uint64_t sm_find_read(uint8_t *out, size_t cap) {
     @autoreleasepool {
         // Opening Find with no selection gives ICU time to initialize
-        // while the bar draws. No clipboard or document text leaves here.
+        // while the bar draws. The worker never sees the query.
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
