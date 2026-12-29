@@ -28,7 +28,7 @@ printf '%s\n' libcurl.so.4 libpoppler-glib.so.8 libenchant-2.so.2 >>"$app/librar
 ldd "$exe" > "$stage/dependencies"
 if grep 'not found' "$stage/dependencies"; then exit 1; fi
 "$app/SimpleMD" --version
-file="$PWD/build/$name-linux-x86_64.tar.gz"
+file="$PWD/build/SimpleMD-Blood-Linux-x64.tar.gz"
 tar -I 'gzip -9' -cf "$file" --owner=0 --group=0 -C "$stage" "$name"
 du -sb "$app"
 wc -c "$exe" "$file"
@@ -62,7 +62,7 @@ if [ "$1" = remove ]; then
 fi
 SH
 chmod 755 "$deb/DEBIAN/postrm"
-package="$PWD/build/$name-linux-x86_64.deb"
+package="$PWD/build/SimpleMD-Blood-Linux-x64.deb"
 dpkg-deb --root-owner-group -Zxz -z9 --build "$deb" "$package"
 du -sb "$deb/usr"
 wc -c "$package"

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from neighbor import linux_neighbor, mac_neighbor, windows_neighbor
 
 win = sys.platform == "win32"
 mac = sys.platform == "darwin"
@@ -33,11 +34,14 @@ def kept():
     assert note.read_bytes() == b"Ferry"
     assert config.read_bytes() == b"# Keep this setting\nmode = source\n"
     assert draft.read_bytes() == b"Unfinished"
+    for file in old_settings: assert file.read_bytes()==b"old SimpleMD"
 
 
 def linux():
-    archive = build/"simplemd-blood-linux-x86_64.tar.gz"
-    package = build/"simplemd-blood-linux-x86_64.deb"
+    verify = linux_neighbor(root,note)
+    verify()
+    archive = build/"SimpleMD-Blood-Linux-x64.tar.gz"
+    package = build/"SimpleMD-Blood-Linux-x64.deb"
     shutil.unpack_archive(archive, root)
     app = root/"simplemd-blood"
     prefix = root/".local"
@@ -51,23 +55,29 @@ def linux():
         assert "text/markdown;" in entry.read_text()
         assert (folder/"share/icons/hicolor/scalable/apps/simplemd-blood.svg").is_file()
         check(path, archive, folder.rglob("*"))
+        if folder == prefix: verify(path,entry)
+        else: verify()
     run(prefix/"lib/simplemd-blood/uninstall")
     assert not [p for p in prefix.rglob("*") if p.is_symlink() or (p.is_file() and p.name!="mimeinfo.cache")]
     shutil.rmtree(app)
+    verify()
     kept()
     run("sudo", "apt-get", "install", "-y", "--no-install-recommends", package)
     files = [Path(p) for p in subprocess.check_output(["dpkg","-L","simplemd-blood"],text=True).splitlines()]
     files = [p for p in files if p.is_file()]
+    assert [p for p in files if p.parent==Path("/usr/bin")]==[Path("/usr/bin/simplemd-blood")]
     assert Path("/usr/share/applications", desktop) in files
     assert Path("/usr/share/icons/hicolor/scalable/apps/simplemd-blood.svg") in files
     check("/usr/bin/simplemd-blood", package, files)
+    verify(Path("/usr/bin/simplemd-blood"),Path("/usr/share/applications",desktop))
     run("sudo", "dpkg", "--purge", "simplemd-blood")
+    verify()
     assert not any(p.exists() for p in files)
     assert not (root/".config/mimeapps.list").exists()
     kept()
 
 
-def windows():
+def windows(verify):
     import winreg
     def value(key,name):
         try:
@@ -83,31 +93,34 @@ def windows():
     folder = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
     shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk"
     assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
-    archive = build/"SimpleMD-Blood-Wine.zip"
+    archive = build/"SimpleMD-Blood-Windows-x64.zip"
     shutil.unpack_archive(archive,root)
     portable = root/"SimpleMD Blood"
     check(portable/"SimpleMD Blood.exe",archive,portable.rglob("*"))
     shutil.rmtree(portable)
-    setup = build/"SimpleMD-Blood-Setup.exe"
+    verify()
+    setup = build/"SimpleMD-Blood-Windows-x64-Setup.exe"
     for i in range(2):
         run(setup,"/S")
         assert shortcut.is_file() and Path(value(key,"InstallLocation")[0]) == folder
         assert path()[0].split(";").count(str(folder/"bin")) == 1
         assert value(default,"ProgId") == association
         check(folder/"bin/simplemd-blood.exe",setup,[*folder.rglob("*"),shortcut])
+        verify(folder/"SimpleMD Blood.exe")
     run(folder/"Uninstall.exe","/S")
     for i in range(100):
         if not folder.exists(): break
         time.sleep(.1)
     assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
     assert before == path() and value(default,"ProgId") == association
+    verify()
     kept()
 
 
-def darwin():
+def darwin(verify):
     app = root/"SimpleMD Blood.app"
     for suffix in ("zip","dmg"):
-        archive = build/("SimpleMD-Blood."+suffix)
+        archive = build/("SimpleMD-Blood-macOS-arm64."+suffix)
         if suffix=="zip":
             run("ditto","-x","-k",archive,root)
         else:
@@ -118,16 +131,18 @@ def darwin():
                 run("ditto",mount/app.name,app)
             finally:
                 run("hdiutil","detach",mount)
-        run("codesign","--verify","--strict",app)
+        run("codesign","--verify","--deep","--strict",app)
         binary = app/"Contents/MacOS/simplemd-blood"
         run(binary,"--install-command",root/"bin")
         command = root/"bin/simplemd-blood"
         assert command.samefile(binary)
         check(command,archive,app.rglob("*"))
+        verify(app)
         command.unlink()
-        command.parent.rmdir()
+        assert set(command.parent.iterdir())=={root/"bin/simplemd"}
         shutil.rmtree(app)
         assert not app.exists() and not command.is_symlink()
+        verify()
         kept()
 
 
@@ -149,7 +164,14 @@ with tempfile.TemporaryDirectory() as tmp:
     note.write_bytes(b"Ferry")
     steps = root/"steps"
     steps.write_text("wait-source\nsource-bytes Ferry\nmenu 7\nquit?\n")
-    if win: windows()
-    elif mac: darwin()
+    old_settings = [root/".config/simplemd/config",root/"Library/Application Support/SimpleMD/Preferences",
+                    root/"AppData/Roaming/SimpleMD/Preferences"]
+    for file in old_settings:
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"old SimpleMD")
+    if win:
+        with windows_neighbor(note) as verify: windows(verify)
+    elif mac:
+        with mac_neighbor(root,note) as verify: darwin(verify)
     else: linux()
-    print("Removal kept the note, settings and draft.")
+    print("Removal kept the note, settings, draft and original SimpleMD registration.")

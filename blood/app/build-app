@@ -21,7 +21,16 @@ strip -x "$app/Contents/MacOS/simplemd-blood" 2>/dev/null
 cp "$here/Info.plist" "$app/Contents/Info.plist"
 cp "$here/../../resources/icon0.icns" "$app/Contents/Resources/icon0.icns"
 plutil -lint -s "$app/Contents/Info.plist"
-if [ "$1" = --unsigned ]; then
+if [ "$1" = --unsigned ] || [ "$1" = --check-extensions ]; then
+    # Check a separate bundle on GitHub. Never launch it or register its providers.
+    host="$app"
+    if [ "$1" = --check-extensions ]; then
+        [ "$GITHUB_ACTIONS" = true ] && [ "$RUNNER_OS" = macOS ] || exit 1
+        check=$(mktemp -d "$RUNNER_TEMP/preview.XXXXXXXX")
+        trap 'rm -rf "$check"' EXIT
+        app="$check/SimpleMD Blood.app"
+        ditto "$host" "$app"
+    fi
     src="$here/native/preview"
     extension() {
         name=$1
@@ -38,16 +47,15 @@ if [ "$1" = --unsigned ]; then
     }
     extension BloodPreview Info.plist "$src/Preview.swift" "$src/PreviewSource.swift" "$src/Pages.swift" "$src/Pictures.swift"
     extension BloodThumbnail Thumbnail.plist "$src/Thumbnail.swift" "$src/ThumbnailCard.swift"
-    exit 0
+    if [ "$1" = --unsigned ]; then exit 0; fi
+    python3 "$here/../packaging/sign-mac.py" "$app"
+    app="$host"
 fi
 if grep -q '^#define SM_UPDATE_ROOT ' "$here/shared/update_config.h"; then
     mkdir -p "$app/Contents/Frameworks"
     cp "$(brew --prefix libsodium)/lib/libsodium.dylib" "$app/Contents/Frameworks/libsodium.dylib"
     xcrun clang -O2 -fobjc-arc -mmacosx-version-min=15.0 -framework AppKit -framework Security \
         "$here/native/Apply.m" -o "$app/Contents/MacOS/Apply"
-    codesign --force --sign - "$app/Contents/Frameworks/libsodium.dylib"
-    codesign --force --sign - "$app/Contents/MacOS/Apply"
 fi
-codesign --force --sign - "$app" 2>/dev/null
-codesign --verify --strict "$app"
+python3 "$here/../packaging/sign-mac.py" "$app"
 du -sh "$app"

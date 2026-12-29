@@ -1,9 +1,8 @@
 # First run on a Windows PC
 
-**Use disposable copies first.** Saving, draft recovery, autosave and file
-watching have been implemented and stress-tested **only under Wine 9 on
-Linux**. Real Windows 10 and 11 NTFS, antivirus scanners, sync folders and
-ACLs still need hands-on runs before trusting real documents.
+Use disposable copies first. Check saving, draft recovery, autosave and file
+watching on your PC before trusting important documents to this build.
+Try the folders you use, especially if they sync or have custom permissions.
 
 1. Extract the entire folder on a local drive. Open SimpleMD Blood.exe.
    You should see a welcome page.
@@ -50,7 +49,7 @@ straight lines and quadratic curves. Other markup should stay unloaded.
 For a one-time association, use Open with, Choose another app and browse
 to the executable. Choose Just once or leave Always unchecked for .md,
 .mdx, .markdown, .mdown and .mkd. Opening the app leaves your defaults alone. Test the following in a disposable account.
-These checks still need a PC. The tests under Wine used a temporary registry and local files.
+Use local files for these checks.
 
 * In Settings, switch sections and check the height with animations on and off.
   At 420 points wide, try Find, Replace and Replace all on a disposable note

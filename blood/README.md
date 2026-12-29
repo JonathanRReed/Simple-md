@@ -8,7 +8,7 @@ These are test builds. Apple hasn't notarized the Mac app and the Windows downlo
 
 ## Mac
 
-You'll need an Apple silicon Mac with macOS 15 or later. Open the disk image and drag SimpleMD Blood to Applications, or unzip the Mac ZIP and move the app there. Open it in Applications and press Command+O to choose a note.
+You'll need an Apple silicon Mac with macOS 15 or later. Open `SimpleMD-Blood-macOS-arm64.dmg` and drag SimpleMD Blood to Applications. If you downloaded `SimpleMD-Blood-macOS-arm64.zip`, unzip it and move the app there. Open it in Applications and press Command+O to choose a note.
 
 To use it for all Markdown files, select a note in Finder, press Command+I, choose SimpleMD Blood under Open with and click Change All.
 
@@ -25,20 +25,20 @@ Quit the app before replacing it with a newer copy. To remove it, move the app t
 
 ## Windows
 
-On a 64-bit PC with an NTFS drive, run `SimpleMD-Blood-Setup.exe`. It installs for your account. Open SimpleMD Blood from Start and press Ctrl+O, or open a new terminal and run `simplemd-blood "My note.md"`.
+On a 64-bit PC with an NTFS drive, run `SimpleMD-Blood-Windows-x64-Setup.exe`. It installs for your account. Open SimpleMD Blood from Start and press Ctrl+O, or open a new terminal and run `simplemd-blood "My note.md"`.
 
 To make it your default, open Settings in SimpleMD Blood and choose the default app option. Windows opens Default apps so you can choose SimpleMD Blood for `.md` and any other extensions you use.
 
 Quit the app and run the next installer to update. To remove it, choose SimpleMD Blood in Windows Settings under Apps, then Installed apps, then Uninstall.
 
-You can also extract `SimpleMD-Blood-Wine.zip` and open `SimpleMD Blood.exe` directly. That copy runs on Windows without Wine. It skips the Start menu and the terminal command. Replace or delete the extracted folder when you're finished with that version. Keep your own notes outside it.
+You can also extract `SimpleMD-Blood-Windows-x64.zip` and open `SimpleMD Blood.exe` directly. It skips the Start menu and the terminal command. Replace or delete the extracted folder when you're finished with that version. Keep your own notes outside it.
 
 ## Linux
 
 On Ubuntu 24.04 for x86-64, open a terminal in the download folder and run
 
 ```sh
-sudo apt install ./simplemd-blood-linux-x86_64.deb
+sudo apt install ./SimpleMD-Blood-Linux-x64.deb
 simplemd-blood "My note.md"
 ```
 
@@ -49,7 +49,7 @@ Quit the app and repeat the install command with the new package to update. To r
 For a per-user install, check the [Linux libraries](linux/APP.md) first. Then run
 
 ```sh
-tar xzf simplemd-blood-linux-x86_64.tar.gz
+tar xzf SimpleMD-Blood-Linux-x64.tar.gz
 ./simplemd-blood/install
 ~/.local/bin/simplemd-blood "My note.md"
 ```

@@ -42,7 +42,7 @@ if "#define SM_UPDATE_ROOT " in Path("app/shared/update_config.h").read_text():
     system.append("wintrust")
 assert imports and all(name.lower() in {lib+".dll" for lib in system} for name in imports), imports
 name = "SimpleMD Blood"
-output = Path("build/SimpleMD-Blood-Wine.zip")
+output = Path("build/SimpleMD-Blood-Windows-x64.zip")
 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for source, dest in [(exe,name+".exe"), ("windows/note.md","Ferry.md"),
                          ("windows/CHECKLIST.md","CHECKLIST.txt"), ("../LICENSE","LICENSE.txt"),
@@ -58,7 +58,7 @@ for file in [exe,output]:
 subprocess.run(["x86_64-w64-mingw32-gcc","-municode","-mwindows","-Os","-s","-Wall","-Werror",
                 "windows/user-path.c","-o","build/user-path.exe"],check=True)
 subprocess.run(["makensis","-V2","-DVERSION="+version["CFBundleShortVersionString"],"windows/setup.nsi"],check=True)
-setup = Path("build/SimpleMD-Blood-Setup.exe")
+setup = Path("build/SimpleMD-Blood-Windows-x64-Setup.exe")
 print(setup,setup.stat().st_size,hashlib.sha256(setup.read_bytes()).hexdigest())
 with zipfile.ZipFile(output) as archive:
     print("Portable installed bytes",sum(entry.file_size for entry in archive.infolist()))
