@@ -42,3 +42,13 @@ test "saving suggests Markdown names and compares changed lines in UTF16 units" 
     assert comparison_ranges("keep\ndisk\nend\n", "keep\nlocal\nend\n") == [5,11]
     assert comparison_ranges("keep\nlocal\nend\n", "keep\ndisk\nend\n") == [5,10]
 }
+
+test "failed watch retry uses exponential delays capped at 30 seconds" {
+    assert next_watch_delay(0) == 1000
+    assert next_watch_delay(1000) == 2000
+    assert next_watch_delay(2000) == 4000
+    assert next_watch_delay(4000) == 8000
+    assert next_watch_delay(8000) == 16000
+    assert next_watch_delay(16000) == 30000
+    assert next_watch_delay(30000) == 30000
+}

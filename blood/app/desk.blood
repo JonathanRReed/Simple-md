@@ -214,12 +214,20 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     if p.path!=path { p.drop_pictures() }
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
+    p.removal_popup = .None
+    p.pending_restore = .None
+    p.git_compare = false
+    p.git_reason = ""
+    p.git_last_good = .None
+    p.git_head_stamp = ""
     p.changes_seen_since = 0
     p.changes_seen_ready = false
     p.settle_id = .None
     p.settle_bytes.clear()
     p.settle_at = 0
     p.follow_poll_at = 0
+    p.watch_retry_at = 0
+    p.watch_delay_ms = 0
     p.missing = false
     p.locked = false
     p.editor.commands.clear()
@@ -278,7 +286,14 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             p.changes = page.ChangesOnDisk {}
             p.page.changed = .None
             p.page.marks.clear()
+            p.page.word_marks.clear()
+            p.page.removals.clear()
             p.page.mark_index = .None
+            p.removal_popup = .None
+            p.git_compare = false
+            p.git_reason = ""
+            p.git_last_good = .None
+            p.git_head_stamp = ""
             if p.pinned {
                 o.settings.pin(p.path, false)
                 o.settings.pin(n.path, true)
@@ -403,7 +418,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 if move tree is .Some(t) {
                     if at is .Some(i) {
                         if p.ready && !p.part && !part && p.identity is .Some(_) {
-                            p.changes.accept(papers[i].doc.text(),new.text())
+                            p.changes.accept_trees(papers[i].doc.text(), new.text(), .Some(papers[i].tree), .Some(t))
                             if p.changes.span is .Some(_) {
                                 p.changes_seen_since = 0
                                 p.changes_seen_ready = false
@@ -425,6 +440,11 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     p.summary = summary
                     p.page.changed = p.changes.span
                     p.page.marks = std.mem.take(mut p.changes.marks)
+                    p.page.word_marks = std.mem.take(mut p.changes.word_marks)
+                    p.page.removals = std.mem.take(mut p.changes.removals)
+                    p.removal_popup = .None
+                    p.watch_retry_at = 0
+                    p.watch_delay_ms = 0
                     if p.following { p.jump(true) }
                     p.part = part
                     if o.logs != "" {
@@ -934,6 +954,16 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             wait=std.num.min(wait,if p.web.pending { 1 } else { 40 })
         }
         if p.selected { if at is .Some(i) { busy = p.work(papers[i], papers, now) } }
+        if !p.editor.active && !p.checking && !p.part && (p.missing || p.open_problem is .Some(_)) && p.path != "" {
+            if p.watch_retry_at == 0 {
+                p.watch_delay_ms = next_watch_delay(p.watch_delay_ms)
+                p.watch_retry_at = now + p.watch_delay_ms * 1_000_000
+            } else if now >= p.watch_retry_at {
+                p.watch_delay_ms = next_watch_delay(p.watch_delay_ms)
+                p.watch_retry_at = now + p.watch_delay_ms * 1_000_000
+                Mac.watch(p.id.to_i32(), p.path)
+            }
+        } else { p.watch_retry_at = 0; p.watch_delay_ms = 0 }
         if !p.editor.active && !p.checking && !p.part && p.following && p.path != "" {
             if p.follow_poll_at == 0 { p.follow_poll_at = now + 4_000_000_000 }
             else if now >= p.follow_poll_at {
@@ -951,7 +981,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 p.changes = page.ChangesOnDisk {}
                 p.page.changed = .None
                 p.page.marks.clear()
+                p.page.word_marks.clear()
+                p.page.removals.clear()
                 p.page.mark_index = .None
+                p.removal_popup = .None
                 p.dirty = true
             }
             p.changes_seen_ready = false
@@ -1069,6 +1102,9 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.locked = d.panes[k].locked
         out.following = d.panes[k].following
         out.changed = d.panes[k].page.changed is .Some(_)
+        out.show_deleted = d.panes[k].page.show_deleted
+        out.has_removals = !d.panes[k].page.removals.is_empty()
+        out.git_compare = d.panes[k].git_compare
         out.watch = !d.panes[k].part && d.panes[k].path != "" && d.panes[k].editor.client == 0 && (!d.panes[k].editor.active || d.panes[k].editor.clean || out.locked)
         out.pinned = d.panes[d.focused_tab(k)].pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""

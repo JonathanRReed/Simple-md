@@ -119,7 +119,10 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     p.changes = page.ChangesOnDisk {}
     p.page.changed = .None
     p.page.marks.clear()
+    p.page.word_marks.clear()
+    p.page.removals.clear()
     p.page.mark_index = .None
+    p.removal_popup = .None
     p.tab_changed = true
     p.editor.active = true
     p.editor.spelling = o.settings.prefs.spelling
@@ -167,7 +170,14 @@ fn Pane.mode(mut p: Pane, mut s: session.Session, edit: bool) needs { ui.MacText
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
         p.page.marks.clear()
+        p.page.word_marks.clear()
+        p.page.removals.clear()
         p.page.mark_index = .None
+        p.removal_popup = .None
+        p.git_compare = false
+        p.git_reason = ""
+        p.git_last_good = .None
+        p.git_head_stamp = ""
         p.editor.client = id
         if s.tree().options.mdx { p.page.expand_components() }
         p.page.height = p.room()
@@ -253,8 +263,8 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
             p.tell("Unlock review to edit this file.")
         }
         if !p.selected && !p.editor.active { continue }
-        if !p.editor.active && !p.editor.commands.is_empty() {
-            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); p.editor.allow_autosave = false; continue } }
+        if !p.editor.active && (!p.editor.commands.is_empty() || p.pending_restore is .Some(_)) {
+            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); p.editor.allow_autosave = false; p.pending_restore = .None; continue } }
         }
         if !p.editor.active { continue }
         if p.editor.client != 0 { p.paused_tail = false }
@@ -296,6 +306,28 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if p.revision == jump.1 && p.editor.client != 0 && p.editor.marked.at == ui.MAC_NONE {
             p.editor.source.folds.clear()
             p.select(mut s,jump.0,false)
+        }
+    }
+    if std.mem.take(mut p.pending_restore) is .Some(rem) {
+        if !p.locked && p.editor.marked.at == ui.MAC_NONE && rem.replace_from <= rem.replace_to && rem.replace_to <= s.text().len() {
+            let old = s.snapshot()
+            defer old.close()
+            let edit = session.Action.Edit {
+                changes: [text.Change { from: rem.replace_from, to: rem.replace_to, text: rem.text.clone() }]
+                kind: .Other
+                after: .Some(text.Selection.caret(rem.replace_from + rem.text.len()))
+            }
+            if (try s.apply(move edit, now)) is .Ok(.Some(u)) {
+                p.changed(s, old.text(), u)
+                p.changes = page.ChangesOnDisk {}
+                p.page.changed = .None
+                p.page.marks.clear()
+                p.page.word_marks.clear()
+                p.page.removals.clear()
+                p.page.mark_index = .None
+                p.removal_popup = .None
+                p.tell("Restored removed text.")
+            }
         }
     }
     let commands = std.mem.take(mut p.editor.commands)
@@ -434,7 +466,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         p.changes = page.ChangesOnDisk {}
         p.page.changed = .None
         p.page.marks.clear()
+        p.page.word_marks.clear()
+        p.page.removals.clear()
         p.page.mark_index = .None
+        p.removal_popup = .None
+        p.git_compare = false
+        p.git_reason = ""
+        p.git_last_good = .None
+        p.git_head_stamp = ""
         if p.pinned {
             o.settings.pin(p.path,false)
             o.settings.pin(s.path,true)
@@ -453,14 +492,17 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if update is .Some(u) {
             p.changed(s, old.text(), u)
             if p.editor.client == 0 {
-                p.changes.accept(old.text(),s.text())
+                p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree()))
                 if p.changes.span is .Some(_) {
                     p.changes_seen_since = 0
                     p.changes_seen_ready = false
                 }
                 p.page.changed = p.changes.span
                 p.page.marks = std.mem.take(mut p.changes.marks)
+                p.page.word_marks = std.mem.take(mut p.changes.word_marks)
+                p.page.removals = std.mem.take(mut p.changes.removals)
                 p.page.mark_index = .None
+                p.removal_popup = .None
                 if p.following { p.jump(true) }
                 else {
                     let at = moved_place(old.text(),s.text(),place.0)

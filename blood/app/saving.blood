@@ -161,6 +161,29 @@ fn compare_versions(host: u64, local: text.Content, disk: [u8]) -> i32 needs { M
     Mac.compare(host,raw,disk,left,right)
 }
 
+fn next_watch_delay(current_ms: u64) -> u64 {
+    if current_ms == 0 { 1000 } else { std.num.min(30_000, current_ms * 2) }
+}
+
+fn Pane.can_restore_removal(p: Pane, o: Office) -> bool {
+    let .Some(r) = p.removal_popup else { return false }
+    r.can_restore && p.can_edit_reading(o)
+}
+
+fn Pane.copy_removal(mut p: Pane, mut o: Office) needs { Mac, ui.WindowHost } {
+    if p.removal_popup is .Some(r) {
+        p.put_away(mut o, r.text.clone(), "Copied removed text.")
+    }
+}
+
+fn Pane.restore_removal(mut p: Pane, o: Office) -> bool {
+    if !p.can_restore_removal(o) { return false }
+    let .Some(r) = std.mem.take(mut p.removal_popup) else { return false }
+    p.pending_restore = .Some(r)
+    p.dirty = true
+    true
+}
+
 fn Pane.moved_to(p: Pane, o: Office, id: store.Identity) -> str needs { Mac } {
     if !p.editor.authorized || id.links != 1 { return "" }
     let buffer = Vec.filled<u8>(1024,0)

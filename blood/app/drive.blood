@@ -1060,6 +1060,48 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             }
             return true
         }
+        "offscreen-changes" => {
+            let (ab, bl) = d.panes[k].page.offscreen_changes()
+            let actual = "$ab $bl"
+            if actual != rest {
+                std.sys.Stdio.eprintln("Offscreen changes [$actual] expected [$rest]")
+                return false
+            }
+            return true
+        }
+        "jump-offscreen" => {
+            let i = paper_of(papers, d.panes[k].id) ?? { return false }
+            let above = rest == "above"
+            if d.panes[k].page.jump_nearest_change(papers[i].syntax(), papers[i].content(), above) is .None { return false }
+            d.panes[k].dirty = true
+            return true
+        }
+        "open-removal" => {
+            let idx = std.num.parse_u64(rest) ?? 0
+            if idx >= d.panes[k].page.removals.len() { return false }
+            d.panes[k].removal_popup = .Some(d.panes[k].page.removals[idx].clone())
+            d.panes[k].dirty = true
+            return true
+        }
+        "removal-copy" => {
+            if d.panes[k].removal_popup is .None { return false }
+            d.panes[k].copy_removal(mut d.office)
+            return true
+        }
+        "removal-restore" => {
+            return d.panes[k].restore_removal(d.office)
+        }
+        "removal-state" => {
+            let open = d.panes[k].removal_popup is .Some(_)
+            let can_r = d.panes[k].can_restore_removal(d.office)
+            let show = d.panes[k].page.show_deleted
+            let actual = "$open $can_r $show"
+            if actual != rest {
+                std.sys.Stdio.eprintln("Removal state [$actual] expected [$rest]")
+                return false
+            }
+            return true
+        }
         "layout-options" => {
             let state=d.menu_for(k)
             let p: view Pane=d.panes[k]
