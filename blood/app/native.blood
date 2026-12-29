@@ -202,6 +202,15 @@ layer MacImages: HtmlImages needs { Mac } {
 }
 
 fn make_html(tree: markdown.Tree, now: text.Content, folder: str, imports: Vec<page.Include>, web: Vec<page.WebPicture> = []) -> Vec<u8> needs { Mac, page.Shaper } {
+    if std.os.target_os()==0u8 {
+        // Fast lossless PNGs on Linux. Keep the old path as a fallback
+        // for a gallery close to the image or HTML byte limit.
+        let _ = Mac.image_budget(2)
+        let fast = provide { MacImages } { html_document(tree,now,folder,imports,web) }
+        let fits=Mac.image_budget(0)!=0
+        if fits && !fast.is_empty() { return fast }
+        if Mac.progress(0)!=0 { return [] }
+    }
     let _ = Mac.image_budget(1)
     let result = provide { MacImages } { html_document(tree,now,folder,imports,web) }
     if Mac.image_budget(0) == 0 { return [] }

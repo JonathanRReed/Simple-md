@@ -111,6 +111,26 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         return
     }
     if raw { return }
+    // Only these literal Markdown aliases can use the existing site-root
+    // lookup. Neither an alias nor a filename grants the reader file access.
+    if (path.ends_with(".md") || path.ends_with(".mdx")) && relative_asset(path) {
+        if path.starts_with("@site/docs/") {
+            c.files.insert(name.clone(),path[5..path.len()].clone())
+            return
+        }
+        if path.starts_with("@/components/") {
+            c.files.insert(name.clone(),"/src${path[1..path.len()]}")
+            return
+        }
+    }
+    if path.starts_with("@site/static/") {
+        let asset=path[13..path.len()]
+        if !asset.starts_with(".") && relative_asset(asset) &&
+            (asset.ends_with(".png") || asset.ends_with(".jpg") || asset.ends_with(".jpeg") || asset.ends_with(".svg") || asset.ends_with(".webp") || asset.ends_with(".gif")) {
+            c.pictures.insert(name.clone(),"/$asset")
+        }
+        return
+    }
     if safe && rooted && (file.ends_with(".mdx") || file.ends_with(".md")) {
         c.files.insert(name.clone(),file.clone())
         return
@@ -240,7 +260,14 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
                 out.append_leaf(move label,0,0,0,0,"")
             }
         }
-        let s=read_block(tree,now,read.facts,leaf,f.from,end,true,rules,colors)
+        // A long fence spans several entries. Only its last entry closes
+        // the exported code block and trims the terminal newline.
+        let last=true
+        if kind==markdown.CODE && i+1<read.index.count {
+            let next=read.index.at(i+1)
+            last=next.entry.flags & COUNTS!=0 || next.entry.kind!=f.entry.kind || next.from!=end || end==tree.len
+        }
+        let s=read_block(tree,now,read.facts,leaf,f.from,end,last,rules,colors)
         if s.pieces.is_empty() { continue }
         // No commands, note destinations or fold offsets in a foreign document.
         for piece in mut s.pieces {
@@ -270,6 +297,20 @@ fn included(facts: Facts,at: u64) -> Option<Shown> {
     let i=facts.components.by_start.get_view(at) ?? { return .None }
     if facts.components.includes[i].preview is .None { return .None }
     let out=facts.components.includes[i].preview.clone() ?? { return .None }
+    let demo=facts.components.captions.get_view(at) is .Some(label) && label.preview=="Interactive example"
+    let original=facts.components.includes[i].area=="original"
+    if demo || original {
+        let file=facts.components.includes[i].file
+        if file.ends_with(".mdx") || file.ends_with(".md") {
+            let preview=Shown.new()
+            let words=if original { "Original text · substitutions unavailable" } else { "Interactive example · static preview" }
+            preview.add(words,at,0,Look { to:0,bits:CAPTION | MUTED })
+            preview.pieces.push(Piece { part:.Text,from:0,to:preview.here(),imported:true })
+            preview.append_leaf(move out,at,0,0,0,"")
+            preview.map.clear()
+            out=move preview
+        }
+    }
     out.map.push(Stretch { at:0,from:at,len:facts.components.includes[i].extent.to_u32(),same:false })
     .Some(move out)
 }

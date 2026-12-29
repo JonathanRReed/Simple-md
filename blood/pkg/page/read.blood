@@ -289,7 +289,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 let _ = inline_tag(mut r,Tag { name:"kbd",close:d[1]=='/',attributes:[] },t.from,d.len())
                 return
             }
-            if kind==markdown.MDX_TAG && (d==std.bytes.of_str("</Card>") || d==std.bytes.of_str("</LinkCard>") || d==std.bytes.of_str("</DocsCard>")) {
+            if kind==markdown.MDX_TAG && d.starts_with("</") && d.len()>3 && card_node(std.text.from_utf8_lossy(d[2..d.len()-1])) {
                 if !r.worn.is_empty() && r.worn[r.worn.len()-1].name=="card" {
                     let w = r.worn.pop() ?? { return }
                     r.out.links[w.link.to_u64()-1].to = r.out.here()
@@ -336,7 +336,8 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 if n>1 && component_label(mut r,t,d,facts.components) { return }
                 if n>1 {
                     let at=r.out.here()
-                    r.out.add(d[1..n],t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
+                    let name=if end==d.len()-2 { component_words(d[1..n],facts.components.modules) } else { std.text.from_utf8_lossy(d[1..n]) }
+                    r.out.add(name,t.from+1,n-1,Look { to:0,bits:CAPTION | MUTED })
                     if end==d.len()-2 && (facts.components.compact || facts.components.expand) { r.out.add(" unavailable",t.from+n,0,Look { to:0,bits:CAPTION | MUTED }) }
                     if n<end {
                         if facts.components.compact { r.out.details.push(Detail { at,source:std.text.from_utf8_lossy(d) }) }
@@ -493,6 +494,7 @@ priv fn picture_of(t: Tag, move sources: Vec<PictureSource>) -> Thing {
 // Keep the approved address. Reuse the ordinary image sizing rules
 // without promoting a JSX expression or srcset to a second source.
 priv fn mdx_image(mut r: Reader,d: [u8],label: Caption,from: u64,len: u64) {
+    if label.dark_image!="" { r.sources.push(PictureSource { media:"(prefers-color-scheme:dark)",candidates:label.dark_image.clone() }) }
     let (tag,_)=read_tag(d)
     let image=Tag { name:"img",close:false,attributes:[
         ("src",label.image.clone()),("alt",label.alt.clone()),
@@ -657,7 +659,9 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
         if t.kind == markdown.PARA || t.kind == markdown.HEADING { return }
         if tree.options.mdx && leaf.kind==markdown.HEADING && (t.kind==markdown.ESCAPE || t.kind==markdown.MDX_EXPRESSION) &&
             last && t.from>from && t.from<to && src[t.from-from-1]<=32 {
-            let tail=src[t.from-from..src.len()]
+            // The entry can include a following list or quote prefix.
+            let line_end=std.bytes.find_byte(src,t.from-from,src.len(),10)
+            let tail=src[t.from-from..line_end]
             if heading_identifier(tail) is .Some(id) {
                 show(mut r,tail[id.from..id.to],t.from,tail.len())
                 done=true
@@ -749,6 +753,13 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         map.pieces.push(Piece { part: .Text, from: 0, to: 3, align: CENTER })
         return map
     } else { out.pieces.push(Piece { part: .Code { filename,language: if diagram { "Diagram exceeds the size limit" } else { rules.fence_label(language) }, first: leaf.from == from, last }, from: 0, to: here }) }
+    if tree.options.mdx && leaf.from==from && live_example(info) && !info.contains(" sandbox=") {
+        let caption=Shown.new()
+        caption.add("Interactive example · source only",from,0,Look { to:0,bits:CAPTION | MUTED })
+        caption.pieces.push(Piece { from:0,to:caption.here(),part:.Text })
+        caption.append_leaf(move out,from,leaf.from,0,0,"")
+        return caption
+    }
     if tree.options.mdx && leaf.from==from && info.contains(" sandbox=") {
         let begin=info.find(" sandbox=") ?? { return out }
         let span=literal(std.bytes.of_str(info),begin+8,info.len()) ?? { return out }
@@ -934,7 +945,8 @@ priv fn read_front(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
                     let v = colon + 1
                     while v < end && is_gap(line[v]) { v += 1 }
                     let value_from = out.here()
-                    out.add(line[v..end], a + base + v, end - v, Look { to: 0, bits: 0 })
+                    if tree.options.mdx { out.literal_runs(line[v..end],a+base+v) }
+                    else { out.add(line[v..end], a + base + v, end - v, Look { to: 0, bits: 0 }) }
                     cells.push(Cell { from: value_from, to: out.here(), align: 0, head: false })
                     out.text.push_byte('\n')
                 } else if end > 0 {
@@ -1020,7 +1032,8 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
                 }
             }
         } else {
-            r.out.add(d[1..end],t.from+1,end-1,quiet)
+            let name=if f.body==f.end { component_words(d[1..end],c.modules) } else { std.text.from_utf8_lossy(d[1..end]) }
+            r.out.add(name,t.from+1,end-1,quiet)
             if label.hint!="" { r.out.add(" · ${label.hint}",t.from+end,0,quiet) }
             if f.body==f.end && (c.compact || c.expand) { r.out.add(" unavailable",t.from+end,0,quiet) }
         }

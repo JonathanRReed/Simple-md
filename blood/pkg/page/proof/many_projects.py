@@ -110,6 +110,7 @@ if __name__ == "__main__":
     ap.add_argument("--discover", type=Path, help="ordered candidate project names")
     args = ap.parse_args()
     root = args.root.resolve()
+    root.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
         if args.discover:
             candidates = dict.fromkeys(args.discover.read_text().split())

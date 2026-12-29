@@ -1,35 +1,110 @@
 namespace page
 
+// Metadata and literal descriptions are text. Honor a single pair of
+// backticks at a time without parsing links or JSX in the field.
+fn Shown.literal_runs(mut out: Shown,d: [u8],from: u64) {
+    let start=0u64
+    while start<d.len() {
+        let open=std.bytes.find_byte(d,start,d.len(),96)
+        if open==d.len() || (open>0 && d[open-1]==92) { break }
+        let close=std.bytes.find_byte(d,open+1,d.len(),96)
+        if close==d.len() || close==open+1 || (close+1<d.len() && d[close+1]==96) { break }
+        out.add(d[start..open],from+start,open-start,Look { to:0,bits:0 })
+        out.add(d[open+1..close],from+open,close-open+1,Look { to:0,bits:CODE })
+        start=close+1
+    }
+    out.add(d[start..d.len()],from+start,d.len()-start,Look { to:0,bits:0 })
+}
+
 // Only literal, complete records. A call, spread, missing name or unrecognized
 // field keeps the original component visible instead of inventing a partial row.
 fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
     let label=c.captions.get_view(at) ?? { return .None }
-    if label.records=="" { return .None }
+    let sample=label.preview=="Source" && label.excerpt!="" && label.file=="" &&
+        label.description is .None && label.hint=="" && (label.title is .None || label.tab!="")
+    if label.records=="" && !sample { return .None }
     let i=c.last_start(at)
     if i==0 || c.frames[i-1].after!=at+trimmed(src).len() || c.frames[i-1].body!=c.frames[i-1].after { return .None }
+    if sample {
+        // Only an entire standalone tag may become a block. Inline
+        // examples must leave their surrounding sentence intact.
+        let out=Shown.new()
+        out.add(label.excerpt,at,c.frames[i-1].after-at,Look { to:0,bits:0 })
+        out.pieces.push(Piece { from:0,to:out.here(),part:.Code { filename:label.tab.clone(),language:"",first:true,last:true } })
+        return .Some(move out)
+    }
     let key=label.records
     let local: Map<str,str>=Map.new()
+    let models=src.starts_with("<ProviderModelsTable")
+    let heading=if src.starts_with("<ParametersTable") { label.hint.clone() } else { "" }
     if key.starts_with("[") {
         read_data(mut local,"items",std.bytes.of_str(key))
-        return record_table(local,"items",at,c.frames[i-1].after)
+        if src.starts_with("<PropertiesTable") && key.contains("properties") &&
+            !flatten_parameters(mut local) { return .None }
+        return record_table(local,"items",at,c.frames[i-1].after,models,heading)
     }
     if key.starts_with(":") || key.contains("(") { return .None }
-    record_table(c.values,key,at,c.frames[i-1].after)
+    record_table(c.values,key,at,c.frames[i-1].after,models,heading)
 }
 
-priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<Shown> {
+// Project one level of property groups into the existing table. Consume
+// every leaf from the private literal map or show the original fallback.
+priv fn parameter_row(mut rows: Map<str,str>,mut values: Map<str,str>,source: str,row: u64,prefix: str) -> Option<str> {
+    if row>=128 { return .None }
+    let name=values.remove("$source.name") ?? { return .None }
+    if name.trim()=="" { return .None }
+    rows.insert("items.$row.name","$prefix$name")
+    for key in ["type","required","optional","isOptional","default","defaultValue","description","href"] {
+        if values.remove("$source.$key") is .Some(value) { rows.insert("items.$row.$key",move value) }
+    }
+    .Some(move name)
+}
+
+priv fn flatten_parameters(mut values: Map<str,str>) -> bool {
+    let n=std.num.parse_u64(values.remove(":items") ?? "") ?? { return false }
+    let rows: Map<str,str>=Map.new()
+    let row=0u64
+    for i in 0..n {
+        let name=parameter_row(mut rows,mut values,"items.$i",row,"") ?? { return false }
+        row+=1
+        let groups=std.num.parse_u64(values.remove(":items.$i.properties") ?? "0") ?? { return false }
+        for j in 0..groups {
+            let parent="items.$i.properties.$j"
+            let kind=values.remove("$parent.type") ?? { return false }
+            let count=std.num.parse_u64(values.remove(":$parent.parameters") ?? "") ?? { return false }
+            if count==0 || kind=="" { return false }
+            for k in 0..count {
+                if parameter_row(mut rows,mut values,"$parent.parameters.$k",row,"$name / $kind / ") is .None { return false }
+                row+=1
+            }
+        }
+    }
+    if !values.is_empty() { return false }
+    rows.insert(":items","$row")
+    values=move rows
+    true
+}
+
+priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64,models: bool,heading: str) -> Option<Shown> {
     let count=std.num.parse_u64(values.lookup(":$key") ?? "") ?? { return .None }
     if count==0 || count>128 { return .None }
     let fields: Vec<str>=[]
     let titles: Vec<str>=[]
     let known=0u64
-    for (field,title) in [("name","Name"),("type","Type"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
-        ("defaultValue","Default value"),("description","Description"),("href","Link")] {
+    let schema: Vec<(str,str)>=if models {
+        [("model","Model"),("imageInput","Image input"),("audioInput","Audio input"),("videoInput","Video input"),
+         ("toolUsage","Tools"),("reasoning","Reasoning"),("contextWindow","Context window"),("maxOutput","Max output"),
+         ("inputCost","Input cost"),("outputCost","Output cost")]
+    } else {
+        [("name","Name"),("type","Type"),("required","Required"),("optional","Optional"),("isOptional","Optional"),("default","Default"),
+         ("defaultValue","Default value"),("description","Description"),("href","Link")]
+    }
+    for (field,title) in schema {
         let present=0u64
         for n in 0..count {
             if values.contains("$key.$n.$field") { present+=1 }
         }
-        if field=="name" && present!=count { return .None }
+        if fields.is_empty() && present!=count { return .None }
         if present==0 { continue }
         known+=present
         fields.push(field.clone())
@@ -39,13 +114,26 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<S
     values.for_each { k,_ => if k.starts_with("$key.") || k.starts_with(":$key.") { all+=1 } }
     if all!=known { return .None }
     let out=Shown.new()
+    if heading!="" {
+        out.text.push_str(heading)
+        out.pieces.push(Piece { from:0,to:out.here(),part:.Text })
+        out.text.push_byte(10)
+    }
+    let table_start=out.here()
     let cells: Vec<Cell>=[]
     for row in 0..=count {
         for col in 0..fields.len() {
             let value=if row==0 { titles[col].clone() } else { values.lookup("$key.${row-1}.${fields[col]}") ?? "" }
             if value.len()>4096 || (col==0 && value.trim()=="") { return .None }
             let from=out.here()
-            out.text.push_str(value)
+            if row>0 && fields[col]=="description" {
+                out.dress(Look { to:0,bits:0 })
+                out.literal_runs(std.bytes.of_str(value),at)
+            } else if row>0 && fields[col]=="type" {
+                out.dress(Look { to:0,bits:0 })
+                out.text.push_str(value)
+                out.dress(Look { to:0,bits:CODE })
+            } else { out.text.push_str(value) }
             cells.push(Cell { from,to:out.here(),align:0,head:row==0,source:at })
             out.text.push_byte('\t')
         }
@@ -53,8 +141,9 @@ priv fn record_table(values: Map<str,str>,key: str,at: u64,end: u64) -> Option<S
         if out.here()>65536 { return .None }
     }
     out.dress(Look { to:0,bits:0 })
+    out.map.clear()
     out.map.push(Stretch { at:0,from:at,len:(end-at).to_u32(),same:false })
-    out.pieces.push(Piece { from:0,to:out.here(),part:.Table { columns:fields.len().to_u32(),cells,first:true,last:true } })
+    out.pieces.push(Piece { from:table_start,to:out.here(),part:.Table { columns:fields.len().to_u32(),cells,first:true,last:true } })
     .Some(move out)
 }
 
@@ -63,6 +152,13 @@ fn snippet_file(path: str) -> bool {
         if path.ends_with(ext) { return true }
     }
     false
+}
+
+pub fn Include.empty_file(mut item: Include) {
+    let out=Shown.new()
+    out.add("Empty file · ${item.file}",0,0,Look { to:0,bits:CAPTION | MUTED })
+    out.pieces.push(Piece { imported:true,part:.Text,from:0,to:out.here() })
+    item.preview=.Some(move out)
 }
 
 pub fn Include.snippet(mut item: Include,raw: [u8]) {

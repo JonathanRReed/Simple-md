@@ -164,6 +164,15 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,mut budget: Import
     if budget.leaf!="" && !budget.stack.is_empty() { budget.stack.truncate(budget.stack.len()-1) }
 }
 
+// Consider a documentation source folder only when the open file is in it.
+// No directory enumeration, extra project grant or executable module lookup.
+priv fn content_root(prefix: str,site: str) -> str {
+    for sub in ["content/","src/","website/content/","docs/content/"] {
+        if prefix.starts_with("$site$sub") { return "$site$sub" }
+    }
+    ""
+}
+
 priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     let name=item.file
     if name.starts_with("/") {
@@ -172,6 +181,10 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
         if prefix.starts_with("${site}docs/") { choices.push("${site}docs/$path") }
         choices.push("$site$path")
         if site!="" { choices.push(path.clone()) }
+        if (path.starts_with("snippets/") || path.starts_with("_partials/")) && (path.ends_with(".mdx") || path.ends_with(".md")) {
+            let content=content_root(prefix,site)
+            if content!="" { choices.push("$content$path") }
+        }
         return choices
     }
     if item.tag!="" && (name.starts_with("@/components/") || name.starts_with("@components/")) {
@@ -190,7 +203,12 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
     }
     if item.tag!="" && !name.contains(".") { return ["$prefix$name.tsx","$prefix$name.jsx"] }
     let paths=["$prefix$name"]
-    if item.area=="includes" { paths.push("includes/$name"); paths.push("docs/includes/$name") }
+    if item.area=="includes" {
+        paths.push("includes/$name")
+        paths.push("docs/includes/$name")
+        let content=content_root(prefix,site)
+        if content!="" { paths.push("${content}partials/$name") }
+    }
     if item.area=="snippets" { paths.push("docs/_snippets/$name"); paths.push("_snippets/$name") }
     paths
 }
@@ -285,6 +303,7 @@ priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut b
             file=candidate.clone()
             break
         }
+        if n==0 && file!="" && item.area=="includes" { item.empty_file() }
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())

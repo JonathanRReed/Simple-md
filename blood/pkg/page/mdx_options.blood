@@ -1,0 +1,142 @@
+namespace page
+
+// Only complete arrays and objects. Calls and spreads stay with the
+// unavailable component. No installation or command is ever attempted.
+priv fn placement_groups(raw: str) -> str {
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"paths",std.bytes.of_str(raw))
+    let count=std.num.parse_u64(fields.lookup(":paths") ?? "") ?? { return "" }
+    if count>32 { return "" }
+    let result=""
+    for i in 0..count {
+        let n=std.num.parse_u64(fields.lookup(":paths.$i") ?? "") ?? { return "" }
+        if n==0 || n>16 { return "" }
+        if i>0 { result.push(" · ") }
+        for j in 0..n {
+            let part=fields.get_view("paths.$i.$j") ?? { return "" }
+            if part=="" { return "" }
+            if j>0 { result.push(" / ") }
+            result.push(part)
+        }
+    }
+    result
+}
+
+priv fn manager_commands(raw: str) -> str {
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"commands",std.bytes.of_str(raw))
+    let text=""
+    let n=0u64
+    for manager in ["npm","yarn","pnpm","bun"] {
+        if fields.get_view("commands.$manager") is .Some(command) {
+            if text!="" { text.push("\n") }
+            text.push(command)
+            n+=1
+        }
+    }
+    if n==fields.len() { text } else { "" }
+}
+
+priv fn runtime_options(raw: str) -> str {
+    let fields: Map<str,str>=Map.new()
+    read_data(mut fields,"mode",std.bytes.of_str(raw))
+    if fields.len()!=3 { return "" }
+    let text=""
+    for (key,title) in [("rnRuntime","React Native"),("uiRuntime","UI"),("workerRuntime","Worker")] {
+        let value=fields.get_view("mode.$key") ?? { return "" }
+        if value!="true" && value!="false" { return "" }
+        if text!="" { text.push(", ") }
+        text.push("$title $value")
+    }
+    text
+}
+
+fn Caption.option(mut c: Caption,name: str,key: str,raw: str) -> u32 {
+    if raw.len()>16384 { return 0 }
+    let label=""
+    let flag=0u32
+    if name=="PlatformTable" && (key=="native" || key=="web") && (raw=="true" || raw=="false") {
+        label=if key=="native" { "Native $raw" } else { "Web $raw" }
+        flag=if key=="native" { 1 } else { 2 }
+    } else if name=="CallTable" && (key=="bundleMode" || key=="noBundleMode") {
+        let text=runtime_options(raw)
+        if text=="" { return 0 }
+        label=if key=="bundleMode" { "With bundling · $text" } else { "Without bundling · $text" }
+        flag=if key=="bundleMode" { 1 } else { 2 }
+    } else if name=="Placement" && key=="groups" {
+        label=placement_groups(raw)
+        if label!="" { c.preview="Placement" }
+    } else if name=="PackageManagers" && key=="command" {
+        c.excerpt=manager_commands(raw)
+        if c.excerpt!="" { c.preview="Install" }
+    } else if (name=="InstallCommand" && (key=="npm" || key=="shadcn" || key=="expo")) || (name=="ExampleCard" && key=="technologies") {
+        let items=tab_items(std.bytes.of_str(raw))
+        if items.is_empty() { return 0 }
+        if name=="ExampleCard" {
+            for item in items { c.credits.push(" · $item") }
+        } else {
+            c.preview="Install"
+            label=key.clone()
+            for item in items { label.push(" $item") }
+        }
+    }
+    if label!="" {
+        if c.hint!="" { c.hint.push(" · ") }
+        c.hint.push(label)
+    }
+    flag
+}
+
+// Only display the basename or host. A video identifier never becomes a URL.
+fn media_name(value: str) -> str {
+    let host=site_host(value)
+    if host!="" {
+        for prefix in ["https://www.youtube.com/embed/","https://youtube.com/embed/","https://youtu.be/","https://www.youtube-nocookie.com/embed/"] {
+            if !value.starts_with(prefix) { continue }
+            let i=prefix.len()
+            while i<value.len() {
+                let b=value.byte(i)
+                if (b<'A' || b>'Z') && (b<'a' || b>'z') && (b<'0' || b>'9') && b!='_' && b!='-' { break }
+                i+=1
+            }
+            if i>prefix.len() && i-prefix.len()<=64 { return "YouTube · ${value[prefix.len()..i]}" }
+        }
+        return host
+    }
+    if value.contains(":") || value.contains("?") || value.contains("#") || value.contains("\\") || value.starts_with("//") { return "" }
+    let parts=value.split("/")
+    if parts.is_empty() { "" } else { short(parts[parts.len()-1],64) }
+}
+
+fn theme_asset(path: str) -> bool {
+    if path.len()<2 || path.len()>2048 || !path.starts_with("/") || path.byte(1)=='.' || !relative_asset(path[1..path.len()]) { return false }
+    // This is one URL, never a list of candidates or a density descriptor.
+    for b in std.bytes.of_str(path) { if b<=32 || b==',' || b==127 { return false } }
+    true
+}
+
+/// Match the complete literal pair. The optional wrapper is syntax only.
+fn theme_pair(raw: str) -> Option<(str,str)> {
+    if raw.len()>8192 { return .None }
+    let d=std.bytes.of_str(raw)
+    let i=0u64
+    if !take_byte(d,mut i,'{') { return .None }
+    let light=""
+    let dark=""
+    for j in 0..2 {
+        if j>0 && !take_byte(d,mut i,',') { return .None }
+        let key=word(d,mut i)
+        if !take_byte(d,mut i,':') { return .None }
+        let wrapper=word(d,mut i)
+        if wrapper!="" && (wrapper!="useBaseUrl" || !take_byte(d,mut i,'(')) { return .None }
+        space(d,mut i)
+        if i>=d.len() || (d[i]!=39 && d[i]!=34) { return .None }
+        let path=quoted_data(d,mut i) ?? { return .None }
+        if !theme_asset(path) || (wrapper!="" && !take_byte(d,mut i,')')) { return .None }
+        if key=="light" { light=path.clone() }
+        if key=="dark" { dark=path.clone() }
+    }
+    let _=take_byte(d,mut i,',')
+    if !take_byte(d,mut i,'}') || i!=d.len() || light=="" || dark=="" { return .None }
+    .Some((move light,move dark))
+}

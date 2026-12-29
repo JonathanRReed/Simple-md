@@ -1,0 +1,220 @@
+namespace page
+
+test "MDX record tables show literal models and parameter descriptions in order" {
+    let raw="<ProviderModelsTable models={[{model:'Valley',imageInput:true,toolUsage:false,inputCost:0.25},{model:'Hill',imageInput:false,toolUsage:true,inputCost:1.1}]} />\n\n<ParametersTable type='Booking' parameters={[{name:'date',type:'string',description:'The local day',default:'today'}]} />"
+    let s=page_words(raw,true)?
+    assert s.contains("Valley") && s.contains("Hill") && s.contains("0.25") && s.contains("false")
+    assert s.contains("Booking") && s.contains("date") && s.contains("The local day") && s.contains("today")
+    assert !s.contains("unavailable")
+    for bad in ["[{model:'PARTIAL',other:1}]","[{model:'PARTIAL',inputCost:price()}]","[{model:'PARTIAL'}, {type:'missing identity'}]"] {
+        let label=page_words("<ProviderModelsTable models={$bad} />",true)?
+        assert !label.contains("PARTIAL") && label.contains("unavailable")
+    }
+}
+
+test "MDX link rows and guide cards keep the written destination and description" {
+    let raw="<LinkRow href='/plan' title='Plan' desc='Visit in May' />\n\n<QuickstartCard name='Tours' link='https://example.org/tour' image='/img/tour.png' />\n\n<ORCard title='North' url='/north' description='Take a bus' />\n\n<CourseVideoBanner title='Hike' href='https://example.org/hike' />\n\n<ViewContractCodeButton name='Route' link='https://example.org/code' />"
+    let s=page_words(raw,true)?
+    assert s.contains("Plan") && s.contains("Visit in May") && s.contains("Tours") && s.contains("North") && s.contains("Take a bus") && s.contains("Hike") && s.contains("Route")
+    assert !s.contains("unavailable")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let links: Vec<str>=[]
+    for f in c.frames {
+        if c.captions.get_view(f.start) is .Some(label) {
+            if label.href!="" { links.push(label.href.clone()) }
+            for item in label.choices { links.push(item.href.clone()) }
+        }
+    }
+    assert links.len()==5 && links[0]=="/plan" && links[1]=="https://example.org/tour" && links[2]=="/north"
+    assert links[3]=="https://example.org/hike" && links[4]=="https://example.org/code"
+    let unknown=page_words("<ViewContractCodeButton link={run()} />",true)?
+    assert unknown.contains("unavailable") && !unknown.contains("run()")
+}
+
+test "MDX site documentation aliases stay inside the named Markdown roots" {
+    let raw="import One from '@site/docs/guide.mdx'\nimport Two from '@/components/Note.mdx'\nimport Bad from '@site/docs/../other.mdx'\nimport Script from '@/components/app.js'\n\n<One />\n\n<Two />\n\n<Bad />\n\n<Script />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2 && c.includes[0].file=="/docs/guide.mdx" && c.includes[1].file=="/src/components/Note.mdx"
+}
+
+test "MDX imported fences keep one code block across layout slices" {
+    let body="const x = <Tag value={42} />\n".repeat(160)
+    let raw="```tsx title='unit.tsx'\n$body```\n\nAfter."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let s=read.excerpt(tree,doc.text(),"")
+    let start=0u64
+    let finish=0u64
+    let parts=0u64
+    let code=""
+    for piece in s.pieces {
+        if piece.part is .Code { first,last,.. } {
+            if first { start+=1 }
+            if last { finish+=1 }
+            parts+=1
+            code.push(s.plain(piece.from,piece.to))
+        }
+    }
+    assert parts>1 && start==1 && finish==1
+    assert code==body.trim() && s.plain(0,s.here()).contains(body.trim())
+}
+
+test "MDX inactive examples identify the media and keep titles and children" {
+    let raw="<YouTube id='Guide123' title='Booking' />\n\n<iframe src='https://media.example.org/show?query=private' title='Stage'></iframe>\n\n<InteractiveExample label='Try this' component={run()} />\n\n<SandpackEmbed>Read **before** boarding.</SandpackEmbed>\n\n<Video src='/movies/walk.mp4' caption='Go here' />\n\n<TravelTimeGrid label='Summer' />"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        for word in ["YouTube video","Guide123","Booking","media.example.org","Stage","Interactive example","Try this","Read before boarding.","walk.mp4","Go here","Travel time grid","Summer","unavailable"] {
+            assert s.contains(word)
+        }
+        assert !s.contains("private") && !s.contains("run()") && !s.contains("TravelTimeGrid")
+    }
+}
+
+test "MDX live fence labels keep the original example intact" {
+    let raw="```tsx live\n<Demo />\n```\n\n```js title='A live example'\nhello()\n```"
+    let s=page_words(raw,true)?
+    assert s.contains("Interactive example") && s.contains("<Demo />") && s.contains("hello()")
+    assert !page_words("```tsx live=false\ncall()\n```",true)?.contains("Interactive example")
+    assert !page_words("```tsx title='A live example'\ncall()\n```",true)?.contains("Interactive example")
+}
+
+test "MDX heading suffixes stop at the physical line before a list or quote" {
+    let raw="## Answer \\{#answer\\}\n\n1. First\n2. Second\n\n## Next \\{#next}\n\n> Quoted\n\n## Literal \\{#not-an-anchor\\} in prose"
+    let s=page_words(raw,true)?
+    assert s.contains("Answer #answer") && s.contains("Next #next") && s.contains("{#not-an-anchor} in prose")
+    assert s.contains("First") && s.contains("Second") && s.contains("Quoted")
+}
+
+test "MDX imported demo previews identify static contents without losing the source map" {
+    let raw="import Demo from './panel.mdx'\n\n<Demo />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let facts=Facts.new()
+    facts.components=components(tree,doc.text())
+    let at=facts.components.includes[0].at
+    let child=Shown.new()
+    child.add("Departure time",0,0,Look { to:0,bits:0 })
+    child.pieces.push(Piece { part:.Text,from:0,to:child.here() })
+    facts.components.includes[0].preview=.Some(move child)
+    let s=included(facts,at) ?? { assert false; return }
+    assert s.plain(0,s.here()).contains("Interactive example · static preview\nDeparture time")
+    assert s.map.len()==1 && s.map[0].from==at && s.map[0].len==8
+}
+
+test "MDX support tables keep both positive and negative literal entries" {
+    let raw="<PlatformTable native={true} web={false} />\n\n<CallTable bundleMode={{rnRuntime:true,uiRuntime:false,workerRuntime:true}} noBundleMode={{rnRuntime:false,uiRuntime:true,workerRuntime:false}} />"
+    let s=page_words(raw,true)?
+    for text in ["Native true","Web false","With bundling","Without bundling","React Native true","UI false","Worker false"] { assert s.contains(text) }
+    assert !s.contains("unavailable")
+    let dynamic=page_words("<PlatformTable native={true} web={pick()} />",true)?
+    assert dynamic.contains("unavailable") && !dynamic.contains("pick()")
+}
+
+test "MDX literal commands and nested placement paths remain in document order" {
+    let raw="<Placement groups={[[ 'app','deploy' ],[ 'server','start' ]]} />\n\n<PackageManagers command={{npm:'npm i map',yarn:'yarn add map'}} />\n\n<InstallCommand npm={['@city/map','path']} />"
+    let s=page_words(raw,true)?
+    assert s.contains("app / deploy") && s.contains("server / start")
+    assert s.contains("npm i map") && s.contains("yarn add map") && s.contains("@city/map") && s.contains("path")
+    assert !s.contains("unavailable")
+    let bad=page_words("<PackageManagers command={{npm:'PARTIAL',yarn:run()}} />",true)?
+    assert bad.contains("unavailable") && !bad.contains("PARTIAL")
+}
+
+test "MDX named examples retain level and technology labels without inferring links" {
+    let raw="<ExampleCard example={{title:'Arrival',slug:'car',advanced:true}} technologies={['Swift','Kotlin']} />"
+    let s=page_words(raw,true)?
+    assert s.contains("Arrival") && s.contains("Advanced") && s.contains("Swift") && s.contains("Kotlin") && !s.contains("car/")
+}
+
+test "MDX partial paths stay literal and distinguish unresolved substitutions" {
+    let raw="<\u{24}Partial path='setup.mdx' />\n\n<Partial path='notice.md' variables={{name:'A'}} />\n\n<Partial path='../private.md' />\n\n<Partial path='build.js' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==2 && c.includes[0].file=="/_partials/setup.mdx"
+    assert c.includes[1].area=="original" && c.includes[1].file=="/_partials/notice.md"
+}
+
+test "MDX media summaries retain a child filename, a title and a safe video identifier" {
+    let raw="<video controls aria-label='Line map'>\n<source src='/videos/route-demo.mp4' type='video/mp4' />\nAlternative text\n</video>\n\n<video><source src={require('@site/static/video/boarding.mp4').default} /></video>\n\n<iframe src='https://www.youtube.com/embed/abc_123-xyz?tracking=discard' />\n\n<video><source src={fetchLink()} /></video>"
+    let s=page_words(raw,true)?
+    assert s.contains("Line map") && s.contains("route-demo.mp4") && s.contains("Alternative text")
+    assert s.contains("boarding.mp4") && s.contains("YouTube video") && s.contains("abc_123-xyz")
+    assert !s.contains("discard") && !s.contains("require(") && !s.contains("fetchLink")
+}
+
+test "MDX multiline comments and tags cannot spill trailing pieces into prose" {
+    let raw="Before.\n\n{/*\nHidden opening\n\nHidden closing.\n*/}\n\nKeep one.\n\n<Code code={`first()\n\nsecond()`} />\n\nKeep two.\n\nexport const page = async () => {\n  const a = 1\n\n  return hidden(a)\n}\n\nKeep three."
+    let s=page_words(raw,false)?
+    assert !s.contains("Hidden") && !s.contains("*/}") && !s.contains("hidden(") && !s.contains("`}")
+    for word in ["Before.","Keep one.","first()","second()","Keep two.","Keep three."] { assert s.contains(word) }
+    let escaped=page_words("```mdx\n{/* example\n\nliteral */}\n```\n\nOutside.",true)?
+    assert escaped.contains("{/* example") && escaped.contains("literal */}") && escaped.contains("Outside.")
+}
+
+test "MDX prose starting with export cannot absorb the next fenced example" {
+    let raw="Now prepare the example and\nexport your handler as the **default export**. It's a module.\n\nKeep this.\n\n```ts\nimport { send } from 'post'\n\nconst a = { run: send }\n```\n\nAfter."
+    let s=page_words(raw,true)?
+    assert s.contains("default export") && s.contains("Keep this.") && s.contains("run: send") && s.contains("After.")
+}
+
+test "MDX light and dark image alternatives require complete local literals" {
+    let raw="<Image srcLight='/img/white.png' srcDark='/img/black.png' alt='Map' />\n\n<Image src={{light:'/img/l.png',dark:'/img/d.png'}} />\n\n<ThemedImage sources={{ dark: useBaseUrl('/img/night.png'), light: useBaseUrl('/img/day.png'), }} />\n\n<Image src={{light:'/img/a.png',dark:fetchPicture()}} />\n\n<Image src={{light:'//remote/a',dark:'/img/b.png'}} />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("trip.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let paths: Vec<str>=[]
+    for f in c.frames {
+        if c.captions.get_view(f.start) is .Some(label) && label.image!="" {
+            let r=new_reader(markdown.Options.for_path("trip.mdx"))
+            mdx_image(mut r,doc.text().bytes(f.start,f.body),label,f.start,f.body-f.start)
+            let .Picture { address,sources,.. }=r.out.items[0].thing else { assert false; return }
+            paths.push(picture_choice(sources,address,false,500.0,500.0))
+            paths.push(picture_choice(sources,address,true,500.0,500.0))
+        }
+    }
+    assert paths.len()==6
+    assert paths[0]=="/img/white.png" && paths[1]=="/img/black.png"
+    assert paths[2]=="/img/l.png" && paths[3]=="/img/d.png"
+    assert paths[4]=="/img/day.png" && paths[5]=="/img/night.png"
+}
+
+test "MDX nested property tables keep children beside the owning record" {
+    let raw="<PropertiesTable content={[{name:'stops',type:'Stop[]',description:'Station list',properties:[{type:'Stop',parameters:[{name:'city',type:'string',description:'Where to board'},{name:'fare',type:'number',isOptional:true}]}]},{name:'later',type:'boolean'}]} />"
+    let s=page_words(raw,true)?
+    assert s.contains("Station list") && s.contains("stops / Stop / city") && s.contains("Where to board")
+    assert s.contains("stops / Stop / fare") && s.contains("later") && !s.contains("unavailable")
+    let unknown=page_words("<PropertiesTable content={[{name:'PARTIAL',properties:[{type:'Parent',parameters:[{name:'child',unknown:3}]}]}]} />",true)?
+    assert unknown.contains("unavailable") && !unknown.contains("PARTIAL")
+}
+
+test "MDX icon labels identify the symbol and stay inside the enclosing link" {
+    let raw="<Icon name='rocket' label='Launch' />\n\n<Icon icon='home' aria-label='Go home' />\n\n<a href='https://example.org/more'><BiInfoCircle /></a>"
+    let s=page_words(raw,true)?
+    for word in ["rocket","Launch","home","Go home","Info"] { assert s.contains(word) }
+    assert !s.contains("unavailable")
+    let unresolved=page_words("<Icon name={findIcon()} label='Choose' />",true)?
+    assert unresolved.contains("Choose") && unresolved.contains("unavailable") && !unresolved.contains("findIcon")
+}
+
+test "MDX fallback for a local component keeps its exact import name" {
+    let s=page_words("import StateDemo from './state.tsx'\n\n<StateDemo />\n\n<TravelTimeGrid />",true)?
+    assert s.contains("StateDemo unavailable") && s.contains("Travel time grid unavailable")
+}

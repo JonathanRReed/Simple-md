@@ -138,3 +138,18 @@ test "MDX screenshot descriptions survive when the site generates the picture" {
     let s=page_words("<Screenshot story='City/Routes' alt='Train lines' />",true)?
     assert s.contains("Train lines") && s.contains("unavailable")
 }
+
+test "MDX picture aliases and base URL arguments stay literal" {
+    let raw="import Moon from '@site/static/images/moon.png'\nimport Secret from '@site/static/../other.png'\n\n<Image img={Moon} alt='Night' />\n\n<img src={useBaseUrl('/img/sun.png')} />\n\n<Image img={Secret} />\n\n<img src={useBaseUrl('//host/img/sun.png')} />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.pictures.lookup("Moon")==.Some("/images/moon.png") && !c.pictures.contains("Secret")
+    let addresses: Vec<str>=[]
+    for f in c.frames {
+        if c.captions.get_view(f.start) is .Some(label) && label.image!="" { addresses.push(label.image.clone()) }
+    }
+    assert addresses.len()==2 && addresses[0]=="/images/moon.png" && addresses[1]=="/img/sun.png"
+}

@@ -46,7 +46,8 @@ fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<Card
 
 /// Shift all offsets together, including the ranges in table cells.
 fn Shown.append_leaf(mut out: Shown,move child: Shown,at: u64,key: u64,card: u64,indent: u32,mark: str) {
-    if !out.pieces.is_empty() { out.add("\n",at,0,Look { to:0,bits:0 }) }
+    let continuation=!child.pieces.is_empty() && child.pieces[0].part is .Code { first:false,.. }
+    if !out.pieces.is_empty() && !continuation { out.add("\n",at,0,Look { to:0,bits:0 }) }
     let base=out.here()
     let links=out.links.len().to_u32()
     out.text.push_bytes(child.text.view_of())
