@@ -117,6 +117,10 @@ with tempfile.TemporaryDirectory() as tmp:
         for p in streams: p.stdin.close()
         done.touch()
         for p in streams: assert b"show without activation" in finished(p)
+        # These streams ended and nobody closed them, so each left its text as a recovery draft.
+        left=list((root/".drafts").glob("draft-*.smd"))
+        assert len(left)==4,left
+        for draft in left: draft.unlink()
         idle=start("idle",["reader-idle","feed 4 0","menu 101","quit?"],"--follow","-")
         idle.stdin.write(b"Open")
         idle.stdin.flush()

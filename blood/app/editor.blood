@@ -147,14 +147,21 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
     }
 }
 
-/// A finished stream exists nowhere else. Give it a recovery draft before the
-/// close goes on, so it gets the same question as any other unsaved note.
+/// A finished stream exists nowhere else, so it becomes an unsaved note with a recovery draft.
+fn Pane.keep_stream(mut p: Pane, o: Office, mut papers: Vec<Paper>)
+    needs { ui.WindowHost, Mac, store.Disk, page.Shaper } fails { store.Problem } {
+    p.locked = false
+    p.begin_edit(o, mut papers)?
+    p.editor.edited = true
+}
+
+/// The draft could not be made at the end of the stream. Try again before the
+/// close goes on, so the text gets the same question as any other unsaved note.
 priv fn Pane.protect_stream(mut p: Pane, mut o: Office, mut papers: Vec<Paper>) -> bool
     needs { ui.WindowHost, Mac, store.Disk, page.Shaper } {
     p.stdin_recoverable = false
-    p.locked = false
     let failed: Option<store.Problem> = .None
-    p.begin_edit(o, mut papers) catch { e => failed = .Some(e) }
+    p.keep_stream(o, mut papers) catch { e => failed = .Some(e) }
     if failed is .Some(e) {
         p.tell("${session.reason(e)} This text has no recovery copy. Close again to discard it.")
         p.closing = false

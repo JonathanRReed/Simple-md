@@ -59,19 +59,21 @@ fn Feed.read(mut f: Feed) needs { Mac } {
     }
 }
 
-fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost,page.Shaper } {
+fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost,page.Shaper,store.Disk } {
     let id=d.office.feed.pane
     if id==0 { return }
     let k=d.pane_of(id,0) ?? { Mac.stream_done(0); d.office.feed=Feed {}; return }
     let i=paper_of(papers,id) ?? { return }
-    if d.panes[k].stdin_name=="" || !papers[i].writing.is_empty() ||
-        !d.office.feed.owns(d.panes[k].id,d.panes[k].host,d.panes[k].revision) {
+    if d.panes[k].stdin_name=="" || !papers[i].writing.is_empty() {
         Mac.stream_done(0)
         d.office.feed=Feed {}
         return
     }
     let f=std.mem.replace(mut d.office.feed,Feed {})
-    f.read()
+    // A tab that moved to another window, or shows another page, gets no more text.
+    // What came so far ends like any stream.
+    let moved=!f.owns(d.panes[k].id,d.panes[k].host,d.panes[k].revision)
+    if !moved { f.read() }
     let now=ui.WindowHost.now_ns()
     if f.shown!=f.bytes.len() && (f.done || now>=f.next) {
         f.next=now+125_000_000
@@ -103,13 +105,18 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
         Mac.stream_done(if f.error!="" { 1 } else { 0 })
         f.pane=0
         f.bytes.clear()
-        // Also after an error, the text that did arrive is the only copy.
+        // Also after an error, the text that did arrive is the only copy. No later
+        // moment is sure to come before a crash, so it gets its draft now.
         d.panes[k].stdin_recoverable = papers[i].content().len() > 0
         d.panes[k].editor.edited = d.panes[k].stdin_recoverable
+        d.panes[k].locked = false
         d.panes[k].tab_changed = true
         d.panes[k].dirty = true
-        if f.error!="" { d.panes[k].tell(f.error) }
-        else { d.panes[k].locked = false }
+        let told=if moved { "The stream stopped here." } else { f.error.clone() }
+        if d.panes[k].stdin_recoverable {
+            d.panes[k].keep_stream(d.office,mut papers) catch { e => told="${session.reason(e)} This text has no recovery copy." }
+        }
+        if told!="" { d.panes[k].tell(told) }
     }
     d.office.feed=move f
 }

@@ -191,9 +191,10 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # ------------------------------------------------------------------
     # 3. CLI-42, CLI-43, CLI-88, SAVE-89, CLI-146: Active --follow - stream
-    #    is read-only and excluded from recovery; EOF unlocks without writing
-    #    a journal on EOF alone; post-EOF edits checkpoint & recover; stream
-    #    can be saved after EOF.
+    #    is read-only and excluded from recovery; EOF unlocks it and writes its
+    #    recovery draft at once, because no later edit is sure to come before a
+    #    crash (the old app waited for that edit); post-EOF edits checkpoint &
+    #    recover; stream can be saved after EOF.
     # ------------------------------------------------------------------
     d3 = root / "follow_stream"
     d3.mkdir()
@@ -202,7 +203,7 @@ with tempfile.TemporaryDirectory() as tmp:
     h3 = d3 / "home"
     h3.mkdir()
     (h3 / "config").write_text("autosave = false\n")
-    # First verify active stream and EOF alone write ZERO recovery drafts (CLI-42, CLI-88, CLI-146)
+    # First verify that an active stream writes ZERO recovery drafts and that EOF alone writes one (CLI-42, CLI-88, CLI-146)
     g3a = d3 / "guard3a"
     g3a.mkdir()
     h3a = d3 / "home3a"
@@ -235,8 +236,9 @@ with tempfile.TemporaryDirectory() as tmp:
         p.stdin.close()
         done3a.touch()
         assert p.wait(timeout=15) == 0, p.stderr.read().decode("utf-8", "replace")
-    # EOF alone must NOT request a journal write (CLI-88)!
-    assert not list((g3a / ".drafts").glob("draft-*.smd")) if (g3a / ".drafts").exists() else True
+    # The finished text has one draft, and it comes back whole.
+    assert len(list((g3a / ".drafts").glob("draft-*.smd"))) == 1
+    run_drive(d3, ["reader-idle", "source-bytes Alpha␊␊Omega", "edited 1"], home=h3a, guard=g3a)
 
     # Now verify post-EOF editing + saving (CLI-43)
     saved_stream = g3 / "stream-saved.md"
@@ -297,7 +299,7 @@ with tempfile.TemporaryDirectory() as tmp:
         guard=g3b,
     )
     assert out3b.read_bytes() == b"StreamEnd!"
-    print("CLI-42, CLI-43, CLI-88, SAVE-89 & CLI-146 passed: active stream excluded, EOF unlocks without journal write, post-EOF edits recover & save.", flush=True)
+    print("CLI-42, CLI-43, CLI-88, SAVE-89 & CLI-146 passed: active stream excluded, EOF unlocks and writes a recovery draft, post-EOF edits recover & save.", flush=True)
 
     # ------------------------------------------------------------------
     # 4. CLI-17, TAB-70, TAB-73, TAB-90, OPEN-02: CLI missing-file bound
