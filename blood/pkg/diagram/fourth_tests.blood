@@ -91,3 +91,11 @@ test "diagram.refuse missing groups and connections to hidden steps" {
     assert(example("agentflow-beta\nA[Prepare]\nB@{ view: \"collapsed\" }").line>0)
     assert(example("agentflow-beta\nflow F\nA[Prepare]\nend\nF@{ view: \"collapsed\" }\nA --> B").line>0)
 }
+
+test "diagram.outline metadata stays separate from parent indices" {
+    let tree = example("---\nconfig:\n  treeView:\n    showIcons: true\n---\ntreeView-beta\n├── root/\n│   ├── edit.ts :::highlight icon(ts) ## editor\n│   └── view.ts")
+    assert(tree.error.is_empty() && tree.items[2].target=="0")
+    assert((tree.scene.labels.filter { l => l.text=="editor" }).len()==1)
+    let d = example("ishikawa\nDelay\nSchedule\n  Change\n    Meeting\n      Overrun\n  Traffic")
+    assert(d.error.is_empty() && d.items[4].target=="3" && d.items[5].target=="1")
+}
