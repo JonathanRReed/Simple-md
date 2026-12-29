@@ -10,7 +10,7 @@ priv fn reset_note(mut p: Pane,mut s: session.Session,raw: str)
 priv fn output_field(raw: str) -> str { raw.replace("\r","␍").replace("\n","␊") }
 
 fn modal_trial(mut p: Pane,mut s: session.Session,mut o: Office,args: str)
-    needs {ui.WindowHost,ui.MacTextHost,Mac,store.Disk,page.Shaper,std.sys.Stdio} {
+    needs {ui.WindowHost,ui.MacTextHost,Mac,store.Disk,store.Native,page.Shaper,std.sys.Stdio} {
     let parts=args.split("␟")
     let raw=parts[0].replace("␍","\r").replace("␊","\n")
     reset_note(mut p,mut s,raw)
@@ -46,7 +46,7 @@ priv fn point(raw: str,mut seed: u64) -> u64 {
 }
 
 fn transactions(mut p: Pane,mut s: session.Session,mut o: Office,args: str)
-    needs {ui.WindowHost,ui.MacTextHost,Mac,store.Disk,page.Shaper,std.sys.Stdio} {
+    needs {ui.WindowHost,ui.MacTextHost,Mac,store.Disk,store.Native,page.Shaper,std.sys.Stdio} {
     let (arg,other)=cut(args,32)
     let seed=std.num.parse_u64(arg) ?? 1
     let count=std.num.parse_u64(other) ?? 1

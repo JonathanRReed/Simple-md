@@ -11,7 +11,7 @@ priv fn samples(label: str, mut list: Vec<u64>) needs { std.sys.Stdio } {
 }
 
 fn measure_editor(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, mode: str)
-    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, store.Native, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let d = std.hot.box_take<Desk>(id)
     let host = d.panes[0].host
     assert d.office.headless && d.panes[0].editor.client != 0 && papers[0].writing.len() == 1
@@ -193,7 +193,7 @@ priv fn tape(t: markdown.Tree) -> Vec<markdown.Token> {
 }
 
 priv fn random_loop(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, io: session.Pool, seed: u64, count: u64)
-    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs, std.sys.Stdio } {
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, store.Native, page.Shaper, std.sys.Fs, std.sys.Stdio } {
     let state = seed
     let hist: Vec<str> = [""]
     let step = 0u64
