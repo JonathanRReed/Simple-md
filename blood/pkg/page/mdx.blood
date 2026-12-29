@@ -113,7 +113,7 @@ priv fn preview_name(name: str) -> str {
     match name {
         "ExampleTabs" | "Example" | "SnackInline" => "Example"
         "ComponentPreview" | "LivePreview" | "Demo" => "Preview"
-        "ExampleCode" | "ComponentSource" => "Source"
+        "ExampleCode" | "ComponentSource" | "Code" | "CodeBlock" => "Source"
         "Explorer" | "Playground" | "RulePlaygroundLink" => "Playground"
         "PropTable" | "PropsTable" | "APIPropsTable" => "Properties"
         "APISection" | "ApiTable" => "API reference"
@@ -138,6 +138,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
     c.preview=preview_name(r.name)
     let key = ""
     let api=r.name=="APIMethod"
+    let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
     let field = api || r.name=="ParamField" || r.name=="ResponseField"
     let name = ""
     let kind = ""
@@ -148,8 +149,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         if mark.kind=="expression" {
             c.extra=true
             let raw=std.text.from_utf8_lossy(d[mark.start+1..mark.end-1]).trim()
-            if key=="code" && (r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet") {
+            if key=="code" && code_prop {
                 if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
+                else if raw.len()<=16384 && raw.starts_with("\"") {
+                    let snippet: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
+                    if snippet is .Some(text) { c.excerpt=text.clone() }
+                } else { c.excerpt=scalar(raw,false) }
             }
             if key=="set:html" && r.name=="Fragment" && raw.len()<=16384 && raw.starts_with("\"") {
                 let code: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
@@ -183,6 +188,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             }
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
+            if key=="code" && code_prop { c.excerpt=value.clone() }
             if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }

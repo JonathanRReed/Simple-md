@@ -291,7 +291,11 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
             }
             if kind==markdown.MDX_TAG && (d.starts_with("</") || d==std.bytes.of_str("<>")) { return }
             fill_gap(mut r,"x")
-            if kind==markdown.MDX_EXPRESSION && d.len()>2 && d.len()<=8194 {
+            if kind==markdown.MDX_EXPRESSION && d.len()>8194 {
+                r.out.add("Expression",t.from,d.len(),Look { to:0,bits:CAPTION | MUTED })
+                return
+            }
+            if kind==markdown.MDX_EXPRESSION && d.len()>2 {
                 let key=std.text.from_utf8_lossy(d[1..d.len()-1]).trim()
                 let mapped=key.contains(".map") || key.contains(". map")
                 let value: Option<str>=if mapped { mapped_text(facts.components.values,std.bytes.of_str(key)) }
@@ -893,7 +897,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
     let unknown=!label.wrapper && !pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
     let at = r.out.here()
-    if label.excerpt!="" {
+    if label.excerpt!="" && label.preview=="" {
         r.out.add(label.excerpt,t.from,d.len(),Look { to:0,bits:CODE })
         return true
     }
@@ -984,6 +988,11 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
             if value!="" { r.out.add(value,start,stop-start,Look { to:0,bits,link }) }
             else { r.out.add("Expression",start,stop-start,Look { to:0,bits:CAPTION | MUTED }) }
         } else { r.out.add(raw,start,stop-start,Look { to:0,bits,link }) }
+    }
+    if label.excerpt!="" {
+        if !ends_open(r) { break_line(mut r,t.to,0) }
+        r.out.add(label.excerpt,t.to,0,Look { to:0,bits:CODE })
+        return true
     }
     if label.image!="" {
         if !ends_open(r) { break_line(mut r,t.to-1,0) }

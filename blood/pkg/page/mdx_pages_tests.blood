@@ -131,3 +131,16 @@ test "MDX pages expose nested static tabs and keep the heading on each accordion
     let s=page_words(raw,true)?
     assert s.contains("Open me") && s.contains("East") && s.contains("West") && !s.contains("AccordionGroup")
 }
+
+test "MDX pages show a literal playground snippet as inert code and never evaluate its expression" {
+    let raw="<RulePlaygroundLink rule='paths' language='js' code={\"let route = \\\"<demo>\\\";\\nnext();\"} />\n\n<CodeBlock code={run()} />"
+    let s=page_words(raw,false)?
+    assert s.contains("Playground · paths") && s.contains("let route = \"<demo>\";\nnext();")
+    assert !s.contains("run()")
+}
+
+test "MDX pages bound long generated expressions without dumping their source" {
+    let raw="Start {run('${"x".repeat(9000)}')} End"
+    let s=page_words(raw,false)?
+    assert s.contains("Start") && s.contains("End") && s.contains("Expression") && s.len()<100
+}
