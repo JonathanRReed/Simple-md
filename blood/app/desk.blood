@@ -770,7 +770,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.sidebar = if p.picker.kind==TAB_LIST { d.office.settings.prefs.tab_width.to_f32() } else { d.office.settings.sidebar }
             if p.picker.docked { p.picker.width = p.sidebar }
         }
-        if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
+        if p.selected && p.ready && (p.editor.client == 0 || p.editor.live || p.editor.split) && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
         if p.import_offer!=import_offer { p.import_offer=import_offer.clone(); p.dirty=true }
         if p.offer!=offer { p.offer=offer; p.dirty=true }
@@ -852,14 +852,16 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 Mac.announce(p.host,p.toast,0)
             }
         }
+        let loading = p.checking && !p.ready && p.words.0 == ""
         let folder=p.ready && !p.part && p.path!="" && p.editor.authorized && d.office.settings.prefs.folders &&
             !p.picker.docked && !p.outline.open
         if folder!=p.folder_button { p.folder_button=folder; p.dirty=true }
-        if visible && !d.office.headless && (returning || p.dirty || p.needs_fit) {
+        if !loading && visible && !d.office.headless && (returning || p.dirty || p.needs_fit) {
             let mode=if p.editor.client==0 { 0u32 } else if p.editor.live { 1 } else if p.editor.split { 2 } else { 3 }
             Mac.toolbar(p.host,mode,if !p.locked && (p.editor.client!=0 || p.can_edit_reading(d.office)) { 1 } else { 0 },(if !p.ready { 0u32 } else if p.theme.family==3 { 3 } else { 1 }) | (if folder { 4u32 } else { 0 }))
         }
         if visible && (returning || p.dirty) {
+            if loading { continue }
             let _ = p.frame(papers, at)
             if p.ready && (p.editor.client==0 || p.editor.live || p.editor.split) {
                 if p.page.chosen() is .Some(_) {
@@ -896,15 +898,18 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
 }
 
 fn Desk.update_menus(mut d: Desk) needs { Mac } {
-    let state = d.state()
     let first = d.office.menu.theme == 9 && !d.office.headless && !d.panes.is_empty()
-    if first {
-        build_menus(d.office.logs != "")
-        for pane in mut d.panes { pane.dirty=true }
+    let loading = !first && (if d.pane_of(0, Mac.key()) is .Some(k) { d.panes[k].checking && !d.panes[k].ready && d.panes[k].words.0 == "" } else { false })
+    if !loading {
+        let state = d.state()
+        if first {
+            build_menus(d.office.logs != "")
+            for pane in mut d.panes { pane.dirty=true }
+        }
+        if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
+        if !d.office.background { d.office.menu = state }
+        if first { d.office.list_recent() }
     }
-    if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
-    if !d.office.background { d.office.menu = state }
-    if first { d.office.list_recent() }
     let prefs=d.office.settings.prefs
     let handler:view Associations=d.office.associations
     let status=if handler.md==.Unknown { 0u32 } else if handler.md==.ThisApp { 1u32 }
