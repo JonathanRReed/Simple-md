@@ -107,7 +107,7 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
         let file=store.open(path) catch { _ => { return .Failed("Could not open this image.") } }
         if !allowed(o,file.resolved) { return .Failed("Could not open this image.") }
         let parts=name_of(file.resolved).split(".")
-        if parts.len()<2 { return .Failed("Unsupported image type.") }
+        if parts.len()<2 || (parts.len()==2 && parts[0]=="") { return .Failed("Unsupported image type.") }
         ext=parts[parts.len()-1].lower()
         let supported=for kind in ["png","jpg","jpeg","gif","webp","svg","avif","heic","tiff"] { if kind==ext { break true } } else { false }
         if !supported { return .Failed("Unsupported image type.") }

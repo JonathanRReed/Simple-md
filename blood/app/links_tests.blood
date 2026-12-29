@@ -89,7 +89,7 @@ test "links path arguments require absolute local filenames on macOS and Windows
     for _ in 0..32768 { long.push("a") }
     assert !path_fits(long)
     assert open_url("simplemd://open?path=$long.md","/tmp") is .None
-    for win_bad in ["C:drive-relative.md","\\root-relative.md","//server/share/note.md","C:/a.md:stream"] {
+    for win_bad in ["C:drive-relative.md","\\root-relative.md","//server/share/note.md","C:/a.md:stream","C:/foo:bar/a.md","C:/a:stream.md"] {
         assert open_url("simplemd://open?path=$win_bad","C:/Notes") is .None
     }
     assert local_url("file:///notes/a%00.md","/tmp") is .None

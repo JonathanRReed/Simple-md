@@ -58,7 +58,16 @@ extern "C" u64 sm_project(const u8 *raw, size_t n, u8 *out, size_t cap) {
     *out = astro;
     return 1 + copy_bytes(bytes, out + 1, cap - 1);
 }
-extern "C" u64 smt_picture_root(const u8 *p, u64 n, u8 *out, u64 cap) { return sm_project(p, n, out, cap); }
+extern "C" u64 smt_picture_root(const u8 *p, u64 n, u8 *out, u64 cap) {
+    auto got = sm_project(p, n, out, cap);
+    if (got > 1 && !out[0]) {
+        // A package manifest alone is not a grant to embed sibling files.
+        auto git = wide(out + 1, got - 1) + L"/.git";
+        DWORD flags = GetFileAttributesW(git.c_str());
+        if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    }
+    return got;
+}
 
 static bool earlier(const wstring &a, const wstring &b) {
     int order = StrCmpLogicalW(a.c_str(), b.c_str());

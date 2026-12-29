@@ -181,7 +181,12 @@ static SmDownload *currentPicture(NSURLSessionTask *task) {
         NSXMLParser *xml=[[NSXMLParser alloc] initWithData:d.buffer];
         xml.shouldResolveExternalEntities=NO;
         NSString *source=[[NSString alloc] initWithData:d.buffer encoding:NSUTF8StringEncoding];
-        valid=source && [source containsString:@"<svg"] && ![source containsString:@"<!ENTITY"] && [xml parse];
+        valid=source &&
+            [source rangeOfString:@"<svg" options:NSCaseInsensitiveSearch].location!=NSNotFound &&
+            [source rangeOfString:@"<!ENTITY" options:NSCaseInsensitiveSearch].location==NSNotFound &&
+            [source rangeOfString:@"<!DOCTYPE" options:NSCaseInsensitiveSearch].location==NSNotFound &&
+            [source rangeOfString:@"<script" options:NSCaseInsensitiveSearch].location==NSNotFound &&
+            [xml parse];
     }
     if (!valid) return finishPicture(d,7);
     d.data=[d.buffer copy];
