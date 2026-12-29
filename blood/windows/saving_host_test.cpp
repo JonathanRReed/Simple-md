@@ -8,7 +8,10 @@ static int offscreen = 1;
 static u64 active = 0;
 static const wchar_t *documents = L"Markdown\0*.md\0All\0*.*\0";
 static Surface *surface(u64) { return nullptr; }
-static void post(int, int32_t, u64) {}
+static volatile LONG posted_events = 0;
+static void post(int kind, int32_t, u64) {
+    if (kind == 5) InterlockedIncrement(&posted_events);
+}
 
 #include "../app/windows/saving.inc"
 
@@ -38,11 +41,20 @@ int main() {
     u64 ino = (u64(fi.nFileIndexHigh) << 32) | fi.nFileIndexLow;
 
     string utfA = utf8(drive_name(noteA).data(), drive_name(noteA).size());
+    InterlockedExchange(&posted_events, 0);
     sm_watch(1, (const u8 *)utfA.data(), utfA.size());
+    Sleep(50);
     if (!MoveFileW(subA.c_str(), subB.c_str())) {
         fprintf(stderr, "FAIL setup: MoveFileW subA->subB err=%lu\n", (unsigned long)GetLastError());
         sm_unwatch(1);
         return 1;
+    }
+    for (int i = 0; i < 40 && InterlockedCompareExchange(&posted_events, 0, 0) == 0; i++) Sleep(25);
+    if (InterlockedCompareExchange(&posted_events, 0, 0) == 0) {
+        fprintf(stderr, "FAIL sm_watch did not notify on parent dir rename\n");
+        failed++;
+    } else {
+        printf("PASS sm_watch notifies on parent dir rename\n");
     }
     u8 moved_buf[4096] = {0};
     u64 mlen = sm_moved(1, (const u8 *)utfA.data(), utfA.size(), dev, ino, moved_buf, sizeof moved_buf);
@@ -114,6 +126,27 @@ int main() {
     }
     RemoveDirectoryW(rb_root.c_str());
     RemoveDirectoryW(root_w);
+
+    // 5. directory() in common.h must resolve paths > 260 characters (needed by sm_allowed).
+    wstring long_ext = L"\\\\?\\" + wstring(root_w) + L"_long";
+    CreateDirectoryW(long_ext.c_str(), nullptr);
+    vector<wstring> created_dirs = {long_ext};
+    wstring cur = long_ext;
+    for (int i = 0; i < 6; i++) {
+        cur += L"\\seg_" + std::to_wstring(i) + L"_" + wstring(42, L'x');
+        CreateDirectoryW(cur.c_str(), nullptr);
+        created_dirs.push_back(cur);
+    }
+    wstring plain_long = drive_name(cur.substr(4));
+    wstring resolved_long = directory(plain_long);
+    for (auto it = created_dirs.rbegin(); it != created_dirs.rend(); ++it) RemoveDirectoryW(it->c_str());
+    if (plain_long.size() <= 260 || resolved_long.empty()) {
+        fprintf(stderr, "FAIL directory() on >260 char path (len=%zu, resolved_empty=%d)\n",
+                plain_long.size(), resolved_long.empty());
+        failed++;
+    } else {
+        printf("PASS directory() resolves >260 char path\n");
+    }
 
     return failed ? 1 : 0;
 }
