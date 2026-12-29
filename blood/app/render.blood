@@ -68,10 +68,16 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
     if job.previous != "" {
         let before = std.sys.Fs.read(job.previous)?
         let after = doc.text().bytes(0,doc.text().len())
-        let skip: u64 = if before.len() >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191 { 3 } else { 0 }
-        let before_tree = markdown.parse(before.view_of()[skip..before.len()], markdown.Options.for_path(job.file))
-        defer before_tree.close()
-        let diff = page.diff_document_changes(before.view_of(), after.view_of(), .Some(before_tree), .Some(tree))
+        // The large-document comparison uses byte ranges only. Match the
+        // reader and avoid parsing a second tree that the diff will discard.
+        let diff = if before.len()+after.len()>page.MAX_WORD_DIFF_DOC_BYTES {
+            page.diff_document_changes(before.view_of(),after.view_of(),.None,.None)
+        } else {
+            let skip: u64 = if before.len() >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191 { 3 } else { 0 }
+            let before_tree = markdown.parse(before.view_of()[skip..before.len()], markdown.Options.for_path(job.file))
+            defer before_tree.close()
+            page.diff_document_changes(before.view_of(),after.view_of(),.Some(before_tree),.Some(tree))
+        }
         p.changed = diff.span
         p.marks = move diff.marks
         p.word_marks = move diff.word_marks
