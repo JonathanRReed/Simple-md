@@ -86,22 +86,54 @@ priv fn basename_of(path: str) -> str {
     path[i..path.len()].clone()
 }
 
+priv fn is_trusted_git_pointer(cur: str, dot_git: str, git_dir: str) -> bool needs { Native, Disk } {
+    // Legitimate worktree: `<git_dir>/gitdir` points back to `<cur>/.git`.
+    if read_small_text(join_path(git_dir, "gitdir")) is .Some(back) {
+        let back_real = git_realpath(back) ?? back
+        let dot_real = git_realpath(dot_git) ?? dot_git
+        if back_real == dot_real { return true }
+    }
+    // Legitimate submodule: `<git_dir>` lives inside an ancestor's `.git/modules/`.
+    let anc = folder(cur)
+    loop {
+        if anc == cur { break }
+        let mod_prefix = join_path(join_path(anc, ".git"), "modules/")
+        let anc_real = git_realpath(join_path(anc, ".git"))
+        if anc_real is .Some(ar) {
+            let prefix = join_path(ar, "modules/")
+            if git_dir.starts_with(prefix) { return true }
+        }
+        if git_dir.starts_with(mod_prefix) { return true }
+        let next = folder(anc)
+        if next == anc { break }
+        anc = next
+    }
+    false
+}
+
 priv fn resolve_git_dirs(canonical: str) -> Option<GitDirs> needs { Native, Disk } {
     let cur = folder(canonical)
     loop {
         let dot_git = join_path(cur, ".git")
         let st = stat_stamp(dot_git) ?? ""
         if !st.is_empty() {
+            let cur_real = git_realpath(cur) ?? cur
+            let expected_dot = join_path(cur_real, ".git")
+            let dot_real = git_realpath(dot_git) ?? ""
+            // Refuse a `.git` symlink that points elsewhere.
+            if dot_real != expected_dot { return .None }
             // Check whether `.git` is a gitdir pointer file (worktree/submodule) or a directory.
             let git_dir = if read_small_text(dot_git) is .Some(content) {
                 if content.starts_with("gitdir: ") {
                     let loc = content[8..content.len()].trim()
                     if loc.is_empty() { return .None }
                     let raw = join_path(cur, loc)
-                    git_realpath(raw) ?? raw
+                    let .Some(gd) = git_realpath(raw) else { return .None }
+                    if !is_trusted_git_pointer(cur, dot_git, gd) { return .None }
+                    gd
                 } else { return .None }
             } else {
-                dot_git.clone()
+                dot_real
             }
             let common_raw = if read_small_text(join_path(git_dir, "commondir")) is .Some(c) {
                 if c.is_empty() { git_dir.clone() } else { join_path(git_dir, c) }
@@ -214,16 +246,22 @@ priv fn relative_to_root(root: str, canonical: str) -> Option<str> {
 /// Read the Git HEAD bytes for `canonical` with full hardening (no shell, minimal env,
 /// no lazy fetch, no hooks/filters/pagers/external diff, explicit bare repo refusal,
 /// 25 MiB cap, and 2 s default per-command timeout).
-pub fn read_git_head_with(canonical: str, prog: str, timeout_ms: u64, max_bytes: u64) -> GitBaseline needs { Native } {
+pub fn read_git_head_with(canonical: str, prog: str, timeout_ms: u64, max_bytes: u64) -> GitBaseline needs { Native, Disk } {
     let dir = folder(canonical)
     let base = basename_of(canonical)
     // Reject files directly inside a `.git` folder before spawning git.
     if canonical.contains("/.git/") || base == ".git" {
         return .Unavailable("This file is outside the Git repository.")
     }
-    // Fast path (single git process) for files up to 1 MiB (or max_bytes if smaller).
+    // Validate the enclosing `.git` directory/pointer before spawning git so hostile `.git`
+    // pointer files or symlinks pointing to another repository are refused closed.
+    if resolve_git_dirs(canonical) is .None {
+        return .Unavailable("This file is not in a Git repository.")
+    }
+    // Fast path (single git plumbing process) for blob objects up to 1 MiB (or max_bytes if smaller).
+    // `cat-file blob` refuses trees/commits/tags and never runs textconv, filters, or diff drivers.
     let fast_cap = std.num.min(max_bytes, 1_048_576)
-    let fast = run_git(prog, dir, ["show", "HEAD:./$base"], timeout_ms, fast_cap)
+    let fast = run_git(prog, dir, ["cat-file", "blob", "HEAD:./$base"], timeout_ms, fast_cap)
     match fast {
         .Ok(bytes) => return .Available(move bytes)
         .TooLarge => {
@@ -252,11 +290,12 @@ pub fn read_git_head_with(canonical: str, prog: str, timeout_ms: u64, max_bytes:
     }
 
     let obj = "HEAD:$rel"
-    let size_res = run_git(prog, root, ["cat-file", "-s", obj.clone()], timeout_ms, 65_536)
-    let size = match size_res {
-        .Ok(bytes) => {
-            let txt = trim_trailing_newlines(bytes.view_of())
-            std.num.parse_u64(txt) ?? { return .Unavailable("Git returned an invalid object size.") }
+    let type_res = run_git(prog, root, ["cat-file", "-t", obj.clone()], timeout_ms, 65_536)
+    match type_res {
+        .Ok(tb) => {
+            if trim_trailing_newlines(tb.view_of()) != "blob" {
+                return .Unavailable("This file has no readable version in HEAD.")
+            }
         }
         other => {
             if fatal_reason(other) is .Some(why) { return .Unavailable(why) }
@@ -267,9 +306,18 @@ pub fn read_git_head_with(canonical: str, prog: str, timeout_ms: u64, max_bytes:
             }
         }
     }
+    let size_res = run_git(prog, root, ["cat-file", "-s", obj.clone()], timeout_ms, 65_536)
+    let size = match size_res {
+        .Ok(bytes) => {
+            let txt = trim_trailing_newlines(bytes.view_of())
+            std.num.parse_u64(txt) ?? { return .Unavailable("Git returned an invalid object size.") }
+        }
+        other => return .Unavailable(fatal_reason(other) ?? "This file has no readable version in HEAD.")
+    }
     if size > max_bytes { return .Unavailable("The HEAD version exceeds the 25 MB Git read limit.") }
 
-    let shown = run_git(prog, root, ["show", obj], timeout_ms, max_bytes)
+    let cap = std.num.max(size, 1)
+    let shown = run_git(prog, root, ["cat-file", "blob", obj], timeout_ms, std.num.min(cap, max_bytes))
     match shown {
         .Ok(bytes) => .Available(move bytes)
         .TimedOut => .Unavailable("Git did not respond within 2 seconds.")

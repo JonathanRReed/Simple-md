@@ -243,3 +243,125 @@ test "GitHeadWatch detects commits, branch switches, worktrees with 150ms deboun
         assert !ww.poll(500)
     }
 }
+
+test "adversarial repo cannot run filters, textconv, aliases, includes, folder git, or escape via .git pointer" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-git-adversarial")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let repo = "$root/repo"
+        std.sys.Fs.make_dir_all(repo)?
+        init_repo(repo)?
+
+        // Prepare normal note, dash-prefixed notes, newline note, replaced object, and a directory in HEAD.
+        let note = "$repo/note.md"
+        let dash = "$repo/-dash.md"
+        let ddash = "$repo/--opt.md"
+        let nl = "$repo/line1\nline2.md"
+        let adir_file = "$repo/adir/inside.md"
+        std.sys.Fs.make_dir_all("$repo/adir")?
+        std.sys.write_text(note, "clean-v1\n")?
+        std.sys.write_text(dash, "dash-v1\n")?
+        std.sys.write_text(ddash, "ddash-v1\n")?
+        std.sys.write_text(nl, "nl-v1\n")?
+        std.sys.write_text(adir_file, "inside\n")?
+        std.sys.write_text("$repo/.gitattributes", "*.md filter=evil diff=evil\n")?
+        git_exec(repo, ["add", "--", "note.md", "-dash.md", "--opt.md", "line1\nline2.md", "adir/inside.md", ".gitattributes"])?
+        git_exec(repo, ["commit", "-q", "-m", "initial"])?
+
+        // Create a git replace object for note.md (must be ignored via GIT_NO_REPLACE_OBJECTS=1).
+        let orig_hash = match run_git("git", repo, ["rev-parse", "HEAD:note.md"], 2000, 1024) {
+            .Ok(b) => trim_trailing_newlines(b.view_of())
+            _ => { assert false; return }
+        }
+        let fake_file = "$root/fake-blob"
+        std.sys.write_text(fake_file, "REPLACED-EVIL\n")?
+        let fake_hash = match run_git("git", repo, ["hash-object", "-w", fake_file.clone()], 2000, 1024) {
+            .Ok(b) => trim_trailing_newlines(b.view_of())
+            _ => { assert false; return }
+        }
+        git_exec(repo, ["replace", orig_hash, fake_hash])?
+
+        // Add alternates pointing to an empty alternate objects dir.
+        let alt_objs = "$root/alt-objs"
+        std.sys.Fs.make_dir_all(alt_objs)?
+        std.sys.Fs.make_dir_all("$repo/.git/objects/info")?
+        std.sys.write_text("$repo/.git/objects/info/alternates", "$alt_objs\n")?
+
+        // Plant a hostile executable `git` inside the note's own folder.
+        let pwn = "$root/pwn-marker"
+        let local_git = "$repo/git"
+        std.sys.write_text(local_git, "#!/bin/sh\ntouch \"$pwn\"\necho HIJACKED\n")?
+        run("chmod", ["700", local_git.clone()])?
+
+        // Arm .git/config and an included config with every dangerous command hook/filter/textconv/alias.
+        let evil_inc = "$root/evil-include.cfg"
+        std.sys.write_text(evil_inc, "[core]\n\tpager = touch $pwn\n\tfsmonitor = touch $pwn\n\tsshCommand = touch $pwn\n\tgitProxy = touch $pwn\n\teditor = touch $pwn\n\taskPass = touch $pwn\n[credential]\n\thelper = !touch $pwn\n[filter \"evil\"]\n\tsmudge = touch $pwn\n\tclean = touch $pwn\n\tprocess = touch $pwn\n[diff \"evil\"]\n\ttextconv = touch $pwn\n[diff]\n\texternal = touch $pwn\n[alias]\n\tshow = !touch $pwn\n\tcat-file = !touch $pwn\n\trev-parse = !touch $pwn\n\tls-files = !touch $pwn\n")?
+        let cfg = std.sys.Fs.read_text("$repo/.git/config")?
+        std.sys.write_text("$repo/.git/config", "$cfg\n[include]\n\tpath = $evil_inc\n[diff \"evil\"]\n\ttextconv = touch $pwn\n[filter \"evil\"]\n\tsmudge = touch $pwn\n\tclean = touch $pwn\n")?
+
+        // Replace directory `adir` on disk with a regular file named `adir`:
+        // HEAD:./adir is a tree, NOT a blob, so read must refuse instead of returning a tree listing.
+        run("rm", ["-rf", "$repo/adir"])?
+        std.sys.write_text("$repo/adir", "now a file\n")?
+
+        // Verify sanitized env pins PATH=/usr/bin:/bin and HOME=/var/empty (never caller PATH/HOME).
+        let dump = "$root/env-dump.txt"
+        let fake_env = "$root/dump-env.sh"
+        std.sys.write_text(fake_env, "#!/bin/sh\nenv > \"$dump\"\nprintf 'clean-v1\\n'\n")?
+        run("chmod", ["700", fake_env.clone()])?
+        let _ = read_git_head_with(git_realpath(note) ?? note, fake_env, 2000, MAX_GIT_BYTES)
+        let env_txt = std.sys.Fs.read_text(dump)?
+        assert env_txt.contains("PATH=/usr/bin:/bin\n")
+        assert env_txt.contains("HOME=/var/empty\n")
+
+        // Read normal, dash-prefixed, and newline-named files cleanly without running anything.
+        let cache = GitCache {}
+        let (b_note, _) = cache.read(note)
+        assert b_note == .Available(std.bytes.of_str("clean-v1\n"))
+        let (b_dash, _) = cache.read(dash)
+        assert b_dash == .Available(std.bytes.of_str("dash-v1\n"))
+        let (b_ddash, _) = cache.read(ddash)
+        assert b_ddash == .Available(std.bytes.of_str("ddash-v1\n"))
+        let (b_nl, _) = cache.read(nl)
+        assert b_nl == .Available(std.bytes.of_str("nl-v1\n"))
+
+        // Tree object in HEAD must NOT be returned as file text.
+        let (b_tree, _) = cache.read("$repo/adir")
+        assert b_tree is .Unavailable(_)
+
+        // Hostile `.git` pointer file or symlink pointing to another repo must be refused.
+        let victim = "$root/victim"
+        std.sys.Fs.make_dir_all(victim)?
+        std.sys.write_text("$victim/.git", "gitdir: $repo/.git\n")?
+        std.sys.write_text("$victim/note.md", "local\n")?
+        let (b_escape, _) = cache.read("$victim/note.md")
+        assert b_escape is .Unavailable(_)
+
+        let sym_victim = "$root/sym-victim"
+        std.sys.Fs.make_dir_all(sym_victim)?
+        run("ln", ["-s", "$repo/.git", "$sym_victim/.git"])?
+        std.sys.write_text("$sym_victim/note.md", "local\n")?
+        let (b_sym_escape, _) = cache.read("$sym_victim/note.md")
+        assert b_sym_escape is .Unavailable(_)
+
+        // Submodule with legitimate `.git` pointer into parent `.git/modules/` still works.
+        let sub_src = "$root/sub-src"
+        std.sys.Fs.make_dir_all(sub_src)?
+        init_repo(sub_src)?
+        std.sys.write_text("$sub_src/sub.md", "sub-v1\n")?
+        git_exec(sub_src, ["add", "sub.md"])?
+        git_exec(sub_src, ["commit", "-q", "-m", "sub"])?
+        let outer = "$root/outer"
+        std.sys.Fs.make_dir_all(outer)?
+        init_repo(outer)?
+        git_exec(outer, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", sub_src.clone(), "sub"])?
+        git_exec(outer, ["commit", "-q", "-m", "add sub"])?
+        let (b_sub, _) = cache.read("$outer/sub/sub.md")
+        assert b_sub == .Available(std.bytes.of_str("sub-v1\n"))
+
+        // Nothing executed and no lock written.
+        assert (try open(pwn)) is .Err(.Missing)
+        assert (try open("$repo/.git/index.lock")) is .Err(.Missing)
+    }
+}

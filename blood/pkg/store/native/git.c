@@ -51,6 +51,38 @@ int64_t smd_stat_stamp(const char *s, size_t n, char *out, size_t cap) {
     return (int64_t)written;
 }
 
+// Resolve `"git"` strictly to trusted absolute system binaries (never PATH or cwd, never Apple's CLT GUI stub).
+// Explicit absolute paths (e.g. test harnesses) are accepted as-is; any other relative name is refused.
+static int resolve_git_bin(const char *prog, char *out, size_t cap) {
+    if (prog[0] == '/') {
+        size_t n = strlen(prog);
+        if (n >= cap) return -8;
+        memcpy(out, prog, n + 1);
+        return 0;
+    }
+    if (strcmp(prog, "git") != 0) return -8;
+#ifdef __APPLE__
+    static const char *const candidates[] = {
+        "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    };
+#else
+    static const char *const candidates[] = {
+        "/usr/bin/git",
+        "/usr/local/bin/git",
+    };
+#endif
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
+        if (access(candidates[i], X_OK) == 0) {
+            size_t n = strlen(candidates[i]);
+            if (n >= cap) return -8;
+            memcpy(out, candidates[i], n + 1);
+            return 0;
+        }
+    }
+    return -1;
+}
+
 // Run git (no shell, minimal env, mandatory no-fetch/no-hook/no-ext-diff flags, strict timeout and output cap).
 // `args_nul` is NUL-delimited caller arguments (total `args_len` bytes).
 // Returns: >=0 stdout length on exit 0; -1 exec ENOENT; -6 timeout; -12 overflow; -20 nonzero exit (stderr in err_out).
@@ -62,10 +94,12 @@ int64_t smd_git_run(
     char *out, size_t out_cap,
     char *err_out, size_t err_cap, uint64_t *err_len_out
 ) {
-    char prog_buf[PATH_MAX], cwd_buf[PATH_MAX];
+    char prog_buf[PATH_MAX], exec_buf[PATH_MAX], cwd_buf[PATH_MAX];
     if (err_len_out) *err_len_out = 0;
     if (!copy_cstr(prog_buf, sizeof prog_buf, prog, prog_n)) return -8;
     if (!copy_cstr(cwd_buf, sizeof cwd_buf, cwd, cwd_n)) return -8;
+    int bin_rc = resolve_git_bin(prog_buf, exec_buf, sizeof exec_buf);
+    if (bin_rc < 0) return bin_rc;
     if (max_bytes > out_cap) max_bytes = out_cap;
 
     // Parse NUL-delimited caller args (up to 32).
@@ -86,7 +120,7 @@ int64_t smd_git_run(
     }
 
     const char *fixed[] = {
-        prog_buf,
+        exec_buf,
         "--no-pager",
         "--no-lazy-fetch",
         "-c", "safe.bareRepository=explicit",
@@ -95,6 +129,14 @@ int64_t smd_git_run(
         "-c", "protocol.allow=never",
         "-c", "core.attributesFile=/dev/null",
         "-c", "diff.external=",
+        "-c", "core.pager=cat",
+        "-c", "core.sshCommand=/usr/bin/false",
+        "-c", "core.gitProxy=none",
+        "-c", "credential.helper=",
+        "-c", "core.editor=/usr/bin/false",
+        "-c", "core.askPass=/usr/bin/false",
+        "-c", "gc.auto=0",
+        "-c", "maintenance.auto=false",
     };
     size_t fixed_n = sizeof(fixed) / sizeof(fixed[0]);
     char *argv[64];
@@ -103,17 +145,18 @@ int64_t smd_git_run(
     for (size_t i = 0; i < extra_n; ++i) argv[argc++] = (char *)extra[i];
     argv[argc] = NULL;
 
-    // Build minimal sanitized environment (PATH, HOME, LANG, LC_* + mandatory hardening).
+    // Build minimal sanitized environment (fixed PATH & HOME, optional LANG/LC_* + mandatory hardening).
     char *envp[64];
     size_t envc = 0;
     if (environ) {
-        for (char **e = environ; *e && envc < 48; ++e) {
-            if (!strncmp(*e, "PATH=", 5) || !strncmp(*e, "HOME=", 5) ||
-                !strncmp(*e, "LANG=", 5) || !strncmp(*e, "LC_", 3)) {
+        for (char **e = environ; *e && envc < 32; ++e) {
+            if (!strncmp(*e, "LANG=", 5) || !strncmp(*e, "LC_", 3)) {
                 envp[envc++] = *e;
             }
         }
     }
+    envp[envc++] = "PATH=/usr/bin:/bin";
+    envp[envc++] = "HOME=/var/empty";
     envp[envc++] = "GIT_NO_LAZY_FETCH=1";
     envp[envc++] = "GIT_ALLOW_PROTOCOL=";
     envp[envc++] = "GIT_NO_REPLACE_OBJECTS=1";
@@ -160,9 +203,9 @@ int64_t smd_git_run(
             (void)ignored;
             _exit(127);
         }
-        // Apply sanitized environment directly via environ before execvp (works with PATH lookup, no shell).
+        // Apply sanitized environment directly via environ before execv (absolute path, no PATH search, no shell).
         environ = envp;
-        execvp(prog_buf, argv);
+        execv(exec_buf, argv);
         int e = errno;
         ssize_t ignored = write(exec_p[1], &e, sizeof e);
         (void)ignored;
