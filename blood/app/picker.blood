@@ -750,7 +750,7 @@ fn quick_parent(path:str,roots:[str],home:str="") -> str {
             units+=if ch.to_u64()>65535 { 2 } else { 1 }
             if units<=30 { prefix.push_char(ch) }
         }
-        if units<=66 { return display_path(label) }
+        if units<=66 { return display_path(label.clone()) }
         let end=label.len()
         let left=36u64
         while end>0 && left!=0 {
