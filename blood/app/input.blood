@@ -1147,6 +1147,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             } else { d.panes[k].tell("Choose a heading in the outline.") }
             return
         }
+        if tag==REVEAL && d.panes[k].split.focused {
+            let j=d.pane_of(d.panes[k].split.id,0) ?? { return }
+            return d.panes[j].command(mut d.office,papers,tag,jobs)
+        }
         if d.file_command(k,tag) { return }
         if tag>=CLOSE_TAB && tag<=NUMBER_TAB+8 { return d.tab_order(k,tag) }
         if d.panes[k].picker.kind==PICTURE && (tag==COPY || tag==COPY_SOURCE) && d.panes[k].picker.diagram_open() {

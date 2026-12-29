@@ -28,3 +28,7 @@ for layout in (92, 193):
             "menu 13", "private-paste ship", "menu 12", "find-query ship", "right-match 1 0",
             "menu 54", "right-match 2 0", "menu 13", "menu 57", "right-match 0 0"]),
     ])
+    prove([
+        ("paths", notes, [*right, "menu 5", "clipboard-is reveal {0}", "menu 117", "clipboard-is {0}",
+                          "menu 93", "menu 5", "clipboard-is reveal {1}", "menu 117", "clipboard-is {1}"]),
+    ])

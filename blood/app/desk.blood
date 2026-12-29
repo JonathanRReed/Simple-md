@@ -979,7 +979,8 @@ fn Office.remember_closed(mut o: Office, path: str) {
 
 fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHost, Mac } {
     if tag == COPY_PATH || tag == RELATIVE_PATH {
-        let path = d.panes[k].path.clone()
+        let j=if d.panes[k].split.focused { d.pane_of(d.panes[k].split.id,0) ?? { return true } } else { k }
+        let path = d.panes[j].path.clone()
         if path == "" { return true }
         if tag == COPY_PATH { d.panes[k].put_away(mut d.office,path) }
         else {
