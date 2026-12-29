@@ -93,13 +93,20 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
                 // Jumping to the last line can put that line alone at the top
                 // of Source. The reader fills from the bottom instead. Bring
                 // the preceding source lines back while keeping the caret visible.
-                if revealing && !p.editor.preview_leads && p.page.offset()+1.0>=p.page.most() {
+                if !p.editor.preview_leads && p.page.offset()+1.0>=p.page.most() {
                     let anchor=p.page.source_of(p.page.reading().0)
-                    if anchor<s.place.top {
+                    if revealing && anchor<s.place.top {
                         p.editor.source.top=anchor
                         p.editor.reveal=true
                         p.layout_source(s.text(),s.tree(),s.place.selection,mut c)
                         s.place.top=p.editor.source.top
+                    }
+                    // Source may fit fewer lines than the preview. All rows
+                    // through the end are laid out, so allow extra space below
+                    // them instead of scrolling the caret out of Source.
+                    if anchor<s.place.top && p.page.index.count>0 &&
+                        p.page.index.holding(anchor).i<p.page.index.holding(s.place.top).i {
+                        p.page.go(s.tree(),s.text(),p.page.display_place(s.place.top),0.0)
                     }
                 }
             }
