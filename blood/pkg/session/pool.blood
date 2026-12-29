@@ -120,7 +120,7 @@ pub fn Workers.accept(w: Workers, move reply: Reply) needs { store.Disk } fails 
         assert w.done.try_send(move r) is .Ok(_)
     }
     if move sample is .Some(r) {
-        if r.result is .Ok(c) { if !c.conflict { w.track_file(c.file) } }
+        if r.result is .Ok(c) { w.track_file(c.file) }
         assert w.samples.try_send(move r) is .Ok(_)
     }
 }
