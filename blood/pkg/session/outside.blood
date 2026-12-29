@@ -52,10 +52,7 @@ fn Session.hold(mut s: Session) {
     if s.taken.is_empty() { return }
     let state = s.taken[s.taken.len()-1]
     let now = s.doc.state()
-    if now < state {
-        s.lowest = if s.held { std.num.min(s.lowest,now) } else { now }
-        s.held = true
-    }
+    if now < state { s.held = true; s.back = now }
     else if s.held && now == state { s.held = false; s.incoming = .None }
     s.offer()
 }
@@ -223,8 +220,8 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
         update = apply_file(mut s, move action, now, .Some(bom)) catch { _ => fail .Encoding }
         s.doc.mark_saved(s.doc.state())
     } else { s.doc.mark_saved(std.u64.MAX) }
-    // Keeping this version settles only the changes Undo went past.
-    while s.held && !disk && !s.taken.is_empty() && s.taken[s.taken.len()-1] > s.lowest { let _ = try s.taken.pop() }
+    // Keeping this version settles only the changes it does not contain.
+    while s.held && !disk && !s.taken.is_empty() && s.taken[s.taken.len()-1] > s.back { let _ = try s.taken.pop() }
     s.held = false
     s.failure = .None
     s.missing = false

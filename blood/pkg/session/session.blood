@@ -34,8 +34,8 @@ pub linear struct Session {
     // back a version without that text, so the user has to choose.
     priv taken: Vec<u64> = []
     priv held: bool = false
-    // How far back Undo went before that choice.
-    priv lowest: u64 = 0
+    // Where Undo and Redo stopped before that choice.
+    priv back: u64 = 0
     pub log: str
     pub place: Place = Place {}
     // Extra selections travel in the document's existing undo records.

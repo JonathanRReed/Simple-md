@@ -102,3 +102,77 @@ test "keeping my version still protects what another program added before that" 
         }
     }
 }
+
+/// Do every waiting job, saves and disk checks alike, as the worker would.
+priv fn settle(mut s: Session, w: Workers, now: u64) needs { store.Disk } fails { store.Problem } {
+    while true {
+        let .Ok(job) = w.jobs.try_recv() else { return }
+        if job.compare {
+            assert w.samples.send(inspect(move job)) is .Ok(_)
+            let _ = s.outside(w,now,true)?
+        } else {
+            assert w.done.send(write(move job)) is .Ok(_)
+            let _ = s.receive(w,true)
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "no mix of typing, undo, saves and answers takes another program's line out unasked" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let rng = 71993u64
+        let asked = 0u64
+        let kept = 0u64
+        for round in 0u64..120 {
+            let td = std.r#test.TempDir.with_prefix("merge-random")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"top\n\nmiddle\n\nend\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            // Lines of the other program that the user has not given up.
+            let lines: Vec<str> = []
+            for step in 0u64..60 {
+                let now = step*2000
+                let which = next(mut rng,12)
+                if which < 3 { let _ = s.insert("m$step ",.Typing,now)? }
+                else if which < 6 { let _ = s.apply(.Undo,now)? }
+                else if which < 8 { let _ = s.apply(.Redo,now)? }
+                else if which < 10 {
+                    let line = "their$step."
+                    let old = std.sys.Fs.read_text(path)?
+                    std.sys.write_text(path,"$old$line\n")?
+                    lines.push(line)
+                    let _ = s.check_disk(w)
+                    settle(mut s,w,now)?
+                }
+                else if s.incoming is .Some(_) {
+                    asked += 1
+                    let mine = next(mut rng,3) > 0
+                    let shown = std.text.from_utf8_lossy(s.text().bytes(0,s.text().len()))
+                    // A file that changed since the question makes the answer fail. It is asked again.
+                    let done = (try s.choose(!mine,now)) is .Ok(_)
+                    if done && mine {
+                        let left: Vec<str> = []
+                        for line in lines { if shown.contains(line) { left.push(line.clone()) } }
+                        kept += lines.len()-left.len()
+                        lines = move left
+                    }
+                }
+                // Autosave, or a Save that must refuse while the question is open.
+                if s.due(now+60_000) || next(mut rng,4) == 0 { let _ = s.save(w,now,"") }
+                settle(mut s,w,now)?
+                let disk = std.sys.Fs.read_text(path)?
+                for line in lines { if !disk.contains(line) { std.sys.Stdio.eprintln("round $round step $step lost $line: $disk"); assert false } }
+            }
+            w.finish()
+            w.drain()?
+        }
+        assert asked > 100 && kept > 50
+    }
+}
