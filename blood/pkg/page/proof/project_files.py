@@ -55,6 +55,15 @@ with TemporaryDirectory() as tmp:
 <Include name="../../outside.md" />''')
     words = article.text_content()
     assert words.count("Beta release") == 2 and words.index("run.ts") < words.index("start()") < words.index("Stop here"), words
+    partials = site / "docs/_partials/setup"
+    partials.mkdir(parents=True)
+    (partials / "begin.mdx").write_text("Board at **Gate six**.")
+    words = render("partial", """Before.
+
+<Include src="_partials/setup/begin" />
+
+After.""").text_content()
+    assert words.index("Before.") < words.index("Gate six") < words.index("After.")
     (site / "docs/package.json").write_text("{}")
     images = """import Moon from './child/image.png'
 

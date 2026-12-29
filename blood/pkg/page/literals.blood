@@ -215,6 +215,7 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
     let folder=file.len()
     while folder>0 && file.byte(folder-1)!=47 { folder-=1 }
     let prefix=file[0..folder]
+    let last_alert=std.u64.MAX
     for i in 0..read.index.count {
         let f=read.index.at(i)
         let end=f.from+f.entry.len
@@ -228,7 +229,17 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
         }
         let kind=f.entry.kind.to_u32()
         let leaf=markdown.Token { kind,value:0,from:f.from,to:end }
-        for node in tree.open_at(f.from+1) { if node.kind==kind { leaf=node } }
+        for node in tree.open_at(f.from+1) {
+            if node.kind==kind { leaf=node }
+            // An excerpt has no surrounding quote frame to draw this label.
+            if node.kind==markdown.QUOTE && node.value>0 && node.from!=last_alert {
+                last_alert=node.from
+                let label=Shown.new()
+                label.add(alert_name(node.value),0,0,Look { to:0,bits:BOLD })
+                label.pieces.push(Piece { part:.Text,from:0,to:label.here(),imported:true })
+                out.append_leaf(move label,0,0,0,0,"")
+            }
+        }
         let s=read_block(tree,now,read.facts,leaf,f.from,end,true,rules,colors)
         if s.pieces.is_empty() { continue }
         // No commands, note destinations or fold offsets in a foreign document.
@@ -272,6 +283,11 @@ fn fence_filename(info: str) -> str {
         if d[i]=='=' { i=0; break }
         i+=1
     }
+    let after=i
+    if after<d.len() && info[after..info.len()].trim().starts_with("{{") {
+        let title=example_caption(info,after)
+        if title!="" { return title }
+    }
     let bare=""
     let filename=""
     let tab=""
@@ -297,8 +313,8 @@ fn fence_filename(info: str) -> str {
                 }
                 continue
             }
-            tab_title=key=="tabTitle"
-            name=key=="title" || key=="filename" || key=="fileName" || key=="file"
+            tab_title=key=="tabTitle" || key=="tab"
+            name=key=="title" || key=="caption" || key=="filename" || key=="fileName" || key=="file"
             i+=1
         }
         while i<d.len() && d[i]<=32 { i+=1 }
@@ -317,6 +333,7 @@ fn fence_filename(info: str) -> str {
         if tab_title { tab=value.clone() }
         if name && filename=="" { filename=value.clone() }
     }
+    if filename=="" && tab=="" { filename=example_caption(info,after) }
     if filename=="" { filename=bare }
     if tab=="" || tab==filename { filename } else if filename=="" { tab } else { "$tab · $filename" }
 }

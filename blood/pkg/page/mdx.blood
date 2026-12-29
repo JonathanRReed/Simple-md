@@ -128,6 +128,7 @@ priv fn preview_name(name: str) -> str {
         "ExampleTabs" | "Example" | "SnackInline" => "Example"
         "ComponentPreview" | "LivePreview" | "Demo" | "Codesandbox" | "CodeSandbox" => "Interactive example"
         "Since" => "Since"
+        "Optional" => "Optional"
         "ProfileContributor" | "ProfileMember" => "Profile"
         "PostAuthor" => "Author"
         "DonationItem" => "Donation"
@@ -154,6 +155,10 @@ priv fn file_node(name: str) -> bool {
     }
 }
 
+priv fn card_node(name: str) -> bool {
+    name=="Card" || name=="LinkCard" || name=="BoxLink" || name=="DocsCard"
+}
+
 priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,str>,files: Map<str,str>,sources: Map<str,str>,values: Map<str,str>) -> u32 {
     let color = accent(r.name)
     if color==0 {
@@ -162,6 +167,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
     }
     let key = ""
     let api=r.name=="APIMethod"
+    let version_only=r.name=="ApiMeta"
     let code_prop=r.name=="Code" || r.name=="CodeBlock" || r.name=="Snippet" || r.name=="Playground" || r.name=="RulePlaygroundLink"
     let field = api || r.name=="ParamField" || r.name=="ResponseField"
     let name = ""
@@ -200,6 +206,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                     if shown.items.is_empty() { c.excerpt=shown.plain(0,shown.here()).trim().clone() }
                 }
             }
+            if key=="example" && r.name=="ExampleCard" && raw.len()<=16384 {
+                let fields: Map<str,str>=Map.new()
+                read_data(mut fields,"example",std.bytes.of_str(raw))
+                // Keep a useful title but don't infer a URL from a site slug.
+                if fields.get_view("example.title") is .Some(title) { c.hint=title.to_owned() }
+            }
             if key=="primaryButton" || key=="secondaryButton" {
                 let fields: Map<str,str>=Map.new()
                 read_data(mut fields,"button",std.bytes.of_str(raw))
@@ -233,8 +245,31 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             value=property_text(values,raw)
         } else if mark.kind=="attribute" {
             key=std.text.from_utf8_lossy(d[mark.start..mark.end]).trim().clone()
+            if key!="addedVersion" { version_only=false }
             if key=="required" { required=true }
             if api && key=="requireSession" { c.session=true }
+            if r.name=="PlatformCompatibility" {
+                let j=mark.end
+                while j<r.end && d[j]<=32 { j+=1 }
+                // A shorthand flag means true. A bound or false value
+                // provides no evidence of support.
+                if j<r.end && d[j]!='=' {
+                    let platform=match key {
+                        "android" => "Android"
+                        "ios" => "iOS"
+                        "web" => "Web"
+                        "macos" => "macOS"
+                        "windows" => "Windows"
+                        "linux" => "Linux"
+                        _ => ""
+                    }
+                    if platform!="" {
+                        c.preview="Platforms"
+                        if c.hint!="" { c.hint.push(", ") }
+                        c.hint.push(platform)
+                    }
+                }
+            }
             if key=="open" && r.name=="details" {
                 let j=mark.end
                 while j<r.end && d[j]<=32 { j+=1 }
@@ -243,7 +278,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             span=literal(d,mark.end,r.end) ?? { c.extra=true; continue }
             value=std.text.from_utf8_lossy(d[span.from..span.to])
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop { c.excerpt=value.clone() }
-            if key=="command" && (r.name=="PackageManagerCommand" || r.name=="Command") { c.excerpt=value.clone() }
+            if key=="command" && (r.name=="PackageManagerCommand" || r.name=="PackageManagerTabs" || r.name=="Command") { c.excerpt=value.clone() }
             if key=="handle" || key=="bio" || key=="amount" || key=="date" || key=="authorName" || key=="readingTime" || key=="category" ||
                 ((key=="github" || key=="twitter") && (r.name.starts_with("Profile") || r.name=="PostAuthor")) {
                 c.credits.push(" · $value")
@@ -254,12 +289,29 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="href" && r.name=="APIInstallSection" && literal_site(value) {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
+            if r.name=="Attribution" && (key=="url" || key=="href") && literal_site(value) {
+                c.choices.push(Choice { label:value.clone(),href:value.clone() })
+            }
             let snippet=r.name=="CodeSnippet" || r.name=="CodeSnippets" || r.name=="Snippet"
             if (r.name=="Include" && (key=="name" || key=="path" || key=="src")) ||
                 (snippet && (key=="path" || key=="src" || key=="file")) {
                 let path=if value.starts_with("./") { value[2..value.len()].clone() } else { value.clone() }
+                // An extensionless site partial has the same scope and
+                // project requirement as an explicit site-root MDX import.
+                if r.name=="Include" && key=="src" && path.starts_with("_partials/") &&
+                    !path.ends_with("/") && !path.contains(".") && relative_asset(path) {
+                    c.file="/$path.mdx"
+                }
                 if !path.starts_with(".") && relative_asset(path) &&
                     (path.ends_with(".mdx") || path.ends_with(".md") || (snippet && snippet_file(path))) { c.file=path }
+            }
+            if key=="addedVersion" && r.name=="ApiMeta" {
+                c.hint=value.clone()
+            }
+            if key=="version" && (r.name=="Badges" || r.name=="VersionBadge" || r.name=="MinVersionBadge") {
+                c.preview=if r.name=="MinVersionBadge" { "Since" } else { "Version" }
+                if c.title is .Some(_) { c.credits.push(" · $value") }
+                else { c.hint=value.clone() }
             }
             if (key=="version" && r.name=="Since") || key=="name" || (key=="packages" && r.name=="InstallPackages") || key=="packageName" || key=="component" || key=="part" || key=="apiName" || key=="rule" {
                 if c.hint!="" { c.hint.push(" · ") }
@@ -276,11 +328,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         }
         if key=="cols" { c.columns=column_count(value) }
         if key=="description" || key=="teaser" || key=="supportingText" || key=="manual" { c.description=.Some(span) }
+        if key=="alt" && r.name=="Screenshot" { c.description=.Some(span) }
         if key=="version" && r.name=="MiddlewareInfo" { c.title=.Some(span) }
         if key=="name" && file_node(r.name) { c.title=.Some(span) }
         if key=="text" && (r.name=="Badge" || r.name=="Button") { c.title=.Some(span) }
-        if key=="icon" { c.icon = .Some(span); c.extra=true }
-        else if (key=="href" || key=="url") && (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") { c.href = value.clone() }
+        if key=="icon" || (key=="name" && r.name=="Icon") { c.icon = .Some(span); c.extra=true }
+        else if (key=="href" || key=="url") && card_node(r.name) { c.href = value.clone() }
         else if key=="title" || key=="label" || key=="caption" || tab_value { c.title = .Some(span) }
         else { c.extra = true }
         if key=="title" || key=="label" || tab_value {
@@ -301,6 +354,7 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
         }
         key=""
     }
+    if version_only && c.hint!="" { c.preview="Since" }
     if r.name=="APIInstallSection" && c.hint=="" && c.choices.is_empty() {
         if values.get_view("frontmatter.packageName") is .Some(package_name) { c.hint=package_name.to_owned() }
     }
@@ -419,6 +473,14 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let label = Caption {}
         let color = caption(mut label,r,source,out.pictures,out.files,out.sources,out.values)
+        // A named icon is often the only content of a link. Pass its
+        // literal name through the normal inline path so the link survives.
+        if r.name=="Icon" && source[r.end-2]=='/' && label.title is .None && label.description is .None {
+            if label.icon is .Some(span) && span.to>span.from && span.to-span.from<=80 {
+                let name=std.text.from_utf8_lossy(source[span.from..span.to]).trim()
+                if name!="" && !name.starts_with("{") { out.replacements.insert(r.start,name.clone()) }
+            }
+        }
         if label.demo { out.has_demo=true }
         let imported=out.files.lookup(r.name) ?? label.file.clone()
         if out.includes.len()<32 && (r.name=="DocBlock" || r.name=="FunctionDetails" || r.name=="InterfaceDetails") && source[r.end-2]=='/' {
@@ -501,7 +563,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.rows[group-1].panels.push(Panel { at:r.start,label:title })
         }
         let grid = r.name=="CardGrid" || r.name=="CardGroup" || r.name=="Cards" || r.name=="Columns"
-        let card = (r.name=="Card" || r.name=="LinkCard" || r.name=="BoxLink") && (end<r.end || source[r.end-2]=='/')
+        let card = card_node(r.name) && (end<r.end || source[r.end-2]=='/')
         let pill = r.name=="Badge" || r.name=="Kbd" || r.name=="kbd" || r.name=="Key"
         let file = file_node(r.name) || r.name=="FileTree" || r.name=="Files"
         let framed = frameworks || file || label.field!="" || r.name=="Step" || color>0 || fold || r.name=="Frame" || r.name=="Image"
@@ -513,6 +575,9 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
         }
         let initially_open=label.initially_open
         if label.wrapper || label.credits!="" || !label.actions.is_empty() || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
+            // Rebuilding a dense page otherwise moves every caption through
+            // several growing maps. Allocate only once we see a real label.
+            if out.captions.is_empty() { out.captions.reserve(std.num.min(capacity,128u64)) }
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })
@@ -826,4 +891,57 @@ pub fn Page.mdx_failed(p: Page) -> bool { p.facts.components.problem!="" }
 pub fn Page.mdx_picture(p: Page, at: u64) -> str {
     if p.facts.components.captions.get_view(at) is .Some(label) { return label.image.clone() }
     ""
+}
+
+/// A heading can end in {#id} with either brace escaped. Preserve the
+/// identifier as #id and map it to the entire suffix when copying source.
+fn heading_identifier(d: [u8]) -> Option<text.Span> {
+    let start=if d.starts_with("\\{#") { 2u64 } else if d.starts_with("{#") { 1u64 } else { return .None }
+    let end=d.len()
+    while end>0 && d[end-1]<=32 { end-=1 }
+    if end<=start+2 || d[end-1]!='}' { return .None }
+    end-=1
+    if d[end-1]==92 { end-=1 }
+    if end<=start+1 { return .None }
+    for b in d[start+1..end] {
+        if (b<'a' || b>'z') && (b<'A' || b>'Z') && (b<'0' || b>'9') && b!='-' && b!='_' && b!='.' && b!=':' { return .None }
+    }
+    .Some(text.Span { from:start,to:end })
+}
+
+/// Some documentation tools put a short heading directly after the
+/// language. Leave lowercase highlighter switches and expressions alone.
+fn example_caption(info: str,after: u64) -> str {
+    if after>=info.len() || info.len()>512 { return "" }
+    let tail=info[after..info.len()].trim()
+    if tail.starts_with("{{") && tail.ends_with("}}") {
+        let object=tail[2..tail.len()-2].trim()
+        for key in ["filename:", "title:"] {
+            if !object.starts_with(key) { continue }
+            let value=object[key.len()..object.len()].trim()
+            if value.len()<3 || (value.byte(0)!=34 && value.byte(0)!=39) { return "" }
+            let end=std.bytes.find_byte(std.bytes.of_str(value),1,value.len(),value.byte(0))
+            if end>=value.len() { return "" }
+            let rest=value[end+1..value.len()].trim()
+            if rest=="" || rest.starts_with(",") { return scalar(value[0..end+1].clone(),false) }
+        }
+        return ""
+    }
+    let named=tail.starts_with("name=")
+    if named { tail=tail[5..tail.len()].trim() }
+    if tail=="" { return "" }
+    let first=tail.byte(0)
+    if !named && (first<'A' || first>'Z') && (first<'0' || first>'9') &&
+        tail!="example" && tail!="curl" && tail!="cURL" && tail!="npm" && tail!="pnpm" && tail!="yarn" && tail!="bun" &&
+        !tail.contains(" ") && !tail.contains("/") { return "" }
+    let end=0u64
+    for part in tail.split(" ") {
+        if part.contains("=") || part.starts_with("{") || part=="copy" || part=="showLineNumbers" || part=="twoslash" || part=="live" { break }
+        for b in std.bytes.of_str(part) {
+            if b==34 || b==39 || b==96 || b=='<' || b=='>' || b=='[' || b==']' || b=='{' || b=='}' || b==92 { return "" }
+        }
+        end+=part.len()+1
+    }
+    if end<=1 || end>129 || tail.starts_with("/") { return "" }
+    tail[0..end-1].trim().clone()
 }

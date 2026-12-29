@@ -420,3 +420,223 @@ build/edges
 x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -Werror -static app/proof/code_edges.c -o build/edges.exe -ldwrite -lgdi32 -lole32 -luuid
 xvfb-run -a wine build/edges.exe
 ```
+
+## A larger draw
+
+On 45 held projects, **2,016 of 3,607 pages passed**, up from 1,885
+on 3a0312d3. That's 131 more pages, or 3.6 percentage points.
+On the open half the gain was 337 pages, or 9.3 points. The largest
+changes on new projects were fewer missing captions and pictures.
+Five exports still took over a second across both halves. The checker
+still found possible text loss. No export crashed.
+
+On [the last 50 pages](mdx-next.tsv), 63643fa2 kept **29 of 50**.
+The third reader kept 31. I used the same full-content rule as the hand
+review above. The old export lost all four pictures on row 4 and the
+defaults for width, height, alignment and the link on row 37. Other
+changes, including the support section on rows 35 and 36, still left
+those pages incomplete. I exported each old page once and rendered
+both themes. I compared visible article text and picture counts against
+3a0312d3, which has the same reader as fafc18bf.
+
+I ran the old driver with a disposable profile before I noticed the
+Linux project lookup also needed an explicit edit folder. The comparison
+and all the new measurements set it. On a separate fixture with that
+folder set, 63643fa2 still missed a site-root image under public and
+3a0312d3 loaded it. The old pass and the new one therefore differ in
+their environment as well as their code.
+
+### What the automatic check measures
+
+The [source reader](proof/content.py) scans Markdown and literal JSX
+independently of Blood. It follows bounded local Markdown includes,
+ignores comments and module declarations, and looks for each item
+after the preceding match in the article. It skips closed source
+disclosures. It compares words without case, including link labels
+and common literal properties. It checks nonblank fenced lines with
+outer whitespace stripped. A picture needs an embedded PNG in order,
+with matching alt words where present. Alt text alone fails. It flags
+diagnostics, exposed tags or braces, missing files, unavailable labels
+and a few known live or generated panels.
+
+I used the old hand decisions to improve the checker. It agreed on
+**172 of 180** after calibration. I paired the first 80 with 681f9e26
+and the other 100 with the reader at fafc18bf. This measures agreement
+on familiar cases. It doesn't establish the error rate on a new site.
+
+| Hand review | Checker passed | Checker flagged |
+| --- | ---: | ---: |
+| Complete | 120 | 3 |
+| Incomplete | 5 | 52 |
+
+The checker missed a changelog link and four ESLint examples that
+needed site content. It flagged an installation panel and two literal
+type or argument names in angle brackets. It can also confuse a highlight
+range with a filename, miss a dynamic caption, or match repeated text
+in the wrong paragraph. It doesn't check picture pixels, layout, link
+destinations or live behavior. A pass means the checker found no loss.
+
+### How I chose the pages
+
+I pinned [90 projects](proof/many.tsv) with 90 distinct commits. None
+of the 40 projects in the hand review appears here. The selector counts
+distinct MDX blobs in documentation directories, requires at least 12,
+sorts by descending count then repository name and alternates projects
+between the two halves. Within a project it takes up to 96 distinct
+UTF-8 pages of 450 to 16,000 bytes in SHA-256 order of the path.
+It drops duplicate blobs across projects. That left 7,231 pages.
+The manifest SHA-256 was
+`eed994534ae07790fd7ef9c3bb3f88654c8985f35ef60013279a88b14672f7e8`.
+
+I used one Linux rental. The new draw used depth-one Git checkouts
+with documentation text and matching picture filenames. A docs-only
+checkout can omit a site's shared assets, source modules and project
+markers. A missing picture or import still counts against the export.
+I installed the compiler and Linux build and proof dependencies.
+I installed no dependencies from the sampled projects, ran none of
+their programs and fetched no remote pictures through the reader.
+I removed the rental at 09:06 Central on December 29 and verified
+that the service listed no machines for this worktree.
+
+### What changed on the open half
+
+I used the first pass to inspect checker mistakes, including highlight
+options mistaken for names. I added checks for icon text and includes,
+then froze the scoring code at b6816449 before changing the reader.
+I ran all 3,624 open pages after every change. The table gives pages
+with no content flags and the subset that also finished within one
+second. Some intermediate runs shared the machine with a build.
+
+| Reader change | Content clear | Also within one second |
+| --- | ---: | ---: |
+| Base 3a0312d3 | 2,301 | 2,300 |
+| Literal icon names inside links | 2,376 | 2,375 |
+| Project images, img and assets folders | 2,421 | 2,417 |
+| Heading identifiers and frontMatter references | 2,487 | 2,483 |
+| Fence captions and tab filenames | 2,581 | 2,580 |
+| Extensionless site partials | 2,587 | 2,586 |
+| Version and platform badges | 2,598 | 2,597 |
+| Package manager commands | 2,609 | 2,606 |
+| Attribution links | 2,624 | 2,613 |
+| Alert names in imported text | 2,630 | 2,627 |
+| API release metadata | 2,629 | 2,622 |
+| Documentation cards and example titles | 2,631 | 2,629 |
+| Separate Badge and Badges | 2,638 | 2,635 |
+| Screenshot descriptions, b211a704 | 2,638 | 2,637 |
+| Reserve space for captions, ccabd4d5 | 2,638 | 2,637 |
+
+One change lost version numbers because the reader treated Badges
+as Badge. The compatibility test failed again, and the separate name
+check restored those numbers. The final pass gained 338 pages and lost
+one against the base. In that case the checker wanted the number 10
+from a highlight range after the caption "Serial execution (TypeScript)".
+The reader kept the caption and dropped the highlighting instruction.
+I left the score as measured.
+
+On the open half, 70 Prefect pages had a GitHub icon inside a link. The
+reader now shows the literal name as link text. It doesn't reproduce
+the site's icon artwork. A different set of 34 Waypoint pages refers to
+generated command partials. The checkout's command partials were empty.
+
+The checker counts every flag once per page per row. A missing word
+can cause a later match to fall out of order, so these counts overlap.
+
+| Flag | Open base | Open final | Held base | Held final |
+| --- | ---: | ---: | ---: | ---: |
+| Unavailable label or missing file | 865 | 722 | 1,215 | 1,192 |
+| Picture | 258 | 209 | 291 | 218 |
+| Prose word | 179 | 106 | 182 | 151 |
+| Literal component property | 168 | 41 | 113 | 87 |
+| Fence caption | 166 | 44 | 204 | 126 |
+| Braces | 164 | 78 | 174 | 174 |
+| Fenced code line | 146 | 80 | 130 | 105 |
+| Inline code word | 145 | 75 | 120 | 97 |
+| Link text | 144 | 85 | 132 | 107 |
+| Raw tag | 55 | 55 | 38 | 38 |
+| Live or restricted panel | 47 | 47 | 192 | 192 |
+| Unresolved Markdown import in the checker | 30 | 30 | 38 | 38 |
+| Over one second | 3 | 3 | 7 | 2 |
+| Diagnostic | 2 | 2 | 18 | 18 |
+| Front matter | 0 | 0 | 2 | 2 |
+
+### One pass per reader on the held half
+
+I froze the reader at ccabd4d5 and compared it with 3a0312d3.
+I looked only at totals for the 45 held projects. I didn't inspect
+any of their pages or use the results to change the reader.
+The checker found no content problems on 1,888 pages before and 2,018
+after. The one-second requirement reduced those counts by three and
+two respectively. The longest held exports took 2,323 ms and 1,115 ms.
+The counts don't tell me which individual pages improved or got worse.
+
+I used three concurrent workers. Each timer covers process launch
+through completion of the HTML export. It excludes scoring. The driver
+verified the Git blob identity before each export and compared the source
+bytes afterward. There were no timeouts, nonzero exits or checker errors.
+
+Three open pages took longer than one second to export on both builds.
+They contain 6, 5 and 46 Markdown pictures. I also opened those three
+at 760 by 920 in light mode and timed each process through the PNG write.
+The first screen was much faster than the full HTML export.
+
+| Open project | Base HTML | Final HTML | Base first screen | Final first screen |
+| --- | ---: | ---: | ---: | ---: |
+| The Guild | 1,343 ms | 1,350 ms | 82 ms | 81 ms |
+| GraphQL | 1,687 ms | 1,639 ms | 82 ms | 81 ms |
+| Nextra | 3,192 ms | 3,285 ms | 395 ms | 398 ms |
+
+### Final checks and timing
+
+On Ubuntu 24.04 with Blood 0.0.23, 304 selected native tests passed
+without refusals. The four checker tests and eleven file, component
+and export proofs passed. Each reader fix had a failing test or file
+fixture first. Two proof scripts initially lacked a build directory
+and Pillow respectively. I supplied both on Linux and reran them.
+I rebuilt the final binary and compared it byte for byte before the
+held pass. No build, test or window ran on the Mac.
+
+I used CPU 2 and the same 5 MB inputs and step probe as above.
+I alternated order, dropping four edit pairs and six opening pairs
+before keeping 20 and 60 respectively. The edit rows give the median
+of p95 times. Opening sums parse, survey and layout. Process time
+includes drawing and writing the first screen. Starting load was
+1.20, 1.75, 2.02.
+
+| Work | 3a0312d3 | ccabd4d5 |
+| --- | ---: | ---: |
+| Markdown page edit, 5 MB | 23.94 µs | 23.84 µs |
+| MDX page edit, 5 MB | 11.02 µs | 10.94 µs |
+| MDX page edit, 64 steps | 219.16 µs | 217.33 µs |
+| Markdown page opening | 15.53 ms | 15.58 ms |
+| MDX page opening | 16.12 ms | 16.06 ms |
+| Markdown through PNG write | 92.77 ms | 92.85 ms |
+| MDX through PNG write | 93.35 ms | 93.34 ms |
+
+The first timing run and three attempts to reduce component edit cost
+still showed a slower edit on the step page or the long prose. The
+final reader sets aside room for up to 128 captions when it finds the
+first one. Every open page kept the same flags after that change.
+The final MDX medians were slightly lower. Ordinary Markdown opening
+rose slightly. These small differences don't establish zero overhead
+or measure the Mac keyboard and display.
+
+### Repeating the larger draw
+
+Build each release in its own checkout as above. Run these commands
+from blood with Python 3.12, lxml, Git and a fresh scratch directory.
+The selector only needs the pins. The two output directories for the
+held projects contain totals only. For the earlier hand comparison,
+give the agreement script the shallow project root, the 681f9e26
+exports for the first 80, and a directory with the later n and h
+exports for the other 100.
+
+```sh
+proof=pkg/page/proof
+python3 -B "$proof/content_test.py"
+python3 -B "$proof/many_projects.py" "$scratch/docs" "$proof/many.tsv"
+python3 -B "$proof/many.py" "$scratch/docs" open "$base" "$scratch/open-base"
+python3 -B "$proof/many.py" "$scratch/docs" open "$final" "$scratch/open-final"
+python3 -B "$proof/many.py" "$scratch/docs" held "$base" "$scratch/held-base"
+python3 -B "$proof/many.py" "$scratch/docs" held "$final" "$scratch/held-final"
+python3 -B "$proof/agreement.py" "$projects" "$second" "$third"
+```

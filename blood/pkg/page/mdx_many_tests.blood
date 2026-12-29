@@ -1,0 +1,140 @@
+namespace page
+
+test "MDX literal icon names keep their enclosing link" {
+    let raw="Source <sup><a href='https://example.org/tree'><Icon icon='github' style='width: 14px' /></a></sup> end\n\n<Icon name='rocket' />"
+    let words=page_words(raw,true)?
+    assert words.contains("github") && words.contains("rocket") && !words.contains("unavailable")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let s=read.excerpt(tree,doc.text(),"")
+    assert s.links.len()==1 && s.links[0].url=="https://example.org/tree"
+    assert s.plain(s.links[0].at,s.links[0].to)=="github"
+    let unknown=page_words("<Icon icon={lookup()} />",true)?
+    assert unknown.contains("unavailable") && !unknown.contains("lookup")
+}
+
+test "MDX root pictures only try conventional asset folders" {
+    assert project_asset("images/trip/map.png")
+    assert project_asset("img/bus.jpg")
+    assert project_asset("assets/site/logo.svg")
+    for path in ["src/photo.png","images/../private.png","images//other.png","images/%2e%2e/x.png","img/.local/photo.png","assets/../../out.jpg","assets/other\\image.png","images-no/map.png"] {
+        assert !project_asset(path)
+    }
+}
+
+test "MDX heading identifiers and front matter references remain readable" {
+    let raw="---\ndescription: Take a train\n---\n\n{frontMatter.description}\n\n## Stop here \\{#first-stop\\}\n\n## Stop again \\{#second-stop}\n\n## Last {#third-stop}\n\nNext."
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("Take a train") && !s.contains("frontMatter") && !s.contains("{") && !s.contains("}")
+        assert s.contains("Stop here #first-stop") && s.contains("Stop again #second-stop") && s.contains("Last #third-stop") && s.contains("Next.")
+    }
+    let other=page_words("## Example `{#a}`\n\n## Prefix \\{#b\\} then more\n\nPlain \\{#c\\}\n\n## Keep \\{#two words\\}",true)?
+    assert other.contains("{#a}") && other.contains("{#b} then more") && other.contains("{#c}") && other.contains("{#two words}")
+}
+
+test "MDX named fences distinguish example labels from highlighter options" {
+    assert fence_filename("tsx tab=\"app/docs/[[...slug]]/page.tsx\"")=="app/docs/[[...slug]]/page.tsx"
+    assert fence_filename("ts Example")=="Example"
+    assert fence_filename("py Before")=="Before"
+    assert fence_filename("py Audio input")=="Audio input"
+    assert fence_filename("bash cURL")=="cURL"
+    assert fence_filename("python Python/Flask")=="Python/Flask"
+    assert fence_filename("ts List groups icon=\"group\"")=="List groups"
+    assert fence_filename("SnackPlayer name=My simple example")=="My simple example"
+    assert fence_filename("tsx {{ filename: 'routes.tsx', mark: [1,2] }}")=="routes.tsx"
+    assert fence_filename("ts caption='Quick start'")=="Quick start"
+    for meta in ["ts twoslash","ts no-transpile","ts {2} copy","js ins={2}","ts \"match this\"","tsx name={makeName()}","ts live=true","js config-tabs","ts showLineNumbers","py disableCopy","diff hideClipboard"] {
+        assert fence_filename(meta)==""
+    }
+}
+
+test "MDX extensionless site partials request only a Markdown file" {
+    let raw="<Include src='_partials/setup/begin' />\n\n<Include src='_partials/../escape' />\n\n<Include src='_partials/state.ts' />\n\n<Include src={pick()} />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==1 && c.includes[0].file=="/_partials/setup/begin.mdx"
+}
+
+test "MDX compatibility badges keep versions and only explicit platforms" {
+    let raw="<Badges version='4.6.0'>\n\n# Animation\n\n</Badges>\n\n<PlatformCompatibility android ios web={false} />\n\nSize <Optional/>\n\n<MinVersionBadge version='2.3' />"
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("4.6.0") && s.contains("Animation") && s.contains("2.3")
+        assert s.contains("Android") && s.contains("iOS") && !s.contains("Web")
+        assert s.contains("Optional") && !s.contains("unavailable")
+    }
+    let s=page_words("<PlatformCompatibility android={check()} />",true)?
+    assert !s.contains("Android") && s.contains("unavailable")
+}
+
+test "MDX package tabs preserve the command without inventing variants" {
+    let raw="Install\n\n<PackageManagerTabs command='add @city/maps -D' />\n\nContinue."
+    for expand in [false,true] {
+        let s=page_words(raw,expand)?
+        assert s.contains("add @city/maps -D") && s.contains("Continue.") && !s.contains("unavailable")
+        assert !s.contains("npm install")
+    }
+    let unresolved=page_words("<PackageManagerTabs command={compute()} />",true)?
+    assert unresolved.contains("unavailable") && !unresolved.contains("compute")
+}
+
+test "MDX attribution retains a literal source link and rejects computed targets" {
+    let raw="<Attribution url='https://example.org/guide' />\n\n<Attribution url={getURL()} />\n\n<Attribution url='javascript:go()' />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let s=read.excerpt(tree,doc.text(),"")
+    assert s.links.len()==1 && s.links[0].url=="https://example.org/guide"
+    assert s.plain(s.links[0].at,s.links[0].to)=="https://example.org/guide"
+    assert !s.plain(0,s.here()).contains("getURL") && !s.plain(0,s.here()).contains("javascript")
+}
+
+test "MDX imported callouts keep the alert once before every group" {
+    let raw="> [!WARNING]\n> Take care.\n>\n> Stop here.\n\nOther.\n\n> [!NOTE]\n> Continue."
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("notice.mdx"))
+    defer tree.close()
+    let read=read_document(tree,doc.text(),Measures { width:640.0,size:18.0,line:28.0,code_line:22.0 })
+    let out=read.excerpt(tree,doc.text(),"notice.mdx")
+    let s=out.plain(0,out.here())
+    assert s.contains("Warning\nTake care.\nStop here.") && s.contains("Note\nContinue.")
+    assert !s.contains("[!") && out.map.is_empty()
+}
+
+test "MDX release metadata keeps versions and unrecognized fields visible" {
+    let simple=page_words("<ApiMeta addedVersion='3.1.0' />",true)?
+    assert simple.contains("Since") && simple.contains("3.1.0") && !simple.contains("unavailable")
+    let mixed=page_words("<ApiMeta stability={load()} addedVersion='3.2.0' />",true)?
+    assert mixed.contains("3.2.0") && mixed.contains("unavailable") && !mixed.contains("load")
+    let before=page_words("<VersionBadge title='New' version='3.0' />",true)?
+    let after=page_words("<VersionBadge version='3.0' title='New' />",true)?
+    assert before.contains("3.0") && before.contains("New") && after.contains("3.0") && after.contains("New")
+}
+
+test "MDX documentation cards keep the link and example cards keep the literal title" {
+    let raw="<DocsCard title='City' href='https://example.org/city' description='Walk here' />\n\n<ExampleCard example={{title:'Trip',slug:'inland',advanced:true}} />\n\n<ExampleCard example={{title:'Computed',slug:getSlug()}} />"
+    let words=page_words(raw,true)?
+    assert words.contains("City") && words.contains("Walk here") && words.contains("Trip") && !words.contains("Computed")
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    let card=c.captions.get_view(0) ?? { assert false; return }
+    assert c.frames[0].card && card.href=="https://example.org/city"
+}
+
+test "MDX screenshot descriptions survive when the site generates the picture" {
+    let s=page_words("<Screenshot story='City/Routes' alt='Train lines' />",true)?
+    assert s.contains("Train lines") && s.contains("unavailable")
+}
