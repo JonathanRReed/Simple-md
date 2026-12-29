@@ -1,0 +1,77 @@
+namespace diagram
+
+test "diagram.short dotted link preserves the span contents without markup" {
+    let d=example("flowchart LR;\nsubgraph Section;\ndirection LR;\nA .->|\"<span style='font-size:3em'>Check</span>\"| B\nend;")
+    assert(d.error=="" && d.scene.edges.len()==1)
+    assert(d.scene.subgraphs[0].title=="Section")
+    let edge=d.scene.edges[0]
+    assert(edge.line==.Dotted && edge.head_to==.Normal && edge.label_lines==["Check"])
+    assert(!svg(d,mermaid.Style.light()).contains("3em"))
+}
+
+test "diagram.members and explicit caption lines have room" {
+    let s=mermaid.Style.light()
+    s.font_pt=16.0
+    let d=render("flowchart TD\nA -->|Schedule one or more jobs<br/>Report progress to the client| B",s,mermaid.HeadlessMeasure {})
+    assert(d.error=="" && d.scene.edges[0].label_lines.len()==2)
+    let method="+setVolumeAsync(monitor, volume, cancellationToken) MonitorOperationResult"
+    let c=render("classDiagram\nclass Controller {\n+name: string\n+read()\n$method\n+saveSettings(monitor, cancellationToken) Result\n+close()\n}",s,mermaid.HeadlessMeasure {})
+    assert(c.error=="" && c.scene.nodes[0].lines.len()==6)
+    assert(c.scene.nodes[0].lines[3]==method.replace(") ",") : "))
+}
+
+test "diagram.note tint distinguishes it from a participant" {
+    for style in [mermaid.Style.dark(),mermaid.Style.light()] {
+        let d=render("sequenceDiagram\nNote over A,B: Start\nA->>B: Hello",style,mermaid.HeadlessMeasure {})
+        assert(d.error=="")
+        let .Rect { color:c,.. }=d.scene.fills[0] else { assert(false)
+            return }
+        assert(c!=style.node_fill && c!=style.surface)
+        assert(ink(d.scene.labels[0].color,c)==d.scene.labels[0].color)
+    }
+}
+
+test "diagram.diamond receives branches on separate slopes" {
+    let d=example("flowchart TD\nA --> B{Which processing path}\nC --> B")
+    assert(d.error=="")
+    let r=d.scene.nodes[1].rect
+    for e in d.scene.edges {
+        let tip=e.waypoints[e.waypoints.len()-1]
+        assert(std.f32.abs(tip.x-r.center().x)>=r.w*0.1)
+    }
+}
+
+test "diagram.return paths from the same box leave on opposite sides" {
+    let d=example("graph TD\nA --> B --> C --> D\nD -->|retry| A\nD -->|review| B")
+    assert(d.error=="")
+    let x=d.scene.nodes[3].rect.center().x
+    let first=d.scene.edges[3].label_rect ?? mermaid.Rect {}
+    let second=d.scene.edges[4].label_rect ?? mermaid.Rect {}
+    assert((first.center().x-x)*(second.center().x-x)<0.0)
+}
+
+test "diagram.unequal branches stay straight until their merge" {
+    let d=example("graph TD\nA{Choice} --> B[Check available packages] --> C --> D --> E\nA --> F --> G[Install updates locally] --> E")
+    assert(d.error=="")
+    for (i,j) in [(1u64,2u64),(2,3),(5,6)] {
+        assert(std.f32.abs(d.scene.nodes[i].rect.center().x-d.scene.nodes[j].rect.center().x)<0.1)
+    }
+}
+
+test "diagram.state bypass and return flank one axis" {
+    let d=example("stateDiagram-v2\nstate split <<fork>>\n[*] --> Ready\nReady --> [*]\nReady --> Processing\nProcessing --> split\nsplit --> Ready\nsplit --> Finished\nFinished --> [*]")
+    assert(d.error=="")
+    let x=d.scene.nodes[0].rect.center().x
+    for node in d.scene.nodes { assert(std.f32.abs(node.rect.center().x-x)<0.1) }
+}
+
+test "diagram.forked returns separate both shared ends" {
+    let d=example("graph TD\nA --> B --> C --> D\nD -->|retry| A\nD -->|review| B\nC -->|revise| B")
+    assert(d.error=="")
+    let x=d.scene.nodes[3].rect.center().x
+    let middle=d.scene.edges[4].label_rect ?? mermaid.Rect {}
+    for i in [3u64,5u64] {
+        let outer=d.scene.edges[i].label_rect ?? mermaid.Rect {}
+        assert((outer.center().x-x)*(middle.center().x-x)<0.0)
+    }
+}

@@ -133,6 +133,22 @@ fn ports(g: Graph,b: Placement) -> Vec<f32> {
             if offsets[idx]==1e9 || offsets[idx]-prev<10.0 { fits = false }
             prev = offsets[idx]
         }
+        if g.flowchart && face.len()==2 && index/4<n && g.nodes[index/4].shape==.Diamond {
+            let r=b.rects[index/4]
+            let arm=std.num.min(52.0,(if index%4>=2 { r.h } else { r.w })*0.15)
+            let (_,lo)=face[0]
+            let (_,hi)=face[1]
+            offsets[lo]= -arm
+            offsets[hi]=arm
+            continue
+        }
+        if g.state && face.len()==2 && index/4<n && g.nodes[index/4].shape==.DoubleCircle {
+            let (_,lo)=face[0]
+            let (_,hi)=face[1]
+            offsets[lo]= -4.0
+            offsets[hi]=4.0
+            continue
+        }
         if fits { continue }
         // Keep one aligned port if the second connection can use the
         // remaining space on that face.
