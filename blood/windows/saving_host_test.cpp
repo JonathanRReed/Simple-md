@@ -82,5 +82,38 @@ int main() {
         printf("PASS win_parent_dir extended drive root\n");
     }
 
+    // 4. sm_moved must never follow a file moved into uppercase /$RECYCLE.BIN/.
+    wstring rb_root = wstring(root_w) + L"\\$RECYCLE.BIN";
+    wstring rb_src = wstring(root_w) + L"\\trash_src.md";
+    wstring rb_dst = rb_root + L"\\trashed.md";
+    CreateDirectoryW(root_w, nullptr);
+    CreateDirectoryW(rb_root.c_str(), nullptr);
+    HANDLE th = CreateFileW(rb_src.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (th != INVALID_HANDLE_VALUE) {
+        WriteFile(th, "bye", 3, &wrote, nullptr);
+        BY_HANDLE_FILE_INFORMATION tfi{};
+        GetFileInformationByHandle(th, &tfi);
+        CloseHandle(th);
+        u64 tdev = u64(tfi.dwVolumeSerialNumber);
+        u64 tino = (u64(tfi.nFileIndexHigh) << 32) | tfi.nFileIndexLow;
+        string utf_src = utf8(drive_name(rb_src).data(), drive_name(rb_src).size());
+        sm_watch(2, (const u8 *)utf_src.data(), utf_src.size());
+        if (MoveFileW(rb_src.c_str(), rb_dst.c_str())) {
+            u8 tbuf[4096] = {0};
+            u64 tlen = sm_moved(2, (const u8 *)utf_src.data(), utf_src.size(), tdev, tino, tbuf, sizeof tbuf);
+            if (tlen != 0) {
+                fprintf(stderr, "FAIL sm_moved followed uppercase $RECYCLE.BIN: '%.*s'\n", (int)tlen, (const char *)tbuf);
+                failed++;
+            } else {
+                printf("PASS sm_moved ignores uppercase $RECYCLE.BIN\n");
+            }
+        }
+        sm_unwatch(2);
+        DeleteFileW(rb_dst.c_str());
+        DeleteFileW(rb_src.c_str());
+    }
+    RemoveDirectoryW(rb_root.c_str());
+    RemoveDirectoryW(root_w);
+
     return failed ? 1 : 0;
 }
