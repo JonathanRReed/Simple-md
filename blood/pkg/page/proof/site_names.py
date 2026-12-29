@@ -70,3 +70,19 @@ import None from '@site/static/none.png'
 <Image src={None} alt="None" />""")
     assert colors == [RIGHT, RIGHT], colors
     print("Static names show the picture in the static folder only.")
+
+    picture("docs/_partials/pic.png", RIGHT)
+    picture("docs/v3/_partials/pic.png", WRONG)
+    text("docs/_partials/part.mdx", "![Part](pic.png)")
+    picture("includes/trip/pic.png", RIGHT)
+    picture("docs/v3/trip/pic.png", WRONG)
+    text("includes/trip/part.mdx", "![Trip](pic.png)")
+    text("docs/v3/near/part.mdx", "![Near](pic.png)")
+    picture("docs/v3/near/pic.png", RIGHT)
+    _, colors = render("docs/v3/page.mdx", """<Partial path="part.mdx" />
+
+<Include name="trip/part.mdx" />
+
+<Include name="near/part.mdx" />""")
+    assert colors == [RIGHT] * 3, colors
+    print("Pictures in an included file come from its own folder.")

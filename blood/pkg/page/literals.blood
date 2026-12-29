@@ -228,7 +228,7 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     }
 }
 
-pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str) -> Shown {
+pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str,beside: Option<str> = .None) -> Shown {
     read.facts.components.expand=true
     read.facts.components.imported=true
     let rules=code.rules()
@@ -240,7 +240,8 @@ pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,f
     }
     let folder=file.len()
     while folder>0 && file.byte(folder-1)!=47 { folder-=1 }
-    let prefix=file[0..folder]
+    // The name in the tag can stand for a file in another folder.
+    let prefix=beside ?? file[0..folder].clone()
     let last_alert=std.u64.MAX
     for i in 0..read.index.count {
         let f=read.index.at(i)

@@ -88,8 +88,12 @@ test "MDX content and src roots keep local precedence for documentation imports"
     assert import_paths(part,"website/content/posts/","").contains("website/content/partials/reference/trip.mdx")
 }
 
-test "MDX site names lead to one file" {
+test "MDX site names lead to one file and pictures stay beside the imported file" {
     let guide=page.Include { at:0,file:"/docs/guide.md",exact:true }
     assert import_paths(guide,"docs/v3/","")==["docs/guide.md"]
     assert import_paths(guide,"apps/web/docs/","apps/web/")==["apps/web/docs/guide.md"]
+    assert steps("","_partials")=="_partials/" && steps("",".")==""
+    assert steps("docs/v3/","docs/_partials")=="../../docs/_partials/"
+    assert steps("docs/","docs/sub")=="sub/" && steps("docs/","docs")==""
+    assert steps("doc/","docs/sub")=="../docs/sub/"
 }
