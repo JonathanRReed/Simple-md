@@ -195,3 +195,12 @@ test "MDX light and dark image alternatives require complete local literals" {
     assert paths[2]=="/img/l.png" && paths[3]=="/img/d.png"
     assert paths[4]=="/img/day.png" && paths[5]=="/img/night.png"
 }
+
+test "MDX nested property tables keep children beside the owning record" {
+    let raw="<PropertiesTable content={[{name:'stops',type:'Stop[]',description:'Station list',properties:[{type:'Stop',parameters:[{name:'city',type:'string',description:'Where to board'},{name:'fare',type:'number',isOptional:true}]}]},{name:'later',type:'boolean'}]} />"
+    let s=page_words(raw,true)?
+    assert s.contains("Station list") && s.contains("stops / Stop / city") && s.contains("Where to board")
+    assert s.contains("stops / Stop / fare") && s.contains("later") && !s.contains("unavailable")
+    let unknown=page_words("<PropertiesTable content={[{name:'PARTIAL',properties:[{type:'Parent',parameters:[{name:'child',unknown:3}]}]}]} />",true)?
+    assert unknown.contains("unavailable") && !unknown.contains("PARTIAL")
+}
