@@ -190,13 +190,19 @@ priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs
     let target = "$dir/$name"
     try {
         std.sys.Fs.make_dir_all(dir)?
-        if std.os.target_os() != 2u8 {
-            provide { std.os.Libc } {
-                std.os.save_atomic(target, std.bytes.of_str(content)) catch { _ => return false }
+        let mode: u32 = match try std.sys.Fs.stat_os(std.path.OsPath.from_str(target)) {
+            .Ok(st) => {
+                let bits = (st.mode & 0o777u16).to_u32()
+                if bits != 0 { bits } else { 0o600 }
             }
-        } else {
-            std.sys.Fs.write_durable(target, std.bytes.of_str(content), .Stable)?
+            .Err(_) => 0o600
         }
+        let file = std.sys.AtomicFile.create(target, mode)?
+        if (try file.write_all(std.bytes.of_str(content))) is .Err(_) {
+            file.abort()
+            return false
+        }
+        file.commit_durable(.Stable)?
         true
     } catch { std.sys.IoError => false }
 }
