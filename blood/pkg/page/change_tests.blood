@@ -251,3 +251,62 @@ test "block pairing handles insertions, repeated separators, dissimilar rewrites
     for r in d97.removals { total_u16 += utf16_len(r.text) }
     assert total_u16 <= MAX_REMOVAL_TOTAL_UNITS + MAX_REMOVAL_EXCERPTS
 }
+
+test "word diff preserves emoji ZWJ clusters, combining accents, CRLF byte offsets, restore safety, and 10 MB speed" {
+    // Emoji ZWJ sequences must stay atomic and never produce a stray U+200D ZWJ mark or removal.
+    let b_em = WordBudget {}
+    let em_a = "Family 👨‍👩‍👧‍👦 picture today."
+    let em_b = "Family 👨‍👩‍👧 picture today."
+    let .Some(em_edits) = word_changes(em_a, em_b, mut b_em) else { assert false; return }
+    assert em_edits.len() == 1
+    assert em_b[em_edits[0].from..em_edits[0].to] == "👨‍👩‍👧"
+    assert em_edits[0].removed == "👨‍👩‍👧‍👦"
+
+    // Combining accents on Latin and CJK must stay attached to their base character.
+    let b_cb = WordBudget {}
+    let cb_a = "A か\u{3099} mid cafe\u{0301} end"
+    let cb_b = "A か\u{309A} mid cafe\u{0300} end"
+    let .Some(cb_edits) = word_changes(cb_a, cb_b, mut b_cb) else { assert false; return }
+    assert cb_edits.len() == 2
+    assert cb_b[cb_edits[0].from..cb_edits[0].to] == "か\u{309A}"
+    assert cb_edits[0].removed == "か\u{3099}"
+    assert cb_b[cb_edits[1].from..cb_edits[1].to] == "cafe\u{0300}"
+    assert cb_edits[1].removed == "cafe\u{0301}"
+
+    // Multi-line CRLF paragraph: word mark and removal offsets must index exact bytes in `after`.
+    let crlf_a = "Line one\r\nLine old here\r\nLine three\r\n"
+    let crlf_b = "Line one\r\nLine new here\r\nLine three\r\n"
+    let d_crlf = diff_document_changes(std.bytes.of_str(crlf_a), std.bytes.of_str(crlf_b), .None, .None)
+    assert d_crlf.word_marks.len() == 1
+    assert crlf_b[d_crlf.word_marks[0].from..d_crlf.word_marks[0].to] == "new"
+    assert d_crlf.removals.len() == 1
+    assert crlf_b[d_crlf.removals[0].replace_from..d_crlf.removals[0].replace_to] == "new"
+    assert d_crlf.removals[0].text == "old"
+
+    // A clipped removal (> 4096 UTF-16 units) must set can_restore = false so Restore cannot paste "...".
+    let huge_a = ""
+    let huge_b = ""
+    for i in 0u64..600 {
+        huge_a.push("ancient$i ")
+        huge_b.push("modern$i ")
+    }
+    let d_clip = diff_document_changes(std.bytes.of_str(huge_a), std.bytes.of_str(huge_b), .None, .None)
+    assert d_clip.removals.len() == 1 && !d_clip.removals[0].can_restore
+}
+
+test "word diff 10 MB full change stays fast and bounded" {
+    // 10 MB with every paragraph changed must stay fast (< 500 ms) so it never freezes the drawing thread.
+    let big_a: Vec<u8> = Vec.with_capacity<u8>(10_200_000)
+    let big_b: Vec<u8> = Vec.with_capacity<u8>(10_200_000)
+    for i in 0u64..100_000 {
+        let la = "Paragraph $i alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi!\n\n"
+        let lb = "Paragraph $i ALPHA BETA GAMMA DELTA EPSILON ZETA ETA THETA IOTA KAPPA LAMBDA MU NU XI OMICRON PI!\n\n"
+        big_a.push_bytes(std.bytes.of_str(la))
+        big_b.push_bytes(std.bytes.of_str(lb))
+    }
+    let t0 = std.perf.now_ns()
+    let d_big = diff_document_changes(big_a.view_of(), big_b.view_of(), .None, .None)
+    let ms = std.perf.now_ns().saturating_sub(t0) / 1_000_000
+    assert d_big.span is .Some(_) && !d_big.marks.is_empty()
+    assert ms < 500
+}
