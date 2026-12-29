@@ -188,8 +188,15 @@ def recovery_cleanup_and_notice(root):
 def damaged_suppresses_save_as(root):
     bad = root / "bad.md"
     bad.write_bytes(b"a\xffb")
-    rc, log = run(root, f"open {bad}\nsay\nmenu 53\nsay\nmenu 51\nsay\nmenu 7\nquit?\n")
-    assert rc == 0 and "not UTF-8" in log and bad.read_bytes() == b"a\xffb", (rc, log)
+    ro = root / "ro.md"
+    ro.write_text("ordinary read-only\n")
+    ro.chmod(0o444)
+    try:
+        rc, log = run(root, f"open {bad}\nsay\nsave-as-menu false true false\nmenu 53\nsay\nmenu 51\nsay\n"
+                            f"open {ro}\nsay\nsave-as-menu true false false\nmenu 44\nsave-as-menu false false true\nmenu 44\nmenu 7\nquit?\n")
+        assert rc == 0 and "not UTF-8" in log and bad.read_bytes() == b"a\xffb", (rc, log)
+    finally:
+        ro.chmod(0o600)
 
 
 for fn in (readonly_folder_and_hard_link, read_task_autosave, recovery_cleanup_and_notice, damaged_suppresses_save_as):

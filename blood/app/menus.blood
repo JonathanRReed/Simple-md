@@ -440,6 +440,7 @@ pub struct MenuState {
 fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
 fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s.locked && s.reader && s.writable) }
 fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
+fn MenuState.can_save_as(s: MenuState) -> bool { !s.damaged && (!s.locked || s.missing) }
 
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
@@ -495,7 +496,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         }
     }
     Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
-    Mac.state(SAVE_AS,if !now.damaged && (!now.locked || now.missing) { 1 } else { 0 },0)
+    Mac.state(SAVE_AS,if now.can_save_as() { 1 } else { 0 },0)
     Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
