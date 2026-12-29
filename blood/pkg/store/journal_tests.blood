@@ -339,6 +339,16 @@ test "private draft folder strips inherited ACLs and claim refuses a journal car
         let listing = std.text.from_utf8_lossy(out.stdout)
         assert !listing.contains(" 0: ")
 
+        // Disk.create inside a folder carrying an inherited file ACL must also strip it.
+        let created = "$parent/created.smd"
+        let cfd = Disk.create(created)?
+        Disk.close(cfd)?
+        let cmd_f = std.sys.command("ls")
+        std.sys.arg(mut cmd_f, "-le")
+        std.sys.arg(mut cmd_f, created.clone())
+        let out_f = std.sys.Process.run(cmd_f)?
+        assert !std.text.from_utf8_lossy(out_f.stdout).contains(" 0: ")
+
         // A 0600 file carrying an extra ACL must be refused by Disk.claim.
         let leak = "$drafts_dir/draft-acl.smd"
         std.sys.write_text(leak, "secret")?
