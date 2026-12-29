@@ -262,11 +262,11 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 // until the worker replies, so readiness alone cannot settle a drive.
 fn Pane.waits(p: Pane) -> bool {
     p.checking || p.copying || p.git_polling || p.picker.loading || !p.photos.pending.is_empty() ||
-        p.check_at != 0 || p.part || (p.path != "" && !p.ready && p.words.0 == "")
+        p.check_at != 0 || p.part || p.closing || p.editor.closing || (p.path != "" && !p.ready && p.words.0 == "")
 }
 
 fn Desk.waits(d: Desk) -> bool {
-    if !d.office.scheme_requests.is_empty() { return true }
+    if !d.office.scheme_requests.is_empty() || !d.office.close_queue.is_empty() { return true }
     if d.office.pin_probes>if d.office.blocked_pin.is_some() { 1u64 } else { 0u64 } { return true }
     for p in d.panes { if p.waits() { return true } }
     false
@@ -282,6 +282,40 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         let total=0u64
         for p in d.panes { if p.selected { total+=1 } }
         return total==(std.num.parse_u64(rest) ?? std.u64.MAX)
+    }
+    if what == "close-choice" && d.office.headless {
+        for word in rest.split_whitespace() {
+            d.office.headless_close_choices.push(if word == "save" { 1u32 } else if word == "discard" { 2u32 } else { 0u32 })
+        }
+        return true
+    }
+    if what == "close-asked" && d.office.headless {
+        let actual = ""
+        for i in 0..d.office.headless_close_asked.len() {
+            if i > 0 { actual.push("|") }
+            actual.push(d.office.headless_close_asked[i])
+        }
+        d.office.headless_close_asked.clear()
+        if actual != rest {
+            std.sys.Stdio.eprintln("Close asked [$actual] expected [$rest]")
+            return false
+        }
+        return true
+    }
+    if what == "tab-count" && d.office.headless {
+        let want = std.num.parse_u64(rest) ?? std.u64.MAX
+        if d.panes.len() != want {
+            std.sys.Stdio.eprintln("Tab count ${d.panes.len()} expected $want")
+            return false
+        }
+        return true
+    }
+    if what == "cleanup-error-contains" && d.office.headless {
+        if !d.office.cleanup_error.contains(rest) {
+            std.sys.Stdio.eprintln("Cleanup error [${d.office.cleanup_error}] missing [$rest]")
+            return false
+        }
+        return true
     }
     if what == "quit?" { return d.office.quitting && d.panes.is_empty() }
     if what == "menu" && rest == "7" && d.panes.is_empty() {
@@ -1031,6 +1065,18 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             if !d.office.headless { return false }
             let launch = Launch { stdin_name: a.clone(), content: b.clone() }
             return d.stdin_page(launch, mut papers)
+        }
+        "draft-open" => {
+            if !d.office.headless { return false }
+            let target = input_path(rest)
+            let full = if std.os.target_os() == 2u8 { target } else { page.joined("/", target) }
+            d.launch_draft(Opening { path: full }, mut papers)
+            return true
+        }
+        "close-window" => {
+            if !d.office.headless { return false }
+            d.event(mut papers, host, event(10, 0, 0.0, 0.0), jobs)
+            return true
         }
         "quit-rejects-stdin" => {
             if !d.office.headless { return false }

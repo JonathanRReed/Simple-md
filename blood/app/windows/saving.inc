@@ -1,5 +1,6 @@
 // Windows file watching (ReadDirectoryChangesW), shutdown guard, and Win32 saving dialogs.
 #include <winioctl.h>
+#include <commctrl.h>
 #include <cstddef>
 #include <memory>
 
@@ -502,12 +503,41 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
     auto name = p.empty() ? wstring(L"Untitled") : (sep == wstring::npos ? p : p.substr(sep + 1));
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
     if (revert) {
-        wstring msg = L"Revert \"" + name + L"\" to the version on disk?";
+        wstring msg = L"Revert \u201C" + name + L"\u201D to the version on disk?";
         return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK ? 2 : 0;
     }
-    wstring msg = L"Save changes to \"" + name + L"\"?";
-    if (!p.empty()) msg += L"\n\n" + p;
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONQUESTION);
+    wstring heading = L"Save changes to \u201C" + name + L"\u201D?";
+    wstring detail = (sep != wstring::npos) ? p : L"Your changes will be lost if you don\u2019t save them.";
+    using TaskDialogIndirectFn = HRESULT(WINAPI *)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
+    if (HMODULE mod = LoadLibraryW(L"comctl32.dll")) {
+        auto fn = reinterpret_cast<TaskDialogIndirectFn>(reinterpret_cast<void *>(GetProcAddress(mod, "TaskDialogIndirect")));
+        if (fn) {
+            const TASKDIALOG_BUTTON buttons[] = {
+                { 101, L"&Save" },
+                { 102, L"Do&n't Save" },
+            };
+            TASKDIALOGCONFIG cfg{};
+            cfg.cbSize = sizeof(cfg);
+            cfg.hwndParent = owner;
+            cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+            cfg.dwCommonButtons = TDCBF_CANCEL_BUTTON;
+            cfg.pszWindowTitle = L"SimpleMD Blood";
+            cfg.pszMainIcon = TD_WARNING_ICON;
+            cfg.pszMainInstruction = heading.c_str();
+            cfg.pszContent = detail.c_str();
+            cfg.cButtons = 2;
+            cfg.pButtons = buttons;
+            cfg.nDefaultButton = 101;
+            int pressed = IDCANCEL;
+            if (SUCCEEDED(fn(&cfg, &pressed, nullptr, nullptr))) {
+                FreeLibrary(mod);
+                return pressed == 101 ? 1 : pressed == 102 ? 2 : 0;
+            }
+        }
+        FreeLibrary(mod);
+    }
+    wstring msg = heading + L"\n\n" + detail;
+    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
     return res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }
 

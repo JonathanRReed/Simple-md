@@ -363,9 +363,10 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
                                        "Revert \"%s\" to the version on disk?", name);
         gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Revert", 2, NULL);
     } else {
-        alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
-                                       "Save changes to \"%s\"?", name);
-        if (p) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s", p);
+        alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+                                       "Save changes to \xe2\x80\x9c%s\xe2\x80\x9d?", name);
+        if (p && strchr(p, '/')) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s", p);
+        else gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "Your changes will be lost if you don\xe2\x80\x99t save them.");
         gtk_dialog_add_buttons(GTK_DIALOG(alert), "_Don't Save", 2, "_Cancel", 0, "_Save", 1, NULL);
         gtk_dialog_set_default_response(GTK_DIALOG(alert), 1);
     }

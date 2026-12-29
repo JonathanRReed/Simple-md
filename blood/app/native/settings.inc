@@ -566,7 +566,7 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
             return showSheet(alert,current(),nil) == NSAlertSecondButtonReturn ? 2 : 0;
         }
         alert.messageText = [NSString stringWithFormat:@"Save changes to “%@”?",name];
-        alert.informativeText = n ? text_of(path,n) : @"";
+        alert.informativeText = (n && [text_of(path,n) containsString:@"/"]) ? text_of(path,n) : @"Your changes will be lost if you don’t save them.";
         [alert addButtonWithTitle:@"Save"].keyEquivalent = @"\r";
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:@"Don't Save"].keyEquivalent = @"";

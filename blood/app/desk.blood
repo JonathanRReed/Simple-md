@@ -42,6 +42,11 @@ pub struct Office {
     headless_panel: str = ""
     headless_existing: bool = false
     headless_panel_folder: str = ""
+    headless_close_choices: Vec<u32> = []
+    headless_close_asked: Vec<str> = []
+    pending_notice: str = ""
+    close_queue: Vec<u64> = []
+    has_backed_on_quit: bool = false
     logs: str = ""
     tab_file: str = ""
     recorded: bool = false
@@ -774,6 +779,12 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
         }
     }
     for sh in mut windows { sh.close() }
+    if d.office.pending_notice != "" && !d.panes.is_empty() {
+        let notice = std.mem.take(mut d.office.pending_notice)
+        let target = for i in 0..d.panes.len() { if d.panes[i].selected { break i } } else { d.panes.len() - 1 }
+        d.panes[target].tell(notice)
+    }
+    d.advance_close_queue()
     if d.panes.is_empty() && d.office.exit_on_close { d.office.quitting=true }
     if d.office.testing && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
     d.office.settings.save()

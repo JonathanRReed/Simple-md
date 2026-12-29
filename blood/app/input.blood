@@ -499,12 +499,15 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         10 => {
             if ev.mods & 1 != 0 {
                 d.office.quitting = true
+                d.office.close_queue.clear()
                 for p in mut d.panes { p.closing = true }
             } else {
                 for i in 0..d.panes.len() {
                     if d.panes[i].host==host && d.panes[i].pinned { return d.close_tab(i) }
                 }
-                for p in mut d.panes { if p.host==host { p.closing = true } }
+                let ids: Vec<u64> = []
+                for i in d.tab_indices(host) { ids.push(d.panes[i].id) }
+                if !ids.is_empty() { d.begin_close_many(ids) }
             }
         }
         12 | 13 => {
@@ -1266,10 +1269,12 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
                 if d.panes[keep].host!=host || d.panes[keep].closing { return }
             }
             let close=tag==CLOSE_OTHERS || tag==SIDEBAR_OTHERS
+            let ids: Vec<u64> = []
             for i in d.tab_indices(host) {
                 if i==keep { close=true; continue }
-                if close && !d.panes[i].pinned { d.close_tab(i) }
+                if close && !d.panes[i].pinned { ids.push(d.panes[i].id) }
             }
+            if !ids.is_empty() { d.begin_close_many(ids) }
             return
         }
         if tag==OPEN_LINK_TAB {
@@ -1411,6 +1416,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         QUIT => {
             d.office.quitting = true
+            d.office.close_queue.clear()
             for p in mut d.panes { p.closing = true }
             return
         }

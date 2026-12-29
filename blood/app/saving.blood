@@ -85,16 +85,17 @@ fn choose_save_name(mut o: Office, guard: str, name: str) -> (str, bool) needs {
 fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: std.sync.Channel<Job>) -> bool
     needs { ui.WindowHost, Mac } {
     if p.copying {
-        if p.closing { p.closing = false; o.quitting = false; p.tell("Wait for the copy to finish.") }
+        if p.closing { p.closing = false; o.quitting = false; o.close_queue.clear(); p.tell("Wait for the copy to finish.") }
         return true
     }
     if p.missing && p.closing {
         let quitting = o.quitting
         p.closing = false
         o.quitting = false
-        if o.headless { return true }
+        if o.headless { o.close_queue.clear(); return true }
         let answer = Mac.save_problem(p.path,session.reason(.Missing),1)
         if answer == 3 { p.closing = true; o.quitting = quitting; return true }
+        o.close_queue.clear()
         if answer == 0 { return true }
         p.editor.commands.push(if answer == 1 { RECREATE } else { SAVE_AS })
     }

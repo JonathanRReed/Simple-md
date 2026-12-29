@@ -188,6 +188,10 @@ priv fn cut(s: str, at: u8) -> (str, str) {
 
 /// Writes what changed.
 pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
+    let _ = s.save_checked()
+}
+
+pub fn Settings.save_checked(mut s: Settings) -> bool needs { std.sys.Fs } {
     let state = "zoom = ${s.zoom}\nwindow = ${s.frame[0]} ${s.frame[1]} ${s.frame[2]} ${s.frame[3]}\n"
     if s.update.previous!=0 { state.push("last-update-check = ${s.update.previous}\n") }
     if s.old.is_some() && s.fresh { state.push("import-pending = true\n") }
@@ -204,7 +208,12 @@ pub fn Settings.save(mut s: Settings) needs { std.sys.Fs } {
         state.push("recent = ${r.place} ${r.down} ${r.path}\n")
         if r.opened != 0 { state.push("opened = ${r.opened}\n") }
     }
-    if state != s.state_was && write_file(s.dir, "state", state) { s.state_was = state }
+    if state == s.state_was { return true }
+    if write_file(s.dir, "state", state) {
+        s.state_was = state
+        return true
+    }
+    false
 }
 
 priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs } {

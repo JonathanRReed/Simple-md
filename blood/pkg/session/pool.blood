@@ -197,13 +197,22 @@ pub fn Workers.seal_revision(w: Workers, s: Session, discard: Option<u64>) needs
         }
     }
     let .Ok(j) = w.first.try_recv() else { fail .Busy }
-    if discard is .Some(_) || (s.path.is_empty() && s.saved() && s.text().len() == 0) {
+    if discard is .Some(_) || (s.path.is_empty() && s.text().len() == 0) {
         j.remove(s.rev()) catch { e => {
             park(w,move j)?
             let _ = w.errors.try_send(.Err(e.clone()))
             fail e
         } }
     }
+    j.close()?
+    w.finish()
+    w.ended.store(true, .Release)
+}
+
+/// Close the journal handle without deleting the file after its fingerprint was retired.
+pub fn Workers.seal_retired(w: Workers, s: Session) needs { store.Disk } fails { store.Problem } {
+    if s.destination.pending() { fail .Busy }
+    let .Ok(j) = w.first.try_recv() else { fail .Busy }
     j.close()?
     w.finish()
     w.ended.store(true, .Release)

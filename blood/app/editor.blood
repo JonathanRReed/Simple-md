@@ -243,7 +243,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
 }
 
 fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: std.sync.Channel<Job>) -> u64
-    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper } {
+    needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs } {
     while pool.next() is .Some(r) {
         let found = for i in 0..papers.len() {
             if papers[i].io.key() == r.key { break i }
@@ -258,7 +258,13 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     let now = ui.WindowHost.now_ns() / 1_000_000
     let copies: Vec<(u64,str)> = []
     let attention: u64 = 0
+    d.office.has_backed_on_quit = for p in d.panes { if p.path != "" { break true } } else { false }
+    let was_quitting = d.office.quitting
     for p in mut d.panes {
+        if was_quitting && !d.office.quitting {
+            if p.closing && !p.editor.closing { p.closing = false }
+            else if p.editor.closing && p.path == "" { p.closing = false; p.editor.closing = false }
+        }
         if p.output_job is .Some(_) { p.output(d.office) }
         if !p.editor.active && p.reader_save(mut papers,mut d.office,jobs) { continue }
         if p.locked && !p.editor.commands.is_empty() &&
@@ -280,7 +286,10 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         let closing = p.closing || p.editor.closing
         let before = p.editor.edited
         wait = std.num.min(wait, p.edit_turn(mut s, papers[i].io, mut d.office, now))
-        if closing && !p.closing && !p.editor.closing && attention == 0 { attention = p.id }
+        if closing && !p.closing && !p.editor.closing {
+            d.office.close_queue.clear()
+            if attention == 0 { attention = p.id }
+        }
         p.editor.edited = !s.saved() || p.editor.marked.at!=ui.MAC_NONE || !p.editor.recovery.is_empty() || s.incoming is .Some(_)
         p.editor.conflict = s.incoming is .Some(_)
         if before != p.editor.edited { p.tab_changed = true }
@@ -298,8 +307,53 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     wait
 }
 
+fn Pane.run_save_command(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, tag: i32, now: u64) -> bool
+    needs { ui.WindowHost, Mac, page.Shaper, store.Disk } {
+    if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); return false }
+    if tag == SAVE && s.path != "" && p.editor.authorized && !s.failed_destination() {
+        if s.incoming is .Some(_) { p.tell("Choose which version to keep in File."); return false }
+        return s.save(io,now,"")
+    }
+    if tag == SAVE && s.path == "" && p.draft_path != "" {
+        if !allowed(o, p.draft_path) { p.tell("Choose a file in the editing folder."); return false }
+        let real_parent = page.Shaper.real_folder(folder_of(p.draft_path))
+        if real_parent == "" || (p.draft_dir != "" && real_parent != p.draft_dir) {
+            p.tell("The destination folder changed. Use Save As.")
+            return false
+        }
+        if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first."); return false }
+        return true
+    }
+    let folder_hint = if p.draft_path != "" { p.draft_path.clone() } else { s.path.clone() }
+    let last_hint = if p.suggested_folder != "" { p.suggested_folder.clone() } else { o.last_folder.clone() }
+    let name_hint = if p.draft_path != "" { p.draft_path.clone() } else if s.path != "" { s.path.clone() } else { p.stdin_name.clone() }
+    let (path, existing) = choose_save_name(mut o, save_folder(folder_hint, last_hint, o.home, o.guard), suggestion(name_hint, tag))
+    if path == "" { return false }
+    if !allowed(o,path) { p.tell("Choose a file in the editing folder."); return false }
+    let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
+    if action == .Move && o.other_files.contains(path) { p.tell("Close the destination tab before moving."); return false }
+    let request = session.Request { path: path.clone(), action }
+    if existing && !(action == .Move && path.lower() == s.path.lower() && path != s.path) {
+        if action != .Save { p.tell("Choose a new name."); return false }
+        if path == s.path {
+            if s.incoming is .Some(_) || s.missing || !p.editor.authorized { p.tell("Choose a different file."); return false }
+            return s.save(io,now,"")
+        }
+        let target = store.open(path) catch { e => { p.tell(session.reason(e)); return false } }
+        if target.id.links != 1 || !allowed(o,target.resolved) || target.path != target.resolved {
+            p.tell("Choose an unlinked file in the editing folder.")
+            return false
+        }
+        if s.alias(target) { p.tell("Choose a different file."); return false }
+        if !o.headless && Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); return false }
+        request.approved = .Some(move target)
+    }
+    if !s.request(io,now,move request) { p.tell("Resolve the current file change first."); return false }
+    true
+}
+
 fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut o: Office, now: u64) -> u64
-    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk } {
+    needs { ui.WindowHost, ui.MacTextHost, Mac, page.Shaper, store.Disk, std.sys.Fs } {
     let _ = s.poll(io, now, o.settings.prefs.autosave && !p.locked && !p.editor.closing && !p.closing)
     let prev_id = p.identity.clone()
     p.missing = s.missing
@@ -421,48 +475,14 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if tag == KEEP { let _ = s.save(io, now, "") }
         }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
-            if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); continue }
-            if tag == SAVE && s.path != "" && p.editor.authorized && !s.failed_destination() {
-                if s.incoming is .Some(_) { p.tell("Choose which version to keep in File."); continue }
-                let _ = s.save(io,now,"")
-                continue
+            let close_saving = p.editor.closing && (tag == SAVE || tag == SAVE_AS)
+            let started = p.run_save_command(mut s, io, mut o, tag, now)
+            if close_saving && !started {
+                p.closing = false
+                p.editor.closing = false
+                o.quitting = false
+                o.close_queue.clear()
             }
-            if tag == SAVE && s.path == "" && p.draft_path != "" {
-                if !allowed(o, p.draft_path) { p.tell("Choose a file in the editing folder."); continue }
-                let real_parent = page.Shaper.real_folder(folder_of(p.draft_path))
-                if real_parent == "" || (p.draft_dir != "" && real_parent != p.draft_dir) {
-                    p.tell("The destination folder changed. Use Save As.")
-                    continue
-                }
-                if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first.") }
-                continue
-            }
-            let folder_hint = if p.draft_path != "" { p.draft_path.clone() } else { s.path.clone() }
-            let last_hint = if p.suggested_folder != "" { p.suggested_folder.clone() } else { o.last_folder.clone() }
-            let name_hint = if p.draft_path != "" { p.draft_path.clone() } else if s.path != "" { s.path.clone() } else { p.stdin_name.clone() }
-            let (path, existing) = choose_save_name(mut o, save_folder(folder_hint, last_hint, o.home, o.guard), suggestion(name_hint, tag))
-            if path == "" { continue }
-            if !allowed(o,path) { p.tell("Choose a file in the editing folder."); continue }
-            let action: session.FileAction = if tag == DUPLICATE { .Duplicate } else if tag == MOVE && s.path != "" { .Move } else { .Save }
-            if action == .Move && o.other_files.contains(path) { p.tell("Close the destination tab before moving."); continue }
-            let request = session.Request { path: path.clone(), action }
-            if existing && !(action == .Move && path.lower() == s.path.lower() && path != s.path) {
-                if action != .Save { p.tell("Choose a new name."); continue }
-                if path == s.path {
-                    if s.incoming is .Some(_) || s.missing || !p.editor.authorized { p.tell("Choose a different file."); continue }
-                    let _ = s.save(io,now,"")
-                    continue
-                }
-                let target = store.open(path) catch { e => { p.tell(session.reason(e)); continue } }
-                if target.id.links != 1 || !allowed(o,target.resolved) || target.path != target.resolved {
-                    p.tell("Choose an unlinked file in the editing folder.")
-                    continue
-                }
-                if s.alias(target) { p.tell("Choose a different file."); continue }
-                if !o.headless && Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); continue }
-                request.approved = .Some(move target)
-            }
-            if !s.request(io,now,move request) { p.tell("Resolve the current file change first.") }
         } else if p.editor.client != 0 {
             let rev = s.rev()
             p.edit_command(mut s, mut o, tag, now)
@@ -605,16 +625,29 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             } else { p.tell("Finish editing or save a copy before closing.") }
             return 50
         }
+        if o.quitting && s.path == "" && o.has_backed_on_quit {
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        }
         let discard: Option<u64> = .None
-        if (!o.settings.prefs.autosave || s.guarded()) && !s.saved() {
+        let unsaved_new = !o.quitting && s.path == "" && s.text().len() > 0
+        let ask_backed = s.path != "" && (!o.settings.prefs.autosave || s.guarded()) && !s.saved()
+        if unsaved_new || ask_backed {
             if s.checking || s.state(now) != .Editing || s.pending(io) > 0 || io.durable() != s.rev() {
                 p.closing = false
                 p.editor.closing = true
                 return 5
             }
             let rev = s.rev()
-            let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
-            let choice = if o.headless { 0u32 } else { Mac.close_choice(dialog_path,0) }
+            let dialog_path = if s.path != "" { s.path.clone() } else if p.draft_path != "" { p.draft_path.clone() } else { p.stdin_name.clone() }
+            let dialog_name = if dialog_path != "" { name_of(dialog_path) } else { "Untitled" }
+            if o.headless { o.headless_close_asked.push("Save changes to \u{201c}${dialog_name}\u{201d}?") }
+            let choice = if o.headless && !o.headless_close_choices.is_empty() {
+                let c = o.headless_close_choices[0]
+                let _ = try o.headless_close_choices.remove(0)
+                c
+            } else if o.headless { 0u32 } else { Mac.close_choice(dialog_path,0) }
             if choice == 2 { discard = .Some(rev) }
             else {
                 p.closing = false
@@ -623,8 +656,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                     p.editor.closing = true
                     return 5
                 }
+                if choice == 1 {
+                    p.editor.closing = true
+                    p.editor.commands.push(if s.path == "" && p.draft_path != "" { SAVE } else { SAVE_AS })
+                    return 5
+                }
                 o.quitting = false
-                if choice == 1 { p.editor.commands.push(if s.path == "" && p.draft_path != "" { SAVE } else { SAVE_AS }) }
+                o.close_queue.clear()
                 return 5
             }
         }
@@ -633,14 +671,35 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.closing = true
             return 5
         } else {
-            io.seal_revision(s,discard) catch { e => {
-                p.tell(session.reason(e))
-                p.closing = false
-                p.editor.closing = false
-                o.quitting = false
-                if discard is .None { p.check_at = 1 }
-                return 50
-            } }
+            let seal_err: Option<store.Problem> = .None
+            io.seal_revision(s,discard) catch { e => seal_err = .Some(e) }
+            if seal_err is .Some(e) {
+                let retired = false
+                if (discard is .Some(_) || (s.path == "" && s.text().len() == 0)) && e != .Busy && e != .Sequence {
+                    if store.draft_fingerprint(s.log) is .Some((len, h1, h2)) {
+                        let leaf = name_of(s.log)
+                        o.settings.retire_draft(leaf, len, h1, h2)
+                        if o.settings.save_checked() && (try io.seal_retired(s)) is .Ok(_) {
+                            let message = "Could not delete recovery draft: ${session.reason(e)}"
+                            o.cleanup_error = message.clone()
+                            o.pending_notice = message.clone()
+                            p.tell(message)
+                            retired = true
+                        } else {
+                            o.settings.unretire_draft(leaf, len, h1, h2)
+                        }
+                    }
+                }
+                if !retired {
+                    p.tell(if discard is .Some(_) { "Could not delete recovery draft: ${session.reason(e)}" } else { session.reason(e) })
+                    p.closing = false
+                    p.editor.closing = false
+                    o.quitting = false
+                    o.close_queue.clear()
+                    if discard is .None { p.check_at = 1 }
+                    return 50
+                }
+            }
             if s.path != "" && s.saved() {
                 s.check_closed(io) catch { e => {
                     if store.draft_fingerprint(s.log) is .Some((len, h1, h2)) {
