@@ -97,8 +97,9 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
     if (cap >= c->replacement->len) memcpy(out, c->replacement->str, c->replacement->len);
     return c->replacement->len;
 }
+#include "../shared/find_bar.h"
 static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
-    int top = bar(c), w = c->width - 240;
+    int top = bar(c), w = c->width - FIND_TOOLS;
     if (!cr) {
         if (x < w) {
             c->replace = y >= top + 32;
@@ -112,32 +113,30 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
                 post(1, 76, c->host, NULL);
             } else
                 post(1, x < w + 174 ? 77 : 78, c->host, NULL);
-        } else
-            post(1, x < w + 135 ? 81 : x < w + 178 ? 80 : 79, c->host, NULL);
+        } else {
+            int tag=find_navigation(x-w);
+            if (tag) post(1,tag,c->host,NULL);
+        }
         return;
     }
     box(cr, 0, top, c->width, 64, c->bar);
+    find_controls(cr,w,top,c->replace,c->back,c->ink,c->accent);
     for (int i = 0; i < 2; i++) {
         int row = top + 32 * i;
-        box(cr, 12, row + 3, w - 18, 26, c->back);
-        if (c->replace == i) box(cr, 12, row + 28, w - 18, 1, c->accent);
         GString *v = i ? c->replacement : c->query;
         caption(cr,
                 v->len ? v->str
                 : i    ? "Replace"
                        : "Find",
-                20, row + 16, w - 36, 14, 400, v->len ? c->ink : c->muted);
+                20, row + 16, w - 36, 13, 400, v->len ? c->ink : c->muted);
     }
     char count[40];
-    snprintf(count, sizeof count, "%d / %u", c->match, c->hits->len / 2);
-    caption(cr, c->issue ? c->issue : count, w + 4, top + 16, 96, 12, 450, c->muted);
-    caption(cr, "‹", w + 109, top + 16, 30, 20, 500, c->ink);
-    caption(cr, "›", w + 150, top + 16, 30, 20, 500, c->ink);
-    caption(cr, "Done", w + 186, top + 16, 50, 13, 550, c->accent);
-    caption(cr, "Aa", w + 12, top + 48, 32, 14, 550, c->exact ? c->accent : c->muted);
-    caption(cr, ".*", w + 56, top + 48, 32, 14, 550, c->regex ? c->accent : c->muted);
-    caption(cr, "Replace", w + 98, top + 48, 76, 13, 500, c->ink);
-    caption(cr, "All", w + 191, top + 48, 36, 13, 500, c->ink);
+    snprintf(count, sizeof count, "%d of %u", c->match, c->hits->len / 2);
+    panel_text(cr,w,top,100,32,c->issue?c->issue:count,c->muted,1);
+    panel_text(cr,w,top+32,45,32,"Aa",c->exact?c->accent:c->muted,1);
+    panel_text(cr,w+45,top+32,41,32,".*",c->regex?c->accent:c->muted,1);
+    panel_text(cr,w+86,top+32,88,32,"Replace",c->ink,1);
+    panel_text(cr,w+174,top+32,66,32,"All",c->ink,1);
 }
 static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     GString *v = c->replace ? c->replacement : c->query;

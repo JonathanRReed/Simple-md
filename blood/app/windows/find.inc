@@ -150,31 +150,29 @@ static bool find_key(Surface &s,u64 host,int key,int mods) {
     if (s.hwnd) InvalidateRect(s.hwnd,nullptr,FALSE);
     return true;
 }
+#include "../shared/find_bar.h"
 static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
     auto &f=s.find;
-    int top=s.zen?0:32,w=int(s.w/s.scale)-232;
+    int top=s.zen?0:32,w=int(s.w/s.scale)-FIND_TOOLS;
     if (!c) {
         if (x<w) { f.replace=y>=top+32; f.all=true; }
         else if (y<top+32) {
-            if (x>=w+100) command(host,x<w+139?81:x<w+178?80:79);
+            int tag=find_navigation(x-w);
+            if (tag) command(host,tag);
         } else if (x<w+54) { f.exact=!f.exact; post(1,76,host); }
         else command(host,x<w+148?77:78);
         return;
     }
-    c->fill(0,top,w+232,64,c->bar);
+    c->fill(0,top,w+FIND_TOOLS,64,c->bar);
+    find_controls(c,w,top,f.replace,s.back,s.ink,(s.back&255)<140?0x98caff:0x225e96);
     for (int i=0;i<2;i++) {
         int row=top+i*32;
         auto &v=i?f.replacement:f.query;
-        c->fill(10,row+3,w-16,26,c->back);
-        if (f.replace==bool(i)) c->fill(10,row+28,w-16,1,c->accent);
-        c->text(17,row,w-30,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
+        c->text(20,row,w-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
     }
-    auto count=std::to_wstring(f.match)+L" / "+std::to_wstring(f.hits.size()/2);
+    auto count=std::to_wstring(f.match)+L" of "+std::to_wstring(f.hits.size()/2);
     c->text(w,top,100,32,f.issue.empty()?count:f.issue,c->muted,true);
-    c->text(w+100,top,39,32,L"‹",c->ink,true);
-    c->text(w+139,top,39,32,L"›",c->ink,true);
-    c->text(w+178,top,54,32,L"Done",c->accent,true);
     c->text(w,top+32,54,32,L"Aa",f.exact?c->accent:c->muted,true);
     c->text(w+54,top+32,94,32,L"Replace",c->ink,true);
-    c->text(w+148,top+32,84,32,L"Replace all",c->ink,true);
+    c->text(w+148,top+32,92,32,L"Replace all",c->ink,true);
 }

@@ -60,6 +60,13 @@ int main(void) {
         cairo_surface_destroy(image);
     }
 #ifndef BEFORE
+    // The count is informational. Only the button to its right moves.
+    uint8_t message[16];
+    search_bar(c,NULL,c->width-195,bar(c)+16);
+    assert(!g_async_queue_length(orders));
+    search_bar(c,NULL,c->width-137,bar(c)+16);
+    SmOrder moved;
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==81);
     check_panel_layout();
     sm_tabs(1,1,1,0xf8f6f0,0x272726,0);
     sm_tab(1,1,NULL,0,0,(const uint8_t *)"Walk.md",7);
