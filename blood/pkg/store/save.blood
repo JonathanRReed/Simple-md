@@ -236,7 +236,7 @@ pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem 
 pub fn move_unless_stopped(base: File, target: str, stop: Option<view Stop>) -> File needs { Disk } fails { Problem } {
     if base.id.links != 1 || base.id.writable == 0 { fail .ReadOnly }
     if !unchanged(open(base.path)?, base) { fail .Conflict(base.path.clone()) }
-    if !same_path(base.path, base.resolved) { fail .Unsupported }
+    if !base.direct() { fail .Unsupported }
     if cancelled(stop) { fail .Cancelled }
     Disk.publish(base.path, target, .Exclusive)?
     Disk.sync(folder(target)) catch { _ => fail .Conflict(target.clone()) }

@@ -43,6 +43,17 @@ pub struct File {
     pub resolved: str
     pub id: Identity
     pub bytes: Vec<u8>
+    pub same_name: bool = false
+}
+
+pub fn File.direct(f: File) -> bool {
+    if f.same_name || f.path == f.resolved { return true }
+    if std.os.target_os() != 2u8 { return false }
+    let x = f.path.replace("\\", "/")
+    let y = f.resolved.replace("\\", "/")
+    let nx = if x.len() >= 3 && x.byte(1) == ':' { "${x[0..2].upper()}${x[2..x.len()]}" } else { x }
+    let ny = if y.len() >= 3 && y.byte(1) == ':' { "${y[0..2].upper()}${y[2..y.len()]}" } else { y }
+    nx == ny
 }
 
 pub shareable service Disk {

@@ -490,6 +490,48 @@ static int lock_journal_handle(HANDLE h) {
     return LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov) ? 0 : win_error(GetLastError());
 }
 
+static int raw_has_dot_segments(const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        while (i < n && (s[i] == '/' || s[i] == '\\')) i++;
+        size_t start = i;
+        while (i < n && s[i] != '/' && s[i] != '\\') i++;
+        size_t len = i - start;
+        if ((len == 1 && s[start] == '.') || (len == 2 && s[start] == '.' && s[start + 1] == '.'))
+            return 1;
+    }
+    return 0;
+}
+
+static int is_direct_win_path(const char *s, size_t n, const wchar_t *wpath, const char *resolved) {
+    if (n < 3 || !isalpha((unsigned char)s[0]) || s[1] != ':' || (s[2] != '/' && s[2] != '\\'))
+        return 0;
+    if (raw_has_dot_segments(s + 2, n - 2)) return 0;
+    DWORD attr = GetFileAttributesW(wpath);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    wchar_t lbuf[32768];
+    DWORD llen = GetLongPathNameW(wpath, lbuf, 32768);
+    if (!llen || llen >= 32768) return 0;
+    const wchar_t *p = lbuf;
+    size_t plen = (size_t)llen;
+    if (plen >= 4 && p[0] == L'\\' && p[1] == L'\\' && p[2] == L'?' && p[3] == L'\\') {
+        p += 4;
+        plen -= 4;
+    }
+    if (plen < 3 || !is_ascii_letter(p[0]) || p[1] != L':') return 0;
+    wchar_t norm[32768];
+    memcpy(norm, p, (plen + 1) * sizeof(wchar_t));
+    norm[0] = towupper(norm[0]);
+    for (size_t i = 0; i < plen; i++) {
+        if (norm[i] == L'\\') norm[i] = L'/';
+    }
+    while (plen > 3 && norm[plen - 1] == L'/') norm[--plen] = 0;
+    wchar_t rbuf[32768];
+    int rlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, resolved, -1, rbuf, 32768);
+    if (rlen <= 0) return 0;
+    return _wcsicmp(norm, rbuf) == 0;
+}
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     wchar_t wpath[32768];
     if (!to_wide_path(s, n, wpath, 32768, 0) || cap < 2) return -8;
@@ -520,6 +562,9 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
         CloseHandle(h);
         return prc;
     }
+    size_t tlen = strlen(target);
+    if (tlen + 2 <= cap)
+        target[tlen + 1] = is_direct_win_path(s, n, wpath, target) ? 1 : 0;
     id->writable = (uint64_t)check_writable(wpath, target, attrs);
     int fd = slot_alloc(h, id->device, id->inode, 1, follow, hint_drive);
     if (fd < 0) {

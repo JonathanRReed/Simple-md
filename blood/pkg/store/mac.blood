@@ -110,7 +110,8 @@ pub layer Mac: Disk needs { Native } {
         let n: u64 = 0
         while n < target.len() && target[n] != 0 { n += 1 }
         let resolved = std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
-        File { path: path.clone(), resolved, id, bytes: move data }
+        let same_name = n + 1 < target.len() && target[n + 1] == 1
+        File { path: path.clone(), resolved, id, bytes: move data, same_name }
     }
 }
 
