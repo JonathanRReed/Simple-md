@@ -204,8 +204,8 @@ static void collectNotes(int fd, NSString *folder, unsigned depth, unsigned *lef
 // A document at the home boundary never grants a search of that tree.
 static BOOL nearbyRoot(NSString *path, NSString *home) {
     if (!path.isAbsolutePath || path.length < 2 || !home.isAbsolutePath) return NO;
-    NSString *folder = [path.lowercaseString stringByAppendingString:@"/"];
-    NSString *base = [home.lowercaseString stringByAppendingString:@"/"];
+    NSString *folder = [path.decomposedStringWithCanonicalMapping.lowercaseString stringByAppendingString:@"/"];
+    NSString *base = [home.stringByResolvingSymlinksInPath.decomposedStringWithCanonicalMapping.lowercaseString stringByAppendingString:@"/"];
     return ![base hasPrefix:folder] && ![folder hasPrefix:[base stringByAppendingString:@"library/"]];
 }
 

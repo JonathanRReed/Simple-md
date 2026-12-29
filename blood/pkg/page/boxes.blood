@@ -113,7 +113,7 @@ priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size
         for area in ["public","static"] {
             let base="$here/$area"
             let path=path_of(base,relative)
-            if !path.starts_with("$base/") || path.contains("\u{0}") { return .None }
+            if !path.starts_with("$base/") || path.contains("\u{0}") || path[base.len()..path.len()].contains("/.") { return .None }
             let size=Shaper.picture(path)
             if size.w<0.0 { return .None }
             if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }

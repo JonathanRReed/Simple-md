@@ -86,4 +86,31 @@ with tempfile.TemporaryDirectory() as work:
     finally:
         stop.set()
         thread.join()
+
+    # Self-import must be treated as a cycle, not rendered twice.
+    text = check("self", "import Self from './trip.mdx'", "<Self />")
+    assert text.count("Outbound 🚊") == 1 and "From trip.mdx" not in text
+
+    # A nested empty .git directory must not let a note climb past it into an enclosing repo.
+    nested = project / "nested"
+    (nested / ".git").mkdir(parents=True)
+    (project / "parent_secret.md").write_text("PARENT_REPO_SECRET")
+    nested_note = nested / "doc.mdx"
+    nested_note.write_text("import P from '../parent_secret.md'\n\n<P />\n")
+    nested_out = home / "nested.html"
+    subprocess.run([binary, "--headless-render", nested_note, nested_out, "--html"], env=env, check=True, timeout=20)
+    assert "PARENT_REPO_SECRET" not in nested_out.read_text()
+
+    # Exhausting remaining byte budget across multiple TypeScript candidates must not underflow.
+    (project / "src/core").mkdir(parents=True, exist_ok=True)
+    (project / "src/Alpha.ts").write_text("// filler\n" * 12000)
+    (project / "src/core/Alpha.ts").write_text("/** Real doc. */\nexport class Alpha {}\n" + "// pad\n" * 12000)
+    big_pad = folder / "pad.md"
+    big_pad.write_text("word " * 20000)
+    api_note = folder / "api_budget.mdx"
+    api_note.write_text("\n".join(f"import P{i} from './pad.md'" for i in range(4)) + "\n\n" +
+                        "\n\n".join(f"<P{i} />" for i in range(4)) + "\n\n" +
+                        '<DocBlock canonicalReference="@local/pkg!Alpha:class" />\n')
+    api_out = home / "api_budget.html"
+    subprocess.run([binary, "--headless-render", api_note, api_out, "--html"], env=env, check=True, timeout=20)
     print("Source fidelity and import limits passed")

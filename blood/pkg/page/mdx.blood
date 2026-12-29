@@ -283,10 +283,10 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
                 ((key=="github" || key=="twitter") && (r.name.starts_with("Profile") || r.name=="PostAuthor")) {
                 c.credits.push(" · $value")
             }
-            if r.name=="MiddlewareInfo" && (key=="github" || key=="npm") && value.starts_with("https://") {
+            if r.name=="MiddlewareInfo" && (key=="github" || key=="npm") && literal_site(value) {
                 c.choices.push(Choice { label:if key=="github" { "GitHub" } else { "npm" },href:value.clone() })
             }
-            if key=="href" && r.name=="APIInstallSection" && value.starts_with("https://") {
+            if key=="href" && r.name=="APIInstallSection" && literal_site(value) {
                 c.choices.push(Choice { label:"Installation",href:value.clone() })
             }
             if r.name=="Attribution" && (key=="url" || key=="href") && literal_site(value) {

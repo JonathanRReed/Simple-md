@@ -122,3 +122,24 @@ test "MDX project raw code with a requested transformation names the unmodified 
     let c=components(tree,doc.text())
     assert c.includes.len()==1 && c.includes[0].file=="../example.ts"
 }
+
+test "MDX project generated links require a real HTTPS host and show it in visible text" {
+    for bad in ["https://?x","https://#x","https://:443/x","https://user@example.org/x","http://example.org/x","javascript:alert(1)"] {
+        let src="---\ncanonicalUrl: $bad\n---\n\n<Demo data={x} />\n\n<MiddlewareInfo version='1.0' github='$bad' />\n\n<APIInstallSection href='$bad' />"
+        let doc=text.Document.open(std.bytes.of_str(src),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(src,markdown.Options.for_path("test.mdx"))
+        defer tree.close()
+        let state=std.sync.Shared.new_mutex(EvenState.new())
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Even(state) } {
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            while !p.settle(tree,doc.text()) {}
+            for b in p.blocks { assert b.laid.shown.links.is_empty() }
+        }
+    }
+    let good="---\ncanonicalUrl: https://example.org/docs/route\n---\n\n<Demo data={x} />\n\n```tsx sandbox=\"https://codesandbox.io/s/river\"\nrun()\n```"
+    let words=page_words(good,false)?
+    assert words.contains("example.org") && words.contains("codesandbox.io")
+}

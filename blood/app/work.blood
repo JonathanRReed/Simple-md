@@ -247,11 +247,12 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         if t.len <= 65536 { summary.step(t, shot.text()) }
     }
     let includes=if read is .Some(r) { r.facts.includes() } else { [] }
-    tell(News { pane, turn, path: path.clone(), resolved, doc: .Some(move doc), tree: move tree, read, summary, damaged, part: false, id, problem: .None, photo: .None }, out)
+    tell(News { pane, turn, path: path.clone(), resolved, doc: .Some(move doc), tree: move tree, read, summary, damaged, part: false, id: id.clone(), problem: .None, photo: .None }, out)
     if !includes.is_empty() {
         let budget=ImportBudget { leaf:name_of(path) }
         fill_imports(mut includes,folder_of(path),mut budget)
         let next=news(pane,turn,path)
+        next.id=id
         next.imports=.Some(move includes)
         tell(move next,out)
     }

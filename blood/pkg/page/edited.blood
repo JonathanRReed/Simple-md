@@ -278,7 +278,8 @@ priv fn Components.plain_edit(c:Components,from:u64,at:u64) -> bool {
     if from>=c.markup_end { return true }
     if c.frames.is_empty() || c.frames.len()>64 || c.cuts.len()>256 ||
         !c.rows.is_empty() || !c.multiline.is_empty() || !c.directives.is_empty() ||
-        !c.headings.is_empty() || !c.grids.is_empty() || !c.silent.is_empty() { return false }
+        !c.headings.is_empty() || !c.grids.is_empty() || !c.silent.is_empty() ||
+        !c.includes.is_empty() || !c.templates.is_empty() || !c.tables.is_empty() { return false }
     let inside=false
     for f in c.frames {
         if f.body>from { return false }

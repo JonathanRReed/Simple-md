@@ -42,7 +42,7 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
         if !literal.contains("\n") && p.page.plain(tree,now,range.0,range.1)==literal { plain=literal }
     }
     let article=if whole {
-        article_html(tree,now,p.page.room.folder,p.page.facts.includes(),true)
+        article_html(tree,now,p.page.room.folder,[],true)
     } else { fragment(source,tree.options,p.page.room.folder,false).0 }
     p.publish_copy(mut o,tag,plain,article)
 }
