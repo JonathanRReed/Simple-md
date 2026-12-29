@@ -101,3 +101,11 @@ export namespace Trip {
     assert a.xpath(".//strong[text()='train']") and a.xpath(".//pre/code")
     assert "BODY_NOT_DOCUMENTATION" not in text and "wrong" in text
     print("Class, static and instance member comments, typed fields and examples passed")
+
+    a = render("unmodified", """import route from '../../examples/route.ts?raw'
+
+<Code code={route.replace("Map", "Changed")} />
+""")
+    assert "Original source" in a.text_content()
+    assert a.xpath(".//pre/code[contains(., 'Map')]") and "Changed" not in a.text_content()
+    print("The raw source remains unmodified and the transformation never runs")

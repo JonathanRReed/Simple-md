@@ -26,6 +26,8 @@ struct Caption {
     file: str = ""
     hint: str = ""
     credits: str = ""
+    original: bool = false
+    actions: Vec<Choice> = []
     preview: str = ""
     demo: bool = false
     wrapper: bool = false
@@ -126,6 +128,9 @@ priv fn preview_name(name: str) -> str {
         "ExampleTabs" | "Example" | "SnackInline" => "Example"
         "ComponentPreview" | "LivePreview" | "Demo" | "Codesandbox" | "CodeSandbox" => "Interactive example"
         "Since" => "Since"
+        "ProfileContributor" | "ProfileMember" => "Profile"
+        "PostAuthor" => "Author"
+        "DonationItem" => "Donation"
         "MiddlewareInfo" => "Version"
         "Gated" => "Restricted content"
         "ExampleCode" | "ComponentSource" | "Code" | "CodeBlock" => "Source"
@@ -171,6 +176,16 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if (key=="code" || (key=="text" && r.name=="Snippet")) && code_prop {
                 if sources.get_view(raw) is .Some(source) { c.file=source.to_owned() }
                 else if files.get_view(raw) is .Some(file) && snippet_file(file) { c.file=file.to_owned() }
+                else if raw.contains(".replace(") {
+                    // A site transform is not a literal. Show its input under
+                    // a separate label only for a known source binding.
+                    let n=0u64
+                    let key=word(std.bytes.of_str(raw),mut n)
+                    if key!="" && raw[n..raw.len()].starts_with(".replace(") {
+                        let path=sources.lookup(key) ?? (files.lookup(key) ?? "")
+                        if snippet_file(path) { c.file=path; c.original=true }
+                    }
+                }
                 else if raw.len()<=16384 && raw.starts_with("\"") {
                     let snippet: Option<str>=try std.json.decode_bytes<str>(std.bytes.of_str(raw))
                     if snippet is .Some(text) { c.excerpt=text.clone() }
@@ -188,7 +203,12 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="primaryButton" || key=="secondaryButton" {
                 let fields: Map<str,str>=Map.new()
                 read_data(mut fields,"button",std.bytes.of_str(raw))
-                if fields.get_view("button.text") is .Some(text) { c.credits.push(" · $text") }
+                if fields.get_view("button.text") is .Some(text) {
+                    let url=fields.lookup("button.url") ?? ""
+                    if literal_site(url) || (url.starts_with("/") && !url.starts_with("//") && !url.contains("\\")) {
+                        c.actions.push(Choice { label:text.to_owned(),href:url })
+                    } else { c.credits.push(" · $text") }
+                }
             }
             if (key=="items" && r.name=="Prerequisites") || (key=="links" && r.name=="LinksList") {
                 c.choices=language_choices(raw,key)
@@ -410,7 +430,11 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
                 out.cuts.push(r.end)
             }
         }
-        if imported!="" && source[r.end-2]=='/' { out.include_file(r,imported) }
+        if imported!="" && source[r.end-2]=='/' {
+            let previous=out.includes.len()
+            out.include_file(r,imported)
+            if label.original && out.includes.len()>previous { out.includes[previous].area="original" }
+        }
         if r.name=="Step" && parent>0 {
             out.frames[parent-1].steps+=1
             label.number = out.frames[parent-1].steps.to_u64()
@@ -451,7 +475,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             out.cuts.push(r.start)
             out.cuts.push(r.end)
         }
-        label.wrapper=end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites" || r.name=="TypeText" || r.name=="OnboardingContentWrapper")
+        label.wrapper=(r.name=="Hero" && label.title is .Some(_)) || end<r.end && (r.name=="AccordionGroup" || r.name=="Accordions" || r.name=="Section" || r.name=="Flex" || r.name=="Prerequisites" || r.name=="TypeText" || r.name=="OnboardingContentWrapper")
         let fold = end<r.end && (r.name=="Accordion" || r.name=="Details" || r.name=="details" || r.name=="Expandable")
         let group: u64 = 0
         let panel: u64 = 0
@@ -488,7 +512,7 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
             if end<r.end && !card { out.cuts.push(end) }
         }
         let initially_open=label.initially_open
-        if label.wrapper || label.credits!="" || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
+        if label.wrapper || label.credits!="" || !label.actions.is_empty() || label.preview!="" || framed && r.name!="Image" || card || grid || panel>0 || pill || label.title is .Some(_) || label.description is .Some(_) || label.image!="" || !label.choices.is_empty() || label.hint!="" || label.excerpt!="" || label.records!="" {
             out.captions.insert(r.start,move label)
         }
         out.frames.push(Component { start:r.start,end,initially_open,html_details:r.name=="details" && fold,after:r.end,body,framed,grid,card,parent,accent:if r.name=="Step" { STEP_LINE } else { color },fold,group,panel:panel.to_u32() })

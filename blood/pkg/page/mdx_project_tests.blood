@@ -105,3 +105,20 @@ test "MDX project sandbox metadata links a caption without changing the example 
         assert urls==["https://codesandbox.io/s/river"] && code==["run()","keep()"]
     }
 }
+
+test "MDX project button labels and wrapper titles read as authored without a repeated error" {
+    let raw="<Button text='First' /> <Button text='Second' />\n\n<Hero title='Tour' supportingText='Travel lightly.' primaryButton={{text:'Book now',url:'/book'}} />"
+    let s=page_words(raw,false)?
+    assert s.contains("First") && s.contains("Second") && s.contains("Travel lightly.") && s.contains("Book now")
+    assert !s.contains("Button unavailable") && !s.contains("Hero unavailable")
+}
+
+test "MDX project raw code with a requested transformation names the unmodified example" {
+    let raw="import example from '../example.ts?raw'\n\n<Code code={example.replace('a','b')} />"
+    let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+    defer doc.close()
+    let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+    defer tree.close()
+    let c=components(tree,doc.text())
+    assert c.includes.len()==1 && c.includes[0].file=="../example.ts"
+}

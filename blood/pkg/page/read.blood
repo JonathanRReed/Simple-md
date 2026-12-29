@@ -964,7 +964,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     let f = c.frames[i-1]
     if f.start!=t.from || f.body!=t.to { return false }
     let label = c.captions.get_view(t.from) ?? { return false }
-    let pill = d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
+    let pill = (d.starts_with("<Button ") && d[d.len()-2]=='/' && label.title is .Some(_)) || d.starts_with("<Badge") || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
     let unknown=!label.wrapper && !pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
     let at = r.out.here()
     if label.excerpt!="" && label.preview=="" {
@@ -1072,6 +1072,12 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
             if value!="" { r.out.add(value,start,stop-start,Look { to:0,bits,link }) }
             else { r.out.add("Expression",start,stop-start,Look { to:0,bits:CAPTION | MUTED }) }
         } else { r.out.add(raw,start,stop-start,Look { to:0,bits,link }) }
+    }
+    for action in label.actions {
+        r.out.add("  ",t.to-1,0,Look { to:0,bits:0 })
+        let target=begin_link(mut r)
+        r.out.add(action.label,t.to-1,0,Look { to:0,bits:CAPTION,link:target })
+        end_link(mut r,target,action.href.clone(),"")
     }
     if label.credits!="" { r.out.add(label.credits,t.to-1,0,Look { to:0,bits:CAPTION | MUTED }) }
     if label.excerpt!="" {
