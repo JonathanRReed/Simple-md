@@ -21,6 +21,7 @@ pub struct Office {
     pub dark: bool
     pub next: u64
     pub menu: MenuState
+    refresh_recent: bool = false
     /// What the menu under the mouse is about: a window, a link, a word and its place.
     pub asked: (u64, str, str, f32, f32)
     pub asked_revision: u64 = 0
@@ -138,6 +139,7 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
 }
 
 fn Office.list_recent(o: Office) needs { Mac } {
+    if !o.headless && o.menu.theme==9 { return }
     let paths = ""
     let labels=""
     let items: view Vec<Recent>=o.settings.recent
@@ -147,7 +149,7 @@ fn Office.list_recent(o: Office) needs { Mac } {
         paths.push("$path\n")
         labels.push("${recent_title(path,items.view_of())}\n")
     }
-    if o.headless || o.menu.theme != 9 { Mac.recent(paths,labels,CLEAR_RECENT) }
+    Mac.recent(paths,labels,CLEAR_RECENT)
 }
 
 /// Which window has a number or a host.
@@ -839,7 +841,9 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
                     let opening= !d.panes[k].ready || d.panes[k].part
                     if d.panes[k].take(mut d.office, mut papers, move n) {
                         if opening && d.office.associations.native { Mac.change_recents(1,d.panes[k].path) }
-                        d.office.list_recent()
+                        // Several reads can finish together. Publish one menu
+                        // after drawing, with the final order and titles.
+                        d.office.refresh_recent=true
                     }
                 } else { n.close() }
             }
@@ -1291,7 +1295,10 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
         }
         if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
         if !d.office.background { d.office.menu = state }
-        if first { d.office.list_recent() }
+        if first || d.office.refresh_recent {
+            d.office.list_recent()
+            d.office.refresh_recent=false
+        }
     }
     let prefs=d.office.settings.prefs
     let handler:view Associations=d.office.associations

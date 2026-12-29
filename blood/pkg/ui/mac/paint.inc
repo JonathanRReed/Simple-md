@@ -174,7 +174,8 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
     unsigned n=0;
     PaintItem *work=NULL;
     size_t cap=0;
-    for (int k=0;k<d.n;k++) {
+    // An opaque background also covers every clipped span on a partial draw.
+    if (!fills_page(next)) for (int k=0;k<d.n;k++) {
         PaintRect r=d.rect[k];
         for (int y=r.t;y<r.b;y++) memset(dst+((y+origin)%next.h)*stride+r.l*4,0,(r.r-r.l)*4);
     }
@@ -182,7 +183,9 @@ static void repaint(uint8_t *dst,size_t stride,Painted *old,Painted next,int *st
         PaintRect box=extent(next.items+i);
         for (int k=0;k<d.n;k++) {
             PaintRect r=d.rect[k];
-            if (empty_rect(intersection(box,r))) continue;
+            // rectangles() emits top to bottom. Merging only extends the bottom.
+            if (r.t>=box.b) break;
+            if (r.b<=box.t || empty_rect(intersection(box,r))) continue;
             PaintItem q=next.items[i];
             q.left=MAX(q.left,r.l); q.right=MIN(q.right,r.r);
             q.top=MAX(q.top,r.t); q.bottom=MIN(q.bottom,r.b);

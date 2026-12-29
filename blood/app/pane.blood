@@ -162,6 +162,7 @@ pub struct Pane {
 }
 
 pub struct Finder {
+    prepare_carets: bool = false
     held_x: f32 = -1.0
     pattern: bool = false
     pattern_work: PatternWork = PatternWork {}

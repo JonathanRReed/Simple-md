@@ -30,9 +30,12 @@ finally:
 candidate = mirror/"bench-app"
 binaries = [Path(sys.argv[1]).resolve(), candidate] if len(sys.argv)>1 else [candidate]
 samples = {exe: {"open": [], "scroll": [], "type": [], "peak_rss": []} for exe in binaries}
-with tempfile.TemporaryDirectory() as folder:
-    base = Path(folder).resolve()
-    sample = Path("spikes/page/sample.md").read_bytes()
+
+
+def prepare(base, sample):
+    # The edit guard also owns draft recovery. A new profile alone would
+    # reopen the previous run's unsaved edit before the next timed open.
+    base.mkdir()
     note = base/"trail.md"
     note.write_bytes(b"# Ferry\n\n"+sample)
     scroll = base/"scroll.md"
@@ -42,10 +45,17 @@ with tempfile.TemporaryDirectory() as folder:
     steps = base/"steps"
     steps.write_text(f"open {note}\nat Ferry\nopen {scroll}\n"+"scroll -72\n"*120+
                      f"open {edit}\nmenu 51\n"+"type z\n"*80+"say\n")
+    return steps
+
+
+sample = Path("spikes/page/sample.md").read_bytes()
+with tempfile.TemporaryDirectory() as folder:
     print("initial load",os.getloadavg(),flush=True)
     for i in range(11 if len(binaries)>1 else 7):
         for exe in binaries if i%2==0 else reversed(binaries):
-            profile = base/f"profile-{binaries.index(exe)}-{i}"
+            base = Path(folder).resolve()/f"run-{binaries.index(exe)}-{i}"
+            steps = prepare(base, sample)
+            profile = base/"profile"
             env = dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(base),
                        SIMPLEMD_BLOOD_DRAW="cpu")
             res = subprocess.run(["/usr/bin/time","-l",exe,"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=18)

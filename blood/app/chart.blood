@@ -43,30 +43,36 @@ layer PaperBrush: Brush needs { Mac } {
     }
 }
 
-/// TextMeasure is pure, so get the Charter advances before layout.
-priv struct Charter { widths: Map<u64, f32> }
+// Share one specialization of diagram.render. HTML uses Mermaid's own
+// line and wrap metrics. The reader and PDF supply measured advances.
+enum ChartMeasure {
+    Html
+    Charter { widths: Map<u64, f32> }
+}
 
-impl mermaid.TextMeasure for Charter {
-    fn measure_line(m: Charter, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+impl mermaid.TextMeasure for ChartMeasure {
+    fn measure_line(m: ChartMeasure, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        let .Charter { widths } = m else { return mermaid.HeadlessMeasure {}.measure_line(text,font) }
         let w: f32 = 0.0
-        for c in text.chars() { w += m.widths.get(c.to_u64()) catch { NotFound => 0.6 } }
+        for c in text.chars() { w += widths.get(c.to_u64()) catch { NotFound => 0.6 } }
         mermaid.TextBox { w: w * font.size_pt, h: font.size_pt * 1.25 }
     }
-    fn measure_wrap(m: Charter, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+    fn measure_wrap(m: ChartMeasure, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+        if m is .Html { return mermaid.HeadlessMeasure {}.measure_wrap(text,font,max_w) }
         m.measure_line(text, font)
     }
 }
 
-priv fn measure_chart(src: str) -> Charter needs { Brush } {
+priv fn measure_chart(src: str) -> ChartMeasure needs { Brush } {
     let widths = Vec.filled<f32>(src.len(), 0.0)
     Brush.advances(src, mut widths)
-    let m = Charter { widths: Map.new() }
+    let advances: Map<u64,f32> = Map.new()
     let i: u64 = 0
     for c in src.chars() {
-        m.widths.insert(c.to_u64(), widths[i])
+        advances.insert(c.to_u64(), widths[i])
         i += 1
     }
-    m
+    .Charter { widths: move advances }
 }
 
 priv fn chart_color(rgb: u32) -> color.Rgba { color.from_rgba_u32(page.solid(rgb, 255)) }

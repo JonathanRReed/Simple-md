@@ -32,5 +32,21 @@ int main(void) {
         assert(d.n>0 && d.rect[0].t==0);
         now[0]=image;
     }
+    // Search inserts boxes behind the text. Their y values can be below
+    // the first glyph, but no unchanged line above them needs repainting.
+    PaintItem page[] = {
+        {.kind=0,.x=320,.y=254,.w=88,.h=50,.right=900,.bottom=800},
+        {.kind=0,.x=400,.y=320,.w=88,.h=50,.right=900,.bottom=800},
+        {.kind=1,.x=247,.y=162,.w=12,.h=12,.right=900,.bottom=800},
+        {.kind=1,.x=301,.y=158,.w=12,.h=12,.right=900,.bottom=800},
+        {.kind=1,.x=320,.y=268,.w=12,.h=12,.right=900,.bottom=800}
+    };
+    Painted plain={page+2,3,1,900,800},found={page,5,1,900,800};
+    for (int add=0;add<2;add++) {
+        d=add ? changes(plain,found) : changes(found,plain);
+        assert(!d.dy && d.n==2);
+        assert(d.rect[0].t>180 && d.rect[0].t<=254 && d.rect[0].b>=304);
+        assert(d.rect[1].t<=320 && d.rect[1].b>=370);
+    }
     return 0;
 }

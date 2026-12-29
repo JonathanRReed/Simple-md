@@ -42,6 +42,9 @@ with tempfile.TemporaryDirectory() as tmp:
             "menu 6","native-row 0 0 -1 No Recent Files","native-row 0 1 -1 Clear Recent"],
             "menu-bar-icon=true\nmode=source\nappearance=light\n",state)
     else:
+        # Opening a document must populate both menus without an explicit refresh.
+        drive("recents",[note],["in-read","native-row 0 0 0 Ferry.md","native-row 1 2 0 Ferry.md",
+            "menu 6","native-row 0 0 -1 No Recent Files"])
         drive("menu",[],["native-menus","native-row 0 0 0 Plan.md · one/draft","native-row 0 1 0 Plan.md · two/draft",
             "native-row 1 0 2 New Window","native-row 1 2 0 Plan.md · one/draft","native-row 1 3 0 Plan.md · two/draft",
             "native-row 2 0 97 Settings…","native-row 2 2 3 New File","native-row 2 3 1 Open…",

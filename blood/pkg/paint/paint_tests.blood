@@ -109,3 +109,38 @@ test "a clipped focus ring preserves the bytes under its transparent center" {
         for c in 0..4 { assert pixels[j+c]==i.to_u8() }
     }
 }
+
+test "all 4097 linear blend samples round to the original sRGB bytes" {
+    // An opaque rounded box uses the blend table even on its solid interior.
+    let items: Vec<Item> = []
+    for i in 0..4097u64 {
+        items.push(Item { x:i.to_f32(), y:0.0, w:1.0, h:1.0, r:i.to_f32()/4096.0, radius:0.25 })
+    }
+    let pixels = [0u8; 16388]
+    provide { std.tasks.PoolTasks } { draw(mut pixels,16388,4097,0,items,[]) }
+    for i in 0..4097u64 {
+        let v = i.to_f32()/4096.0
+        let encoded = if v<=0.0031308 { v*12.92 } else { 1.055*std.f32.pow(v,1.0/2.4)-0.055 }
+        assert pixels[i*4+2]==(encoded*255.0+0.5).to_u8()
+        assert pixels[i*4+3]==255
+    }
+}
+
+test "scattered highlights and glyphs agree across serial and parallel row boundaries" {
+    let items: Vec<Item> = []
+    for i in 0..128u64 {
+        let y = i.to_f32()*4.0
+        items.push(Item { x:8.0,y,w:60.0,h:6.0,radius:2.0,g:1.0 })
+        items.push(Item { kind:MASK,x:10.0,y:y+2.0,w:2.0,h:3.0,pitch:2 })
+    }
+    let bank = [255u8,0,180,100,0,255]
+    let bytes = 256u64*512*4
+    let serial = Vec.filled<u8>(bytes,0)
+    let parallel = Vec.filled<u8>(bytes,0)
+    provide { std.tasks.PoolTasks } {
+        draw_area(mut serial.items.slice_mut(0,bytes),1024,256,0,items,bank,1)
+        draw_area(mut parallel.items.slice_mut(0,bytes),1024,256,0,items,bank,256*512)
+    }
+    assert serial[1024*64+81]==255
+    assert serial==parallel
+}

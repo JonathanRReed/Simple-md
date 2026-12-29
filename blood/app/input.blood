@@ -90,6 +90,19 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
     p.note_step(paper,now)
     let down = p.mouse.1
     if p.ready {
+        // CoreText computes caret offsets on first use. After the empty bar
+        // draws, let it prepare the visible lines while waiting for input.
+        if !p.dirty && p.find.prepare_carets {
+            p.find.prepare_carets=false
+            if p.find.open && p.find.query=="" {
+                let until=ui.WindowHost.now_ns()+500_000
+                for i in 0..std.num.min(32u64,p.stage.seen.words.len()) {
+                    let w=p.stage.seen.words[i]
+                    let _=page.Shaper.caret(w.text,w.line,0)
+                    if ui.WindowHost.now_ns()>=until { break }
+                }
+            }
+        }
         if p.find.open && !p.find.search.done && !p.part {
             if p.split.focused {
                 if paper_of(papers,p.split.id) is .Some(i) {
@@ -1674,6 +1687,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
             let seed=find_seed(if multi { "" } else { selected.clone() })
             if seed!="" && seed!=p.find.query { p.find.field.set(seed); p.find.query=seed; p.find.closed_reader=0 }
             if !p.find.open {
+                p.find.prepare_carets=std.os.target_os()==1u8 && p.find.query==""
                 // The text stays where it is; the bar comes over it.
                 p.page.height -= FIND_BAR
                 if p.page.offset()>0.0 { p.page.scroll_by(FIND_BAR) }

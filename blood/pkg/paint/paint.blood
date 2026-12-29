@@ -284,13 +284,21 @@ pub fn draw_area(mut dst: [u8], stride: u64, width: u64, first: u64, items: [Ite
     let linear = [0.0f32; 256]
     let gamma = [0u8; 4097]
     for i in 0..256 { linear[i] = decode(i.to_f32()/255.0) }
-    for i in 0..4097 { gamma[i] = byte(encode(i.to_f32()/4096.0)) }
+    // Invert each half-byte rounding boundary once. All samples below
+    // the next boundary encode to the same sRGB byte.
+    let at = 0u64
+    for i in 0..256u64 {
+        let end = if i==255 { 4097u64 } else { std.f32.ceil(decode((i.to_f32()+0.5)/255.0)*4096.0).to_u64() }
+        while at<end { gamma[at]=i.to_u8(); at+=1 }
+    }
     // During a fast scroll the exposed part of a large photo is often
     // shorter than one eighth of the page. Share that strip across workers.
     let photo = area>=131072 && (for q in items {
         if q.kind==PICTURE && q.w>=256.0 && q.h>=128.0 { break true }
     } else { false })
-    if !photo && area<1_500_000 {
+    // Scattered highlights touch relatively few pixels but intersect
+    // hundreds of glyphs. Split that work too. Keep small edits serial.
+    if area<131072 || (!photo && area<1_500_000 && items.len()<128) {
         band(mut dst,stride,first,width,items,bank,linear,gamma)
         return
     }
