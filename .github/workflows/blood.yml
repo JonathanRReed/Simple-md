@@ -646,6 +646,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb xauth openbox xdotool xclip python3-pil python3-xlib libgtk-3-0t64 \
+            python3-gi python3-pyatspi gir1.2-gtk-3.0 at-spi2-core dbus-x11 xsettingsd \
+            desktop-file-utils ibus ibus-gtk3 ibus-libpinyin ibus-mozc fonts-noto-cjk \
             libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
             fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji
           tar -xzf build/simplemd-blood-linux-x86_64.tar.gz -C build
@@ -657,6 +659,18 @@ jobs:
             sleep 1
             /usr/bin/python3 -Bu app/proof/desktop.py build/simplemd-blood/bin/simplemd-blood
           '
+      - name: Exercise the Linux desktop and system input services
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          export SIMPLEMD_XVFB=1
+          exe="$PWD/build/simplemd-blood/bin/simplemd-blood"
+          status=0
+          for proof in app/proof/keyboard_desktop.py linux/app-access.py linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py; do
+            echo "=== $proof ==="
+            timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- /usr/bin/python3 -Bu "$proof" "$exe" || status=1
+          done
+          exit "$status"
       - name: Keep the Linux window pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -689,6 +703,16 @@ jobs:
           python -m pip install --quiet pillow pywin32
           python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' build
           python -Bu app/proof/desktop.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
+      - name: Exercise the Windows desktop and system input services
+        if: ${{ !cancelled() }}
+        run: |
+          $status = 0
+          foreach ($proof in 'app/proof/keyboard_desktop.py','windows/desktop_checks.py','app/proof/by_type.py') {
+            Write-Host "=== $proof ==="
+            python -Bu $proof 'build\SimpleMD Blood\SimpleMD Blood.exe'
+            if ($LASTEXITCODE -ne 0) { $status = 1 }
+          }
+          exit $status
       - name: Keep the Windows window pictures
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
