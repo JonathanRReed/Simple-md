@@ -113,10 +113,13 @@ for check in (verify_keys,settings):
         root=Path(tmp).resolve()
         config=root/"config"
         config.write_text("appearance = dark\ntab-style = top\nautosave = false\nui-motion = off\n")
-        note=root/"North.md"
+        # Open Quickly deliberately excludes an entire home directory.
+        notes=root/"Notes"
+        notes.mkdir()
+        note=notes/"North.md"
         raw="# North\n\nThe coast is clear."
         note.write_bytes(raw.encode())
-        (root/"South.md").write_text("# South")
+        (notes/"South.md").write_text("# South")
         env=dict(os.environ,HOME=tmp,SIMPLEMD_BLOOD_HOME=tmp,SIMPLEMD_BLOOD_SCALE="1",LANG="C.UTF-8")
         proc=subprocess.Popen([exe,note],cwd=root,env=env)
         window=None

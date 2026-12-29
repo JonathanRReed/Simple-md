@@ -54,6 +54,9 @@ def accessibility(win):
     key("ctrl","alt","3")
     editor=tree("editor")
     key("ctrl","shift","p")
+    first=tree("first-command")
+    key("Down")
+    following=tree("next-command")
     ui.type_text("outline")
     time.sleep(.35)
     palette=tree("palette")
@@ -63,6 +66,11 @@ def accessibility(win):
                               (back,"Edit","Markdown editor")]:
         assert current["active"] and "Harbor" in current["text"],current
         assert any(n["name"]==name and n["role"]=="ControlType."+role and n["focus"] for n in current["nodes"]),name
+    def selection(tree):
+        names=[n["name"] for n in tree["nodes"] if n["role"]=="ControlType.ListItem" and n["focus"]]
+        assert len(names)==1,names
+        return names[0]
+    assert selection(first)!=selection(following)
     assert any("Outline" in n["name"] and n["focus"] and n["role"]=="ControlType.ListItem"
                for n in palette["nodes"]),palette
 
@@ -115,14 +123,41 @@ def input_method(win):
     layouts=(ctypes.c_void_p*count)()
     user.GetKeyboardLayoutList(count,layouts)
     print("Keyboard layout identifiers",[hex(n&0xffff) for n in layouts],flush=True)
-    if not any(ctypes.windll.imm32.ImmIsIME(ctypes.c_void_p(n)) for n in layouts):
-        print("Not run: Windows image has no installed IME for composition",flush=True)
+    if all(n&0xffff==0x409 for n in layouts):
+        print("Only US input is configured. East Asian candidate composition not run.",flush=True)
     key("ctrl","alt","3")
     key("ctrl","Home")
     ui.type_text("ferry")
     key("ctrl","a")
     key("ctrl","c")
     assert ui.clipboard()=="ferry"+raw
+    # Ask the OS to compose a dead-key accent. Only change the keyboard
+    # layout of the disposable test process, and restore it on exit.
+    from ctypes import wintypes
+    user.LoadKeyboardLayoutW.restype=wintypes.HANDLE
+    user.GetKeyboardLayout.restype=wintypes.HANDLE
+    thread=ui.processes.GetWindowThreadProcessId(win)[0]
+    previous=user.GetKeyboardLayout(thread)
+    intl=user.LoadKeyboardLayoutW("00020409",0x80)
+    if not intl or intl==previous:
+        print("US International layout unavailable",flush=True)
+        return
+    try:
+        gui.SendMessage(win,getattr(con,"WM_INPUTLANGCHANGEREQUEST",0x50),0,intl)
+        if user.GetKeyboardLayout(thread)!=intl:
+            print("System declined a US International layout change",flush=True)
+            return
+        key("ctrl","Home")
+        api.keybd_event(0xde,api.MapVirtualKey(0xde,0),0,0)
+        api.keybd_event(0xde,api.MapVirtualKey(0xde,0),con.KEYEVENTF_KEYUP,0)
+        key("e")
+        key("ctrl","a")
+        key("ctrl","c")
+        assert ui.clipboard()=="éferry"+raw,ui.clipboard()[:10]
+        print("System dead-key composition passed",flush=True)
+    finally:
+        gui.SendMessage(win,getattr(con,"WM_INPUTLANGCHANGEREQUEST",0x50),0,previous)
+        user.UnloadKeyboardLayout(ctypes.c_void_p(intl))
 
 
 errors=[]
