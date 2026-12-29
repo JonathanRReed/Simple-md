@@ -185,7 +185,6 @@ static SmDownload *currentPicture(NSURLSessionTask *task) {
             [source rangeOfString:@"<svg" options:NSCaseInsensitiveSearch].location!=NSNotFound &&
             [source rangeOfString:@"<!ENTITY" options:NSCaseInsensitiveSearch].location==NSNotFound &&
             [source rangeOfString:@"<!DOCTYPE" options:NSCaseInsensitiveSearch].location==NSNotFound &&
-            [source rangeOfString:@"<script" options:NSCaseInsensitiveSearch].location==NSNotFound &&
             [xml parse];
     }
     if (!valid) return finishPicture(d,7);
