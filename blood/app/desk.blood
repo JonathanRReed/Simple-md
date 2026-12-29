@@ -770,7 +770,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.sidebar = if p.picker.kind==TAB_LIST { d.office.settings.prefs.tab_width.to_f32() } else { d.office.settings.sidebar }
             if p.picker.docked { p.picker.width = p.sidebar }
         }
-        if p.selected && p.ready && (p.editor.client == 0 || p.editor.live || p.editor.split) && p.page.width!=p.preview_width() { p.fit(papers) }
+        if p.selected && p.ready && p.page.width!=p.preview_width() { p.fit(papers) }
         let now = ui.WindowHost.now_ns()
         if p.import_offer!=import_offer { p.import_offer=import_offer.clone(); p.dirty=true }
         if p.offer!=offer { p.offer=offer; p.dirty=true }

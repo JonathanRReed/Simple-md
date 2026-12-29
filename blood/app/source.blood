@@ -24,7 +24,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         p.editor.source.wrap=true
         p.editor.source.numbers=false
     }
-    if (p.editor.live || p.editor.split) && p.page.theme.writing!=p.editor.live {
+    if p.page.theme.writing!=p.editor.live {
         let theme=if p.editor.live { p.theme.for_writing() } else { p.theme.clone() }
         p.page.change(s.tree(),s.text(),move theme,p.preview_width(),p.room())
     }
