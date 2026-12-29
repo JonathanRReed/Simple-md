@@ -1,333 +1,173 @@
-"""Disposable GitHub runner only. Measure Launch Services before changing any shipped declarations."""
-from collections import defaultdict
-from copy import deepcopy
+"""Compare opened and unopened SimpleMD copies on the disposable Mac runner."""
 import json
 import os
 from pathlib import Path
 import plistlib
-import re
 import shutil
 import subprocess as sp
-import sys
 import tempfile
 import time
 import traceback
-import zipfile
 
-from neighbor import cleanup_stack, mac_fixture, old_id, new_id
+from neighbor import (REGISTER, cleanup_stack, launch_flags, launch_original, mac_fixture,
+                      mac_runner_only, new_id, old_id, output, suffixes)
 
-REGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 ARCHIVE = Path("build/SimpleMD-Blood-macOS-arm64.zip").resolve()
-CONTROL = "org.example.simplemd-handler-control"
 APPS = Path.home()/"Applications"
-SUFFIXES = ["md", "markdown", "mdown", "mkd", "mdx"]
+TYPES = {suffix[1:] for suffix in suffixes}
 
 
-def run(*args, timeout=40, **kwargs):
-    return sp.run(args, check=True, timeout=timeout, **kwargs)
-
-
-def records(ids):
-    # A bundle record can contain inline claims or refer to separate records
-    # by numeric ID. Never print the unfiltered database or other bundles.
-    text = run(REGISTER, "-dump", stdout=sp.PIPE, stderr=sp.DEVNULL).stdout.decode(errors="replace")
-    blocks = re.split(r"(?mi)^[ \t]*-{12,}[ \t]*$|(?=^[ \t]*(?:bundle|claim)\s+id:)", text)
-    refs = {}
-    claims = []
-    found = set()
-    for block in blocks:
-        if not re.search(r"(?im)^\s*(?:bundle|claim)\s+id:", block):
-            continue
-        fields = defaultdict(list)
-        for line in block.splitlines():
-            label, sep, value = line.partition(":")
-            key = " ".join(label.lower().split())
-            if sep and key in {"bundle id", "identifier", "bundle identifier", "bundle flags",
-                               "path", "claimed utis", "claims", "claim id", "bundle", "rank",
-                               "flags", "claim flags", "roles", "bindings", "content types"}:
-                fields[key].append(value.strip())
-        if fields.get("claim id"):
-            claims.append(fields)
-            continue
-        for key in ("identifier", "bundle identifier"):
-            for identifier in fields.get(key, []):
-                name = identifier.split(" ", 1)[0].strip('"')
-                if name not in ids:
-                    continue
-                found.add(name)
-                for value in fields.get("bundle id", []):
-                    for token in re.findall(r"0x[\da-f]+|^\d+", value.lower()):
-                        refs[int(token, 16 if token.startswith("0x") else 10)] = name
-                print("LS bundle", name, dict(fields))
-    for fields in claims:
-        for token in re.findall(r"0x[\da-f]+|^\d+", " ".join(fields["bundle"]).lower()):
-            owner = refs.get(int(token, 16 if token.startswith("0x") else 10))
-            if owner:
-                print("LS claim", owner, dict(fields))
-                break
-    for missing in sorted(set(ids)-found):
-        print("LS bundle record not found:", missing)
-
-
-def declarations(info, variant):
-    # Change test copies only. Always start with the actual ZIP's declarations.
-    info = deepcopy(info)
-    main, extra = info["CFBundleDocumentTypes"]
-    for change in variant.split("+"):
-        if change == "no-imports":
-            info.pop("UTImportedTypeDeclarations")
-        elif change in ("no-md-import", "no-mdx-import"):
-            skip = "net.daringfireball.markdown" if change=="no-md-import" else "com.jonathanreed.simplemd.mdx"
-            info["UTImportedTypeDeclarations"] = [
-                t for t in info["UTImportedTypeDeclarations"] if t["UTTypeIdentifier"]!=skip]
-        elif change == "content-only":
-            main.pop("CFBundleTypeExtensions")
-        elif change == "extensions-only":
-            main.pop("LSItemContentTypes")
-        elif change == "no-extra":
-            info["CFBundleDocumentTypes"] = [main]
-        elif change == "none":
-            for doc in info["CFBundleDocumentTypes"]:
-                doc["LSHandlerRank"] = "None"
-        elif change == "extra-none":
-            extra["LSHandlerRank"] = "None"
-        elif change != "packaged":
-            raise ValueError(change)
-    return info
-
-
-def prepare(root, packaged, kind, variant):
-    if kind=="Blood" and variant=="packaged":
-        return ARCHIVE
-    stage = root/"stage"
-    stage.mkdir()
-    info = declarations(packaged, variant)
-    if kind=="Blood":
-        run("ditto", "-x", "-k", ARCHIVE, stage)
-        bundle = stage/"SimpleMD Blood.app"
-    else:
-        # Same document claims, unrelated identity, tiny AppKit executable.
-        # No document actions, default-app calls or SimpleMD libraries.
-        bundle = stage/"Neutral Reader.app"
-        binary = bundle/"Contents/MacOS/Neutral"
-        binary.parent.mkdir(parents=True)
-        info.update(CFBundleName="Neutral Reader", CFBundleDisplayName="Neutral Reader",
-                    CFBundleExecutable="Neutral", CFBundleIdentifier=CONTROL)
-        info.pop("CFBundleURLTypes")
-        info.pop("CFBundleIconFile")
-        run("xcrun", "clang", "-arch", "arm64", "-framework", "AppKit",
-            "-fobjc-arc", "packaging/neutral.m", "-o", binary)
-    (bundle/"Contents/Info.plist").write_bytes(plistlib.dumps(info))
-    run("codesign", "--force", "--sign", "-", bundle)
-    run("codesign", "--verify", "--deep", "--strict", bundle)
-    archive = root/"trial.zip"
-    run("ditto", "-c", "-k", "--keepParent", bundle, archive)
-    return archive
-
-
-def observe(probe, note, old, app, label, choose=False):
-    data = run(probe, note, old, app, "choose" if choose else "snapshot", stdout=sp.PIPE, timeout=70)
-    rows = json.loads(data.stdout)
-    print(f"  {label}")
-    for ext in SUFFIXES:
-        row = rows[ext]
-        print(f"    .{ext} {row['type']} default={row['default']} first3={row['choices']} "
-              f"old={row['old']} candidate={row['new']}", row["request"] if choose else "")
+def observe(probe, note, old, app, stage):
+    rows = json.loads(output(probe,note,old,app,"snapshot"))
+    print(stage)
+    assert rows.keys()==TYPES
+    for ext,row in sorted(rows.items()):
+        print(f"  .{ext} {row['type']} default={row['default']} first3={row['choices']} "
+              f"old={row['old']} Blood={row['new']}")
     return rows
 
 
-def launch(app, root, mode, kind):
-    log = root/(mode+".log")
-    log.touch()
-    env = {"SIMPLEMD_BLOOD_HOME": str(root/"profile"), "SIMPLEMD_BLOOD_EDIT_ONLY": str(root)}
-    args = ["--window-drive", root/"steps"]
-    if mode=="open":
-        run("/usr/bin/open", "-n", "-W", "-a", app, "--stderr", log,
-            "--env", "SIMPLEMD_BLOOD_HOME="+env["SIMPLEMD_BLOOD_HOME"],
-            "--env", "SIMPLEMD_BLOOD_EDIT_ONLY="+env["SIMPLEMD_BLOOD_EDIT_ONLY"], "--args", *args)
+def drive(root, app, route, env):
+    """Use identical drive arguments with and without open's foreground request."""
+    log = root/"drive.log"
+    log.write_text("")
+    args = ["--window-drive",root/"steps","--wait",root/"Note.md"]
+    if route=="command":
+        with log.open("wb") as stream:
+            sp.run([root/"simplemd-blood",*args],env=dict(os.environ,**env),
+                   stderr=stream,timeout=20,check=True)
     else:
-        with log.open("wb") as output:
-            run(root/"bin/simplemd-blood", *args, "--wait", root/"Note.md",
-                stderr=output, env=dict(os.environ, **env))
+        focus = ["-g"] if route=="background" else []
+        output("/usr/bin/open","-n","-W",*focus,"-a",app,"--stderr",log,
+               "--env","SIMPLEMD_BLOOD_HOME="+env["SIMPLEMD_BLOOD_HOME"],
+               "--env","SIMPLEMD_BLOOD_EDIT_ONLY="+env["SIMPLEMD_BLOOD_EDIT_ONLY"],"--args",*args)
     report = log.read_text(errors="replace")
-    marker = "windows " if kind=="Blood" else "neutral launched"
-    if marker not in report or "FAILED" in report:
-        raise RuntimeError(f"{mode} did not complete the launch fixture: {report[-500:]}")
+    if route!="command" and "Drive stopped: active 1" in report:
+        return "activation guard fired"
+    if "windows " not in report or "FAILED" in report:
+        raise RuntimeError(f"{route} could not complete the drive: {report[-500:]}")
+    return "completed without activating"
 
 
-def trial(probe, packaged, kind, rank, variant, route, chosen=False):
-    label = f"{kind} old={rank} variant={variant} route={route} chosen={chosen}"
-    print("\n===", label, "===")
+def trial(probe,rank,first,launched):
+    label=f"rank={rank} original launched={launched} first={first}"
+    print("\n===",label,"===")
     with cleanup_stack() as clean:
         root = Path(clean.enter_context(tempfile.TemporaryDirectory())).resolve()
         install = Path(clean.enter_context(tempfile.TemporaryDirectory(dir=APPS,prefix="Handler trial ")))
-        old = install/"SimpleMD.app"
-        app = install/("SimpleMD Blood.app" if kind=="Blood" else "Neutral Reader.app")
-        (root/"bin").mkdir()
+        old,app = install/"SimpleMD.app",install/"SimpleMD Blood.app"
         (root/"profile").mkdir()
+        env={"SIMPLEMD_BLOOD_HOME":str(root/"profile"),"SIMPLEMD_BLOOD_EDIT_ONLY":str(root)}
         (root/"steps").write_text("say\nmenu 7\nquit?\n")
-        note = root/"Note.md"
+        note=root/"Note.md"
         note.write_text("Ferry")
-        archive = prepare(root,packaged,kind,variant)
-        mac_fixture(old, True, rank)
-        run(REGISTER,"-f",old)
-        clean.callback(run,REGISTER,"-u",old)
-        time.sleep(.25)
-        def read(stage):
-            return observe(probe,note,old,app,stage)
-        before = read("old registered")
-        if not all(row["old"] for row in before.values()):
-            time.sleep(2)
-            before = read("old registration settled")
-        if not all(row["old"] and not row["new"] and row["default"]!="(none)" for row in before.values()):
-            raise RuntimeError("Missing original handler or contaminated baseline")
-        confirmed = []
-        if chosen:
-            reply = observe(probe,note,old,app,"NSWorkspace selection",choose=True)
-            before = read("fresh process after selection")
-            confirmed = [ext for ext in SUFFIXES if reply[ext]["request"]=="accepted"
-                         and before[ext]["default"]==str(old)]
-            unconfirmed = sorted(set(SUFFIXES)-set(confirmed))
-            print("Confirmed explicit choices:",confirmed)
-            if unconfirmed:
-                print("::warning::NSWorkspace did not confirm SimpleMD for", unconfirmed)
-        baseline = {ext: row["default"] for ext,row in before.items()}
-        run("ditto","-x","-k",archive,install)
-        # Unpacked-only trials may never acquire a registration.
+        mac_fixture(old,rank)
+        output(REGISTER,"-f",old)
+        clean.callback(output,REGISTER,"-u",old)
+        initial=launch_flags(old,old_id)
+        if launched:
+            observe(probe,note,old,app,"before first SimpleMD launch")
+            launch_original(old,root)
+        else:
+            assert "launch-disabled" in initial, "Control already counts as launched"
+        baseline=observe(probe,note,old,app,"baseline")
+        assert all(r["old"] and not r["new"] and r["default"]!="(none)" for r in baseline.values())
+        originals={ext for ext,row in baseline.items() if row["default"]==str(old)}
+        print("Originally opened directly by SimpleMD:", sorted(originals))
+        differences={}
+        missing={}
+
+        def compare(stage,installed=True):
+            time.sleep(.25)
+            rows=observe(probe,note,old,app,stage)
+            changed=[ext for ext in TYPES if rows[ext]["default"]!=baseline[ext]["default"]]
+            absent=[ext for ext,r in rows.items()
+                    if not r["old"] or (installed is not None and r["new"]!=installed)]
+            if changed:
+                differences[stage]=sorted(changed)
+            if absent:
+                missing[stage]=sorted(absent)
+
         def remove():
             if app.exists():
-                unreg = sp.run([REGISTER,"-u",app],timeout=30,check=False)
-                print("Unregister exit", unreg.returncode)
+                output(REGISTER,"-u",app)
                 shutil.rmtree(app)
-        clean.callback(remove)
-        info = plistlib.loads((app/"Contents/Info.plist").read_bytes())
-        print("Installed", info["CFBundleIdentifier"], "claims", info["CFBundleDocumentTypes"],
-              "imports", [x["UTTypeIdentifier"] for x in info.get("UTImportedTypeDeclarations",[])])
-        actions = ["unpacked"]
-        if route=="sequence":
-            actions += ["install-command","version","command","register","open"]
-        elif route!="unpacked":
-            actions.append(route)
-        changes = {}
-        missing = {}
-        selected_changes = set()
-        command = root/"bin/simplemd-blood"
-        binary = app/"Contents/MacOS"/info["CFBundleExecutable"]
-        def perform(action):
-            if action=="register":
-                run(REGISTER,"-f",app)
-            elif action=="install-command":
-                run(binary,"--install-command",command.parent,
-                    env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"profile"),SIMPLEMD_BLOOD_EDIT_ONLY=str(root)))
-                assert command.samefile(binary)
-            elif action=="version":
-                run(command,"--version")
-            elif action in ("command","open"):
-                if action=="command" and not command.exists():
-                    # Direct command case: no prior --install-command invocation.
-                    command.symlink_to(binary)
-                launch(app,root,action,kind)
 
-        failures = []
-        for action in actions:
-            try:
-                perform(action)
-            except (OSError, sp.SubprocessError, RuntimeError, AssertionError) as error:
-                # A failed launch can still register the app. Keep its observations.
-                failures.append((action,str(error)))
-                print("Action failed",action,error)
-            time.sleep(1 if route=="unpacked" else .25)
-            rows = read(action)
-            changed = [ext for ext,row in rows.items() if row["default"]!=baseline[ext]]
-            if changed:
-                changes[action] = changed
-                selected_changes.update(set(confirmed).intersection(changed))
-            absent = [ext for ext,row in rows.items() if not row["old"] or not row["new"]]
-            if absent:
-                missing[action] = absent
-        try:
-            records([old_id,info["CFBundleIdentifier"]])
-        except (OSError,sp.SubprocessError) as error:
-            failures.append(("dump",str(error)))
+        clean.callback(remove)
+        sp.run(["ditto","-x","-k",ARCHIVE,install],check=True,timeout=30)
+        info=plistlib.loads((app/"Contents/Info.plist").read_bytes())
+        assert info["CFBundleIdentifier"]==new_id
+        assert all(doc["LSHandlerRank"]=="Alternate" for doc in info["CFBundleDocumentTypes"])
+        # The system may discover the copy before registration. Check the
+        # defaults either way, then require both Open With entries below.
+        compare("unpacked",None)
+        output(REGISTER,"-f",app)
+        compare("registered")
+        launch_flags(app,new_id)
+        (root/"simplemd-blood").symlink_to(app/"Contents/MacOS"/info["CFBundleExecutable"])
+
+        def start(route,stage):
+            if route=="command":
+                print("Command:",drive(root,app,route,env))
+            else:
+                # Ordinary foreground launch, with a private profile and no drive.
+                output("/usr/bin/open","-n","-a",app,"--env","SIMPLEMD_BLOOD_HOME="+env["SIMPLEMD_BLOOD_HOME"],
+                       "--env","SIMPLEMD_BLOOD_EDIT_ONLY="+env["SIMPLEMD_BLOOD_EDIT_ONLY"],"--args","--new-window")
+                sp.run([probe,note,old,app,"quit-trial"],check=True,timeout=25)
+            compare(stage+" "+route)
+
+        start(first,"first launch")
+        assert "launch-disabled" not in launch_flags(app,new_id)
+        if launched:
+            launch_original(old,root)
+            compare("SimpleMD reopened")
+            for count in range(1,6):
+                start(first,f"Blood repeat {count}/5")
+        else:
+            for route in ("foreground","background"):
+                print("Focus control: open",route,"with --window-drive:",drive(root,app,route,env))
+                compare("focus control "+route)
+        # Finish each trial with the other entry point. In particular, keep
+        # the command-only sequence independent of open's activation policy.
+        start("open" if first=="command" else "command","other entry point")
         remove()
-        time.sleep(.25)
-        after = read("after removal")
-        if any(row["new"] for row in after.values()):
-            time.sleep(2)
-            after = read("removal settled")
-        if any(row["new"] or not row["old"] for row in after.values()):
-            failures.append(("cleanup","unexpected Open With choices after removal"))
-        changed = [ext for ext,row in after.items() if row["default"]!=baseline[ext]]
-        if changed:
-            changes["removal"] = changed
-            selected_changes.update(set(confirmed).intersection(changed))
-        print("RESULT",label,"changed",changes,"missing from Open With",missing)
-        if chosen:
-            print("CHOICE RESULT",label,"confirmed",confirmed,"changed",sorted(selected_changes))
-            if selected_changes:
-                raise AssertionError("A confirmed user choice changed")
-        if failures:
-            raise RuntimeError(f"Failed actions: {failures}")
-        # A candidate must preserve every default at every step and be
-        # available on all five types after registration and after opening.
-        return not changes and not any(k in missing for k in ("register","open"))
+        compare("removed",False)
+        print("RESULT",label,"originals",sorted(originals),"changed",differences,"missing",missing)
+        if missing:
+            raise AssertionError(f"Open With choices differ: {missing}")
+        if launched and differences:
+            raise AssertionError(f"The default editor changed: {differences}")
+        return originals==TYPES
 
 
 def main():
-    if (sys.platform!="darwin" or os.getenv("GITHUB_ACTIONS")!="true"
-            or os.getenv("BLOOD_RUNNER")!="github-hosted" or os.getenv("RUNNER_OS")!="macOS"
-            or os.getenv("GITHUB_JOB")!="macos-install"):
-        raise SystemExit("Requires the disposable GitHub macos-install runner.")
-    mode, = sys.argv[1:]
-    assert mode in ("observe","chosen")
+    mac_runner_only()
     APPS.mkdir(exist_ok=True)
-    with zipfile.ZipFile(ARCHIVE) as archive:
-        packaged = plistlib.loads(archive.read("SimpleMD Blood.app/Contents/Info.plist"))
-    assert packaged["CFBundleIdentifier"]==new_id
-    print("ZIP ranks", [d["LSHandlerRank"] for d in packaged["CFBundleDocumentTypes"]])
+    failed=[]
+    complete=[]
     with tempfile.TemporaryDirectory() as tmp:
-        probe = Path(tmp)/"handlers"
+        probe=Path(tmp)/"handlers"
         sp.run(["xcrun","swiftc","packaging/handlers.swift","-o",probe],check=True,timeout=120)
-        if mode=="chosen":
-            # Last in the job. Never carry a deliberate preference into an
-            # unchosen comparison, and never infer consent from a timeout.
-            trial(probe,packaged,"Blood","Default","packaged","sequence",chosen=True)
-            return
-        failed = []
-        def measure(kind, rank, variant, route):
+        def measure(rank,first,launched):
             try:
-                return trial(probe,packaged,kind,rank,variant,route)
+                return trial(probe,rank,first,launched)
             except Exception:
                 traceback.print_exc()
-                failed.append((kind,rank,variant,route))
+                failed.append((rank,first,launched))
                 return False
 
-        ranks = ("Default","Owner")
-        routes = ("unpacked","register","command","open")
-        for rank in ranks:
-            for kind in ("Blood","Control"):
-                for route in routes:
-                    measure(kind,rank,"packaged",route)
-            for route in ("register","open"):
-                measure("Control",rank,"extensions-only+no-imports+no-extra",route)
-
-        # Only diagnostic copies are modified and ad-hoc signed. The strict
-        # install test still uses the untouched downloads, even on failure.
-        variants = [
-            "packaged", "no-imports", "no-md-import", "no-mdx-import",
-            "content-only", "extensions-only", "no-extra", "extra-none", "none",
-            "content-only+no-extra", "extensions-only+no-extra",
-            "no-imports+content-only", "no-imports+content-only+no-extra",
-            "no-imports+extensions-only+no-extra", "no-imports+no-extra",
-            "none+no-imports", "none+no-extra", "none+no-imports+no-extra",
-            "none+content-only", "none+content-only+no-extra",
-            "none+extensions-only+no-extra", "none+extensions-only+no-imports+no-extra",
-        ]
-        for variant in variants:
-            outcomes = {rank:measure("Blood",rank,variant,"sequence") for rank in ranks}
-            print("PRESERVES ALL FIVE AND OFFERS BOTH",variant,outcomes)
-        if failed:
-            raise RuntimeError(f"Unfinished diagnostic trials: {failed}")
+        measure("Default","command",False)
+        for rank in ("Default","Owner"):
+            results=[measure(rank,first,True) for first in ("command","open")]
+            if all(results):
+                complete.append(rank)
+    if failed:
+        raise AssertionError(f"Launch trials failed: {failed}")
+    if not complete:
+        raise AssertionError("Neither rank established SimpleMD as the baseline for all five types")
+    print("Launched SimpleMD held every type in both launch orders:",complete)
+    with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+        print("rank="+complete[0],file=out)
 
 
 if __name__=="__main__":

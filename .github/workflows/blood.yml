@@ -924,7 +924,7 @@ jobs:
     name: Mac installation beside SimpleMD
     needs: macos-build
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -933,21 +933,19 @@ jobs:
         with:
           name: simplemd-blood-macos-arm64
           path: blood/build
-      - name: Compare registration, launch, control apps and document declarations
+      - name: Compare unopened and previously launched editors
+        id: launches
         working-directory: blood
         env:
           BLOOD_RUNNER: ${{ runner.environment }}
-        run: python3 -Bu packaging/mac-associations.py observe
+        run: python3 -Bu packaging/mac-associations.py
       - name: Install, open and remove both Mac downloads
         if: ${{ !cancelled() }}
         working-directory: blood
-        run: python3 -Bu packaging/smoke.py
-      - name: Check a confirmed SimpleMD preference last on this disposable runner
-        if: ${{ !cancelled() }}
-        working-directory: blood
         env:
           BLOOD_RUNNER: ${{ runner.environment }}
-        run: python3 -Bu packaging/mac-associations.py chosen
+          BLOOD_LAUNCHED_RANK: ${{ steps.launches.outputs.rank }}
+        run: python3 -Bu packaging/smoke.py
 
   macos-proofs:
     name: macOS headless proofs ${{ matrix.shard }}

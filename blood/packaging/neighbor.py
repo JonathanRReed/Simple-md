@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import json
 import plistlib
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -104,16 +105,59 @@ def cleanup_stack():
         stack.close()
 
 
-def mac_fixture(old, native, rank):
+REGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+def mac_runner_only():
+    if (sys.platform!="darwin" or os.getenv("GITHUB_ACTIONS")!="true"
+            or os.getenv("BLOOD_RUNNER")!="github-hosted" or os.getenv("RUNNER_OS")!="macOS"
+            or os.getenv("GITHUB_JOB")!="macos-install"):
+        raise SystemExit("Requires the disposable GitHub macos-install runner.")
+
+
+def launch_flags(app, identifier):
+    # Match both bundle ID and path. Other trials have the same ID.
+    mac_runner_only()
+    dump=sp.check_output([REGISTER,"-dump"],timeout=35).decode(errors="replace")
+    for block in re.split(r"(?mi)^[ \t]*-{12,}[ \t]*$|(?=^[ \t]*(?:bundle|claim)\s+id:)",dump):
+        if identifier not in block or str(app) not in block:
+            continue
+        fields={}
+        for line in block.splitlines():
+            key,sep,value=line.partition(":")
+            if sep: fields[" ".join(key.lower().split())]=value.strip()
+        if fields.get("identifier")!=identifier or fields.get("path","").split(" (0x")[0]!=str(app):
+            continue
+        flags=fields.get("bundle flags")
+        if flags:
+            print("Launch Services",app,flags,flush=True)
+            return flags
+    raise AssertionError(f"No Launch Services flags for {identifier} at {app}")
+
+
+def launch_original(old, root):
+    mac_runner_only()
+    log=root/"original.log"
+    log.write_text("")
+    output("/usr/bin/open","-n","-W","-a",old,"--stderr",log)
+    result=log.read_text().strip()
+    print(result,flush=True)
+    assert "SimpleMD fixture launched" in result,result
+    flags=launch_flags(old,old_id)
+    if "launch-disabled" in flags:
+        time.sleep(1)
+        flags=launch_flags(old,old_id)
+    assert "launch-disabled" not in flags,flags
+
+
+def mac_fixture(old, rank):
+    mac_runner_only()
     config = original_config()
     assert config["appId"]==old_id
     binary = old/"Contents/MacOS/SimpleMD"
     binary.parent.mkdir(parents=True)
-    if native:
-        sp.run(["xcrun","clang","-arch","arm64","-x","c","-","-o",binary],
-               input=b"int main(void) { return 0; }",check=True,timeout=90)
-    else:
-        shutil.copy("/usr/bin/true",binary)
+    sp.run(["xcrun","clang","-arch","arm64","-framework","AppKit","-fobjc-arc",
+            "packaging/neutral.m","-o",binary],check=True,timeout=90)
     command = unix_command(old/"Contents/Resources/native/simplemd")
     info = plistlib.loads(Path("app/Info.plist").read_bytes())
     info.update(config["mac"]["extendInfo"])
@@ -128,54 +172,46 @@ def mac_fixture(old, native, rank):
     output("codesign","--verify","--strict",old)
     return binary,command,info
 
+
 @contextmanager
 def mac_neighbor(root,note):
-    assert os.environ["GITHUB_ACTIONS"]=="true" and os.environ["RUNNER_OS"]=="macOS"
-    register = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    mac_runner_only()
     apps = Path.home()/"Applications"
     apps.mkdir(exist_ok=True)
     probe = root/"handlers"
     sp.run(["xcrun","swiftc","packaging/handlers.swift","-o",probe],check=True,timeout=120)
-
-    # Vary only the location, then the executable, then the file-handler rank.
-    # Unregister each probe before testing the next one with the same bundle ID.
-    for parent,native in [(root,False),(apps,False),(apps,True)]:
-        try:
-            with cleanup_stack() as trial:
-                tmp=trial.enter_context(tempfile.TemporaryDirectory(dir=parent,prefix="Candidate "))
-                old = Path(tmp)/"SimpleMD.app"
-                binary,_,_ = mac_fixture(old,native,"Owner")
-                print("Mac probe",parent,"native stub" if native else "copied true",
-                      output("file","-b",binary),"rank=Owner",flush=True)
-                output(register,"-f",old)
-                trial.callback(output,register,"-u",old)
-                sp.run([probe,note,old,old.parent/"SimpleMD Blood.app","diagnose"],check=True,timeout=20)
-        except (OSError,sp.SubprocessError) as error:
-            print("Diagnostic fixture failed:",error,flush=True)
-
+    # Only switch to a launched fixture after both launch orders proved
+    # preservation. Otherwise retain the original unopened Default check.
+    launched_rank=os.getenv("BLOOD_LAUNCHED_RANK","")
+    assert launched_rank in ("","Default","Owner")
+    rank=launched_rank or "Default"
     with cleanup_stack() as cleanup:
         install=Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=apps,prefix="Install ")))
         old=install/"SimpleMD.app"
         app=install/"SimpleMD Blood.app"
-        binary,command,info=mac_fixture(old,True,"Default")
-        print("Mac baseline",old,output("file","-b",binary),"rank=Default",flush=True)
+        binary,command,info=mac_fixture(old,rank)
+        print("Mac baseline",old,output("file","-b",binary),"rank="+rank,flush=True)
         (root/"bin").mkdir()
         (root/"bin/simplemd").symlink_to(command)
         os.environ["PATH"]=str(root/"bin")+os.pathsep+os.environ["PATH"]
-        output(register,"-f",old)
-        cleanup.callback(output,register,"-u",old)
+        output(REGISTER,"-f",old)
+        cleanup.callback(output,REGISTER,"-u",old)
+        if launched_rank:
+            launch_original(old,root)
         def handlers(installed):
             return sp.check_output([probe,note,old,app,"1" if installed else "0"],
                                    timeout=40,text=True).strip()
         baseline=handlers(False)
-        print("Original handlers, rank=Default",baseline,flush=True)
+        print("Original handlers, rank="+rank,baseline,flush=True)
+        if launched_rank:
+            assert baseline.splitlines()==[f"{ext[1:]} {old}" for ext in suffixes],baseline
         def verify(installed=False):
             verify_cli(command,app/"Contents/MacOS/simplemd-blood" if installed else None)
             assert binary.is_file() and plistlib.loads((old/"Contents/Info.plist").read_bytes())==info
             if installed:
                 with cleanup_stack() as registration:
-                    output(register,"-f",app)
-                    registration.callback(output,register,"-u",app)
+                    output(REGISTER,"-f",app)
+                    registration.callback(output,REGISTER,"-u",app)
                     assert handlers(True)==baseline, "The default editor changed"
             else:
                 assert handlers(False)==baseline, "The default editor changed after removal"
