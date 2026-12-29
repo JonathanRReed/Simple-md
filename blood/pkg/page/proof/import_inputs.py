@@ -1,0 +1,89 @@
+"""Functional checks for local import limits, ordinary filesystem types and document fidelity."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from lxml import html
+
+assert os.environ["MAC_SLOT_HELD"]
+binary=Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory() as work:
+    home=Path(work).resolve()
+    project=home/"project"
+    folder=project/"docs"
+    folder.mkdir(parents=True)
+    (project/".git").mkdir()
+    (project/".git/HEAD").write_text("ref: refs/heads/main\n")
+    env=dict(os.environ, SIMPLEMD_BLOOD_EDIT_ONLY=str(project), SIMPLEMD_BLOOD_HOME=str(home/"profile"))
+    note=folder/"trip.mdx"
+
+    def check(label, imports, uses):
+        body=imports+"\n\n# Outbound 🚊\n\n"+uses+"\n\nReturn **home**.\n"
+        note.write_text(body)
+        output=home/(label+".html")
+        start=time.monotonic()
+        subprocess.run([binary,"--headless-render",note,output,"--html"],env=env,check=True,timeout=20)
+        elapsed=time.monotonic()-start
+        assert note.read_bytes()==body.encode()
+        a=html.parse(str(output)).xpath("//article")[0]
+        assert not a.xpath(".//script|.//iframe|.//button|.//object")
+        for e in a.xpath(".//details"):
+            e.drop_tree()
+        text=a.text_content()
+        assert "Outbound 🚊" in text and "Return home." in text
+        assert text.index("Outbound 🚊")<text.index("Return home.")
+        assert "OUTSIDE_FIXTURE" not in text and "LARGE_FIXTURE" not in text
+        print(label,len(body.encode()),round(elapsed,3),flush=True)
+        return text
+
+    (home/"outer.md").write_text("OUTSIDE_FIXTURE")
+    (folder/"alias.md").symlink_to(home/"outer.md")
+    (folder/"other").symlink_to(home,target_is_directory=True)
+    (folder/"huge.md").write_text("LARGE_FIXTURE"*12000)
+    (folder/"Summer.MD").write_text("Warm days")
+    (folder/"a.mdx").write_text("import B from './b.mdx'\n\nNorth.\n\n<B />")
+    (folder/"b.mdx").write_text("import A from './a.mdx'\n\nWest.\n\n<A />")
+    names=["./alias.md","./other/outer.md","../../outer.md",str(home/"outer.md"),"./huge.md","./Summer.MD","./summer.md","./a.mdx"]
+    if hasattr(os,"mkfifo"):
+        os.mkfifo(folder/"updates.md")
+        names.append("./updates.md")
+    text=check("files","\n".join(f"import View{i} from '{path}'" for i,path in enumerate(names)),
+               "\n\n".join(f"<View{i} />" for i in range(len(names))))
+    assert "North." in text and "West." in text and "Warm days" in text
+    if sys.platform=="linux":
+        assert text.count("Warm days")==1 and "Missing summer.md" in text
+    if hasattr(os,"mkfifo"):
+        assert "Missing updates.md" in text
+
+    text=check("example","","```mdx\nimport Trip from './Summer.MD'\n\n<Trip />\n```\n\n`<Trip />`")
+    assert "Warm days" not in text and text.count("<Trip />")==2
+    text=check("many","\n".join(f"import Page{i} from './Summer.MD'" for i in range(10000)),
+               "\n\n".join(f"<Page{i} />" for i in range(40)))
+    assert 0<text.count("Warm days")<=24
+
+    current=folder/"current.md"
+    draft=folder/"draft.md"
+    versions=["Northbound "*3000,"Southbound "*3000]
+    current.write_text(versions[0])
+    stop=threading.Event()
+    def publish():
+        turn=0
+        while not stop.is_set():
+            turn=1-turn
+            draft.write_text(versions[turn])
+            draft.replace(current)
+            stop.wait(.002)
+    thread=threading.Thread(target=publish)
+    thread.start()
+    try:
+        for i in range(6):
+            text=check("update"+str(i),"import Trip from './current.md'","<Trip />")
+            assert (text.count("Northbound"),text.count("Southbound")) in {(3000,0),(0,3000)}
+    finally:
+        stop.set()
+        thread.join()
+    print("Source fidelity and import limits passed")
