@@ -225,7 +225,8 @@ static int64_t mono_ns(void) {
 int smd_lock_dir(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p,s,n)) return -8;
-    int fd = open(p,O_DIRECTORY|O_RDONLY|O_CLOEXEC);
+    int fd;
+    do { fd = open(p,O_DIRECTORY|O_RDONLY|O_CLOEXEC); } while (fd < 0 && errno == EINTR);
     if (fd < 0) return error();
     int64_t deadline = mono_ns() + 500000000LL;
     int64_t step_ns = 1000000LL;

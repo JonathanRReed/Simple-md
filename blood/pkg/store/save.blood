@@ -189,6 +189,7 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     }
     let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
+    if cancelled(stop) { Disk.remove_version(tmp, staged.id)?; fail .Cancelled }
     let dir_lock = try Disk.lock_dir(dir)
     defer { if dir_lock is .Ok(lock) { Disk.unlock_dir(lock) } }
     let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail e } }
