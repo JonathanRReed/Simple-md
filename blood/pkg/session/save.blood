@@ -434,7 +434,17 @@ pub fn Session.flush(mut s: Session, w: Workers, now: u64) fails { store.Problem
 pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
     if w.source.load(.Acquire) != s.doc.source() || s.started is .Some(_) { fail .Sequence }
     // A disk that does not answer can't confirm the text either. The draft stays.
-    if s.safe_without_log() || s.checking { return }
+    if s.checking { return }
+    if s.safe_without_log() {
+        if s.base is .Some(f) {
+            let now = store.open(f.path)?
+            let bytes: Vec<u8> = []
+            s.text().read_file() { part => bytes.push_bytes(part) }
+            if now.bytes != bytes || now.id.links != 1 { fail .Conflict(s.log.clone()) }
+            store.retire_stale_log(s.log)?
+        }
+        return
+    }
     if s.rev() != w.durable() { fail .Sequence }
     if !s.saved() { return }
     let draft = store.recover(s.log)?

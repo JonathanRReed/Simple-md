@@ -78,6 +78,33 @@ pub fn Draft.clear_saved(move d: Draft) needs { Disk } fails { Problem } {
     Disk.sync(folder(d.log))?
 }
 
+/// Remove a stale journal whose newer bytes were already verified on disk (for example
+/// after a mid-session log error). Claims the exclusive lock and verifies the path first.
+pub fn retire_stale_log(log: str) needs { Disk } fails { Problem } {
+    let lock = Disk.claim(log) catch {
+        Problem.Missing => return
+        e => fail e
+    }
+    defer { let _ = try Disk.close(lock) }
+    Disk.verify_name(lock, log)?
+    Disk.remove(log)?
+    Disk.sync(folder(log))?
+}
+
+/// Exact content fingerprint of a recovery log file so an already-saved log whose
+/// unlink failed on a locked folder is never resurrected over newer disk text.
+pub fn draft_fingerprint(log: str) -> Option<(u64, u64, u64)> needs { Disk } {
+    let .Ok(file) = try Disk.read(log, false, CAP) else { return .None }
+    let h1 = 14695981039346656037u64
+    let h2 = 0x9e3779b97f4a7c15u64
+    for b in file.bytes {
+        let v = b.to_u64()
+        h1 = (h1 ^ v).wrapping_mul(1099511628211u64)
+        h2 = (h2.wrapping_mul(6364136223846793005u64)).wrapping_add(v.wrapping_add(1442695040888963407u64))
+    }
+    .Some((file.bytes.len(), h1, h2))
+}
+
 pub fn drafts(dir: str) -> Vec<str> needs { Disk, std.sys.Fs } fails { Problem, std.sys.IoError } {
     Disk.secure(dir)?
     let paths: Vec<str> = []

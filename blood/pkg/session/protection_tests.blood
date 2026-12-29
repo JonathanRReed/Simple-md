@@ -676,3 +676,32 @@ test "a newer external write arriving while an auto-reload is in flight coalesce
         w.drain()?
     }
 }
+
+test "closing a saved session after a mid-session log error removes the stale journal" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("session-stale-log")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let logs = "$root/log"
+        let path = "$root/doc.md"
+        std.sys.write_text(path, "v1\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open(logs, .Some(store.open(path)?), false, w)?
+        defer s.close()
+        // Simulate a mid-session journal failure so the journal stays frozen at v1.
+        s.log_error = .Some(.Full)
+        let _ = s.insert("v2-", .Typing, 10)?
+        scope {
+            let worker = fork { w.save_files() }
+            defer std.tasks.Task.join_ok(move worker)
+            defer w.finish()
+            assert s.save(w, 20, "") && s.receive(w, true)
+            assert s.saved() && s.safe_without_log()
+        }
+        w.drain()?
+        s.check_closed(w)?
+        // The stale v1 journal must be gone so reopening never resurrects v1 over v2.
+        assert store.drafts(logs)?.is_empty()
+    }
+}

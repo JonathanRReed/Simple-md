@@ -451,10 +451,29 @@ with tempfile.TemporaryDirectory() as tmp:
             assert rc == 0 and "FAILED" not in err5, (rc, err5)
             assert "recovery" in err5.lower() or "clean up" in err5.lower(), err5
         assert note5.read_text() == "After+Before"
+        # External edit writes newer text while stale recovery draft is still in .drafts.
+        # Relaunching must NOT resurrect the stale journal over the newer disk text.
+        note5.write_text("Newer external text")
+        run_drive(
+            d5,
+            [f"open {note5}", "reader-idle", "source-bytes Newer external text", "host-count 1", "menu 7", "quit?"],
+            home=h5,
+            guard=g5,
+        )
+        assert note5.read_text() == "Newer external text"
+        # Once .drafts is writable again, relaunch cleans up the retired stale draft silently.
+        drafts5.chmod(0o700)
+        run_drive(
+            d5,
+            [f"open {note5}", "reader-idle", "source-bytes Newer external text", "host-count 1", "menu 7", "quit?"],
+            home=h5,
+            guard=g5,
+        )
+        assert not list(drafts5.glob("draft-*.smd")), list(drafts5.glob("draft-*.smd"))
     finally:
         if drafts5.exists():
             drafts5.chmod(0o700)
-    print("CLI-95 & SAVE-147 passed: locked recovery cleanup failure reported and quit still finishes cleanly.", flush=True)
+    print("CLI-95 & SAVE-147 passed: locked recovery cleanup failure reported, quit finishes cleanly, and stale journal never resurrects over newer text.", flush=True)
 
     # ------------------------------------------------------------------
     # 6. CLI-29 & CLI-100: Multiple --wait callers survive Save As and

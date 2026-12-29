@@ -632,6 +632,9 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             } }
             if s.path != "" && s.saved() {
                 s.check_closed(io) catch { e => {
+                    if store.draft_fingerprint(s.log) is .Some((len, h1, h2)) {
+                        o.settings.retire_draft(name_of(s.log), len, h1, h2)
+                    }
                     let message = "Could not clean up recovery draft: ${session.reason(e)}"
                     o.cleanup_error = message.clone()
                     p.tell(message)
@@ -697,6 +700,16 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
         return
     }
     for path in paths {
+        if store.draft_fingerprint(path) is .Some((len, h1, h2)) {
+            let leaf = name_of(path)
+            if d.office.settings.is_retired_draft(leaf, len, h1, h2) {
+                if (try store.retire_stale_log(path)) is .Ok(_) {
+                    d.office.settings.unretire_draft(leaf, len, h1, h2)
+                    d.office.settings.save()
+                }
+                continue
+            }
+        }
         let draft = store.recover(path) catch { e => {
             if e != .Busy {
                 let id = d.open_window(0)
