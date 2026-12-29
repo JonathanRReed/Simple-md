@@ -215,7 +215,6 @@ def readonly_move_and_folder_suggestion(root):
             f"panel-folder {dst_dir}\n"
             "say\n"
             "menu 7\n"
-            "menu 7\n"
             "quit?\n"
         )
         rc, log = run(root, steps)
