@@ -34,6 +34,16 @@ def run(root, steps, autosave=False, kill_on=None):
 
 
 def readonly_folder_and_hard_link(root):
+    ro_file = root / "readonly.md"
+    ro_file.write_text("locked-bytes")
+    ro_file.chmod(0o444)
+    try:
+        rc, log = run(root, f"open {ro_file}\nsay\nmenu 51\nsay\nmenu 7\nquit?\n")
+        assert rc == 0 and "read-only" in log, (rc, log)
+        assert ro_file.read_text() == "locked-bytes"
+    finally:
+        ro_file.chmod(0o600)
+
     ro_dir = root / "locked-dir"
     ro_dir.mkdir()
     note = ro_dir / "note.md"
