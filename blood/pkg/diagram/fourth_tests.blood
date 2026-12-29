@@ -113,3 +113,11 @@ test "diagram.railroad alternatives loops and quoted commas" {
     assert(example("railroad-ebnf-beta\nrule = { missing;").line==2)
     assert(example("railroad-peg-beta\nrule <- a / ;").line==2)
 }
+
+test "diagram.stadium self loop reserves room for its multiline caption" {
+    let d = example("flowchart TD\nA([Available]) -->|retry after the job finishes processing| A\nA --> B([Taken])")
+    assert(d.error.is_empty() && d.scene.edges[0].self_loop)
+    let .Some(r) = d.scene.edges[0].label_rect else { assert(false)
+        return }
+    assert(r.x>d.scene.nodes[0].rect.right())
+}

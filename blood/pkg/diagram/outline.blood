@@ -177,9 +177,11 @@ priv fn fishbone<M: mermaid.TextMeasure>(mut d: Drawing,depth: Vec<u64>,parents:
                 u = parent.x
                 rule(mut d,u,parent.y,u,y,st.node_border,false)
             }
-            joints[i] = mermaid.Pt.new(u-12.0,y)
-            rule(mut d,u-15.0,y,u,y,st.line,false)
-            let _ = multiline(mut d,m,it.at,label,u-20.0-captions[i].w/2.0,y-half,st.text,pt,i.to_u32())
+            // The whole subtree stays to the left of its slanted arm.
+            let join = if depth[i]==2 { x-56.0 } else { u-12.0 }
+            joints[i] = mermaid.Pt.new(join,y)
+            rule(mut d,join-6.0,y,u,y,st.line,false)
+            let _ = multiline(mut d,m,it.at,label,join-12.0-captions[i].w/2.0,y-half,st.text,pt,i.to_u32())
         }
     }
     let end = width*((k+1)/2).to_f32()+38.0

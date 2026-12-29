@@ -146,7 +146,7 @@ fn container_layout(mut b: Placement,id: u64,g: Graph,st: mermaid.Style) -> bool
         let v = e.from
         let host = b.children[id][v]
         let small = !h && !g.table && host<n && counts[v]<=2 && (pitch[v]<=32.0 || counts[v]==1) &&
-            (g.nodes[host].shape==.Rounded || g.nodes[host].shape==.Rect) && plane.nodes[v].along>=34.0
+            (g.nodes[host].shape==.Rounded || g.nodes[host].shape==.Rect || g.nodes[host].shape==.Stadium) && plane.nodes[v].along>=34.0
         b.tracks[e.id].compact = small
         if small {
             plane.nodes[v].along = std.num.max(plane.nodes[v].along,pitch[v]*counts[v].to_f32())
