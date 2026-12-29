@@ -21,6 +21,7 @@ pub struct Office {
     pub dark: bool
     pub next: u64
     pub menu: MenuState
+    recent_menu: bool = false
     /// What the menu under the mouse is about: a window, a link, a word and its place.
     pub asked: (u64, str, str, f32, f32)
     pub asked_revision: u64 = 0
@@ -137,7 +138,10 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
     id
 }
 
+// Until the menu exists only the history itself needs updating. Creating
+// even a detached NSMenu can start AppKit during an offscreen render.
 fn Office.list_recent(o: Office) needs { Mac } {
+    if !o.recent_menu { return }
     let paths = ""
     let labels=""
     let items: view Vec<Recent>=o.settings.recent
@@ -147,7 +151,7 @@ fn Office.list_recent(o: Office) needs { Mac } {
         paths.push("$path\n")
         labels.push("${recent_title(path,items.view_of())}\n")
     }
-    if o.headless || o.menu.theme != 9 { Mac.recent(paths,labels,CLEAR_RECENT) }
+    Mac.recent(paths,labels,CLEAR_RECENT)
 }
 
 /// Which window has a number or a host.
@@ -1287,6 +1291,7 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
         let state = d.state()
         if first {
             build_menus(d.office.logs != "")
+            d.office.recent_menu=true
             for pane in mut d.panes { pane.dirty=true }
         }
         if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
