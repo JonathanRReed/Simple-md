@@ -18,3 +18,5 @@ for layout in (92, 193):
     prove([("replace", ["Spare", "boat boat", "Hill"], ["open {1}", "open {2}", f"menu {layout}",
             "menu 93", "menu 14", "type boat", "right-match 2 0", "menu 101", "at-right Spare",
             "focused-reader {2}", "find-focus 0", "menu 14", "find-query boat", "match 0 0"])])
+    prove([("third", ["Spare", "Coast", "Hill"], ["open {1}", "open {2}", f"menu {layout}", "menu 93",
+            "menu 185", "focused-reader {1}", "at Spare", "at-right Coast", "menu 117", "clipboard-is {1}"])])

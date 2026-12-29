@@ -282,11 +282,12 @@ fn Desk.replace_reader(mut d:Desk,closing:u64) needs { Mac,ui.WindowHost,page.Sh
     for j in d.tab_indices(host) {
         if j==owner || d.panes[j].id==peer || !d.panes[j].ready || d.panes[j].part ||
             d.panes[j].editor.client!=0 || d.panes[j].closing || d.panes[j].split.id!=0 { continue }
+        let right=d.panes[owner].split.focused
         d.panes[owner].focus_reader(false)
         if closing==owner {
             let split=std.mem.replace(mut d.panes[owner].split,Split {})
             d.panes[j].split=move split
-            d.panes[j].split.focused=false
+            d.panes[j].focus_reader(right)
             d.panes[j].needs_fit=true
             d.select_tab(j)
         } else {
