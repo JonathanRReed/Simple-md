@@ -1,7 +1,9 @@
         if what=="count-mark" {
             let d=std.hot.box_take<Desk>(id)
             let p:view Pane=d.panes[d.driver_pane()]
-            assert p.summary.done
+            assert p.summary.done && p.summary.walks==1 && p.summary.words==15400
+            if rest=="edit" { assert p.selected_count.done && p.selected_count.walks==1 }
+            else { assert p.selected_count.walks==0 }
             std.sys.Stdio.eprintln("measure $rest ${p.edits} ${p.selections} ${p.selected_steps} ${p.body_steps}")
             std.hot.box_put<Desk>(id,move d)
             continue
