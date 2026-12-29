@@ -35,7 +35,10 @@ struct Comparison {
 
 /// The UI sends only a snapshot and ownership of the old baseline.
 pub fn Session.check_disk(mut s: Session, w: Workers) -> bool {
-    if w.source.load(.Acquire) != s.doc.source() || s.base is .None || s.checking || s.started is .Some(_) || s.alternate is .Some(_) { return false }
+    if w.source.load(.Acquire) != s.doc.source() { return false }
+    if s.checking { s.recheck = true; return true }
+    if s.base is .None || s.started is .Some(_) || s.alternate is .Some(_) { return false }
+    s.recheck = false
     s.issued += 1
     let job = Write { stop:w.stop_for(0),compare: true, ticket: s.issued, held: s.held, shot: s.doc.snapshot(), base: std.mem.replace(mut s.base, .None), path: s.path.clone() }
     s.checking = enqueue(mut s, w, move job)
@@ -163,6 +166,10 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         s.save_retry = .None
     }
     queued(mut s, w, now)
+    if s.recheck && s.incoming is .None && s.started is .None && s.alternate is .None && !s.checking {
+        s.recheck = false
+        let _ = s.check_disk(w)
+    }
     move update
 }
 
