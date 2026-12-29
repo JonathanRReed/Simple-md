@@ -790,16 +790,71 @@ static int same_file_by_path(const wchar_t *a, const wchar_t *b) {
     return eq;
 }
 
+static int parent_wide(const wchar_t *p, wchar_t *out, size_t cap) {
+    const wchar_t *slash = wcsrchr(p, L'\\');
+    if (!slash) return 0;
+    size_t len = (slash > p && slash[-1] == L':') ? (size_t)(slash - p + 1) : (size_t)(slash - p);
+    if (!len || len + 1 > cap) return 0;
+    memcpy(out, p, len * sizeof(wchar_t));
+    out[len] = 0;
+    return 1;
+}
+
+static int same_parent_dir(const wchar_t *a, const wchar_t *b) {
+    wchar_t pa[32768], pb[32768];
+    if (!parent_wide(a, pa, 32768) || !parent_wide(b, pb, 32768)) return 0;
+    HANDLE ha = CreateFileW(pa, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (ha == INVALID_HANDLE_VALUE) return 0;
+    HANDLE hb = CreateFileW(pb, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (hb == INVALID_HANDLE_VALUE) { CloseHandle(ha); return 0; }
+    BY_HANDLE_FILE_INFORMATION ia, ib;
+    int eq = GetFileInformationByHandle(ha, &ia) && GetFileInformationByHandle(hb, &ib) &&
+             (ia.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+             (ib.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+             ia.dwVolumeSerialNumber == ib.dwVolumeSerialNumber &&
+             ia.nFileIndexHigh == ib.nFileIndexHigh && ia.nFileIndexLow == ib.nFileIndexLow;
+    CloseHandle(hb);
+    CloseHandle(ha);
+    return eq;
+}
+
+static int ensure_extended_path(wchar_t *p, size_t cap) {
+    size_t len = wcslen(p);
+    if (len < 240) return 1;
+    if (len >= 4 && p[0] == L'\\' && p[1] == L'\\' && p[2] == L'?' && p[3] == L'\\') return 1;
+    if (len + 5 > cap) return 0;
+    memmove(p + 4, p, (len + 1) * sizeof(wchar_t));
+    memcpy(p, L"\\\\?\\", 4 * sizeof(wchar_t));
+    return 1;
+}
+
+static int is_wine(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        cached = (ntdll && GetProcAddress(ntdll, "wine_get_version")) ? 1 : 0;
+    }
+    return cached;
+}
+
 // Windows has no atomic two-file exchange syscall (unlike macOS RENAME_SWAP and Linux RENAME_EXCHANGE).
 // Returning -5 (Unsupported) for op==1 makes shared store.save take its step_in() path using
-// exclusive MoveFileExW (without MOVEFILE_REPLACE_EXISTING), which never overwrites another writer.
-// Publish a closed regular file into a free destination without any TOCTOU window:
-// CreateHardLinkW enforces destination non-existence atomically in the kernel on both
-// NTFS and POSIX link() under Wine. Pre-check DELETE access so a sharing violation on x
-// fails cleanly before creating a second link, and fall back to MoveFileExW only for
-// volumes without hard links, open files held by us, directories, or read-only files.
+// exclusive renames, which never overwrite another writer.
+// On real Windows (NTFS/exFAT/FAT32), MoveFileExW without MOVEFILE_REPLACE_EXISTING is a single
+// atomic kernel FileRenameInformation(ReplaceIfExists=FALSE) operation that never overwrites
+// an existing destination and never creates a temporary links==2 hard link state.
+// Under Wine, MoveFileExW has a TOCTOU overwrite window over POSIX rename(), so Wine publishes
+// closed files via atomic CreateHardLinkW + DeleteFileW and returns -5 (Unsupported) instead of
+// falling back to non-atomic MoveFileExW if hard links are unsupported on the volume.
 static int move_exclusive_atomic(const wchar_t *x, const wchar_t *y) {
+    if (!is_wine()) {
+        if (MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH)) return 0;
+        return win_error(GetLastError());
+    }
     int try_link = 0;
+    int held_open = 0;
     HANDLE xh = CreateFileW(x, FILE_READ_ATTRIBUTES | DELETE,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
@@ -814,7 +869,8 @@ static int move_exclusive_atomic(const wchar_t *x, const wchar_t *y) {
             uint64_t dev = (uint64_t)fi.dwVolumeSerialNumber;
             uint64_t ino = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
             DWORD block = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_READONLY;
-            if (!(fi.dwFileAttributes & block) && !slot_has_open(dev, ino))
+            held_open = slot_has_open(dev, ino);
+            if (!(fi.dwFileAttributes & block) && !held_open)
                 try_link = 1;
         }
         CloseHandle(xh);
@@ -826,9 +882,11 @@ static int move_exclusive_atomic(const wchar_t *x, const wchar_t *y) {
             return win_error(GetLastError());
         }
         DWORD err = GetLastError();
-        if (err != ERROR_NOT_SUPPORTED && err != ERROR_INVALID_FUNCTION)
-            return win_error(err);
+        if (err == ERROR_NOT_SUPPORTED || err == ERROR_INVALID_FUNCTION)
+            return -5;
+        return win_error(err);
     }
+    if (!held_open) return -5;
     if (MoveFileExW(x, y, MOVEFILE_WRITE_THROUGH)) return 0;
     return win_error(GetLastError());
 }
@@ -838,34 +896,48 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     if (!to_wide_path(a, an, x, 32768, 0) || !to_wide_path(b, bn, y, 32768, 0)) return -8;
     if (op == 1) return -5;
     if (op == 2) return CreateHardLinkW(y, x, NULL) ? 0 : win_error(GetLastError());
-    // Case-only rename on a case-insensitive volume: allow only when both paths are literally the same file.
-    if (!_wcsicmp(x, y) && wcscmp(x, y) && same_file_by_path(x, y)) {
-        if (!MoveFileExW(x, y, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            return win_error(GetLastError());
-        HANDLE ch = CreateFileW(y, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-        int changed = 0;
-        if (ch != INVALID_HANDLE_VALUE) {
-            wchar_t final_path[32768];
-            size_t fn = handle_final_wide_path(ch, final_path, 32768);
-            const wchar_t *fb = fn ? wcsrchr(final_path, L'\\') : NULL;
-            const wchar_t *yb = wcsrchr(y, L'\\');
-            if (fb && yb && !wcscmp(fb + 1, yb + 1)) changed = 1;
-            CloseHandle(ch);
+    // Case-only rename on a case-insensitive volume: allow only when both paths are literally
+    // the same single-linked file in the same directory (even if one path used an 8.3 short name).
+    // Never pass MOVEFILE_REPLACE_EXISTING.
+    const wchar_t *xb = wcsrchr(x, L'\\');
+    const wchar_t *yb = wcsrchr(y, L'\\');
+    if (xb && yb && !_wcsicmp(xb + 1, yb + 1) && wcscmp(xb + 1, yb + 1) &&
+        same_parent_dir(x, y) && same_file_by_path(x, y)) {
+        size_t plen = (size_t)(xb - x + 1);
+        size_t yblen = wcslen(yb + 1);
+        if (plen + yblen + 1 >= 32768) return -8;
+        wchar_t y_same[32768];
+        memcpy(y_same, x, plen * sizeof(wchar_t));
+        memcpy(y_same + plen, yb + 1, (yblen + 1) * sizeof(wchar_t));
+        if (!ensure_extended_path(y_same, 32768)) return -8;
+        if (MoveFileExW(x, y_same, MOVEFILE_WRITE_THROUGH)) {
+            HANDLE ch = CreateFileW(y_same, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            int changed = 0;
+            if (ch != INVALID_HANDLE_VALUE) {
+                wchar_t final_path[32768];
+                size_t fn = handle_final_wide_path(ch, final_path, 32768);
+                const wchar_t *fb = fn ? wcsrchr(final_path, L'\\') : NULL;
+                if (fb && !wcscmp(fb + 1, yb + 1)) changed = 1;
+                CloseHandle(ch);
+            }
+            if (changed) return 0;
+        } else {
+            DWORD err = GetLastError();
+            if (err != ERROR_ALREADY_EXISTS && err != ERROR_FILE_EXISTS)
+                return win_error(err);
         }
-        if (changed) return 0;
-        const wchar_t *slash = wcsrchr(x, L'\\');
-        if (!slash) return -8;
-        size_t plen = (size_t)(slash - x + 1);
         if (plen + 48 >= 32768) return -8;
         wchar_t mid[32768];
         memcpy(mid, x, plen * sizeof(wchar_t));
         swprintf(mid + plen, 48, L".simplemd-case-%016llx", (unsigned long long)smd_nonce());
-        if (!MoveFileExW(x, mid, MOVEFILE_WRITE_THROUGH)) return win_error(GetLastError());
-        if (MoveFileExW(mid, y, MOVEFILE_WRITE_THROUGH)) return 0;
-        DWORD err = GetLastError();
-        MoveFileExW(mid, x, MOVEFILE_WRITE_THROUGH);
-        return win_error(err);
+        if (!ensure_extended_path(mid, 32768)) return -8;
+        int mrc = move_exclusive_atomic(x, mid);
+        if (mrc < 0) return mrc;
+        int drc = move_exclusive_atomic(mid, y_same);
+        if (drc == 0) return 0;
+        move_exclusive_atomic(mid, x);
+        return drc;
     }
     return move_exclusive_atomic(x, y);
 }
