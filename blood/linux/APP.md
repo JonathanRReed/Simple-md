@@ -11,7 +11,7 @@ unusual filesystems.
 Unpack the archive on x86-64 Ubuntu 24.04 and open the folder.
 
 ```sh
-tar xzf simplemd-blood-linux-x86_64.tar.gz
+tar xzf SimpleMD-Blood-Linux-x64.tar.gz
 cd simplemd-blood
 ./SimpleMD
 ./SimpleMD "My notes.md"
@@ -89,7 +89,7 @@ sudo apt-get install clang rsync binutils desktop-file-utils xdg-utils libgtk-3-
 ```
 
 This builds `app.main`, checks library resolution and validates the desktop
-entry. It leaves `build/simplemd-blood-linux-x86_64.tar.gz` in the checkout.
+entry. It leaves `build/SimpleMD-Blood-Linux-x64.tar.gz` in the checkout.
 
 ## Check the build
 
@@ -105,7 +105,7 @@ sudo apt-get install xvfb xauth xdotool xclip x11-xkb-utils xsettingsd \
   ibus-gtk3 ibus-mozc ibus-libpinyin weston
 mkdir -p build
 mkdir -p build/unpacked
-tar -C build/unpacked -xzf build/simplemd-blood-linux-x86_64.tar.gz
+tar -C build/unpacked -xzf build/SimpleMD-Blood-Linux-x64.tar.gz
 exe="$PWD/build/unpacked/simplemd-blood/bin/simplemd-blood"
 python3 -B linux/pdf.py "$exe"
 python3 -B linux/app-spelling.py "$exe"

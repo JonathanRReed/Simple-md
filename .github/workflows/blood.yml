@@ -120,8 +120,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: |
-            blood/build/simplemd-blood-linux-x86_64.tar.gz
-            blood/build/simplemd-blood-linux-x86_64.deb
+            blood/build/SimpleMD-Blood-Linux-x64.tar.gz
+            blood/build/SimpleMD-Blood-Linux-x64.deb
 
       - name: Get the previous portable build's source
         if: inputs.check_upgrade
@@ -136,12 +136,13 @@ jobs:
         working-directory: previous/blood
         run: |
           ./linux/package
+          mv build/*.tar.gz build/SimpleMD-Blood-Linux-x64.tar.gz
       - name: Keep the previous package for the desktop job
         if: inputs.check_upgrade
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: previous-linux
-          path: previous/blood/build/simplemd-blood-linux-x86_64.tar.gz
+          path: previous/blood/build/SimpleMD-Blood-Linux-x64.tar.gz
           retention-days: 1
           if-no-files-found: error
 
@@ -239,7 +240,7 @@ jobs:
           set -euo pipefail
           dir="$PWD/build/Café 夜 final"
           mkdir -p "$dir"
-          tar -C "$dir" -xzf build/simplemd-blood-linux-x86_64.tar.gz
+          tar -C "$dir" -xzf build/SimpleMD-Blood-Linux-x64.tar.gz
           exe="$dir/simplemd-blood/bin/simplemd-blood"
           status=0
           if [ "${{ matrix.shard }}" = "1/2" ]; then
@@ -317,7 +318,7 @@ jobs:
           set -euo pipefail
           dir="$PWD/build/Café 夜 final"
           mkdir -p "$dir"
-          tar -C "$dir" -xzf build/simplemd-blood-linux-x86_64.tar.gz
+          tar -C "$dir" -xzf build/SimpleMD-Blood-Linux-x64.tar.gz
           exe="$dir/simplemd-blood/bin/simplemd-blood"
           ./linux/check_fsync_order.sh
           ./linux/check_acl_clamp.sh
@@ -443,8 +444,8 @@ jobs:
         if: steps.signing.outputs.available == 'true'
         working-directory: blood/build
         run: |
-          mv signed/SimpleMD-Blood-Setup.exe .
-          mv signed/SimpleMD-Blood-Wine.zip .
+          mv signed/SimpleMD-Blood-Windows-x64-Setup.exe .
+          mv signed/SimpleMD-Blood-Windows-x64.zip .
       - name: Upload Windows x64 package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -452,8 +453,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           path: |
-            blood/build/SimpleMD-Blood-Wine.zip
-            blood/build/SimpleMD-Blood-Setup.exe
+            blood/build/SimpleMD-Blood-Windows-x64.zip
+            blood/build/SimpleMD-Blood-Windows-x64-Setup.exe
             blood/build/services.exe
             blood/build/provider.exe
             blood/build/windows-find.exe
@@ -473,12 +474,13 @@ jobs:
           ./windows/emit-app
           ./windows/build
           ./windows/package build/simplemd.exe
+          mv build/SimpleMD-*.zip build/SimpleMD-Blood-Windows-x64.zip
       - name: Keep the previous package for the desktop job
         if: inputs.check_upgrade
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: previous-windows
-          path: previous/blood/build/SimpleMD-Blood-Wine.zip
+          path: previous/blood/build/SimpleMD-Blood-Windows-x64.zip
           retention-days: 1
           if-no-files-found: error
 
@@ -533,7 +535,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $dest = Join-Path $PWD 'build\Café 夜 final'
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' $dest
+          python -m zipfile -e 'build\SimpleMD-Blood-Windows-x64.zip' $dest
           $exe = Join-Path $dest 'SimpleMD Blood\SimpleMD Blood.exe'
           if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
           $status = 0
@@ -667,7 +669,7 @@ jobs:
           if ($popplerBin) { $env:PATH = "$($popplerBin.DirectoryName);$env:PATH" }
           $dest = Join-Path $PWD 'build\Café 夜 final'
           New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' $dest
+          python -m zipfile -e 'build\SimpleMD-Blood-Windows-x64.zip' $dest
           $exe = Join-Path $dest 'SimpleMD Blood\SimpleMD Blood.exe'
           if (-not (Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
           Write-Host '=== store_native_test.exe ==='
@@ -896,8 +898,8 @@ jobs:
           retention-days: 7
           path: |
             blood/build/simplemd-blood-macos-arm64.tar.gz
-            blood/build/SimpleMD-Blood.zip
-            blood/build/SimpleMD-Blood.dmg
+            blood/build/SimpleMD-Blood-macOS-arm64.zip
+            blood/build/SimpleMD-Blood-macOS-arm64.dmg
 
   macos-proofs:
     name: macOS headless proofs ${{ matrix.shard }}
@@ -1009,7 +1011,7 @@ jobs:
             desktop-file-utils ibus ibus-gtk3 ibus-libpinyin ibus-mozc fonts-noto-cjk \
             libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common \
             fonts-dejavu-extra fonts-inter fonts-noto-core fonts-noto-color-emoji
-          tar -xzf build/simplemd-blood-linux-x86_64.tar.gz -C build
+          tar -xzf build/SimpleMD-Blood-Linux-x64.tar.gz -C build
       - name: Install, open and remove the Linux tar and Debian package
         run: |
           xvfb-run -a -s '-screen 0 1680x1100x24' bash -ec '
@@ -1101,7 +1103,7 @@ jobs:
       - name: Work in a normal window on the Windows desktop
         run: |
           python -m pip install --quiet pillow pywin32 psutil
-          python -m zipfile -e 'build\SimpleMD-Blood-Wine.zip' build
+          python -m zipfile -e 'build\SimpleMD-Blood-Windows-x64.zip' build
           python -Bu app/proof/desktop.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
       - name: Exercise the Windows desktop and system input services
         if: ${{ !cancelled() }}

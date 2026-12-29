@@ -124,7 +124,7 @@ SimpleMD uses `IDataTransferManagerInterop` with the current window and
 passes one [shell file object](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-idataobjectprovider-setdataobject).
 It doesn't register a receiving app or require an account. The context
 menu offers Share for a saved file when the service is available.
-Save edits first. Wine tests cover the shell object and a simulated
+Save edits first. Tests on Linux cover the Windows shell object and a simulated
 request. They can't confirm delivery through the Windows Share sheet.
 
 Windows has no equivalent of the Mac Dictionary action in this build.

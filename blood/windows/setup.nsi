@@ -8,7 +8,7 @@ SetCompressor /SOLID lzma
 !define ID "com.jonathanrreed.simplemd-blood"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
 Name "${APP}"
-OutFile "../build/SimpleMD-Blood-Setup.exe"
+OutFile "../build/SimpleMD-Blood-Windows-x64-Setup.exe"
 Icon "../build/simplemd.exe.obj/simplemd.ico"
 Page instfiles
 UninstPage uninstConfirm

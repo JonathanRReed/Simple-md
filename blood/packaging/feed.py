@@ -6,9 +6,9 @@ import sys
 
 def body(version, directory):
     text = f"com.jonathanrreed.simplemd-blood {version}\n"
-    for system, name in [("macos-arm64","SimpleMD-Blood.zip"),
-                         ("windows-x64","SimpleMD-Blood-Setup.exe"),
-                         ("linux-x86_64","simplemd-blood-linux-x86_64.deb")]:
+    for system, name in [("macos-arm64","SimpleMD-Blood-macOS-arm64.zip"),
+                         ("windows-x64","SimpleMD-Blood-Windows-x64-Setup.exe"),
+                         ("linux-x86_64","SimpleMD-Blood-Linux-x64.deb")]:
         data = (directory/name).read_bytes()
         if not 0 < len(data) <= 64*1024*1024:
             raise ValueError(name)

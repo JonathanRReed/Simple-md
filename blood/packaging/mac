@@ -11,8 +11,8 @@ echo "Binary requires macOS $minimum and the bundle declares $declared."
 [[ -n "$minimum" && "$minimum" == "$declared" ]]
 tmp=$(mktemp -d "$RUNNER_TEMP/blood.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-zip=SimpleMD-Blood.zip
-dmg=SimpleMD-Blood.dmg
+zip=SimpleMD-Blood-macOS-arm64.zip
+dmg=SimpleMD-Blood-macOS-arm64.dmg
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
     umask 077
     chain="$tmp/blood.keychain-db"

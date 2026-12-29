@@ -15,7 +15,7 @@ port="windows" if win else "linux"
 sys.path.insert(0,str(Path(port).resolve()))
 import window_input as ui
 
-archive="SimpleMD-Blood-Wine.zip" if win else "simplemd-blood-linux-x86_64.tar.gz"
+archive="SimpleMD-Blood-Windows-x64.zip" if win else "SimpleMD-Blood-Linux-x64.tar.gz"
 name="SimpleMD Blood" if win else "simplemd-blood"
 binary="SimpleMD Blood.exe" if win else "bin/simplemd-blood"
 receipt=Path("build")/(port+"-desktop")/"portable.json"

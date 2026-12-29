@@ -36,8 +36,8 @@ def kept():
 
 
 def linux():
-    archive = build/"simplemd-blood-linux-x86_64.tar.gz"
-    package = build/"simplemd-blood-linux-x86_64.deb"
+    archive = build/"SimpleMD-Blood-Linux-x64.tar.gz"
+    package = build/"SimpleMD-Blood-Linux-x64.deb"
     shutil.unpack_archive(archive, root)
     app = root/"simplemd-blood"
     prefix = root/".local"
@@ -83,12 +83,12 @@ def windows():
     folder = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD Blood"
     shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD Blood.lnk"
     assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
-    archive = build/"SimpleMD-Blood-Wine.zip"
+    archive = build/"SimpleMD-Blood-Windows-x64.zip"
     shutil.unpack_archive(archive,root)
     portable = root/"SimpleMD Blood"
     check(portable/"SimpleMD Blood.exe",archive,portable.rglob("*"))
     shutil.rmtree(portable)
-    setup = build/"SimpleMD-Blood-Setup.exe"
+    setup = build/"SimpleMD-Blood-Windows-x64-Setup.exe"
     for i in range(2):
         run(setup,"/S")
         assert shortcut.is_file() and Path(value(key,"InstallLocation")[0]) == folder
@@ -107,7 +107,7 @@ def windows():
 def darwin():
     app = root/"SimpleMD Blood.app"
     for suffix in ("zip","dmg"):
-        archive = build/("SimpleMD-Blood."+suffix)
+        archive = build/("SimpleMD-Blood-macOS-arm64."+suffix)
         if suffix=="zip":
             run("ditto","-x","-k",archive,root)
         else:
