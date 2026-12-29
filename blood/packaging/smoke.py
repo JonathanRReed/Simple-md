@@ -65,6 +65,7 @@ def linux():
     run("sudo", "apt-get", "install", "-y", "--no-install-recommends", package)
     files = [Path(p) for p in subprocess.check_output(["dpkg","-L","simplemd-blood"],text=True).splitlines()]
     files = [p for p in files if p.is_file()]
+    assert [p for p in files if p.parent==Path("/usr/bin")]==[Path("/usr/bin/simplemd-blood")]
     assert Path("/usr/share/applications", desktop) in files
     assert Path("/usr/share/icons/hicolor/scalable/apps/simplemd-blood.svg") in files
     check("/usr/bin/simplemd-blood", package, files)
@@ -169,7 +170,7 @@ with tempfile.TemporaryDirectory() as tmp:
         file.parent.mkdir(parents=True)
         file.write_bytes(b"old SimpleMD")
     if win:
-        with windows_neighbor(root,note) as verify: windows(verify)
+        with windows_neighbor(note) as verify: windows(verify)
     elif mac:
         with mac_neighbor(root,note) as verify: darwin(verify)
     else: linux()

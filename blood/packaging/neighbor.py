@@ -133,6 +133,7 @@ def mac_neighbor(root,note):
 
 def windows_open_with(note,kind,exe):
     import ctypes as c
+    import winreg
     from ctypes.wintypes import DWORD, HANDLE, LPCWSTR
     sys.path.insert(0,str(Path("windows").resolve()))
     import window_input as ui
@@ -143,10 +144,13 @@ def windows_open_with(note,kind,exe):
                     ("directory",LPCWSTR),("show",c.c_int),("instance",HANDLE),
                     ("idList",HANDLE),("kind",LPCWSTR),("key",HANDLE),
                     ("hotKey",DWORD),("icon",HANDLE),("process",HANDLE)]
-    # SEE_MASK_CLASSNAME | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
-    request = Execute(c.sizeof(Execute),0x441,None,"open",str(note),None,None,1,
-                      None,None,kind)
-    assert c.windll.shell32.ShellExecuteExW(c.byref(request)) and request.process
+    # Resolve the advertised Open With program in the merged registry and
+    # ask the shell to open the note with that class, keeping the old default.
+    # SEE_MASK_CLASSKEY | SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI
+    with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT,kind) as key:
+        request = Execute(cbSize=c.sizeof(Execute), mask=0x443, verb="open",
+                          file=str(note), show=1, key=int(key))
+        assert c.windll.shell32.ShellExecuteExW(c.byref(request)) and request.process
     handle = HANDLE(request.process)
     try:
         pid = c.windll.kernel32.GetProcessId(handle)
@@ -165,17 +169,18 @@ def windows_open_with(note,kind,exe):
 
 
 @contextmanager
-def windows_neighbor(root,note):
+def windows_neighbor(note):
     import winreg as reg
     import ctypes as c
     assert os.environ["GITHUB_ACTIONS"]=="true"
     hive = reg.HKEY_CURRENT_USER
-    old = root/"Programs/SimpleMD"
+    assert os.environ["RUNNER_OS"]=="Windows"
+    old = Path(os.environ["LOCALAPPDATA"])/"Programs/SimpleMD"
+    original_settings = Path(os.environ["APPDATA"])/"SimpleMD"
+    shortcut = Path(os.environ["APPDATA"])/"Microsoft/Windows/Start Menu/Programs/SimpleMD.lnk"
+    assert not any(p.exists() for p in (old,original_settings,shortcut))
     app = old/"SimpleMD.exe"
     command = old/"resources/native/simplemd.exe"
-    command.parent.mkdir(parents=True)
-    for p in (command,app):
-        shutil.copy(Path(os.environ["SystemRoot"])/"System32/whoami.exe",p)
     old_type = "SimpleMD.Markdown"
     new_type = "SimpleMDBlood.Markdown"
     classes = r"Software\Classes" + "\\"
@@ -191,6 +196,14 @@ def windows_neighbor(root,note):
 
     with ExitStack() as cleanup:
         cleanup.callback(refresh)
+        command.parent.mkdir(parents=True)
+        cleanup.callback(shutil.rmtree,old)
+        for p in (command,app):
+            shutil.copy(Path(os.environ["SystemRoot"])/"System32/whoami.exe",p)
+        preferences = put(original_settings/"Preferences","Retain my settings")
+        cleanup.callback(shutil.rmtree,original_settings)
+        put(shortcut,"SimpleMD shortcut")
+        cleanup.callback(shortcut.unlink)
         def set_value(path,name,text,kind=reg.REG_SZ):
             # Restore every value and remove only the keys made by this fixture.
             current = ""
@@ -212,10 +225,15 @@ def windows_neighbor(root,note):
         os.environ["PATH"]=str(command.parent)+";"+os.environ["PATH"]
         old_uninstall = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"+"\\"+old_id
         set_value(old_uninstall,"InstallLocation",str(old))
+        registered = r"Software\RegisteredApplications"
+        caps = r"Software\SimpleMD\Capabilities"
+        set_value(registered,"SimpleMD",caps)
+        set_value(caps,"ApplicationName","SimpleMD")
         verb = old_type+r"\shell\open\command"
         set_value(classes+verb,"",f'"{app}" -- "%1"')
         set_value(classes+r"simplemd\shell\open\command","",f'"{app}" -- "%1"')
         for suffix in suffixes:
+            set_value(caps+r"\FileAssociations",suffix,old_type)
             set_value(classes+suffix,"",old_type)
             set_value(classes+suffix+r"\OpenWithProgids",old_type,"")
         refresh()
@@ -226,11 +244,15 @@ def windows_neighbor(root,note):
             assert value(classes+verb,"")[0]==f'"{app}" -- "%1"'
             assert value(classes+r"simplemd\shell\open\command","")[0]==f'"{app}" -- "%1"'
             assert app.exists() and command.exists()
+            assert preferences.read_text()=="Retain my settings" and shortcut.read_text()=="SimpleMD shortcut"
+            assert value(registered,"SimpleMD")[0]==caps
+            assert (value(registered,"SimpleMD Blood") is not None)==bool(exe)
             assert Path(shutil.which("simplemd",path=path)).samefile(command)
             assert sp.check_output([command])==sp.check_output([app])
             if exe: assert Path(shutil.which("simplemd-blood",path=path)).samefile(exe)
             for suffix in suffixes:
                 assert value(classes+suffix,"")[0]==old_type
+                assert value(caps+r"\FileAssociations",suffix)[0]==old_type
                 choices = classes+suffix+r"\OpenWithProgids"
                 assert value(choices,old_type) is not None
                 assert (value(choices,new_type) is not None)==bool(exe)
