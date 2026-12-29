@@ -121,6 +121,16 @@ uint32_t sm_find_write(const uint8_t *data, size_t n) {
 
 uint64_t sm_find_read(uint8_t *out, size_t cap) {
     @autoreleasepool {
+        // Opening Find with no selection gives ICU time to initialize
+        // while the bar draws. No clipboard or document text leaves here.
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+                @autoreleasepool {
+                    (void)[NSRegularExpression regularExpressionWithPattern:@"." options:0 error:nil];
+                }
+            });
+        });
         NSString *value = [findBoard() stringForType:NSPasteboardTypeString];
         if (!value.length || value.length>65536) return 0;
         NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
@@ -349,16 +359,19 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
     return data.length;
 }
 
-// One compiled pattern per chunk of reader work. The reader works in UTF-8.
+// The main thread can alternate readers. Reuse only an identical
+// pattern and options, with the caller's remaining budget on every slice.
 static NSRegularExpression *readerPattern;
 static NSTimeInterval readerDeadline;
 uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaining_ns) {
     @autoreleasepool {
         readerDeadline = NSProcessInfo.processInfo.systemUptime + (double)remaining_ns / 1e9;
-        readerPattern = nil;
-        if (!n || n > 2048) return 0;
-        readerPattern = [NSRegularExpression regularExpressionWithPattern:text_of(q,n)
-            options:exact ? 0 : NSRegularExpressionCaseInsensitive error:nil];
+        if (!n || n > 2048) { readerPattern = nil; return 0; }
+        NSString *query = text_of(q,n);
+        NSRegularExpressionOptions options = exact ? 0 : NSRegularExpressionCaseInsensitive;
+        if (readerPattern.options != options || ![readerPattern.pattern isEqualToString:query]) {
+            readerPattern = [NSRegularExpression regularExpressionWithPattern:query options:options error:nil];
+        }
         return readerPattern != nil;
     }
 }
@@ -366,6 +379,8 @@ uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaini
 uint32_t sm_pattern_ranges(const uint8_t *s, size_t n, uint32_t *out, size_t cap) {
     @autoreleasepool {
         NSString *source = text_of(s,n);
+        // UTF-8 bytes and UTF-16 units coincide throughout an ASCII block.
+        BOOL ascii = source.length == n;
         __block NSUInteger count = 0, unit = 0, byte = 0;
         __block uint32_t failure = 0;
         [readerPattern enumerateMatchesInString:source options:NSMatchingReportProgress range:NSMakeRange(0,source.length)
@@ -377,6 +392,12 @@ uint32_t sm_pattern_ranges(const uint8_t *s, size_t n, uint32_t *out, size_t cap
                 if (!hit || !hit.range.length) return;
                 NSUInteger start = hit.range.location;
                 if (start < unit || NSMaxRange(hit.range) > source.length) { failure = UINT32_MAX - 2; *stop = YES; return; }
+                if (ascii) {
+                    out[count++] = (uint32_t)start;
+                    unit = NSMaxRange(hit.range);
+                    out[count++] = (uint32_t)unit;
+                    return;
+                }
                 byte += [[source substringWithRange:NSMakeRange(unit,start-unit)] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
                 out[count++] = (uint32_t)byte;
                 byte += [[source substringWithRange:hit.range] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
