@@ -156,6 +156,7 @@ pub struct WebPicture {
 
 /// What a layout depends on besides the document and the theme.
 pub struct Room {
+    mdx: bool = false
     pub web: Vec<WebPicture> = []
     pub editing: Option<HeldImage> = .None
     /// The column of text.

@@ -80,6 +80,10 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let tail=line[i+6..line.len()].trim()
     if tail.ends_with(";") { tail=tail[0..tail.len()-1].trim() }
     let path=scalar(tail,false)
+    if path.starts_with("@mdx/") && relative_asset(path) && (path.ends_with(".mdx") || path.ends_with(".md")) {
+        c.files.insert(name.clone(),path.clone())
+        return
+    }
     if !path.starts_with("./") { return }
     // Only the literal ?raw suffix selects source text. Never interpret
     // query options or resolve an ordinary script import as a snippet.
@@ -106,6 +110,7 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
 pub struct Include {
     pub at: u64
     pub file: str
+    pub area: str = ""
     extent: u64 = 0
     pub preview: Option<Shown> = .None
     pub binding: str = ""
@@ -124,7 +129,7 @@ pub fn Facts.includes(f: Facts) -> Vec<Include> { f.components.includes.clone() 
 pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
     for item in items {
         if f.components.by_start.get_view(item.at) is .Some(i) && f.components.includes[i].file==item.file {
-            if f.components.includes[i].binding!=item.binding { continue }
+            if f.components.includes[i].binding!=item.binding || f.components.includes[i].area!=item.area { continue }
             if item.binding!="" {
                 f.components.includes[i].data=item.data.clone()
                 item.data.for_each { key,value => f.components.values.insert(key.clone(),value.clone()) }
@@ -135,6 +140,7 @@ pub fn Facts.fill(mut f: Facts,items: Vec<Include>) {
 
 pub fn Reading.excerpt(mut read: Reading,tree: markdown.Tree,now: text.Content,file: str) -> Shown {
     read.facts.components.expand=true
+    read.facts.components.imported=true
     let rules=code.rules()
     let colors=code.light()
     let out=Shown.new()

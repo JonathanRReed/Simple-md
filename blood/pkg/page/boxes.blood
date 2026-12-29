@@ -82,6 +82,44 @@ priv fn boxes_in(mut out: Laid, from: u32, to: u32, width: f32, s: Style, room: 
     boxes
 }
 
+priv fn parent_path(path: str) -> str {
+    let i=path.len()
+    while i>0 && path.byte(i-1)!='/' { i-=1 }
+    if i<=1 { "" } else { path[0..i-1].clone() }
+}
+
+// A monorepo can have a documentation site's package between the page
+// and the Git root. Only try public/static below an authorized ancestor.
+// Decoded dot segments may not climb back out of the asset directory.
+priv fn site_picture(folder: str,project: str,relative: str) -> Option<(str,Size)> needs { Shaper } {
+    if relative=="" || relative.starts_with("/") || relative.contains("\\") || relative.contains("..") { return .None }
+    let root=project.clone()
+    let here=folder.clone()
+    for _ in 0..12 {
+        if root!="" { break }
+        here=parent_path(here)
+        if here=="" { return .None }
+        let (found,_)=Shaper.picture_root(here)
+        root=found
+    }
+    if !absolute(root) || root=="/" || !(folder==root || folder.starts_with("$root/")) { return .None }
+    here=folder.clone()
+    for _ in 0..12 {
+        for area in ["public","static"] {
+            let base="$here/$area"
+            let path=path_of(base,relative)
+            if !path.starts_with("$base/") || path.contains("\u{0}") { return .None }
+            let size=Shaper.picture(path)
+            if size.w<0.0 { return .None }
+            if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
+        }
+        if here==root { break }
+        here=parent_path(here)
+        if here=="" { break }
+    }
+    .None
+}
+
 priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
     let z = t.zoom
     if hidden_picture(address,t.dark) {
@@ -114,6 +152,12 @@ priv fn picture_box(mut out: Laid, at: u32, address: str, alt: str, own_w: f32, 
         }
         if web && state==1 { blocked=false; path="web:$token" }
         let size = if blocked { Size {} } else { Shaper.picture(path) }
+        if !blocked && rooted && room.mdx && size.w==0.0 {
+            if site_picture(room.folder,project,relative) is .Some(found) {
+                path=found.0.clone()
+                size=found.1
+            }
+        }
         if size.w<0.0 { blocked=true }
         if size.w > 0.0 && size.h > 0.0 {
             let w = if part > 0.0 { width * part } else if own_w > 0.0 { own_w * z } else if own_h > 0.0 { own_h * z * size.w / size.h } else { size.w * z }

@@ -256,7 +256,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 }
             }
             if kind==markdown.MDX_TAG && d.len()>2 {
-                if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img ") {
+                if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img") && d.len()>4 && d[4]<=32 {
                     put_item(mut r,Thing.Picture { address:label.image.clone(),sources:[],alt:label.alt.clone(),title:"",width:0.0,height:0.0,part:0.0 },t.from,d.len())
                     return
                 }
@@ -561,11 +561,17 @@ priv fn finish(mut r: Reader) {
 
 /// The parts of the entry `from..to`. `leaf` is the block it is a slice of, with its kind, value and start.
 pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false, plain_code:bool=false) -> Shown {
-    let src = now.bytes(from, to)
+    let src: [u8] = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
         if catalog(facts.components,from,src) is .Some(table) { return table }
         if included(facts,from) is .Some(child) { return child }
+        if src.starts_with("@include ") && facts.components.by_start.get_view(from) is .Some(i) {
+            let out=Shown.new()
+            out.add("Missing ${facts.components.includes[i].file}",from,src.len(),Look { to:0,bits:CAPTION | MUTED })
+            out.pieces.push(Piece { from:0,to:out.here(),part:.Text })
+            return out
+        }
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
@@ -678,7 +684,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
         if stop<word.len() { word=word[0..stop].clone() }
     }
     let language = markdown.decode(word, tree.options)
-    let filename=if tree.options.mdx { fence_filename(info) } else { "" }
+    let filename=if tree.options.mdx || components.imported { fence_filename(info) } else { "" }
     if components.expand && leaf.from==from {
         if components.captions.get_view(from) is .Some(label) && label.tab!="" && label.tab!=filename && label.tab!=language {
             filename=if filename=="" { label.tab.clone() } else { "${label.tab} · $filename" }

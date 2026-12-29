@@ -110,15 +110,47 @@ fn Pane.offer_tags(mut p: Pane,s: session.Session) needs { ui.WindowHost } {
 
 struct ImportBudget { left: u64 = 524288, count: u64 = 0, stack: Vec<str> = [] }
 
-priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
+// Resolve explicit author paths first. A bare package.json is not a grant
+// to read siblings. Every file still goes through the bounded descriptor walk.
+priv fn fill_imports(mut items: Vec<page.Include>,folder: str,mut budget: ImportBudget) needs { Bell } {
+    if folder=="" || folder=="/" || !page.absolute(folder) { return }
+    let project=project_for(folder)
+    let empty: Vec<u8>=[]
+    let trusted=project.astro || Bell.local_target(project.root,".git/HEAD",mut empty)==0 ||
+        Bell.local_target(project.root,".git",mut empty)==0
+    let prefix=if trusted && project.relative!="" { "${project.relative}/" } else { "" }
+    let root=if trusted { project.root.clone() } else { folder.clone() }
+    read_includes(mut items,root,prefix,mut budget)
+}
+
+priv fn import_paths(item: page.Include,prefix: str) -> Vec<str> {
+    let name=item.file
+    if name.starts_with("@mdx/") { return ["src/mdx/${name[5..name.len()]}"] }
+    if name.starts_with("@global/") && item.area=="includes" {
+        let part=name[8..name.len()]
+        return ["includes/$part","docs/includes/$part","docs/content/partials/$part"]
+    }
+    let paths=["$prefix$name"]
+    if item.area=="includes" { paths.push("includes/$name"); paths.push("docs/includes/$name") }
+    if item.area=="snippets" { paths.push("docs/_snippets/$name"); paths.push("_snippets/$name") }
+    paths
+}
+
+priv fn read_includes(mut items: Vec<page.Include>,folder: str,prefix: str,mut budget: ImportBudget) needs { Bell } {
     if budget.stack.len()>=4 { return }
     for item in mut items {
         if budget.count>=24 || budget.left==0 { return }
-        let file="$prefix${item.file}"
-        if budget.stack.contains(file) { continue }
-        budget.count+=1
+        let file=""
+        let n=0i64
         let buf=Vec.filled<u8>(std.num.min(budget.left,131072u64)+1,0)
-        let n=Bell.local_target(folder,file,mut buf)
+        for candidate in import_paths(item,prefix) {
+            if budget.count>=24 || budget.stack.contains(candidate) { break }
+            budget.count+=1
+            n=Bell.local_target(folder,candidate,mut buf)
+            if n== -1 { continue }
+            file=candidate.clone()
+            break
+        }
         if n<=0 { continue }
         budget.left-=n.to_u64()
         buf.truncate(n.to_u64())
@@ -144,7 +176,7 @@ priv fn fill_imports(mut items: Vec<page.Include>,folder: str,prefix: str,mut bu
         if !nested.is_empty() {
             budget.stack.push(file.clone())
             let dir=folder_of(file)
-            fill_imports(mut nested,folder,if dir=="." { "" } else { "$dir/" },mut budget)
+            read_includes(mut nested,folder,if dir=="." { "" } else { "$dir/" },mut budget)
             budget.stack.truncate(budget.stack.len()-1)
             read.facts.fill(nested)
         }
@@ -161,6 +193,6 @@ fn resolve_imports(mut p: page.Page) needs { Bell } {
     let items=p.facts.includes()
     if items.is_empty() { return }
     let budget=ImportBudget {}
-    fill_imports(mut items,p.room.folder,"",mut budget)
+    fill_imports(mut items,p.room.folder,mut budget)
     p.facts.fill(items)
 }

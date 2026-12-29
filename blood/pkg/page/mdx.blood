@@ -73,6 +73,7 @@ struct Components {
     nested: bool = false
     expand: bool = false
     compact: bool = false
+    imported: bool = false
 }
 
 priv fn accent(name: str) -> u32 {
@@ -174,6 +175,11 @@ priv fn caption(mut c: Caption,r: markdown.MdxRange,d: [u8],pictures: Map<str,st
             if key=="items" && (r.name=="Tabs" || r.name=="CodeTabs") { c.items=tab_items(std.bytes.of_str(raw)) }
             if key=="src" && (r.name=="Image" || r.name=="img" || r.name=="Frame") {
                 if pictures.get_view(raw) is .Some(file) { c.image=file.to_owned() }
+                else if raw.starts_with("useBaseUrl(") && raw.ends_with(")") {
+                    // Recognize the literal site path, never call the helper.
+                    let path=scalar(raw[11..raw.len()-1].trim(),false)
+                    if !path.starts_with(".") && relative_asset(path) { c.image="/$path" }
+                }
             }
             // Never turn a bound name into a link or picture path.
             if key=="href" || key=="src" || key=="icon" { key=""; continue }
@@ -287,7 +293,12 @@ priv fn Components.remember_lines(mut c: Components,d: [u8],from: u64,to: u64,ki
 priv fn Components.include_file(mut c: Components,r: markdown.MdxRange,file: str) {
     if c.includes.len()>=32 { return }
     c.by_start.insert(r.start,c.includes.len())
-    c.includes.push(Include { at:r.start,file:file.clone(),extent:r.end-r.start })
+    let area=match r.name {
+        "Include" => "includes"
+        "Snippet" | "CodeSnippet" | "CodeSnippets" => "snippets"
+        _ => if r.kind=="include" { "includes" } else { "" }
+    }
+    c.includes.push(Include { at:r.start,file:file.clone(),area,extent:r.end-r.start })
     c.cuts.push(r.start)
     c.cuts.push(r.end)
 }
