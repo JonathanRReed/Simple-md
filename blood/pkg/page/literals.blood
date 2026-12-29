@@ -93,6 +93,18 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
         c.files.insert(name.clone(),path.clone())
         return
     }
+    // A leading parent segment is only a request. The worker resolves
+    // it relative to the document and refuses any climb above the grant.
+    if path.starts_with("../") {
+        let rest=path.clone()
+        while rest.starts_with("../") { rest=rest[3..rest.len()].clone() }
+        if rest.starts_with(".") || !relative_asset(rest) { return }
+        if rest.ends_with(".md") || rest.ends_with(".mdx") { c.files.insert(name.clone(),path.clone()) }
+        else if rest.ends_with(".tsx") || rest.ends_with(".jsx") { c.modules.insert(name.clone(),path.clone()) }
+        else if rest.ends_with(".png") || rest.ends_with(".jpeg") || rest.ends_with(".jpg") || rest.ends_with(".svg") ||
+            rest.ends_with(".webp") || rest.ends_with(".gif") { c.pictures.insert(name.clone(),path.clone()) }
+        return
+    }
     if !path.starts_with("./") { return }
     // Only the literal ?raw suffix selects source text. Never interpret
     // query options or resolve an ordinary script import as a snippet.
@@ -108,12 +120,12 @@ priv fn local_import(mut c: Components,line: str,at: u64) {
     let ext=file.lower()
     if ext.ends_with(".mdx") || ext.ends_with(".md") {
         c.files.insert(name.clone(),file.clone())
-    } else if ext.ends_with(".tsx") || ext.ends_with(".jsx") {
+    } else if ext.ends_with(".tsx") || ext.ends_with(".jsx") || (!ext.contains(".") && ext!="") {
         c.modules.insert(name.clone(),file.clone())
     } else if ext.ends_with(".json") && c.includes.len()<32 {
         c.by_start.insert(at,c.includes.len())
         c.includes.push(Include { at,file:file.clone(),binding:name.clone() })
-    } else if ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
+    } else if ext.ends_with(".svg") || ext.ends_with(".png") || ext.ends_with(".jpg") || ext.ends_with(".jpeg") || ext.ends_with(".gif") || ext.ends_with(".webp") {
         c.pictures.insert(name.clone(),file.clone())
     }
 }

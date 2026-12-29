@@ -118,3 +118,30 @@ After.
     assert len(examples) == 2, a.text_content()[:300]
     assert "Press me" in examples[0].text_content() and "Try me" in examples[1].text_content()
     print("Both site and repository example directories passed")
+
+    (site / "apps/guide/Shared.jsx").write_text("export default function Shared(props) { return <p>Ticket for {props.name}</p> }")
+    (site / "apps/guide/Help.md").write_text("Travel via **Dover**.")
+    (site / "apps/guide/alias.jsx").symlink_to(root / "Away.tsx")
+    (docs / "Banner.tsx").write_text("export default function Banner() { return <span>Local ticket</span> }")
+    page.write_text("""import Shared from '../Shared.jsx'
+import Help from '../Help.md'
+import Banner from './Banner'
+import Escape from '../alias.jsx'
+import Outside from '../../../../Away.tsx'
+
+<Shared name="Jo" />
+
+<Help />
+
+<Banner />
+
+<Escape />
+
+<Outside />
+""")
+    out = root / "relative.html"
+    subprocess.run([binary, "--headless-render", page, out, "--html"], env=env, timeout=15, check=True)
+    a = html.parse(str(out)).xpath("//article")[0]
+    assert "Ticket for Jo" in a.text_content() and a.xpath(".//strong[text()='Dover']") and "Local ticket" in a.text_content()
+    assert "HIDE_" not in out.read_text()
+    print("Explicit parents stayed in the checkout, and an extensionless component remained data")

@@ -145,6 +145,11 @@ priv fn import_paths(item: page.Include,prefix: str,site: str) -> Vec<str> {
         let part=name[8..name.len()]
         return ["includes/$part","docs/includes/$part","docs/content/partials/$part"]
     }
+    if name.starts_with("../") {
+        let safe=project_path(prefix,name) ?? { return [] }
+        return [safe]
+    }
+    if item.tag!="" && !name.contains(".") { return ["$prefix$name.tsx","$prefix$name.jsx"] }
     let paths=["$prefix$name"]
     if item.area=="includes" { paths.push("includes/$name"); paths.push("docs/includes/$name") }
     if item.area=="snippets" { paths.push("docs/_snippets/$name"); paths.push("_snippets/$name") }
