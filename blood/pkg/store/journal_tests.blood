@@ -606,13 +606,11 @@ test "retire_stale_log rechecks the fingerprint under the lock before deleting" 
         let .Some(fp1) = draft_fingerprint(log) else { assert false; return }
 
         // Replace with newer content after fingerprinting.
-        let replacement = "$dir/draft-1-new.smd"
-        let fd2 = Disk.create(replacement)?
+        Disk.remove(log)?
+        let fd2 = Disk.create(log)?
         Disk.write(fd2, b"second-version")?
         Disk.flush(fd2)?
         Disk.close(fd2)?
-        Disk.publish(replacement, log, .Swap)?
-        Disk.remove(replacement)?
 
         assert (try retire_stale_log(log, .Some(fp1))) is .Err(.Conflict(_))
         assert std.sys.Fs.read(log)? == b"second-version"
