@@ -1,12 +1,13 @@
 """Headless proof: another program reads a note, the user types and the app saves, and then that
 program writes its older text back over the user's words.
 
-- One Undo brings back exactly those words, wherever the cursor is, while typing or reading, and
-  after several saves. Nothing is saved until the user answers, and Save My Version puts the words
-  in the file.
-- Without an Undo the words come back at the next start, after a quit and after a kill. The file
-  keeps the other program's text until the user answers, and either answer settles it.
-- A program that read the words and changed something else leaves no draft behind.
+- A notice says so, once, with an Undo button. It works while typing and while reading.
+- One Undo brings back exactly those words, wherever the cursor is, and after several saves.
+  Nothing is saved until the user answers, and Save My Version puts the words in the file.
+- Without an Undo the words come back at the next start, after a quit and after a kill. They come
+  into what the file holds then, so nothing written since is missing. Where they no longer fit,
+  both texts stay. The file changes only with the user's answer.
+- A program that read the words and changed something else causes no notice and leaves no draft.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -22,6 +23,7 @@ UNDO, KEEP, ACCEPT, SAVE, SOURCE, READ, LIVE, QUIT = (f"menu {n}" for n in (54, 
 OLD = "# Plan\n\nfirst line\n\nlast line\n"
 MINE = "# Plan\n\nMy own words.first line\n\nlast line\n"
 TYPED = ["writing-select 8 8", "type My own words.", SAVE, "reader-idle", "edited 0"]
+TOLD = "notice-is Another program removed words you typed."
 SHOWN = ["reader-idle", "reader-idle"]
 
 
@@ -36,6 +38,7 @@ class Note:
         self.guard.mkdir(parents=True)
         self.note = self.guard / "Plan.md"
         self.note.write_bytes(body.encode())
+        (self.guard / "Other.md").write_bytes(b"Other\n")
         self.count = 0
 
     def text(self):
@@ -78,57 +81,102 @@ class Note:
         assert p.wait(timeout=20) == 0 and "FAILED" not in err, (self.root.name, err[-800:])
 
 
-def undone(root, name, more=(), saved=MINE, theirs=OLD, then=()):
+def undone(root, name, more=(), saved=MINE, theirs=OLD, undo=(UNDO,)):
     n = Note(root, name)
-    n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, *more, "WAIT", page(theirs), "edited 0",
-           *then, UNDO, page(saved), "edited 1", SAVE, "reader-idle", "edited 1", KEEP, "reader-idle", page(saved), "edited 0",
-           QUIT, "quit?"], [(saved, theirs)])
+    n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, *more, "WAIT", page(theirs), "edited 0", TOLD, "undo-button",
+           *undo, page(saved), "undo-button hidden", "edited 1", SAVE, "reader-idle", "edited 1", KEEP, "reader-idle",
+           page(saved), "edited 0", QUIT, "quit?"], [(saved, theirs)])
     assert n.text() == saved and n.drafts() == 0, (name, n.text(), n.drafts())
 
 
-def next_start(root, name, kill, theirs, back, keep=True):
-    """theirs: the texts the other program writes, one after another."""
+def next_start(root, name, kill, theirs, back, keep=True, after=(), saved=None, now=None, twice=False):
+    """theirs: the texts the other program writes, one after another. after and saved: what the user
+    does then and the file it leaves. now: what a program writes before the next start. twice: it
+    also writes after a crash with the question open, and once more just before the answer."""
     n = Note(root, name)
     writes = list(zip([MINE, *theirs], theirs))
     steps = [f"open {n.note}", SOURCE, "reader-idle", *TYPED]
     for text in theirs:
         steps += ["WAIT", page(text), "edited 0"]
-    n.run(steps + ([] if kill else [QUIT, "quit?"]), writes, kill)
-    assert n.text() == theirs[-1] and n.drafts() == 1, (name, n.text(), n.drafts())
+    n.run(steps + [s.replace("GUARD", str(n.guard)) for s in after] + ([] if kill else [QUIT, "quit?"]), writes, kill)
+    assert n.text() == (saved or theirs[-1]) and n.drafts() == 1, (name, n.text(), n.drafts())
+    if now:
+        n.note.write_bytes(now.encode())
+    held = n.text()
     n.run(["reader-idle", page(back), "edited 1", SAVE, "reader-idle", "edited 1"])
     # Nobody has answered yet, so both texts are still there.
-    assert n.text() == theirs[-1] and n.drafts() == 1, (name, n.text(), n.drafts())
-    want = back if keep else theirs[-1]
+    assert n.text() == held and n.drafts() == 1, (name, n.text(), n.drafts())
+    if twice:
+        held, more, back = held + "again\n", held + "again\nat last\n", back + "again\n"
+        n.note.write_bytes(held.encode())
+        n.run(["reader-idle", page(back), "WAIT", KEEP if keep else ACCEPT, "reader-idle", "edited 1",
+               page(back + "at last\n" if keep else back)], [(held, more)])
+        assert n.text() == more and n.drafts() == 1, (name, n.text(), n.drafts())
+        held, back = more, back + "at last\n"
+    want = back if keep else held
     n.run(["reader-idle", page(back), KEEP if keep else ACCEPT, "reader-idle", page(want), "edited 0", QUIT, "quit?"])
     assert n.text() == want and n.drafts() == 0, (name, n.text(), n.drafts())
 
 
-def quiet(root, name, theirs, steps=(), saved=None):
+def quiet(root, name, theirs, steps=("notice-is", "undo-button hidden"), saved=None):
     n = Note(root, name)
     n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, "WAIT", page(theirs), "edited 0", *steps, QUIT, "quit?"],
           [(MINE, theirs)])
     assert n.text() == (saved or theirs) and n.drafts() == 0, (name, n.text(), n.drafts())
 
 
+def once(root, name):
+    """An agent that goes on writing in a row. Only its first text took words away."""
+    n = Note(root, name)
+    texts = [OLD, ADDED, OLD + "\nother agent text\n", OLD + "\nother\n"]
+    steps = [f"open {n.note}", SOURCE, "reader-idle", *TYPED, "WAIT", TOLD, "undo-button", *["notice-idle"] * 3, "notice-is"]
+    for text in texts[1:]:
+        steps += ["WAIT", page(text), "edited 0", "notice-is", "undo-button hidden"]
+    n.run(steps, list(zip([MINE, *texts], texts)))
+
+
 ADDED = OLD + "\nagent text\n"
 MORE = ["writing-select 0 0", "type X", SAVE, "reader-idle", "edited 0"]
+# The user goes on after the words were taken: in the same tab, or in the note opened again.
+BELOW = ["writing-select 29 29", "type  and later", SAVE, "reader-idle", "edited 0"]
+AGAIN = ["open GUARD/Other.md", "reader-idle", "menu 103", "reader-idle", "menu 101", "reader-idle", "open GUARD/Plan.md", SOURCE, "reader-idle"]
+GREW = OLD.replace("last line", "last line and later")
+CLICK = ("undo-button", "click")
 JOBS = [
     (undone, "undo"),
     (undone, "elsewhere", ["writing-select 0 0"]),
     (undone, "three-saves", MORE, "X" + MINE),
-    # Undo needs an editing view, also when the words went while the user was reading.
-    (undone, "reading", [READ, "reader-idle"], MINE, OLD, [SOURCE, "reader-idle"]),
+    (undone, "reading", [READ, "reader-idle"]),
     (undone, "live", [LIVE, "reader-idle"]),
     (undone, "agent-added", [], MINE, ADDED),
+    (undone, "click", [], MINE, OLD, CLICK),
+    (undone, "click-reading", [READ, "reader-idle"], MINE, OLD, CLICK),
+    (undone, "click-live", [LIVE, "reader-idle"], MINE, OLD, CLICK),
+    (once, "once"),
     (next_start, "quit", False, [OLD], MINE),
     (next_start, "kill", True, [OLD], MINE),
-    (next_start, "quit-added", False, [ADDED], MINE),
+    (next_start, "quit-added", False, [ADDED], MINE + "\nagent text\n"),
     (next_start, "in-steps", False, [OLD, ADDED, ADDED + "and more\n"], MINE + "\nagent text\nand more\n"),
     (next_start, "take-theirs", False, [OLD], MINE, False),
     (quiet, "read-them", MINE.replace("last line", "the very last line")),
     (quiet, "adds-below", MINE + "\nagent text\n"),
     (quiet, "seen", OLD, [UNDO, page(MINE), ACCEPT, "reader-idle", page(OLD), "edited 0"]),
 ]
+for keep in (True, False):
+    way = "mine" if keep else "theirs"
+    for kill in (False, True):
+        end = f"{way}-{'kill' if kill else 'quit'}"
+        # The user and a program both go on, in other places than the words.
+        JOBS.append((next_start, f"both-{end}", kill, [OLD], MINE.replace("last line", "last line and later") + "program\n", keep,
+                     BELOW, GREW, GREW + "program\n", True))
+        # A program changes the very line the words were in.
+        JOBS.append((next_start, f"line-{end}", kill, [OLD], OLD.replace("first line\n", "first line, new\nMy own words.first line\n"), keep,
+                     (), None, OLD.replace("first line", "first line, new")))
+    # The user goes on in that line, in the same tab and in the note opened again.
+    same = OLD.replace("first line", "Later.first line")
+    both = OLD.replace("first line\n", "Later.first line\nMy own words.first line\n")
+    JOBS.append((next_start, f"typed-{way}", False, [OLD], both, keep, ["undo-button", "writing-select 8 8", "type Later.", "undo-button hidden", SAVE, "reader-idle", "edited 0"], same))
+    JOBS.append((next_start, f"again-{way}", False, [OLD], both, keep, [*AGAIN, "writing-select 8 8", "type Later.", SAVE, "reader-idle", "edited 0"], same))
 
 with tempfile.TemporaryDirectory(prefix="written-back-") as tmp, ThreadPoolExecutor(4) as pool:
     root = Path(tmp).resolve()
@@ -140,5 +188,6 @@ with tempfile.TemporaryDirectory(prefix="written-back-") as tmp, ThreadPoolExecu
             print(f"{name}: {job.exception()!r}"[:700])
     assert not failed, f"{failed} of {len(jobs)} cases failed"
 print("One Undo brings back exactly the words another program wrote over, and the answer keeps them.")
-print("Without an Undo they come back at the next start, after a quit and after a kill.")
-print("A program that had read the words leaves no draft.")
+print("A notice says it once. Its Undo works while typing, in Live view and while reading.")
+print("Without an Undo they come back at the next start into what the file holds then, after a quit and after a kill.")
+print("A program that had read the words causes no notice and leaves no draft.")

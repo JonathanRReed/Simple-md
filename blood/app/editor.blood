@@ -21,6 +21,7 @@ struct Editor {
     selection_ink:u32=0
     matched:Option<text.Span>=.None
     bad_preview_probe:bool=false
+    words_taken:bool=false
     layout_revision: u64 = 0
     modal: Modal = Modal {}
     vim: page.Vim = page.Vim.new(false)
@@ -550,7 +551,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 o.quitting = false
                 o.close_queue.clear()
             }
-        } else if p.editor.client != 0 {
+        } else if p.editor.client != 0 || (tag == UNDO && s.words_taken()) {
             let rev = s.rev()
             p.edit_command(mut s, mut o, tag, now)
             if tag == TASK && p.editor.allow_autosave {
@@ -616,6 +617,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e)); .None } }
         if update is .Some(u) {
             p.changed(s, old.text(), u)
+            if s.words_taken() { p.tell_action(WORDS_TAKEN) }
             if p.editor.client == 0 {
                 p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree()))
                 if p.changes.span is .Some(_) {
@@ -644,6 +646,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if s.path != p.path { p.check_at = 1 }
         }
     }
+    p.editor.words_taken = s.words_taken()
     p.missing = s.missing
     if s.missing { p.identity = .None }
     else if s.identity() is .Some(id) { p.identity = .Some(id); p.resolved = s.resolved() }
