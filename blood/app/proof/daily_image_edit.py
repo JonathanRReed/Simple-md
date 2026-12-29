@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "steady-image two.svg alts", "writing-select 16 16", "type x", "steady-image two.svg alts",
         "writing-select 0 0", "no-image", source(final)]
     steps.write_text("\n".join(actions))
+    (root/"profile").mkdir()
+    (root/"profile/config").write_text("autosave = false\n")
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"profile"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root),
                SIMPLEMD_BLOOD_DRAW="cpu")
     run = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env, capture_output=True,
