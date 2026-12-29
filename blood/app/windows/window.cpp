@@ -16,6 +16,10 @@ struct FindPanel {
     int match=0;
     wstring issue;
 };
+struct Voice {
+    A11yNode node;
+    wstring label;
+};
 struct Surface {
     FindPanel find;
     SettingsPanel sheet{};
@@ -31,6 +35,7 @@ struct Surface {
     float minw = 0, minh = 0;
     u32 high = 0;
     wstring labels;
+    vector<Voice> voices;
     u64 focus = 0;
     bool polling = false, painted = false;
     u64 input = 0, submitted = 0;
