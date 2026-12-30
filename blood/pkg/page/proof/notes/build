@@ -1,0 +1,19 @@
+#!/bin/bash
+# Run in blood on Linux.
+set -eu
+base="$PWD"
+dir="$SIMPLEMD_BLOOD_ROOT/notes"
+mkdir -p "$dir"
+for p in text markdown code page; do
+    rsync -a --delete --exclude build --exclude workspace.blood --exclude package.lock "pkg/$p/" "$dir/$p/"
+done
+echo 'Workspace { members: ["text", "markdown", "code", "page"] }' > "$dir/workspace.blood"
+cp pkg/page/alone.lock "$dir/package.lock"
+cp "pkg/page/proof/notes/$1.in" "$dir/page/measure.blood"
+cd "$dir"
+if [ "$1" = keys ]; then
+    sed -i "/pub made: u64/a\    rescanned: u64 = 0" page/page.blood
+    sed -i "/let reading = read_document(tree,now/i\        p.rescanned+=now.len()" page/edited.blood
+fi
+sed -i 's/caps: \[\]/caps: [.Env, .Fs, .Stdio, .Clock]/' page/package.blood
+"$base/bloodw" build page.main -o "/tmp/$1"

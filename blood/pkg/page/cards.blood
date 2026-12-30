@@ -9,7 +9,7 @@ fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<Card
     if parent>0 && p.facts.components.captions.get_view(p.facts.components.frames[parent-1].start) is .Some(label) {
         out.columns=label.columns
         if label.extra && p.facts.components.compact && p.facts.components.frames[parent-1].grid {
-            let grid=p.facts.components.frames[parent-1]
+            let grid=p.facts.components.frame(parent-1)
             out.details.push(Detail { at:0,source:std.text.from_utf8_lossy(now.bytes(grid.start,grid.body)) })
         }
     }
@@ -17,7 +17,9 @@ fn Page.read_cards(p: Page,tree: markdown.Tree,now: text.Content,parts: Vec<Card
     let numbers = Numbers.new()
     for i in 0..parts.len() {
         let part = parts[i]
-        let card = p.facts.components.frames[part.card-1]
+        part.at=p.facts.components.current(part.at)
+        part.to=p.facts.components.current(part.to)
+        let card = p.facts.components.frame(part.card-1)
         let nodes = tree.open_at(part.at+1)
         let leaf = markdown.Token { kind:part.kind,value:0,from:part.at,to:part.to }
         for node in nodes { if node.kind==part.kind { leaf=node } }

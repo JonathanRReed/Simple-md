@@ -51,6 +51,13 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
     let link = if lang == MARKDOWN { Role.Link } else { Role.StringLit }
     let i: u64 = 0
     let start: u64 = 0
+    let marker=peek(d,a)
+    if marker==62 || ((marker==45 || marker==42 || marker==43) && blank(peek(d,a+1))) {
+        put(mut out,base,0,a,.Space)
+        put(mut out,base,a,a+1,.Keyword)
+        start=a+1
+        i=start
+    }
     while i < d.len() {
         let b = d[i]
         if b == 60 && has(d,i+1,"http") {
@@ -62,6 +69,18 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
             i = j
             start = j
             continue
+        }
+        if b==60 && lang==MARKDOWN {
+            let name=if peek(d,i+1)==47 { i+2 } else { i+1 }
+            let j=name
+            while j<d.len() && (alpha(d[j]) || digit(d[j]) || d[j]==45) { j+=1 }
+            if j>name && alpha(d[name]) && (peek(d,j)==62 || blank(peek(d,j)) || peek(d,j)==47) {
+                put(mut out,base,start,name,prose)
+                put(mut out,base,name,j,.Tag)
+                start=j
+                i=j
+                continue
+            }
         }
         if b == 96 || b == 91 || (lang == MDX && (b == 42 || b == 95)) {
             put(mut out,base,start,i,prose)
@@ -76,6 +95,12 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
                     put(mut out,base,j+1,j+2,.Operator)
                     put(mut out,base,j+2,d.len(),link)
                     return
+                }
+                if peek(d,i+1)==91 && j>i+2 && peek(d,j+1)==93 {
+                    put(mut out,base,i,j+2,link)
+                    i=j+2
+                    start=i
+                    continue
                 }
                 if peek(d,j+1) == 40 {
                     put(mut out,base,i,i+1,link)

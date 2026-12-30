@@ -211,7 +211,7 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
         let n = p.index.at(f.i + 1)
         n.entry.flags & COUNTS != 0 || n.entry.kind != f.entry.kind || p.source_of(n.from) != from + f.entry.len || n.from == p.len
     } else { true }
-    if tree.options.mdx && p.facts.components.grids.get_view(from) is .Some(parts) {
+    if tree.options.mdx && p.facts.components.grids.get_view(p.facts.components.original(from)) is .Some(parts) {
         return p.read_cards(tree,now,parts)
     }
     read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing, f.entry.flags & PLAIN_CODE!=0, reveal)

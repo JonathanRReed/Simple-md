@@ -272,13 +272,13 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                     show(mut r,value,t.from,d.len())
                     return
                 }
-                if facts.components.captions.get_view(t.from) is .Some(label) && label.image!="" && d.starts_with("<img") && d.len()>4 && d[4]<=32 {
+                if facts.components.captions.get_view(facts.components.original(t.from)) is .Some(label) && label.image!="" && d.starts_with("<img") && d.len()>4 && d[4]<=32 {
                     mdx_image(mut r,d,label,t.from,d.len())
                     return
                 }
                 let at: u64 = if d[1]=='/' { 2 } else { 1 }
                 if d[at]>='a' && d[at]<='z' {
-                    if at==1 && facts.components.captions.get_view(t.from) is .Some(label) && label.preview!="" {
+                    if at==1 && facts.components.captions.get_view(facts.components.original(t.from)) is .Some(label) && label.preview!="" {
                         fill_gap(mut r,"x")
                         if component_label(mut r,t,d,facts.components) { return }
                     }
@@ -699,8 +699,8 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     if tree.options.mdx && to_here==0 && r.out.group==0 && r.out.details.is_empty() { return Shown.new() }
     let formula = is_formula(r.out, 0, to_here)
     r.out.pieces.push(Piece { part: if leaf.kind == markdown.HEADING { Part.Heading { level } } else { Part.Text }, from: 0, to: to_here, align: if formula { CENTER } else if to_here==3 && r.image_align!=0 { r.image_align } else { facts.regions.align_at(from) } })
-    if tree.options.mdx && facts.components.captions.get_view(from) is .Some(label) {
-        if label.icon is .Some(icon) && icon.from>=from && icon.to<=to {
+    if tree.options.mdx && facts.components.captions.get_view(facts.components.original(from)) is .Some(label) {
+        if facts.components.span(label.icon) is .Some(icon) && icon.from>=from && icon.to<=to {
             r.out.pieces[0].symbol=symbol(std.text.from_utf8_lossy(src[icon.from-from..icon.to-from]))
         }
     }
@@ -738,7 +738,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
     let language = markdown.decode(word, tree.options)
     let filename=if tree.options.mdx || components.imported { fence_filename(info) } else { "" }
     if components.expand && leaf.from==from {
-        if components.captions.get_view(from) is .Some(label) && label.tab!="" && label.tab!=filename && label.tab!=language {
+        if components.captions.get_view(components.original(from)) is .Some(label) && label.tab!="" && label.tab!=filename && label.tab!=language {
             filename=if filename=="" { label.tab.clone() } else { "${label.tab} · $filename" }
         }
     }
@@ -1001,9 +1001,9 @@ priv fn front_summary(src: [u8]) -> str {
 priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -> bool {
     let i = c.last_start(t.from)
     if i==0 { return false }
-    let f = c.frames[i-1]
+    let f = c.frame(i-1)
     if f.start!=t.from || f.body!=t.to { return false }
-    let label = c.captions.get_view(t.from) ?? { return false }
+    let label = c.captions.get_view(c.original(t.from)) ?? { return false }
     let badge=d.starts_with("<Badge") && d.len()>6 && (d[6]<=32 || d[6]=='/' || d[6]=='>')
     let pill = (d.starts_with("<Button ") && d[d.len()-2]=='/' && label.title is .Some(_)) || badge || d.starts_with("<Kbd") || d.starts_with("<kbd") || d.starts_with("<Key")
     let unknown=!label.wrapper && !pill && !f.framed && !f.card && !f.grid && !f.fold && f.group==0 && f.accent==0 && label.number==0
@@ -1014,7 +1014,7 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
     }
     if !label.choices.is_empty() {
         if label.preview=="Version" { r.out.add("Version ",t.from,0,Look { to:0,bits:CAPTION | MUTED }) }
-        if label.title is .Some(title) && title.from>=t.from && title.to<=t.to {
+        if c.span(label.title) is .Some(title) && title.from>=t.from && title.to<=t.to {
             let text=d[title.from-t.from..title.to-t.from]
             if !text.starts_with("{") { r.out.add(text,t.from,0,Look { to:0,bits:BOLD }) }
         }
@@ -1093,17 +1093,17 @@ priv fn component_label(mut r: Reader,t: markdown.Token,d: [u8],c: Components) -
         r.out.add(alert_name(f.accent),t.from,1,Look { to:0,bits:BOLD })
     }
     let spans: Vec<text.Span> = []
-    if label.title is .Some(title) && (f.panel==0 || c.expand || !c.compact) { spans.push(title) }
+    if c.span(label.title) is .Some(title) && (f.panel==0 || c.expand || !c.compact) { spans.push(title) }
 
-    if label.description is .Some(value) { spans.push(value) }
+    if c.span(label.description) is .Some(value) { spans.push(value) }
     let order: Vec<u64> = []
     for span in spans { order.push(span.from) }
     order.sort()
     for start in order {
         let bits = CODE
         let stop = start
-        if label.title is .Some(title) && title.from==start { bits = if pill { KBD } else { BOLD }; stop = title.to }
-        else if label.description is .Some(value) { bits=0; stop=value.to }
+        if c.span(label.title) is .Some(title) && title.from==start { bits = if pill { KBD } else { BOLD }; stop = title.to }
+        else if c.span(label.description) is .Some(value) { bits=0; stop=value.to }
         if start>=stop || stop>t.to { continue }
         if r.out.here()>at && !ends_open(r) {
             if bits==0 && (f.card || label.field!="") { break_line(mut r,start,0) }

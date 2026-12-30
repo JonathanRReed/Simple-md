@@ -1,0 +1,112 @@
+namespace page
+
+// Prose and tags in every order. A run of letters in one paragraph must leave
+// each later tag, card and tab where a page opened anew would put it.
+fn run_forms() -> Vec<str> {
+    ["Plain words with **bold** and `code` here.\n","Alpha [link](x.md) beta gamma.\n","A note[^1] and [^2 more words.\n",
+     "Math $$x+y$$ and www.example words.\n","Two lines\nof plain words.\n","imprt words and exprt words.\n",
+     "- one\n- two words\n","> quoted words there\n","## Heading words\n","[^1]: The note words.\n","| a | b |\n| - | - |\n| c | d |\n",
+     "<Tip>Good words</Tip>\n","<Tip title='T'>\n\nInside words here.\n\nMore words here.\n\n</Tip>\n",
+     "<CardGroup>\n\n<Card title='One' href='/a'>North words</Card>\n\n<Card title='Two'>South</Card>\n\n</CardGroup>\n",
+     "<Tabs>\n\n<Tab title='East'>\n\nHere words.\n\n</Tab>\n\n<Tab title='West'>There</Tab>\n\n</Tabs>\n",
+     "<Steps>\n\n<Step title='First'>\n\nStep words.\n\n</Step>\n\n<Step>\n\n### Later words\n\n</Step>\n\n</Steps>\n",
+     "<Accordion title='More'>\n\nFolded words.\n\n</Accordion>\n","<details><summary>Sum</summary>\n\nHidden words.\n\n</details>\n",
+     "Press <Kbd>K</Kbd> and <Badge>New</Badge> now.\n","<Icon name='ship' /> tail words\n","<LinkRow href='/plan' title='Plan' desc='Visit' />\n",
+     "```js title='a.js'\nlet x = 1\n```\n","<CodeGroup>\n\n```js one\nlet x = 1\n```\n\n```py two\ny = 2\n```\n\n</CodeGroup>\n",
+     "<img src='a.png' width='40' />\n","$$$$\nx^2\n$$$$\n"]
+}
+
+priv fn anew(mut p: Page,tree: markdown.Tree,now: text.Content) -> str needs { Shaper } {
+    let out=""
+    for i in 0..p.index.count {
+        let f=p.index.at(i)
+        let b=p.lay(tree,now,f)
+        out.push("$i ${f.from} ${portrait(b)}${b.laid.shown.plain(0,b.laid.shown.here())}")
+        if p.tag_pair(f.from+1) is .Some(t) { out.push(" tag ${t.start},${t.body},${t.close},${t.after}") }
+        out.push("${p.mdx_picture(f.from)}\n")
+        b.laid.drop()
+    }
+    out
+}
+
+fn runs_of_typing(start: u64,rounds: u64) needs { std.sys.Host } fails { text.Refused } {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    let forms=run_forms()
+    let seed=start
+    let quick=0u64
+    provide { Even(state) } {
+        for round in 0..rounds {
+            let raw=""
+            for _ in 0u64..8 {
+                let form=forms[next_pick(mut seed,forms.len())].clone()
+                // Footnotes and icons read the whole note again. Leave them to every fourth round.
+                if round%4!=0 && (form.contains("[^") || form.contains("<Icon")) { form="Plain words of prose.\n" }
+                raw.push(form)
+                raw.push("\n")
+            }
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let at=0u64
+            let left=0u64
+            for step in 0u64..40 {
+                let len=doc.text().len()
+                if left==0 { 
+                    at=next_pick(mut seed,len-1)+1
+                    left=next_pick(mut seed,9)+1
+                    let rest=std.text.from_utf8_lossy(doc.text().bytes(at,len))
+                    if next_pick(mut seed,3)!=0 && (try rest.find("words")) is .Ok(next) { at+=next+next_pick(mut seed,6) }
+                }
+                left-=1
+                let odd=next_pick(mut seed,16)
+                let bits=["t","1"," ","[","*","_","]","<",":","\n","é","'"]
+                let add=if odd==0 { bits[next_pick(mut seed,bits.len())].clone() } else { "t" }
+                while at>0 && at<len && doc.text().bytes(at,at+1)[0]&0xC0==0x80 { at-=1 }
+                let cut=at
+                if odd==1 && at>1 && doc.text().bytes(at-1,at)[0]<128 { cut=at-1; add="" }
+                let made=p.made
+                let delta=doc.replace(cut,at,add)?
+                at=cut+add.len()
+                let (after,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,after).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                if p.facts.components.original_end!=0 { quick+=1 }
+                let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.expand_components()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                let same=entries(p.index)==entries(fresh.index) && p.tag_names(doc.text())==fresh.tag_names(doc.text())
+                let a=anew(mut p,tree,doc.text())
+                let b=anew(mut fresh,full,doc.text())
+                if same && a==b {
+                    for block in p.blocks {
+                        let e=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                        if portrait(block)!=portrait(e) { same=false; std.sys.Stdio.eprintln("KEPT ${block.i}\n${portrait(block)}\n${portrait(e)}") }
+                        e.laid.drop()
+                    }
+                }
+                if !same || a!=b {
+                    std.sys.Stdio.eprintln("seed $start round $round step $step at $at add '$add' made ${p.made-made} shifted ${p.facts.components.original_end}\nA $a\n=====B $b\n=====\n${std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))}\n--")
+                    assert false
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("shifted $quick of ${rounds*40}")
+    // The comparison is worth little when hardly any key takes the short way.
+    assert quick>rounds*4
+}
+
+test "Runs of typing between MDX tags leave the page a fresh one gives, one" { provide { std.sys.Host } { runs_of_typing(3,20)? } }
+
+test "Runs of typing between MDX tags leave the page a fresh one gives, two" { provide { std.sys.Host } { runs_of_typing(7001,20)? } }

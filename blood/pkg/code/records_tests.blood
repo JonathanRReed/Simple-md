@@ -1,0 +1,20 @@
+namespace code
+
+test "BibTeX fields and Markdown markers keep line boundaries" {
+    let rules=code.rules()
+    assert rules.language("BibTeX")==BIBTEX && rules.language("paper.bib")==BIBTEX
+    for (name,raw) in [("bib","@article{key,\n  title = {A \"quotation},\n  year = 2026\n}\n"),
+                       ("md","- [x] task\n> quote\n[[link|text]]\n")] {
+        let lang=rules.language(name)
+        let all:Vec<Token>=[]
+        let _=scan(rules,lang,std.bytes.of_str(raw),mut all)
+        let at=0u64
+        let colored=0u64
+        for t in all {
+            assert t.start==at && t.end>at && t.end<=raw.len()
+            if palette(t.role)!=0 { colored+=1 }
+            at=t.end
+        }
+        assert at==raw.len() && colored==3
+    }
+}

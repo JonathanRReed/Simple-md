@@ -13,6 +13,7 @@ test "Source colors each fence alias in both appearances" {
             ("JSON json5 jsonc","{\"n\": 42}"),
             ("YAML yml","name: true"),
             ("TOML Properties ini properties dotenv env cfg conf","PORT=42"),
+            ("bibtex bib","@article{key,"),
             ("Markdown md mdx","[Heading](#part)"),
             ("SQL postgresql postgres mysql sqlite plsql mssql","SELECT 42"),
             ("Python py py3","return True"),

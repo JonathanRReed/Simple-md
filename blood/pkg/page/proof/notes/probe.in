@@ -1,0 +1,40 @@
+namespace page
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let files=std.os.args()
+        let r=code.rules()
+        let bytes=std.sys.Fs.read("/tmp/math.ttf")?
+        let font=math.tex.parse_font(bytes) catch { math.tex.FontError => { return 2 } }
+        for file in files {
+            let raw=std.sys.Fs.read_text(file)?
+            let name=file.split(".")
+            let lang=name[name.len()-1]
+            if lang=="inline" || lang=="display" {
+                let display=lang=="display"
+                let options=if display { math.tex.LayoutOptions.display(19.0) } else { math.tex.LayoutOptions.inline(19.0) }
+                let doc=formula_document(raw,19.0,font.constants().accent_base_height) ?? {
+                    match try math.tex.parse(raw) {
+                        .Err(err) => std.sys.Stdio.write_out("source ${err.offset}\n")?
+                        _ => std.sys.Stdio.write_out("source 0\n")?
+                    }
+                    continue
+                }
+                let drawing=math.tex.layout(doc,options,font) ?? { std.sys.Stdio.write_out("source 0\n")?; continue }
+                if drawing.width<=0.0 { std.sys.Stdio.write_out("source 0\n")?; continue }
+                std.sys.Stdio.write_out("ok ${std.json.encode(mathml(raw,display))}\n")?
+            } else {
+                let language=r.language(lang)
+                let tokens: Vec<code.Token>=[]
+                let _=code.scan(r,language,std.bytes.of_str(raw),mut tokens)
+                let colors: Vec<u8>=[]
+                for t in tokens {
+                    let b:u8=match t.role { .StringLit | .Escape=>50, .Comment=>52, .Keyword=>49, _=>if code.palette(t.role)==0 { 48 } else { 51 } }
+                    for _ in t.start..t.end { colors.push(b) }
+                }
+                std.sys.Stdio.write_out("${std.text.from_utf8(colors)?}\n")?
+            }
+        }
+    }
+    0
+}

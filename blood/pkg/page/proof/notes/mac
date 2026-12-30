@@ -1,0 +1,34 @@
+#!/bin/bash
+# Run once from blood with the project's heavy wrapper. Only headless binaries.
+set -euo pipefail
+: "${MAC_SLOT_HELD:?queue this job}"
+root=$PWD
+stage=$root/build/own-notes
+mkdir -p "$stage/pkg" "$stage/app"
+for pkg in paint ui text markdown code store session page mactext diagram; do
+    /usr/bin/rsync -a --delete --exclude build --exclude bench --exclude probe --exclude pictures \
+        --exclude ui/app --exclude workspace.blood --exclude package.lock "pkg/$pkg/" "$stage/pkg/$pkg/"
+done
+/usr/bin/rsync -a --delete --exclude build --exclude 'alone*' app/ "$stage/app/"
+echo 'Workspace { members: ["pkg/**", "app"] }' > "$stage/workspace.blood"
+cp app/alone.lock "$stage/package.lock"
+uptime
+# Stage each version in the same workspace. Leave the checkout alone.
+for step in before code math after; do
+    case "$step" in
+        before)
+            (cd "$stage" && rm -f pkg/page/*.blood pkg/code/*.blood)
+            git archive c5830761 -- ':(glob)pkg/page/*.blood' ':(glob)pkg/code/*.blood' | tar -xf - -C "$stage" ;;
+        code) cp pkg/code/*.blood "$stage/pkg/code/" ;;
+        math) cp pkg/page/{formula_notation,mathml,maths}.blood "$stage/pkg/page/" ;;
+        after) cp pkg/page/*.blood "$stage/pkg/page/" ;;
+    esac
+    (cd "$stage" && "$root/bloodw" build app.main --release -o simplemd-blood)
+    strip -x -o "$stage/stripped" "$stage/simplemd-blood"
+    printf '%s ' "$step"
+    stat -f '%z' "$stage/stripped"
+    if [ "$step" = before ] || [ "$step" = after ]; then
+        python3 pkg/page/proof/notes/pictures.py "$stage/simplemd-blood" "$step"
+    fi
+done
+uptime

@@ -18,7 +18,7 @@ fn Shown.literal_runs(mut out: Shown,d: [u8],from: u64) {
 
 /// The words of an attribute of the tag at `at`. A computed one keeps a mark.
 priv fn written(c: Components,span: Option<text.Span>,at: u64,src: [u8]) -> str {
-    let s=span ?? { return "" }
+    let s=c.span(span) ?? { return "" }
     if s.from<=at || s.to>at+src.len() { return "" }
     let raw=std.text.from_utf8_lossy(src[s.from-at..s.to-at])
     if src[s.from-at]!='{' || src[s.from-at-1]==34 || src[s.from-at-1]==39 { return raw }
@@ -29,17 +29,17 @@ priv fn written(c: Components,span: Option<text.Span>,at: u64,src: [u8]) -> str 
 // Only literal, complete records. A call, spread, missing name or unrecognized
 // field keeps the original component visible instead of inventing a partial row.
 fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
-    let label=c.captions.get_view(at) ?? { return .None }
+    let label=c.captions.get_view(c.original(at)) ?? { return .None }
     let sample=label.preview=="Source" && label.excerpt!="" && label.file=="" &&
         label.description is .None && label.hint==""
     if label.records=="" && !sample { return .None }
     let i=c.last_start(at)
-    if i==0 || c.frames[i-1].after!=at+trimmed(src).len() || c.frames[i-1].body!=c.frames[i-1].after { return .None }
+    if i==0 || c.frame(i-1).after!=at+trimmed(src).len() || c.frame(i-1).body!=c.frame(i-1).after { return .None }
     if sample {
         // Only an entire standalone tag may become a block. Inline
         // examples must leave their surrounding sentence intact.
         let out=Shown.new()
-        out.add(label.excerpt,at,c.frames[i-1].after-at,Look { to:0,bits:0 })
+        out.add(label.excerpt,at,c.frame(i-1).after-at,Look { to:0,bits:0 })
         let filename=label.tab.clone()
         let title=written(c,label.title,at,src)
         if title!="" && title!=filename { filename=if filename=="" { title } else { "$filename · $title" } }
@@ -61,10 +61,10 @@ fn catalog(c: Components,at: u64,src: [u8]) -> Option<Shown> {
         read_data(mut local,"items",std.bytes.of_str(key))
         if src.starts_with("<PropertiesTable") && key.contains("properties") &&
             !flatten_parameters(mut local) { return .None }
-        return record_table(local,"items",at,c.frames[i-1].after,models,heading)
+        return record_table(local,"items",at,c.frame(i-1).after,models,heading)
     }
     if key.starts_with(":") || key.contains("(") { return .None }
-    record_table(c.values,key,at,c.frames[i-1].after,models,heading)
+    record_table(c.values,key,at,c.frame(i-1).after,models,heading)
 }
 
 // Project one level of property groups into the existing table. Consume

@@ -58,6 +58,11 @@ struct Panel { at: u64, label: str }
 struct TabRow { triggers: Map<str,str> = Map.new(), items: Vec<str> = [], code: bool = false, panels: Vec<Panel> = [], selected: u64 = 0 }
 
 struct Components {
+    // In expanded Live view a plain paragraph can grow before many tags.
+    // The stored component offsets stay in the last full scan's coordinates.
+    paragraph: u64 = 0
+    original_end: u64 = 0
+    current_end: u64 = 0
     files: Map<str,str> = Map.new()
     sources: Map<str,str> = Map.new()
     modules: Map<str,str> = Map.new()
@@ -763,12 +768,35 @@ fn components(tree: markdown.Tree,now: text.Content) -> Components {
     out
 }
 
+fn Components.current(c:Components,at:u64) -> u64 {
+    if c.original_end==0 || at<c.original_end { return at }
+    at-c.original_end+c.current_end
+}
+
+fn Components.original(c:Components,at:u64) -> u64 {
+    if c.original_end==0 || at<c.paragraph { return at }
+    if at<c.current_end { return c.paragraph }
+    at-c.current_end+c.original_end
+}
+
+fn Components.span(c:Components,span:Option<text.Span>) -> Option<text.Span> {
+    let s=span ?? { return .None }
+    .Some(text.Span { from:c.current(s.from),to:c.current(s.to) })
+}
+
+fn Components.frame(c:Components,i:u64) -> Component {
+    let f=c.frames[i]
+    if c.original_end==0 { return f }
+    Component { start:c.current(f.start),body:c.current(f.body),end:c.current(f.end),
+        after:c.current(f.after),summary_at:c.current(f.summary_at),..f }
+}
+
 fn Components.last_start(c: Components,at: u64) -> u64 {
     let lo: u64 = 0
     let hi = c.frames.len()
     while lo<hi {
         let mid = (lo+hi)/2
-        if c.frames[mid].start<=at { lo = mid+1 } else { hi = mid }
+        if c.current(c.frames[mid].start)<=at { lo = mid+1 } else { hi = mid }
     }
     lo
 }
@@ -776,14 +804,14 @@ fn Components.last_start(c: Components,at: u64) -> u64 {
 pub fn Facts.html_details(f: Facts,at: u64) -> bool {
     let c: view Components=f.components
     let i=c.last_start(at)
-    i>0 && c.frames[i-1].start==at && c.frames[i-1].html_details
+    i>0 && c.frame(i-1).start==at && c.frame(i-1).html_details
 }
 
 fn Components.summary(c: Components,at: u64) -> Option<Component> {
     if c.expand { return .None }
     let i=c.last_start(at)
-    if i==0 || c.frames[i-1].start!=at { return .None }
-    let f=c.frames[i-1]
+    if i==0 || c.frame(i-1).start!=at { return .None }
+    let f=c.frame(i-1)
     if f.fold && f.summary_at==0 { return .Some(f) }
     if f.parent>0 && c.frames[f.parent-1].summary_at==at { return .Some(c.frames[f.parent-1]) }
     .None
@@ -793,7 +821,7 @@ fn Components.hidden_by(c: Components,at: u64,flipped: Vec<u64>) -> Option<u64> 
     if c.expand && c.silent.is_empty() { return .None }
     let i = c.last_start(at)
     while i>0 {
-        let f = c.frames[i-1]
+        let f = c.frame(i-1)
         if at<f.end && c.silent.get_view(f.start) is .Some(_) { return .Some(f.start) }
         if !c.expand && f.panel>0 && at<f.end && c.rows[f.group-1].selected+1!=f.panel.to_u64() { return .Some(f.start) }
         if !c.expand && f.fold && at>f.start && at!=f.summary_at && at<f.end && flipped.contains(f.start)==f.initially_open { return .Some(f.start) }
@@ -806,7 +834,7 @@ fn Components.enclosing(c: Components,at: u64) -> Vec<Frame> {
     let out: Vec<Frame> = []
     let lo = c.last_start(at)
     while lo>0 {
-        let f = c.frames[lo-1]
+        let f = c.frame(lo-1)
         if f.end>at && f.framed {
             out.push(Frame { kind:markdown.MDX_TAG,from:f.start,value:f.accent })
         }
@@ -913,7 +941,7 @@ pub fn Page.expand_components(mut p: Page) needs { Shaper } {
 fn Components.choose(mut c: Components,at: u64) -> bool {
     let i = c.last_start(at)
     if i==0 || c.expand { return false }
-    let f = c.frames[i-1]
+    let f = c.frame(i-1)
     if f.start!=at || f.panel==0 { return false }
     c.focus = f.group
     c.rows[f.group-1].selected = f.panel.to_u64()-1
@@ -961,7 +989,7 @@ pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
     let c: view Components = p.facts.components
     let i = c.last_start(at)
     while i>0 {
-        let f = c.frames[i-1]
+        let f = c.frame(i-1)
         if c.directives.get_view(f.start) is .None && f.start<at && f.body>f.start && f.end<f.after && at<f.after {
             return .Some(TagPair { start:f.start,body:f.body,close:f.end,after:f.after })
         }
@@ -972,7 +1000,8 @@ pub fn Page.tag_pair(p: Page,at: u64) -> Option<TagPair> {
 
 pub fn Page.tag_names(p: Page,now: text.Content) -> Vec<str> {
     let names: Vec<str> = []
-    for f in p.facts.components.frames {
+    for i in 0..p.facts.components.frames.len() {
+        let f=p.facts.components.frame(i)
         if p.facts.components.directives.get_view(f.start) is .Some(_) || f.body<=f.start || f.body>now.len() { continue }
         let d = now.bytes(f.start,f.body)
         let i: u64 = 1
@@ -1026,7 +1055,7 @@ pub fn Page.control(mut p: Page,tree: markdown.Tree,now: text.Content,key: i32,b
     p.facts.components.focus=0
     let i=p.facts.components.last_start(at)
     if i>0 {
-        let f=p.facts.components.frames[i-1]
+        let f=p.facts.components.frame(i-1)
         if f.start==at && f.panel>0 { p.facts.components.focus=f.group }
     }
     true
@@ -1037,7 +1066,7 @@ pub fn Page.mdx_failed(p: Page) -> bool { p.facts.components.problem!="" }
 
 /// Use only the already parsed caption. Expressions and code never become URLs.
 pub fn Page.mdx_picture(p: Page, at: u64) -> str {
-    if p.facts.components.captions.get_view(at) is .Some(label) { return label.image.clone() }
+    if p.facts.components.captions.get_view(p.facts.components.original(at)) is .Some(label) { return label.image.clone() }
     ""
 }
 

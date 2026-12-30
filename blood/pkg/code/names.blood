@@ -74,6 +74,7 @@ pub const TYPST: u8 = 70
 pub const GIT_COMMIT: u8 = 71
 pub const GIT_REBASE: u8 = 72
 pub const LOG: u8 = 73
+pub const BIBTEX: u8 = 74
 
 
 priv fn aliases(mut r: Rules) {
@@ -150,4 +151,5 @@ priv fn aliases(mut r: Rules) {
     add(mut r, PLAIN, GIT_COMMIT, "git-commit commit_editmsg")
     add(mut r, PLAIN, GIT_REBASE, "git-rebase git-rebase-todo")
     add(mut r, PLAIN, LOG, "log")
+    add(mut r, PLAIN, BIBTEX, "bibtex bib")
 }

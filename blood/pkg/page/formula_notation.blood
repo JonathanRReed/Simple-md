@@ -1,0 +1,180 @@
+namespace page
+
+// Positive decimal lengths only. Approximate to the nearest math unit.
+priv fn horizontal_space(raw:str,size:f32) -> Option<str> {
+    if raw.len()<3 || raw.len()>16 { return .None }
+    for b in std.bytes.of_str(raw) { if b>=128 { return .None } }
+    let n=raw.len()-2
+    let scale:f32=match raw[n..raw.len()] {
+        "em"=>size, "pt"=>1.0, "in"=>72.27, "cm"=>72.27/2.54, "mm"=>72.27/25.4
+        _=>return .None
+    }
+    let value=0.0f32
+    let divisor=1.0f32
+    let dot=false
+    let digits=false
+    for i in 0..n {
+        let b=raw.byte(i)
+        if !dot && b==46 { dot=true; continue }
+        if b<48 || b>57 { return .None }
+        digits=true
+        value=value*10.0+(b-48).to_f32()
+        if dot { divisor*=10.0 }
+    }
+    let em=value/divisor*scale/size
+    if !digits || !std.f32.is_finite(em) || em>20.0 { return .None }
+    let mu=std.f32.round(em*18.0).to_u64()
+    // Even a zero gap must separate neighboring control words.
+    if mu==0 { return .Some(" ") }
+    let spaces="\\quad ".repeat(mu/18)
+    mu=mu%18
+    while mu>=6 { spaces.push("\\,"); mu-=3 }
+    spaces.push(match mu { 0=>"",1=>"\\:\\!",2=>"\\;\\!",3=>"\\,",4=>"\\:",_=>"\\;" })
+    .Some(move spaces)
+}
+
+priv fn script_char(c:u32) -> (str,str) {
+    if c>=0x2080 && c<=0x2089 { return ("_","${c-0x2080}") }
+    if c>=0x2074 && c<=0x2079 { return ("^","${c-0x2070}") }
+    match c {
+        0x2070=>("^","0"), 0xb9=>("^","1"), 0xb2=>("^","2"), 0xb3=>("^","3")
+        0x207a=>("^","+"), 0x207b=>("^","-"), 0x207f=>("^","n")
+        0x208a=>("_","+"), 0x208b=>("_","-"), 0x1d62=>("_","i"), 0x1d63=>("_","r")
+        0x1d64=>("_","u"), 0x1d65=>("_","v"), 0x2090=>("_","a"), 0x2091=>("_","e")
+        0x2092=>("_","o"), 0x2093=>("_","x"), 0x2095=>("_","h"), 0x2096=>("_","k")
+        0x2097=>("_","l"), 0x2098=>("_","m"), 0x2099=>("_","n"), 0x209a=>("_","p")
+        0x209b=>("_","s"), 0x209c=>("_","t")
+        _=>("","")
+    }
+}
+
+// TeX's lexer skips comments and respects control word boundaries.
+// Leave literal text alone. Unknown commands must reach the parser.
+// The font's prime already sits high at full size, so the page keeps it as written.
+// An exported formula says that it is a superscript.
+fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
+    let data=std.bytes.of_str(s)
+    let lex=math.tex.Lexer.new(data) ?? { return .None }
+    let out=""
+    let starts:Vec<u64>=[]
+    let over=0u64
+    let fraction=false
+    let rows=false
+    let env=false
+    let at=0u64
+    while lex.pos<s.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        let a=t.offset.to_u64()
+        out.push(s[at..a])
+        let word=s[a..lex.pos].clone()
+        match t.kind {
+            .LBrace=>{
+                if starts.len()>=math.tex.MAX_DEPTH { return .None }
+                starts.push(out.len()+1)
+            }
+            .RBrace=>{
+                if over>0 && starts.len()==over { word="}}"; over=0 }
+                let _=starts.pop() ?? { return .None }
+            }
+            .DoubleBackslash=>if starts.is_empty() && !env { rows=true }
+            .Char { codepoint:c }=>{
+                if (std.text.is_ascii_alpha(s.byte(a)) || (c>=0x3b1 && c<=0x3c9)) && lex.pos<s.len() && s.byte(lex.pos)==0xcc {
+                    let mark=math.tex.decode_utf8_at(data,lex.pos,s.len()) ?? { return .None }
+                    let cmd=match mark.codepoint { 0x304=>"bar",0x307=>"dot",0x302=>"hat",_=>"" }
+                    if cmd!="" { word="\\$cmd{$word}"; lex.pos+=mark.len }
+                } else if c==39 && exported {
+                    word="^{\\prime"
+                    while lex.pos<s.len() && s.byte(lex.pos)==39 { word.push("\\prime"); lex.pos+=1 }
+                    // A power right after the prime shares its superscript.
+                    if lex.pos+1<s.len() && s.byte(lex.pos)==94 {
+                        lex.pos+=1
+                        word.push(" ")
+                        if s.byte(lex.pos)==123 {
+                            if starts.len()>=math.tex.MAX_DEPTH { return .None }
+                            lex.pos+=1
+                            starts.push(out.len()+word.len())
+                        } else {
+                            let next=math.tex.lex_next(data,mut lex) ?? { return .None }
+                            let alone=match next.kind {
+                                .Char { codepoint } => codepoint<128 && codepoint!=39
+                                // A command with an argument needs its own braces.
+                                .Command { .. } => lex.pos==s.len() || s.byte(lex.pos)!=123
+                                _ => false
+                            }
+                            if !alone { return .None }
+                            word.push("${s[next.offset.to_u64()..lex.pos]}}")
+                        }
+                    } else { word.push("}") }
+                } else if c>=128 {
+                    let (mark,value)=script_char(c)
+                    if mark!="" {
+                        word="$mark{$value"
+                        while lex.pos<s.len() {
+                            let next=math.tex.decode_utf8_at(data,lex.pos,s.len()) ?? { return .None }
+                            let (which,digit)=script_char(next.codepoint)
+                            if which!=mark { break }
+                            word.push(digit)
+                            lex.pos+=next.len
+                        }
+                        word.push("}")
+                    }
+                }
+            }
+            .Command { .. }=>match word {
+                "\\\n" | "\\\r"=>word="\\ "
+                "\\begin"=>env=true
+                "\\R"=>word="\\mathbb{R}"
+                "\\over"=>{
+                    // Only the unambiguous {numerator \over denominator} form.
+                    if starts.is_empty() || fraction || env { return .None }
+                    fraction=true
+                    over=starts.len()
+                    let left=starts[over-1]
+                    out="${out[0..left]}\\frac{${out[left..out.len()]}"
+                    word="}{"
+                }
+                "\\text" | "\\textrm" | "\\textit" | "\\textbf" | "\\texttt" | "\\hspace" | "\\tag"=>{
+                    if word=="\\tag" && lex.pos<s.len() && s.byte(lex.pos)==42 { lex.pos+=1 }
+                    let start=lex.pos
+                    let text=""
+                    let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
+                    let raw=s[start..lex.pos]
+                    // The package drops a backslash before an unknown text command.
+                    let i=0u64
+                    while i<raw.len() {
+                        if raw.byte(i)==92 {
+                            i+=1
+                            if i==raw.len() { return .None }
+                            match raw.byte(i) {
+                                123 | 125 | 37 | 36 | 38 | 35 | 95 | 92 | 32=>{}
+                                _=>return .None
+                            }
+                        }
+                        i+=1
+                    }
+                    if word=="\\hspace" {
+                        if raw.contains("\\") || raw.contains("%") { return .None }
+                        word=horizontal_space(text,size) ?? { return .None }
+                    }
+                    else if word=="\\textit" || word=="\\textbf" || word=="\\texttt" {
+                        // A math alphabet preserves single identifiers, not spaces between words.
+                        for b in std.bytes.of_str(text) {
+                            if !std.text.is_ascii_alpha(b) && (b<48 || b>57) && b!=95 { return .None }
+                        }
+                        let style=if word=="\\textit" { "\\mathit" } else if word=="\\textbf" { "\\mathbf" } else { "\\mathtt" }
+                        let identifier=text.replace("_","\\_")
+                        word="$style{$identifier}"
+                    } else { word=s[a..lex.pos].clone() }
+                }
+                _=>{}
+            }
+            _=>{}
+        }
+        out.push(word)
+        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+        at=lex.pos
+    }
+    if over!=0 || !starts.is_empty() { return .None }
+    if rows && !env { return .Some("\\begin{gathered}$out\n\\end{gathered}") }
+    .Some(move out)
+}
