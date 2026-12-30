@@ -134,10 +134,9 @@ static Identity identity(struct stat s, int64_t created) {
 // has the file open: the moment this computer wrote it, and the moment the server did.
 #define SHARE 0x20000
 
-static int on_share(int fd) {
-    struct statfs fs;
-    return !fstatfs(fd, &fs) && ((uint32_t)fs.f_type == 0xFE534D42u || (uint32_t)fs.f_type == 0xFF534D42u || fs.f_type == 0x517B);
-}
+static int share_type(struct statfs fs) { return (uint32_t)fs.f_type == 0xFE534D42u || (uint32_t)fs.f_type == 0xFF534D42u || fs.f_type == 0x517B; }
+static int on_share(int fd) { struct statfs fs; return !fstatfs(fd, &fs) && share_type(fs); }
+static int share_at(const char *p) { struct statfs fs; return !statfs(p, &fs) && share_type(fs); }
 
 static int same(Identity a, Identity b) {
     // An empty file has no stable inode on exFAT and FAT.
@@ -173,14 +172,25 @@ static int fd_path(int fd, const struct stat *st, char *out, size_t cap) {
 #include "answers.h"
 #include "leftovers.h"
 
-// While a file on a share is open, this computer can go on answering from memory, long after a
-// program on the server wrote into it. This asks the server and forgets the remembered text. The
-// window's helper has just read the text, so the window itself keeps that.
+// While a file on a share is open, this computer goes on answering from memory and through that
+// open file, long after somebody else wrote into the note or put another file in its place. Only an
+// open with a flag that no other one has asks the server by name. So a direct one is never kept:
+// giving back a lock that nobody holds makes the kernel really close it.
 static void ask_server(int fd) {
     struct statx now;
-    if (!on_share(fd)) return;
-    statx(fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &now);
-    if (!window_thread()) posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    if (on_share(fd)) statx(fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &now);
+}
+
+static int open_on_server(const char *p, int flags) {
+    int fd = open_note(p, flags | O_DIRECT);
+    if (fd < 0 && errno == EINVAL) fd = open_note(p, flags);
+    if (fd < 0) return fd;
+    struct flock none = {.l_type = F_UNLCK};
+    fcntl(fd, F_SETLK, &none);
+    ask_server(fd);
+    // For a share that knows no direct reading.
+    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    return fd;
 }
 
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
@@ -190,9 +200,10 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     if (window_thread() && !smd_answers(s, n, 1)) return -13;
     if ((follow ? stat(p, &st) : lstat(p, &st))) return error();
     if (!S_ISREG(st.st_mode)) return -7;
-    int fd = open_note(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW));
+    int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW);
+    int fd = open_note(p, flags);
+    if (fd >= 0 && on_share(fd)) { close(fd); fd = open_on_server(p, flags); }
     if (fd < 0) return error();
-    ask_server(fd);
     if (fstat(fd, &st)) {
         int e = error(); close(fd); return e;
     }
@@ -398,9 +409,50 @@ done:
     return rc;
 }
 
+// A name that only we use: nobody else puts a file there or takes it away.
+static int ours(const char *p) {
+    const char *name = strrchr(p, '/');
+    name = name ? name + 1 : p;
+    return !strncmp(name, "simplemd-old-", 13) || !strncmp(name, "simplemd-conflict-", 18) || !strncmp(name, ".simplemd-", 10);
+}
+
+// On a share RENAME_NOREPLACE looks only into this computer's memory, and the server then replaces
+// a file that somebody else has just put there. A link never replaces one.
+static int publish_on_share(const char *x, const char *y) {
+    if (ours(y)) return rename(x, y) ? error() : 0;
+    if (ours(x)) {
+        if (!linkat(AT_FDCWD, x, AT_FDCWD, y, 0)) return unlink(x) && unlink(x) ? error() : 0;
+        if (errno != ENOTSUP && errno != ENOSYS && errno != EPERM && errno != EINVAL) return error();
+    }
+    // A share without links, or a move: the server keeps the old name of a linked note for as long as
+    // it is open here. An empty file of our own takes the new name first, and only that is replaced.
+    int fd = open(y, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int new = fd >= 0;
+    if (new) {
+        close(fd);
+    } else {
+        if (errno != EEXIST) return error();
+        // The same note under a name with other capitals.
+        struct stat old, there;
+        fd = open_on_server(y, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        int self = fd >= 0 && !fstat(fd, &there) && !lstat(x, &old) && there.st_dev == old.st_dev && there.st_ino == old.st_ino && old.st_nlink == 1;
+        if (fd >= 0) close(fd);
+        if (!self) return -4;
+    }
+    if (!rename(x, y)) return 0;
+    int rc = error();
+    if (new) unlink(y);
+    return rc;
+}
+
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     char x[PATH_MAX], y[PATH_MAX];
     if (!path(x, a, an) || !path(y, b, bn)) return -8;
+    if (!op && share_at(x)) {
+        int rc = publish_on_share(x, y);
+        if (!rc) staged_drop(x);
+        return rc;
+    }
     if (op == 2) return linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? error() : 0;
     unsigned flags = op ? RENAME_EXCHANGE : RENAME_NOREPLACE;
     if (!renameat2(AT_FDCWD, x, AT_FDCWD, y, flags)) { if (!op) staged_drop(x); return 0; }
@@ -506,6 +558,10 @@ int smd_verify_name(int fd, const char *s, size_t n) {
 }
 
 static void put_back_exclusive(int dir, const char *p) {
+    if (on_share(dir)) {
+        if (!linkat(dir, "old", AT_FDCWD, p, 0)) { unlinkat(dir, "old", 0); return; }
+        if (errno == EEXIST) return;
+    }
     if (renameat2(dir, "old", AT_FDCWD, p, RENAME_NOREPLACE) == 0) return;
     if (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP) {
         if (linkat(dir, "old", AT_FDCWD, p, 0) == 0) unlinkat(dir, "old", 0);
@@ -556,11 +612,16 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
             moved = renameat(AT_FDCWD, p, dir, "old");
         }
         if (!moved) wait_for_writer(dir, "old");
-        struct statx now;
-        if (!moved && (expected->mode & SHARE)) statx(dir, "old", AT_SYMLINK_NOFOLLOW | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &now);
+        int known = 1;
+        if (!moved && (expected->mode & SHARE)) {
+            char old[PATH_MAX];
+            int fd = snprintf(old, sizeof old, "%s/old", tmp) < (int)sizeof old ? open_on_server(old, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1;
+            known = fd >= 0;
+            if (known) close(fd);
+        }
         if (moved) {
             rc = error();
-        } else if (fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+        } else if (!known || fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
                    (uint64_t)st.st_dev != expected->device ||
                    (uint64_t)st.st_ino != expected->inode ||
                    (uint64_t)st.st_size != expected->size ||

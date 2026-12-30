@@ -8,6 +8,7 @@ of our own that nobody else uses. The caller mounts and unmounts. See `file shar
 """
 import os
 from pathlib import Path
+import random
 import shutil
 import signal
 import subprocess
@@ -111,6 +112,60 @@ def other(s, replace, saved=True, seen=False):
     assert text == ("ABbase\ntheirs\n" if saved else "Bbase\ntheirs\n") or (s.drafts() and code), (code, text, said, s.left())
 
 
+def move(s):
+    """A move takes the note along. A file that somebody has just put there stays, though this computer still thinks the name is free."""
+    there, real = s.at/"moved.md", s.back/"moved.md"
+    code, said = s.play(f"open {s.note}", "menu 51", f"panel {there}", "menu 75", "reader-idle", "type A", "menu 52", "reader-idle", "menu 7", "quit?")
+    assert code == 0 and s.left() == ["moved.md"] and real.read_text() == "Abase\n", (code, said, s.left())
+    real.unlink()
+    s.real.write_text("base\n")
+    there, real = s.at/"taken.md", s.back/"taken.md"
+
+    def taken():
+        assert not there.exists()
+        real.write_text("theirs\n")
+    code, said = s.play(f"open {s.note}", "menu 51", f"panel {there}", taken, "menu 75", "reader-idle", "say", "menu 7", "quit?")
+    assert s.left() == ["note.md", "taken.md"] and real.read_text() == "theirs\n" and s.real.read_text() == "base\n", (code, said, s.left())
+
+
+def capitals(s):
+    """Only the capitals of the name change. Most file servers see one name there."""
+    code, said = s.play(f"open {s.note}", "menu 51", f"panel {s.at/'Note.md'}", "menu 75", "reader-idle", "type A", "menu 52", "reader-idle", "say", "menu 7", "quit?")
+    assert s.left() == ["Note.md"] and (s.back/"Note.md").read_text() == "Abase\n", (code, said, s.left())
+
+
+def during(s):
+    """Somebody on the server writes or replaces the note at any moment of our save. Their words are in the note or in a file beside it, and ours are there too, or the app asks and has them in a draft."""
+    rng = random.Random(os.environ.get("SHARE_SEED", "1"))
+    for i in range(int(os.environ.get("SHARE_ROUNDS", "12"))):
+        s.real.write_text("base\n")
+        wait, replace = rng.random()*.12, i % 2
+
+        def theirs():
+            time.sleep(wait)
+            if replace:
+                (s.back/"o.tmp").write_text("base\ntheirs\n")
+                # Whoever replaces a note that already has our words takes them out, on any disk.
+                taken.append(s.real.exists() and "Mine-" in s.real.read_text())
+                os.replace(s.back/"o.tmp", s.real)
+            else:
+                with s.real.open("a") as f:
+                    f.write("theirs\n")
+
+        def start():
+            threads.append(threading.Thread(target=theirs))
+            threads[0].start()
+        threads, taken = [], []
+        code, said = s.play(f"open {s.note}", "menu 51", "type Mine-", start, "menu 52", "notice-idle", "menu 52", "reader-idle", "say-status", "menu 7", "quit?")
+        threads[0].join()
+        files = {p.name: p.read_text() for p in s.back.rglob("*") if p.is_file()}
+        assert any("theirs" in x for x in files.values()), (i, wait, code, files, said)
+        assert any(taken) or any("Mine-" in x for x in files.values()) or (code and s.drafts() and "Draft: Mine-" in "".join(said)), (i, wait, code, files, said)
+        for p in s.back.iterdir():
+            p.unlink()
+        shutil.rmtree(guard/".drafts", ignore_errors=True)
+
+
 def silent(s):
     """The server stops answering for six seconds. The window goes on, and the words are saved after that."""
     def pids():
@@ -131,9 +186,10 @@ def silent(s):
 
 cases = [("saves", saves), ("written into with the same length", same_length), ("written into by another", lambda s: other(s, False)), ("replaced by another", lambda s: other(s, True)),
          ("written into before our first save", lambda s: other(s, False, False)), ("replaced before our first save", lambda s: other(s, True, False)),
-         ("written into while both have it open", lambda s: other(s, False, False, True))]
+         ("written into while both have it open", lambda s: other(s, False, False, True)), ("moved", move), ("other capitals", capitals), ("changed at any moment of a save", during)]
 if program:
     cases.append(("a silent server", silent))
+cases = [c for c in cases if os.environ.get("SHARE_CASE", "") in c[0]]*int(os.environ.get("SHARE_TIMES", "1"))
 failed = 0
 for i, (name, run) in enumerate(cases):
     with tempfile.TemporaryDirectory() as home:

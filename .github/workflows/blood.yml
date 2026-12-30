@@ -1077,17 +1077,30 @@ jobs:
           [notes]
           path = $root/server
           read only = no
-          # A Mac sends the rights of a new folder in a way that only these modules understand.
-          vfs objects = catia fruit streams_xattr
+          include = $root/rights.conf
           CONF
+          : > "$root/rights.conf"
           printf 'notes-only\nnotes-only\n' | sudo "$(brew --prefix samba)/bin/smbpasswd" -c "$root/smb.conf" -s -a "$USER"
           # Without root the server acts as this user and changes no identity, which macOS refuses.
           sudo chown -R "$USER" "$root/s"
-          "$smbd" -D -s "$root/smb.conf"
-          for i in $(seq 40); do nc -z 127.0.0.1 1445 && break; sleep 0.25; done
-          mount_smbfs "//$USER:notes-only@127.0.0.1:1445/notes" "$guard/drive"
-          mount | grep session-proof
-          mkdir "$guard/drive/first" && rmdir "$guard/drive/first" || { ls -lae "$root" "$root/server" "$guard/drive"; tail -40 "$root/s/log"; exit 1; }
+          # A Mac sends the rights of a new folder as an access list. A server that doesn't run as root
+          # can turn that into no rights for anybody, so take the first setting that works.
+          ready=
+          for rights in "nt acl support = no" "vfs objects = catia fruit streams_xattr" "acl allow execute always = yes"; do
+            echo "$rights" > "$root/rights.conf"
+            "$smbd" -D -s "$root/smb.conf"
+            for i in $(seq 40); do nc -z 127.0.0.1 1445 && break; sleep 0.25; done
+            mount_smbfs "//$USER:notes-only@127.0.0.1:1445/notes" "$guard/drive"
+            mount | grep session-proof
+            if mkdir "$guard/drive/first" && echo word > "$guard/drive/first/note.md" && rm -r "$guard/drive/first"; then ready=1; echo "The share works with: $rights"; break; fi
+            ls -lae "$root/server" "$guard/drive"
+            umount "$guard/drive"
+            pkill -f "$(basename "$smbd")" || true
+            sleep 2
+            chmod -R u+rwx "$root/server"
+            rm -rf "${root:?}/server/first"
+          done
+          [ -n "$ready" ] || { tail -40 "$root/s/log"; exit 1; }
           python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$(basename "$smbd")" || { tail -40 "$root/s/log"; exit 1; }
 
   macos-install:
