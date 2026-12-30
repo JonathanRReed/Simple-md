@@ -15,6 +15,7 @@ static uint64_t host_of(NSWindow *window) { assert(!window); return 1; }
 static NSView *titleStrip(NSWindow *window) { (void)window; return nil; }
 static SmTabs *tabsFor(NSWindow *window) { (void)window; return nil; }
 static NSInteger selected;
+static NSMutableDictionary<NSNumber *,NSMenuItem *> *catalogue;
 static void add(uint32_t kind,int32_t tag,uint64_t host,NSString *text) {
     assert(kind==1 && host==1 && !text);
     selected=tag;
@@ -26,7 +27,10 @@ static NSMenuItem *find_item(NSMenu *menu,int32_t tag) {
         @46:@"Export as PDF…",@47:@"Export as HTML…",@8:@"Decrease Reading Size",@9:@"Increase Reading Size",@48:@"GitHub Style",@97:@"Settings…",
         @194:@"Show Tab Sidebar",@92:@"Left and Right Panes",@193:@"Top and Bottom Panes"};
     if (!names[@(tag)]) return nil;
+    if (!catalogue) catalogue=[NSMutableDictionary new];
+    if (catalogue[@(tag)]) return catalogue[@(tag)];
     NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:names[@(tag)] action:nil keyEquivalent:@""];
+    catalogue[@(tag)]=item;
     item.tag=tag;
     return item;
 }
@@ -127,6 +131,24 @@ int main(int argc,const char *argv[]) {
         key(bar.modes,126,59);
         key(bar.modes,119,51);
         key(bar.modes,115,187);
+        // The desk draws the toolbar before updating the File menu.
+        // A menu opened after loading finishes must see the new commands
+        // even if no other action has caused a redraw.
+        for (NSNumber *ready in @[@NO,@YES,@NO,@YES]) {
+            BOOL readerReady=ready.boolValue;
+            for (NSNumber *tag in @[@46,@47]) catalogue[tag].enabled=readerReady;
+            menuRevision++;
+            for (NSPopUpButton *button in @[bar.reading,bar.layout]) {
+                [button.menu update];
+                for (NSNumber *tag in @[@46,@47]) {
+                    NSMenuItem *item=[button.menu itemWithTag:tag.integerValue];
+                    if (!item || item.enabled!=readerReady)
+                        fprintf(stderr,"tag=%d expected enabled=%d actual=%d present=%d\n",
+                                tag.intValue,readerReady,item.enabled,item!=nil);
+                    assert(item && item.enabled==readerReady);
+                }
+            }
+        }
         choose(bar.reading,8);
         choose(bar.reading,9);
         choose(bar.reading,48);

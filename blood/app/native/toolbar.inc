@@ -133,6 +133,11 @@ __attribute__((visibility("hidden")))
         NSMenuItem *item=[button.menu addItemWithTitle:base.title action:@selector(choose:) keyEquivalent:@""];
         item.tag=command.integerValue;
         item.target=self;
+        // The desk publishes menu state after drawing the toolbar. Track the
+        // actual command even when the document needs no further redraw.
+        // The compact mode picker uses this window's writable state instead.
+        if (commands!=_commands)
+            [item bind:NSEnabledBinding toObject:base withKeyPath:@"enabled" options:nil];
     }
     [self addSubview:button];
     return button;
@@ -265,7 +270,6 @@ void sm_toolbar(uint64_t host,uint32_t mode,uint32_t writable,uint32_t ready) {
                 for (NSMenuItem *item in button.itemArray) {
                     if (!item.tag) continue;
                     NSMenuItem *base=find_item(NSApp.mainMenu,(int32_t)item.tag);
-                    if (item.enabled!=base.enabled) item.enabled=base.enabled;
                     if (![item.title isEqual:base.title]) item.title=base.title;
                     if (item.state!=base.state) item.state=base.state;
                 }
