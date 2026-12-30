@@ -533,7 +533,7 @@ def test_encrypted_and_compressed(exe: Path) -> bool:
         assert attributes(kept) & FILE_ATTRIBUTE_ENCRYPTED
         advapi32.EncryptionDisable.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
         assert advapi32.EncryptionDisable(str(closed), True), ctypes.get_last_error()
-        rc, log = drive_app(exe, root, f"open {kept}\nmenu 51\ntype new-\nmenu 52\nmenu 7\nsay\n")
+        rc, log = drive_app(exe, root, f"open {kept}\nmenu 51\ntype new-\nmenu 52\nsay\n")
         assert rc == 0, log
         text = kept.read_bytes()
         assert text == b"new-secret" or (text == b"secret" and "could not encrypt" in log), (text, log)

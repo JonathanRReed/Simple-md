@@ -612,9 +612,11 @@ priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
 }
 
 test "an encrypted note stays encrypted, and a refusal stops the save before any text" {
-    let m = std.sync.Shared.new_mutex(DriveFs { files: [DriveFile { name: "C:/note.md", bytes: std.bytes.of_str("secret").to_vec(), inode: 3, encrypted: true }] })
+    let m = std.sync.Shared.new_mutex(DriveFs {})
     defer std.sync.Shared.release_mutex(move m)
     provide { DriveDisk(m) } {
+        create_bytes("C:/note.md", b"secret")?
+        std.sync.Shared.with_mutex(m) { mut f => f.files[0].encrypted = true }
         let d = text.Document.open(std.bytes.of_str("secret two"), text.Options {})?
         defer d.close()
         let shot = d.snapshot()
