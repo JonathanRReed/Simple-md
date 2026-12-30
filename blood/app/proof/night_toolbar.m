@@ -23,7 +23,7 @@ static void add(uint32_t kind,int32_t tag,uint64_t host,NSString *text) {
 static NSMenuItem *find_item(NSMenu *menu,int32_t tag) {
     (void)menu;
     NSDictionary *names=@{@187:@"Read",@59:@"Live Preview",@84:@"Side by Side",@51:@"Source",
-        @8:@"Decrease Reading Size",@9:@"Increase Reading Size",@48:@"GitHub Style",@97:@"Settings…",
+        @46:@"Export as PDF…",@47:@"Export as HTML…",@8:@"Decrease Reading Size",@9:@"Increase Reading Size",@48:@"GitHub Style",@97:@"Settings…",
         @194:@"Show Tab Sidebar",@92:@"Left and Right Panes",@193:@"Top and Bottom Panes"};
     if (!names[@(tag)]) return nil;
     NSMenuItem *item=[[NSMenuItem alloc] initWithTitle:names[@(tag)] action:nil keyEquivalent:@""];
@@ -100,6 +100,10 @@ int main(int argc,const char *argv[]) {
             assert(bar.compact.hidden==(width>679) && bar.modes.hidden==(width<=679));
             assert(bar.reading.hidden==(width<=514) && !bar.layout.hidden);
             assert(NSHeight(bar.frame)==28 && NSMaxX(bar.frame)==width-8 && NSMinX(bar.frame)>80);
+            for (NSNumber *tag in @[@46,@47]) {
+                assert([bar.layout.menu itemWithTag:tag.intValue].hidden==!bar.reading.hidden);
+                choose(bar.reading.hidden ? bar.layout : bar.reading,tag.intValue);
+            }
             NSRect active=bar.compact.hidden ? bar.modes.frame : bar.compact.frame;
             assert(!NSIntersectsRect(active,bar.layout.frame));
             assert(!NSIntersectsRect(bar.folder.frame,bar.layout.frame) && NSMaxX(bar.folder.frame)==NSWidth(bar.bounds));

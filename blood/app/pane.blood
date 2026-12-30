@@ -462,6 +462,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     if p.picker.kind==TAB_LIST && drag.target!=0 && drag.target!=drag.source {
         p.stage.quad(plain(box(8.0,drag.edge-1.0,p.left()-16.0,2.0),all,page.solid(p.theme.link,255),0,1.0),true)
     }
+    p.panel_motion()
     let _ = p.stage.show(p.host, flags)
     p.stage.tidy()
     p.dirty = false

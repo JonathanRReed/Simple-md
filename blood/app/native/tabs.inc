@@ -11,6 +11,9 @@
 @property NSMutableArray<SmTab *> *tabs;
 @property NSUInteger count, selected, pins, hover, pressed;
 @property CGFloat offset;
+@property NSRect previousMarker;
+@property NSTimeInterval markerStart;
+@property NSTimer *markerTimer;
 @property uint64_t focus;
 @property NSPoint start;
 @property BOOL dragging, after, highContrast, overClose;
@@ -131,6 +134,44 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
     NSRect lane = i<self.pins ? self.bounds : NSMakeRect(self.leading,0,self.lane,28);
     return NSIntersectionRect([self tabRect:i],lane);
 }
+// Only the fill travels. Keyboard focus, accessibility and mouse targets
+// switch documents immediately, even on a second press during the glide.
+- (NSTimeInterval)markerTime { return NSProcessInfo.processInfo.systemUptime; }
+- (BOOL)reduceMotion { return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; }
+- (void)stopMarker {
+    [_markerTimer invalidate];
+    _markerTimer=nil;
+    _previousMarker=NSZeroRect;
+}
+- (NSRect)marker {
+    NSRect goal=self.selected<self.count ? [self visibleTab:self.selected] : NSZeroRect;
+    if (!_markerTimer) return goal;
+    CGFloat left=1-([self markerTime]-_markerStart)/0.160;
+    if (left<=0 || [self reduceMotion] || NSIsEmptyRect(goal)) {
+        [self stopMarker];
+        return goal;
+    }
+    CGFloat mix=left*left*left;
+    goal.origin.x+=mix*(NSMinX(_previousMarker)-NSMinX(goal));
+    goal.size.width+=mix*(NSWidth(_previousMarker)-NSWidth(goal));
+    return goal;
+}
+- (void)moveMarker {
+    if (NSIsEmptyRect(_previousMarker) || _markerTimer || self.selected>=self.count) return;
+    if (NSEqualRects(_previousMarker,[self visibleTab:self.selected]) || [self reduceMotion]) {
+        [self stopMarker];
+        return;
+    }
+    _markerStart=[self markerTime];
+    __weak SmTabs *bar=self;
+    _markerTimer=[NSTimer timerWithTimeInterval:1./60 repeats:YES block:^(NSTimer *timer) {
+        SmTabs *view=bar;
+        if (!view || !view.window || view.hidden) { [timer invalidate]; [view stopMarker]; return; }
+        [view marker];
+        view.needsDisplay=YES;
+    }];
+    [NSRunLoop.mainRunLoop addTimer:_markerTimer forMode:NSRunLoopCommonModes];
+}
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor]; }
 - (void)reveal {
     NSUInteger i = self.selected;
@@ -148,6 +189,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
     add(1,35,host_of(self.window),nil);
 }
 - (void)setFrameSize:(NSSize)size {
+    [self stopMarker];
     [super setFrameSize:size];
     if (size.width>=440 && !self.search) {
         self.search=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"magnifyingglass" accessibilityDescription:nil]
@@ -193,6 +235,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
 - (void)mouseExited:(NSEvent *)e { (void)e; [self clearHover]; }
 - (void)scrollWheel:(NSEvent *)e {
     if (e.modifierFlags & NSEventModifierFlagControl) return;
+    [self stopMarker];
     CGFloat delta = fabs(e.scrollingDeltaX)>fabs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY;
     self.offset=MIN(self.limit,MAX(0,self.offset-delta*(e.hasPreciseScrollingDeltas ? 1 : 28)));
     [self clearHover];
@@ -232,7 +275,7 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
     self.needsDisplay=YES;
 }
 - (void)viewWillMoveToWindow:(NSWindow *)next {
-    if (!next) [self endDrag];
+    if (!next) { [self endDrag]; [self stopMarker]; }
     [super viewWillMoveToWindow:next];
 }
 - (BOOL)cancelDrag:(NSEvent *)key {
@@ -304,6 +347,12 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
                             NSParagraphStyleAttributeName:style};
     [NSGraphicsContext saveGraphicsState];
     NSRectClip(NSMakeRect(0,0,self.available,28));
+    NSRect marker=[self marker];
+    if (!NSIsEmptyRect(marker)) {
+        CGFloat tint=self.selected<self.tabs.count && self.pressed==self.tabs[self.selected].number ? 0.16 : 0.10;
+        [[self.paper blendedColorWithFraction:tint ofColor:self.ink] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(marker,2,1) xRadius:8 yRadius:8] fill];
+    }
     for (NSUInteger i=0;i<self.tabs.count;i++) {
         SmTab *tab = self.tabs[i];
         NSRect r = [self tabRect:i], visible = [self visibleTab:i];
@@ -311,8 +360,8 @@ static NSString *fileCaption(SmTabs *bar, SmTab *tab, NSString *folder, NSString
         if (NSIsEmptyRect(visible)) continue;
         [NSGraphicsContext saveGraphicsState];
         NSRectClip(visible);
-        if (i==self.selected || i==self.hover) {
-            CGFloat tint=self.pressed==tab.number ? 0.16 : i==self.selected ? 0.10 : 0.05;
+        if (i!=self.selected && i==self.hover) {
+            CGFloat tint=self.pressed==tab.number ? 0.16 : 0.05;
             [[self.paper blendedColorWithFraction:tint ofColor:self.ink] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(r,2,1) xRadius:8 yRadius:8] fill];
         }
@@ -388,6 +437,12 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
             bar.hover = NSNotFound;
             objc_setAssociatedObject(w,&TabsKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
+        if (!(sidebar&4) || (sidebar&1) || bar.count!=count || bar.hidden) [bar stopMarker];
+        else if (bar.selected<bar.tabs.count && bar.tabs[bar.selected].number!=selected) {
+            NSRect current=[bar marker];
+            [bar stopMarker];
+            bar.previousMarker=current;
+        }
         if (bar.count!=count && bar.hover!=NSNotFound) [bar clearHover];
         bar.tabs = [NSMutableArray new];
         bar.pins = 0;
@@ -444,6 +499,7 @@ void sm_tab(uint64_t host, uint64_t number, const uint8_t *path, size_t n, uint3
             }
         }
         [bar reveal];
+        [bar moveMarker];
     }
 }
 

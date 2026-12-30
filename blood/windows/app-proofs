@@ -8,7 +8,7 @@ inventory() {
 cli_export export_details github_writing github_articles image_budget
 daily_static daily_formulas daily_mdx mdx_writing daily_web panel_matrix
 night_clip night_desktop night_edit typed_again night_ex night_find night_fonts night_format night_launch
-night_motion night_navigation night_offer night_quick night_screen night_side night_source
+night_motion panel_reveal night_navigation night_offer night_quick night_screen night_side night_source
 night_spelling night_tabs night_tracks night_vim night_vim_keys
 NAMES
     } | tr ' ' '\n' | awk 'NF && $1 != "printed" && !seen[$1]++'

@@ -25,6 +25,11 @@ with tempfile.TemporaryDirectory() as tmp:
             for t in [0,duration//4,duration//2,3*duration//4,duration]:
                 clock(start+t)
                 actions.append("motion-frame "+name)
+                if name=="split" and t==50:
+                    # The clock stays frozen until the keystroke and undo land.
+                    original=body.replace(" ","␠").replace("\n","␊")
+                    actions.extend(["writing-select 0 0","type Q","source-bytes Q"+original,
+                                    "menu 54","source-bytes "+original])
         clock(0)
         actions+=["info-has Open Quickly…","welcome-action quick","click"]
         sample("open",0,120)

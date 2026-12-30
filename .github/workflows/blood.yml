@@ -1004,6 +1004,45 @@ jobs:
           retention-days: 5
           path: blood/build/darwin-proofs
 
+  macos-windows:
+    name: macOS window and menu checks
+    if: github.ref == 'refs/heads/blood'
+    needs: macos-build
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download macOS build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-macos-arm64
+          path: blood/build
+      - name: Install macOS proof tools
+        run: |
+          brew install poppler imagemagick
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow pymupdf
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Exercise native windows in the downloaded build
+        working-directory: blood
+        env:
+          BLOOD_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/window-results
+          tar -xzf build/simplemd-blood-macos-arm64.tar.gz -C build
+          python3 -Bu app/proof/real_windows.py 2>&1 | tee build/window-results/run.log
+      - name: Keep window pictures and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-windows
+          retention-days: 5
+          if-no-files-found: warn
+          path: blood/build/window-results
+
   macos-callers:
     name: Repeated Mac terminal checks
     if: github.event_name == 'workflow_dispatch' && inputs.repeat_callers

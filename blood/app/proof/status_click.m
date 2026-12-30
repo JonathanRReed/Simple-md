@@ -3,6 +3,8 @@
 #import <AppKit/AppKit.h>
 #include <assert.h>
 #include <unistd.h>
+#include <stdatomic.h>
+static atomic_bool attached;
 
 @interface Document : NSObject
 @property BOOL visible, document;
@@ -91,7 +93,9 @@ int main(void) {
         desktop=[Desktop new];
         button=[Button new];
         target=[SmTarget new];
+        assert(!atomic_load(&attached));
         sm_background(1);
+        assert(atomic_load(&attached));
         assert(desktop.policy==NSApplicationActivationPolicyAccessory);
         sm_background(0);
         assert(desktop.policy==NSApplicationActivationPolicyRegular);

@@ -40,8 +40,12 @@ static void add(int kind,int tag,uint64_t host,NSString *text) {
 @implementation Mouse
 @end
 @interface Detached : SmTabs
+@property NSTimeInterval now;
+@property BOOL reduced;
 @end
 @implementation Detached
+- (NSTimeInterval)markerTime { return self.now; }
+- (BOOL)reduceMotion { return self.reduced; }
 - (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)v { (void)v;return p; }
 @end
 // A folder may share a long prefix with its neighbours. Read the actual
@@ -231,6 +235,50 @@ static void accessibility(void) {
     owner=nil;
 }
 
+// Exercise the same two-phase updates that Blood sends. At y=3 the
+// indicator is the only ink for these empty, unedited labels.
+static void selectTab(NSUInteger number,BOOL enabled) {
+    sm_tabs(1,3,number,0xffffff,0,enabled ? 4 : 0);
+    for (NSUInteger i=1;i<=3;i++) sm_tab(1,i,(const uint8_t *)"",0,0,NULL,0);
+}
+static void markerFrames(void) {
+    owner=[TabWindow new];
+    Detached *bar=[[Detached alloc] initWithFrame:NSMakeRect(0,0,380,28)];
+    NSView *parent=[[NSView alloc] initWithFrame:bar.bounds];
+    [parent addSubview:bar];
+    objc_setAssociatedObject(owner,&TabsKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    bar.hover=NSNotFound;
+    selectTab(1,YES);
+    selectTab(3,YES);
+    assert(bar.selected==2 && bar.accessibilityValue==bar.tabs[2]);
+    CGFloat last=-1;
+    for (NSNumber *ms in @[@0,@40,@80,@120,@160]) {
+        bar.now=ms.doubleValue/1000;
+        NSData *pixels=paint(bar);
+        CGFloat x=NSMinX([bar marker]);
+        assert(x>last && (ms.integerValue==160)==(bar.markerTimer==nil));
+        const uint8_t *row=(const uint8_t *)pixels.bytes+6*760*4;
+        int left=0;
+        while (left<696 && row[4*left]>240) left++;
+        assert(fabs(left*.5-x)<10);
+        last=x;
+    }
+    assert(last==NSMinX([bar tabRect:2]));
+    selectTab(1,YES);
+    bar.now=.20;
+    NSRect midway=[bar marker];
+    selectTab(2,YES);
+    assert(bar.selected==1 && NSEqualRects([bar marker],midway));
+    bar.reduced=YES;
+    assert(NSEqualRects([bar marker],[bar tabRect:1]) && !bar.markerTimer);
+    selectTab(3,YES);
+    assert(!bar.markerTimer && NSEqualRects([bar marker],[bar tabRect:2]));
+    bar.reduced=NO;
+    selectTab(1,NO);
+    assert(!bar.markerTimer && NSEqualRects([bar marker],[bar tabRect:0]));
+    owner=nil;
+}
+
 int main(void) {
     @autoreleasepool {
         (void)titleHeight;
@@ -275,6 +323,7 @@ int main(void) {
         }
         middleClick(bar,mouse);
         accessibility();
+        markerFrames();
         targets(bar,mouse);
         ordinaryNames(bar);
         captions(bar);
