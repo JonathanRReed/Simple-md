@@ -9,18 +9,38 @@ fn notice_ms(words:str,action:bool) -> u64 {
     std.num.clamp(units*60,if action { 5000u64 } else { 2200u64 },12000u64)
 }
 
-pub fn Pane.tell(mut p: Pane, words: str) needs { ui.WindowHost } {
+@derive(Copy, Eq)
+pub enum NoticeKind { Quiet, Routine, Conflict, WordsTaken, SaveFailed, RecoveryFailed }
+
+fn NoticeKind.priority(kind: NoticeKind) -> u32 {
+    match kind {
+        .Conflict | .WordsTaken | .SaveFailed | .RecoveryFailed => 1
+        .Quiet | .Routine => 0
+    }
+}
+
+// Keep the words with their priority. A second notice in the same round can
+// replace the visible toast before the host gets a chance to speak the first.
+fn Pane.speak(mut p: Pane, words: str, kind: NoticeKind) {
+    if words=="" || kind==.Quiet { return }
+    for (text,prior) in p.speech { if text==words && prior==kind { return } }
+    p.speech.push((words.clone(),kind))
+}
+
+fn Pane.take_speech(mut p: Pane, visible: bool) -> Vec<(str,NoticeKind)> {
+    let pending=std.mem.take(mut p.speech)
+    if visible && !p.closing { pending } else { [] }
+}
+
+pub fn Pane.tell(mut p: Pane, words: str, kind: NoticeKind = .Routine, action: bool = false) needs { ui.WindowHost } {
     p.toast = words.clone()
-    p.announce=true
-    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,false)*1_000_000
+    p.speak(words,kind)
+    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,action)*1_000_000
     p.dirty = true
 }
 
-pub fn Pane.tell_action(mut p: Pane, words: str) needs { ui.WindowHost } {
-    p.toast = words.clone()
-    p.announce=true
-    p.toast_until = ui.WindowHost.now_ns() + notice_ms(words,true)*1_000_000
-    p.dirty = true
+pub fn Pane.tell_action(mut p: Pane, words: str, kind: NoticeKind = .Routine) needs { ui.WindowHost } {
+    p.tell(words,kind,true)
 }
 
 /// Shows a document that came from a worker. `same` says that the text was there already.

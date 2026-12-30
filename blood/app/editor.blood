@@ -63,6 +63,7 @@ struct Editor {
     extra: Extra = Extra {}
     at: Option<u64> = .None
     status: str = ""
+    status_kind: NoticeKind = .Routine
     drag: bool = false
     toggle: i32 = 0
     styled: text.Selection = text.Selection {}
@@ -164,7 +165,7 @@ priv fn Pane.protect_stream(mut p: Pane, mut o: Office, mut papers: Vec<Paper>) 
     let failed: Option<store.Problem> = .None
     p.keep_stream(o, mut papers) catch { e => failed = .Some(e) }
     if failed is .Some(e) {
-        p.tell("${session.reason(e)} This text has no recovery copy. Close again to discard it.")
+        p.tell("${session.reason(e)} This text has no recovery copy. Close again to discard it.",.RecoveryFailed)
         p.closing = false
         o.quitting = false
         o.close_queue.clear()
@@ -255,29 +256,44 @@ fn worth_telling(n: store.Notice) -> bool {
     known != (store.Notice {})
 }
 
+fn Pane.set_status(mut p: Pane, words: str, kind: NoticeKind) {
+    if words == p.editor.status && kind == p.editor.status_kind { return }
+    // Typing changes the draft excerpt in the same unresolved conflict.
+    if kind!=.Conflict || p.editor.status_kind!=.Conflict { p.speak(words,kind) }
+    p.editor.status_kind=kind
+    p.editor.status=words.clone()
+    p.dirty=true
+}
+
 fn status(s: session.Session, io: session.Workers, now: u64) -> str {
-    if s.log_error == .Some(.DraftLimit) { return session.reason(.DraftLimit) }
+    editor_notice(s,io,now).0
+}
+
+// Quiet progress states are hidden in the normal editor. Preserve the status
+// text for Vim, without reading "Editing" after every save.
+fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,NoticeKind) {
+    if s.log_error == .Some(.DraftLimit) { return (session.reason(.DraftLimit),.RecoveryFailed) }
     // This one stays as long as the note is open, so it may not hide a missing file or a failed save.
     let bare = s.log_error == .Some(.NotEncrypted)
-    if !bare && s.log_error is .Some(_) { return "Recovery failed. Save your changes now." }
-    if s.missing { return "File missing. Choose Recreate Missing File or Save As in File." }
+    if !bare && s.log_error is .Some(_) { return ("Recovery failed. Save your changes now.",.RecoveryFailed) }
+    if s.missing { return ("File missing. Choose Recreate Missing File or Save As in File.",if s.failure.is_some() { .SaveFailed } else { .Routine }) }
     if s.incoming is .Some(file) {
         let draft = source_string(s.text(), 0, 48).replace("\n", " ")
         let disk = std.text.from_utf8_lossy(file.bytes.view_of()[0..std.num.min(file.bytes.len(),48)]).replace("\n", " ")
-        return "Draft: $draft    Disk: $disk    File > Compare Versions"
+        return ("Draft: $draft    Disk: $disk    File > Compare Versions",.Conflict)
     }
-    if s.moved_unsynced { return "Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify." }
-    if s.failure is .Some(e) { return "${session.reason(e)}  ${shortcut_label("⌘S")} to retry." }
-    if s.read_only() { return session.reason(.ReadOnly) }
-    if !bare && s.pending(io) > 0 { return "Writing recovery draft…" }
+    if s.moved_unsynced { return ("Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify.",.SaveFailed) }
+    if s.failure is .Some(e) { return ("${session.reason(e)}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
+    if s.read_only() { return (session.reason(.ReadOnly),.Routine) }
+    if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
     match s.state(now) {
-        .Slow => "Still saving. Choose Stop Waiting or Save As in File."
-        .Saving => "Saving…"
-        .Editing => if bare { session.NO_COPY } else { "Editing" }
+        .Slow => ("Still saving. Choose Stop Waiting or Save As in File.",.Routine)
+        .Saving => ("Saving…",.Routine)
+        .Editing => if bare { (session.NO_COPY,.RecoveryFailed) } else { ("Editing",.Quiet) }
         // The notice is about the last save, so newer unsaved words come first.
-        _ => if s.path.is_empty() { "Untitled" }
-            else if worth_telling(s.notice) { "Saved, but some permissions, tags or file details could not be copied." }
-            else { "Saved" }
+        _ => if s.path.is_empty() { ("Untitled",.Routine) }
+            else if worth_telling(s.notice) { ("Saved, but some permissions, tags or file details could not be copied.",.Routine) }
+            else { ("Saved",.Quiet) }
     }
 }
 
@@ -353,7 +369,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         if s.duplicate != "" { copies.push((p.host, std.mem.take(mut s.duplicate))) }
         papers[i].writing.push_linear(move s)
         if !p.closing && !papers[i].io.stopped() {
-            papers[i].io.dispatch_at(pool,papers[i].writing[0],now,p.editor.closing) catch { e => { p.tell(session.reason(e)); d.office.quitting = false } }
+            papers[i].io.dispatch_at(pool,papers[i].writing[0],now,p.editor.closing) catch { e => { p.tell(session.reason(e),.RecoveryFailed); d.office.quitting = false } }
         }
     }
     if !d.office.quitting {
@@ -376,17 +392,17 @@ fn Pane.run_save_command(mut p: Pane, mut s: session.Session, io: session.Worker
     needs { ui.WindowHost, Mac, page.Shaper, store.Disk } {
     if p.editor.marked.at != ui.MAC_NONE { p.tell("Finish composing first."); return false }
     if tag == SAVE && s.path != "" && p.editor.authorized && !s.failed_destination() {
-        if s.incoming is .Some(_) { p.tell("Choose which version to keep in File."); return false }
+        if s.incoming is .Some(_) { p.tell("Choose which version to keep in File.",.Conflict); return false }
         return s.save(io,now,"")
     }
     if tag == SAVE && s.path == "" && p.draft_path != "" {
         if !allowed(o, p.draft_path) { p.tell("Choose a file in the editing folder."); return false }
         let real_parent = page.Shaper.real_folder(folder_of(p.draft_path))
         if real_parent == "" || (p.draft_dir != "" && real_parent != p.draft_dir) {
-            p.tell("The destination folder changed. Use Save As.")
+            p.tell("The destination folder changed. Use Save As.",.SaveFailed)
             return false
         }
-        if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first."); return false }
+        if !s.save(io, now, p.draft_path.clone()) { p.tell("Resolve the current file change first.",.Conflict); return false }
         return true
     }
     let folder_hint = if p.draft_path != "" { p.draft_path.clone() } else { s.path.clone() }
@@ -404,7 +420,7 @@ fn Pane.run_save_command(mut p: Pane, mut s: session.Session, io: session.Worker
             if s.incoming is .Some(_) || s.missing || !p.editor.authorized { p.tell("Choose a different file."); return false }
             return s.save(io,now,"")
         }
-        let target = store.open(path) catch { e => { p.tell(session.reason(e)); return false } }
+        let target = store.open(path) catch { e => { p.tell(session.reason(e),.SaveFailed); return false } }
         if target.id.links != 1 || !allowed(o,target.resolved) || target.path != target.resolved {
             p.tell("Choose an unlinked file in the editing folder.")
             return false
@@ -413,7 +429,7 @@ fn Pane.run_save_command(mut p: Pane, mut s: session.Session, io: session.Worker
         if !o.headless && Mac.confirm_replace(path,target.bytes.len()) == 0 { p.tell("Choose a different name or confirm replacement."); return false }
         request.approved = .Some(move target)
     }
-    if !s.request(io,now,move request) { p.tell("Resolve the current file change first."); return false }
+    if !s.request(io,now,move request) { p.tell("Resolve the current file change first.",.Conflict); return false }
     true
 }
 
@@ -540,13 +556,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             let old = s.snapshot()
             defer old.close()
             let u = s.choose(tag == ACCEPT, now) catch { e => {
-                p.tell(session.reason(e))
+                p.tell(session.reason(e),if e is .Conflict(_) { .Conflict } else { .Routine })
                 if tag == ACCEPT { let _ = s.check_disk(io) }
                 continue
             } }
             if u is .Some(update) { p.changed(s, old.text(), update) }
             // The file got newer text meanwhile. It is on the page now, and the question stays.
-            if s.incoming is .Some(newer) { p.tell(session.reason(.Conflict(newer.path.clone()))) }
+            if s.incoming is .Some(newer) { p.tell(session.reason(.Conflict(newer.path.clone())),.Conflict) }
             else if tag == KEEP { let _ = s.save(io, now, "") }
         }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
@@ -589,7 +605,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         p.suggested_folder = ""
         p.draft_path = ""
         p.draft_dir = ""
-        if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.") }
+        if s.moved_unsynced { p.tell("Moved to ${name_of(s.path)}, but the folder could not be synced to disk.",.SaveFailed) }
         if s.path.starts_with("/") { o.last_folder = folder_of(s.path) }
         if p.page.room.folder != folder_of(s.path) {
             p.page.room.folder = folder_of(s.path)
@@ -621,10 +637,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         let old = s.snapshot()
         defer old.close()
         let place = p.page.reading()
-        let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e)); .None } }
+        let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e),if e is .Conflict(_) { .Conflict } else { .Routine }); .None } }
         if update is .Some(u) {
             p.changed(s, old.text(), u)
-            if s.words_taken() { p.tell_action(WORDS_TAKEN) }
+            if s.words_taken() { p.tell_action(WORDS_TAKEN,.WordsTaken) }
             if p.editor.client == 0 {
                 p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree()))
                 if p.changes.span is .Some(_) {
@@ -667,8 +683,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
-    let words = if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { "" } else { status(s, io, now) }
-    if words != p.editor.status { p.editor.status = words; p.dirty = true }
+    if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { p.set_status("",.Routine) }
+    else {
+        let (words,kind)=editor_notice(s,io,now)
+        p.set_status(words,kind)
+    }
     if p.closing || p.editor.closing {
         if p.editor.waiting && !s.only_checking(now) {
             o.quitting = false
@@ -690,7 +709,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if s.incoming is .Some(_) && !o.headless {
                 p.editor.commands.push(COMPARE)
             } else if s.failure is .Some(e) {
-                p.tell(session.reason(e))
+                p.tell(session.reason(e),.SaveFailed)
                 if !o.headless {
                     let rev = s.rev()
                     let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
@@ -771,7 +790,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                     }
                 }
                 if !retired {
-                    p.tell(if discard is .Some(_) { "Could not delete recovery draft: ${session.reason(e)}" } else { session.reason(e) })
+                    p.tell(if discard is .Some(_) { "Could not delete recovery draft: ${session.reason(e)}" } else { session.reason(e) },if discard.is_none() { .RecoveryFailed } else { .Routine })
                     p.closing = false
                     p.editor.closing = false
                     o.quitting = false
@@ -844,7 +863,7 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
             let id = d.open_window(0)
             if d.pane_of(id,0) is .Some(i) {
                 d.panes[i].words = ("Could not open the recovery folder. Unsaved drafts may be in it.",dir.clone())
-                d.panes[i].tell("Could not open the recovery folder: $dir")
+                d.panes[i].tell("Could not open the recovery folder: $dir",.RecoveryFailed)
             }
         }
         return

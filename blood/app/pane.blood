@@ -108,7 +108,7 @@ pub struct Pane {
     note: NotePopup = NotePopup {}
     pub hover: str
     pub toast: str
-    announce:bool=false
+    speech: Vec<(str,NoticeKind)> = []
     pub toast_until: u64
     pub copied_until: u64
     /// When to look at the file again, 0 for never.

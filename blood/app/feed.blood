@@ -124,11 +124,12 @@ fn Desk.poll_feed(mut d: Desk, mut papers: Vec<Paper>) needs { Mac,ui.WindowHost
         d.panes[k].locked = false
         d.panes[k].tab_changed = true
         d.panes[k].dirty = true
+        let kind:NoticeKind=.Routine
         let told=if moved { "The stream stopped here." } else { f.error.clone() }
         if d.panes[k].stdin_recoverable {
-            d.panes[k].keep_stream(d.office,mut papers) catch { e => told="${session.reason(e)} This text has no recovery copy." }
+            d.panes[k].keep_stream(d.office,mut papers) catch { e => { kind=.RecoveryFailed; told="${session.reason(e)} This text has no recovery copy." } }
         }
-        if told!="" { d.panes[k].tell(told) }
+        if told!="" { d.panes[k].tell(told,kind) }
     }
     d.office.feed=move f
 }

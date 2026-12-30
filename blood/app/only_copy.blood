@@ -41,7 +41,7 @@ fn Desk.keep_copies(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> 
             } else if c.waiting == 0 { c.retry_at = 0; c.delay = 1000 }
         }
         if first && problem is .Some(e) && d.pane_of(id,0) is .Some(k) {
-            d.panes[k].tell(if e == .NotEncrypted { session.NO_COPY } else { "${session.reason(e)} This text has no recovery copy." })
+            d.panes[k].tell(if e == .NotEncrypted { session.NO_COPY } else { "${session.reason(e)} This text has no recovery copy." },.RecoveryFailed)
         }
     }
     let wait = IDLE

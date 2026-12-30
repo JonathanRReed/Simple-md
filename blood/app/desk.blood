@@ -357,7 +357,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
     }
     if n.copied {
         p.copying = false
-        if n.error is .Some(e) { p.tell(session.reason(e)) }
+        if n.error is .Some(e) { p.tell(session.reason(e),.SaveFailed) }
         else if n.turn == p.turn && n.path == p.path { p.check_at = 1 }
         else { o.last_folder = folder_of(n.path); p.tell("Saved ${name_of(n.path)}.") }
         n.close()
@@ -399,9 +399,9 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             p.tab_changed = true
             if p.selected { Mac.title(p.host, p.summary.title_of(name_of(p.path)), p.path) }
             Mac.watch(p.id.to_i32(), p.path)
-            if n.moved_unsynced { p.tell("Moved to ${name_of(n.path)}, but the folder could not be synced to disk.") }
+            if n.moved_unsynced { p.tell("Moved to ${name_of(n.path)}, but the folder could not be synced to disk.",.SaveFailed) }
         } else if n.error is .Some(e) {
-            p.tell(session.reason(e))
+            p.tell(session.reason(e),.SaveFailed)
         }
         n.close()
         return false
@@ -462,7 +462,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             if p.ready && why == .Missing {
                 p.missing = true
                 if p.identity is .Some(id) && p.moved_to(o,id) != "" { p.check_at = 1 }
-                p.editor.status = "File missing. Choose Recreate Missing File or Save As in File."
+                p.set_status("File missing. Choose Recreate Missing File or Save As in File.",.Routine)
                 p.dirty = true
             }
             if why == .Same {
@@ -558,11 +558,11 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     if p.following { p.jump(true) }
                     p.part = part
                     if o.logs != "" {
-                        p.editor.status = if part { "Read only while loading" }
+                        p.set_status(if part { "Read only while loading" }
                             else if p.damaged { "Read only. This file is not UTF-8." }
                             else if id.writable == 0 || id.links != 1 { "Read only. Check write access and links." }
                             else if !p.editor.authorized { "Read only. Use Open to edit this file." }
-                            else { "" }
+                            else { "" },.Routine)
                     }
                     p.missing = false
                     p.resolved = resolved
@@ -1254,12 +1254,6 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             }
             p.changes_seen_since = 0
         }
-        if p.announce {
-            p.announce=false
-            if visible && !d.office.headless && !d.office.testing && p.toast!="" {
-                Mac.announce(p.host,p.toast,0)
-            }
-        }
         if p.hold_loading && (!p.checking || p.ready || p.words.0 != "" || p.picker.kind != 0 || p.toast != "" || p.outline.open || (p.opening_since != 0 && now.saturating_sub(p.opening_since) >= 32_000_000)) {
             p.hold_loading = false
         }
@@ -1299,6 +1293,11 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                 } else { let _ = jobs.send(.Decode { pane: p.id, path: w.path.clone(), w: w.w, h: w.h }) }
             }
             if !moving { busy = true }
+        }
+        // The first frame makes the native window visible and publishes its provider.
+        if !p.speech.is_empty() {
+            let pending=p.take_speech(visible && !d.office.headless && !d.office.testing)
+            for (words,kind) in pending { Mac.announce(p.host,words,kind.priority()) }
         }
         if busy { wait = 0 }
         if loading && p.opening_since != 0 {

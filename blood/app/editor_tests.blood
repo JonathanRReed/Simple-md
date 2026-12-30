@@ -8,6 +8,7 @@ fn after_a_lossy_save(mut s: session.Session, w: session.Workers) needs { store.
     // A disk that never answers must be named, whatever the last save lost.
     assert s.save(w,4,"")
     assert status(s,w,5) == "Saving…"
+    assert editor_notice(s,w,5).1.priority()==0
     assert status(s,w,60_000).starts_with("Still saving")
 }
 
@@ -54,8 +55,10 @@ test "the missing recovery copy is told while words are unsaved, and hides nothi
         assert status(s,w,1) == "Saved"
         let _ = s.insert("mine ",.Typing,2)?
         assert status(s,w,3) == session.NO_COPY
+        assert editor_notice(s,w,3).1==.RecoveryFailed && editor_notice(s,w,3).1.priority()==1
         s.failure = .Some(.NotEncrypted)
         assert status(s,w,3).starts_with(session.reason(.NotEncrypted))
+        assert editor_notice(s,w,3).1==.SaveFailed && editor_notice(s,w,3).1.priority()==1
         s.missing = true
         assert status(s,w,3).starts_with("File missing")
     }
