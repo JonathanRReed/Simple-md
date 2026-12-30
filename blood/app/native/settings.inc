@@ -549,7 +549,8 @@ uint64_t sm_config_target(const uint8_t *path, size_t n, uint8_t *out, size_t ca
     }
 }
 
-uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
+// 0 asks before closing, 1 before reverting, 2 before moving, 3 before sharing.
+uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t kind) {
     @autoreleasepool {
         if (testBoard) {
             NSArray *answers = [panelPath componentsSeparatedByString:@" "];
@@ -559,11 +560,17 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
         }
         NSAlert *alert = [NSAlert new];
         NSString *name = n ? text_of(path,n).lastPathComponent : @"Untitled";
-        if (revert) {
+        if (kind == 1) {
             alert.messageText = [NSString stringWithFormat:@"Revert “%@” to the version on disk?",name];
             [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
             [alert addButtonWithTitle:@"Revert"];
             return showSheet(alert,current(),nil) == NSAlertSecondButtonReturn ? 2 : 0;
+        }
+        if (kind) {
+            alert.messageText = [NSString stringWithFormat:kind == 2 ? @"Save “%@” before moving?" : @"Save “%@” before sharing?",name];
+            [alert addButtonWithTitle:@"Save"].keyEquivalent = @"\r";
+            [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+            return showSheet(alert,current(),nil) == NSAlertFirstButtonReturn ? 1 : 0;
         }
         alert.messageText = [NSString stringWithFormat:@"Save changes to “%@”?",name];
         alert.informativeText = (n && [text_of(path,n) containsString:@"/"]) ? text_of(path,n) : @"Your changes will be lost if you don’t save them.";

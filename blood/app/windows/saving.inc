@@ -496,18 +496,20 @@ extern "C" u64 sm_save_panel(const u8 *root, size_t n, const u8 *name, size_t m,
     return chosen.size() + (existing ? cap : 0);
 }
 
-extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
+// 0 asks before closing, 1 before reverting, 2 before moving, 3 before sharing.
+extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 kind) {
     if (offscreen) return 0;
     auto p = wide(path, n);
     auto sep = p.find_last_of(L"/\\");
     auto name = p.empty() ? wstring(L"Untitled") : (sep == wstring::npos ? p : p.substr(sep + 1));
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
-    if (revert) {
+    if (kind == 1) {
         wstring msg = L"Revert \u201C" + name + L"\u201D to the version on disk?";
         return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK ? 2 : 0;
     }
     wstring heading = L"Save changes to \u201C" + name + L"\u201D?";
-    wstring detail = (sep != wstring::npos) ? p : L"Your changes will be lost if you don\u2019t save them.";
+    if (kind) heading = L"Save \u201C" + name + (kind == 2 ? L"\u201D before moving?" : L"\u201D before sharing?");
+    wstring detail = kind ? L"" : (sep != wstring::npos) ? p : L"Your changes will be lost if you don\u2019t save them.";
     using TaskDialogIndirectFn = HRESULT(WINAPI *)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
     static HMODULE mod = LoadLibraryW(L"comctl32.dll"); // Stays loaded between questions.
     if (mod) {
@@ -526,7 +528,7 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
             cfg.pszMainIcon = TD_WARNING_ICON;
             cfg.pszMainInstruction = heading.c_str();
             cfg.pszContent = detail.c_str();
-            cfg.cButtons = 2;
+            cfg.cButtons = kind ? 1 : 2;
             cfg.pButtons = buttons;
             cfg.nDefaultButton = 101;
             int pressed = IDCANCEL;
@@ -534,9 +536,9 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
                 return pressed == 101 ? 1 : pressed == 102 ? 2 : 0;
         }
     }
-    wstring msg = heading + L"\n\n" + detail;
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
-    return res == IDYES ? 1 : res == IDNO ? 2 : 0;
+    wstring msg = heading + (kind ? L"" : L"\n\n") + detail;
+    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", (kind ? MB_OKCANCEL : MB_YESNOCANCEL) | MB_ICONWARNING);
+    return res == IDOK || res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }
 
 extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_t m, u32 missing) {

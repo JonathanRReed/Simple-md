@@ -19,6 +19,7 @@ struct Editor {
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
     images:Option<WaitingImages>=.None
+    sharing:Option<Sharing>=.None
     pairs:Vec<AutoPair>=[]
     selection_ink:u32=0
     matched:Option<text.Span>=.None
@@ -319,6 +320,14 @@ fn Office.ask_close(mut o: Office, path: str) -> u32 needs { Mac } {
     match o.close_word() { "save" => 1, "discard" => 2, _ => 0 }
 }
 
+/// Move and Share take the file, so words that only the person may save need an answer first.
+fn Office.save_first(mut o: Office, s: session.Session, before: str) -> bool needs { Mac } {
+    if s.saved() || (o.settings.prefs.autosave && !s.guarded()) { return true }
+    if !o.headless { return Mac.close_choice(s.path,if before == "moving" { 2 } else { 3 }) == 1 }
+    o.headless_close_asked.push("Save \u{201c}${name_of(s.path)}\u{201d} before $before?")
+    o.close_word() == "save"
+}
+
 fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: std.sync.Channel<Job>) -> u64
     needs { ui.WindowHost, ui.MacTextHost, Mac, store.Disk, page.Shaper, std.sys.Fs } {
     while pool.next() is .Some(r) {
@@ -576,6 +585,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if s.incoming is .Some(newer) { p.tell(session.reason(.Conflict(newer.path.clone())),.Conflict) }
             else if tag == KEEP { let _ = s.save(io, now, "") }
         }
+        else if tag == SHARE_FILE { p.save_and_share(mut s,io,mut o,now) }
+        else if tag == MOVE && s.path != "" && !o.save_first(s,"moving") { continue }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             let close_saving = p.editor.closing && (tag == SAVE || tag == SAVE_AS)
             let told = p.toast_until
@@ -701,6 +712,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
+    p.share_saved(s,mut o)
     if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { p.set_status("",.Clear) }
     else {
         let (words,kind)=editor_notice(s,io,now)

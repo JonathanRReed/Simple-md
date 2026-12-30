@@ -6,13 +6,23 @@
 struct Surface { HWND hwnd = nullptr; };
 static int offscreen = 1;
 static u64 active = 0;
-static const wchar_t *documents = L"Markdown\0*.md\0All\0*.*\0";
+
 static Surface *surface(u64) { return nullptr; }
 static volatile LONG posted_events = 0;
 static void post(int kind, int32_t, u64) {
     if (kind == 5) InterlockedIncrement(&posted_events);
 }
 
+static wstring picked_folder, picked_name, picked_filter, picked_ending;
+static BOOL fake_save_name(OPENFILENAMEW *p) {
+    picked_folder = p->lpstrInitialDir ? p->lpstrInitialDir : L"";
+    picked_name = p->lpstrFile;
+    picked_filter = p->lpstrFilter + wcslen(p->lpstrFilter) + 1;
+    picked_ending = p->lpstrDefExt;
+    return FALSE;
+}
+#undef GetSaveFileNameW
+#define GetSaveFileNameW fake_save_name
 #include "../app/windows/saving.inc"
 
 int main() {
@@ -71,7 +81,22 @@ int main() {
     RemoveDirectoryW(subB.c_str());
     RemoveDirectoryW(root_w);
 
-    // 2. The comparison dialog has its own test: compare_test.cpp.
+    // 2. The comparison dialog has its own test: compare_test.cpp. Save As starts in the given folder with the
+    //    given name, adds .md, and shows the Markdown endings first.
+    offscreen = 0;
+    u8 chosen[64];
+    const char *walk = "Walk.mdx";
+    auto windows_folder = drive_name(L"C:\\Windows");
+    auto windows_utf8 = utf8(windows_folder.data(), windows_folder.size());
+    u64 picked = sm_save_panel((const u8 *)windows_utf8.data(), windows_utf8.size(), (const u8 *)walk, 8, chosen, sizeof chosen);
+    offscreen = 1;
+    if (picked || picked_name != L"Walk.mdx" || picked_folder.find(L"C:\\Windows") == wstring::npos || picked_ending != L"md" ||
+        picked_filter.find(L"*.md;") || picked_filter.find(L"*.mdx") == wstring::npos || picked_filter.find(L"*.markdown") == wstring::npos) {
+        fprintf(stderr, "FAIL Save As panel: %ls %ls %ls %ls\n", picked_folder.c_str(), picked_name.c_str(), picked_filter.c_str(), picked_ending.c_str());
+        failed++;
+    } else {
+        printf("PASS Save As panel folder, name and endings\n");
+    }
 
     // 3. Extended drive-root path \\?\C:\long... must keep trailing backslash on parent dir.
     wstring ext_root = L"\\\\?\\C:\\" + wstring(250, L'x');

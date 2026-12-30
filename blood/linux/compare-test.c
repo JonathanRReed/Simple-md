@@ -1,4 +1,4 @@
-// The comparison dialog with no, one and many differences, wide and narrow. Runs under Xvfb.
+// The Save As panel, and the comparison dialog with no, one and many differences, wide and narrow. Runs under Xvfb.
 #include "app.c"
 #include "../app/shared/versions_tests.h"
 void sm_wake(void) {}
@@ -31,8 +31,33 @@ static bool at_end(Versions *v, int side) {
     return fabs(gtk_adjustment_get_value(v->bars[side]) - version_end(v, side)) < 1;
 }
 
+static void check_save_panel(void) {
+    g_autoptr(GtkFileChooserNative) panel = save_chooser("/usr", "Walk.mdx");
+    GtkFileChooser *picker = GTK_FILE_CHOOSER(panel);
+    settle();
+    g_autofree char *folder = gtk_file_chooser_get_current_folder(picker), *name = gtk_file_chooser_get_current_name(picker);
+    assert(!strcmp(folder, "/usr") && !strcmp(name, "Walk.mdx") && gtk_file_chooser_get_do_overwrite_confirmation(picker));
+    GSList *filters = gtk_file_chooser_list_filters(picker);
+    assert(g_slist_length(filters) == 1);
+    const char *shown[] = {"a.md", "a.markdown", "a.mdx"}, *hidden[] = {"a.txt", "a.png", "md"};
+    for (int i = 0; i < 3; i++) {
+        GtkFileFilterInfo info = {.contains = GTK_FILE_FILTER_DISPLAY_NAME | GTK_FILE_FILTER_FILENAME, .display_name = shown[i], .filename = shown[i]};
+        assert(gtk_file_filter_filter(filters->data, &info));
+        info.display_name = info.filename = hidden[i];
+        assert(!gtk_file_filter_filter(filters->data, &info));
+    }
+    g_slist_free(filters);
+    const char *names[][2] = {{"/a.b/Walk", "/a.b/Walk.md"}, {"/a/Walk.md", "/a/Walk.md"}, {"/a/Walk.txt", "/a/Walk.txt"}, {"/a/.walk", "/a/.walk"}};
+    for (int i = 0; i < 4; i++) {
+        g_autofree char *got = with_ending(g_strdup(names[i][0]));
+        assert(!strcmp(got, names[i][1]));
+    }
+    assert(!with_ending(NULL));
+}
+
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv);
+    check_save_panel();
     check_versions();
     // Ten changed lines, each after a moon that takes two UTF-16 units. The disk also has 60 lines more at line 110.
     GString *text[2] = {g_string_new(""), g_string_new("")};
@@ -133,5 +158,5 @@ int main(int argc, char **argv) {
         gtk_widget_destroy(d);
         settle();
     }
-    puts("compare: ok");
+    puts("save panel and compare: ok");
 }

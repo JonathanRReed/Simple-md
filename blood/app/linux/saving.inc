@@ -323,10 +323,7 @@ uint32_t sm_confirm_replace(const uint8_t *path, size_t n, uint64_t bytes) {
     return res == GTK_RESPONSE_ACCEPT;
 }
 
-uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
-    if (!dialogs()) return 0;
-    g_autofree char *folder = n ? g_strndup((const char *)root, n) : NULL;
-    g_autofree char *leaf = m ? g_strndup((const char *)name, m) : g_strdup("Untitled.md");
+static GtkFileChooserNative *save_chooser(const char *folder, const char *leaf) {
     GtkFileChooserNative *dialog = gtk_file_chooser_native_new(
         "Save", NULL, GTK_FILE_CHOOSER_ACTION_SAVE, "Save", "Cancel");
     GtkFileChooser *picker = GTK_FILE_CHOOSER(dialog);
@@ -340,9 +337,26 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_
     gtk_file_filter_add_pattern(filter, "*.markdown");
     gtk_file_filter_add_pattern(filter, "*.mdx");
     gtk_file_chooser_add_filter(picker, filter);
-    g_autofree char *file = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT
-                                ? gtk_file_chooser_get_filename(picker)
-                                : NULL;
+    return dialog;
+}
+
+// The panels of the other systems add the ending by themselves. If that file exists, Replace is asked afterwards.
+static char *with_ending(char *file) {
+    const char *leaf = file ? strrchr(file, '/') : NULL;
+    if (!leaf || strchr(leaf, '.')) return file;
+    char *named = g_strconcat(file, ".md", NULL);
+    g_free(file);
+    return named;
+}
+
+uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_t m, uint8_t *out, size_t cap) {
+    if (!dialogs()) return 0;
+    g_autofree char *folder = n ? g_strndup((const char *)root, n) : NULL;
+    g_autofree char *leaf = m ? g_strndup((const char *)name, m) : g_strdup("Untitled.md");
+    GtkFileChooserNative *dialog = save_chooser(folder, leaf);
+    g_autofree char *file = with_ending(gtk_native_dialog_run(GTK_NATIVE_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT
+                                            ? gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog))
+                                            : NULL);
     g_object_unref(dialog);
     if (!file) return 0;
     size_t len = strlen(file);
@@ -353,15 +367,22 @@ uint64_t sm_save_panel(const uint8_t *root, size_t n, const uint8_t *name, size_
     return len + (existing ? cap : 0);
 }
 
-uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t revert) {
+// 0 asks before closing, 1 before reverting, 2 before moving, 3 before sharing.
+uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t kind) {
     if (!dialogs()) return 0;
     g_autofree char *p = n ? g_strndup((const char *)path, n) : NULL;
     g_autofree char *name = p ? g_path_get_basename(p) : g_strdup("Untitled");
     GtkWidget *alert;
-    if (revert) {
+    if (kind == 1) {
         alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
                                        "Revert \"%s\" to the version on disk?", name);
         gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Revert", 2, NULL);
+    } else if (kind) {
+        alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+                                       kind == 2 ? "Save \xe2\x80\x9c%s\xe2\x80\x9d before moving?"
+                                                 : "Save \xe2\x80\x9c%s\xe2\x80\x9d before sharing?", name);
+        gtk_dialog_add_buttons(GTK_DIALOG(alert), "_Cancel", 0, "_Save", 1, NULL);
+        gtk_dialog_set_default_response(GTK_DIALOG(alert), 1);
     } else {
         alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
                                        "Save changes to \xe2\x80\x9c%s\xe2\x80\x9d?", name);
