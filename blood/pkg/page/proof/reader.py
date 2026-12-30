@@ -53,7 +53,8 @@ Note[^a], repeated[^a].
     assert a.xpath(".//a[@data-footnote-ref]/@href")==["#note:1","#note:1"]
     back = a.xpath(".//a[@data-footnote-backref]/@href")
     assert len(set(back))==2 and all(ref[1:] in a.xpath(".//@id") for ref in back)
-    assert a.xpath(".//img[@alt='light']") and not a.xpath(".//img[@alt='dark']")
+    # The page has both. Its style shows one, by the reader's screen.
+    assert [(i.get("alt"),i.get("class")) for i in a.xpath(".//img[@alt='light' or @alt='dark']")]==[("dark","night"),("light","day")]
     print("Mixed heading IDs, theme sources, fragment visibility and both note links passed",flush=True)
 
     formulas = r"""Inline $x$ and $`\sqrt{\$4}`$.

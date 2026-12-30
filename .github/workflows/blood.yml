@@ -1077,6 +1077,8 @@ jobs:
           [notes]
           path = $root/server
           read only = no
+          # A Mac sends the rights of a new folder in a way that only these modules understand.
+          vfs objects = catia fruit streams_xattr
           CONF
           printf 'notes-only\nnotes-only\n' | sudo "$(brew --prefix samba)/bin/smbpasswd" -c "$root/smb.conf" -s -a "$USER"
           # Without root the server acts as this user and changes no identity, which macOS refuses.

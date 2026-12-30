@@ -84,8 +84,17 @@ def saves(s):
     assert code == 0 and s.left() == ["note.md"], (code, said, s.left())
 
 
-def other(s, replace):
-    """A program on the server writes into the note while it is open here. Both keep their words."""
+def same_length(s):
+    """Their change keeps the length of the note, so only a fresh look at the words shows it."""
+    code, said = s.play(f"open {s.note}", "menu 51", "type A", "menu 52", "reader-idle", lambda: s.real.write_text("ABASE\n"), "type B", "menu 52", "notice-idle",
+                        "menu 52", "reader-idle", "say-status", "menu 7", "quit?")
+    text = s.real.read_text()
+    assert "BASE" in text and (text == "ABBASE\n" or (s.drafts() and code)), (code, text, said, s.left())
+
+
+def other(s, replace, saved=True, seen=False):
+    """A program on the server writes into the note while it is open here. Both keep their words. The server gives this computer no sign of it, and a Linux client can go on
+    answering from its memory for as long as the note is open. `saved`: this computer saved the note before that. `seen`: another program here read the note again."""
     def writes():
         text = s.real.read_text()+"theirs\n"
         if replace:
@@ -93,12 +102,13 @@ def other(s, replace):
             os.replace(s.back/"o.tmp", s.real)
         else:
             s.real.write_text(text)
-    code, said = s.play(f"open {s.note}", "menu 51", "type A", "menu 52", "reader-idle", writes, "notice-idle", "type B", "menu 52", "notice-idle",
+    first = ["type A", "menu 52", "reader-idle"] if saved else []
+    code, said = s.play(f"open {s.note}", "menu 51", *first, *([lambda: s.note.read_text()] if seen else []), writes, *(["notice-idle"] if saved else []), "type B", "menu 52", "notice-idle",
                         "menu 52", "reader-idle", "say-status", "menu 7", "quit?")
     text = s.real.read_text()
-    assert "theirs" in text and "A" in text, (text, said)
+    assert "theirs" in text and ("A" in text or not saved), (text, said)
     # One text, or a question with our words in the draft.
-    assert text == "ABbase\ntheirs\n" or (s.drafts() and code), (code, text, said, s.left())
+    assert text == ("ABbase\ntheirs\n" if saved else "Bbase\ntheirs\n") or (s.drafts() and code), (code, text, said, s.left())
 
 
 def silent(s):
@@ -114,12 +124,14 @@ def silent(s):
         threading.Timer(6, all_of_them, (signal.SIGCONT,)).start()
     local = guard/"local.md"
     local.write_text("local\n")
-    code, said = s.play(f"open {s.note}", stop, "now menu 51", "notice-idle", f"now open {local}", *["notice-idle"]*3, f"open {s.note}", "menu 51",
+    code, said = s.play(f"open {s.note}", stop, "now menu 51", "notice-idle", f"now open {local}", *["notice-idle"]*3, f"open {s.note}", "menu 51", "say",
                         "type A", stop, "menu 52", f"now open {local}", *["notice-idle"]*4, f"open {s.note}", "menu 52", "reader-idle", "say-status", "menu 7", "quit?")
     assert code == 0 and s.real.read_text() == "Abase\n" and s.left() == ["note.md"], (code, said, s.left())
 
 
-cases = [("saves", saves), ("written into by another", lambda s: other(s, False)), ("replaced by another", lambda s: other(s, True))]
+cases = [("saves", saves), ("written into with the same length", same_length), ("written into by another", lambda s: other(s, False)), ("replaced by another", lambda s: other(s, True)),
+         ("written into before our first save", lambda s: other(s, False, False)), ("replaced before our first save", lambda s: other(s, True, False)),
+         ("written into while both have it open", lambda s: other(s, False, False, True))]
 if program:
     cases.append(("a silent server", silent))
 failed = 0

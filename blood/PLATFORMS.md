@@ -179,7 +179,7 @@ skips hidden directories and links.
 
 | Drive | What happens | Proof |
 | --- | --- | --- |
-| SMB share, Linux | Saves in steps, because the share can't swap two files. Its file times aren't compared, only the words, size and file number. | `app/proof/share_notes.py` on Samba |
+| SMB share, Linux | Saves in steps, because the share can't swap two files. Its file times aren't compared, only the words, size and file number. Linux itself goes on showing an open note as it was, so the app asks the server for the words again before and during each save. | `app/proof/share_notes.py` on Samba |
 | SMB share, Mac | Not run yet. | job `macos-drives` |
 | NFS, Linux | A new note is saved. A save over an existing note is refused: the drive has no rename that leaves an existing file alone. | by hand, versions 3 and 4.2 |
 | FAT and exFAT, Linux | Saves in steps. | by hand |

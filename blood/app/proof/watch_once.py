@@ -98,6 +98,16 @@ def same_text_again(root):
     assert len(reads[1]) == 1 and reads[2] == [], reads
 
 
+def judged(gaps, check):
+    """A right result always counts. A wrong one is tried again only if the machine stopped the writer for so long that the file looked finished."""
+    try:
+        return check()
+    except (AssertionError, UnicodeDecodeError) as e:
+        if max(gaps) <= .07:
+            raise
+        return f"paused for {max(gaps):.3f} s: {str(e)[:200]}"
+
+
 def streaming(root, lines=150):
     # WATCH-72: no pause is long enough to call the file finished. The page on screen follows, the hidden tab waits.
     front, hidden = root / "front.md", root / "hidden.md"
@@ -130,18 +140,19 @@ def streaming(root, lines=150):
     ends = [lambda: writers[0].join()] if told_late else []
     reads = run(root, f"open {hidden}\nopen {front}\nsay-reads\n" + "GO\n" * len(ends) + "GO\nreader-idle\nsay-reads\n", [start] + ends)[1]
     whole = front.read_bytes()
-    shown = [r for r in reads if r[0] == "front.md"]
-    if max(gaps) > .07:
-        return f"paused for {max(gaps):.3f} s"  # Long enough to look finished.
-    assert len(shown) >= (1 if told_late or lines < 100 else 3), reads
-    for _, size, tail in shown:
-        part = whole[:size].decode("utf-8")  # Fails inside a character.
-        assert part.endswith(tail) and "\ufffd" not in tail, (size, tail)
-    assert [s[1] for s in shown] == sorted({s[1] for s in shown}) and shown[-1][1] == len(whole), reads
-    waited = [r[1] for r in reads if r[0] == "hidden.md"]
-    assert waited and waited[-1] == len(whole), reads
-    # A second look means that the news of the writing came late, as a pause does. A quiet machine shows it once.
-    return True if len(waited) == 1 else f"{len(waited)} looks at the hidden note"
+
+    def check():
+        shown = [r for r in reads if r[0] == "front.md"]
+        assert len(shown) >= (1 if told_late or lines < 100 else 3), reads
+        for _, size, tail in shown:
+            part = whole[:size].decode("utf-8")  # Fails inside a character.
+            assert part.endswith(tail) and "\ufffd" not in tail, (size, tail)
+        assert [s[1] for s in shown] == sorted({s[1] for s in shown}) and shown[-1][1] == len(whole), reads
+        waited = [r[1] for r in reads if r[0] == "hidden.md"]
+        assert waited and waited[-1] == len(whole), reads
+        # A second look means that the news of the writing came late, as a pause does. A quiet machine shows it once.
+        return True if len(waited) == 1 else f"{len(waited)} looks at the hidden note"
+    return judged(gaps, check)
 
 
 def paused_rewrite(root):
@@ -166,11 +177,12 @@ def paused_rewrite(root):
         thread.start()
         return thread
     reads = run(root, f"open {hidden}\nopen {front}\nsay-reads\nGO\nreader-idle\nsay-reads\n", [start])[1]
-    if max(gaps) > .07:
-        return f"paused for {max(gaps):.3f} s"
     size = len(front.read_bytes())
-    assert sorted((r[0], r[1]) for r in reads) == [("front.md", size), ("hidden.md", size)], reads
-    return True
+
+    def check():
+        assert sorted((r[0], r[1]) for r in reads) == [("front.md", size), ("hidden.md", size)], reads
+        return True
+    return judged(gaps, check)
 
 
 def unavailable_then_renamed(root):

@@ -11,7 +11,7 @@ cat > "$tmp/steps" <<STEPS
 open $tmp/original.md
 menu 51
 stroke 0 a
-panel $tmp/moved.md
+panel save $tmp/moved.md
 menu 75
 state
 stroke 7 x

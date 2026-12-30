@@ -173,6 +173,16 @@ static int fd_path(int fd, const struct stat *st, char *out, size_t cap) {
 #include "answers.h"
 #include "leftovers.h"
 
+// While a file on a share is open, this computer can go on answering from memory, long after a
+// program on the server wrote into it. This asks the server and forgets the remembered text. The
+// window's helper has just read the text, so the window itself keeps that.
+static void ask_server(int fd) {
+    struct statx now;
+    if (!on_share(fd)) return;
+    statx(fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &now);
+    if (!window_thread()) posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+}
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     char p[PATH_MAX];
     struct stat st;
@@ -182,6 +192,7 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     if (!S_ISREG(st.st_mode)) return -7;
     int fd = open_note(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW));
     if (fd < 0) return error();
+    ask_server(fd);
     if (fstat(fd, &st)) {
         int e = error(); close(fd); return e;
     }
@@ -222,6 +233,7 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
         if (!nr) return -6;
         out += nr; len -= (size_t)nr;
     }
+    ask_server(fd);
     if (fstat(fd, &st) || !same(*id, identity(st, 0)) ||
         (follow ? stat(p, &st) : lstat(p, &st)) || !S_ISREG(st.st_mode) ||
         !same(*id, identity(st, 0))) return -6;
@@ -544,6 +556,8 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
             moved = renameat(AT_FDCWD, p, dir, "old");
         }
         if (!moved) wait_for_writer(dir, "old");
+        struct statx now;
+        if (!moved && (expected->mode & SHARE)) statx(dir, "old", AT_SYMLINK_NOFOLLOW | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &now);
         if (moved) {
             rc = error();
         } else if (fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||

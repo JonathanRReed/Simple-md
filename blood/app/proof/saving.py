@@ -183,7 +183,7 @@ def rename(root):
     drive(root,"""open @/note.md
 menu 51
 commit mine
-approved-panel @/Note.md
+approved-panel save @/Note.md
 menu 75
 cmd z
 editor-value note
