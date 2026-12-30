@@ -180,11 +180,12 @@ skips hidden directories and links.
 | Drive | What happens | Proof |
 | --- | --- | --- |
 | SMB share, Linux | Saves in steps, because the share can't swap two files. Its file times aren't compared, only the words, size and file number. | `app/proof/share_notes.py` on Samba |
+| SMB share, Mac | Not run yet. | job `macos-drives` |
 | NFS, Linux | A new note is saved. A save over an existing note is refused: the drive has no rename that leaves an existing file alone. | by hand, versions 3 and 4.2 |
 | FAT and exFAT, Linux | Saves in steps. | by hand |
 | A drive that fails, hangs or goes away at any step of a save | No words are lost. The window waits 0.8 s at most, then says "The disk is not answering." | `linux/drives.py` |
 | Text still in the cloud, Mac | Lists, Open Quickly and saving beside such notes download nothing. | `app/proof/cloud_notes.py`, with a file layer of our own in place of iCloud |
-| Text still in the cloud, Windows | The same proof with real placeholder files and a cloud drive of our own. | `windows/cloud_drive.c`, job `windows-cloud-files` |
+| Text still in the cloud, Windows | Not run yet. The proof is written, with real placeholder files and a cloud drive of our own. | `windows/cloud_drive.c`, job `windows-cloud-files` |
 
 A command without a window, such as `export`, waits for the drive as long
 as it takes. A note named on the command line does too, before the window
