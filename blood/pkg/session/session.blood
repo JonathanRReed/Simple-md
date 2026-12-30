@@ -36,10 +36,16 @@ pub linear struct Session {
     priv held: bool = false
     // Texts this file had before, oldest first.
     priv earlier: Vec<Earlier> = []
+    // Texts the open question was about before the file changed again.
+    priv asked: Vec<store.File> = []
     // The states right after an older version came back over the user's saved words.
     priv robbed: Vec<u64> = []
+    // The recovery log can give those words back. A new log, for a new name or after an error, can't.
+    priv marked: bool = false
     // The page holds words that came back at the start, and the question is still open.
     priv rescued: bool = false
+    // The file of that question whose newer text is not on the page yet.
+    priv behind: Option<store.File> = .None
     // Where Undo and Redo stopped before that choice.
     priv back: u64 = 0
     pub log: str
@@ -115,7 +121,8 @@ pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
     doc.mark_saved(std.u64.MAX)
     let s = connect(move doc, .None, false, io, move j, path.clone(), path)?
     s.incoming = move incoming
-    s.rescued = rescued
+    // Without a file nothing was merged into the page.
+    s.rescued = rescued && s.incoming is .Some(_)
     move s
 }
 
@@ -162,12 +169,15 @@ priv fn marks(p: Place) -> Vec<text.Selection> {
     [p.selection, text.Selection { anchor: p.top, head: p.down.to_bits().to_u64() }]
 }
 
-priv fn record(mut s: Session, delta: text.Delta, robbed: Option<str>) {
+/// The older text another program had read, and what it wrote from it over the user's words.
+priv struct Robbed { read: str, wrote: str }
+
+priv fn record(mut s: Session, delta: text.Delta, robbed: Option<Robbed>) {
     if s.log_error is .Some(_) && !s.destination.pending() { return }
     let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
-    if robbed is .Some(read) { item.taken(read) }
+    if robbed is .Some(r) { item.taken(r.read, r.wrote) }
     match s.records.try_send(.Edit(move item)) {
-        .Ok(_) => {}
+        .Ok(_) => { if robbed is .Some(_) { s.marked = true } }
         .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
     }
 }
@@ -208,7 +218,7 @@ pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Up
     apply_file(mut s, move action, now, .None, .None)?
 }
 
-fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>, robbed: Option<str>) -> Option<Update> fails { text.Refused } {
+fn apply_file(mut s: Session, move action: Action, now: u64, bom: Option<bool>, robbed: Option<Robbed>) -> Option<Update> fails { text.Refused } {
     let cost = 0u64
     let replayed = false
     let delta = match move action {

@@ -85,33 +85,36 @@ pub fn Workers.drain(w: Workers) needs { store.Disk } fails { store.Problem } {
     let broken = false
     loop {
         let .Ok(first) = try w.records.recv() else { break }
-        match move first {
+        let name = ""
+        let renew: Option<text.Snapshot> = match move first {
             .Edit(r) => {
-                if broken { continue }
                 let batch: Vec<store.Record> = [move r]
-                while batch.len() < 256 {
-                    let .Ok(item) = w.records.try_recv() else { break }
+                let next: Option<text.Snapshot> = loop {
+                    if batch.len() >= 256 { break .None }
+                    let .Ok(item) = w.records.try_recv() else { break .None }
                     match move item {
                         .Edit(more) => batch.push(move more)
-                        .Checkpoint { shot, .. } => { shot.close(); fail .Sequence }
+                        .Checkpoint { shot, path } => { name = path; break .Some(move shot) }
                     }
                 }
-                append(mut j, batch, w) catch { e => {
+                if !broken { append(mut j, batch, w) catch { e => {
                     broken = true
                     let _ = w.errors.try_send(.Err(e))
-                } }
+                } } }
+                move next
             }
-            .Checkpoint { shot, path } => {
-                defer shot.close()
-                j.restart(path, shot) catch { e => {
-                    let _ = w.errors.try_send(.Err(e))
-                    continue
-                } }
-                w.written.store(shot.rev, .Release)
-                w.durable.store(shot.rev, .Release)
-                let _ = w.errors.try_send(.Ok(j.path.clone()))
-                broken = false
-            }
+            .Checkpoint { shot, path } => { name = path; .Some(move shot) }
+        }
+        if move renew is .Some(shot) {
+            defer shot.close()
+            j.restart(name, shot) catch { e => {
+                let _ = w.errors.try_send(.Err(e))
+                continue
+            } }
+            w.written.store(shot.rev, .Release)
+            w.durable.store(shot.rev, .Release)
+            let _ = w.errors.try_send(.Ok(j.path.clone()))
+            broken = false
         }
     }
     if broken { fail .Io }
@@ -138,7 +141,7 @@ fn Session.journal(mut s: Session, w: Workers, now: u64) -> bool {
     }
     if s.log_error is .Some(_) && !s.destination.pending() && now >= s.retry_at {
         match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
-            .Ok(_) => s.destination.sent += 1
+            .Ok(_) => { s.destination.sent += 1; s.marked = false }
             .Err(back) => { reject(move back); s.retry_at = now + s.delay }
         }
         changed = true
@@ -160,7 +163,7 @@ pub fn Session.pending(s: Session, w: Workers) -> u64 {
 pub fn Session.record_path(mut s: Session) {
     if s.log_error is .Some(_) { return }
     match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
-        .Ok(_) => s.destination.sent += 1
+        .Ok(_) => { s.destination.sent += 1; s.marked = false }
         .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
     }
 }

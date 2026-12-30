@@ -469,6 +469,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     let commands = std.mem.take(mut p.editor.commands)
     for command in commands {
         let tag = if command == EDIT && p.editor.client == 0 { o.settings.prefs.edit_mode() } else { command }
+        if tag == UNDO_TAKEN {
+            // Words typed at the same moment came first, and Undo would take those.
+            if !s.words_taken() { continue }
+            tag = UNDO
+        }
         // Resolve this modal answer against the offered bytes before polling any new sample.
         if tag == STOP_WAIT {
             if s.stop_waiting(io) {

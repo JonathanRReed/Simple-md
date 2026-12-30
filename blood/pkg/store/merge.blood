@@ -129,6 +129,51 @@ priv fn side(rows: [str], hunks: [Hunk], start: u64, end: u64) -> str {
     out
 }
 
+priv fn bare(line: str) -> str { line.replace("\r", "").replace("\n", "") }
+
+/// Whether these whole lines stand together in the text. A line that only ends like another one is not in it.
+priv fn among(all: str, part: str) -> bool {
+    let a = lines(all)
+    let b = lines(part)
+    if b.len() > a.len() { return false }
+    for i in 0..=a.len()-b.len() {
+        let same = for k in 0..b.len() {
+            if a[i+k] != b[k] && (k+1 < b.len() || bare(a[i+k]) != bare(b[k])) { break false }
+        } else { true }
+        if same { return true }
+    }
+    false
+}
+
+priv fn plain(rows: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for row in rows { out.push(bare(row)) }
+    out
+}
+
+/// Every line of both texts. Lines they share are there once.
+priv fn woven(first: str, second: str, eol: str) -> str {
+    let a = lines(first)
+    let b = lines(second)
+    let list: Vec<str> = []
+    let i: u64 = 0
+    let j: u64 = 0
+    for h in differences(plain(a), plain(b)) {
+        j += h.start-i
+        for k in i..h.end { list.push(a[k].clone()) }
+        for k in j..j+h.count { list.push(b[k].clone()) }
+        i = h.end
+        j += h.count
+    }
+    for k in i..a.len() { list.push(a[k].clone()) }
+    let out = ""
+    for l in list {
+        if out != "" && !out.ends_with("\n") && !out.ends_with("\r") { out.push(eol) }
+        out.push(l)
+    }
+    out
+}
+
 pub fn merge(base: str, local: str, disk: str) -> Merge { joined(base, local, disk, false) }
 
 /// Like merge, but where both changed the same place, both texts stay: the disk's first.
@@ -184,12 +229,7 @@ priv fn joined(base: str, local: str, disk: str, both: bool) -> Merge {
             for k in pos..start { out.push(rows[k]) }
             let mine = side(rows, a[from.0..i], start, end)
             let theirs = side(rows, b[from.1..j], start, end)
-            if !mine.contains(theirs) {
-                out.push(theirs)
-                if theirs.contains(mine) { mine = "" }
-                else if !theirs.ends_with("\n") && !theirs.ends_with("\r") { out.push(if disk.contains("\r\n") { "\r\n" } else { "\n" }) }
-            }
-            out.push(mine)
+            out.push(if among(mine, theirs) { mine } else if among(theirs, mine) { theirs } else { woven(theirs, mine, if disk.contains("\r\n") { "\r\n" } else { "\n" }) })
         } else { regions += 1 }
         pos = end
     }

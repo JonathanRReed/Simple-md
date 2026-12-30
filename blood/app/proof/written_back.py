@@ -7,6 +7,7 @@ program writes its older text back over the user's words.
 - Without an Undo the words come back at the next start, after a quit and after a kill. They come
   into what the file holds then, so nothing written since is missing. Where they no longer fit,
   both texts stay. The file changes only with the user's answer.
+- After a save that stopped between two names, the next start shows the newest text.
 - A program that read the words and changed something else causes no notice and leaves no draft.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -135,6 +136,27 @@ def once(root, name):
     n.run(steps, list(zip([MINE, *texts], texts)))
 
 
+def typed_first(root, name):
+    """A letter and a click on the button arrive together. The button may not take the letter away."""
+    n = Note(root, name)
+    n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, "WAIT", page(OLD), "writing-select 0 0", "undo-button",
+           "type-click Z", "reader-idle", page("Z" + OLD), "undo-button hidden", UNDO, UNDO, page(MINE)], [(MINE, OLD)])
+
+
+def stopped(root, name):
+    """A save that stops while the note has no name, as can happen on Windows. Both versions stand
+    beside it. The next start shows the newest text by itself, and one Save gives it its name back."""
+    n = Note(root, name)
+    n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED], kill=True)
+    (n.guard / "simplemd-conflict-1").write_bytes(MINE.encode())
+    n.note.rename(n.guard / "simplemd-old-1")
+    n.run(["reader-idle", page(MINE), "edited 1"])
+    assert n.drafts() == 1 and not n.note.exists()
+    n.run(["reader-idle", page(MINE), f"panel {n.note}", SAVE, "reader-idle", "reader-idle", page(MINE), "edited 0", QUIT, "quit?"])
+    assert n.text() == MINE and n.drafts() == 0, (name, n.text(), n.drafts())
+    assert len(list(n.guard.glob("simplemd-*"))) == 2
+
+
 ADDED = OLD + "\nagent text\n"
 MORE = ["writing-select 0 0", "type X", SAVE, "reader-idle", "edited 0"]
 # The user goes on after the words were taken: in the same tab, or in the note opened again.
@@ -152,6 +174,8 @@ JOBS = [
     (undone, "click", [], MINE, OLD, CLICK),
     (undone, "click-reading", [READ, "reader-idle"], MINE, OLD, CLICK),
     (undone, "click-live", [LIVE, "reader-idle"], MINE, OLD, CLICK),
+    (typed_first, "typed-first"),
+    (stopped, "stopped"),
     (once, "once"),
     (next_start, "quit", False, [OLD], MINE),
     (next_start, "kill", True, [OLD], MINE),
