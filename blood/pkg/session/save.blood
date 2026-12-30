@@ -260,14 +260,7 @@ fn publish(job: Write, mut notice: store.Notice, mut placed: bool) -> store.File
         made?
         store.open(path)?
     }
-    let at = 0u64
-    let same = true
-    job.shot.text().read_file() { part =>
-        let end = at + part.len()
-        if end > file.bytes.len() || !std.bytes.eq(part, file.bytes.view_of()[at..end]) { same = false }
-        at = end
-    }
-    if !same || at != file.bytes.len() { fail .Conflict(path) }
+    if !holds(file, job.shot) { fail .Conflict(path) }
     move file
 }
 
