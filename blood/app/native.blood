@@ -98,6 +98,7 @@ pub extern service Mac {
     fn pattern(query: [u8], exact: u32, remaining_ns: u64) -> u32 = "sm_pattern"
     fn pattern_ranges(text: [u8], mut out: [u32]) -> u32 = "sm_pattern_ranges"
     fn visible_matches(host: u64, mut ranges: [u64]) -> u64 = "sm_visible_matches"
+    fn cancel_search(host: u64) = "sm_cancel_search"
     fn begin_search(host: u64, at: u64, len: u64) -> u32 = "sm_begin_search"
     fn search_chunk(host: u64, data: [u8], last: u32) -> u32 = "sm_search_chunk"
     fn search_ready(host: u64) -> u32 = "sm_search_ready"

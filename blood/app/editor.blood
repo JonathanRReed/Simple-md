@@ -657,6 +657,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.missing = s.missing
     if s.missing { p.identity = .None }
     else if s.identity() is .Some(id) { p.identity = .Some(id); p.resolved = s.resolved() }
+    // Retire the old result immediately, before waiting for typing to pause.
+    if p.editor.search && p.editor.search_rev!=s.rev() && p.editor.recount.due==0 {
+        Mac.cancel_search(p.host)
+        p.editor.scanning=false
+    }
     if p.editor.search && p.editor.search_rev!=s.rev() && p.editor.marked.at==ui.MAC_NONE &&
         p.editor.recount.ready(s.rev(),now) { p.find_source(mut s,76,now) }
     p.editor.waiting = s.state(now) == .Slow

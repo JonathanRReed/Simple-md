@@ -47,10 +47,34 @@ static void reader_pattern() {
     assert(!sm_pattern((const u8 *)"(a+)+$",6,1,150000000));
 }
 
+static void cancel_windows() {
+    string note(1024*1024,'a');
+    note+="stop";
+    for (int i=0;i<60;i++) {
+        begin_find("stop");
+        auto old=window.find.scan;
+        assert(sm_search_chunk(1,(const u8 *)note.data(),note.size(),1));
+        switch (i%3) {
+        case 0: find_character(window,1,'x'); break;
+        case 1: sm_search(1,0); break;
+        case 2: sm_cancel_search(1); break;
+        }
+        assert(old->cancelled && !sm_search_ready(1));
+        u64 pairs[4];
+        assert(sm_matches(1,0,pairs,4)==0);
+        begin_find("OK");
+        assert(sm_search_chunk(1,(const u8 *)"OK",2,1));
+        while (!old->done) Sleep(1);
+        assert(results(pairs)==1 && pairs[0]==0 && pairs[1]==2);
+        sm_search(1,0);
+    }
+}
+
 int main() {
     reader_pattern();
     long_find();
     find_options();
+    cancel_windows();
     sm_search(1,1);
     for (bool replace : {false,true}) {
         if (replace) find_key(window,1,VK_TAB,0);

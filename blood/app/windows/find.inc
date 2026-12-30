@@ -24,6 +24,9 @@ extern "C" void sm_find_seed(u64 host,const u8 *data,size_t n) {
         if (n) find_changed(*s,host);
     }
 }
+extern "C" void sm_cancel_search(u64 host) {
+    if (auto s=surface(host)) s->find.reset();
+}
 extern "C" u32 sm_begin_search(u64 host,u64 at,u64 len) {
     auto s=surface(host);
     if (!s) return 0;

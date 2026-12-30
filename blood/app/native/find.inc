@@ -261,6 +261,8 @@ void sm_search(uint64_t host, uint32_t open) {
     }
 }
 
+void sm_cancel_search(uint64_t host) { [barFor(host) invalidateScan]; }
+
 uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     SmSearch *bar = barFor(host);
     [bar cancelPreview];

@@ -112,5 +112,23 @@ static void find_options(void) {
     find_click(130,16); // Disabled without a selection. All other toggles reset.
     assert(find_in("pier",text,0,0,pairs)==6);
     assert(find_in("aa","aaaaa",0,0,pairs)==2 && pairs[2]==2 && pairs[3]==4);
+    char limit[4100];
+    for (int i=0;i<1024;i++) memcpy(limit+i*4,"🙂",4);
+    sm_find_seed(1,(const uint8_t *)limit,4096);
+    assert(sm_begin_search(1,0,0));
+    limit[4096]='x';
+    sm_find_seed(1,(const uint8_t *)limit,4097);
+    assert(!sm_begin_search(1,0,0));
+    uint8_t *dense=(uint8_t *)malloc(100001);
+    memset(dense,'x',100001);
+    begin_find("x");
+    assert(sm_search_chunk(1,dense,100001,1));
+    assert(results(pairs)==0);
+#ifdef _WIN32
+    assert(window.find.issue==L"Limit reached");
+#else
+    assert(!g_strcmp0(window.issue,"Limit reached"));
+#endif
+    free(dense);
     sm_search(1,0);
 }

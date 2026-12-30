@@ -36,6 +36,10 @@ void sm_find_seed(uint64_t host, const uint8_t *data, size_t n) {
         find_changed(c);
     }
 }
+void sm_cancel_search(uint64_t host) {
+    Controls *c = controls(host);
+    if (c) reset_find(c);
+}
 uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     Controls *c = controls(host);
     if (!c) return 0;
