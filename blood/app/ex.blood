@@ -37,7 +37,7 @@ fn ex_range(raw:str,here:u64,last:u64) -> Option<ExRange> {
 
 // Freeze the matching lines before applying any changes. A substitution can
 // itself change whether a later part of the line matches the outer pattern.
-priv fn ex_pattern(c:text.Content,r:ExRange) -> Option<session.Plan> needs { Mac } {
+priv fn ex_pattern(c:text.Content,r:ExRange,mut slow:bool) -> Option<session.Plan> needs { Mac } {
     let parts=r.action.split("/")
     let selected:Vec<bool>=[]
     if parts.len()>=5 && (parts[0]=="g" || parts[0]=="v" || parts[0]=="global" || parts[0]=="vglobal") {
@@ -47,7 +47,7 @@ priv fn ex_pattern(c:text.Content,r:ExRange) -> Option<session.Plan> needs { Mac
         for line in r.first..=r.last {
             let span=c.line_span(line)
             let count=Mac.pattern_ranges(c.bytes(span.from,span.to),mut hits).to_u64()
-            if count>hits.len() || count%2!=0 { return .None }
+            if count>hits.len() || count%2!=0 { slow=count==std.u32.MAX.to_u64()-1; return .None }
             selected.push((count>0)!=invert)
         }
         parts=parts.slice(2,parts.len())
@@ -68,7 +68,7 @@ priv fn ex_pattern(c:text.Content,r:ExRange) -> Option<session.Plan> needs { Mac
         if !selected.is_empty() && !selected[row-r.first] { continue }
         let span=c.line_span(row)
         let n=Mac.pattern_ranges(c.bytes(span.from,span.to),mut ranges).to_u64()
-        if n>ranges.len() || n%2!=0 { return .None }
+        if n>ranges.len() || n%2!=0 { slow=n==std.u32.MAX.to_u64()-1; return .None }
         if sub {
             for j in 0..(n/2) {
                 let a=span.from+ranges[2*j].to_u64()
@@ -198,7 +198,10 @@ fn Pane.ex_command(mut p:Pane,mut s:session.Session,raw:str,now:u64) needs { ui.
         }
         return p.tell(if label=="" { "No named registers." } else { label.trim() })
     }
-    let plan=ex_pattern(s.text(),r) ?? { return p.tell("Invalid command or pattern.") }
+    let slow=false
+    let plan=ex_pattern(s.text(),r,mut slow) ?? {
+        return p.tell(if slow { "The search took too long. Try again." } else { "Invalid command or pattern." })
+    }
     if plan.changes.is_empty() { return p.tell("No matches.") }
     let _=p.execute_plan(mut s,move plan,now)
 }

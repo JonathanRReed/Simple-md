@@ -252,6 +252,7 @@ static UiMetal *document_renderer(void) {
 }
 
 static UiHostTable     g_shells = UI_HOST_TABLE_INIT;
+static uint64_t        answering = 0uLL; // The window whose check last gave Blood a key or a click.
 static UiAppDelegate  *g_app_delegate = nil;
 static NSMenu         *g_edit_menu = nil;
 static NSMenuItem     *g_close_menu_item = nil;
@@ -3209,6 +3210,13 @@ static uint64_t blood_ui_poll_impl(
     end_shell_borrow(s);
     s = NULL;
 
+    // Blood checks each window once a round and then runs letters before commands. Hand out
+    // nothing more, in any window, until this one's next check. A closed window gets none.
+    if (answering != 0uLL) {
+        BORROW_SHELL(owner, answering);
+        if (!owner || answering == host) answering = 0uLL;
+    }
+
     LivePollScope prev_scope = tl_live_poll;
     tl_live_poll = (LivePollScope){
         .fn = on_live,
@@ -3223,7 +3231,8 @@ static uint64_t blood_ui_poll_impl(
             ? [NSDate distantPast]
             : [NSDate dateWithTimeIntervalSinceNow:(double)wait_ms / 1000.0];
 
-        NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
+        NSEvent *e = answering != 0uLL ? nil
+            : [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
         while (e) {
             NSEventType t = e.type;
             if (t != NSEventTypeApplicationDefined) {
@@ -3539,7 +3548,7 @@ static uint64_t blood_ui_poll_impl(
                     }
                     // Let Blood apply key and pointer changes before interpreting
                     // another text request against the selection.
-                    if (editor_turn) break;
+                    if (editor_turn) { answering = host; break; }
                 }
             }
             e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES];

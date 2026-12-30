@@ -509,7 +509,8 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
     wstring heading = L"Save changes to \u201C" + name + L"\u201D?";
     wstring detail = (sep != wstring::npos) ? p : L"Your changes will be lost if you don\u2019t save them.";
     using TaskDialogIndirectFn = HRESULT(WINAPI *)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
-    if (HMODULE mod = LoadLibraryW(L"comctl32.dll")) {
+    static HMODULE mod = LoadLibraryW(L"comctl32.dll"); // Stays loaded between questions.
+    if (mod) {
         auto fn = reinterpret_cast<TaskDialogIndirectFn>(reinterpret_cast<void *>(GetProcAddress(mod, "TaskDialogIndirect")));
         if (fn) {
             const TASKDIALOG_BUTTON buttons[] = {
@@ -529,12 +530,9 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
             cfg.pButtons = buttons;
             cfg.nDefaultButton = 101;
             int pressed = IDCANCEL;
-            if (SUCCEEDED(fn(&cfg, &pressed, nullptr, nullptr))) {
-                FreeLibrary(mod);
+            if (SUCCEEDED(fn(&cfg, &pressed, nullptr, nullptr)))
                 return pressed == 101 ? 1 : pressed == 102 ? 2 : 0;
-            }
         }
-        FreeLibrary(mod);
     }
     wstring msg = heading + L"\n\n" + detail;
     int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
