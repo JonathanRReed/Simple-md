@@ -206,6 +206,18 @@ fn inspect(move job: Write) -> Sample needs { store.Disk } {
     Sample { ticket, rev: shot.rev, base: move base, earlier: move earlier, result: move result }
 }
 
+/// Whether the file has exactly this page.
+priv fn holds(file: store.File, shot: text.Snapshot) -> bool {
+    let at = 0u64
+    let same = true
+    shot.text().read_file() { part =>
+        let end = at + part.len()
+        if end > file.bytes.len() || !std.bytes.eq(part, file.bytes.view_of()[at..end]) { same = false }
+        at = end
+    }
+    same && at == file.bytes.len()
+}
+
 fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
     let file = store.reopen(base)?
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
@@ -215,7 +227,8 @@ fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held:
         file.path = file.resolved.clone()
     }
     if file.id.links != base.id.links { fail .ReadOnly }
-    if file.bytes == base.bytes { return Comparison { file: move file } }
+    // After a save that could not be read back, nothing counts as saved until this look at the file.
+    if file.bytes == base.bytes { return Comparison { saved: !held && holds(file, shot), file: move file } }
     if file.bytes.contains(0) { fail .Encoding }
     let disk = std.text.from_utf8(file.bytes) catch { _ => fail .Encoding }
     let before = std.text.from_utf8(base.bytes) catch { _ => fail .Encoding }

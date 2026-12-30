@@ -705,3 +705,33 @@ test "words that went and came back during one question are kept when they are t
         w.drain()?
     }
 }
+
+/// A scanner that takes hold of the note after every save must not make the app write it again and again.
+test "a save that ended as busy is written once and then counts as saved" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for apart in [false, true] {
+            let td = std.r#test.TempDir.with_prefix("busy-once")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"top\n")?
+            let held = std.sync.Shared.new_mutex(false)
+            defer std.sync.Shared.release_mutex(move held)
+            provide { Scanner(held,apart) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.apply(.Edit { changes: store.changes("top\n","top\nmine\n"), kind: .Other, after: .None },1)?
+                assert s.save(w,2,"") && s.receive_now(w) && s.failure == .Some(.Busy) && !s.saved()
+                std.sync.Shared.with_mutex(held) { mut h => h = false }
+                assert s.check_disk(w)
+                answer(mut s,w,9)?
+                assert s.saved() && s.failure is .None && s.state(10) == .Saved
+                assert std.sys.Fs.read_text(path)? == "top\nmine\n"
+                w.finish()
+                w.drain()?
+            }
+        }
+    }
+}
