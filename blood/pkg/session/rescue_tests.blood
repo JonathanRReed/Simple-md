@@ -496,3 +496,201 @@ test "words typed once more after they were taken leave no old text behind" {
         assert ended is .Err(.Conflict(_))
     }
 }
+
+/// The file held `first`, then something else while the question about it was open, and the user
+/// kept their own text. Then a program that had read `first` writes it back.
+priv fn asked_twice(mut s: Session, w: Workers, path: str, first: str, look: bool) needs { store.Disk, std.sys.Fs } fails { store.Problem, std.sys.IoError } {
+    assert s.incoming is .Some(_)
+    std.sys.write_text(path,"top\n\nthen came something else entirely\n")?
+    // The app looks by itself, or finds it only with the answer.
+    if look { assert s.check_disk(w); answer(mut s,w,2)? }
+    else { let early = try s.choose(false,2); assert early is .Err(.Conflict(_)) }
+    let _ = s.choose(false,3)?
+    assert s.save(w,4,"") && s.receive_now(w) && s.saved()
+    std.sys.write_text(path,first)?
+    assert s.check_disk(w)
+    answer(mut s,w,9)?
+    assert s.words_taken()
+    w.finish()
+    w.drain()?
+}
+
+test "a text that was in the file only during a question is still known" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for kind in 0u32..3 {
+            let td = std.r#test.TempDir.with_prefix("taken-asked")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let old = "top\n\nend\n"
+            let draft = kind == 2
+            let mine = if draft { "top\nmy words\n\nend\n" } else { "top\n\nme\n" }
+            std.sys.write_text(path,old)?
+            {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.apply(.Edit { changes: store.changes(old,mine), kind: .Other, after: .None },1)?
+                let queue = Pool.new()
+                defer queue.close()?
+                flushed(mut s,w,queue)?
+                if !draft {
+                    let first = "top\n\nanother program wrote this\n"
+                    std.sys.write_text(path,first)?
+                    assert s.check_disk(w)
+                    answer(mut s,w,2)?
+                    asked_twice(mut s,w,path,first,kind == 0)?
+                    continue
+                }
+                w.finish()
+                w.drain()?
+            }
+            // The question about a draft at the next start.
+            let w = Workers.new()
+            defer w.close()?
+            let s = resume("$root/log",store.recover(store.drafts("$root/log")?[0])?,w)?
+            defer s.close()
+            asked_twice(mut s,w,path,old,false)?
+        }
+    }
+}
+
+/// The program reads, the user saves words, the program writes its older text, and then once more
+/// with a line of its own, all while a question is open. Then the user undoes what was not saved.
+test "words are kept when the file changed twice during a question that Undo ends" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("taken-undone")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let old = "top\n\nend\n"
+        let mine = "top\n\nmy own words end\n"
+        std.sys.write_text(path,old)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        write_own(mut s,w,"$mine",1)?
+        let _ = s.apply(.Edit { changes: store.changes(mine,"top\n\nmy own words stop\n"), kind: .Other, after: .None },9000)?
+        for text in ["${old}", "${old}theirs\n"] {
+            std.sys.write_text(path,text)?
+            assert s.check_disk(w)
+            answer(mut s,w,9001)?
+            assert s.incoming is .Some(_)
+        }
+        let _ = s.apply(.Undo,20000)?
+        assert s.check_disk(w)
+        answer(mut s,w,20001)?
+        assert s.incoming is .None && s.words_taken()
+        w.finish()
+        w.drain()?
+    }
+}
+
+/// One write brings the user's words back and takes a line of a program out. The next one takes
+/// the words out again, and the notice comes again.
+test "words that came back while something else went are kept when they are taken again" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("taken-swapped")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let old = "top\n\nend\n"
+        let mine = "top\nmy words\n\nend\n"
+        std.sys.write_text(path,old)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        write_own(mut s,w,"$mine",1)?
+        write_own(mut s,w,"${mine}more\n",9000)?
+        let now = 9000u64
+        for text in ["$old","${old}theirs\n","$mine","$old"] {
+            now += 5000
+            std.sys.write_text(path,text)?
+            assert s.check_disk(w)
+            answer(mut s,w,now)?
+            assert s.text().bytes(0,99) == std.bytes.of_str(text)
+        }
+        assert s.words_taken()
+        w.finish()
+        w.drain()?
+    }
+}
+
+/// The words are back in the file while a question is open. The user answers, and they are taken again.
+test "words that came back during a question are kept when they are taken again" {
+    provide { std.sys.Host, store.Native, store.Mac } { for disk in [false, true] {
+        let td = std.r#test.TempDir.with_prefix("taken-back")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let old = "top\n\nend\n\nlast\n"
+        let mine = "top\nmy words\n\nend\n\nlast\n"
+        std.sys.write_text(path,old)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        write_own(mut s,w,"$mine",1)?
+        std.sys.write_text(path,old)?
+        assert s.check_disk(w)
+        answer(mut s,w,5000)?
+        assert s.words_taken()
+        // Undo asks, because the file has the older text.
+        let _ = s.apply(.Undo,9000)?
+        assert s.incoming is .Some(_)
+        let _ = s.apply(.Edit { changes: store.changes(mine,"${mine}more\n"), kind: .Other, after: .None },20000)?
+        std.sys.write_text(path,mine)?
+        assert s.check_disk(w)
+        answer(mut s,w,20001)?
+        assert s.incoming is .Some(_)
+        let _ = s.choose(disk,20002)?
+        // The app holds its file open, which tells its own file from another note.
+        let watch = store.Disk.track(store.open(path)?)?
+        defer { let _ = try store.Disk.close(watch) }
+        std.sys.write_text(path,old)?
+        assert s.check_disk(w)
+        answer(mut s,w,20003)?
+        assert s.words_taken()
+        w.finish()
+        w.drain()?
+    } }
+}
+
+/// A program takes saved words out and brings them back, all while a question is open. After the
+/// answer it writes the older text once more.
+test "words that went and came back during one question are kept when they are taken again" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("taken-twice")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let first = "one\n\ntop\n\nend\n"
+        std.sys.write_text(path,first)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        // The app holds its file open, which tells its own file from another note.
+        let watch = store.Disk.track(store.open(path)?)?
+        defer { let _ = try store.Disk.close(watch) }
+        write_own(mut s,w,"one\n\ntop\nmy words\n\nend\n",1)?
+        // Both change the last line, so the app asks.
+        let _ = s.apply(.Edit { changes: store.changes("one\n\ntop\nmy words\n\nend\n","one\n\ntop\nmy words\n\nmy end\n"), kind: .Other, after: .None },9000)?
+        for text in ["one\n\ntop\nmy words\n\ntheir other end\n","one\n\ntop\n\ntheir other end\n","one\n\ntop\nmy words\n\ntheir other end\n"] {
+            std.sys.write_text(path,text)?
+            assert s.check_disk(w)
+            answer(mut s,w,9001)?
+            assert s.incoming is .Some(_)
+        }
+        let _ = s.choose(true,20000)?
+        std.sys.write_text(path,"one\n\ntop\n\ntheir other end\n")?
+        assert s.check_disk(w)
+        answer(mut s,w,20001)?
+        assert s.words_taken()
+        w.finish()
+        w.drain()?
+    }
+}

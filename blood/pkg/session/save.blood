@@ -405,6 +405,7 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.backoff = 2000
         s.notice = move notice
         s.incoming = .None
+        if !s.asked.is_empty() { s.answered() }
         // Saved in another way than by an answer: that ends the rescue too.
         if s.rescued { s.rescued = false; s.behind = .None; s.record_path() }
         if s.base is .Some(f) { s.path = f.path.clone() }
