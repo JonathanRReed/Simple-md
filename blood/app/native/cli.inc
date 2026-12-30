@@ -115,7 +115,7 @@ static BOOL blockedInstallPath(NSString *binary) {
     return [binary hasPrefix:@"/Volumes/SimpleMD"] || [binary containsString:@"/AppTranslocation/"];
 }
 
-uint32_t sm_install_cli(const uint8_t *raw,size_t n) {
+static uint32_t linkCommand(const uint8_t *raw,size_t n,NSString *__strong *destination,NSString *__strong *line) {
     @autoreleasepool {
         NSDictionary *env=NSProcessInfo.processInfo.environment;
         NSString *binary=cliExecutable();
@@ -142,10 +142,20 @@ uint32_t sm_install_cli(const uint8_t *raw,size_t n) {
                 }
             }
         }
-        puts(dest.UTF8String);
+        *destination=dest;
         if (!n && [dir hasSuffix:@"/.local/bin"] && ![[env[@"PATH"] componentsSeparatedByString:@":"] containsObject:dir])
-            puts("export PATH=\"$HOME/.local/bin:$PATH\"");
+            *line=@"export PATH=\"$HOME/.local/bin:$PATH\"";
         return 0;
+    }
+}
+
+uint32_t sm_install_cli(const uint8_t *raw,size_t n) {
+    @autoreleasepool {
+        NSString *dest=nil,*line=nil;
+        uint32_t status=linkCommand(raw,n,&dest,&line);
+        if (dest) puts(dest.UTF8String);
+        if (line) puts(line.UTF8String);
+        return status;
     }
 }
 

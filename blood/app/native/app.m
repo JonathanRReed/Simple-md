@@ -126,6 +126,7 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
     add(2,0,0,text_of(first,n));
 }
 
+static void installCommandDialog(void);
 @implementation SmTarget
 - (void)visibility:(NSNotification *)note {
     if (host_of(note.object)) sm_wake();
@@ -146,6 +147,10 @@ void sm_test_open(const uint8_t *first,size_t n,const uint8_t *second,size_t m) 
     if (NSApp.modalWindow || w.attachedSheet) return;
     if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7,@311] containsObject:@(sender.tag)]) return;
     if (host_of(w) && [(id<NSTextInputClient>)blood_ui_editor_view(host_of(w)) hasMarkedText]) return;
+    if (sender.tag == -6) {
+        if (!privateFind) installCommandDialog();
+        return;
+    }
     if (sender.representedObject) add(2, 0, host_of(current()), sender.representedObject);
     else add(1, (int32_t)sender.tag, host_of(current()), nil);
 }
@@ -516,7 +521,7 @@ void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, si
         if (keys & 16) { i.hidden = YES; i.allowsKeyEquivalentWhenHidden = YES; }
         if (keys & 32) i.enabled = NO;
         i.tag = tag;
-        i.target = tag == -5 ? NSApp : (tag >= 0 || tag == -1) ? target : nil;
+        i.target = tag == -5 ? NSApp : (tag >= 0 || tag == -1 || tag == -6) ? target : nil;
         // The shell sends Quit only to open windows. Keep it available after the last close.
         if (own == @selector(pick:) && [i.keyEquivalent isEqual:@"q"]) {
             for (NSMenuItem *old in menu.itemArray) if ([old.keyEquivalent isEqual:@"q"]) [menu removeItem:old];
@@ -1268,5 +1273,6 @@ extern void blood_ui_editor_resume(uint64_t,uint64_t,uint64_t);
 uint64_t sm_park(uint64_t host) { return blood_ui_editor_park(host); }
 void sm_resume(uint64_t host,uint64_t key,uint64_t box) { blood_ui_editor_resume(host,key,box); }
 #include "cli.inc"
+#include "install.inc"
 
 #include "../shared/update.h"

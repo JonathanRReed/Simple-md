@@ -205,6 +205,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.menu_again("SimpleMD Blood")
     book.item(-1, "About SimpleMD Blood", "", 0)
     book.item(SETTINGS, "Settings…", ",", CMD)
+    if os==1 { book.item(-6, "Install Command…", "", 0) }
     book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
     book.menu("File", 1, 0)
     book.item(NEW_DOCUMENT, "New", "n", CMD | HIDDEN)
