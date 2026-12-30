@@ -186,19 +186,28 @@ fn Pane.scan_part(mut p: Pane, mut s: session.Session) needs { Mac, ui.MacTextHo
     p.dirty=true
 }
 
-// One budget across frames, including time spent waiting for the next frame.
+// The notice uses wall time. Only CPU spent inside a slice comes out of
+// the budget, even when another window uses this thread between slices.
 struct PatternWork {
+    notice: u64 = 0
+    available: u64 = 750_000_000
     deadline: u64 = 0
     left: u64 = 2_000_000
 }
 
-fn PatternWork.remaining(mut work: PatternWork, now: u64) -> u64 {
-    if work.deadline==0 { work.deadline=now+750_000_000 }
+fn PatternWork.remaining(mut work: PatternWork, now: u64, wall: u64) -> u64 {
+    if work.notice==0 { work.notice=wall+150_000_000 }
+    if work.deadline==0 { work.deadline=now+work.available }
     work.deadline.saturating_sub(now)
 }
 
+fn PatternWork.pause(mut work: PatternWork, now: u64) {
+    work.available=work.deadline.saturating_sub(now)
+    work.deadline=0
+}
+
 fn PatternWork.show_pending(work: PatternWork,now: u64) -> bool {
-    work.deadline!=0 && now>=work.deadline-600_000_000
+    work.notice!=0 && now>=work.notice
 }
 
 fn PatternWork.charge(mut work: PatternWork, bytes: [u8], nodes: u64) -> bool {
@@ -231,7 +240,8 @@ fn Pane.pattern_result(mut p: Pane,count: u64,capacity: u64) -> bool {
 }
 
 fn Pane.pattern_slice(mut p: Pane,paper: Paper,clock: |u64| -> u64) needs { Mac,ui.WindowHost } {
-    let remaining=p.find.pattern_work.remaining(clock(ui.WindowHost.now_ns()))
+    let start=clock(Mac.search_work_ns())
+    let remaining=p.find.pattern_work.remaining(start,ui.WindowHost.now_ns())
     if remaining==0 { return p.stop_pattern("Search timed out") }
     if p.find.query.len()>512 {
         let units=0u64
@@ -252,7 +262,7 @@ fn Pane.pattern_slice(mut p: Pane,paper: Paper,clock: |u64| -> u64) needs { Mac,
     let budget = p.find.search.budget(100000)
     while bytes < budget {
         let candidate=p.page.next_search(paper.syntax(),paper.content(),mut p.find.search)
-        if clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
+        if clock(Mac.search_work_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
         let block=candidate ?? { return }
         // Charge the rendered block, its text runs and embedded objects.
         let nodes=1+block.shown.looks.len()+block.shown.items.len()
@@ -260,13 +270,18 @@ fn Pane.pattern_slice(mut p: Pane,paper: Paper,clock: |u64| -> u64) needs { Mac,
         bytes += block.shown.text.len()+128
         let count = Mac.pattern_ranges(block.shown.text.view_of(),mut spans).to_u64()
         if !p.pattern_result(count,spans.len()) { return }
-        if clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
+        if clock(Mac.search_work_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
         for i in 0..count/2 {
-            if i>0 && i%256==0 && clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline {
+            if i>0 && i%256==0 && clock(Mac.search_work_ns())>=p.find.pattern_work.deadline {
                 return p.stop_pattern("Search timed out")
             }
             if block.matched(spans[i*2],spans[i*2+1]) is .Some(hit) { p.page.matches.push(hit) }
         }
-        if clock(ui.WindowHost.now_ns())>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
+        let now=clock(Mac.search_work_ns())
+        if now>=p.find.pattern_work.deadline { return p.stop_pattern("Search timed out") }
+        if now>=start+4_000_000 || bytes>=budget {
+            p.find.pattern_work.pause(now)
+            return
+        }
     }
 }

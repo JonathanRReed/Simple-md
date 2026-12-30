@@ -997,6 +997,16 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "find-query" => return d.panes[k].find.query==rest
         "find-board" => return find_seed("")==rest
+        "pattern-gap" => {
+            if !d.office.headless || !d.panes[k].find.pattern { return false }
+            let i=paper_of(papers,d.panes[k].id) ?? { return false }
+            d.panes[k].look_for()
+            d.panes[k].pattern_slice(papers[i]) { _ => 1_000_000_000u64 }
+            if d.panes[k].find.search.done || d.panes[k].page.matches.len()!=1 { return false }
+            d.panes[k].pattern_slice(papers[i]) { _ => 5_000_000_000u64 }
+            d.panes[k].dirty=true
+            return d.panes[k].find.search.done && d.panes[k].page.matches.len()==2
+        }
         "pattern-fault" => {
             if !d.office.headless || !d.panes[k].find.pattern || d.panes[k].page.matches.is_empty() { return false }
             if rest=="internal" {

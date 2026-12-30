@@ -36,8 +36,19 @@ extern "C" u64 blood_ui_clipboard_read(u64,u8 *data,u64 n) {
 #include "../windows/find.inc"
 
 #include "long_find.h"
+#include "../windows/pattern.cpp"
+
+static void reader_pattern() {
+    u32 spans[4];
+    assert(sm_pattern((const u8 *)"K.",2,1,150000000));
+    Sleep(200);
+    assert(sm_pattern_ranges((const u8 *)"Keep",4,spans,4)==2);
+    assert(spans[0]==0 && spans[1]==2);
+    assert(!sm_pattern((const u8 *)"(a+)+$",6,1,150000000));
+}
 
 int main() {
+    reader_pattern();
     long_find();
     sm_search(1,1);
     for (bool replace : {false,true}) {
