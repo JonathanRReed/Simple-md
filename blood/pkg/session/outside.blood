@@ -133,6 +133,8 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     let last = unmarked(last)
     let disk = unmarked(disk)
     if !removes(last, store.changes(last, disk)) { return .None }
+    // The same words in the same order: a formatter that breaks the lines in other places.
+    if words(last) == words(disk) { return .None }
     let nearest = apart(last, disk)
     let found = false
     // The newest text from then or before of which the other program left nothing out.
