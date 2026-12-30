@@ -52,6 +52,7 @@ pub struct Page {
     pub made: u64
     /// Blocks read and highlighted so far, for tests and measurements.
     pub reads: u64 = 0
+    revealed: Option<text.Span> = .None
     pub picked: Option<(u64, u64)>
     pub marks: Vec<Match> = []
     pub word_marks: Vec<Match> = []
@@ -204,7 +205,7 @@ priv fn sign(mut add: Vec<u64>, s: Side, me: Side) {
 }
 
 /// What an entry shows, without a layout.
-fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: markdown.Token) -> Shown {
+fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: markdown.Token, reveal: Option<text.Span> = .None) -> Shown {
     let from = p.source_of(f.from)
     let last = if p.index.count > f.i + 1 {
         let n = p.index.at(f.i + 1)
@@ -213,7 +214,7 @@ fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: ma
     if tree.options.mdx && p.facts.components.grids.get_view(from) is .Some(parts) {
         return p.read_cards(tree,now,parts)
     }
-    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing, f.entry.flags & PLAIN_CODE!=0)
+    read_block(tree, now, p.facts, leaf, from, from + f.entry.len, last, p.rules, p.colors, p.theme.writing, f.entry.flags & PLAIN_CODE!=0, reveal)
 }
 
 /// Lays out an entry.
@@ -223,7 +224,7 @@ fn Page.lay(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found) -> Bl
     let a = p.around(tree, now, f)
     let from = p.source_of(f.from)
     p.reads += 1
-    let shown = p.read(tree, now, f, a.me.leaf)
+    let shown = p.read(tree, now, f, a.me.leaf, p.revealed)
     if !p.facts.flipped.is_empty() && p.room.charts.len()>0 {
         for piece in mut shown.pieces {
             if piece.part is .Diagram { .. } {
@@ -317,6 +318,7 @@ priv fn Page.apply_shown_deletions(p: Page, mut shown: Shown, prev_end: u64, fro
         } else {
             let mine = (r.at >= prev_end && r.at < end) || (is_last_body && r.at >= end)
             if !mine { continue }
+            if p.revealed is .Some(link) && r.at>=link.from && r.at<link.to { continue }
             let del_txt = if !r.inline.is_empty() { r.inline.clone() } else { inline_deletion_excerpt(r.text) }
             if del_txt.is_empty() { continue }
             let target_pos = shown.place_of(std.num.clamp(r.at, from, end))
@@ -841,6 +843,7 @@ pub fn Page.visible_removals(p: Page) -> Vec<VisibleRemoval> needs { Shaper } {
                         } else {
                             let mine = (r.at >= prev_end && r.at < end) || (is_last_body && r.at >= end)
                             if !mine { continue }
+            if p.revealed is .Some(link) && r.at>=link.from && r.at<link.to { continue }
                             let clamped = std.num.clamp(r.at, b.from, end)
                             let pos = b.laid.shown.place_of(clamped)
                             let found = false
@@ -956,7 +959,7 @@ pub fn Page.go(mut p: Page, tree: markdown.Tree, now: text.Content, place: u64, 
 /// Another width, size of text or theme, with the same line at the top.
 pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move theme: Theme, width: f32, height: f32) needs { Shaper } {
     let (place, down) = p.reading()
-    if !theme.writing { p.room.editing=.None }
+    if !theme.writing { p.room.editing=.None; p.revealed=.None }
     let same_metrics = theme.writing == p.theme.writing && theme.zoom == p.theme.zoom && theme.github == p.theme.github && theme.size == p.theme.size &&
         theme.custom==p.theme.custom && theme.custom_code==p.theme.custom_code && theme.code_face==p.theme.code_face && theme.code_size==p.theme.code_size &&
         theme.code_line==p.theme.code_line && theme.code_measure==p.theme.code_measure &&

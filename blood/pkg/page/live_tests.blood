@@ -283,3 +283,87 @@ test "Live writing layout keeps Markdown outside the active line and hides conta
         }
     }
 }
+
+test "Live wraps link source in its own paragraph or cell and keeps every destination stop" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let target="https://example.org/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz/last.md"
+        for before in ["See ","Check $$x^2$$ before ","See ![a](40x30.png) before ","| Name | Detail |\n|---|---|\n| boat | "] {
+            let table=before.starts_with("|")
+            let tail=if table { " next |" } else { " next" }
+            let raw="Top\n\n${before}[the pier]($target)$tail\n\nBelow"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.change(tree,doc.text(),p.theme.for_writing(),330.0,950.0)
+            while !p.settle(tree,doc.text()) {}
+            let anchor=p.reading()
+            let start=raw.find(target)?
+            let old=p.blocks[1].laid.height
+            let last_y=0.0f32
+            for at in start..start+target.len() {
+                let live=p.live_focus(tree,doc.text(),at)
+                defer live.close()
+                assert live.found && live.caret>=p.left && live.caret<=p.width-p.left
+                assert p.reading()==anchor
+                assert p.blocks[1].laid.height>old
+                let hit=if table { p.cell_hit(live.caret,live.y+live.height*0.5) }
+                    else { p.place_at(live.caret,live.y+live.height*0.5) }
+                assert hit==.Some(at)
+                assert live.y>=last_y
+                last_y=live.y
+            }
+            let outside=p.live_focus(tree,doc.text(),0)
+            defer outside.close()
+            assert p.reading()==anchor && p.blocks[1].laid.height==old
+        }
+    }
+    std.sync.Shared.with_mutex(state) { mut s => assert s.live==0 }
+}
+
+test "Live selects across wrapped link rows and returns to the same scrolled line" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Above\n\nA long first line with several words that will wrap before [link](https://a.test/abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz) ends here.\n\nBelow\n\nA\n\nB\n\nC\n\nD\n\nE"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),300.0,280.0)
+        p.go(tree,doc.text(),raw.find("several")?,-4.0)
+        while !p.settle(tree,doc.text()) {}
+        let anchor=p.reading()
+        let at=raw.find("abcdefgh")?+2
+        let live=p.live_focus(tree,doc.text(),at)
+        defer live.close()
+        assert p.reading()==anchor
+        let s=Source.new()
+        defer s.clear()
+        s.layout(tree,doc.text(),p.theme,p.width,p.height,at,true)
+        s.link_rows(p,doc.text(),live,.None)
+        let i=s.row(at) ?? { assert false; return }
+        let x=s.rows[i].caret(at)
+        let next=s.rows[i+1].hit(x)
+        let below=p.live_focus(tree,doc.text(),next)
+        defer below.close()
+        assert below.y>live.y && below.caret==live.caret
+        s.link_rows(p,doc.text(),below,.Some(x))
+        assert s.row(next)==.Some(i+1) && s.rows[i].hit(x)==at
+        p.picked=.Some((at,next))
+        let pic=Picture.new()
+        p.paint_live(below,false,mut pic)
+        let selected=0u64
+        for q in pic.quads { if q.fill==solid(p.theme.select,OPAQUE) { selected+=1 } }
+        assert selected>=2
+        let after=p.live_focus(tree,doc.text(),raw.find("ends here")?)
+        defer after.close()
+        assert p.reading()==anchor
+    }
+}

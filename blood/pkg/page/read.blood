@@ -56,6 +56,7 @@ priv struct Reader {
     tag_parts: std.bytes.Bytes = std.bytes.Bytes.new()
     picture_align: u8 = 0
     image_align: u8 = 0
+    reveal: Option<text.Span> = .None
     writing: bool = false
     clipboard: bool = false
     sources: Vec<PictureSource>
@@ -239,6 +240,14 @@ priv fn note_raw(mut r: Reader, kind: u32, d: [u8]) {
 /// One token of running text. `d` is its source.
 priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
     let kind = t.kind
+    // Keep the normal link open and close events for its destination.
+    // Inside, show each source byte once, including the brackets and URL.
+    if r.reveal is .Some(span) && t.from>=span.from && t.from<span.to &&
+        !r.open.is_empty() && r.open[r.open.len()-1].from==span.from {
+        note_raw(mut r,kind,d)
+        r.out.add(d,t.from,d.len(),Look { role:8,link:0,..look_now(r) })
+        return
+    }
     if kind != markdown.LINK_END && kind != markdown.IMAGE_END && kind != markdown.LINK && kind != markdown.IMAGE { note_raw(mut r, kind, d) }
     match kind {
         markdown.MDX_TAG | markdown.MDX_EXPRESSION | markdown.MDX_COMMENT | markdown.MDX_ESM | markdown.MDX_ERROR => {
@@ -581,7 +590,7 @@ priv fn finish(mut r: Reader) {
 }
 
 /// The parts of the entry `from..to`. `leaf` is the block it is a slice of, with its kind, value and start.
-pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false, plain_code:bool=false) -> Shown {
+pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, writing: bool = false, plain_code:bool=false, reveal: Option<text.Span> = .None) -> Shown {
     let src: [u8] = now.bytes(from, to)
     let first = leaf.from == from
     if tree.options.mdx && leaf.kind==markdown.PARA {
@@ -605,9 +614,9 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
         if mdx_section(tree,src,facts,from,to) is .Some(out) { return out }
     }
     match leaf.kind {
-        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, last, writing)
+        markdown.PARA | markdown.HEADING => read_text(tree, src, facts, leaf, from, to, first, last, writing, reveal)
         markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors, plain_code, facts.components)
-        markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last)
+        markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last, reveal)
         markdown.HTML => read_html(tree, src, facts, from, to)
         markdown.FRONT => read_front(tree, src, facts, leaf, from, to, last)
         markdown.RULE => {
@@ -619,8 +628,9 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
     }
 }
 
-priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, last: bool, writing: bool) -> Shown {
+priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, first: bool, last: bool, writing: bool, reveal: Option<text.Span>) -> Shown {
     let r = new_reader(tree.options)
+    r.reveal=reveal
     r.writing=writing
     if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
         r.out.step = number.to_owned()
@@ -862,8 +872,9 @@ priv fn each_line(d: [u8], f: |[u8], u64| -> ()) {
     }
 }
 
-priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool) -> Shown {
+priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool, reveal: Option<text.Span>) -> Shown {
     let r = new_reader(tree.options)
+    r.reveal=reveal
     let cells: Vec<Cell> = []
     let columns = leaf.value
     let head = false

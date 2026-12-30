@@ -127,6 +127,12 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
     let pos = src.place_of(at)
     let l = Live { x, y: y + r.top, base: p.snap(y + r.base), height: r.height, at, found: true,
         caret: x + Shaper.caret(r.text, r.line, std.num.clamp(pos, r.from, r.to) - r.origin) }
+    if p.revealed is .Some(span) {
+        for link in src.links {
+            if src.source_of(link.at,false)==span.from { l.destination=link.url.clone(); break }
+        }
+        return l
+    }
     let original_caret = l.caret
     let line = c.line_span(c.point_at(at).line)
     let kind = p.index.at(b.i).entry.kind.to_u32()
@@ -288,6 +294,42 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
     shaped(mut l,t,style,p.width)
     if !mono && !l.hidden.is_empty() { anchor_caret(mut l,original_caret,p.width) }
     l
+}
+
+/// Discard just the affected layout. Other paragraphs and the widths
+/// already chosen for table columns stay in place.
+fn Page.drop_link_block(mut p: Page, span: text.Span) needs { Shaper } {
+    let i=p.index.holding(p.display_place(span.from)).i
+    let k=p.slot(i)
+    if k<p.blocks.len() && p.blocks[k].i==i {
+        if (try p.blocks.remove(k)) is .Ok(b) { b.laid.drop() }
+    }
+}
+
+fn Page.clear_link(mut p: Page) needs { Shaper } {
+    if p.revealed is .Some(old) { p.drop_link_block(old); p.revealed=.None }
+}
+
+/// A destination can take several lines. Lay it out as part of the
+/// paragraph so the caret, hit testing and selection share its breaks.
+pub fn Page.live_focus(mut p: Page,tree: markdown.Tree,c: text.Content,at: u64) -> Live needs { Shaper } {
+    let next: Option<text.Span> = .None
+    if p.index.count>0 && construct(tree,c.line_span(c.point_at(at).line),at) is .Some(f) && f.kind==markdown.LINK {
+        let entry=p.index.holding(p.display_place(f.from))
+        let from=p.source_of(entry.from)
+        if f.from>=from && f.to<=from+entry.entry.len {
+            next=.Some(text.Span { from:f.from,to:f.to })
+        }
+    }
+    if p.revealed!=next {
+        let (place,down)=p.reading()
+        p.clear_link()
+        if next is .Some(span) { p.drop_link_block(span) }
+        p.revealed=next
+        if p.into>0.0 { p.go(tree,c,place,down) }
+        while !p.settle(tree,c) {}
+    }
+    p.focus(tree,c,at)
 }
 
 pub fn Page.focus(p: Page, tree: markdown.Tree, c: text.Content, at: u64) -> Live needs { Shaper } {

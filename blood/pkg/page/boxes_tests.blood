@@ -1,0 +1,9 @@
+namespace page
+
+test "Missing picture says why once and keeps the local file name" {
+    for alt in [""," Missing picture ","missing picture","Missing picture · ferry map.png"] {
+        assert picture_label("Missing picture",alt,"images/ferry%20map.png?rev=2",false)=="Missing picture · ferry map.png"
+    }
+    assert picture_label("Missing picture","Ferry","map.png",true)=="Missing picture · Ferry"
+    assert picture_label("Blocked picture","","https://example.org/map.png",false)=="Blocked picture"
+}

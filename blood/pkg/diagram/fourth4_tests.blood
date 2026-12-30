@@ -82,6 +82,13 @@ test "diagram.group arrivals enter above their respective columns" {
     let d=example("flowchart TD\nsubgraph Group[Work]\nA[First attempt]\nB[Second attempt]\nC[Third attempt]\nend\nS --> A & B & C\nG -.-> A & B & C")
     assert(d.error=="" && d.scene.edges.len()==6)
     let r=d.scene.subgraphs[0].rect
+    let title=d.scene.subgraphs[0].title_rect
+    assert(std.f32.abs(title.center().x-r.center().x)<0.01)
+    for line in d.scene.strokes {
+        if line.group>=d.scene.nodes.len().to_u32()+1 {
+            assert(!hits(line.p0,line.p1,line.ctrl,title,10))
+        }
+    }
     for edge in d.scene.edges {
         let target=d.scene.nodes[edge.to.index()].rect
         let entered=false

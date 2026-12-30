@@ -403,25 +403,10 @@ fn build_scene<M: mermaid.TextMeasure>(mut g: Graph,mut d: Drawing,st: mermaid.S
             }
         }
         if (g.flowchart || d.kind=="agentflow-beta") && b.exits[n+i]>1 && r.w>t.w+36.0 {
-            // Put the heading above the least busy part of this face.
-            let best=std.u64.MAX
-            for x in [r.x+14.0,r.right()-14.0-t.w,r.center().x-t.w/2.0] {
-                let cost:u64=0
-                for edge in g.edges {
-                    let u=end_id(edge,true,n)
-                    let v=end_id(edge,false,n)
-                    for (node,other) in [(u,v),(v,u)] {
-                        if b.parent[node]!=n+i || b.rects[other].center().y>=r.y { continue }
-                        let px=b.rects[node].center().x
-                        if px>x-28.0 && px<x+t.w+28.0 { cost+=1 }
-                    }
-                }
-                if cost<best {
-                    best=cost
-                    area.x=x
-                    area.w=t.w
-                }
-            }
+            // Let group_exit bend the incoming path around the actual
+            // text. The empty part of the heading band is free for lines.
+            area.x=r.center().x-t.w/2.0
+            area.w=t.w
         }
         let stripe = lanes && sub.parent is .None
         if stripe {

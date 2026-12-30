@@ -126,9 +126,16 @@ fn detour(mut p: Paper,s: mermaid.Stroke) -> bool {
     false
 }
 
-fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool) -> bool {
+fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool,lead: f32=0.0) -> bool {
     let a = s.p0
     let b = s.p1
+    let stem=s
+    stem.kind=.Line
+    if lead!=0.0 {
+        a.y+=lead
+        stem.p1=a
+        if !lane_free(mut p,stem,std.u64.MAX,std.u64.MAX) { return false }
+    }
     let start = along(a,h)
     let end = along(b,h)
     let center = (along(a,!h)+along(b,!h))/2.0
@@ -138,6 +145,7 @@ fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool) -> bool {
         if lane<3.0 || lane>(if h { p.height } else { p.width })-3.0 { continue }
         let first = s
         first.kind = .Line
+        first.p0 = a
         first.p1 = point(h,start,lane)
         let last = first
         last.p0 = point(h,end,lane)
@@ -147,6 +155,7 @@ fn detour_axis(mut p: Paper,s: mermaid.Stroke,h: bool) -> bool {
         run.p1 = last.p0
         if p.remaining==0 { break }
         if !lane_free(mut p,run,std.u64.MAX,std.u64.MAX) || !lane_free(mut p,first,std.u64.MAX,std.u64.MAX) || !lane_free(mut p,last,std.u64.MAX,std.u64.MAX) { continue }
+        if lead!=0.0 { keep(mut p,stem) }
         if first.p0!=first.p1 { keep(mut p,first) }
         keep(mut p,run)
         if last.p0!=last.p1 { keep(mut p,last) }
@@ -283,6 +292,16 @@ fn solve(mut d: Drawing,branch: bool) -> bool {
                     let whole = stroke
                     whole.p1 = next.p1
                     if !detour(mut p,whole) {
+                        // A sibling can already own the turn above a group.
+                        // Try one lane lower before crossing a centered title.
+                        if flow && whole.p1.y>whole.p0.y+24.0 {
+                            let crosses=for sub in s.subgraphs {
+                                let r=sub.title_rect
+                                if r.w<sub.rect.w && (hits(stroke.p0,stroke.p1,stroke.ctrl,r,10) ||
+                                    hits(next.p0,next.p1,next.ctrl,r,10)) { break true }
+                            } else { false }
+                            if crosses && detour_axis(mut p,whole,false,12.0) { continue }
+                        }
                         // The layout already reserved a route through each rank.
                         // Keep both halves when no cleaner local reroute fits.
                         if !fallback { return false }
