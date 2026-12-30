@@ -4,6 +4,9 @@ namespace session
 priv struct Health {
     /// Another program holds the note, as on Windows.
     busy: bool = false
+    /// A virus scanner takes hold of the note as soon as a save has put it in place. Only Windows
+    /// lets it keep others from reading.
+    scanner: bool = false
     /// Two files can't be swapped, as on Windows.
     apart: bool = false
     /// The app is killed after so many more disk steps.
@@ -39,6 +42,7 @@ priv layer Ailing(state: std.sync.Shared<std.sync.Mutex<Health>>): store.Disk ne
         if apart && operation is .Swap { fail .Unsupported }
         if busy && !b.ends_with(".md") { fail .Busy }
         store.Disk.publish(a,b,operation)?
+        std.sync.Shared.with_mutex(state) { mut h => if h.scanner && h.apart && b.ends_with(".md") { h.busy = true } }
     }
     fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { alive(state)?; store.Disk.remove_version(path,expected)? }
     fn remove(path: str) fails { store.Problem } { alive(state)?; store.Disk.remove(path)? }
@@ -355,7 +359,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
         // The disk is busy for a moment, or the app dies in the middle of what it writes.
         let dying = draw(mut rng,40) == 0
         let busy = draw(mut rng,6) == 0
-        std.sync.Shared.with_mutex(state) { mut h => h.busy = busy; h.die = if dying { .Some(draw(mut rng,34)) } else { .None } }
+        let scanner = draw(mut rng,6) == 0
+        std.sync.Shared.with_mutex(state) { mut h => h.busy = busy; h.scanner = scanner; h.die = if dying { .Some(draw(mut rng,34)) } else { .None } }
         if busy { k.waits += 1 }
         let shown_before = shown(s)
         let created = look(k.path) is .None && s.base is .None && !s.checking
@@ -363,7 +368,7 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
         k.theirs = look(k.path) ?? ""
         let name = k.path.clone()
         let done = try work(mut s,w,queue,now,most)
-        let died = std.sync.Shared.with_mutex(state) { mut h => let d = h.dead; h.busy = false; h.dead = false; h.die = .None; d }
+        let died = std.sync.Shared.with_mutex(state) { mut h => let d = h.dead; h.busy = false; h.scanner = false; h.dead = false; h.die = .None; d }
         if died { k.deaths += 1; k.trail.push(" DIED\n"); return false }
         done?
         if s.path != k.path && s.path != "" { let to = s.path.clone(); s.record_path(); k.renamed(s,to) }
@@ -397,7 +402,7 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             if look(k.path) is .Some(text) { if f.bytes == std.bytes.of_str(text) {
                 let same: Vec<u8> = []
                 s.text().read_file() { part => same.push_bytes(part) }
-                assert same == f.bytes
+                if same != f.bytes { std.sys.Stdio.eprintln("step $step says saved, but the page differs\n${k.trail}\npage: ${flat(page)}\nfile: ${flat(text)}"); assert false }
             } }
         }
     }

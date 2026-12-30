@@ -141,7 +141,7 @@ priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem
 /// For volumes that can't swap two files, but support exclusive rename. The old version steps aside
 /// under a new name, is checked, and is removed only when the new one is in place. A crash in
 /// between leaves both versions under the names of their siblings.
-priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
+priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool) needs { Disk } fails { Problem } {
     let dir = folder(base.resolved)
     let old = child_path(dir, "simplemd-old-${Disk.nonce()}")
     Disk.publish(base.resolved, old, .Exclusive) catch { e => { Disk.remove(tmp)?; fail e } }
@@ -149,6 +149,8 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { D
     // Fails if someone took the name or the disk is failing.
     Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => put_back(old, base.resolved, tmp)? }
     if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged) || !matches(old, base.bytes, base.id) {
+        // A virus scanner can hold the new file. That is no change by another program.
+        if (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) { placed = true; fail .Busy }
         fail .Conflict(old)
     }
     Disk.remove_version(old,base.id) catch { _ => fail .Conflict(old.clone()) }
@@ -219,6 +221,12 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
 }
 
 pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view Stop>) -> Notice needs { Disk } fails { Problem } {
+    let placed = false
+    save_placed(base,shot,stop,mut placed)?
+}
+
+/// `placed` tells that the name has the text, also when it could not be read back.
+pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool) -> Notice needs { Disk } fails { Problem } {
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     let dir = folder(base.resolved)
@@ -244,7 +252,7 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
-            step_in(tmp, base, data, staged.id) catch { e => fail gone(e, dir_lock) }
+            step_in(tmp, base, data, staged.id, mut placed) catch { e => fail gone(e, dir_lock) }
             return notice
         }
         e => { Disk.remove(tmp)?; fail e }

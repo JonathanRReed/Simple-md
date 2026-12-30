@@ -247,7 +247,7 @@ fn publish(job: Write, mut notice: store.Notice, mut placed: bool) -> store.File
         store.reopen(target)?
     } else if path.is_empty() {
         let .Some(base) = job.base else { fail .InvalidPath }
-        notice = store.save_unless_stopped(base,job.shot,.Some(job.stop))?
+        notice = store.save_placed(base,job.shot,.Some(job.stop),mut placed)?
         placed = true
         path = base.path.clone()
         store.reopen(base)?
@@ -383,6 +383,8 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.check = 0
     }
     let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, prior, .. } = move r
+    // The file has this text now, but nobody could read it back. No text counts as saved until then.
+    if error is .Some(_) && replaced is .Some(_) { s.doc.mark_saved(std.u64.MAX) }
     if move replaced is .Some(f) { s.remember(move f, true) }
     // The file was gone and is saved again under its name. Its old text can still come back.
     if move prior is .Some(f) { if f.path == target { s.remember(move f, true) } }

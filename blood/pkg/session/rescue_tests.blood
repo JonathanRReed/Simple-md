@@ -395,7 +395,8 @@ test "text saved after words were taken is in the next draft only once" {
 }
 
 /// Holds the note right after a save has put it in place, as a virus scanner does.
-priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>): store.Disk needs { store.Disk } {
+/// With `apart` two files can't be swapped, as on Windows.
+priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>, apart: bool): store.Disk needs { store.Disk } {
     fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
     fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
     fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
@@ -410,6 +411,7 @@ priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>): store.Disk need
     fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
     fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
     fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
+        if apart && operation is .Swap { fail .Unsupported }
         store.Disk.publish(a,b,operation)?
         if operation is .Exclusive && b.ends_with(".md") { std.sync.Shared.with_mutex(held) { mut h => h = true } }
     }
@@ -429,10 +431,11 @@ priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>): store.Disk need
 }
 
 /// The save is on the disk but could not be read back. The user takes a removed line back before
-/// the app looks again. The line stays, also when the note was deleted before that save.
+/// the app looks again. The line stays, also when the note was deleted before that save, and
+/// where the old text has to step aside for the new one.
 test "Undo right after a save that ended as busy is not undone by the file" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        for deleted in 0u32..2 {
+        for kind in 0u32..3 {
             let td = std.r#test.TempDir.with_prefix("busy-undo")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
@@ -441,13 +444,13 @@ test "Undo right after a save that ended as busy is not undone by the file" {
             std.sys.write_text(path,full)?
             let held = std.sync.Shared.new_mutex(false)
             defer std.sync.Shared.release_mutex(move held)
-            provide { Scanner(held) } {
+            provide { Scanner(held,kind == 2) } {
                 let w = Workers.new()
                 defer w.close()?
                 let s = open("$root/log",.Some(store.open(path)?),false,w)?
                 defer s.close()
                 let _ = s.apply(.Edit { changes: store.changes(full,"top\n\nend\n"), kind: .Other, after: .None },1)?
-                if deleted == 1 {
+                if kind == 1 {
                     store.Disk.remove(path)?
                     assert s.check_disk(w)
                     let _ = try answer(mut s,w,2)
@@ -461,6 +464,14 @@ test "Undo right after a save that ended as busy is not undone by the file" {
                 assert s.check_disk(w)
                 answer(mut s,w,9)?
                 assert s.text().bytes(0,99) == std.bytes.of_str(full)
+                // The file doesn't have the line yet, so the page may not call itself saved.
+                assert !s.saved()
+                // A note that was gone gets its name again only by hand, and the message stays till then.
+                if kind == 1 { assert s.state(10) == .Failed }
+                else {
+                    assert s.save(w,10,"") && s.receive_now(w) && s.failure == .Some(.Busy)
+                    assert std.sys.Fs.read_text(path)? == full
+                }
                 w.finish()
                 w.drain()?
             }
