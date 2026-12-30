@@ -71,6 +71,14 @@ import None from '@site/static/none.png'
     assert colors == [RIGHT, RIGHT], colors
     print("Static names show the picture in the static folder only.")
 
+    named = "import Map from '@site/static/map.png'\n\n<Image src={Map} alt='Map' />"
+    _, colors = render("site/docs/page.mdx", named)
+    assert colors == [], colors
+    picture("site/static/map.png", WRONG)
+    _, colors = render("site/docs/page.mdx", named)
+    assert colors == [WRONG], colors
+    print("A nested site uses its own static folder even when the repository has a namesake.")
+
     picture("docs/_partials/pic.png", RIGHT)
     picture("docs/v3/_partials/pic.png", WRONG)
     text("docs/_partials/part.mdx", "![Part](pic.png)")

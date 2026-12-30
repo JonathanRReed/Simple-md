@@ -29,6 +29,16 @@ test "MDX apostrophes in exported markup never fold the prose after it" {
     assert whole.contains("Kept words") && !whole.contains("hidden")
 }
 
+test "MDX stray backticks in exported markup leave later paragraphs visible" {
+    let raw="export const Note = () => <p>Use `code</p>\n\n# Kept heading\n\nKept words.\n\nTry `again."
+    for expand in [false,true] {
+        let words=page_words(raw,expand)?
+        assert words.contains("Kept heading") && words.contains("Kept words")
+    }
+    let valid=page_words("export const note = `<p>text</p>\n\nhidden`\n\nVisible.",false)?
+    assert valid.contains("Visible.") && !valid.contains("hidden")
+}
+
 test "MDX literal tables and code keep every written label" {
     for expand in [false,true] {
         let table=page_words("<ParametersTable name='Fares' title='Prices' description='Per day' type='Booking' parameters={[{name:'date',type:'string'}]} />",expand)?

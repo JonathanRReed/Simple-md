@@ -100,16 +100,20 @@ priv fn project_asset(path: str) -> bool {
 priv fn site_picture(folder: str,project: str,relative: str,fixed: bool = false) -> Option<(str,Size)> needs { Shaper } {
     if relative=="" || relative.starts_with("/") || relative.contains("\\") || relative.contains("..") { return .None }
     let root=project.clone()
+    let site=project.clone()
     let here=folder.clone()
     for _ in 0..12 {
         if root!="" { break }
+        // A package marker shadows its enclosing repository but cannot
+        // grant access. Remember that boundary while finding the grant.
+        site=here.clone()
         here=parent_path(here)
         if here=="" { return .None }
         let (found,_)=Shaper.picture_root(here)
         root=found
     }
     if !absolute(root) || root=="/" || !(folder==root || folder.starts_with("$root/")) { return .None }
-    here=folder.clone()
+    here=if fixed { site.clone() } else { folder.clone() }
     for _ in 0..12 {
         for area in ["public","static"] {
             if fixed && area=="public" { continue }
@@ -120,7 +124,7 @@ priv fn site_picture(folder: str,project: str,relative: str,fixed: bool = false)
             if size.w<0.0 { return .None }
             if size.w>0.0 && size.h>0.0 { return .Some((path,size)) }
         }
-        if here==root { break }
+        if fixed || here==root { break }
         here=parent_path(here)
         if here=="" { break }
     }
