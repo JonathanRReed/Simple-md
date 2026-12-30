@@ -1,19 +1,20 @@
 namespace page
 
 pub struct PictureSource {
-    media: str
-    candidates: str
+    pub on_image: bool = false
+    pub media: str
+    pub candidates: str
 }
 
-priv fn matches_media(media: str, dark: bool, width: f32) -> bool {
+priv fn matches_media(media: str, dark: bool, width: f32,validate:bool=false) -> bool {
     if media=="" { return true }
     for term in media.split("and") {
-        if term=="(prefers-color-scheme:dark)" { if !dark { return false }; continue }
-        if term=="(prefers-color-scheme:light)" { if dark { return false }; continue }
+        if term=="(prefers-color-scheme:dark)" { if !validate && !dark { return false }; continue }
+        if term=="(prefers-color-scheme:light)" { if !validate && dark { return false }; continue }
         let lower = term.starts_with("(min-width:")
         if (!lower && !term.starts_with("(max-width:")) || !term.ends_with("px)") { return false }
         let n = std.num.parse_u64(term[11..term.len()-3]) ?? { return false }
-        if (lower && width<n.to_f32()) || (!lower && width>n.to_f32()) { return false }
+        if !validate && ((lower && width<n.to_f32()) || (!lower && width>n.to_f32())) { return false }
     }
     true
 }
@@ -35,6 +36,38 @@ priv fn density(descriptor: str, width: f32) -> f32 {
 
 /// A comma inside a URL belongs to the filename. A trailing comma
 /// terminates a bare URL. Pick the smallest image that covers the slot.
+pub fn next_picture(set:str,mut i:u64,slot:f32) -> Option<(str,str,f32)> {
+    while i<set.len() {
+        if is_gap(set.byte(i)) || set.byte(i)==',' { i+=1; continue }
+        let a = i
+        while i<set.len() && !is_gap(set.byte(i)) { i+=1 }
+        let end = i
+        let desc = ""
+        if set.byte(end-1)==',' { end-=1 }
+        else {
+            let start = i
+            while i<set.len() && set.byte(i)!=',' { i+=1 }
+            desc = set[start..i].trim().clone()
+        }
+        let d = density(desc,slot)
+        if d>0.0 && std.f32.is_finite(d) { return .Some((set[a..end].clone(),desc,d)) }
+    }
+    .None
+}
+
+// Only emit the media terms that the reader understands, with a space
+// around the CSS conjunction. Never copy arbitrary media conditions.
+pub fn picture_media(media:str) -> Option<str> {
+    let out=""
+    if media=="" { return .Some(out) }
+    for term in media.split("and") {
+        if term=="" || !matches_media(term,false,0.0,true) { return .None }
+        if out!="" { out.push(" and ") }
+        out.push(term)
+    }
+    .Some(out)
+}
+
 fn picture_choice(sources: [PictureSource], fallback: str, dark: bool, width: f32, slot: f32) -> str {
     for source in sources {
         if !matches_media(source.media,dark,width) { continue }
@@ -42,21 +75,9 @@ fn picture_choice(sources: [PictureSource], fallback: str, dark: bool, width: f3
         let best: f32 = 0.0
         let chosen = ""
         let i: u64 = 0
-        while i<set.len() {
-            if is_gap(set.byte(i)) || set.byte(i)==',' { i+=1; continue }
-            let a = i
-            while i<set.len() && !is_gap(set.byte(i)) { i+=1 }
-            let end = i
-            let desc = ""
-            if set.byte(end-1)==',' { end-=1 }
-            else {
-                let start = i
-                while i<set.len() && set.byte(i)!=',' { i+=1 }
-                desc = set[start..i].trim().clone()
-            }
-            let d = density(desc,slot)
+        while next_picture(set,mut i,slot) is .Some((url,_,d)) {
             if d>0.0 && (best==0.0 || (best<2.0 && d>best) || (d>=2.0 && d<best)) {
-                chosen=set[a..end].clone()
+                chosen=url
                 best=d
             }
         }

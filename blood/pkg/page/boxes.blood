@@ -150,6 +150,42 @@ priv fn site_picture(folder: str,project: str,relative: str,fixed: bool = false)
     .None
 }
 
+// The reader and every local alternative in an export use the same roots
+// and decoder. The web cache belongs only to the selected reader image.
+priv fn local_picture(folder:str,mdx:bool,address:str,fixed:bool) -> (str,Size,bool) needs { Shaper } {
+    let relative = if address.starts_with("/") { address[1..address.len()].clone() } else { address.clone() }
+    let rooted=address.starts_with("/")
+    let (project,astro)=if rooted || relative.starts_with("../") { Shaper.picture_root(folder) } else { ("",false) }
+    let root=if rooted && astro { "$project/public" } else { folder.clone() }
+    let path=path_of(root,relative)
+    let grant=if !rooted && project!="" { project.clone() } else { root.clone() }
+    let prefix=if grant.ends_with("/") { grant.clone() } else { "$grant/" }
+    let inside=absolute(grant) && grant!="/" && path.starts_with(prefix)
+    let blocked = !inside || path.contains("\u{0}") || is_far(relative)
+    // Never canonicalize the document-controlled public directory through a link.
+    if !blocked && project=="" {
+        let real = Shaper.real_folder(folder)
+        if real != "" { path = "$real${path[folder.len()..path.len()]}" }
+    }
+    let size = if blocked || fixed { Size {} } else { Shaper.picture(path) }
+    if !blocked && rooted && mdx && size.w==0.0 {
+        if site_picture(folder,project,relative,fixed) is .Some(found) {
+            path=found.0.clone()
+            size=found.1
+        }
+    }
+    (path,size,blocked)
+}
+
+pub fn export_picture(folder:str,mdx:bool,written:str) -> Option<(str,Size)> needs { Shaper } {
+    if written=="" || is_far(written) || !address_limit(written) { return .None }
+    let fixed=mdx && written.starts_with("@site/static/")
+    let address=if fixed { written[12..written.len()].clone() } else { written.clone() }
+    let (path,size,blocked)=local_picture(folder,mdx,address,fixed)
+    if blocked || size.w<=0.0 || size.h<=0.0 { return .None }
+    .Some((path,size))
+}
+
 priv fn picture_box(mut out: Laid, at: u32, written: str, alt: str, own_w: f32, own_h: f32, part: f32, width: f32, alone: bool, s: Style, room: Room, t: Theme) -> Boxed needs { Shaper } {
     let z = t.zoom
     let fixed=room.mdx && written.starts_with("@site/static/")
@@ -168,29 +204,11 @@ priv fn picture_box(mut out: Laid, at: u32, written: str, alt: str, own_w: f32, 
     if web && token==0 && room.web.len()==200 && !room.web.is_empty() && room.web[0].token!=0 { state=8 }
     let blocked = (is_far(address) && state!=1) || !address_limit(address)
     if !blocked && address.len() > 0 {
-        let relative = if address.starts_with("/") { address[1..address.len()].clone() } else { address.clone() }
-        let rooted=address.starts_with("/")
-        let (project,astro)=if rooted || relative.starts_with("../") { Shaper.picture_root(room.folder) } else { ("",false) }
-        let root=if rooted && astro { "$project/public" } else { room.folder.clone() }
-        let path=path_of(root,relative)
-        let grant=if !rooted && project!="" { project.clone() } else { root.clone() }
-        let prefix=if grant.ends_with("/") { grant.clone() } else { "$grant/" }
-        let inside=absolute(grant) && grant!="/" && path.starts_with(prefix)
-        blocked = !inside || path.contains("\u{0}") || is_far(relative)
-        // Never canonicalize the document-controlled public directory through a link.
-        if !blocked && project=="" {
-            let real = Shaper.real_folder(room.folder)
-            if real != "" { path = "$real${path[room.folder.len()..path.len()]}" }
-        }
-        if web && state==1 { blocked=false; path="web:$token" }
-        let size = if blocked || fixed { Size {} } else { Shaper.picture(path) }
-        if !blocked && rooted && room.mdx && size.w==0.0 {
-            if site_picture(room.folder,project,relative,fixed) is .Some(found) {
-                path=found.0.clone()
-                size=found.1
-            }
-        }
-        if size.w<0.0 { blocked=true }
+        let (path,size,denied)=if web && state==1 {
+            let key="web:$token"
+            (key.clone(),Shaper.picture(key),false)
+        } else { local_picture(room.folder,room.mdx,address,fixed) }
+        blocked=denied || size.w<0.0
         if size.w > 0.0 && size.h > 0.0 {
             let w = if part > 0.0 { width * part } else if own_w > 0.0 { own_w * z } else if own_h > 0.0 { own_h * z * size.w / size.h } else { size.w * z }
             let h = if own_h > 0.0 && own_w > 0.0 { own_h * z } else { w * size.h / size.w }
