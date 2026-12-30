@@ -12,6 +12,8 @@ extern "C" void sm_search(u64 host,u32 open) {
     if (auto s=surface(host)) {
         if (!open) { s->find.reset(); s->find={}; }
         s->find.open=open;
+        s->find.available=open==2;
+        if (!s->find.available) s->find.scoped=false;
         s->find.all=true;
         s->find.replace=false;
     }
@@ -22,7 +24,7 @@ extern "C" void sm_find_seed(u64 host,const u8 *data,size_t n) {
         if (n) find_changed(*s,host);
     }
 }
-extern "C" u32 sm_begin_search(u64 host,u64,u64) {
+extern "C" u32 sm_begin_search(u64 host,u64 at,u64 len) {
     auto s=surface(host);
     if (!s) return 0;
     auto &f=s->find;
@@ -32,6 +34,11 @@ extern "C" u32 sm_begin_search(u64 host,u64,u64) {
         f.scan=std::make_shared<FindJob>();
         f.scan->query=f.query;
         f.scan->exact=f.exact;
+        f.scan->regex=f.regex;
+        f.scan->words=f.words;
+        f.scan->scoped=f.scoped;
+        f.scan->at=at;
+        f.scan->len=len;
     }
     return f.scan!=nullptr;
 }
@@ -49,6 +56,7 @@ static void scan_text(FindJob &job) {
     std::copy(job.query.begin(),job.query.end(),word.query);
     literal_start(&word,job.query.size());
     size_t at=0;
+    u64 limit=job.scoped?job.at+job.len:UINT64_MAX;
     for (auto p=job.input.head;p;p=p->next) {
         if (job.cancelled) return;
         bool plain=std::all_of(p->data,p->data+p->size,[](unsigned char c){ return c<128; });
@@ -61,7 +69,9 @@ static void scan_text(FindJob &job) {
         size_t n=plain?p->size:text.size();
         for (size_t i=0;i<n;i++) {
             if (!(i%16384) && job.cancelled) return;
+            if (at>=limit) return;
             ++at;
+            if (job.scoped && at<=job.at) continue;
             if (!literal_next(&word,plain?ascii[(unsigned char)p->data[i]]:text[i])) continue;
             if (job.hits.size()>=200000) { job.issue=L"Limit reached"; return; }
             job.hits.push_back(at-word.size);
@@ -69,8 +79,69 @@ static void scan_text(FindJob &job) {
         }
     }
 }
+static bool word_unit(wchar_t c) {
+    if (c<128) return c=='_' || (c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9');
+    WORD kind=0;
+    if (GetStringTypeW(CT_CTYPE1,&c,1,&kind) && (kind&(C1_ALPHA|C1_DIGIT))) return true;
+    return GetStringTypeW(CT_CTYPE3,&c,1,&kind) && (kind&(C3_NONSPACING|C3_DIACRITIC|C3_VOWELMARK));
+}
+
+static void scan_pattern(FindJob &job) {
+    if (!job.exact) CharLowerBuffW(job.query.data(),job.query.size());
+    WinPattern pattern;
+    if (job.regex && !pattern.compile(job.query)) { job.issue=L"Invalid pattern"; return; }
+    wstring text;
+    text.reserve(job.input.bytes);
+    for (auto p=job.input.head;p;p=p->next) {
+        if (job.cancelled) return;
+        auto part=wide(p->data,p->size);
+        if (p->size && part.empty()) { job.issue=L"Search failed"; return; }
+        if (!job.exact) CharLowerBuffW(part.data(),part.size());
+        text+=part;
+    }
+    size_t start=job.scoped?job.at:0, limit=job.scoped?start+job.len:text.size();
+    if (limit>text.size() || limit<start) { job.issue=L"Search failed"; return; }
+    if (pattern.first && start) return;
+    u64 until=sm_search_work_ns()+3000000000ULL;
+    for (size_t i=start,steps=0;i<limit;) {
+        if (!(steps++%1024)) {
+            if (job.cancelled) return;
+            if (sm_search_work_ns()>=until) { job.issue=L"Search timed out"; return; }
+        }
+        size_t end=i;
+        bool ok=true;
+        if (job.regex) {
+            for (auto atom:pattern.atoms) {
+                if (end==limit) return;
+                u32 c=text[end++];
+                if (IS_HIGH_SURROGATE(c) && end<limit && IS_LOW_SURROGATE(text[end]))
+                    c=0x10000+((c-0xd800)<<10)+(text[end++]-0xdc00);
+                if (!WinPattern::accepts(atom,c)) { ok=false; break; }
+            }
+        } else {
+            if (job.query.size()>limit-i) return;
+            ok=!text.compare(i,job.query.size(),job.query);
+            end+=job.query.size();
+        }
+        // A selection limits the match, never the surrounding word or anchors.
+        if (ok && (!pattern.last || end==text.size()) &&
+            (!job.words || ((!i || !word_unit(text[i-1])) && (end==text.size() || !word_unit(text[end]))))) {
+            if (job.hits.size()>=200000) { job.issue=L"Limit reached"; return; }
+            job.hits.push_back(i);
+            job.hits.push_back(end);
+            i=end;
+        } else {
+            ++i;
+            if (i<limit && IS_LOW_SURROGATE(text[i])) ++i;
+        }
+        if (pattern.first) break;
+    }
+}
 static void run_find(std::shared_ptr<FindJob> job) {
-    try { scan_text(*job); }
+    try {
+        if (job->regex || job->words) scan_pattern(*job);
+        else scan_text(*job);
+    }
     catch (const std::bad_alloc &) { job->issue=L"Search failed"; }
     free_input(&job->input);
     if (!job->issue.empty()) job->hits.clear();
@@ -187,24 +258,32 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
     auto &f=s.find;
     int top=s.zen?0:32,w=int(s.w/s.scale)-FIND_TOOLS;
     if (!c) {
-        if (x<w) { f.replace=y>=top+32; f.all=true; }
-        else if (y<top+32) {
+        if (x<w-FIND_OPTIONS) { f.replace=y>=top+32; f.all=true; }
+        else if (x<w) {
+            if (y>=top+32) f.words=!f.words;
+            else if (f.available) f.scoped=!f.scoped;
+            else return;
+            f.reset();
+            post(1,76,host);
+        } else if (y<top+32) {
             int tag=find_navigation(x-w);
             if (tag) command(host,tag);
-        } else if (x<w+54) { f.exact=!f.exact; f.reset(); post(1,76,host); }
-        else command(host,x<w+148?77:78);
+        } else if (x<w+86) {
+            if (x<w+45) f.exact=!f.exact;
+            else f.regex=!f.regex;
+            f.reset();
+            post(1,76,host);
+        } else command(host,x<w+174?77:78);
         return;
     }
     c->fill(0,top,w+FIND_TOOLS,64,c->bar);
-    find_controls(c,w,top,f.replace,s.back,s.ink,(s.back&255)<140?0x98caff:0x225e96);
+    find_controls(c,w,top,f.replace,s.back,s.ink,(s.back&255)<140?0x98caff:0x225e96,
+                  c->muted,f.available,f.scoped,f.words,f.exact,f.regex);
     for (int i=0;i<2;i++) {
         int row=top+i*32;
         auto &v=i?f.replacement:f.query;
-        c->text(20,row,w-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
+        c->text(20,row,w-FIND_OPTIONS-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
     }
     auto count=std::to_wstring(f.match)+L" of "+std::to_wstring(f.hits.size()/2);
     c->text(w,top,100,32,f.scan?L"Searching":f.issue.empty()?count:f.issue,c->muted,true);
-    c->text(w,top+32,54,32,L"Aa",f.exact?c->accent:c->muted,true);
-    c->text(w+54,top+32,94,32,L"Replace",c->ink,true);
-    c->text(w+148,top+32,92,32,L"Replace all",c->ink,true);
 }

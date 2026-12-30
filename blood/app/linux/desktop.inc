@@ -48,7 +48,7 @@ typedef struct {
     GString *query, *replacement;
     struct FindJob *scan;
     GArray *hits;
-    bool searching, ready, replace, all, exact, regex;
+    bool searching, ready, replace, all, exact, regex, words, available, scoped;
     int match;
     const char *issue;
 } Controls;

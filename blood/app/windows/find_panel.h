@@ -1,4 +1,5 @@
 #include "../shared/find_input.h"
+#include "pattern.h"
 #include <atomic>
 #include <memory>
 #include <thread>
@@ -7,7 +8,8 @@
 struct FindJob {
     FindInput input{};
     std::atomic<bool> cancelled{false}, done{false};
-    bool exact=false;
+    bool exact=false, regex=false, words=false, scoped=false;
+    u64 at=0,len=0;
     wstring query, issue;
     vector<u64> hits;
     ~FindJob() { free_input(&input); }
@@ -15,6 +17,7 @@ struct FindJob {
 
 struct FindPanel {
     bool open=false, replace=false, all=false, ready=false, exact=false;
+    bool regex=false, words=false, available=false, scoped=false;
     wstring query, replacement;
     std::shared_ptr<FindJob> scan;
     vector<u64> hits;

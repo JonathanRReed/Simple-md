@@ -11,7 +11,7 @@ typedef struct {
     GString *query, *replacement;
     struct FindJob *scan;
     GArray *hits;
-    bool searching, ready, replace, all, exact, regex;
+    bool searching, ready, replace, all, exact, regex, words, available, scoped;
     int match, width, back, accent, bar, muted, ink;
     const char *issue;
 } Controls;
@@ -50,6 +50,7 @@ int main(void) {
     c->replacement = g_string_new("");
     c->hits = g_array_new(false, false, sizeof(uint64_t));
     long_find();
+    find_options();
     sm_search(1, 1);
     search_key(c, 9, 0, NULL, 0);
     search_key(c, 0, 0, "prior", 5);

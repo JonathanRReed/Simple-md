@@ -15,12 +15,14 @@ void sm_search(uint64_t host, uint32_t open) {
     Controls *c = controls(host);
     if (!c) return;
     c->searching = open;
+    c->available = open == 2;
+    if (!c->available) c->scoped = false;
     c->all = true;
     c->replace = false;
     if (!open) {
         g_string_truncate(c->query, 0);
         g_string_truncate(c->replacement, 0);
-        c->regex = c->exact = false;
+        c->regex = c->exact = c->words = false;
         reset_find(c);
     }
     sml_refresh(host);
@@ -38,12 +40,18 @@ uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     Controls *c = controls(host);
     if (!c) return 0;
     reset_find(c);
-    if (c->query->len > 2048) c->issue = "Too long";
-    else if (c->query->len) {
+    glong units = 0;
+    g_autofree gunichar2 *query = g_utf8_to_utf16(c->query->str,-1,NULL,&units,NULL);
+    if (!query || units>2048) c->issue = "Too long";
+    else if (units) {
         FindJob *job = c->scan = g_atomic_rc_box_new0(FindJob);
         job->query = g_strdup(c->query->str);
         job->exact = c->exact;
         job->regex = c->regex;
+        job->words = c->words;
+        job->scoped = c->scoped;
+        job->at = at;
+        job->len = len;
         job->hits = g_array_new(FALSE, FALSE, sizeof(uint64_t));
     }
     sml_refresh(host);
@@ -107,9 +115,14 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
 static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
     int top = bar(c), w = c->width - FIND_TOOLS;
     if (!cr) {
-        if (x < w) {
+        if (x < w - FIND_OPTIONS) {
             c->replace = y >= top + 32;
             c->all = true;
+        } else if (x < w) {
+            if (y >= top + 32) c->words = !c->words;
+            else if (c->available) c->scoped = !c->scoped;
+            else return;
+            find_changed(c);
         } else if (y >= top + 32) {
             if (x < w + 45) {
                 c->exact = !c->exact;
@@ -126,7 +139,8 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
         return;
     }
     box(cr, 0, top, c->width, 64, c->bar);
-    find_controls(cr,w,top,c->replace,c->back,c->ink,c->accent);
+    find_controls(cr,w,top,c->replace,c->back,c->ink,c->accent,c->muted,
+                  c->available,c->scoped,c->words,c->exact,c->regex);
     for (int i = 0; i < 2; i++) {
         int row = top + 32 * i;
         GString *v = i ? c->replacement : c->query;
@@ -134,15 +148,11 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
                 v->len ? v->str
                 : i    ? "Replace"
                        : "Find",
-                20, row + 16, w - 36, 13, 400, v->len ? c->ink : c->muted);
+                20, row + 16, w - FIND_OPTIONS - 36, 13, 400, v->len ? c->ink : c->muted);
     }
     char count[40];
     snprintf(count, sizeof count, "%d of %u", c->match, c->hits->len / 2);
     panel_text(cr,w,top,100,32,c->scan?"Searching":c->issue?c->issue:count,c->muted,1);
-    panel_text(cr,w,top+32,45,32,"Aa",c->exact?c->accent:c->muted,1);
-    panel_text(cr,w+45,top+32,41,32,".*",c->regex?c->accent:c->muted,1);
-    panel_text(cr,w+86,top+32,88,32,"Replace",c->ink,1);
-    panel_text(cr,w+174,top+32,66,32,"All",c->ink,1);
 }
 static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     GString *v = c->replace ? c->replacement : c->query;

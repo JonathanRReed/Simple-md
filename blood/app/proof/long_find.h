@@ -65,3 +65,52 @@ static void long_find(void) {
     free(data);
     sm_search(1,0);
 }
+
+static void find_click(int x,int y) {
+#ifdef _WIN32
+    window.w=420;
+    window.scale=1;
+    search_bar(window,1,nullptr,x,32+y);
+#else
+    window.width=420;
+    search_bar(&window,NULL,x,32+y);
+#endif
+}
+
+static uint64_t find_in(const char *query,const char *text,int at,int len,uint64_t *pairs) {
+    sm_find_seed(1,(const uint8_t *)query,strlen(query));
+    assert(sm_begin_search(1,at,len));
+    size_t n=strlen(text);
+    // Include splits within the surrogate pair's UTF-8 and across a match.
+    for (size_t i=0;i<n;i++) assert(sm_search_chunk(1,(const uint8_t *)text+i,1,i+1==n));
+    return results(pairs);
+}
+
+static void find_options(void) {
+    uint64_t pairs[4];
+    const char *text="🙂 Pier pier shipier pier_ pier東京 pier";
+    sm_search(1,2);
+    find_click(130,48); // Whole words
+    assert(find_in("pier",text,0,0,pairs)==3);
+    assert(pairs[0]==3 && pairs[1]==7 && pairs[2]==8 && pairs[3]==12);
+    find_click(200,48); // Aa
+    assert(find_in("pier",text,0,0,pairs)==2 && pairs[0]==8);
+    find_click(130,16); // In selection
+    assert(find_in("pier",text,8,12,pairs)==1 && pairs[0]==8 && pairs[1]==12);
+    assert(find_in("pier",text,16,4,pairs)==0); // the selection starts inside shipier
+    assert(find_in("pier",text,8,3,pairs)==0);
+    assert(find_in("a.b","a.b axb",0,7,pairs)==1);
+    assert(find_in("a\\Eb","a\\Eb",0,4,pairs)==1);
+    find_click(242,48); // Regex
+    assert(find_in("a.b","a.b axb",0,7,pairs)==2);
+    assert(find_in("a.b","a🙂b",0,4,pairs)==1 && pairs[1]==4);
+    assert(find_in("^pier",text,8,4,pairs)==0);
+    assert(find_in("pier$",text,8,4,pairs)==0);
+    assert(find_in("p.er",text,8,4,pairs)==1 && pairs[0]==8 && pairs[1]==12);
+    sm_search(1,0);
+    sm_search(1,1);
+    find_click(130,16); // Disabled without a selection. All other toggles reset.
+    assert(find_in("pier",text,0,0,pairs)==6);
+    assert(find_in("aa","aaaaa",0,0,pairs)==2 && pairs[2]==2 && pairs[3]==4);
+    sm_search(1,0);
+}

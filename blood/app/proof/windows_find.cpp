@@ -50,6 +50,7 @@ static void reader_pattern() {
 int main() {
     reader_pattern();
     long_find();
+    find_options();
     sm_search(1,1);
     for (bool replace : {false,true}) {
         if (replace) find_key(window,1,VK_TAB,0);
