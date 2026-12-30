@@ -83,7 +83,7 @@ test "math.public notes keep scripts, operators and text apart" {
         assert formula_notation(raw,19.0,false)==.Some(raw.clone())
         assert formula_document(raw,19.0,0.43) is .Some(_)
     }
-    for bad in ["f'^","f'^'","f'^\\mathrm{T}","f'^{2","f'^2^3","\\Rogue","\\text{\\unknown}","\\mathop{\\unknown}","\\textit{a b}",
+    for bad in ["f'^","f'^'","f'^\\mathrm{T}","f'^{2","f'^2^3","\\Rogue","\\text{\\unknown}","\\mathop{\\unknown}","\\textit{a \\unknown b}",
         "x\\\\\\unknown","\\hspace{9999cm}","\\hspace{1😀}","\\text{a\\?b}","{1\\over 2\\over 3}","\\invalid{x}"] {
         assert mathml(bad,false)==""
     }
@@ -92,5 +92,19 @@ test "math.public notes keep scripts, operators and text apart" {
 test "math.large and deeply nested inputs fail closed" {
     for raw in ["x".repeat(1_000_000),"{".repeat(10000),"${"{".repeat(10000)}x${"}".repeat(10000)}"] {
         assert mathml(raw,true)==""
+    }
+}
+
+test "math.spaced text, nested bold and grouped choices retain labels and structure" {
+    for (raw,tag) in [("\\mbox{speed per hour}","<mtext>speed per hour</mtext>"),
+        ("\\textbf{two words}","𝐰"),("\\textit{a b}","𝑏"),
+        ("\\text{plain \\textbf{two words} here}","𝐭"),
+        ("{n \\choose k}","<mfrac")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        let html=mathml(raw,false)
+        assert html.contains(tag) && html.contains(raw)
+    }
+    for bad in ["\\mbox{\\unknown}","\\text{a \\textbf{\\invalid}}","{a\\choose b\\choose c}"] {
+        assert mathml(bad,true)==""
     }
 }

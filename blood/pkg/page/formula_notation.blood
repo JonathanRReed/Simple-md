@@ -48,6 +48,62 @@ priv fn script_char(c:u32) -> (str,str) {
     }
 }
 
+// A math alphabet ignores spaces. Keep the words in that alphabet and
+// put the spaces back as text runs, including leading and trailing ones.
+priv fn styled_words(cmd:str,text:str) -> Option<str> {
+    let style=if cmd=="\\textit" { "\\mathit" } else if cmd=="\\textbf" { "\\mathbf" } else { "\\mathtt" }
+    let out="{"
+    let start=0u64
+    for i in 0..text.len()+1 {
+        if i==text.len() || text.byte(i)==32 {
+            if i>start { let word=text[start..i].clone().replace("_","\\_"); out.push("$style{$word}") }
+            if i<text.len() { out.push("\\text{ }") }
+            start=i+1
+        } else {
+            let b=text.byte(i)
+            if !std.text.is_ascii_alpha(b) && (b<48 || b>57) && b!=95 { return .None }
+        }
+        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+    }
+    out.push("}")
+    .Some(move out)
+}
+
+// The text lexer strips unknown backslashes. Check the original spelling
+// before accepting a nested style, and leave unsupported commands as source.
+priv fn mixed_text(raw:str) -> Option<str> {
+    let data=std.bytes.of_str(raw)
+    let lex=math.tex.Lexer.new(data) ?? { return .None }
+    let out="{"
+    let start=1u64
+    let i=start
+    while i+1<raw.len() {
+        let b=raw.byte(i)
+        if b==123 || b==125 || b==37 { return .None }
+        if b!=92 { i+=1; continue }
+        if raw[i..raw.len()].starts_with("\\textbf{") || raw[i..raw.len()].starts_with("\\textit{") {
+            if i>start { out.push("\\text{${raw[start..i]}}") }
+            lex.pos=i+7
+            let text=""
+            let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
+            if raw[i+7..lex.pos].contains("\\") { return .None }
+            let run=styled_words(raw[i..i+7],text) ?? { return .None }
+            out.push(run)
+            start=lex.pos
+            i=start
+        } else {
+            match raw.byte(i+1) {
+                123 | 125 | 37 | 36 | 38 | 35 | 95 | 92 | 32=>i+=2
+                _=>return .None
+            }
+        }
+        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+    }
+    if i>start { out.push("\\text{${raw[start..i]}}") }
+    out.push("}")
+    .Some(move out)
+}
+
 // TeX's lexer skips comments and respects control word boundaries.
 // Leave literal text alone. Unknown commands must reach the parser.
 // The font's prime already sits high at full size, so the page keeps it as written.
@@ -124,21 +180,29 @@ fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
                 "\\\n" | "\\\r"=>word="\\ "
                 "\\begin"=>env=true
                 "\\R"=>word="\\mathbb{R}"
-                "\\over"=>{
+                "\\over" | "\\choose"=>{
                     // Only the unambiguous {numerator \over denominator} form.
                     if starts.is_empty() || fraction || env { return .None }
                     fraction=true
                     over=starts.len()
                     let left=starts[over-1]
-                    out="${out[0..left]}\\frac{${out[left..out.len()]}"
+                    let cmd=if word=="\\choose" { "\\binom" } else { "\\frac" }
+                    out="${out[0..left]}$cmd{${out[left..out.len()]}"
                     word="}{"
                 }
-                "\\text" | "\\textrm" | "\\textit" | "\\textbf" | "\\texttt" | "\\hspace" | "\\tag"=>{
+                "\\mbox" | "\\text" | "\\textrm" | "\\textit" | "\\textbf" | "\\texttt" | "\\hspace" | "\\tag"=>{
                     if word=="\\tag" && lex.pos<s.len() && s.byte(lex.pos)==42 { lex.pos+=1 }
                     let start=lex.pos
                     let text=""
                     let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
                     let raw=s[start..lex.pos]
+                    if (word=="\\text" || word=="\\mbox") && (raw.contains("\\textbf{") || raw.contains("\\textit{")) {
+                        word=mixed_text(raw.trim()) ?? { return .None }
+                        out.push(word)
+                        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+                        at=lex.pos
+                        continue
+                    }
                     // The package drops a backslash before an unknown text command.
                     let i=0u64
                     while i<raw.len() {
@@ -157,13 +221,9 @@ fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
                         word=horizontal_space(text,size) ?? { return .None }
                     }
                     else if word=="\\textit" || word=="\\textbf" || word=="\\texttt" {
-                        // A math alphabet preserves single identifiers, not spaces between words.
-                        for b in std.bytes.of_str(text) {
-                            if !std.text.is_ascii_alpha(b) && (b<48 || b>57) && b!=95 { return .None }
-                        }
-                        let style=if word=="\\textit" { "\\mathit" } else if word=="\\textbf" { "\\mathbf" } else { "\\mathtt" }
-                        let identifier=text.replace("_","\\_")
-                        word="$style{$identifier}"
+                        word=styled_words(word,text) ?? { return .None }
+                    } else if word=="\\mbox" {
+                        word="\\text$raw"
                     } else { word=s[a..lex.pos].clone() }
                 }
                 _=>{}
