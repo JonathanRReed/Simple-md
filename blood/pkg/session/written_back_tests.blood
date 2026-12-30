@@ -286,3 +286,13 @@ test "a program that corrected one line and missed another gives no line twice" 
         assert after_quit([.User("top\n"),.User("top\none very very long\n"),.User("top\none very very long\ntwo\n"),.Program("top\none very long\n")])? == .Some("top\none very long\none very very long\ntwo\n")
     }
 }
+
+/// The user deletes a line, saves, and brings it back. The program had read the text between, and
+/// adds lines that look a little like the one below. The line that came back is in the draft too.
+test "a line the user had deleted and brought back is not missing in the draft" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let draft = after_quit([.User("T32 some words\nend\n"),.User("top\nT32 some words\nend\nlast\n"),.Program("T79\nT80 T32 some words\nend\n")])? ?? ""
+        std.sys.Stdio.eprintln("draft: ${draft.replace("\n","/")}")
+        assert draft == "top\nT79\nT80 T32 some words\nend\nlast\n"
+    }
+}

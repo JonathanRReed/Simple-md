@@ -121,7 +121,16 @@ priv fn apart(old: str, next: str) -> Apart {
     let changes = store.changes(old, next)
     let placed = 0u64
     for c in changes { placed += c.to-c.from+c.text.len() }
-    Apart { far: std.num.min(distance(old, next), placed), placed, whole: !removes(old, changes), read: !lacks(old, changes) }
+    let whole = !removes(old, changes) || within(words(old), words(next))
+    Apart { far: std.num.min(distance(old, next), placed), placed, whole, read: whole || !lacks(old, changes) }
+}
+
+/// Whether the longer text has all these words in the same order. The changes between two texts can
+/// name a line that was only pushed down by new ones above it.
+priv fn within(some: [str], all: [str]) -> bool {
+    let i: u64 = 0
+    for w in all { if i < some.len() && some[i] == w { i += 1 } }
+    i == some.len()
 }
 
 /// Another program read the note, the user saved more words, and then it wrote its older version
