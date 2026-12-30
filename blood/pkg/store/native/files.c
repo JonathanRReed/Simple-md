@@ -1,4 +1,6 @@
 #include <sys/stat.h>
+#include <sys/mount.h>
+#include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -71,6 +73,37 @@ static int same(Identity a, Identity b) {
 // Whether the disk itself refuses writing. A drive that is away gives another error.
 static int refused(const char *p, int how) { return access(p, how) && (errno == EACCES || errno == EPERM || errno == EROFS || errno == ETXTBSY); }
 
+// Whether this drive belongs to another computer and may tell nobody here what happens on it.
+int smd_silent(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct statfs fs;
+    if (!path(p,s,n)) return 0;
+    if (!statfs(p,&fs)) return !(fs.f_flags & MNT_LOCAL);
+    char *last = strrchr(p,'/');
+    if (!last) return 0;
+    last[last == p] = 0;
+    return !statfs(p,&fs) && !(fs.f_flags & MNT_LOCAL);
+}
+
+// The note as the drive has it now, all zeros if it is not there. 0 if the drive does not say.
+// Opening asks the server. Anywhere else, or for a note whose text is in the cloud, the name is enough.
+static int look_at(const char *p, Identity *now) {
+    struct statfs fs;
+    struct stat st;
+    int failed = stat(p,&st);
+    if (!failed && !(st.st_flags & SF_DATALESS) && !statfs(p,&fs) && !(fs.f_flags & MNT_LOCAL)) {
+        int fd = open_note(p, O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY);
+        failed = fd < 0 || fstat(fd,&st);
+        int e = errno;
+        if (fd >= 0) close(fd);
+        errno = e;
+    }
+    if (failed) return errno == ENOENT || errno == ENOTDIR;
+    if (S_ISREG(st.st_mode)) *now = identity(st);
+    return 1;
+}
+#include "looks.h"
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     char p[PATH_MAX];
     struct stat st;
@@ -122,7 +155,6 @@ int smd_close(int fd) {
 #include <sys/acl.h>
 #include <sys/xattr.h>
 #include <sys/attr.h>
-#include <sys/mount.h>
 #include <sys/fsgetpath.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -259,8 +291,6 @@ int smd_sync(const char *s, size_t n) {
     close(fd);
     return rc;
 }
-
-#include <time.h>
 
 static int64_t mono_ns(void) {
     struct timespec t;

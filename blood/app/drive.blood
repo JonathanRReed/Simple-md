@@ -138,6 +138,23 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
+        if what=="stay" {
+            // As the app does when nobody touches it. Says how often one of its timers rang.
+            let until=ui.WindowHost.now_ns()+(std.num.parse_u64(rest) ?? { return 1 })*1_000_000
+            let due=std.u64.MAX
+            let rang: u64=0
+            let near=false
+            while ui.WindowHost.now_ns()<until {
+                let now=ui.WindowHost.now_ns()
+                // The app rounds its waits up to the next millisecond.
+                if now+2_000_000>=due { if !near { rang+=1 }; near=true } else { near=false }
+                let wait=round(id,mut papers,jobs,news,io,0)
+                due=ui.WindowHost.now_ns()+wait*1_000_000
+                Mac.pump(std.num.min(wait+1,10).to_f64()/1000.0)
+            }
+            std.sys.Stdio.eprintln("stayed, $rang timers")
+            continue
+        }
         if what == "wait-for-writer" {
             let d = std.hot.box_take<Desk>(id)
             let guard = d.office.guard.clone()
@@ -321,6 +338,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
         d.reopen(rest=="new-window")
         return !d.panes.is_empty()
     }
+    if (what=="behind" || what=="in-front") && d.office.headless { d.office.behind=what=="behind"; return true }
     if what=="host-count" && d.office.headless {
         let total=0u64
         for p in d.panes { if p.selected { total+=1 } }

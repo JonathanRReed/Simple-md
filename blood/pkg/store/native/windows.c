@@ -642,6 +642,23 @@ int smd_answers(const char *s, size_t n, int whole) {
     return 0;
 }
 
+// Notes on shares are refused, and every other drive tells what happens on it.
+int smd_silent(const char *s, size_t n) { (void)s; (void)n; return 0; }
+
+// The note as the disk has it now, all zeros if it is not there. 0 if the disk does not say.
+// Its attributes alone, so nothing is fetched from the cloud.
+static int look_at(const char *p, Identity *now) {
+    wchar_t wpath[4200];
+    if (!to_wide_path(p, strlen(p), wpath, 4200, 0)) return 0;
+    HANDLE h = CreateFileW(wpath, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    if (!identify_handle(h, now, NULL)) memset(now, 0, sizeof *now);
+    CloseHandle(h);
+    return 1;
+}
+#include "looks.h"
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     wchar_t wpath[32768];
     if (!to_wide_path(s, n, wpath, 32768, 0) || cap < 2) return -8;

@@ -357,8 +357,12 @@ jobs:
       - name: Disturb every step of a save on a drive of our own
         working-directory: blood
         run: |
-          python3 -B linux/drives.py "$APP" window away refused start gone after
+          python3 -B linux/drives.py "$APP" window away refused start looks gone after
           python3 -B linux/drives.py "$APP" lost once other same copy apart stepwise
+      - name: Notice changes that no watcher tells of
+        if: ${{ !cancelled() }}
+        working-directory: blood
+        run: python3 -B app/proof/unseen_changes.py "$APP"
       - name: Save on a file share
         if: ${{ !cancelled() }}
         working-directory: blood
@@ -666,7 +670,9 @@ jobs:
         run: |
           python -m zipfile -e 'build\SimpleMD-Blood-Windows-x64.zip' build
           python -B app/proof/cloud_notes.py 'build\SimpleMD Blood\SimpleMD Blood.exe' 'build\cloud_drive.exe'
-          exit $LASTEXITCODE
+          $first = $LASTEXITCODE
+          python -B app/proof/unseen_changes.py 'build\SimpleMD Blood\SimpleMD Blood.exe'
+          exit [Math]::Max($first, $LASTEXITCODE)
 
   windows-saving-build:
     if: github.ref == 'refs/heads/blood'
@@ -1046,6 +1052,7 @@ jobs:
           cp -R "build/SimpleMD Blood.app" "$RUNNER_TEMP/plain.app"
           codesign --force --deep --sign - "$RUNNER_TEMP/plain.app"
           python3 -B app/proof/cloud_notes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood"
+          python3 -B app/proof/unseen_changes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood"
       - name: Save on a file share
         if: ${{ !cancelled() }}
         working-directory: blood

@@ -662,9 +662,21 @@ static dispatch_source_t source_of(const char *path, int32_t id, unsigned long w
     return s;
 }
 
-void sm_unwatch(int32_t id) {
-    for (dispatch_source_t source in watches[@(id)]) dispatch_source_cancel(source);
+uint64_t smd_look(int32_t id, const char *path, size_t n, const void *known, void (*changed)(int32_t));
+void smd_look_away(int32_t id);
+int smd_silent(const char *path, size_t n);
+
+static void looked(int32_t id) { @autoreleasepool { add(5, id, 0, nil); } }
+uint64_t sm_look(int32_t id, const uint8_t *path, size_t n, const void *known) { return smd_look(id, (const char *)path, n, known, looked); }
+
+static void drop_sources(int32_t id, dispatch_source_t kept) {
+    for (dispatch_source_t source in watches[@(id)]) if (source != kept) dispatch_source_cancel(source);
     [watches removeObjectForKey:@(id)];
+}
+
+void sm_unwatch(int32_t id) {
+    smd_look_away(id);
+    drop_sources(id, nil);
 }
 
 static char DirectName;
@@ -698,7 +710,8 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
 
 int smd_answers(const char *path, size_t n, int whole);
 
-void sm_watch(int32_t id, const uint8_t *path, size_t n) {
+// 1: this drive may not tell what happens on it. 2: a watcher could not start. Then the app looks itself.
+int32_t sm_watch(int32_t id, const uint8_t *path, size_t n) {
     @autoreleasepool {
         if (!smd_answers((const char *)path, n, 0)) {
             // When the drive answers, have the note read and watched as after any change.
@@ -707,20 +720,29 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
                 struct stat st;
                 if (!stat(later.fileSystemRepresentation, &st)) add(5, id, 0, nil);
             });
-            return;
+            return 1;
         }
+        int32_t doubt = smd_silent((const char *)path, n);
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
         dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, nil);
         // A read can finish after a rename. Keep the old descriptor until
         // we can either follow that inode or watch a replacement at its name.
         dispatch_source_t previous = watches[@(id)].firstObject;
-        if (!file && id > 0 && previous && [objc_getAssociatedObject(previous,&DirectName) isEqual:p]) return;
         struct stat named;
+        BOOL follow = !file && id > 0 && previous && [objc_getAssociatedObject(previous,&DirectName) isEqual:p];
+        if (!file && !stat(p.fileSystemRepresentation,&named)) doubt |= 2;
         if (file && !lstat(p.fileSystemRepresentation,&named) && S_ISREG(named.st_mode))
             objc_setAssociatedObject(file,&DirectName,p,OBJC_ASSOCIATION_COPY_NONATOMIC);
         NSString *dir = p.stringByDeletingLastPathComponent;
         dispatch_source_t folder = source_of(dir.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, id > 0 ? dir : nil);
+        if (!folder) doubt |= 2;
+        if (follow) {
+            // The folder can be another one by now, under the same name.
+            drop_sources(id, previous);
+            watches[@(id)] = folder ? @[previous, folder] : @[previous];
+            return doubt;
+        }
         dispatch_source_t target_folder = nil;
         if (file) {
             char resolved[PATH_MAX];
@@ -729,6 +751,7 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
                 NSString *rdir = rp.stringByDeletingLastPathComponent;
                 if (rdir.length && ![rdir isEqual:dir]) {
                     target_folder = source_of(rdir.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, id > 0 ? rdir : nil);
+                    if (!target_folder) doubt |= 2;
                 }
             }
         } else if (!lstat(p.fileSystemRepresentation, &named) && S_ISLNK(named.st_mode)) {
@@ -754,8 +777,9 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         if (file) [sources addObject:file];
         if (folder) [sources addObject:folder];
         if (target_folder) [sources addObject:target_folder];
-        sm_unwatch(id);
+        drop_sources(id, nil);
         watches[@(id)] = sources;
+        return doubt;
     }
 }
 

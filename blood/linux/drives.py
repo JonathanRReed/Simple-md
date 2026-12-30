@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Notes on a drive that delays, fails, loses its answers or goes away, and that another program writes to.
 
-  linux/drives.py APP [window|gone|after|lost|once|other|same|copy|apart|stepwise|away|refused|start]...
+  linux/drives.py APP [window|gone|after|lost|once|other|same|copy|apart|stepwise|away|refused|start|looks]...
 
 Linux only, headless, with disposable notes. The drive is a FUSE file system of our own, see
 drives/drive.c. `gone`, `after`, `lost`, `once`, `other`, `same`, `copy` and `apart` save one note
@@ -225,6 +225,39 @@ def away():
     print("PASS away", flush=True)
 
 
+def looks():
+    """A note on the screen is looked at, never read, and a drive that does not answer gets one question at a time."""
+    with scratch() as tmp, Drive(Path(tmp), "ownino") as d:
+        d.note.write_text("base\n")
+        from_ = []
+
+        def quiet():
+            from_.append(len(d.log()))
+
+        def other():
+            (d.back/"o.tmp").write_text("theirs\n")
+            os.replace(d.back/"o.tmp", d.real)
+
+        def dead():
+            from_.append(len(d.log()))
+            d.rules("* * 1 99999 hold gone")
+
+        def alive():
+            d.rules()
+            (d.ctl/"gone.go").touch()
+        code = d.play([f"open {d.note}", "stay 1000", quiet, "stay 9000", other, "stay 4500", "say-reads", dead, "stay 13000", other, alive, "say-status", "menu 7", "quit?"])
+        log = d.log()
+        calm = log[from_[0]:from_[1]]
+        first = next(i for i, x in enumerate(calm) if x[1] == "open")
+        # Before the change only questions about the note, none for its text. The one that finds the change has its own thread too.
+        threads = {x[0] for x in calm[:first]}
+        assert 2 <= len(threads-{d.pid}) <= 5 and {x[1] for x in calm[:first]} <= {"getattr", "fgetattr", "statfs"}, (threads, calm[:first+2])
+        held = [x for x in log[from_[1]:] if x[3] >= 1000]
+        assert len(held) == 1 and held[0][0] != d.pid, held
+        assert code == 0, (code, d.said)
+    print("PASS looks", flush=True)
+
+
 def refused():
     """Another computer replaced the note, and until its folder is listed the drive refuses the old name, as SMB does."""
     with scratch() as tmp, Drive(Path(tmp), "ownino") as d:
@@ -261,7 +294,7 @@ if __name__ == "__main__":
     source = here/"drives/drive.c"
     if not drive.exists() or drive.stat().st_mtime < source.stat().st_mtime:
         subprocess.run(["gcc", "-O1", "-Wall", source, *flags, "-lpthread", "-o", drive], check=True)
-    for name in sys.argv[2:] or ["window", "gone", "after", "lost", "once", "other", "same", "copy", "apart", "stepwise", "away", "refused", "start"]:
+    for name in sys.argv[2:] or ["window", "gone", "after", "lost", "once", "other", "same", "copy", "apart", "stepwise", "away", "refused", "start", "looks"]:
         if name == "window":
             with concurrent.futures.ThreadPoolExecutor(4) as pool:
                 for done in pool.map(window, windows):
@@ -270,7 +303,7 @@ if __name__ == "__main__":
             # A drive that cannot swap two files, as with Samba.
             for mode in ("lost", "other"):
                 sweep(mode, "noswap")
-        elif name in ("away", "refused", "start"):
+        elif name in ("away", "refused", "start", "looks"):
             globals()[name]()
         else:
             sweep(name)

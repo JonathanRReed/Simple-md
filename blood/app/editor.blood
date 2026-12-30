@@ -464,7 +464,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     else if s.identity() is .Some(id) {
         p.identity = .Some(id)
         p.resolved = s.resolved()
-        if p.identity != prev_id && p.path != "" { Mac.watch(p.id.to_i32(), p.path) }
+        if p.identity != prev_id && p.path != "" { p.unsure = Mac.watch(p.id.to_i32(), p.path) }
     }
     if p.editor.client != 0 { p.input_turn(mut s, mut o, now) }
     if std.mem.take(mut p.editor.jump) is .Some(jump) {
@@ -662,7 +662,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         p.path = s.path.clone()
         p.tab_changed = true
         if p.selected { Mac.title(p.host, name_of(p.path), p.path) }
-        Mac.watch(p.id.to_i32(), p.path)
+        p.unsure = Mac.watch(p.id.to_i32(), p.path)
     }
     p.place_images(mut s,o,now)
     if p.check_at != 0 && now >= p.check_at / 1_000_000 && (!p.editor.authorized || s.check_disk(io)) { p.check_at = 0 }
@@ -698,7 +698,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
         if !s.checking && s.path != "" {
             if s.missing && s.tracked() is .Some(id) && p.moved_to(o,id) != "" { p.check_at = 1 }
-            Mac.watch(p.id.to_i32(), s.path)
+            p.unsure = Mac.watch(p.id.to_i32(), s.path)
             if s.path != p.path { p.check_at = 1 }
         }
     }

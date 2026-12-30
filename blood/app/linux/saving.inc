@@ -5,6 +5,10 @@
 // In pkg/store/native/answers.h.
 int smd_answers(const char *path, size_t n, int whole);
 void smd_let_go(int fd);
+// In looks.h.
+uint64_t smd_look(int32_t id, const char *path, size_t n, const void *known, void (*changed)(int32_t));
+void smd_look_away(int32_t id);
+int smd_silent(const char *path, size_t n);
 
 typedef struct {
     int32_t id;
@@ -23,7 +27,6 @@ static GHashTable *watches;
 static int watch_ifd = -1;
 static int watch_pipe[2] = {-1, -1};
 static pthread_t watch_tid;
-static bool watch_started;
 
 static bool wd_still_used(int wd, int32_t skip_id) {
     if (wd < 0 || !watches) return false;
@@ -125,10 +128,10 @@ static void *watch_loop(void *unused) {
     return NULL;
 }
 
+// False when the system has no watcher left to give. The next call asks again.
 static bool ensure_watcher(void) {
-    if (watch_started) return watch_ifd >= 0;
-    watch_started = true;
-    watches = g_hash_table_new(NULL, NULL);
+    if (watch_ifd >= 0) return true;
+    if (!watches) watches = g_hash_table_new(NULL, NULL);
     watch_ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (watch_ifd < 0) return false;
     if (pipe2(watch_pipe, O_NONBLOCK | O_CLOEXEC)) {
@@ -147,7 +150,11 @@ static bool ensure_watcher(void) {
     return true;
 }
 
+static void looked(int32_t id) { post(5, id, 0, NULL); }
+uint64_t sm_look(int32_t id, const uint8_t *path, size_t n, const void *known) { return smd_look(id, (const char *)path, n, known, looked); }
+
 void sm_unwatch(int32_t id) {
+    smd_look_away(id);
     g_mutex_lock(&watch_lock);
     if (watches) {
         WatchEntry *old = g_hash_table_lookup(watches, GINT_TO_POINTER(id));
@@ -170,8 +177,9 @@ static void *watch_later(void *arg) {
     return NULL;
 }
 
-void sm_watch(int32_t id, const uint8_t *path, size_t n) {
-    if (!n || n >= PATH_MAX || memchr(path, 0, n)) return;
+// 1: this drive does not tell what happens on it. 2: a watcher could not start. Then the app looks itself.
+int32_t sm_watch(int32_t id, const uint8_t *path, size_t n) {
+    if (!n || n >= PATH_MAX || memchr(path, 0, n)) return 0;
     g_autofree char *p = g_strndup((const char *)path, n);
     if (!smd_answers(p, n, 0)) {
         Later *l = g_malloc0(sizeof *l + n + 1);
@@ -180,14 +188,15 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         pthread_t t;
         if (pthread_create(&t, NULL, watch_later, l)) g_free(l);
         else pthread_detach(t);
-        return;
+        return 1;
     }
+    int32_t doubt = smd_silent(p, n);
     g_autofree char *dir = g_path_get_dirname(p);
     g_autofree char *leaf = g_path_get_basename(p);
     g_mutex_lock(&watch_lock);
     if (!ensure_watcher()) {
         g_mutex_unlock(&watch_lock);
-        return;
+        return doubt | 2;
     }
     struct stat named;
     int fd = -1;
@@ -196,15 +205,22 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     WatchEntry *prev = g_hash_table_lookup(watches, GINT_TO_POINTER(id));
     // A read can finish after a rename. Keep the old descriptor until we can
     // either follow that inode or watch a replacement at its name.
-    if (fd < 0 && id > 0 && prev && prev->fd >= 0 && prev->path && !strcmp(prev->path, p)) {
-        g_mutex_unlock(&watch_lock);
-        return;
-    }
-    int file_wd = inotify_add_watch(watch_ifd, p,
-                                    IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+    bool follow = fd < 0 && id > 0 && prev && prev->fd >= 0 && prev->path && !strcmp(prev->path, p);
     int dir_wd = inotify_add_watch(watch_ifd, dir,
                                    IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
                                    IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+    if (dir_wd < 0) doubt |= 2;
+    if (follow) {
+        // The folder can be another one by now, under the same name.
+        int old = prev->dir_wd;
+        prev->dir_wd = dir_wd;
+        if (old >= 0 && old != dir_wd && old != prev->file_wd && old != prev->target_dir_wd && !wd_still_used(old, id)) inotify_rm_watch(watch_ifd, old);
+        g_mutex_unlock(&watch_lock);
+        return doubt;
+    }
+    int file_wd = inotify_add_watch(watch_ifd, p,
+                                    IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
+    if (file_wd < 0 && errno != ENOENT && errno != ENOTDIR) doubt |= 2;
     int target_dir_wd = -1;
     char *target_leaf = NULL;
     char resolved[PATH_MAX];
@@ -217,6 +233,7 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
                                                   IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO |
                                                   IN_CLOSE_WRITE | IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF);
                 if (target_dir_wd >= 0) target_leaf = g_strdup(rleaf);
+                else doubt |= 2;
             } else if (strcmp(rleaf, leaf) != 0) {
                 target_leaf = g_strdup(rleaf);
             }
@@ -267,6 +284,7 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
         g_free(prev);
     }
     g_mutex_unlock(&watch_lock);
+    return doubt;
 }
 
 // The old name must be gone and both the descriptor and new name must

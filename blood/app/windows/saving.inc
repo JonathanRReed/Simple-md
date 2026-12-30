@@ -17,6 +17,7 @@ struct WinWatch {
     u64 dev = 0;
     u64 ino = 0;
     u64 created = 0;
+    std::atomic<bool> over{false};  // The system gave no more news, so another watcher is needed.
     std::atomic<u64> grew_at{0};  // When the open file was last found longer without any news of it.
     HANDLE dir_h = INVALID_HANDLE_VALUE;
     HANDLE parent_h = INVALID_HANDLE_VALUE;
@@ -205,6 +206,10 @@ static DWORD WINAPI watch_worker(void *param) {
         }
     }
     drain();
+    if (w->id > 0 && WaitForSingleObject(w->stop_ev, 0) == WAIT_TIMEOUT) {
+        w->over = true;
+        post(5, w->id, 1);
+    }
     if (tov_ev) CloseHandle(tov_ev);
     if (pov_ev) CloseHandle(pov_ev);
     CloseHandle(ov_ev);
@@ -225,7 +230,16 @@ static void stop_watch(const std::shared_ptr<WinWatch> &w) {
     // stop_ev, dir_h, parent_h and target_dir_h are closed by ~WinWatch() once both stop_watch and watch_worker release w.
 }
 
+// In looks.h.
+extern "C" u64 smd_look(int32_t id, const char *path, size_t n, const void *known, void (*changed)(int32_t));
+extern "C" void smd_look_away(int32_t id);
+static void looked(int32_t id) { post(5, id, 0); }
+extern "C" u64 sm_look(int32_t id, const u8 *path, size_t n, const void *known) {
+    return smd_look(id, (const char *)path, n, known, looked);
+}
+
 extern "C" void sm_unwatch(int32_t id) {
+    smd_look_away(id);
     std::shared_ptr<WinWatch> old;
     {
         std::lock_guard<std::mutex> guard(watch_lock);
@@ -238,14 +252,15 @@ extern "C" void sm_unwatch(int32_t id) {
     stop_watch(old);
 }
 
-extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
+// 2: a watcher could not start. Then the app looks itself.
+extern "C" int32_t sm_watch(int32_t id, const u8 *path, size_t n) {
     auto full = to_win_abs(path, n);
-    if (full.empty()) return;
+    if (full.empty()) return 0;
     auto sep = full.rfind(L'\\');
-    if (sep == wstring::npos || sep < 2) return;
+    if (sep == wstring::npos || sep < 2) return 0;
     wstring dir = win_parent_dir(full, sep);
     wstring leaf = full.substr(sep + 1);
-    if (leaf.empty()) return;
+    if (leaf.empty()) return 0;
 
     // Record the file identity (dev, ino, creation time) for document watches (id > 0)
     // and close the file handle immediately so we never block atomic MoveFileExW
@@ -273,7 +288,8 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
         auto it = watches.find(id);
         if (!fino && id > 0 && it != watches.end() &&
             it->second->ino != 0 && !_wcsicmp(it->second->path.c_str(), full.c_str())) {
-            return;
+            if (!it->second->over) return 0;
+            fdev = it->second->dev; fino = it->second->ino; fcreated = it->second->created;
         }
         if (it != watches.end()) {
             old = std::move(it->second);
@@ -384,6 +400,7 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
             if (!w->thread) delete arg;
         }
     }
+    int32_t doubt = !w->thread || (!w->target_dir.empty() && w->target_dir_h == INVALID_HANDLE_VALUE) ? 2 : 0;
     std::shared_ptr<WinWatch> raced;
     {
         std::lock_guard<std::mutex> guard(watch_lock);
@@ -392,6 +409,7 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
         watches[id] = std::move(w);
     }
     stop_watch(raced);
+    return doubt;
 }
 
 extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u8 *out, size_t cap) {
