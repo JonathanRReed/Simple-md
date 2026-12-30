@@ -240,3 +240,25 @@ test "the answer about words that came back never costs newer text" {
         }
     }
 }
+
+/// An agent corrects what the user has just written. That takes no words out, in any language.
+test "a corrected typo in the user's newest line is no older text" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for (mine, better) in [("teh meetng","the meeting"),("my worsd are hree","my words are here"),
+            ("明日は東京で会議がありまず。資料を持って行く。","明日は東京で会議があります。資料を持って行く。")] {
+            assert after_quit([.User("top\n$mine\n\nend\n"),.Program("top\n$better\n\nend\n")])? is .None
+        }
+    }
+}
+
+/// The user moves a line, and the program writes its older text back. No word is gone, but the move is.
+test "a moved line that an older version put back waits for the next start" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "# Todo\ncall Bob\nbuy milk\n\n# Done\n\nwash car\n"
+        let mine = "# Todo\nbuy milk\n\n# Done\n\nwash car\ncall Bob\n"
+        assert after_quit([.User("$old"),.User("$mine"),.Program("$old")])? == .Some("$mine")
+        assert after_quit([.User("$old"),.User("$mine"),.Program("${old}more\n")])? == .Some("${mine}more\n")
+        // A formatter that only breaks the lines in other places takes nothing.
+        assert after_quit([.User("one two three four\nfive six\n"),.User("one two\nthree four five six\n"),.Program("one two three\nfour five six\n")])? is .None
+    }
+}

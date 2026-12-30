@@ -99,6 +99,26 @@ priv fn distance(old: str, next: str) -> u64 {
 
 priv fn unmarked(value: str) -> str { if value.starts_with("\u{feff}") { value[3..value.len()].clone() } else { value.clone() } }
 
+/// How far apart two texts are.
+@derive(Copy)
+priv struct Apart {
+    /// The smaller of two measures: words that only one of them has, and what has to change in place.
+    /// The first alone would count a whole word twice for one corrected letter, and a whole line
+    /// in a language without spaces.
+    far: u64
+    /// What has to change in place. Only this one sees that a line was moved.
+    placed: u64
+    /// Nothing of the first text is missing in the second.
+    whole: bool
+}
+
+priv fn apart(old: str, next: str) -> Apart {
+    let changes = store.changes(old, next)
+    let placed = 0u64
+    for c in changes { placed += c.to-c.from+c.text.len() }
+    Apart { far: std.num.min(distance(old, next), placed), placed, whole: !removes(old, changes) }
+}
+
 /// Another program read the note, the user saved more words, and then it wrote its older version
 /// back. Its text is then closer to a text from before those words than to the last one.
 /// A program that read those words and changed them is closer to the last one.
@@ -108,7 +128,7 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     let last = unmarked(last)
     let disk = unmarked(disk)
     if !removes(last, store.changes(last, disk)) { return .None }
-    let nearest = distance(last, disk)
+    let nearest = apart(last, disk)
     let found = false
     // The newest text from then or before that has nothing the other program left out.
     let whole: Option<u64> = .None
@@ -117,9 +137,11 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
         let i = earlier.len()-1-n
         mine = mine || earlier[i].mine
         let old = unmarked(std.text.from_utf8_slice(earlier[i].file.bytes) catch { _ => continue })
-        let far = distance(old, disk)
-        if far < nearest { nearest = far; found = mine; whole = .None }
-        if found && whole is .None && !removes(old, store.changes(old, disk)) { whole = .Some(i) }
+        let next = apart(old, disk)
+        // The user may only have moved a line. Then the words are the same, and the program has the old places.
+        let moved = next.far == nearest.far && next.whole && next.placed < nearest.placed
+        if next.far < nearest.far || moved { nearest = next; found = mine; whole = .None }
+        if found && whole is .None && next.whole { whole = .Some(i) }
     }
     if !found { return .None }
     // The text it really had read may be one that was dropped or never seen here. The nearest one can
