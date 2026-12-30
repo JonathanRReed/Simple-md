@@ -691,8 +691,19 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
     }
 }
 
+int smd_answers(const char *path, size_t n, int whole);
+
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     @autoreleasepool {
+        if (!smd_answers((const char *)path, n, 0)) {
+            // When the drive answers, have the note read and watched as after any change.
+            NSString *later = text_of(path, n);
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                struct stat st;
+                if (!stat(later.fileSystemRepresentation, &st)) add(5, id, 0, nil);
+            });
+            return;
+        }
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
         dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, nil);

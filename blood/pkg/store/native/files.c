@@ -6,6 +6,7 @@
 #include <string.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdlib.h>
 
 static pthread_mutex_t smd_nf_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t smd_nf_bits[8192];
@@ -64,10 +65,17 @@ static int same(Identity a, Identity b) {
     return a.device == b.device && (a.inode == b.inode || !a.size) && a.size == b.size &&
         a.modified == b.modified && a.changed == b.changed && a.links == b.links && a.mode == b.mode;
 }
+#include "answers.h"
+#include "leftovers.h"
+
+// Whether the disk itself refuses writing. A drive that is away gives another error.
+static int refused(const char *p, int how) { return access(p, how) && (errno == EACCES || errno == EPERM || errno == EROFS || errno == ETXTBSY); }
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     char p[PATH_MAX];
     struct stat st;
     if (!path(p,s,n) || cap < PATH_MAX) return -8;
+    if (window_thread() && !smd_answers(s, n, 1)) return -13;
     if ((follow ? stat(p,&st) : lstat(p,&st))) return error();
     if (!S_ISREG(st.st_mode)) return -7;
     int fd = open(p, O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY|(follow ? 0 : O_NOFOLLOW));
@@ -77,15 +85,16 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     }
     if (!S_ISREG(st.st_mode)) { close(fd); return -7; }
     *id = identity(st);
-    id->writable = !(st.st_flags & (UF_IMMUTABLE|SF_IMMUTABLE)) && !access(p,W_OK);
+    id->writable = !(st.st_flags & (UF_IMMUTABLE|SF_IMMUTABLE)) && !refused(p,W_OK);
     char parent[PATH_MAX];
     strcpy(parent,target);
     char *last = strrchr(parent,'/');
     if (last) {
         last[last == parent] = 0;
-        if (access(parent,W_OK|X_OK)) id->writable = 0;
+        if (refused(parent,W_OK|X_OK)) id->writable = 0;
     }
     smd_nf_set(fd, !follow);
+    only_read(fd);
     return fd;
 }
 int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, size_t len) {
@@ -106,7 +115,8 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
 }
 int smd_close(int fd) {
     smd_nf_set(fd, 0);
-    return close(fd) ? error() : 0;
+    staged_fd(NULL, fd, -1);
+    return close_apart(fd);
 }
 
 #include <sys/acl.h>
@@ -128,8 +138,10 @@ uint64_t smd_nonce(void) {
 int smd_create(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p,s,n)) return -8;
+    staged_new(p);
     int fd = open(p,O_CREAT|O_EXCL|O_CLOEXEC|O_WRONLY|O_NOFOLLOW|O_EXLOCK|O_NONBLOCK,0600);
-    if (fd < 0) return error();
+    if (fd < 0) return staged_end(p, errno == EEXIST ? (staged_drop(p), -4) : error());
+    staged_fd(p, -1, fd);
     // A parent ACL can grant access even with mode 0600. Strip it before the first byte.
     acl_t inherited = acl_get_fd(fd);
     if (inherited) {
@@ -137,9 +149,9 @@ int smd_create(const char *s, size_t n) {
         acl_t empty = acl_init(0);
         int rc = !empty || acl_set_fd(fd,empty);
         if (empty) acl_free(empty);
-        if (rc) { close(fd); unlink(p); return -2; }
+        if (rc) { close(fd); staged_end(p, unlink(p) ? error() : 0); return -2; }
     } else if (errno != ENOENT && errno != ENOTSUP) {
-        int e = error(); close(fd); unlink(p); return e;
+        int e = error(); close(fd); staged_end(p, unlink(p) ? error() : 0); return e;
     }
     return fd;
 }
@@ -147,6 +159,7 @@ int smd_create(const char *s, size_t n) {
 int smd_encrypt(int fd, const char *s, size_t n) { (void)fd; (void)s; (void)n; return -12; }
 
 int smd_write(int fd, const char *data, size_t len) {
+    staged_write(fd, data, len);
     while (len) {
         ssize_t written = write(fd,data,len);
         if (written < 0 && errno == EINTR) continue;
@@ -189,7 +202,7 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     int rc = -6;
     if (fstat(src,&st)) goto done;
     if (!S_ISREG(st.st_mode)) { rc = -7; goto done; }
-    if ((st.st_flags & (UF_IMMUTABLE|SF_IMMUTABLE)) || access(p,W_OK)) { rc = -2; goto done; }
+    if ((st.st_flags & (UF_IMMUTABLE|SF_IMMUTABLE)) || refused(p,W_OK)) { rc = -2; goto done; }
     if (!same(*expected,identity(st))) goto done;
     rc = attributes(src,fd,names,cap);
     struct attrlist attrs = {.bitmapcount=ATTR_BIT_MAP_COUNT, .commonattr=ATTR_CMN_CRTIME};
@@ -229,13 +242,13 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     if (!path(x,a,an) || !path(y,b,bn)) return -8;
     if (op == 2) return link(x,y) ? error() : 0;
     if (!renames(x,op ? VOL_CAP_INT_RENAME_SWAP : VOL_CAP_INT_RENAME_EXCL)) return -5;
-    if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) return 0;
+    if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) { if (!op) staged_drop(x); return 0; }
     return errno == EINVAL ? -5 : error();
 }
 int smd_remove(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p,s,n)) return -8;
-    return unlink(p) ? error() : 0;
+    return staged_end(p, unlink(p) ? error() : 0);
 }
 int smd_sync(const char *s, size_t n) {
     char p[PATH_MAX];
@@ -420,7 +433,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     const char *slash = strrchr(p,'/');
     int len = slash ? (int)(slash-p+1) : 0;
     if (snprintf(tmp,sizeof tmp,"%.*s.simplemd-XXXXXX",len,p) >= (int)sizeof tmp) return -8;
-    if (!mkdtemp(tmp)) return error();
+    if (!mkdtemp(tmp)) return staged_end(p, error());
     int dir = open(tmp,O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     int rc = 0;
     struct stat st;
@@ -436,8 +449,8 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
         rc = -6;
     }
     if (dir >= 0) close(dir);
-    rmdir(tmp);
-    return rc;
+    remove_folder(tmp);
+    return staged_end(p, rc);
 }
 
 #include <dirent.h>

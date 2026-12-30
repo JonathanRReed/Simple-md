@@ -183,8 +183,21 @@ priv fn same_path(a: str, b: str) -> bool {
     norm_win_path(a) == norm_win_path(b)
 }
 
+/// The file is on a Samba share, which can report two times in turn for one unchanged file. Set by
+/// smd_reader in linux.c. All its words are compared anyway.
+priv const SHARE: u64 = 0x20000
+
+priv fn same_version(now: Identity, base: Identity) -> bool {
+    if now == base { return true }
+    if (now.mode & SHARE) == 0 { return false }
+    let settled = now.clone()
+    settled.modified_ns = base.modified_ns
+    settled.changed_ns = base.changed_ns
+    settled == base
+}
+
 priv fn unchanged(now: File, base: File) -> bool {
-    same_path(now.resolved, base.resolved) && now.id == base.id && now.bytes == base.bytes
+    same_path(now.resolved, base.resolved) && same_version(now.id, base.id) && now.bytes == base.bytes
 }
 
 priv fn same_payload(now: File, data: Vec<u8>, expected: Identity) -> bool {

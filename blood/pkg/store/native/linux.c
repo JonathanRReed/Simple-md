@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <sys/xattr.h>
 #include <sys/ioctl.h>
 #include <sys/file.h>
@@ -129,11 +130,23 @@ static Identity identity(struct stat s, int64_t created) {
     };
 }
 
+// A Samba share. For one unchanged file it can report two times in turn for as long as somebody
+// has the file open: the moment this computer wrote it, and the moment the server did.
+#define SHARE 0x20000
+
+static int on_share(int fd) {
+    struct statfs fs;
+    return !fstatfs(fd, &fs) && ((uint32_t)fs.f_type == 0xFE534D42u || (uint32_t)fs.f_type == 0xFF534D42u || fs.f_type == 0x517B);
+}
+
 static int same(Identity a, Identity b) {
     // An empty file has no stable inode on exFAT and FAT.
     return a.device == b.device && (a.inode == b.inode || !a.size) && a.size == b.size &&
-        a.modified == b.modified && a.changed == b.changed && a.links == b.links && a.mode == b.mode;
+        a.modified == b.modified && a.changed == b.changed && a.links == b.links && (a.mode & 07777) == (b.mode & 07777);
 }
+
+// Whether the disk itself refuses writing. A drive that is away gives another error.
+static int refused(const char *p, int how) { return access(p, how) && (errno == EACCES || errno == EPERM || errno == EROFS || errno == ETXTBSY); }
 
 static int is_immutable(int fd) {
     int flags = 0;
@@ -157,13 +170,17 @@ static int fd_path(int fd, const struct stat *st, char *out, size_t cap) {
     return 0;
 }
 
+#include "answers.h"
+#include "leftovers.h"
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     char p[PATH_MAX];
     struct stat st;
     if (!path(p, s, n) || cap < 2) return -8;
+    if (window_thread() && !smd_answers(s, n, 1)) return -13;
     if ((follow ? stat(p, &st) : lstat(p, &st))) return error();
     if (!S_ISREG(st.st_mode)) return -7;
-    int fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW));
+    int fd = open_note(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW));
     if (fd < 0) return error();
     if (fstat(fd, &st)) {
         int e = error(); close(fd); return e;
@@ -172,22 +189,24 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     int prc = fd_path(fd, &st, target, cap);
     if (prc < 0) { close(fd); return prc; }
     *id = identity(st, birthtime_fd(fd, NULL));
+    if (on_share(fd)) id->mode |= SHARE;
     struct statvfs vfs;
     int rofs = fstatvfs(fd, &vfs) == 0 && (vfs.f_flag & ST_RDONLY);
-    id->writable = !rofs && !is_immutable(fd) && !access(p, W_OK);
+    id->writable = !rofs && !is_immutable(fd) && !refused(p, W_OK);
     if (id->writable && geteuid() == 0 && !(st.st_mode & 0222)) id->writable = 0;
     char parent[PATH_MAX];
     strcpy(parent, target);
     char *last = strrchr(parent, '/');
     if (last) {
         last[last == parent] = 0;
-        if (access(parent, W_OK | X_OK)) id->writable = 0;
+        if (refused(parent, W_OK | X_OK)) id->writable = 0;
         else if (geteuid() == 0) {
             struct stat pst;
             if (stat(parent, &pst) || !(pst.st_mode & 0222)) id->writable = 0;
         }
     }
     track_add(fd, id->device, id->inode, follow);
+    only_read(fd);
     return fd;
 }
 
@@ -211,7 +230,8 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
 
 int smd_close(int fd) {
     track_del(fd);
-    return close(fd) ? error() : 0;
+    staged_fd(NULL, fd, -1);
+    return close_apart(fd);
 }
 
 int smd_last_error(void) { int e = last_error; last_error = 0; return e; }
@@ -252,14 +272,16 @@ static int strip_acl(int fd, mode_t mode) {
 int smd_create(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p, s, n)) return -8;
+    staged_new(p);
     int fd = open(p, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0600);
-    if (fd < 0) return error();
+    if (fd < 0) return staged_end(p, errno == EEXIST ? (staged_drop(p), -4) : error());
+    staged_fd(p, -1, fd);
     if (flock(fd, LOCK_EX | LOCK_NB)) {
-        int e = error(); close(fd); unlink(p); return e;
+        int e = error(); close(fd); staged_end(p, unlink(p) ? error() : 0); return e;
     }
     // A parent default POSIX ACL can grant access even with mode 0600. Strip it before the first byte.
     int arc = strip_acl(fd, 0600);
-    if (arc < 0) { close(fd); unlink(p); return arc; }
+    if (arc < 0) { close(fd); staged_end(p, unlink(p) ? error() : 0); return arc; }
     return fd;
 }
 
@@ -267,6 +289,7 @@ int smd_create(const char *s, size_t n) {
 int smd_encrypt(int fd, const char *s, size_t n) { (void)fd; (void)s; (void)n; return -12; }
 
 int smd_write(int fd, const char *data, size_t len) {
+    staged_write(fd, data, len);
     while (len) {
         ssize_t written = write(fd, data, len);
         if (written < 0 && errno == EINTR) continue;
@@ -312,15 +335,17 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     char p[PATH_MAX];
     struct stat st, dest;
     if (!path(p, s, n) || !cap) return -8;
-    int src = open(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+    int src = open_note(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
     if (src < 0) return error();
     int rc = -6;
     if (fstat(src, &st)) goto done;
     if (!S_ISREG(st.st_mode)) { rc = -7; goto done; }
-    if (is_immutable(src) || access(p, W_OK) || (geteuid() == 0 && !(st.st_mode & 0222))) {
+    if (is_immutable(src) || refused(p, W_OK) || (geteuid() == 0 && !(st.st_mode & 0222))) {
         rc = -2; goto done;
     }
-    if (!same(*expected, identity(st, 0))) goto done;
+    Identity now = identity(st, 0), known = *expected;
+    if (known.mode & SHARE) { known.modified = now.modified; known.changed = now.changed; }
+    if (!same(known, now)) goto done;
     rc = attributes(src, fd, names, cap);
     // Linux has no syscall to set file birth time (stx_btime). Report loss honestly when present and changed.
     int src_has_bt = 0, dst_has_bt = 0;
@@ -366,14 +391,14 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     if (!path(x, a, an) || !path(y, b, bn)) return -8;
     if (op == 2) return linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? error() : 0;
     unsigned flags = op ? RENAME_EXCHANGE : RENAME_NOREPLACE;
-    if (!renameat2(AT_FDCWD, x, AT_FDCWD, y, flags)) return 0;
+    if (!renameat2(AT_FDCWD, x, AT_FDCWD, y, flags)) { if (!op) staged_drop(x); return 0; }
     return (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP) ? -5 : error();
 }
 
 int smd_remove(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p, s, n)) return -8;
-    return unlink(p) ? error() : 0;
+    return staged_end(p, unlink(p) ? error() : 0);
 }
 
 int smd_sync(const char *s, size_t n) {
@@ -503,10 +528,13 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     const char *slash = strrchr(p, '/');
     int len = slash ? (int)(slash - p + 1) : 0;
     if (snprintf(tmp, sizeof tmp, "%.*s.simplemd-XXXXXX", len, p) >= (int)sizeof tmp) return -8;
-    if (!mkdtemp(tmp)) return error();
+    // On a share the time that counts is the one from just before the file steps aside.
+    struct stat st;
+    int64_t modified = expected->modified;
+    if ((expected->mode & SHARE) && !lstat(p, &st)) modified = ns(st.st_mtim);
+    if (!mkdtemp(tmp)) return staged_end(p, error());
     int dir = open(tmp, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     int rc = 0;
-    struct stat st;
     if (dir < 0) {
         rc = error();
     } else {
@@ -521,16 +549,17 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
         } else if (fstatat(dir, "old", &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
                    (uint64_t)st.st_dev != expected->device ||
                    (uint64_t)st.st_ino != expected->inode ||
-                   (uint64_t)st.st_size != expected->size || ns(st.st_mtim) != expected->modified ||
-                   (uint64_t)(st.st_mode & 07777) != expected->mode || (uint64_t)st.st_nlink != expected->links ||
+                   (uint64_t)st.st_size != expected->size ||
+                   (ns(st.st_mtim) != expected->modified && ns(st.st_mtim) != modified) ||
+                   (uint64_t)(st.st_mode & 07777) != (expected->mode & 07777) || (uint64_t)st.st_nlink != expected->links ||
                    unlinkat(dir, "old", 0)) {
             put_back_exclusive(dir, p);
             rc = -6;
         }
     }
     if (dir >= 0) close(dir);
-    rmdir(tmp);
-    return rc;
+    remove_folder(tmp);
+    return staged_end(p, rc);
 }
 
 // The new empty file is already visible. Count its data once. A successor

@@ -586,9 +586,66 @@ static int is_direct_win_path(const char *s, size_t n, const wchar_t *wpath, con
     return _wcsicmp(norm, rbuf) == 0;
 }
 
+// The same as answers.h. A note in OneDrive can be only a name until somebody reads it.
+enum { PATIENCE = 800, BRIEF = 50 };
+static DWORD window;
+
+void smd_window(void) { window = GetCurrentThreadId(); }
+static int window_thread(void) { return window && window == GetCurrentThreadId(); }
+
+typedef struct { HANDLE done; int whole; wchar_t path[32768]; } Errand;
+
+static DWORD WINAPI errand(LPVOID arg) {
+    Errand *e = arg;
+    HANDLE h = CreateFileW(e->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        char part[32768];
+        DWORD got = 0;
+        while (e->whole && GetFileType(h) == FILE_TYPE_DISK && ReadFile(h, part, sizeof part, &got, NULL) && got) {}
+        CloseHandle(h);
+    }
+    SetEvent(e->done);
+    CloseHandle(e->done);
+    free(e);
+    return 0;
+}
+
+int smd_answers(const char *s, size_t n, int whole) {
+    static HANDLE late;
+    static wchar_t where[32768];
+    wchar_t wpath[32768];
+    if (!to_wide_path(s, n, wpath, 32768, 0)) return 1;
+    wchar_t *slash = wcsrchr(wpath, L'\\');
+    size_t folder = slash ? (size_t)(slash - wpath) + 1 : 0;
+    if (late) {
+        int here = !wcsncmp(where, wpath, folder) && !wcschr(where + folder, L'\\');
+        if (here && WaitForSingleObject(late, BRIEF) == WAIT_TIMEOUT) return 0;
+        if (here || WaitForSingleObject(late, 0) != WAIT_TIMEOUT) { CloseHandle(late); late = NULL; }
+    }
+    Errand *e = malloc(sizeof *e);
+    HANDLE done = e ? CreateEventW(NULL, TRUE, FALSE, NULL) : NULL;
+    if (!done || !DuplicateHandle(GetCurrentProcess(), done, GetCurrentProcess(), &e->done, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        if (done) CloseHandle(done);
+        free(e);
+        return 1;
+    }
+    e->whole = whole;
+    wcscpy(e->path, wpath);
+    HANDLE thread = CreateThread(NULL, 0, errand, e, 0, NULL);
+    if (!thread) { CloseHandle(e->done); CloseHandle(done); free(e); return 1; }
+    CloseHandle(thread);
+    if (WaitForSingleObject(done, PATIENCE) != WAIT_TIMEOUT) { CloseHandle(done); return 1; }
+    if (late) CloseHandle(late);
+    late = done;
+    wcscpy(where, wpath);
+    return 0;
+}
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     wchar_t wpath[32768];
     if (!to_wide_path(s, n, wpath, 32768, 0) || cap < 2) return -8;
+    if (window_thread() && !smd_answers(s, n, 1)) return -13;
     DWORD flags = follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT;
     // Open with FILE_READ_ATTRIBUTES so a long-lived tracking/watch handle never
     // causes ERROR_SHARING_VIOLATION for external writers that open with share=0.

@@ -449,6 +449,7 @@ pub fn reason(p: store.Problem) -> str {
         .TooLarge => "The file is too large to save. Copy your edits."
         .Encoding => "This file is not UTF-8 text. Open a UTF-8 copy."
         .Busy => "The file is busy. Try again."
+        .Silent => "The disk is not answering. Try again in a moment."
         .NotEncrypted => "Windows could not encrypt the new version, so it was not saved and your note stays as it was."
         _ => "Could not save. Try again or use Save As."
     }
@@ -477,7 +478,7 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
     if s.checking { return }
     if s.safe_without_log() {
         if s.base is .Some(f) {
-            let now = store.open(f.path)?
+            let now = store.open(f.path) catch { e => { if e == .Silent { return }; fail e } }
             let bytes: Vec<u8> = []
             s.text().read_file() { part => bytes.push_bytes(part) }
             if now.bytes != bytes || now.id.links != 1 { fail .Conflict(s.log.clone()) }
@@ -504,7 +505,7 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
         // Save As may have changed the path since the initial checkpoint.
         // clear_saved rereads this file and verifies every byte before removal.
         draft.path = f.path.clone()
-        draft.clear_saved()?
+        draft.clear_saved() catch { e => { if e != .Silent { fail e } } }
         return
     }
     draft.close()?

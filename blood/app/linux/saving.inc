@@ -2,6 +2,10 @@
 #include <sys/inotify.h>
 #include <pthread.h>
 
+// In pkg/store/native/answers.h.
+int smd_answers(const char *path, size_t n, int whole);
+void smd_let_go(int fd);
+
 typedef struct {
     int32_t id;
     int fd;
@@ -41,7 +45,7 @@ static void release_watch_entry(WatchEntry *e) {
         if (e->dir_wd >= 0 && !wd_still_used(e->dir_wd, e->id)) inotify_rm_watch(watch_ifd, e->dir_wd);
         if (e->target_dir_wd >= 0 && !wd_still_used(e->target_dir_wd, e->id)) inotify_rm_watch(watch_ifd, e->target_dir_wd);
     }
-    if (e->fd >= 0) close(e->fd);
+    if (e->fd >= 0) smd_let_go(e->fd);
     g_free(e->path);
     g_free(e->dir);
     g_free(e->leaf);
@@ -155,9 +159,29 @@ void sm_unwatch(int32_t id) {
     g_mutex_unlock(&watch_lock);
 }
 
+typedef struct { int32_t id; char path[]; } Later;
+
+// Wait for a drive that does not answer yet, then have the note read and watched as after any change.
+static void *watch_later(void *arg) {
+    Later *l = arg;
+    struct stat st;
+    if (!stat(l->path, &st)) post(5, l->id, 0, NULL);
+    g_free(l);
+    return NULL;
+}
+
 void sm_watch(int32_t id, const uint8_t *path, size_t n) {
     if (!n || n >= PATH_MAX || memchr(path, 0, n)) return;
     g_autofree char *p = g_strndup((const char *)path, n);
+    if (!smd_answers(p, n, 0)) {
+        Later *l = g_malloc0(sizeof *l + n + 1);
+        l->id = id;
+        memcpy(l->path, p, n);
+        pthread_t t;
+        if (pthread_create(&t, NULL, watch_later, l)) g_free(l);
+        else pthread_detach(t);
+        return;
+    }
     g_autofree char *dir = g_path_get_dirname(p);
     g_autofree char *leaf = g_path_get_basename(p);
     g_mutex_lock(&watch_lock);
@@ -235,7 +259,7 @@ void sm_watch(int32_t id, const uint8_t *path, size_t n) {
             inotify_rm_watch(watch_ifd, prev->dir_wd);
         if (prev->target_dir_wd >= 0 && prev->target_dir_wd != file_wd && prev->target_dir_wd != dir_wd && prev->target_dir_wd != target_dir_wd && !wd_still_used(prev->target_dir_wd, id))
             inotify_rm_watch(watch_ifd, prev->target_dir_wd);
-        if (prev->fd >= 0) close(prev->fd);
+        if (prev->fd >= 0) smd_let_go(prev->fd);
         g_free(prev->path);
         g_free(prev->dir);
         g_free(prev->leaf);

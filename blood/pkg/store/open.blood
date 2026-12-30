@@ -21,6 +21,8 @@ pub enum Problem {
     Corrupt
     Sequence
     Conflict(str)
+    /// The drive did not answer in time. Only the window's own thread stops waiting.
+    Silent
     Io
 }
 
