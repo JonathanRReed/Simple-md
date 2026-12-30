@@ -16,13 +16,19 @@ uint64_t sm_find_read(uint8_t *out, size_t cap) {
     return n;
 }
 // ICU's UTF-8 UText keeps the byte indices used by Read. The same
-// deadline covers every paragraph in one search.
+// deadline covers every paragraph in one search. It counts the work of this
+// thread: a machine that stalls does not make a pattern slow.
 static URegularExpression *pattern;
 static gint64 deadline;
+static gint64 worked_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (gint64)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
 uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaining_ns) {
     if (pattern) uregex_close(pattern);
     pattern = NULL;
-    deadline = g_get_monotonic_time() + remaining_ns / 1000;
+    deadline = worked_us() + remaining_ns / 1000;
     if (!n || n > 2048) return 0;
     g_autofree gunichar2 *query = g_utf8_to_utf16((char *)q, n, NULL, NULL, NULL);
     if (!query) return 0;
@@ -35,10 +41,10 @@ uint32_t sm_pattern_ranges(const uint8_t *s, size_t n, uint32_t *out, size_t cap
     UErrorCode err = U_ZERO_ERROR;
     UText *t = utext_openUTF8(NULL, (char *)s, n, &err);
     uregex_setUText(pattern, t, &err);
-    uregex_setTimeLimit(pattern, MAX(1, (deadline - g_get_monotonic_time()) / 1000), &err);
+    uregex_setTimeLimit(pattern, MAX(1, (deadline - worked_us()) / 1000), &err);
     unsigned count = 0;
     while (uregex_findNext(pattern, &err)) {
-        if (g_get_monotonic_time() >= deadline) {
+        if (worked_us() >= deadline) {
             count = UINT32_MAX - 1;
             break;
         }
