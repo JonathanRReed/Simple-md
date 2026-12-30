@@ -56,12 +56,21 @@ priv fn read_links(mut f: Facts, tree: markdown.Tree, now: text.Content) {
 /// Numbers footnotes by their first mention.
 priv fn order_notes(mut f: Facts) {
     f.order.clear()
+    f.limited_refs=f.refs.len()>64
     if f.refs.is_empty() || f.notes.is_empty() { return }
     // Both renderers offer at most 64 return links per note. Keep the
     // first mention and those links, without retaining a copy of every
     // reference in a book that repeatedly cites the same note.
     let known: Map<u64,u64> = Map.new()
     for n in f.notes { known.insert(n.key,0) }
+    // Keep unresolved references in short lists. A definition rename or
+    // its undo can resolve one without a new scan of the other paragraphs.
+    if !f.limited_refs {
+        for r in f.refs {
+            if known.get_view(r.key) is .Some(count) && count==0 { f.order.push(r.key); known.insert(r.key,1) }
+        }
+        return
+    }
     let refs=std.mem.take(mut f.refs)
     for r in refs {
         let count=known.get(r.key) ?? { continue }

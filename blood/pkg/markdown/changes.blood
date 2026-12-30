@@ -29,6 +29,8 @@ pub struct Changes {
     /// The edited bytes on both tapes were ordinary text or soft breaks.
     /// No reference, marker or container changed even across a deletion.
     pub prose: bool = false
+    /// A single changed footnote marker, with identical surrounding tokens.
+    pub note: Option<Span> = .None
     /// In order, without overlap.
     pub parts: Vec<Part>
     /// Lists that turned loose or tight and go on outside of the parts. Each is the place in the new
@@ -150,6 +152,22 @@ priv fn same_markup(old:[u32],now:[u32],before:u64,old_len:u64,new_len:u64,after
     }
 }
 
+priv fn renamed_note(a:[u32],b:[u32],part:Part,before:u64,after:u64) -> Option<Span> {
+    if a.len()!=b.len() { return .None }
+    let at=part.now.from
+    let found:Option<Span>=.None
+    for i in 0..a.len() {
+        let k=kind_of(a[i])
+        let end=at+bytes_of(b[i])
+        if (k==FOOT_MARK || k==FOOT_REF) && kind_of(b[i])==k && at<part.now.from+before &&
+            part.now.to-end<after && found.is_none() {
+            found=.Some(Span { from:at,to:end })
+        } else if a[i]!=b[i] { return .None }
+        at=end
+    }
+    found
+}
+
 /// Where the difference of two rows of tokens starts, the same in both, and where it ends in each.
 @derive(Copy)
 priv struct Cut {
@@ -178,6 +196,10 @@ priv fn compare(mut out: Changes, a: Flat, b: Flat, r: Part, before: u64, after:
     if part.old_blocks==1 && part.blocks==1 && start.bytes<=before && end.bytes<=after {
         out.prose=same_markup(a.tape[start.tokens..a.tape.len()-end.tokens],b.tape[start.tokens..b.tape.len()-end.tokens],
             before-start.bytes,part.old.to-part.old.from,part.now.to-part.now.from,after-end.bytes)
+    }
+    if !out.prose && part.old_blocks==part.blocks && part.blocks<=1 && start.bytes<=before && end.bytes<=after {
+        out.note=renamed_note(a.tape[start.tokens..a.tape.len()-end.tokens],b.tape[start.tokens..b.tape.len()-end.tokens],
+            part,before-start.bytes,after-end.bytes)
     }
     out.parts.push(part)
     let found = Cut { start: start.tokens, old_end: a.tape.len() - end.tokens, end: b.tape.len() - end.tokens }

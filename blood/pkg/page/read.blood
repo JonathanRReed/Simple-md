@@ -9,6 +9,7 @@ pub struct Facts {
     pub links: Map<u64, (str, str)>
     pub notes: Vec<NoteBody>
     pub refs: Vec<NoteRef>
+    limited_refs: bool = false
     /// The keys of footnotes in the order of their first mention.
     pub order: Vec<u64>
     pub marks: Vec<HtmlMark>

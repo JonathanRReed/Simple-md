@@ -173,3 +173,45 @@ test "Return, join, cut, undo and redo before multiline tags keep a local edit l
         }
     }
 }
+
+test "renaming either end of a footnote and undoing it keeps later components indexed" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let raw="First[^abc] and second[^def].\n\n[^abc]: Left.\n\n[^def]: Right.\n\n<Tip\n title='Later'>Look here.</Tip>\n"
+        for pos in [raw.find("abc")?,raw.find("abc]:")?] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("route.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            for step in 0u64..4 {
+                let delta=match step {
+                    0 => doc.replace(pos+1,pos+1,"s")?
+                    1 | 3 => (doc.undo() ?? { assert false; return }).delta
+                    _ => (doc.redo() ?? { assert false; return }).delta
+                }
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,move next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.expand_components()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                assert entries(p.index)==entries(fresh.index) && p.facts.order==fresh.facts.order
+                for i in [1u64,2] { assert p.mention_of(i)==fresh.mention_of(i) && p.note_at(i)==fresh.note_at(i) }
+                assert anew(mut p,tree,doc.text())==anew(mut fresh,full,doc.text())
+                if p.facts.components.original_end==0 {
+                    std.sys.Stdio.eprintln("position $pos step $step labels ${changes.labels} parts ${changes.parts.len()}")
+                    assert false
+                }
+            }
+        }
+    }
+}

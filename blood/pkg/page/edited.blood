@@ -65,7 +65,7 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     p.clear_link()
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
-    if (visible || tree.options.mdx) && p.grow_prose(tree,now,delta,changes) {
+    if p.rename_note(tree,now,delta,changes) || ((visible || tree.options.mdx) && p.grow_prose(tree,now,delta,changes)) {
         if visible { p.go(tree,now,delta.map(place,.After),down) }
         return
     }
@@ -201,6 +201,69 @@ priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,cha
         }
     }
     found
+}
+
+// The parser saw the same tokens on both sides of a single footnote
+// label. Only its entry length, numbering and the endnotes can change.
+priv fn Page.rename_note(mut p:Page,tree:markdown.Tree,now:text.Content,delta:text.Delta,changes:markdown.Changes) -> bool needs { Shaper } {
+    let token=changes.note ?? { return false }
+    if changes.parts.len()!=1 || delta.len()!=1 || !changes.lists.is_empty() || !p.collapsed.is_empty() ||
+        p.facts.limited_refs || p.facts.refs.len()>64 || p.facts.notes.len()>64 || p.facts.marks.len()>64 ||
+        p.index.count==0 || token.to>now.len() || token.to-token.from>1024 { return false }
+    let e=delta.splice(0)
+    let here=p.index.holding(e.at)
+    let stop=token.to+e.gone-e.added
+    if token.from<here.from || stop>here.from+here.entry.len || here.entry.len+e.added>=SLICE ||
+        token.from>=e.at || e.at+e.gone>=stop { return false }
+    let raw=now.bytes(token.from,token.to)
+    let key=markdown.note_key_of(raw,tree.options)
+    let definition=raw[raw.len()-1]==58
+    let index=std.u64.MAX
+    for i in 0..p.facts.notes.len() {
+        let n=p.facts.notes[i]
+        if n.to-n.from>=SLICE { return false }
+        if definition && n.from==token.from { index=i }
+    }
+    if !definition {
+        for i in 0..p.facts.refs.len() { if p.facts.refs[i].at==token.from { index=i } }
+    }
+    if index==std.u64.MAX { return false }
+    let c:view Components=p.facts.components
+    let original=c.original_end
+    let shift=tree.options.mdx && token.from<c.markup_end
+    if tree.options.mdx && (c.problem!="" || token.from<c.declarations_end) { return false }
+    if shift {
+        let marker=Found { from:token.from,entry:Entry { len:stop-token.from,..here.entry },..here }
+        if !c.can_shift(marker,now,token.from) { return false }
+        p.facts.components.paragraph=token.from
+        p.facts.components.original_end=if original==0 { stop } else { original }
+        p.facts.components.current_end=token.to
+        p.facts.components.markup_end=p.facts.components.markup_end+e.added-e.gone
+    }
+    if definition {
+        let old=p.facts.notes[index].key
+        p.facts.notes[index].key=key
+        let kept=false
+        for n in p.facts.notes { if n.key==old { kept=true } }
+        if !kept { let _=p.facts.links.remove(old) }
+        p.facts.links.insert(key,("",""))
+    } else { p.facts.refs[index].key=key }
+    p.forget_all()
+    p.index.replace(p.index.count-p.moved.len(),p.index.count,[])
+    p.index.resize(here.i,here.entry.len+e.added-e.gone)
+    p.len=now.len()
+    for r in mut p.facts.refs { r.at=delta.map(r.at,.After) }
+    for n in mut p.facts.notes { n.from=delta.map(n.from,.After); n.to=delta.map(n.to,.After) }
+    for mark in mut p.facts.marks { mark.at=delta.map(mark.at,.After); mark.to=delta.map(mark.to,.After) }
+    for x in mut p.facts.flipped { x=delta.map(x,.After) }
+    p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
+    order_notes(mut p.facts)
+    add_notes(mut p.index,mut p.moved,p.facts,p.len,tree,now,p.theme.measures(p.room.width))
+    for a in mut p.sideways { a.key=delta.map(a.key,.After) }
+    for x in mut p.room.wrapped { x=delta.map(x,.After) }
+    p.tables.forget()
+    p.numbers=Numbers.new()
+    true
 }
 
 // Preserve neighboring paragraphs for a letter at the end of a word
