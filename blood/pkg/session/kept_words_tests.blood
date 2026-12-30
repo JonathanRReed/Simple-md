@@ -1,0 +1,450 @@
+namespace session
+
+/// What the disk does to the app at the moment. Nothing here changes what is written.
+priv struct Health {
+    /// Another program holds the note, as on Windows.
+    busy: bool = false
+    /// Two files can't be swapped, as on Windows.
+    apart: bool = false
+    /// The app is killed after so many more disk steps.
+    die: Option<u64> = .None
+    dead: bool = false
+}
+
+priv fn alive(state: std.sync.Shared<std.sync.Mutex<Health>>) fails { store.Problem } {
+    let dead = std.sync.Shared.with_mutex(state) { mut h =>
+        if h.die is .Some(n) { if n == 0 { h.dead = true } else { h.die = .Some(n-1) } }
+        h.dead
+    }
+    if dead { fail .Io }
+}
+
+priv layer Ailing(state: std.sync.Shared<std.sync.Mutex<Health>>): store.Disk needs { store.Disk } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { alive(state)?; store.Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { alive(state)?; store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { alive(state)?; store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { alive(state)?; store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { alive(state)?; store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } { alive(state)?; store.Disk.create(path)? }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } { alive(state)?; store.Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { alive(state)?; store.Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { store.Problem } { alive(state)?; store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
+        alive(state)?
+        let (busy, apart) = std.sync.Shared.with_mutex(state) { mut h => (h.busy, h.apart) }
+        if apart && operation is .Swap { fail .Unsupported }
+        if busy && !b.ends_with(".md") { fail .Busy }
+        store.Disk.publish(a,b,operation)?
+    }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { alive(state)?; store.Disk.remove_version(path,expected)? }
+    fn remove(path: str) fails { store.Problem } { alive(state)?; store.Disk.remove(path)? }
+    fn sync(dir: str) fails { store.Problem } { alive(state)?; store.Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { alive(state)?; store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
+        alive(state)?
+        let busy = std.sync.Shared.with_mutex(state) { mut h => h.busy }
+        if busy && path.ends_with(".md") { fail .Busy }
+        store.Disk.read(path,follow,limit)?
+    }
+}
+
+/// The model. `mine` are the words the person typed, never removed and never agreed to lose.
+priv struct Keeper {
+    path: str
+    mine: Vec<str> = []
+    /// Words the person took out. They count again when their Undo or Redo brings them back.
+    gone: Vec<str> = []
+    /// Words that came back with Undo and are not saved yet.
+    revived: Vec<str> = []
+    /// Words the person took out and a program wrote back.
+    brought: Vec<str> = []
+    /// The file as the app knew it last.
+    based: str = ""
+    /// Texts of the file that the app saw since this start. A program can have read any of them.
+    versions: Vec<str> = []
+    /// Drafts that are still waiting beside the open one.
+    beside: str = ""
+    /// The other program's words the person took out.
+    refused: Vec<str> = []
+    /// Saved words that another program took out of the file while the app was closed or had no
+    /// file of its own yet. The app never sees that moment. This is on the known list.
+    unseen: Vec<str> = []
+    unseen_lost: u64 = 0
+    /// What the file held last, also when it is gone now.
+    filed: str = ""
+    count: u64 = 0
+    starts: u64 = 0
+    rescues: u64 = 0
+    robberies: u64 = 0
+    deaths: u64 = 0
+    quits: u64 = 0
+    joined: u64 = 0
+    waits: u64 = 0
+    trail: str = ""
+}
+
+priv fn has(all: str, word: str) -> bool {
+    for line in all.replace("\r","").replace("\u{feff}","").split("\n") { for w in line.split(" ") { if w == word { return true } } }
+    false
+}
+
+priv fn flat(all: str) -> str { all.replace("\r","").replace("\u{feff}","^").replace("\n","/") }
+
+priv fn words_of(all: str, first: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in all.replace("\r","").replace("\u{feff}","").split("\n") { for w in line.split(" ") { if w.starts_with(first) && w.len() > 1 { out.push(w.clone()) } } }
+    out
+}
+
+/// After a step of the person's own: what left the page is given up, what came back counts again.
+priv fn Keeper.own(mut k: Keeper, before: str, after: str) {
+    k.gave(before,after)
+    let kept = std.mem.take(mut k.mine)
+    let still: Vec<str> = []
+    for w in std.mem.take(mut k.gone) { if has(after,w) && !has(before,w) && !k.brought.contains(w) { kept.push(w.clone()); k.revived.push(w.clone()) } else { still.push(w.clone()) } }
+    k.mine = move kept
+    k.gone = move still
+    k.old(before,after)
+}
+
+priv fn Keeper.gave(mut k: Keeper, before: str, after: str) {
+    let kept: Vec<str> = []
+    for w in std.mem.take(mut k.mine) { if has(before,w) && !has(after,w) { k.gone.push(w.clone()) } else { kept.push(w.clone()) } }
+    k.mine = move kept
+}
+
+/// A program's word that was once taken out, by anyone, is not newer text when it returns.
+priv fn Keeper.old(mut k: Keeper, before: str, after: str) {
+    for w in words_of(before,"T") { if !has(after,w) && !k.refused.contains(w) { k.refused.push(w.clone()) } }
+}
+
+/// The program wrote words itself that only an Undo had brought back. It may take them out again.
+priv fn Keeper.shared(mut k: Keeper, before: str, after: str) {
+    for w in k.gone { if has(after,w) && !has(before,w) { k.brought.push(w.clone()) } }
+    let kept: Vec<str> = []
+    for w in std.mem.take(mut k.mine) { if k.revived.contains(w) && has(after,w) && !has(before,w) { k.gone.push(w.clone()) } else { kept.push(w.clone()) } }
+    k.mine = move kept
+}
+
+/// The program put another line, or none, exactly where the person's was. That looks like an edit of their
+/// line, so nobody can tell. That is on the known list.
+priv fn Keeper.changed(mut k: Keeper, before: str, after: str) {
+    let a = before.replace("\r","").split("\n")
+    let b = after.replace("\r","").split("\n")
+    if a.len() != b.len() { return }
+    for i in 0..a.len() {
+        if a[i] == b[i] { continue }
+        for w in k.mine { if has(a[i],w) && !has(after,w) { k.unseen.push(w.clone()) } }
+    }
+}
+
+/// The recovery log as the next start would show it after a kill right now.
+priv fn next_draft(log: str, root: str) -> (str, bool) needs { store.Disk } fails { store.Problem } {
+    let copy = "$root/crash/draft-1.smd"
+    store.Disk.secure("$root/crash")?
+    let raw = store.Disk.read(log,false,store.LIMIT)?
+    let fd = store.Disk.create(copy)?
+    store.Disk.write(fd,raw.bytes)?
+    store.Disk.close(fd)?
+    let draft = store.recover(copy)?
+    let _ = try draft.bring_back()
+    let text = std.text.from_utf8_lossy(draft.doc.text().bytes(0,draft.doc.text().len()))
+    let rescued = draft.rescued
+    draft.close()?
+    store.Disk.remove(copy)?
+    (text, rescued)
+}
+
+priv fn Keeper.missing(mut k: Keeper, places: [str]) -> str {
+    let kept: Vec<str> = []
+    let lost = ""
+    for w in std.mem.take(mut k.mine) {
+        let found = for p in places { if has(p,w) { break true } } else { false }
+        if !found && k.unseen.contains(w) { k.unseen_lost += 1; continue }
+        if !found { lost = w.clone() }
+        kept.push(w.clone())
+    }
+    k.mine = move kept
+    lost
+}
+
+priv fn Keeper.dropped(mut k: Keeper, before: str, after: str) {
+    for w in k.mine { if has(before,w) && !has(after,w) { k.unseen.push(w.clone()) } }
+}
+
+/// A line of the other program: on a line of its own or in front of one.
+priv fn grown(mut rng: u64, old: str, word: str) -> str {
+    let eol = if old.contains("\r\n") { "\r\n" } else { "\n" }
+    let at = draw(mut rng,old.len()+1)
+    while at > 0 && (at > old.len() || old.byte(at-1) != 10) { at -= 1 }
+    if at == 0 && old.starts_with("\u{feff}") { at = 3 }
+    "${old[0..at]}$word${if draw(mut rng,2) == 0 { eol } else { " " }}${old[at..old.len()]}"
+}
+
+priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Shared<std.sync.Mutex<Health>>, quit: bool) -> bool
+    needs { store.Disk, std.sys.Fs, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
+    k.starts += 1
+    let logs: Vec<str> = []
+    let texts: Vec<str> = []
+    let disk = look(k.path) ?? ""
+    for log in store.drafts("$root/log")? {
+        let draft = store.recover(log)?
+        let _ = try draft.bring_back()
+        let raw: Vec<u8> = []
+        draft.doc.text().read_file() { part => raw.push_bytes(part) }
+        if draft.disk is .Ok(f) { if !draft.torn && raw == f.bytes { draft.clear_saved()?; continue } }
+        let text = std.text.from_utf8_lossy(raw)
+        if draft.rescued {
+            k.rescues += 1
+            // Saved words that went while the app was not there. That is on the known list.
+            let based = k.based.clone()
+            k.dropped(based,"$text\n$disk")
+            if draft.path == k.path { for w in words_of(disk,"T") {
+                if !has(text,w) && !k.refused.contains(w) { std.sys.Stdio.eprintln("the draft misses newer $w\n${k.trail}\nfile: $disk\ndraft: $text"); assert false }
+            } }
+        } else if quit && logs.is_empty() && k.beside == "" {
+            std.sys.Stdio.eprintln("a clean quit left an old text: $text\n${k.trail}")
+            assert false
+        }
+        draft.close()?
+        logs.push(log.clone())
+        texts.push(text)
+    }
+    let places = texts.clone()
+    places.push(disk.clone())
+    let lost = k.missing(places)
+    if lost != "" { std.sys.Stdio.eprintln("the next start lost $lost\n${k.trail}\nfile: $disk\ndrafts: $texts"); assert false }
+    if logs.is_empty() && look(k.path) is .None { put(k.path,"top\n\nend\n")?; k.mine.clear() }
+    k.versions = [look(k.path) ?? texts[0].clone()]
+    k.beside = ""
+    let w = Workers.new()
+    defer w.close()?
+    let queue = Pool.new()
+    defer queue.close()?
+    let resumed = !logs.is_empty()
+    let s = if resumed {
+        let i = draw(mut rng,logs.len())
+        for j in 0..texts.len() { if j != i { k.beside.push(texts[j]); k.beside.push("\n") } }
+        resume("$root/log",store.recover(logs[i])?,w)?
+    } else { open("$root/log",.Some(store.open(k.path)?),false,w)? }
+    defer s.close()
+    k.trail.push("\n START resumed $resumed rescued ${s.rescued} base ${s.base is .Some(_)} asks ${s.incoming is .Some(_)} missing ${s.missing} filed ${flat(k.versions[0])}\n")
+    let asked = false
+    for step in 0u64..12+draw(mut rng,20) {
+        let now = step*3000
+        let which = if s.incoming is .Some(_) && draw(mut rng,3) == 0 { 40 } else if s.words_taken() && draw(mut rng,4) == 0 { 41 } else { draw(mut rng,32) }
+        k.trail.push(" $which")
+        let before = shown(s)
+        let own = false
+        if which < 9 {
+            k.count += 1
+            let word = "u${k.count}."
+            let at = draw(mut rng,s.text().line_count())
+            s.place.selection = text.Selection.caret(s.text().line_start(at))
+            let _ = s.insert("$word${if draw(mut rng,2) == 0 { "\n" } else { " " }}",.Typing,now) catch { e => fail refused("$e") }
+            k.mine.push(word)
+        }
+        else if which < 12 { own = true; let _ = s.apply(.Undo,now) catch { e => fail refused("$e") } }
+        else if which == 12 { own = true; let _ = s.apply(.Redo,now) catch { e => fail refused("$e") } }
+        else if which == 13 {
+            own = true
+            let at = draw(mut rng,s.text().line_count())
+            let span = s.text().line_span(at)
+            if span.to > span.from { let _ = s.apply(.Edit { changes: [text.Change { from: span.from, to: span.to, text: "" }], kind: .Other, after: .None },now) catch { e => fail refused("$e") } }
+        }
+        else if which < 24 {
+            // The other program: adds to what is there, writes from an older reading, writes in
+            // two pieces, deletes, or brings the file back.
+            let there = look(k.path)
+            k.count += 1
+            let word = "T${k.count}"
+            let base = there ?? k.versions[k.versions.len()-1]
+            let next = grown(mut rng,base,word)
+            if which > 18 {
+                next = k.versions[draw(mut rng,k.versions.len())].clone()
+                if draw(mut rng,2) == 0 { next = grown(mut rng,next,word) }
+                k.robberies += 1
+            }
+            if which == 17 { if there is .Some(_) { store.Disk.remove(k.path)? } }
+            else if which == 18 && there is .Some(_) {
+                let half = next.len()/2
+                while half > 0 && next.byte(half-1) != 10 { half -= 1 }
+                put(k.path,next[0..half].clone())?
+                let _ = s.check_disk(w)
+                put(k.path,next)?
+            }
+            else if there is .Some(_) && draw(mut rng,2) == 0 { put("$root/incoming",next)?; swap("$root/incoming",k.path)? }
+            else { put(k.path,next)? }
+            let written = look(k.path) ?? ""
+            if there is .Some(was) { k.old(was,written) }
+            k.shared(k.filed.clone(),written)
+            k.changed(k.filed.clone(),written)
+            if s.base is .None && !s.checking && s.started is .None { let was = k.filed.clone(); k.dropped(was,written) }
+            let _ = s.check_disk(w)
+        }
+        else if which == 40 {
+            own = true
+            let rescued = s.rescued
+            if s.incoming is .Some(offer) {
+                let keep = draw(mut rng,3) > 0
+                let seen = std.text.from_utf8_lossy(offer.bytes)
+                let done = (try s.choose(!keep,now)) is .Ok(_)
+                if done && s.incoming is .Some(_) { k.joined += 1; own = false }
+                // The file's text can hold a word again that the person took out long ago.
+                else if done && !keep { own = false; k.gave(before,shown(s)) }
+                else if done && keep {
+                    if rescued { for t in words_of(seen,"T") {
+                        if !has(shown(s),t) && !k.refused.contains(t) { std.sys.Stdio.eprintln("Save My Version drops newer $t\n${k.trail}"); assert false }
+                    } }
+                    else { k.old(seen,shown(s)); k.gave(seen,shown(s)) }
+                    let _ = s.save(w,now,"")
+                }
+            }
+        }
+        else if which == 41 { own = true; let _ = s.apply(.Undo,now) catch { e => fail refused("$e") } }
+        else if which == 24 && s.incoming is .None && !s.checking && s.started is .None {
+            // Save As. Words that wait in the old log are on the known list.
+            let _ = s.save(w,now,"$root/named${k.count}-$step.md")
+        }
+        else if which == 25 && s.tracked() is .Some(_) && !s.checking && s.started is .None && s.path == k.path && look(k.path) is .Some(_) {
+            let to = "$root/away${k.count}-$step.md"
+            store.Disk.publish(k.path,to,.Exclusive)?
+            s.follow(to)
+            s.record_path()
+            k.renamed(s,to)
+        }
+        else if which < 29 {
+            if s.missing || (s.identity() is .None && s.incoming is .None && !s.checking && s.started is .None) {
+                if look(s.path) is .None { let _ = s.save(w,now,s.path.clone()) }
+            } else { let _ = s.save(w,now,"") }
+        }
+        if own { k.own(before,shown(s)) }
+        if s.due(now+60_000) { let _ = s.save(w,now,"") }
+        flushed(mut s,w,queue)?
+        // The disk is busy for a moment, or the app dies in the middle of what it writes.
+        let dying = draw(mut rng,40) == 0
+        let busy = draw(mut rng,6) == 0
+        std.sync.Shared.with_mutex(state) { mut h => h.busy = busy; h.die = if dying { .Some(draw(mut rng,34)) } else { .None } }
+        if busy { k.waits += 1 }
+        let shown_before = shown(s)
+        let created = look(k.path) is .None && s.base is .None && !s.checking
+        let most = if dying { 9 } else { draw(mut rng,4) }
+        let done = try work(mut s,w,queue,now,most)
+        let died = std.sync.Shared.with_mutex(state) { mut h => let d = h.dead; h.busy = false; h.dead = false; h.die = .None; d }
+        if died { k.deaths += 1; k.trail.push(" DIED\n"); return false }
+        done?
+        if s.path != k.path && s.path != "" { let to = s.path.clone(); s.record_path(); k.renamed(s,to) }
+        if s.failure is .Some(_) { let _ = s.check_disk(w) }
+        // The app made this file and never saw what an older one held. That is on the known list.
+        if created && look(k.path) is .Some(text) { k.versions = [text] }
+        if s.base is .Some(f) { if look(k.path) is .Some(text) {
+            if f.bytes == std.bytes.of_str(text) && k.versions[k.versions.len()-1] != text { k.versions.push(text) }
+        } }
+        let page = shown(s)
+        k.old(before,page)
+        if look(k.path) is .Some(text) { k.filed = text }
+        if s.base is .Some(f) { k.based = std.text.from_utf8_lossy(f.bytes) }
+        k.trail.push("\n   page ${flat(page)}\n   file ${flat(look(k.path) ?? "none")} incoming ${s.incoming is .Some(_)} taken ${s.words_taken()} fail ${s.failure is .Some(_)} missing ${s.missing} saved ${s.saved()}\n")
+        // Whatever comes from outside may change the page, but not take a word that was never in the file.
+        flushed(mut s,w,queue)?
+        if s.log_error is .Some(_) || s.pending(w) > 0 { k.trail.push(" log"); continue }
+        let (draft, rescued) = next_draft(s.log,root)?
+        // The file lost words a second time, and the page has not settled that yet. The next start
+        // follows the file then. That is on the known list.
+        asked = s.incoming is .Some(_) || s.held || (asked && !s.saved())
+        if rescued && asked { k.dropped(page,"$draft\n${look(k.path) ?? ""}") }
+        let lost = k.missing([page.clone(), look(k.path) ?? "", draft.clone(), k.beside.clone()])
+        if lost != "" {
+            std.sys.Stdio.eprintln("step $step lost $lost\n${k.trail}\nbefore: $shown_before\npage: $page\nfile: ${look(k.path) ?? "none"}\ndraft: $draft")
+            assert false
+        }
+        if s.state(now) == .Saved && s.started is .None && !s.checking && s.incoming is .None && s.failure is .None && s.base is .Some(f) {
+            if look(k.path) is .Some(text) { if f.bytes == std.bytes.of_str(text) {
+                let same: Vec<u8> = []
+                s.text().read_file() { part => same.push_bytes(part) }
+                assert same == f.bytes
+            } }
+        }
+    }
+    // Quit as the app does: only when everything is in its file and nothing is asked. Otherwise it is killed.
+    let now = 900_000u64
+    let quits = draw(mut rng,3) > 0
+    if quits {
+        for _ in 0u32..6 {
+            work(mut s,w,queue,now,9)?
+            if s.incoming is .Some(_) || s.missing { break }
+            if s.failure is .Some(_) { let _ = s.check_disk(w) } else if !s.saved() { let _ = s.save(w,now,"") }
+        }
+        flushed(mut s,w,queue)?
+        if s.path != k.path && s.path != "" { let to = s.path.clone(); s.record_path(); flushed(mut s,w,queue)?; k.renamed(s,to) }
+        quits = s.saved() && s.incoming is .None && s.failure is .None && !s.checking && s.started is .None && s.log_error is .None && s.base is .Some(_)
+    } else { flushed(mut s,w,queue)? }
+    w.finish()
+    w.drain()?
+    if !quits { k.trail.push(" KILL\n"); return false }
+    let ended = try s.check_closed(w)
+    k.quits += 1
+    k.trail.push(" QUIT\n")
+    ended is .Ok(_)
+}
+
+/// A new name gets a new log. Words that only the old log could bring back are on the known list.
+priv fn Keeper.renamed(mut k: Keeper, s: Session, to: str) needs { std.sys.Fs } {
+    k.path = to.clone()
+    let page = shown(s)
+    let disk = look(to) ?? ""
+    let kept: Vec<str> = []
+    for w in std.mem.take(mut k.mine) { if has(page,w) || (has(disk,w) && s.robbed.is_empty()) || has(k.beside,w) { kept.push(w.clone()) } }
+    k.mine = move kept
+    k.versions = [disk]
+}
+
+@timeout(ms: 240000)
+test "every word typed and not given up is in the file, in a draft or on the page" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let rng = std.num.parse_u64(std.sys.Env.var("KEPT_SEED") ?? "20261229") ?? 1
+        let rounds = std.num.parse_u64(std.sys.Env.var("KEPT_ROUNDS") ?? "40") ?? 40
+        let sum = Keeper { path: "" }
+        for round in 0..rounds {
+            let td = std.r#test.TempDir.with_prefix("kept-words")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let k = Keeper { path: "$root/note.md", trail: "round $round:" }
+            let first = "top\n\nmiddle\n\nend\n"
+            if draw(mut rng,3) == 0 { first = first.replace("\n","\r\n") }
+            if draw(mut rng,4) == 0 { first = "\u{feff}$first" }
+            put(k.path,first)?
+            let state = std.sync.Shared.new_mutex(Health { apart: draw(mut rng,2) == 0 })
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Ailing(state) } {
+                let quit = true
+                for _ in 0u32..6 {
+                    quit = k.start(mut rng,root,state,quit)?
+                    // Meanwhile a program goes on with the file.
+                    if draw(mut rng,3) == 0 { if look(k.path) is .Some(old) {
+                        k.count += 1
+                        // Its line may end like one of the person's.
+                        let word = if draw(mut rng,2) == 0 || k.mine.is_empty() { "T${k.count}" } else { "Ts${k.mine[draw(mut rng,k.mine.len())]}" }
+                        put(k.path,grown(mut rng,old,word))?
+                    } }
+                }
+            }
+            sum.starts += k.starts
+            sum.rescues += k.rescues
+            sum.robberies += k.robberies
+            sum.deaths += k.deaths
+            sum.quits += k.quits
+            sum.joined += k.joined
+            sum.waits += k.waits
+            sum.count += k.count
+            sum.unseen_lost += k.unseen_lost
+        }
+        std.sys.Stdio.eprintln("starts ${sum.starts} words ${sum.count} robberies ${sum.robberies} rescued drafts ${sum.rescues} deaths ${sum.deaths} quits ${sum.quits} joined ${sum.joined} busy ${sum.waits} on the known list ${sum.unseen_lost}")
+        assert sum.rescues*4 > rounds && sum.deaths*20 > rounds && sum.quits*2 > rounds
+    }
+}
