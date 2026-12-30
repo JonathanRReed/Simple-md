@@ -359,8 +359,14 @@ uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t cou
 }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {
     Surface *s = surface(host);
-    if (!s || !s->x.area || !n)
+    if (!s || !s->visible || !s->x.area || !n)
         return;
     g_autofree char *value = g_strndup((char *)words, n);
-    g_signal_emit_by_name(gtk_widget_get_accessible(s->x.area), "announcement", value);
+    AtkObject *source = gtk_widget_get_accessible(s->x.area);
+    // Since ATK 2.50, notification carries the priority to object:announcement.
+    // The older signal always reports polite. Never emit both.
+    if (g_signal_lookup("notification", ATK_TYPE_OBJECT))
+        g_signal_emit_by_name(source, "notification", value, urgent ? ATK_LIVE_ASSERTIVE : ATK_LIVE_POLITE);
+    else if (g_signal_lookup("announcement", ATK_TYPE_OBJECT))
+        g_signal_emit_by_name(source, "announcement", value);
 }
