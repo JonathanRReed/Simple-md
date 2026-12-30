@@ -26,7 +26,7 @@ priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.
         let col=j%cols
         if col==0 { out.push("<mtr>") }
         let align=if kind==.Aligned && col%2==0 { "right" } else if kind==.Aligned || kind==.Cases { "left" } else { "center" }
-        let cell=math_node(doc,doc.children[(cells.start+j).to_u64()],depth) ?? { return .None }
+        let cell=math_node(doc,doc.children[(cells.start+j).to_u64()],depth,kind==.Aligned || kind==.Gathered) ?? { return .None }
         out.push("<mtd style=\"text-align:$align\">$cell</mtd>")
         if col+1==cols { out.push("</mtr>") }
     }
@@ -43,7 +43,7 @@ priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.
     .Some(fence_math(a,out,b))
 }
 
-priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<str> {
+priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool=false) -> Option<str> {
     if depth>128 { return .None }
     let next=depth+1
     let out=""
@@ -59,6 +59,7 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
         .Row { items } | .Group { items,.. } => {
             out.push("<mrow>")
             let open:u64=0
+            let block=display
             for i in 0..items.len {
                 let child=doc.children[(items.start+i).to_u64()]
                 if doc.nodes[child.raw.to_u64()] is .SetColor { color:c } {
@@ -66,11 +67,11 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
                     open+=1
                 } else if doc.nodes[child.raw.to_u64()] is .SetStyle { style } {
                     let level:u32=match style { .Script=>1, .ScriptScript=>2, _=>0 }
-                    let display=style==.Display
-                    out.push("<mstyle displaystyle=\"$display\" scriptlevel=\"$level\">")
+                    block=style==.Display
+                    out.push("<mstyle displaystyle=\"$block\" scriptlevel=\"$level\">")
                     open+=1
                 } else {
-                    let body=math_node(doc,child,next) ?? { return .None }
+                    let body=math_node(doc,child,next,block) ?? { return .None }
                     out.push(body)
                 }
             }
@@ -82,12 +83,12 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
             out.push("<mtext>${math_text(s)}</mtext>")
         }
         .Scripts { base,sub,sup,limits } => {
-            let big=doc.nodes[base.raw.to_u64()] is .Glyph { kind:.Op,.. }
-            let stack=limits==.Limits || (big && limits==.Auto)
+            let big=doc.nodes[base.raw.to_u64()] is .Glyph { kind:.Op,.. } | .Group { kind:.Op,.. }
+            let stack=limits==.Limits || (display && big && limits==.Auto)
             let tag=if sub is .None { if stack { "mover" } else { "msup" } }
                 else if sup is .None { if stack { "munder" } else { "msub" } }
                 else if stack { "munderover" } else { "msubsup" }
-            let a=math_node(doc,base,next) ?? { return .None }
+            let a=math_node(doc,base,next,display) ?? { return .None }
             out.push("<$tag>$a")
             for script in [sub,sup] {
                 if script is .Some(index) {
@@ -104,30 +105,52 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
                 out=fence_math("(","<mfrac linethickness=\"0\">$a$b</mfrac>",")")
             } else { out.push("<mfrac>$a$b</mfrac>") }
         }
+        .Phantom { kind,body } => {
+            let a=math_node(doc,body,next,display) ?? { return .None }
+            let blank="<mphantom>$a</mphantom>"
+            match kind {
+                .Full=>out.push(blank)
+                .Horizontal=>out.push("<mpadded height=\"0\" depth=\"0\">$blank</mpadded>")
+                .Vertical=>out.push("<mpadded width=\"0\">$blank</mpadded>")
+            }
+        }
         .Boxed { body } => {
-            let a=math_node(doc,body,next) ?? { return .None }
+            let a=math_node(doc,body,next,display) ?? { return .None }
             out.push("<mrow style=\"border:1px solid currentColor;padding:0.2em\">$a</mrow>")
         }
         .Stack { base,annotation,position,.. } => {
-            let a=math_node(doc,base,next) ?? { return .None }
+            let a=math_node(doc,base,next,display) ?? { return .None }
             let b=math_node(doc,annotation,next) ?? { return .None }
             let tag=if position==.Over { "mover" } else { "munder" }
             out.push("<$tag>$a$b</$tag>")
         }
         .Sqrt { degree,body } => {
-            let a=math_node(doc,body,next) ?? { return .None }
+            let a=math_node(doc,body,next,display) ?? { return .None }
             if degree is .Some(index) {
                 let b=math_node(doc,index,next) ?? { return .None }
                 out.push("<mroot>$a$b</mroot>")
             } else { out.push("<msqrt>$a</msqrt>") }
         }
         .Delimited { left,right,body } => {
-            let a=math_node(doc,body,next) ?? { return .None }
+            let a=math_node(doc,body,next,display) ?? { return .None }
             out=fence_math(math_char(left),a,math_char(right))
         }
-        .Middle { codepoint:c } | .SizedDelimiter { codepoint:c,.. } => out.push("<mo stretchy=\"true\">${math_char(c)}</mo>")
+        .SizedDelimiter { codepoint:c,size,.. } => {
+            let h=match size { .Big=>"1.2",.Large=>"1.8",.Larger=>"2.4",.Largest=>"3" }
+            out.push("<mo stretchy=\"true\" minsize=\"${h}em\" maxsize=\"${h}em\">${math_char(c)}</mo>")
+        }
+        .ExtensibleArrow { direction,above,below } => {
+            let mark=if direction==.Left { "←" } else { "→" }
+            let arrow="<mo stretchy=\"true\" minsize=\"1.75em\">$mark</mo>"
+            let top=math_node(doc,above,next) ?? { return .None }
+            if below is .Some(id) {
+                let bottom=math_node(doc,id,next) ?? { return .None }
+                out.push("<munderover>$arrow$bottom$top</munderover>")
+            } else { out.push("<mover>$arrow$top</mover>") }
+        }
+        .Middle { codepoint:c } => out.push("<mo stretchy=\"true\">${math_char(c)}</mo>")
         .Accent { body,kind } => {
-            let a=math_node(doc,body,next) ?? { return .None }
+            let a=math_node(doc,body,next,display) ?? { return .None }
             let mark=match kind {
                 .Hat | .WideHat => "^"
                 .Bar | .Underline => "¯"
@@ -147,11 +170,11 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
             out.push("<$tag>$a<mo stretchy=\"true\">$mark</mo></$tag>")
         }
         .Color { color:c,body } => {
-            let a=math_node(doc,body,next) ?? { return .None }
+            let a=math_node(doc,body,next,display) ?? { return .None }
             out.push("<mstyle style=\"color:rgb(${c.r},${c.g},${c.b})\">$a</mstyle>")
         }
         .Cancel { body,kind } => {
-            let a=math_node(doc,body,next) ?? { return .None }
+            let a=math_node(doc,body,next,display) ?? { return .None }
             let lines=match kind { .Up=>"updiagonalstrike",.Down=>"downdiagonalstrike",.Cross=>"updiagonalstrike downdiagonalstrike" }
             out.push("<menclose notation=\"$lines\">$a</menclose>")
         }
@@ -163,7 +186,7 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
 
 pub fn mathml(source:str,display:bool) -> str {
     let doc=formula_document(source,19.0,0.43,true) ?? { return "" }
-    let body=math_node(doc,doc.root,0) ?? { return "" }
+    let body=math_node(doc,doc.root,0,display) ?? { return "" }
     if body=="" { return "" }
     if doc.tag is .Some(tag) {
         let span=tag.span

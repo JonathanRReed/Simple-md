@@ -69,46 +69,113 @@ priv fn styled_words(cmd:str,text:str) -> Option<str> {
     .Some(move out)
 }
 
-// The text lexer strips unknown backslashes. Check the original spelling
-// before accepting a nested style, and leave unsupported commands as source.
-priv fn mixed_text(raw:str) -> Option<str> {
+// Compose into one glyph. The page positions individual math glyphs and
+// can't place a separate combining mark over the preceding letter.
+priv fn accented(mark:u8,letter:u8) -> Option<str> {
+    let (base,forms)=match mark {
+        39=>("ACEILNORSUYZaceilnorsuyz","ÁĆÉÍĹŃÓŔŚÚÝŹáćéíĺńóŕśúýź")
+        34=>("AEIOUYaeiouy","ÄËÏÖÜŸäëïöüÿ")
+        96=>("AEIOUaeiou","ÀÈÌÒÙàèìòù")
+        94=>("ACEGHIJOSUWYaceghijosuwy","ÂĈÊĜĤÎĴÔŜÛŴŶâĉêĝĥîĵôŝûŵŷ")
+        126=>("AINOUainou","ÃĨÑÕŨãĩñõũ")
+        99=>("CGKLNRSTcgklnrst","ÇĢĶĻŅŖŞŢçģķļņŗşţ")
+        _=>return .None
+    }
+    let k=0u64
+    for c in forms.chars() {
+        if base.byte(k)==letter {
+            let s=""
+            s.push_char(c)
+            return .Some(move s)
+        }
+        k+=1
+    }
+    .None
+}
+
+// Keep literal runs on either side of a style or an inline math group.
+// The text lexer strips unknown backslashes, so check the original bytes.
+priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64) -> Option<str> {
+    if depth>=6 || !raw.starts_with("{") { return .None }
     let data=std.bytes.of_str(raw)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
     let out="{"
+    let literal=""
     let start=1u64
     let i=start
     while i+1<raw.len() {
         let b=raw.byte(i)
         if b==123 || b==125 || b==37 { return .None }
-        if b!=92 { i+=1; continue }
-        if raw[i..raw.len()].starts_with("\\textbf{") || raw[i..raw.len()].starts_with("\\textit{") {
-            if i>start { out.push("\\text{${raw[start..i]}}") }
-            lex.pos=i+7
-            let text=""
-            let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
-            if raw[i+7..lex.pos].contains("\\") { return .None }
-            let run=styled_words(raw[i..i+7],text) ?? { return .None }
-            out.push(run)
-            start=lex.pos
-            i=start
+        if b!=92 && b!=36 { i+=1; continue }
+        literal.push(raw[start..i])
+        if b==36 || raw[i..raw.len()].starts_with("\\textbf{") || raw[i..raw.len()].starts_with("\\textit{") {
+            if literal!="" { out.push("\\text{$literal}"); literal="" }
+            if b==36 {
+                i+=1
+                let a=i
+                while i+1<raw.len() && raw.byte(i)!=36 {
+                    if raw.byte(i)==37 { return .None }
+                    if raw.byte(i)==92 { i+=1 }
+                    i+=1
+                }
+                if i+1>=raw.len() || raw[a..i].trim()=="" { return .None }
+                let inner=notation(raw[a..i],size,exported,depth+1) ?? { return .None }
+                out.push("{$inner}")
+                i+=1
+            } else {
+                lex.pos=i+7
+                let text=""
+                let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
+                if raw[i+7..lex.pos].contains("\\") { return .None }
+                let run=styled_words(raw[i..i+7],text) ?? { return .None }
+                out.push(run)
+                i=lex.pos
+            }
         } else {
-            match raw.byte(i+1) {
-                123 | 125 | 37 | 36 | 38 | 35 | 95 | 92 | 32=>i+=2
-                _=>return .None
+            let mark=raw.byte(i+1)
+            i+=2
+            match mark {
+                123 | 125 | 37 | 36 | 38 | 35 | 95 | 92 | 32=>literal.push(raw[i-2..i])
+                44 | 58 | 59 | 33=>{
+                    if literal!="" { out.push("\\text{$literal}"); literal="" }
+                    out.push(raw[i-2..i])
+                }
+                _=>{
+                    if mark==99 && i<raw.len() && std.text.is_ascii_alpha(raw.byte(i)) { return .None }
+                    while i<raw.len() && raw.byte(i)==32 { i+=1 }
+                    if i+1>=raw.len() { return .None }
+                    let group=raw.byte(i)==123
+                    if group { i+=1 }
+                    let glyph=accented(mark,raw.byte(i)) ?? { return .None }
+                    literal.push(glyph)
+                    i+=1
+                    if group {
+                        if i+1>=raw.len() || raw.byte(i)!=125 { return .None }
+                        i+=1
+                    }
+                }
             }
         }
-        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+        start=i
+        if out.len()+literal.len()>math.tex.MAX_INPUT_BYTES { return .None }
     }
-    if i>start { out.push("\\text{${raw[start..i]}}") }
+    if i+1!=raw.len() { return .None }
+    literal.push(raw[start..i])
+    if literal!="" { out.push("\\text{$literal}") }
     out.push("}")
     .Some(move out)
 }
+
 
 // TeX's lexer skips comments and respects control word boundaries.
 // Leave literal text alone. Unknown commands must reach the parser.
 // The font's prime already sits high at full size, so the page keeps it as written.
 // An exported formula says that it is a superscript.
 fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
+    notation(s,size,exported,0)
+}
+
+priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
     let data=std.bytes.of_str(s)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
     let out=""
@@ -180,6 +247,26 @@ fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
                 "\\\n" | "\\\r"=>word="\\ "
                 "\\begin"=>env=true
                 "\\R"=>word="\\mathbb{R}"
+                "\\N"=>word="ℕ"
+                "\\space"=>word="\\ "
+                "\\llbracket"=>word="⟦"
+                "\\rrbracket"=>word="⟧"
+                "\\circledast"=>word="⊛"
+                "\\sub"=>word="\\subset "
+                "\\implies"=>word="\\Longrightarrow "
+                "\\impliedby"=>word="\\Longleftarrow "
+                "\\iff"=>word="\\Longleftrightarrow "
+                "\\nonumber" | "\\notag"=>if env { word=" " }
+                "\\dotsc"=>word="\\ldots "
+                "\\dots"=>{
+                    let rest=s[lex.pos..s.len()].trim()
+                    if !rest.is_empty() {
+                        match rest.byte(0) {
+                            43 | 45 | 61 | 60 | 62 | 42=>word="\\cdots "
+                            _=>{}
+                        }
+                    }
+                }
                 "\\over" | "\\choose"=>{
                     // Only the unambiguous {numerator \over denominator} form.
                     if starts.is_empty() || fraction || env { return .None }
@@ -196,8 +283,8 @@ fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
                     let text=""
                     let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
                     let raw=s[start..lex.pos]
-                    if (word=="\\text" || word=="\\mbox") && (raw.contains("\\textbf{") || raw.contains("\\textit{")) {
-                        word=mixed_text(raw.trim()) ?? { return .None }
+                    if (word=="\\text" || word=="\\mbox") && (raw.contains("\\") || raw.contains("$")) {
+                        word=mixed_text(raw.trim(),size,exported,depth) ?? { return .None }
                         out.push(word)
                         if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
                         at=lex.pos
