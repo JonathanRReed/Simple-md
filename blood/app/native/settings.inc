@@ -224,8 +224,12 @@ static void refitGeneral(void) {
     CGFloat minimum=_groups.firstObject.hidden && !_opening ? 480 : 720;
     if (!_groups.firstObject.hidden && !_more.hidden) minimum+=ceil(_more.fittingSize.height);
     _minimumBodyHeight.constant=MAX(0,minimum-warning-chrome);
-    CGFloat height=MIN(NSHeight(screen),ceil([scroll.documentView fittingSize].height+warning+chrome));
-    if (height>chrome && fabs(height-NSHeight(frame))>=0.5) {
+    // On first display scroll the controls inside the requested frame.
+    // A wrapped notice or a remembered section can exceed that height.
+    CGFloat wanted=_opening ? 720 : ceil([scroll.documentView fittingSize].height+warning+chrome);
+    CGFloat height=MIN(NSHeight(screen),wanted);
+    if (height>chrome && (fabs(height-NSHeight(frame))>=0.5 || (_opening && NSWidth(frame)!=540))) {
+        if (_opening) frame.size.width=540;
         frame.origin.y=MAX(NSMinY(screen),NSMaxY(frame)-height);
         frame.size.height=height;
         if (_window.isVisible && _duration && !sm_reduce_motion()) {
