@@ -69,9 +69,11 @@ test "math.public notes keep scripts, operators and text apart" {
         let html=mathml(raw,true)
         assert html.contains(tag) && html.contains(raw)
     }
+    assert mathml("\\in\\hspace{0em}t",true).contains("∈")
+    assert mathml("\\texttt{field_name}",true).contains("_")
     assert mathml("\\text{it's 1²}",true).contains("<mtext>it's 1²</mtext>")
     for bad in ["\\Rogue","\\text{\\unknown}","\\mathop{\\unknown}","\\textit{a b}",
-        "x\\\\\\unknown","\\hspace{9999cm}","{1\\over 2\\over 3}","\\invalid{x}"] {
+        "x\\\\\\unknown","\\hspace{9999cm}","\\hspace{1😀}","\\text{a\\?b}","{1\\over 2\\over 3}","\\invalid{x}"] {
         assert mathml(bad,false)==""
     }
 }

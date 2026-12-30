@@ -3,6 +3,7 @@ namespace page
 // Positive decimal lengths only. Approximate to the nearest math unit.
 priv fn horizontal_space(raw:str,size:f32) -> Option<str> {
     if raw.len()<3 || raw.len()>16 { return .None }
+    for b in std.bytes.of_str(raw) { if b>=128 { return .None } }
     let n=raw.len()-2
     let scale:f32=match raw[n..raw.len()] {
         "em"=>size, "pt"=>1.0, "in"=>72.27, "cm"=>72.27/2.54, "mm"=>72.27/25.4
@@ -23,6 +24,8 @@ priv fn horizontal_space(raw:str,size:f32) -> Option<str> {
     let em=value/divisor*scale/size
     if !digits || !std.f32.is_finite(em) || em>20.0 { return .None }
     let mu=std.f32.round(em*18.0).to_u64()
+    // Even a zero gap must separate neighboring control words.
+    if mu==0 { return .Some(" ") }
     let spaces="\\quad ".repeat(mu/18)
     mu=mu%18
     while mu>=6 { spaces.push("\\,"); mu-=3 }
@@ -120,7 +123,11 @@ fn formula_notation(s:str,size:f32) -> Option<str> {
                     while i<raw.len() {
                         if raw.byte(i)==92 {
                             i+=1
-                            if i==raw.len() || std.text.is_ascii_alpha(raw.byte(i)) { return .None }
+                            if i==raw.len() { return .None }
+                            match raw.byte(i) {
+                                123 | 125 | 37 | 36 | 38 | 35 | 95 | 92 | 32=>{}
+                                _=>return .None
+                            }
                         }
                         i+=1
                     }
@@ -134,7 +141,8 @@ fn formula_notation(s:str,size:f32) -> Option<str> {
                             if !std.text.is_ascii_alpha(b) && (b<48 || b>57) && b!=95 { return .None }
                         }
                         let style=if word=="\\textit" { "\\mathit" } else if word=="\\textbf" { "\\mathbf" } else { "\\mathtt" }
-                        word="$style$raw"
+                        let identifier=text.replace("_","\\_")
+                        word="$style{$identifier}"
                     } else { word=s[a..lex.pos].clone() }
                 }
                 _=>{}
