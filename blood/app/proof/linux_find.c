@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <unicode/uregex.h>
+#include "../linux/find.inc"
 
 typedef struct {
     uint64_t host;
@@ -40,6 +40,8 @@ static uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t ca
 }
 #include "../linux/search.inc"
 
+#include "long_find.h"
+
 int main(void) {
     Controls *c = &window;
     c->host = 1;
@@ -47,6 +49,7 @@ int main(void) {
     c->replacement = g_string_new("");
     c->source = g_string_new("");
     c->hits = g_array_new(false, false, sizeof(uint64_t));
+    long_find();
     sm_search(1, 1);
     search_key(c, 9, 0, NULL, 0);
     search_key(c, 0, 0, "prior", 5);

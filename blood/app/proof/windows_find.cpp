@@ -1,16 +1,8 @@
-// c++ -std=c++17 app/proof/windows_find.cpp -o build/windows-find
-// Run the Windows field handlers with an ASCII clipboard and no window.
-#include <algorithm>
-#include <cstdint>
+// Cross-build with MinGW. Use the real Windows UTF-16 and case conversions.
+#include "../windows/common.h"
 #include <cstdio>
-#include <cstring>
-#include <string>
-#include <vector>
+#include <cassert>
 using namespace std;
-using u64 = size_t;
-static_assert(sizeof(u64)==8);
-using u32 = uint32_t;
-using u8 = uint8_t;
 struct Surface {
     struct {
         bool open, replace, all, ready, exact;
@@ -19,12 +11,11 @@ struct Surface {
         vector<u64> hits;
         int match;
     } find;
-    int hwnd, w, scale, zen;
+    HWND hwnd;
+    int w, scale, zen;
     unsigned back,ink;
 } window;
 static Surface *surface(u64 host) { return host == 1 ? &window : nullptr; }
-enum { FALSE, VK_ESCAPE, VK_RETURN, VK_TAB, VK_BACK, VK_DELETE };
-#define IS_LOW_SURROGATE(c) ((c) >= 0xdc00 && (c) <= 0xdfff)
 struct Canvas {
     int bar, back, accent, ink, muted;
     void fill(...) {}
@@ -34,16 +25,9 @@ using PanelDraw=Canvas;
 static unsigned tint(unsigned,unsigned,unsigned) { return 0; }
 static void panel_box(...) {}
 static void panel_text(...) {}
-static void InvalidateRect(int,void *,int) {}
-static void CharLowerBuffW(wchar_t *,size_t) {}
 static void post(int,int,u64) {}
 static int clicked;
 static void command(u64,int tag) { clicked=tag; }
-static wstring wide(const void *data,size_t n) {
-    auto p = static_cast<const char *>(data);
-    return wstring(p,p+n);
-}
-static string utf8(const wchar_t *p,size_t n) { return string(p,p+n); }
 static string board;
 extern "C" u64 blood_ui_clipboard_write(u64,const u8 *data,u64 n) {
     board.assign(reinterpret_cast<const char *>(data),n);
@@ -56,7 +40,10 @@ extern "C" u64 blood_ui_clipboard_read(u64,u8 *data,u64 n) {
 }
 #include "../windows/find.inc"
 
+#include "long_find.h"
+
 int main() {
+    long_find();
     sm_search(1,1);
     for (bool replace : {false,true}) {
         if (replace) find_key(window,1,VK_TAB,0);
