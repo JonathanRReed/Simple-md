@@ -823,3 +823,63 @@ test "a name that is free only during another save is a newer version or busy, a
         }
     }
 }
+
+/// Two files can't be swapped, and a virus scanner holds the note as soon as the save has put it
+/// there. With `writes` another program still has the old file open and adds a word to it.
+priv layer HeldNew(held: Shared<std.sync.Mutex<bool>>, writes: bool): Disk needs { Native, std.sys.Fs } {
+    fn track(_file: File) -> i32 { 0 }
+    fn locate(_fd: i32) -> str { "" }
+    fn elsewhere(_file: File) -> bool { false }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(_fd: i32, _path: str) {}
+    fn claim(_path: str) -> i32 { 0 }
+    fn nonce() -> u64 { 42 }
+    fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
+    fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
+    fn close(fd: i32) fails { Problem } { provide { Mac } { Disk.close(fd)? } }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        if operation is .Swap { fail .Unsupported }
+        provide { Mac } { Disk.publish(a,b,operation)? }
+        if b.ends_with("note.md") {
+            Shared.with_mutex(held) { mut h => h = true }
+            let old = "${folder(b)}/simplemd-old-42"
+            if writes { std.sys.write_text(old, "base theirs") catch { _ => fail .Io } }
+        }
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { provide { Mac } { Disk.remove_version(path,expected)? } }
+    fn remove(path: str) fails { Problem } { provide { Mac } { Disk.remove(path)? } }
+    fn sync(dir: str) fails { Problem } { provide { Mac } { Disk.sync(dir)? } }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { provide { Mac } { Disk.lock_dir(dir)? } }
+    fn unlock_dir(fd: i32) { provide { Mac } { Disk.unlock_dir(fd) } }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        if path.ends_with("note.md") && (Shared.with_mutex(held) { mut h => h }) { fail .Busy }
+        provide { Mac } { Disk.read(path,follow,limit)? }
+    }
+}
+
+test "a scanner that holds the new note doesn't hide what another program wrote into the old one" {
+    provide { std.sys.Host, Native } {
+        let doc = text.Document.open(std.bytes.of_str("ours"), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        for writes in [false, true] {
+            let td = std.r#test.TempDir.with_prefix("held-new")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let path = "${std.r#test.TempDir.path(td)}/note.md"
+            std.sys.write_text(path, "base")?
+            let base = provide { Mac } { open(path)? }
+            let held = Shared.new_mutex(false)
+            defer Shared.release_mutex(move held)
+            let result = provide { HeldNew(held, writes) } { try save(base, shot) }
+            if writes {
+                let .Err(.Conflict(old)) = result else { assert false; return }
+                assert std.sys.Fs.read_text(old)? == "base theirs"
+            } else { assert result is .Err(.Busy) }
+            assert std.sys.Fs.read_text(path)? == "ours"
+        }
+    }
+}

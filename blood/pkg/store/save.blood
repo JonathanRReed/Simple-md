@@ -149,8 +149,9 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut place
     // Fails if someone took the name or the disk is failing.
     Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => put_back(old, base.resolved, tmp)? }
     if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged) || !matches(old, base.bytes, base.id) {
-        // A virus scanner can hold the new file. That is no change by another program.
-        if (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) { placed = true; fail .Busy }
+        // A virus scanner can hold the new file. That is no change by another program,
+        // unless the old one also has something new.
+        if (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) && matches(old, base.bytes, base.id) { placed = true; fail .Busy }
         fail .Conflict(old)
     }
     Disk.remove_version(old,base.id) catch { _ => fail .Conflict(old.clone()) }
