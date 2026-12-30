@@ -4,13 +4,16 @@ Usage: shared_note.py APP [ROUNDS]. Every word of both sides must be in the note
 that was kept beside it, or in the recovery draft. Headless, disposable folders only.
 """
 import concurrent.futures
+import ctypes
 import os
 from pathlib import Path
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 assert os.environ.get("MAC_SLOT_HELD")
@@ -28,6 +31,23 @@ def again(action):
             time.sleep(.002)
 
 
+def exchange(a, b):
+    a, b = os.fsencode(a), os.fsencode(b)
+    libc = ctypes.CDLL(None, use_errno=True)
+    failed = libc.renamex_np(a, b, 2) if sys.platform == "darwin" else libc.renameat2(-100, a, -100, b, 2)
+    if failed: raise OSError(ctypes.get_errno(), "Could not trade the two files")
+
+
+def stall(child, seed):
+    """Freeze the app for moments at a time, as on a computer with too little memory."""
+    rng = random.Random(seed+900)
+    while child.poll() is None:
+        time.sleep(rng.random()*.25)
+        child.send_signal(signal.SIGSTOP)
+        time.sleep(rng.choice([.02, .1, .3, .7]))
+        child.send_signal(signal.SIGCONT)
+
+
 def replace(swap, note):
     """Put the writer's version in place. Returns what the note held at that moment, and what it held when first tried.
 
@@ -39,7 +59,14 @@ def replace(swap, note):
         nonlocal first
         now = note.read_bytes()
         first = now if first is None else first
-        os.replace(swap, note)
+        if sys.platform == "win32":
+            os.replace(swap, note)
+            return now
+        # The app can save between that look and the replacing, more so on a busy computer. Trading the
+        # two files in one step tells exactly what was replaced.
+        exchange(swap, note)
+        now = swap.read_bytes()
+        swap.unlink()
         return now
     return again(once), first
 
@@ -89,6 +116,7 @@ def attempt(seed):
         with subprocess.Popen([exe, "--headless-drive", root/"steps"], env=env, stderr=subprocess.PIPE) as child:
             end = time.monotonic()+20
             while not ready.exists() and child.poll() is None and time.monotonic() < end: time.sleep(.005)
+            if seed % 4 == 2 and sys.platform != "win32": threading.Thread(target=stall, args=(child, seed), daemon=True).start()
             i = 0
             while child.poll() is None and i < 60:
                 line = f"other{i:02}x\r\n".encode()
