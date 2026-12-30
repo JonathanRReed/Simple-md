@@ -83,9 +83,9 @@ def run(name):
 
 chosen = select_names(sys.argv[2:])
 print("load", os.getloadavg(), "count", len(chosen), flush=True)
-# Keep the four concurrent stdin readers and the oversized Find clipboard
+# Keep the four concurrent stdin readers, the oversized Find clipboard and the writer that may not pause
 # off the same Mac CPU as other proofs. Their original deadlines still apply.
-alone = {"callers", "find_board"} if sys.platform == "darwin" else set()
+alone = {"callers", "find_board", "watch_once"} if sys.platform == "darwin" else set()
 with concurrent.futures.ThreadPoolExecutor(2) as pool:
     results = list(pool.map(run, [name for name in chosen if name not in alone]))
 results.extend(run(name) for name in chosen if name in alone)

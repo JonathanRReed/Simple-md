@@ -245,7 +245,11 @@ extern "C" u64 sm_prepare_drag(const u8 *, size_t, u32 html, u8 *out, size_t cap
         static unsigned count;
         auto wfolder = environment_path(L"SIMPLEMD_BLOOD_EDIT_ONLY");
         string folder = utf8(wfolder.data(), wfolder.size());
-        return copy_bytes(folder+"/prepared"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++count)+(html?".html":".pdf"),out,cap);
+        // Windows gives the number of an ended process to a later one.
+        string name;
+        do name = folder+"/prepared"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++count)+(html?".html":".pdf");
+        while (GetFileAttributesW(wide(name.data(),name.size()).c_str()) != INVALID_FILE_ATTRIBUTES);
+        return copy_bytes(name,out,cap);
     }
     return copy_bytes(html ? "Export.html" : "Export.pdf", out, cap);
 }
