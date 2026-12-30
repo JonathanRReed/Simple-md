@@ -139,7 +139,7 @@ fn Pane.scan_part(mut p: Pane, mut s: session.Session) needs { Mac, ui.MacTextHo
     let c = s.text()
     if p.editor.supplied!=std.u64.MAX {
         let a = p.editor.supplied
-        let b = std.num.min(a+262144,c.len())
+        let b = std.num.min(a+1_048_576,c.len())
         let done = b==c.len()
         if Mac.search_chunk(p.host,c.bytes(a,b),if done { 1 } else { 0 })==0 {
             p.editor.scanning=false

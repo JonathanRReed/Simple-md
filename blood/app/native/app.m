@@ -1013,7 +1013,9 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
             if ([step isEqual:@"field-value"]) return [field.string isEqual:value];
             [field insertText:value replacementRange:NSMakeRange(NSNotFound,0)];
         } else if ([step isEqual:@"matches"]) {
-            return [barFor(host).count.stringValue isEqual:value];
+            NSString *shown = barFor(host).count.stringValue;
+            if (![shown isEqual:value]) fprintf(stderr,"The search bar says %s\n",shown.UTF8String);
+            return [shown isEqual:value];
         } else if ([step isEqual:@"replace-all"] || [step isEqual:@"replace-one"]) {
             barFor(host).replacement.stringValue = value;
             add(1,[step isEqual:@"replace-all"] ? ReplaceAll : Replace,host,nil);

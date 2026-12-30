@@ -9,10 +9,13 @@ enum { Preview = 76, Replace = 77, ReplaceAll = 78, Finish = 79, Forward = 80, B
 @property NSRegularExpression *regex;
 @property NSArray<NSTextCheckingResult *> *hits;
 @property NSRange scope;
-@property BOOL exact, scoped, ready;
+@property BOOL literal, exact, scoped, ready;
 @end
 @implementation SmScan
 @end
+
+// The work of this thread alone. A busy Mac does not make a search slow.
+static double worked(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e9; }
 
 static void scanText(SmScan *scan) {
     @autoreleasepool {
@@ -30,12 +33,15 @@ static void scanText(SmScan *scan) {
         NSRange range = scan.scoped ? scan.scope : NSMakeRange(0,scan.source.length);
         if (!scan.source || NSMaxRange(range)>scan.source.length) { scan.problem = @"Search failed"; return; }
         NSMutableArray *hits = [NSMutableArray array];
-        NSTimeInterval end = NSProcessInfo.processInfo.systemUptime + 0.75;
-        [scan.regex enumerateMatchesInString:scan.source options:NSMatchingReportProgress |
+        // Only a runaway pattern gets here: new typing and Done stop a search at once.
+        double end = worked() + 3;
+        // Reports let a pattern be stopped between matches, but come at nearly every character: five
+        // times the work in a long note. Plain words need none.
+        [scan.regex enumerateMatchesInString:scan.source options:(scan.literal ? 0 : NSMatchingReportProgress) |
             NSMatchingWithTransparentBounds | NSMatchingWithoutAnchoringBounds range:range
             usingBlock:^(NSTextCheckingResult *hit, NSMatchingFlags flags, BOOL *stop) {
                 if (scan.cancelled) { *stop = YES; return; }
-                if ((flags & NSMatchingInternalError) || NSProcessInfo.processInfo.systemUptime > end || hits.count>=100000) {
+                if ((flags & NSMatchingInternalError) || worked() > end || hits.count>=100000) {
                     scan.problem = flags & NSMatchingInternalError ? @"Search failed" :
                         hits.count>=100000 ? @"Too many matches" : @"Search timed out";
                     *stop = YES; return;
@@ -266,6 +272,7 @@ uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     if (bar.words.state) pattern = [NSString stringWithFormat:@"(?<!\\w)(?:%@)(?!\\w)",pattern];
     SmScan *scan = [SmScan new];
     scan.pattern = pattern;
+    scan.literal = !bar.pattern.state;
     scan.exact = bar.exact.state;
     scan.scoped = bar.selection.state;
     scan.scope = NSMakeRange(at,len);

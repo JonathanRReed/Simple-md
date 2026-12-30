@@ -52,9 +52,9 @@ uint32_t sm_search_chunk(uint64_t host, const uint8_t *data, size_t n, uint32_t 
     if (U_SUCCESS(err)) {
         uregex_setText(re, source, -1, &err);
         uregex_setTimeLimit(re, 250, &err);
-        gint64 until = g_get_monotonic_time() + 750000;
+        gint64 until = worked_us() + 750000;
         while (uregex_findNext(re, &err)) {
-            if (c->hits->len >= 200000 || g_get_monotonic_time() > until) {
+            if (c->hits->len >= 200000 || worked_us() > until) {
                 c->issue = "Limit reached";
                 break;
             }
