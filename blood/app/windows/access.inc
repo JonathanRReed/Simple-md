@@ -332,7 +332,10 @@ extern "C" void sm_announce(u64 host, const u8 *words, size_t n, u32 urgent) {
     if (!s || !s->visible || !IsWindowVisible(s->hwnd) || !n || !automation()) return;
     using Raise = HRESULT (WINAPI *)(IRawElementProviderSimple *, NotificationKind, NotificationProcessing, BSTR, BSTR);
     static auto raise = (Raise)(void *)GetProcAddress(automation(), "UiaRaiseNotificationEvent");
-    if (!raise) return;
+    // Document snapshots the text. Avoid copying a large note when nobody is listening.
+    using Listening = BOOL (WINAPI *)();
+    static auto listening = (Listening)(void *)GetProcAddress(automation(), "UiaClientsAreListening");
+    if (!raise || (listening && !listening())) return;
     auto text = wide(words,n);
     BSTR message = SysAllocStringLen(text.data(),text.size());
     BSTR activity = SysAllocString(L"SimpleMD.Notice");

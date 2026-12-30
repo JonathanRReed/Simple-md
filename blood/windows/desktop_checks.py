@@ -75,6 +75,44 @@ def accessibility(win):
                for n in palette["nodes"]),palette
 
 
+def notifications(win):
+    # provider.exe also contains the external UIA client built by the Windows job.
+    log=out/"notifications.txt"
+    def lines():
+        return log.read_text(encoding="utf-8").splitlines()
+    with log.open("wb") as output:
+        client=sp.Popen(["build/provider.exe","--listen",str(win)],stdin=sp.PIPE,stdout=output)
+        try:
+            wait(lambda:"ready" in lines(),"UIA registration")
+            key("ctrl","shift","j")
+            wait(lambda:"2 Press Esc to exit Zen" in lines(),"polite notice")
+            key("Escape")
+            note.write_bytes(b"# Harbor\n\nNorth pier.")
+            def has_mark():
+                tree=json.loads(sp.check_output([*ps,"windows/access.ps1",str(win)],timeout=12))
+                return any(n["name"]=="Deleted: coast" for n in tree["nodes"])
+            wait(has_mark,"updated deletion mark")
+            key("Tab")
+            wait(lambda:"2 Deleted: coast" in lines(),"removed words")
+            key("Escape")
+            key("ctrl","alt","3")
+            key("ctrl","a")
+            ui.type_text("local")
+            time.sleep(.5)
+            note.write_bytes(b"incoming")
+            conflict="0 Draft: local    Disk: incoming    File > Compare Versions"
+            wait(lambda:conflict in lines(),"urgent disk conflict")
+            time.sleep(.5)
+            client.communicate(b"\n",timeout=5)
+            assert client.returncode==0
+            assert lines().count(conflict)==lines().count("2 Press Esc to exit Zen")==lines().count("2 Deleted: coast")==1,lines()
+        finally:
+            if client.poll() is None:
+                client.kill()
+                client.wait(timeout=5)
+            print("UIA",lines(),flush=True)
+
+
 def drop(win):
     note=root/"Landing.md"
     note.write_text("# Landing")
@@ -161,13 +199,17 @@ def input_method(win):
 
 
 errors=[]
-for check in (accessibility,input_method,drop,handoff):
+for check in (accessibility,input_method,drop,handoff,notifications):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         raw="# Harbor\n\nNorth coast."
         note=root/"Harbor.md"
         note.write_bytes(raw.encode())
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(root/"home"),SIMPLEMD_BLOOD_SCALE="1")
+        if check==notifications:
+            (root/"home").mkdir()
+            (root/"home/config").write_text("autosave = false\n")
+            env["SIMPLEMD_BLOOD_EDIT_ONLY"]=str(root)
         proc=sp.Popen([exe,note],env=env,cwd=root)
         try:
             check(opened())
@@ -179,5 +221,8 @@ for check in (accessibility,input_method,drop,handoff):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=6)
-        assert note.read_bytes()==raw.encode()
+        if check==notifications:
+            assert note.read_bytes()==b"incoming"
+        else:
+            assert note.read_bytes()==raw.encode()
 assert not errors,errors

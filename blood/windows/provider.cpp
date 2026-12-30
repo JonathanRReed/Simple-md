@@ -45,7 +45,10 @@ static void resized_frame() {
     DeleteDC(dc);
     ReleaseDC(nullptr,screen);
 }
-int main() {
+#include "notifications.inc"
+int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"--listen"))
+        return listen_for_notices((HWND)strtoull(argv[2],nullptr,10));
     resized_frame();
     u64 host = blood_ui_open(640,480,nullptr,0,UI_WINDOW_START_HIDDEN);
     auto s = surface(host);
