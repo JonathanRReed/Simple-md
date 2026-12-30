@@ -38,12 +38,27 @@ test = test.replace("        NSWindow *firstWindow", """        assert(!dispatch
         holdFonts=YES;
         NSWindow *firstWindow""")
 test = test.replace("        puts(", "        dispatch_semaphore_signal(resume);\n        puts(")
+# Many config issues must scroll inside the initial window, even when
+# the measured document and notice together need more than 720 points.
+test = test.replace("        dispatch_semaphore_signal(resume);", """
+        preferences=nil;
+        NSString *lines=[@"Line 1: Unknown setting.\\n" stringByPaddingToLength:550
+            withString:@"Line 2: Unknown setting.\\n" startingAtIndex:0];
+        sm_preferences(1,v,30,colors,24,(const uint8_t *)lines.UTF8String,
+            strlen(lines.UTF8String),NULL,0,NULL,0,2,0);
+        NSRect initial=preferences.window.frame;
+        fprintf(stderr,"Long notice frame %s, notice %s\\n",NSStringFromRect(initial).UTF8String,
+            NSStringFromRect(preferences.notice.frame).UTF8String);
+        assert(NSWidth(initial)==540 && NSHeight(initial)==MIN(720,NSHeight(NSScreen.mainScreen.visibleFrame)));
+        dispatch_semaphore_signal(resume);""")
 source = test.replace('#include "../native/settings.inc"', receiver+target)
 assert "[[NSWindow alloc]" not in source and "@interface SmSettingsWindow : TestWindow" in source
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp)/"receiver"
     subprocess.run(["clang", "-x", "objective-c", "-fobjc-arc", "-framework", "Cocoa",
                     "-framework", "CoreText", "-", "-o", exe], input=source.encode(), check=True)
-    run = subprocess.run([exe], timeout=12, check=True, stderr=subprocess.PIPE, text=True)
+    run = subprocess.run([exe], timeout=12, stderr=subprocess.PIPE, text=True)
+    assert not run.returncode, run.stderr
+    print(run.stderr.strip())
     requests = [line for line in run.stderr.splitlines() if line.startswith("config action ")]
     assert requests==[f"config action {i} /tmp/fake-profile/config" for i in (0,1)],run.stderr
