@@ -1,6 +1,8 @@
 """The app stops while a note is open in the editor, another program changes the file, and the app starts again.
-If nothing was typed there is nothing to choose, so the new file is shown. In every other case it still asks."""
+If nothing was typed there is nothing to choose, so the new file is shown. In every other case it still asks.
+A change in the last moment before closing does not keep the note open either."""
 from concurrent.futures import ThreadPoolExecutor
+import mmap
 import os
 from pathlib import Path
 import subprocess
@@ -128,9 +130,41 @@ def normal_end(tag):
     return case
 
 
+def unseen_change(tag, typed=False):
+    """The file changes through mapped memory, which sends no event on Linux until it is closed. Closing the note is the first to notice.
+    With `typed`, that change removes words the person had saved. The next start offers those."""
+    def case(place):
+        # The marker for the script stays out of the note's folder, because that folder is watched.
+        (place.root / "notes").mkdir()
+        place.note = place.note.rename(place.root / "notes" / "H.md")
+        before = ("Mine." if typed else "") + OLD
+        other = "x" * (len(before) - 1) + "\n"
+        held = []
+
+        def change():
+            assert place.note.read_text() == before
+            held.append(place.note.open("r+b"))
+            held.append(mmap.mmap(held[0].fileno(), 0))
+            held[1][:] = other.encode()
+            (place.root / ".writer-done").touch()
+        place.run("menu 84\nreader-idle\n" + ("type Mine.\nmenu 52\nreader-idle\n" if typed else "") +
+                  f"say\nwait-for-writer\nmenu {tag}\n" + ("quit?\n" if tag == 7 else "reader-idle\nclose-asked \ntab-count 0\n"), at_say=change)
+        for each in reversed(held):
+            each.close()
+        assert place.note.read_text() == other
+        if typed:
+            log = place.run("say-status\n", stop=True)
+            assert ASKS in log and "Mine.First line." in log, log
+        else:
+            assert place.drafts() == [], place.drafts()
+    return case
+
+
 CASES = {"nothing typed": nothing_typed, "words typed, and a draft that begins with them": words_typed,
          "typed and taken back": typed_and_taken_back, "a draft of an earlier version": older_draft,
-         "an emptied file": emptied, "a file that is gone": gone, "quit": normal_end(7), "close the tab": normal_end(101)}
+         "an emptied file": emptied, "a file that is gone": gone, "quit": normal_end(7),
+         "quit after a change that was not seen": unseen_change(7), "close after a change that was not seen": unseen_change(101),
+         "quit after saved words were replaced": unseen_change(7, True), "close the tab": normal_end(101)}
 
 
 def prove(case):

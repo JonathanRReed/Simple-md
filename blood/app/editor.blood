@@ -15,6 +15,8 @@ struct Editor {
     waiting: bool = false
     busy_checked: bool = false
     conflict_read: bool = false
+    /// The file changed just before closing. Until then, closing waits for the read. 0 when that did not happen.
+    seal_until: u64 = 0
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
@@ -718,6 +720,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         let (words,kind)=editor_notice(s,io,now)
         p.set_status(words,kind)
     }
+    if !p.closing && !p.editor.closing { p.editor.seal_until = 0 }
     if p.closing || p.editor.closing {
         if p.editor.waiting && !s.only_checking(now) {
             o.quitting = false
@@ -727,6 +730,11 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             return 50
         }
         if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || p.editor.images is .Some(_) || s.rebinding() {
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        }
+        if now < p.editor.seal_until && (p.check_at != 0 || s.checking) {
             p.closing = false
             p.editor.closing = true
             return 5
@@ -810,6 +818,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             let seal_err: Option<store.Problem> = .None
             io.seal_revision(s,discard) catch { e => seal_err = .Some(e) }
             if seal_err is .Some(e) {
+                // No event told of this change yet. Take it in once like any other, then close.
+                if e is .Conflict(_) && discard is .None && p.editor.seal_until == 0 {
+                    p.editor.seal_until = now + 1000
+                    p.check_at = (now + 80)*1_000_000
+                    p.closing = false
+                    p.editor.closing = true
+                    return 5
+                }
+                p.editor.seal_until = 0
                 let retired = false
                 if (discard is .Some(_) || (s.path == "" && s.text().len() == 0)) && e != .Busy && e != .Sequence {
                     if store.draft_fingerprint(s.log) is .Some((len, h1, h2)) {
