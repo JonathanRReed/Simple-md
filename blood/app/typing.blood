@@ -99,8 +99,11 @@ fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind,
         let plan = mdx_plan(p.page,s.tree(),s.text(),std.num.min(sel.anchor,sel.head),std.num.max(sel.anchor,sel.head),value)
         if !plan.changes.is_empty() { let _ = p.execute_plan(mut s,move plan,now); return }
     }
+    let sel = s.place.selection
     let update = s.insert(value, kind, now) catch { e => { p.tell("Could not edit: $e"); return } }
     if update is .Some(u) { p.changed(s, old.text(), u) }
+    // The same words again change nothing, but the next letter goes after them.
+    else if value!="" && sel.anchor!=sel.head { p.select(mut s,std.num.max(sel.anchor,sel.head),false) }
     if s.tree().options.mdx && value!="" { p.offer_tags(s) }
 }
 
