@@ -26,18 +26,18 @@ priv fn image_html(pics: [page.Pic], at: u32, alt: str) -> str needs { HtmlImage
     "<span role=\"img\" aria-label=\"$caption\"$empty style=\"display:inline-block;font:12px sans-serif;padding:3px 6px;border:1px solid #dedee2;border-radius:4px\">$caption</span>"
 }
 
-priv fn inline_html(mut out: str, l: page.Laid, from: u32, to: u32, pre: bool, copy:bool) needs { HtmlImages } {
-    inline_range(mut out,l.shown,l.pics,from,to,pre,copy)
+priv fn inline_html(mut out: str, room:page.Room, l: page.Laid, from: u32, to: u32, pre: bool, copy:bool) needs { HtmlImages,page.Shaper } {
+    inline_range(mut out,l.shown,l.pics,from,to,pre,copy,room.folder,room.mdx)
 }
 
-fn inline_range(mut out: str,s: page.Shown,pics: [page.Pic],from: u32,to: u32,pre: bool,copy:bool=true) needs { HtmlImages } {
+fn inline_range(mut out: str,s: page.Shown,pics: [page.Pic],from: u32,to: u32,pre: bool,copy:bool=true,folder:str="",mdx:bool=false) needs { HtmlImages,page.Shaper } {
     let at = from
     let i: u64 = 0
     let active: u32 = 0
     while at < to {
         if out.len() > 134217728 { return }
         while i < s.items.len() && s.items[i].at < at { i += 1 }
-        if i < s.items.len() && s.items[i].at == at && s.items[i].thing is .Picture { address, .. } && page.hidden_picture(address,false) {
+        if copy && i < s.items.len() && s.items[i].at == at && s.items[i].thing is .Picture { address, .. } && page.hidden_picture(address,false) {
             at += 3
             continue
         }
@@ -58,7 +58,19 @@ fn inline_range(mut out: str,s: page.Shown,pics: [page.Pic],from: u32,to: u32,pr
         }
         if i < s.items.len() && s.items[i].at == at {
             match s.items[i].thing.clone() {
-                .Picture { alt, .. } => out.push(image_html(pics,at,alt))
+                .Picture { address,sources,alt,width,.. } => {
+                    let dark=page.hidden_picture(address,false)
+                    let light=page.hidden_picture(address,true)
+                    if !copy && (dark || light || !sources.is_empty()) {
+                        let pair=fragment_pair(s,i,address,dark,light)
+                        if !pair || !dark {
+                            let mode=if pair { "" } else if dark { "night" } else if light { "day" } else { "" }
+                            let html=responsive_image(folder,mdx,address,sources,alt,width,mode)
+                            if html!="" { out.push(html) }
+                            else if !dark { out.push(image_html(pics,at,alt)) }
+                        }
+                    } else { out.push(image_html(pics,at,alt)) }
+                }
                 .Formula { source, display } => {
                     // Double dollars also occur inside a sentence. Retain the
                     // delimiter for copies, but only a lone object is a block.
@@ -118,7 +130,7 @@ priv fn alignment(align: u8) -> str {
     else { "" }
 }
 
-priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool, mut aligns: Vec<u8>,copy:bool) needs { HtmlImages } {
+priv fn table_html(mut out: str, room:page.Room, l: page.Laid, cells: [page.Cell], columns: u32, first: bool, last: bool, mut aligns: Vec<u8>,copy:bool) needs { HtmlImages,page.Shaper } {
     if columns == 0 { return }
     if first {
         out.push("<table>")
@@ -139,7 +151,7 @@ priv fn table_html(mut out: str, l: page.Laid, cells: [page.Cell], columns: u32,
         let col=i%columns.to_u64()
         let align=if c.align==0 && c.source!=std.u64.MAX && col<aligns.len() { aligns[col] } else { c.align }
         out.push("<$tag$span${alignment(align)}>")
-        inline_html(mut out,l,c.from,c.to,false,copy)
+        inline_html(mut out,room,l,c.from,c.to,false,copy)
         out.push("</$tag>")
         if (i+1) % columns.to_u64() == 0 { out.push("</tr>") }
     }
@@ -168,7 +180,7 @@ priv fn metadata_list(raw: str) -> str {
     table
 }
 
-priv fn front_html(mut out: str,l: page.Laid,cells: [page.Cell],first: bool,last: bool,copy:bool) needs { HtmlImages } {
+priv fn front_html(mut out: str,room:page.Room,l: page.Laid,cells: [page.Cell],first: bool,last: bool,copy:bool) needs { HtmlImages,page.Shaper } {
     if first { out.push("<table>") }
     for i in 0..cells.len() {
         let c=cells[i]
@@ -180,7 +192,7 @@ priv fn front_html(mut out: str,l: page.Laid,cells: [page.Cell],first: bool,last
         } else {
             let list=metadata_list(text)
             if list!="" { out.push(list) }
-            else { inline_html(mut out,l,c.from,c.to,false,copy) }
+            else { inline_html(mut out,room,l,c.from,c.to,false,copy) }
         }
         out.push("</td></tr>")
     }
@@ -216,7 +228,7 @@ fn html_document(tree: markdown.Tree, now: text.Content, folder: str,imports: Ve
     let body_width=prefs.metric_text(1,prefs.width)
     let code_size=prefs.metric_text(4,prefs.code_size)
     let code_width=prefs.metric_text(5,prefs.code_width)
-    out.push("<style>math+code.math-display,math+code.math-inline,svg.mermaid+pre{display:none}math[display=block]{overflow:auto}svg.mermaid{display:block;max-width:100%;height:auto;margin:1em auto}body{color-scheme:light;background:white;color:#242426;font:${body_size}px/${prefs.height.to_f32()/100.0} Charter,Georgia,serif;max-width:${body_width}ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}li.task{list-style:none}li.task>p:first-child{display:inline}pre,code{background:#f2f2f4;font:${code_size}px/${prefs.code_height.to_f32()/100.0} monospace}pre{max-width:${code_width}ch;padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body>")
+    out.push("<style>math+code.math-display,math+code.math-inline,svg.mermaid+pre{display:none}math[display=block]{overflow:auto}svg.mermaid{display:block;max-width:100%;height:auto;margin:1em auto}body{color-scheme:light;background:white;color:#242426;font:${body_size}px/${prefs.height.to_f32()/100.0} Charter,Georgia,serif;max-width:${body_width}ch;margin:2em auto;padding:0 24px;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{line-height:1.25}a{color:#315cc5}li.task{list-style:none}li.task>p:first-child{display:inline}pre,code{background:#f2f2f4;font:${code_size}px/${prefs.code_height.to_f32()/100.0} monospace}pre{max-width:${code_width}ch;padding:1em;white-space:pre-wrap}img{max-width:100%;height:auto}.night{display:none}@media screen and (prefers-color-scheme:dark){.night{display:inline}.day{display:none}}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dedee2;text-align:left;padding:.4em}th{border-color:#65656b}</style></head><body>")
     let article=html_article(tree,now,folder,imports,false,web)
     if article=="" { return [] }
     out.push(article)
@@ -352,7 +364,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                 .Heading { level } => {
                     let anchor = escaped(ids.next(l.shown.plain(piece.from,piece.to)))
                     out.push("<h$level id=\"$anchor\"${alignment(piece.align)}>")
-                    inline_html(mut out,l,piece.from,piece.to,false,copy)
+                    inline_html(mut out,p.room,l,piece.from,piece.to,false,copy)
                     out.push("</h$level>")
                 }
                 .Code { first, last, filename, .. } => {
@@ -364,7 +376,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                         } else { "" }
                         out.push("<pre><code$label>")
                     }
-                    inline_html(mut out,l,piece.from,piece.to,true,copy)
+                    inline_html(mut out,p.room,l,piece.from,piece.to,true,copy)
                     if last { out.push("</code></pre>") }
                 }
                 .Diagram { .. } => {
@@ -379,12 +391,12 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                     }
                     out.push("<pre>${escaped(raw)}</pre>")
                 }
-                .Front { cells, open, first, last } => if open { front_html(mut out,l,cells,first,last,copy) } else { inline_html(mut out,l,piece.from,piece.to,false,copy) }
-                .Table { columns, cells, first, last } => table_html(mut out,l,cells,columns,first,last,mut aligns,copy)
+                .Front { cells, open, first, last } => if open { front_html(mut out,p.room,l,cells,first,last,copy) } else { inline_html(mut out,p.room,l,piece.from,piece.to,false,copy) }
+                .Table { columns, cells, first, last } => table_html(mut out,p.room,l,cells,columns,first,last,mut aligns,copy)
                 .Rule => out.push("<hr/>")
                 .Summary { .. } => {
                     out.push("<p><strong>")
-                    inline_html(mut out,l,piece.from,piece.to,false,copy)
+                    inline_html(mut out,p.room,l,piece.from,piece.to,false,copy)
                     out.push("</strong></p>")
                 }
                 _ => {
@@ -393,7 +405,7 @@ fn html_article(tree: markdown.Tree,now: text.Content,folder: str,imports: Vec<p
                         if piece.mark!="" { out.push("${escaped(piece.mark)} ") }
                     }
                     if piece.symbol!="" { out.push(symbol_html(piece.symbol)) }
-                    inline_html(mut out,l,piece.from,piece.to,false,copy)
+                    inline_html(mut out,p.room,l,piece.from,piece.to,false,copy)
                     if !item { out.push("</p>") }
                 }
             }

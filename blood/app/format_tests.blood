@@ -159,3 +159,18 @@ test "format.menu keeps source folds and links while a read only pane blocks cha
         }
     }
 }
+
+test "format.menu offers Install Command once on the Mac" {
+    for os in [0u8,1u8,2u8] {
+        for editable in [false,true] {
+            let count=0u64
+            for e in platform_menu(editable,os).entries {
+                if e.label=="Install Command…" {
+                    assert e.tag== -6 && e.keys==0
+                    count+=1
+                }
+            }
+            assert count==if os==1 { 1u64 } else { 0u64 }
+        }
+    }
+}

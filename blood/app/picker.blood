@@ -1,6 +1,8 @@
 namespace app
 
 struct Choice {
+    deleted: bool = false
+    unavailable: bool = false
     pinned: bool = false
     edited: bool = false
     diagram_size: page.Size = page.Size {}
@@ -16,6 +18,7 @@ struct Choice {
 }
 
 struct Picker {
+    history_turn:i32 = 0
     hot_y:f32 = -1.0
     tab_drag:TabDrag=TabDrag {}
     tab_context:u64=0
@@ -224,6 +227,7 @@ fn Picker.filter(mut p: Picker) {
     let scores: Vec<u64> = []
     for x in p.items {
         if (p.kind==QUICK || p.kind==PALETTE) && q=="" && p.scanned && scores.len()>=p.initial { break }
+        if x.deleted { scores.push(9); continue }
         if p.kind==SIBLINGS && x.tag==QUICK && q!="" { scores.push(9); continue }
         let score = rank(x.title, q)
         // Keep confirmed broken links first. Searching by target also
@@ -378,7 +382,21 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
     } else if kind == QUICK {
         for pinned in [true, false] { for p in d.panes { if p.pinned == pinned { picker.file(p.path, p.id) } } }
         for path in d.office.settings.pins { picker.file(path,0) }
-        for r in d.office.settings.recent { picker.file(r.path, 0) }
+        let paths=""
+        for r in d.office.settings.recent {
+            let before=picker.items.len()
+            picker.file(r.path,0)
+            if picker.items.len()!=before && !r.path.contains("\n") && !r.path.contains("\r") && page.absolute(r.path) {
+                paths.push("${r.path}\n")
+            }
+        }
+        // A search can start before the history check finishes. Keep the
+        // two generations separate and never wait for the latter to paint.
+        if std.os.target_os()==1u8 && paths!="" {
+            d.panes[k].choice+=1
+            picker.history_turn= -d.panes[k].choice
+            Mac.nearby(d.panes[k].id,picker.history_turn,2,paths)
+        }
     } else {
         if d.panes[k].path == "" || !d.panes[k].ready { return }
         let file = d.panes[k].path.clone()
@@ -737,7 +755,7 @@ fn Picker.draw(p: Picker, mut s: Stage, t: page.Theme, w: f32, h: f32, top: f32,
         let (name_query,parent_query)=if p.kind==QUICK { quick_terms(item.title,p.query) } else { (p.query.clone(),"") }
         s.result_title(title,name_query,weight,ink,box(x,y,room,ROW))
         if hint == 0.0 { y += 32.0; continue }
-        let detail=if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else if p.kind==PALETTE && item.tag!=0 { shortcut_label(item.hint) } else { item.hint.clone() }
+        let detail=if item.unavailable { "Unavailable" } else if p.kind==TAB_LIST || p.kind==QUICK { s.fitted(item.hint,hint,CAPTION,400,muted) } else if p.kind==PALETTE && item.tag!=0 { shortcut_label(item.hint) } else { item.hint.clone() }
         let width = s.measure_hint(detail,muted)
         // Highlighted letters can be wider than the plain label we measured.
         let clip=if parent_query!="" { std.num.min(hint,width)+INSET } else { hint }
@@ -864,9 +882,34 @@ fn quick_terms(title:str, query:str) -> (str,str) {
     (name.trim().clone(),folder.trim().clone())
 }
 
+// Keep history on disk. A checked deletion hides the row in this picker
+// only, so a recreated note can reappear on the next invocation.
+priv fn Picker.history_reply(mut p:Picker,turn:i32,reply:str) -> bool {
+    if p.kind!=QUICK || p.history_turn!=turn || reply.len()<2 || (reply.byte(0)!=45 && reply.byte(0)!=63) { return false }
+    let file=reply[1..reply.len()]
+    for i in 0..p.items.len() {
+        if p.items[i].host!=0 || p.items[i].path!=file { continue }
+        if reply.byte(0)==63 {
+            p.items[i].unavailable=true
+            p.items[i].hint="Unavailable"
+        } else {
+            p.items[i].deleted=true
+            for j in 0..p.rows.len() {
+                if p.rows[j]!=i { continue }
+                p.rows.remove(j) catch { NotFound => return false }
+                if p.selected>j || p.selected>=p.rows.len() { p.selected=p.selected.saturating_sub(1) }
+                break
+            }
+        }
+        return true
+    }
+    false
+}
+
 /// Native results carry the scan generation, including the end-of-list signal.
 /// A stale end must not make a new scan appear complete.
 fn Picker.receive_files(mut p: Picker, current: i32, turn: i32, paths: str) -> bool {
+    if turn<0 { return p.history_reply(turn,paths) }
     if (p.kind!=QUICK && p.kind!=PALETTE) || current!=turn || !p.loading { return false }
     if paths=="" {
         p.loading=false

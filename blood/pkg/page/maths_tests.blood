@@ -108,3 +108,47 @@ test "math.spaced text, nested bold and grouped choices retain labels and struct
         assert mathml(bad,true)==""
     }
 }
+
+test "math.reader formulas retain accents, inner math, arrows and limits" {
+    for (raw,tag) in [("\\text{caf\\'e \\\"o}","café ö"),
+        ("\\text{\\`a \\^{o} \\~n \\c{c}}","à ô ñ ç"),
+        ("\\text{cost \\$$5 and $$x^2$$ now}","<msup>"),
+        ("\\text{if $$a<b$$ then $$x₁$$}","<msub>"),
+        ("\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}","<mtable>"),
+        ("\\begin{cases}1&\\text{if $$x>0$$}\\\\0&\\text{otherwise}\\end{cases}","<mtr>"),
+        ("\\begin{aligned}x&=1\\\\y&=2\\end{aligned}","<mtr>"),
+        ("\\left( x \\middle| y \\right)","|</mo>"),
+        ("\\big(\\Big[\\bigg]\\Bigg)","minsize=\"3em"),
+        ("\\overbrace{a+b}^{n}","<mover><mover>"),("\\underbrace{a+b}_{k}","<munder><munder>"),
+        ("\\boxed{\\cancel{x}}","updiagonalstrike"),
+        ("A\\xrightarrow[b]{a}B","<munderover>"),("\\xleftarrow{a}","←"),
+        ("\\operatorname*{argmax}_{x}","<munder>"),("\\sum_{\\substack{a\\\\b}}","<mtable>"),
+        ("\\textcolor{teal}{x}","rgb(0,128,128)")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        assert mathml(raw,true).contains(tag)
+    }
+    for bad in ["\\text{bad $$x}","\\text{bad $$$$}","\\text{$$\\unknown$$}","\\text{\\c{cc}}","\\text{\\cat}","\\text{\\'!}"] {
+        assert formula_document(bad,19.0,0.43) is .None
+        assert mathml(bad,true)==""
+    }
+}
+
+test "math.public symbols and alignment controls" {
+    for (raw,mark) in [("1+\\dots+n","⋯"),("1,\\dotsc,n","…"),("\\llbracket u \\rrbracket","⟦"),
+        ("\\begin{align*}a&=b\\nonumber\\\\c&=d\\end{align*}","<mtable>"),
+        ("\\N","ℕ"),("x\\sub y","⊂"),("a\\circledast b","⊛"),
+        ("a\\space b","<mspace"),("\\text{arg\\;min}","<mspace"),
+        ("x\\iff y","⟺"),("x\\implies y","⟹"),("x\\impliedby y","⟸"),
+        ("a\\phantom{x}b","<mphantom>"),("a\\vphantom{x}b","width=\"0\""),("a\\hphantom{x}b","height=\"0\"")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        assert mathml(raw,true).contains(mark)
+    }
+    assert mathml("1,\\dots,n",false).contains("…")
+    assert mathml("\\nonumber",true)==""
+}
+
+test "math.inline automatic limits sit beside their operator" {
+    assert mathml("\\operatorname*{max}_{x}",false).contains("<msub>")
+    assert mathml("\\sum_{i=1}^n",false).contains("<msubsup>")
+    assert mathml("\\sum\\limits_{i=1}^n",false).contains("<munderover>")
+}

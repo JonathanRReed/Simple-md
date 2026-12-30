@@ -98,3 +98,9 @@ test "escaped currency keeps paired emphasis inside TeX but lets Markdown cross 
     assert html_of("$$x *y* + \\$$4$$ *z*")=="<p><span class=\"math\">x *y* + \\$$4</span> <em>z</em></p>\n"
     assert html_of("$$x * y + \\$$4$$ z*")=="<p><span class=\"math\">x * y + \\$$4</span> z*</p>\n"
 }
+
+test "math.reader formulas keep dollar pairs inside text groups" {
+    let raw="\\text{if $$x^2$$ then $$y$$}"
+    assert html_of("See $$$raw$$ now.")=="<p>See <span class=\"math\">$raw</span> now.</p>\n"
+    assert html_of("See $$x$$ and $$y$$.")=="<p>See <span class=\"math\">x</span> and <span class=\"math\">y</span>.</p>\n"
+}

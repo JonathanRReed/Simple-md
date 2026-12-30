@@ -34,6 +34,24 @@ priv fn boundary(r: Rules, root: u8, mut s: State, d: [u8], base: u64, mut out: 
     true
 }
 
+// reStructuredText and MyST spell the same directive with different delimiters.
+priv fn directive(d:[u8],base:u64,mut out:Vec<Token>,rst:bool) -> bool {
+    let a=skip(d,0)
+    let field=rst && peek(d,a)==58
+    let myst=has(d,a,":::{")
+    if !field && !myst && !has(d,a,".. ") { return false }
+    let name=if field { a+1 } else if myst { a+4 } else { skip(d,a+3) }
+    let end=name
+    while end<d.len() && (alpha(d[end]) || digit(d[end]) || d[end]==45) { end+=1 }
+    if end==name { return false }
+    if field && peek(d,end)!=58 || myst && peek(d,end)!=125 || !field && !myst && !has(d,end,"::") { return false }
+    end+=if field || myst { 1 } else { 2 }
+    put(mut out,base,0,a,.Space)
+    put(mut out,base,a,end,if field { .Key } else { .Directive })
+    put(mut out,base,end,d.len(),.Plain)
+    true
+}
+
 priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
     let a = skip(d,0)
     if lang == MDX {
@@ -47,14 +65,34 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
         tokens(r,HTML,mut s,d,base,mut out)
         return
     }
-    let prose = if peek(d,a) == 35 { Role.Heading } else { Role.Plain }
+    if lang==MARKDOWN && directive(d,base,mut out,false) { return }
+    if peek(d,a)==124 {
+        let rule=false
+        let valid=true
+        for b in d[a..d.len()] {
+            if b==45 { rule=true }
+            else if !blank(b) && b!=58 && b!=124 { valid=false; break }
+        }
+        if rule && valid { put(mut out,base,0,d.len(),.Operator); return }
+    }
+    let prose = Role.Plain
     let link = if lang == MARKDOWN { Role.Link } else { Role.StringLit }
     let i: u64 = 0
     let start: u64 = 0
     let marker=peek(d,a)
     let digits=a
     while digits<d.len() && digits-a<9 && digit(d[digits]) { digits+=1 }
-    if digits>a && (peek(d,digits)==46 || peek(d,digits)==41) && blank(peek(d,digits+1)) {
+    if marker==35 && a<=3 {
+        let end=a+1
+        while end<d.len() && d[end]==35 { end+=1 }
+        if end-a<=6 && (end==d.len() || blank(d[end])) {
+            put(mut out,base,0,a,.Space)
+            put(mut out,base,a,end,.Keyword)
+            start=end
+            i=end
+            prose=.Heading
+        }
+    } else if digits>a && (peek(d,digits)==46 || peek(d,digits)==41) && blank(peek(d,digits+1)) {
         put(mut out,base,0,a,.Space)
         put(mut out,base,a,digits+1,.Keyword)
         start=digits+1
@@ -67,6 +105,40 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
     }
     while i < d.len() {
         let b = d[i]
+        if lang==MARKDOWN && (b==42 || b==95) && (i==0 || blank(d[i-1])) {
+            let count=if peek(d,i+1)==b { 2u64 } else { 1u64 }
+            let j=i+count
+            while j<d.len() && d[j]!=b { j+=1 }
+            if j>i+count && j+count<=d.len() && !blank(d[i+count]) && !blank(d[j-1]) &&
+                (count==1 || d[j+1]==b) && !alpha(peek(d,j+count)) {
+                put(mut out,base,start,i,prose)
+                put(mut out,base,i,j+count,.StringLit)
+                i=j+count
+                start=i
+                continue
+            }
+        }
+        if b==36 && lang==MARKDOWN && (i==0 || d[i-1]!=92) {
+            let pair=peek(d,i+1)==36
+            let body=if pair { i+2 } else { i+1 }
+            let j=body
+            while j<d.len() && d[j]!=36 { j+=if d[j]==92 && j+1<d.len() { 2 } else { 1 } }
+            if j>body && j<d.len() && !blank(d[body]) && !blank(d[j-1]) && (if pair { peek(d,j+1)==36 } else { !digit(peek(d,j+1)) }) {
+                put(mut out,base,start,i,prose)
+                let end=j+if pair { 2 } else { 1 }
+                put(mut out,base,i,end,.Constant)
+                i=end
+                start=i
+                continue
+            }
+            if pair && i==a && (body==d.len() || blank(peek(d,body))) {
+                put(mut out,base,start,i,prose)
+                put(mut out,base,i,body,.Constant)
+                start=body
+                i=body
+                continue
+            }
+        }
         if b == 60 && has(d,i+1,"http") {
             put(mut out,base,start,i,prose)
             let j = i+1

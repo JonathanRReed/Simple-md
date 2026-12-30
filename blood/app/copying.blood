@@ -49,7 +49,7 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
 
 // Keep styles inherited from outside the selection, including reference
 // links defined elsewhere. Only escaped visible runs reach the clipboard.
-priv fn selected_article(mut p: page.Page,tree: markdown.Tree,now: text.Content,a: u64,b: u64) -> str needs { Mac } {
+priv fn selected_article(mut p: page.Page,tree: markdown.Tree,now: text.Content,a: u64,b: u64) -> str needs { Mac,page.Shaper } {
     let out="<article>"
     provide { MacImages } {
         p.selected_runs(tree,now,a,b) { shown,start,stop =>

@@ -73,3 +73,86 @@ test "a trailing backslash in a raw Dart string leaves the next line visible" {
     for t in tokens { if t.start==at && t.role==.Keyword { found=true } }
     assert found
 }
+
+test "code.real shell substitutions, shifts and here documents have separate ends" {
+    let r=rules()
+    for (raw,word,want) in [("export PATH=\"$(pwd)/bin\"","pwd",Role.Function),
+        ("x=\"$(printf '%s' hi)tail\"","tail",Role.StringLit),
+        ("x=\"$(printf ')')tail\"","tail",Role.StringLit),
+        ("echo '$(pwd)'","pwd",Role.StringLit),
+        ("echo $((1<<21))\nexport n=1","export",Role.Keyword),
+        ("echo \"$((1<<21))\"\nexport n=1","export",Role.Keyword),
+        ("cat <<21\nexport n=1\n21","export",Role.StringLit)] {
+        let tokens:Vec<Token>=[]
+        let _=scan(r,SHELLSCRIPT,std.bytes.of_str(raw),mut tokens)
+        let at=raw.find(word)?
+        let found=false
+        for t in tokens {
+            if t.start<=at && t.end>=at+word.len() && t.role==want { found=true }
+        }
+        assert found
+    }
+}
+
+test "code.real fence labels retain heading, entry, math and command syntax" {
+    let r=rules()
+    for (lang,raw,word,want) in [(MARKDOWN,"## Harbor","##",Role.Keyword),
+        (MARKDOWN,"#plain","#",Role.Plain),(MARKDOWN,"$$\\sqrt{x}$$","sqrt",Role.Constant),
+        (MARKDOWN,"Pay $$5 and $$6","Pay",Role.Plain),
+        (LATEX,"@article{key,\n title={test}\n}","article",Role.Keyword),
+        (LATEX,"@home","home",Role.Plain),
+        (HASKELL,"{-# LANGUAGE GADTs #-}\nmodule X where","LANGUAGE",Role.Directive),
+        (HASKELL,"{-# LANGUAGE GADTs #-}\nmodule X where","module",Role.Keyword),
+        (POWERSHELL,".\\install.ps1","install",Role.Function)] {
+        let at=raw.find(word)?
+        let tokens:Vec<Token>=[]
+        let _=scan(r,lang,std.bytes.of_str(raw),mut tokens)
+        let found=false
+        let end=0u64
+        for t in tokens {
+            assert t.start==end && t.end>t.start
+            end=t.end
+            if t.start<=at && t.end>=at+word.len() && t.role==want { found=true }
+        }
+        assert end==raw.len() && found
+    }
+}
+
+test "code.open notes distinguish directives, emphasis, tables and prompts" {
+    let r=rules()
+    for (name,raw,word,want) in [("rst",".. include:: file.md","include",Role.Directive),
+        ("restructuredtext","   :parser: myst","parser",Role.Key),
+        ("md",":::tab",":::tab",Role.Plain),
+        ("md",":::{note}","note",Role.Directive),
+        ("markdown","*emphasis*","emphasis",Role.StringLit),
+        ("md","| --- | :---: |","---",Role.Operator),
+        ("console","$$ pytest --some-flag","pytest",Role.Function),
+        ("console","output line","output",Role.Plain),
+        ("ps1","python list.py","python",Role.Function)] {
+        let at=raw.find(word)?
+        let tokens:Vec<Token>=[]
+        let _=scan(r,r.language(name),std.bytes.of_str(raw),mut tokens)
+        let found=false
+        for t in tokens {
+            if t.start<=at && t.end>=at+word.len() && t.role==want { found=true }
+        }
+        assert found
+    }
+}
+
+test "code.Vue repetition separates its operator from a quoted attribute" {
+    let r=rules()
+    for (raw,word,role) in [("<li v-for=\"post of posts\">","of",Role.Keyword),
+        ("<li v-for = '(x,i) in items'>","in",Role.Keyword),
+        ("<li title=\"post of posts\">","of",Role.StringLit),
+        ("<li v-for=\"post of posts\" title=\"in here\">","here",Role.StringLit)] {
+        let at=raw.find(word)?
+        let tokens:Vec<Token>=[]
+        let _=scan(r,VUE,std.bytes.of_str(raw),mut tokens)
+        let found=false
+        for t in tokens {
+            if t.start<=at && t.end>=at+word.len() && t.role==role { found=true }
+        }
+        assert found
+    }
+}

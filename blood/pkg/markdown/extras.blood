@@ -21,8 +21,23 @@ priv fn read_math(mut x: Inline, d: [u8], i: u64, first: u64) -> u64 {
     let currency = false
     let ticks = 0u64
     let link = false
-    while end < d.len() && d[end] != '$' {
+    // Inside a TeX text group dollars delimit inner math. Count braces
+    // on this pass only, skipping escaped braces with other escapes.
+    let group=0u64
+    let dollars=0u64
+    while end < d.len() && (d[end] != '$' || group!=0) {
         if is_eol(d[end]) { return from }
+        if group==0 && d[end]=='\\' && (d[end..d.len()].starts_with("\\text{") || d[end..d.len()].starts_with("\\mbox{")) {
+            group=1
+            end+=6
+            continue
+        }
+        if group>0 {
+            // Bound rescans when many apparent openers have no closing brace.
+            if d[end]=='$' { dollars+=1; if dollars>32 { return from } }
+            if d[end]=='{' { group+=1 }
+            if d[end]=='}' { group-=1 }
+        }
         if d[end]=='`' { ticks+=1 }
         if d[end]==']' && peek(d,end+1)=='(' { link=true }
         if d[end]=='\\' && peek(d,end+1)=='$' { currency=true }
