@@ -107,6 +107,15 @@ int main(void) {
         // CFG-106: While font enumeration is pending (!fontsDone), every Settings action responds immediately.
         assert(!preferences.fontsDone);
         eventCount = 0;
+        for (NSControl *field in preferences.fields) {
+            assert(field.enabled);
+            int sent=eventCount;
+            [field sendAction:field.action to:field.target];
+            assert(eventCount==sent+1 && events[sent].kind==9);
+            assert(events[sent].tag==field.tag+(field.tag>=20));
+            assert(events[sent].value==(uint64_t)settingValue(field));
+            assert(!preferences.fontsDone);
+        }
 
         // CFG-132: Cycle sections with Left, Right, Home, End; accessibility labels; notice stays visible while scrolling.
         assert([preferences.sections.accessibilityLabel isEqual:@"Settings sections"]);
@@ -156,6 +165,16 @@ int main(void) {
         assert(settingValue(preferences.fields[10]) == 2);
         assert(settingValue(preferences.fields[11]) == 95);
         assert(settingValue(preferences.fields[12]) == 42);
+
+        for (NSNumber *idx in @[@5,@6,@7,@14,@15,@17,@20,@21])
+            assert([preferences.fields[idx.integerValue] isKindOfClass:NSSwitch.class]);
+        for (int mode=1;mode<=2;mode++) {
+            v[0]=mode;
+            v[mode]=3;
+            sm_preferences(0,v,30,colors,24,NULL,0,NULL,0,NULL,0,2,0);
+            assert(preferences.sections.highContrast);
+            v[mode]=0;
+        }
 
         // CFG-133: Verify every stepper's physical increment and step dispatch.
         NSDictionary *expectedInc = @{@4:@1, @11:@5, @12:@1, @22:@1, @23:@5, @24:@1, @25:@1, @26:@5, @27:@1, @28:@1};
@@ -238,6 +257,9 @@ int main(void) {
         sm_preferences(1, v, 5, colors, 24, NULL, 0, NULL, 0, NULL, 0, 0, 0);
         assert(!preferences.notice.hidden);
         assert([preferences.notice.stringValue containsString:@"Close this window and open it again"]);
+        sm_preferences(1,v,30,colors,24,NULL,0,NULL,0,(const uint8_t *)cfgPath,strlen(cfgPath),0,0);
+        assert(preferences.window==firstWindow);
+        assert(![preferences.notice.stringValue containsString:@"Couldn’t load settings"]);
 
         puts("Settings panel detached proof passed (CFG-10, 17, 21, 106, 131, 132, 133, 137, 138)");
     }

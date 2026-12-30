@@ -139,7 +139,7 @@ static double stepperMax(NSInteger i) {
 static BOOL holdFonts;
 @interface SmPreferences : NSObject
 - (void)fitControls;
-@property BOOL fontsDone;
+@property BOOL fontsDone, opening;
 @property NSTimeInterval duration;
 @property NSString *fontError;
 @property NSWindow *window;
@@ -221,7 +221,7 @@ static void refitGeneral(void) {
     CGFloat chrome=NSHeight(frame)-NSHeight(_window.contentView.bounds);
     // Size the whole window, including its title bar. Keep General at
     // launch height and grow it by the disclosed config controls.
-    CGFloat minimum=_groups.firstObject.hidden ? 480 : 720;
+    CGFloat minimum=_groups.firstObject.hidden && !_opening ? 480 : 720;
     if (!_groups.firstObject.hidden && !_more.hidden) minimum+=ceil(_more.fittingSize.height);
     _minimumBodyHeight.constant=MAX(0,minimum-warning-chrome);
     CGFloat height=MIN(NSHeight(screen),ceil([scroll.documentView fittingSize].height+warning+chrome));
@@ -492,6 +492,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
             }
             return;
         }
+        p.opening=first;
         p.duration=motion_ms/1000.;
         if (open) {
             p.config.stringValue = text_of(config,pathLen);
@@ -538,6 +539,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
             attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:tabColor(theme[1]),NSParagraphStyleAttributeName:style}];
         [p fitControls];
         if (first) [p.window center];
+        p.opening=NO;
         if (open && !testBoard) [p.window makeKeyAndOrderFront:nil];
     }
 }
