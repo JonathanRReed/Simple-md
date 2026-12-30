@@ -48,6 +48,7 @@ static NSMenu *recent;
 static NSPasteboard *testBoard, *testFindBoard;
 static BOOL privateFind;
 static __weak NSWindow *testWindow;
+static BOOL keysWait; // Set by the step `keys`: only a window's own check may take a key.
 static BOOL screensAsleep;
 static NSString *panelPath;
 static BOOL panelApproved, replacementConfirmed;
@@ -762,8 +763,12 @@ int32_t sm_config_watch(const uint8_t *path, size_t n) {
 void sm_pump(double seconds) {
     @autoreleasepool {
         NSDate *until = seconds > 0 ? [NSDate dateWithTimeIntervalSinceNow:seconds] : NSDate.distantPast;
-        for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES]); until = NSDate.distantPast)
-            [NSApp sendEvent:e];
+        NSMutableArray<NSEvent *> *keys = [NSMutableArray new];
+        for (NSEvent *e; (e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES]); until = NSDate.distantPast) {
+            if (keysWait && e.type == NSEventTypeKeyDown) [keys addObject:e];
+            else [NSApp sendEvent:e];
+        }
+        for (NSEvent *e in keys) [NSApp postEvent:e atStart:NO];
     }
 }
 
@@ -1019,6 +1024,19 @@ uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
                 characters:parts[1] charactersIgnoringModifiers:parts[1] isARepeat:NO keyCode:[parts[0] intValue]];
             [NSApp postEvent:e atStart:NO];
+        } else if ([step isEqual:@"keys"]) {
+            // All of them are waiting before Blood looks again, as when it was busy.
+            // Each is CODE:CHARACTER, or CODE:CHARACTER:cmd with Command held.
+            keysWait = YES;
+            for (NSString *key in [value componentsSeparatedByString:@" "]) {
+                NSArray<NSString *> *parts = [key componentsSeparatedByString:@":"];
+                if (parts.count < 2) return 0;
+                NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                    modifierFlags:parts.count > 2 ? NSEventModifierFlagCommand : 0
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil
+                    characters:parts[1] charactersIgnoringModifiers:parts[1] isARepeat:NO keyCode:parts[0].intValue];
+                [NSApp postEvent:e atStart:NO];
+            }
         } else if ([step isEqual:@"commit"]) {
             [(id<NSTextInputClient>)v insertText:value replacementRange:NSMakeRange(NSNotFound,0)];
         } else if ([step isEqual:@"mark"]) {
