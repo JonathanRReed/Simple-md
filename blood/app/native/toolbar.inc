@@ -112,16 +112,6 @@ __attribute__((visibility("hidden")))
 @property CGFloat tabRoom;
 @end
 
-@interface SmToolbarMenu : NSPopUpButton
-@end
-@implementation SmToolbarMenu
-- (BOOL)acceptsFirstResponder { return YES; }
-- (void)mouseDown:(NSEvent *)event {
-    [self.window makeFirstResponder:self];
-    [super mouseDown:event];
-}
-@end
-
 @implementation SmToolbar
 - (void)chooseMode:(SmModes *)sender {
     add(1,self.commands[sender.selectedSegment].intValue,host_of(self.window),nil);
@@ -130,7 +120,7 @@ __attribute__((visibility("hidden")))
     add(1,(int32_t)sender.tag,host_of(self.window),nil);
 }
 - (NSPopUpButton *)button:(NSString *)label commands:(NSArray<NSNumber *> *)commands {
-    NSPopUpButton *button=[[SmToolbarMenu alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    NSPopUpButton *button=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
     button.bordered=NO;
     button.controlSize=NSControlSizeSmall;
     button.accessibilityLabel=label;

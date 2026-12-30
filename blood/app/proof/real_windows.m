@@ -50,6 +50,8 @@ static NSEvent *mouse(NSView *v,NSEventType type) {
 
 static void dismiss(NSPopUpButton *button,BOOL outside) {
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    NSResponder *writing=doc.firstResponder;
+    assert(writing && writing!=button);
     __block BOOL opened=NO,posted=NO,closed=NO;
     id begin=[center addObserverForName:NSMenuDidBeginTrackingNotification object:button.menu queue:nil
         usingBlock:^(NSNotification *note) {
@@ -66,9 +68,10 @@ static void dismiss(NSPopUpButton *button,BOOL outside) {
     id end=[center addObserverForName:NSMenuDidEndTrackingNotification object:button.menu queue:nil
         usingBlock:^(NSNotification *note) { closed=YES; }];
     [button mouseDown:mouse(button,NSEventTypeLeftMouseDown)];
+    // The next key goes on in the note, as after any menu on a Mac.
     [center removeObserver:begin];
     [center removeObserver:end];
-    assert(opened && posted && closed && doc.keyWindow && doc.firstResponder==button);
+    assert(opened && posted && closed && doc.keyWindow && doc.firstResponder==writing);
 }
 
 static void inspectSettings(void) {

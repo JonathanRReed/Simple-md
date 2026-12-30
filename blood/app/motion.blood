@@ -169,6 +169,9 @@ fn Glide.panel(mut g:Glide,size:f32,changed:bool,time:u64,enabled:bool) -> bool 
     g.tick(time,enabled)
 }
 
+// The renderer reads an empty clip as no clip at all.
+priv const NOWHERE: [f32; 4] = [-9.0,-9.0,1.0,1.0]
+
 // The page is laid out once, at its destination. Reveal the already shaped
 // runs through a moving clip. Never keep a departing document or text handle.
 priv fn panel_clip(clip:simd<f32,4>,side:bool,stacked:bool,edge:f32,limit:f32) -> simd<f32,4> {
@@ -183,6 +186,7 @@ priv fn panel_clip(clip:simd<f32,4>,side:bool,stacked:bool,edge:f32,limit:f32) -
         r[axis]=std.num.max(edge,r[axis])
         r[axis+2]=std.num.max(0.0,far-r[axis])
     }
+    if r[axis+2]<=0.0 { r=NOWHERE }
     std.simd.f32x4.from_array(r)
 }
 
@@ -203,7 +207,7 @@ fn Pane.panel_motion(mut p:Pane) {
                 // Hide the stationary divider until the reveal reaches it.
                 if (stacked && r[1]==limit-1.0 && r[3]==1.0 && r[2]==p.w) ||
                     (!stacked && !side && r[0]==limit && r[2]<=2.0 && r[3]>=height-1.0) {
-                    q.clip=std.simd.f32x4.from_array([-1.0,-1.0,0.0,0.0])
+                    q.clip=std.simd.f32x4.from_array(NOWHERE)
                 } else { q.clip=panel_clip(q.clip,side,stacked,edge,limit) }
             }
             for run in mut p.stage.runs { run.clip=panel_clip(run.clip,side,stacked,edge,limit) }
