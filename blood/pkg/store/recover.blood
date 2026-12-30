@@ -64,6 +64,8 @@ pub linear struct Draft {
     pub doc: text.Document
     pub rev: u64
     pub torn: bool
+    /// It says that its first text is what was read from the file, and nothing was written after that.
+    pub untouched: bool = false
     pub disk: Result<File, Problem>
     // For each time words were taken: the text the other program had read, and the page with the words.
     priv taken: Vec<(str, str)> = []
@@ -159,6 +161,23 @@ pub fn Draft.clear_saved(move d: Draft) needs { Disk } fails { Problem } {
     Disk.sync(folder(d.log))?
 }
 
+/// Nobody wrote anything in this draft and the file has a newer text, so there is nothing to choose.
+/// An empty or unreadable file can be half written. Then the draft can be the only copy.
+pub fn Draft.outdated(d: Draft) -> bool {
+    let .Ok(f) = d.disk else { return false }
+    d.untouched && !d.torn && !f.bytes.is_empty() && !f.bytes.contains(0) && std.bytes.is_valid_utf8(f.bytes)
+}
+
+/// Remove an outdated draft. The file is read again first.
+pub fn Draft.forget(move d: Draft) needs { Disk } fails { Problem } {
+    defer d.close()?
+    d.disk = try open(d.path)
+    if !d.outdated() { fail .Conflict(d.log.clone()) }
+    Disk.verify_name(d.lock, d.log)?
+    Disk.remove(d.log)?
+    Disk.sync(folder(d.log))?
+}
+
 priv fn bytes_fingerprint(bytes: [u8]) -> (u64, u64, u64) {
     let h1 = 14695981039346656037u64
     let h2 = 0x9e3779b97f4a7c15u64
@@ -239,6 +258,7 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let doc = text.Document.open(file.bytes.slice(32 + p, 32 + p + n), text.Options { literal_bom: literal }) catch { _ => fail .Corrupt }
     errdefer doc.close()
     at += 8
+    let untouched = !literal && !rescued && log.ends_with(OPENED) && at == b.len()
     let disk = try open(path)
     let now: Vec<u8> = if disk is .Ok(f) { f.bytes.clone() } else { [] }
     let taken: Vec<(str, str)> = []
@@ -281,7 +301,7 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     // Merging would take a leading U+FEFF that is text for the file's mark.
     if literal { taken.clear() }
     let like = if path == "" { "" } else if file.id.encrypted() { log.clone() } else if disk is .Ok(f) { secret(f) } else { "" }
-    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, taken: move taken, rescued, after, known, like, lock, log: log.clone() }
+    Draft { path, doc: move doc, rev, torn: at != b.len(), untouched, disk, taken: move taken, rescued, after, known, like, lock, log: log.clone() }
 }
 
 /// Transfer the reconstructed document and its undo history. Keep the recovery file until

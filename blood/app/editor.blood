@@ -939,6 +939,10 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
             if (try draft.clear_saved()) is .Err(_) { continue }
             continue
         }
+        if draft.outdated() {
+            let _ = try draft.forget()
+            continue
+        }
         if (try draft.close()) is .Err(_) { continue }
         let id = d.open_window(0)
         if d.pane_of(id, 0) is .Some(i) {

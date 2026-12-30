@@ -141,10 +141,12 @@ priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, 
     let shot = doc.snapshot()
     defer shot.close()
     let secret = if base is .Some(f) { store.secret(f) } else { "" }
-    let j = store.begin(dir, path, shot, secret) catch {
+    let begun = if base is .Some(f) { try store.begin_file(dir, f, shot, secret) } else { try store.begin(dir, path, shot, secret) }
+    let j = match move begun {
+        .Ok(log) => move log
         // Without a log the note can still be edited and saved. The status says so.
-        store.Problem.NotEncrypted => store.without(dir, shot)
-        e => { doc.close(); fail e }
+        .Err(.NotEncrypted) => store.without(dir, shot)
+        .Err(e) => { doc.close(); fail e }
     }
     let hint = if path != "" { path.clone() } else { syntax_name }
     let s = connect(move doc, move base, reading, io, move j, path, hint)?
