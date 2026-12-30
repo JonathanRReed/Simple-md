@@ -129,7 +129,11 @@ void sm_recent(const uint8_t *paths,size_t n,const uint8_t *labels,size_t count,
 }
 
 void sm_background(uint32_t hidden) {
-    if (!privateFind) [NSApp setActivationPolicy:hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+    if (privateFind) return;
+    // With no initial document the shell has not created NSApp yet.
+    // Its event pump must still service the menu bar and second launches.
+    if (!NSApp) [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
 }
 
 void sm_share(uint64_t host,const uint8_t *path,size_t length,float x,float y) {

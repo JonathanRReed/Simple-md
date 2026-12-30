@@ -112,6 +112,16 @@ __attribute__((visibility("hidden")))
 @property CGFloat tabRoom;
 @end
 
+@interface SmToolbarMenu : NSPopUpButton
+@end
+@implementation SmToolbarMenu
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)mouseDown:(NSEvent *)event {
+    [self.window makeFirstResponder:self];
+    [super mouseDown:event];
+}
+@end
+
 @implementation SmToolbar
 - (void)chooseMode:(SmModes *)sender {
     add(1,self.commands[sender.selectedSegment].intValue,host_of(self.window),nil);
@@ -120,13 +130,14 @@ __attribute__((visibility("hidden")))
     add(1,(int32_t)sender.tag,host_of(self.window),nil);
 }
 - (NSPopUpButton *)button:(NSString *)label commands:(NSArray<NSNumber *> *)commands {
-    NSPopUpButton *button=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    NSPopUpButton *button=[[SmToolbarMenu alloc] initWithFrame:NSZeroRect pullsDown:YES];
     button.bordered=NO;
     button.controlSize=NSControlSizeSmall;
     button.accessibilityLabel=label;
     button.menu.autoenablesItems=NO;
     [button addItemWithTitle:label];
     for (NSNumber *command in commands) {
+        if (!command.intValue) { [button.menu addItem:NSMenuItem.separatorItem]; continue; }
         NSMenuItem *base=find_item(NSApp.mainMenu,command.intValue);
         if (!base) continue;
         NSMenuItem *item=[button.menu addItemWithTitle:base.title action:@selector(choose:) keyEquivalent:@""];
@@ -161,7 +172,7 @@ __attribute__((visibility("hidden")))
     [self addSubview:_modes];
     _compact=[self button:@"Mode" commands:_commands];
     compactHeight=_compact.fittingSize.height;
-    _reading=[self button:@"Aa" commands:@[@8,@9,@48,@97]];
+    _reading=[self button:@"Aa" commands:@[@8,@9,@48,@97,@0,@47,@46]];
     _reading.accessibilityLabel=@"Reading Options";
     _folder=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"folder" accessibilityDescription:nil]
         target:self action:@selector(choose:)];
@@ -170,7 +181,7 @@ __attribute__((visibility("hidden")))
     _folder.toolTip=_folder.accessibilityLabel=@"Files in This Folder";
     _folder.hidden=YES;
     [self addSubview:_folder];
-    _layout=[self button:@"Layout" commands:@[@194,@92,@193]];
+    _layout=[self button:@"Layout" commands:@[@194,@92,@193,@0,@47,@46]];
     return self;
 }
 - (void)place:(CGFloat)width {
@@ -189,6 +200,10 @@ __attribute__((visibility("hidden")))
     set_hidden(_modes,compact);
     set_hidden(_compact,!compact);
     set_hidden(_reading,width<=514);
+    // At narrow widths Layout is the only toolbar menu besides Mode.
+    for (NSMenuItem *item in _layout.itemArray) {
+        if (item.isSeparatorItem || item.tag==46 || item.tag==47) item.hidden=!_reading.hidden;
+    }
     NSView *control=compact ? (NSView *)_compact : _modes;
     CGFloat ch=compact ? compactHeight : modesHeight;
     CGFloat size=icons ? 40 : compact ? (self.hasTabs ? 100 : 108) : NSWidth(_modes.frame);
