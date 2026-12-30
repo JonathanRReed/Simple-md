@@ -1,4 +1,5 @@
 #include "common.h"
+#include "../shared/original.h"
 #include <wincodec.h>
 #include <shlwapi.h>
 #include <wrl/client.h>
@@ -289,23 +290,30 @@ extern "C" u64 sm_encode_picture(const u8 *path, size_t n, float w, float h) {
         Picture image;
         if (data.empty() && !export_image(path,n,data)) return 0;
         if (!image.open(data)) return 0;
-        float scale = picture_scale(w,h,image.w,image.h,!image.drawing.ops.empty());
-        UINT width = std::max(1u, UINT(std::ceil(scale*image.w)));
-        UINT height = std::max(1u, UINT(std::ceil(scale*image.h)));
-        vector<u8> pixels(4ULL*width*height);
-        if (!image.pixels(width,height,pixels.data(),pixels.size())) return 0;
-        for (size_t i = 0; i < pixels.size(); i += 4) {
-            std::swap(pixels[i], pixels[i+2]);
-            if (pixels[i+3]) for (int j=0; j<3; ++j)
-                pixels[i+j] = std::min(255, pixels[i+j]*255/pixels[i+3]);
+        const char *kind=file.compare(0,4,L"web:") && image.drawing.ops.empty() ?
+            original_image(data.data(),data.size()) : nullptr;
+        vector<u8> png;
+        if (kind) png=std::move(data);
+        else {
+            float scale = picture_scale(w,h,image.w,image.h,!image.drawing.ops.empty());
+            UINT width = std::max(1u, UINT(std::ceil(scale*image.w)));
+            UINT height = std::max(1u, UINT(std::ceil(scale*image.h)));
+            vector<u8> pixels(4ULL*width*height);
+            if (!image.pixels(width,height,pixels.data(),pixels.size())) return 0;
+            for (size_t i = 0; i < pixels.size(); i += 4) {
+                std::swap(pixels[i], pixels[i+2]);
+                if (pixels[i+3]) for (int j=0; j<3; ++j)
+                    pixels[i+j] = std::min(255, pixels[i+j]*255/pixels[i+3]);
+            }
+            png = encode_png(pixels.data(),width,height,false);
         }
-        auto png = encode_png(pixels.data(),width,height,false);
         DWORD length = 0, flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
         if (png.empty() || !CryptBinaryToStringA(png.data(),png.size(),flags,nullptr,&length) || !length) return 0;
         string value(length,0);
         if (!CryptBinaryToStringA(png.data(),png.size(),flags,value.data(),&length)) return 0;
         value.resize(length);
         while (!value.empty() && !value.back()) value.pop_back();
+        if (kind) value=string("data:image/")+kind+";base64,"+value;
         cache.emplace(key,std::move(value));
     } else if (sm_output_proof()) fprintf(stderr,"reused raster\n");
     encoded = cache.at(key);

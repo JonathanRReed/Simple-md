@@ -27,6 +27,7 @@ uint64_t sm_region(uint8_t *out, size_t cap) {
 static GHashTable *pictures;
 #include "../shared/paper.h"
 #include "../shared/images.h"
+#include "../shared/original.h"
 static char *encoded;
 static bool fast_html;
 uint32_t sm_image_budget(uint32_t reset) {
@@ -39,7 +40,7 @@ uint32_t sm_image_budget(uint32_t reset) {
     }
     return !exceeded;
 }
-static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char **key) {
+static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char **key, GByteArray *original) {
     if (!(w > 0 && h > 0) || exceeded)
         return NULL;
     float size[2];
@@ -72,8 +73,11 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
     g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new();
     gdk_pixbuf_loader_set_size(loader, pw, ph);
     uint8_t buf[16384];
+    bool capture = original && !svg && (n<4 || memcmp(path,"web:",4));
     ssize_t got;
     while ((got = read(fd, buf, sizeof buf)) > 0 && gdk_pixbuf_loader_write(loader, buf, got, NULL)) {
+        if (capture && original->len+got<=25u*1024*1024) g_byte_array_append(original,buf,got);
+        else if (capture) { capture=false; g_byte_array_set_size(original,0); }
     }
     close(fd);
     if (!gdk_pixbuf_loader_close(loader, NULL) || got)
@@ -83,17 +87,24 @@ static GdkPixbuf *raster(const uint8_t *path, size_t n, float w, float h, char *
 }
 uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
     g_autofree char *key = NULL;
-    g_autoptr(GdkPixbuf) image = raster(path, n, w, h, &key);
+    g_autoptr(GByteArray) original=g_byte_array_new();
+    g_autoptr(GdkPixbuf) image = raster(path, n, w, h, &key, original);
     g_clear_pointer(&encoded, g_free);
     if (image) {
-        g_autofree char *png = NULL;
-        size_t len;
-        // Same freshly decoded pixels. The HTML writer can retry with
-        // the original compression if the larger stream exceeds its cap.
-        if (!gdk_pixbuf_save_to_buffer(image, &png, &len, "png", NULL,
-                                       "compression", fast_html ? "1" : "6", NULL))
-            return 0;
-        encoded = g_base64_encode((uint8_t *)png, len);
+        const char *kind=original_image(original->data,original->len);
+        if (kind) {
+            g_autofree char *body=g_base64_encode(original->data,original->len);
+            encoded=g_strdup_printf("data:image/%s;base64,%s",kind,body);
+        } else {
+            g_autofree char *png = NULL;
+            size_t len;
+            // Same freshly decoded pixels. The HTML writer can retry with
+            // the original compression if the larger stream exceeds its cap.
+            if (!gdk_pixbuf_save_to_buffer(image, &png, &len, "png", NULL,
+                                           "compression", fast_html ? "1" : "6", NULL))
+                return 0;
+            encoded = g_base64_encode((uint8_t *)png, len);
+        }
         if (key)
             g_hash_table_insert(pictures, g_strdup(key), g_strdup(encoded));
     } else if (key) {
@@ -272,7 +283,7 @@ void sm_pdf_chart(const uint8_t *data, size_t n, uint32_t pw, uint32_t ph, float
 }
 
 void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, float h) {
-    g_autoptr(GdkPixbuf) image = raster(path, n, w, h, NULL);
+    g_autoptr(GdkPixbuf) image = raster(path, n, w, h, NULL, NULL);
     if (!image)
         return;
     int pw = gdk_pixbuf_get_width(image), ph = gdk_pixbuf_get_height(image);

@@ -18,7 +18,8 @@ priv fn image_html(pics: [page.Pic], at: u32, alt: str) -> str needs { HtmlImage
         if pic.at != at { continue }
         let data = HtmlImages.png(pic.path,pic.w,pic.h)
         if data == "" { break }
-        return "<img alt=\"$label\" src=\"data:image/png;base64,$data\"/>"
+        let url=if data.starts_with("data:image/") { data.clone() } else { "data:image/png;base64,$data" }
+        return "<img alt=\"$label\" src=\"$url\"/>"
     }
     let caption=if label=="" { "Picture unavailable" } else { label }
     let empty = if label=="" { " data-empty-alt=\"\"" } else { "" }
