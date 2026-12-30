@@ -41,6 +41,10 @@ struct Motion {
     panel:Fade=Fade {}
     side:Fade=Fade {}
     split:Fade=Fade {}
+    side_size:Glide=Glide { ready:true }
+    split_size:Glide=Glide { ready:true }
+    bottom:f32=0.0
+    stacked:bool=false
     had_side:bool=false
     had_split:bool=false
 }
@@ -48,6 +52,7 @@ struct Motion {
 fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
     let time=p.motion.clock ?? now
     let enabled=if p.motion.clock.is_some() { !p.motion.reduce && allowed } else { allowed }
+    if p.motion.enabled && !enabled { p.dirty=true }
     p.motion.now=time
     p.motion.enabled=enabled
     if p.picker.kind==TAB_LIST {
@@ -77,14 +82,23 @@ fn Pane.animate(mut p:Pane,now:u64,allowed:bool) -> bool {
         p.motion.panel=Fade { start:time,duration:CLOSE_MS,leaving:true }
     }
     let side=p.outline.open || p.picker.docked
-    let split=p.editor.split || p.split.id!=0
+    let preview=p.editor.client!=0 && p.editor.split
+    let split=preview || p.split.id!=0
+    if split {
+        p.motion.stacked=p.stacked()
+        p.motion.bottom=p.down()+p.total_room()
+    }
+    let size=if !split { 0.0f32 } else if preview { p.preview_width() }
+        else if p.stacked() { p.second_height()+28.0 } else { p.w-p.second_x() }
+    if p.motion.side_size.panel(p.left(),side!=p.motion.had_side,time,enabled) { p.dirty=true }
+    if p.motion.split_size.panel(size,split!=p.motion.had_split,time,enabled) { p.dirty=true }
     if side!=p.motion.had_side {
         p.motion.had_side=side
-        p.motion.side=Fade { start:time,duration:PANEL_MS }
+        p.motion.side=Fade { start:time,duration:PANEL_MS,leaving:!side }
     }
     if split!=p.motion.had_split {
         p.motion.had_split=split
-        p.motion.split=Fade { start:time,duration:PANEL_MS }
+        p.motion.split=Fade { start:time,duration:PANEL_MS,leaving:!split }
     }
     if p.motion.panel.tick(time,enabled) { p.dirty=true }
     if p.motion.side.tick(time,enabled) { p.dirty=true }
@@ -141,5 +155,71 @@ fn Stage.disclosure(mut s:Stage,x:f32,y:f32,amount:f32,ink:u32) {
         let by=y-1.5*v+end*u
         s.strokes.push(ui.engine.stroke_inst(ax,ay,(ax+bx)/2.0,(ay+by)/2.0,bx,by,0.8,4.95,0.0,1.0,0.0,0.0,255,
             ui.engine.STROKE_LINE,ui.CAP_ROUND | ui.canvas.STROKE_OVERLAY,color(ink),s.opacity.to_f32()/255.0,ui.engine.NO_CLIP))
+    }
+}
+
+// Width of a side panel, or height for stacked panes. A manual resize
+// follows the pointer. Only a change in visibility starts a new glide.
+fn Glide.panel(mut g:Glide,size:f32,changed:bool,time:u64,enabled:bool) -> bool {
+    if !changed && g.target!=size {
+        g=Glide { current:size,target:size,ready:true }
+        return true
+    }
+    if changed { g.aim(size,time,PANEL_MS,enabled) }
+    g.tick(time,enabled)
+}
+
+// The page is laid out once, at its destination. Reveal the already shaped
+// runs through a moving clip. Never keep a departing document or text handle.
+priv fn panel_clip(clip:simd<f32,4>,side:bool,stacked:bool,edge:f32,limit:f32) -> simd<f32,4> {
+    let r=std.simd.f32x4.to_array(clip)
+    let axis=if stacked { 1u64 } else { 0u64 }
+    let far=r[axis]+r[axis+2]
+    if side {
+        if far>limit || r[axis+2]<=0.0 { return clip }
+        r[axis+2]=std.num.max(0.0,std.num.min(far,edge)-r[axis])
+    } else {
+        if r[axis]<limit || r[axis+2]<=0.0 { return clip }
+        r[axis]=std.num.max(edge,r[axis])
+        r[axis+2]=std.num.max(0.0,far-r[axis])
+    }
+    std.simd.f32x4.from_array(r)
+}
+
+fn Pane.panel_motion(mut p:Pane) {
+    if !p.motion.enabled || !p.ready || (p.picker.kind!=0 && !p.picker.docked) { return }
+    for side in [true,false] {
+        let g=if side { p.motion.side_size } else { p.motion.split_size }
+        if g.duration==0 { continue }
+        let stacked=!side && p.motion.stacked
+        let all=box(0.0,p.top,p.w,p.h-p.top)
+        let end=if stacked { p.motion.bottom } else { p.w }
+        let edge=if side { g.current } else { end-g.current }
+        let limit=if side { g.target } else { end-g.target }
+        if g.target>0.0 {
+            let height=p.room()
+            for q in mut p.stage.quads {
+                let r=std.simd.f32x4.to_array(q.rect)
+                // Hide the stationary divider until the reveal reaches it.
+                if (stacked && r[1]==limit-1.0 && r[3]==1.0 && r[2]==p.w) ||
+                    (!stacked && !side && r[0]==limit && r[2]<=2.0 && r[3]>=height-1.0) {
+                    q.clip=std.simd.f32x4.from_array([-1.0,-1.0,0.0,0.0])
+                } else { q.clip=panel_clip(q.clip,side,stacked,edge,limit) }
+            }
+            for run in mut p.stage.runs { run.clip=panel_clip(run.clip,side,stacked,edge,limit) }
+            for icon in mut p.stage.icons { icon.clip=panel_clip(icon.clip,side,stacked,edge,limit) }
+            for image in mut p.stage.images { image.clip=panel_clip(image.clip,side,stacked,edge,limit) }
+        } else {
+            // Only an inert frame leaves. A click or key already reaches
+            // the expanded page underneath.
+            let shade=if stacked { box(0.0,edge,p.w,g.current) }
+                else { box(if side { 0.0 } else { edge },p.top,g.current,all.h) }
+            p.stage.opacity=if side { p.motion.side.opacity } else { p.motion.split.opacity }
+            p.stage.quad(plain(shade,all,page.solid(frame_color(p.theme),255),0,0.0),true)
+        }
+        let rule=if stacked { box(0.0,edge-1.0,p.w,1.0) }
+            else { box(if side { edge-1.0 } else { edge },p.top,1.0,all.h) }
+        p.stage.quad(plain(rule,all,page.solid(p.theme.rule,255),0,0.0),true)
+        p.stage.opacity=255
     }
 }
