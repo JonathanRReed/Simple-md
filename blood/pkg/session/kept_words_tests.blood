@@ -12,6 +12,8 @@ priv struct Health {
     /// The app is killed after so many more disk steps.
     die: Option<u64> = .None
     dead: bool = false
+    /// Letting go of a file works and still reports an error, as on a network disk.
+    grumbles: bool = false
 }
 
 priv fn alive(state: std.sync.Shared<std.sync.Mutex<Health>>) fails { store.Problem } {
@@ -36,7 +38,11 @@ priv layer Ailing(state: std.sync.Shared<std.sync.Mutex<Health>>): store.Disk ne
     fn write(fd: i32, data: [u8]) fails { store.Problem } { alive(state)?; store.Disk.write(fd,data)? }
     fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { alive(state)?; store.Disk.metadata(fd,file)? }
     fn flush(fd: i32) fails { store.Problem } { alive(state)?; store.Disk.flush(fd)? }
-    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn close(fd: i32) fails { store.Problem } {
+        store.Disk.close(fd)?
+        let grumbles = std.sync.Shared.with_mutex(state) { mut h => h.grumbles }
+        if grumbles { fail .Io }
+    }
     fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
         alive(state)?
         let (busy, apart) = std.sync.Shared.with_mutex(state) { mut h => (h.busy, h.apart) }
@@ -582,5 +588,42 @@ test "a save that stops at any moment leaves the newest text for the next start"
         }
         assert finished && nameless > 0
         std.sys.Stdio.eprintln("moments without a name: $nameless")
+    }
+}
+
+/// The log is on the disk before a page may close. An error on letting go of it then takes nothing away,
+/// and nobody has the log any more to try again.
+test "an error on letting go of the recovery log does not keep the page open for good" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("last-close")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        put(path,"base\n")?
+        let state = std.sync.Shared.new_mutex(Health {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Ailing(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let queue = Pool.new()
+            defer queue.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            w.dispatch(queue,s)?
+            queue.finish()
+            queue.journal()?
+            let .Some(reply) = queue.next() else { assert false; return }
+            w.accept(move reply)?
+            assert s.rev() == w.durable()
+            std.sync.Shared.with_mutex(state) { mut h => h.grumbles = true }
+            let first = (try w.seal(s)) is .Ok(_)
+            std.sync.Shared.with_mutex(state) { mut h => h.grumbles = false }
+            // Without the fix this one said that the file is busy, and so did every later one.
+            assert first || (try w.seal(s)) is .Ok(_)
+            let draft = store.recover(s.log)?
+            defer draft.close()?
+            assert draft.doc.text().bytes(0,99) == std.bytes.of_str("mine base\n")
+        }
     }
 }

@@ -417,7 +417,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // The page had all of it already, so this is a save of the user whose answer got lost.
     let ours = bom is .None && (if s.base is .Some(old) { old.bytes != file.bytes } else { false })
     let old = std.mem.replace(mut s.base, .Some(move file))
-    if changed_on_disk { if move old is .Some(f) { s.remember(move f, ours, robbed is .Some(_), .Some(false)) } }
+    if changed_on_disk { if move old is .Some(f) { s.remember(move f, ours, robbed is .Some(_), .Some(s.answer)) } }
     if !s.asked.is_empty() { s.answered() }
     s.incoming = .None
     s.offer()
@@ -524,7 +524,8 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
     // This file can have the words again that were taken before.
     let next = std.mem.replace(mut s.incoming, .None)
     let old = std.mem.replace(mut s.base, move next)
-    if move old is .Some(known) { s.remember(move known, false, false, .Some(false)) }
+    if move old is .Some(known) { s.remember(move known, false, false, .Some(s.answer)) }
+    s.answer = !disk
     if !s.asked.is_empty() { s.answered() }
     move update
 }

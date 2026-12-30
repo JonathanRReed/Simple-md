@@ -182,6 +182,50 @@ priv fn shares(x: Hunk, y: Hunk) -> bool {
     false
 }
 
+/// The words of a line, without its marks.
+priv fn letters(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..=line.len() {
+        if i < line.len() {
+            let c = line.byte(i)
+            if c >= 128 || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { continue }
+        }
+        if i > start { out.push(line[start..i].clone()) }
+        start = i+1
+    }
+    out
+}
+
+/// A line stood there twice. Each side took out another copy, so both still have the line, and the
+/// result has it nowhere. A copy that was only changed, as a ticked task, keeps its words.
+priv fn loses(rows: [str], a: [Hunk], b: [Hunk], local: str, disk: str, out: str) -> bool {
+    let first = Map.new<str, u64>()
+    for h in a { for k in h.start..h.end { first.insert(bare(rows[k]), k) } }
+    // If all copies went, the second side took one that the first side left.
+    let both = Map.new<str, u64>()
+    for h in b { for k in h.start..h.end {
+        let line = bare(rows[k])
+        if (first.lookup(line) ?? k) != k && !letters(line).is_empty() { both.insert(line, k) }
+    } }
+    if both.is_empty() { return false }
+    let mine = positions(plain(lines(local)))
+    let theirs = positions(plain(lines(disk)))
+    let result = plain(lines(out))
+    let now = positions(result)
+    for line in both.keys() {
+        if !mine.contains(line) || !theirs.contains(line) || now.contains(line) { continue }
+        let want = letters(line)
+        let kept = for row in result {
+            let have = letters(row)
+            let all = for w in want { if !have.contains(w) { break false } } else { true }
+            if all { break true }
+        } else { false }
+        if !kept { return true }
+    }
+    false
+}
+
 pub fn merge(base: str, local: str, disk: str) -> Merge { joined(base, local, disk, false) }
 
 /// Like merge, but where both changed the same place, both texts stay: the disk's first.
@@ -258,6 +302,10 @@ priv fn joined(base: str, local: str, disk: str, both: bool) -> Merge {
     }
     if regions > 0 { return conflict(base, local, disk, regions) }
     for k in pos..rows.len() { out.push(rows[k]) }
+    if loses(rows, a, b, local, disk, out) {
+        if !both { return conflict(base, local, disk, 1) }
+        out = "${if bom { "\u{feff}" } else { "" }}${woven(disk, local, if disk.contains("\r\n") { "\r\n" } else { "\n" })}"
+    }
     .Clean(out)
 }
 

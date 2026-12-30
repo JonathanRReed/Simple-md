@@ -38,6 +38,8 @@ pub linear struct Session {
     priv earlier: Vec<Earlier> = []
     // Texts the open question was about before the file changed again.
     priv asked: Vec<store.File> = []
+    // The user kept their own version, and it is not saved yet. Until then the file can get any earlier words back.
+    priv answer: bool = false
     // The states right after an older version came back over the user's saved words.
     priv robbed: Vec<u64> = []
     // The recovery log can give those words back. A new log, for a new name or after an error, can't.

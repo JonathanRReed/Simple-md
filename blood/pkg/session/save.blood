@@ -382,7 +382,7 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, prior, .. } = move r
     // The file has this text now, but nobody could read it back. No text counts as saved until then.
     if error is .Some(_) && replaced is .Some(_) { s.doc.mark_saved(std.u64.MAX) }
-    if move replaced is .Some(f) { s.remember(move f, true) }
+    if move replaced is .Some(f) { s.remember(move f, true); s.answer = false }
     // The file was gone and is saved again under its name. Its old text can still come back.
     if move prior is .Some(f) { if f.path == target { s.remember(move f, true) } }
     s.base = move base

@@ -212,7 +212,8 @@ pub fn Workers.seal_revision(w: Workers, s: Session, discard: Option<u64>) needs
             fail e
         } }
     }
-    j.close()?
+    // The log is on the disk already, and its handle is gone even after an error. A second try has nothing left to close.
+    let _ = try j.close()
     w.finish()
     w.ended.store(true, .Release)
 }
@@ -221,7 +222,7 @@ pub fn Workers.seal_revision(w: Workers, s: Session, discard: Option<u64>) needs
 pub fn Workers.seal_retired(w: Workers, s: Session) needs { store.Disk } fails { store.Problem } {
     if s.destination.pending() { fail .Busy }
     let .Ok(j) = w.first.try_recv() else { fail .Busy }
-    j.close()?
+    let _ = try j.close()
     w.finish()
     w.ended.store(true, .Release)
 }
