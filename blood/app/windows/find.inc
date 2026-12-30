@@ -3,14 +3,14 @@ extern "C" u64 blood_ui_clipboard_read(u64,u8 *,u64);
 extern "C" u64 blood_ui_clipboard_write(u64,const u8 *,u64);
 static void find_changed(Surface &s,u64 host) {
     if (!s.find.replace) {
-        s.find.ready=false;
+        s.find.reset();
         post(1,76,host);
     }
     if (s.hwnd) InvalidateRect(s.hwnd,nullptr,FALSE);
 }
 extern "C" void sm_search(u64 host,u32 open) {
     if (auto s=surface(host)) {
-        if (!open) s->find={};
+        if (!open) { s->find.reset(); s->find={}; }
         s->find.open=open;
         s->find.all=true;
         s->find.replace=false;
@@ -26,53 +26,85 @@ extern "C" u32 sm_begin_search(u64 host,u64,u64) {
     auto s=surface(host);
     if (!s) return 0;
     auto &f=s->find;
-    f.source.clear();
-    f.hits.clear();
-    f.match=0;
-    f.ready=false;
-    f.issue=f.query.size()>2048?L"Too long":L"";
-    return f.issue.empty() && !f.query.empty();
+    f.reset();
+    if (f.query.size()>2048) f.issue=L"Too long";
+    else if (!f.query.empty()) {
+        f.scan=std::make_shared<FindJob>();
+        f.scan->query=f.query;
+        f.scan->exact=f.exact;
+    }
+    return f.scan!=nullptr;
+}
+
+// Keep the prefix across pieces, even when a match straddles a UTF-8 split.
+// Use the system case mapping for both the ASCII table and the wide fallback.
+static void scan_text(FindJob &job) {
+    Literal word;
+    wchar_t ascii[128];
+    for (int i=0;i<128;i++) ascii[i]=wchar_t(i);
+    if (!job.exact) {
+        CharLowerBuffW(ascii,128);
+        CharLowerBuffW(job.query.data(),job.query.size());
+    }
+    std::copy(job.query.begin(),job.query.end(),word.query);
+    literal_start(&word,job.query.size());
+    size_t at=0;
+    for (auto p=job.input.head;p;p=p->next) {
+        if (job.cancelled) return;
+        bool plain=std::all_of(p->data,p->data+p->size,[](unsigned char c){ return c<128; });
+        wstring text;
+        if (!plain) {
+            text=wide(p->data,p->size);
+            if (text.empty()) { job.issue=L"Search failed"; return; }
+            if (!job.exact) CharLowerBuffW(text.data(),text.size());
+        }
+        size_t n=plain?p->size:text.size();
+        for (size_t i=0;i<n;i++) {
+            if (!(i%16384) && job.cancelled) return;
+            ++at;
+            if (!literal_next(&word,plain?ascii[(unsigned char)p->data[i]]:text[i])) continue;
+            if (job.hits.size()>=200000) { job.issue=L"Limit reached"; return; }
+            job.hits.push_back(at-word.size);
+            job.hits.push_back(at);
+        }
+    }
+}
+static void run_find(std::shared_ptr<FindJob> job) {
+    try { scan_text(*job); }
+    catch (const std::bad_alloc &) { job->issue=L"Search failed"; }
+    free_input(&job->input);
+    if (!job->issue.empty()) job->hits.clear();
+    job->done=true;
 }
 extern "C" u32 sm_search_chunk(u64 host,const u8 *data,size_t n,u32 last) {
     auto s=surface(host);
-    if (!s || s->find.query.empty()) return 0;
+    if (!s || !s->find.scan) return 0;
     auto &f=s->find;
-    if (n) f.source.append((const char *)data,n);
-    if (!last) return 1;
-    auto text=wide(f.source.data(),f.source.size()),query=f.query;
-    string().swap(f.source);
-    if (!f.exact) {
-        CharLowerBuffW(text.data(),text.size());
-        CharLowerBuffW(query.data(),query.size());
+    if (copy_input(&f.scan->input,data,n,last)) {
+        if (!last) return 1;
+        try {
+            std::thread(run_find,f.scan).detach();
+            return 1;
+        } catch (const std::system_error &) {}
     }
-    // Prefix table keeps repeated text linear even for long, near-matching queries.
-    vector<size_t> prefix(query.size());
-    for (size_t i=1,k=0;i<query.size();i++) {
-        while (k && query[k]!=query[i]) k=prefix[k-1];
-        if (query[k]==query[i]) ++k;
-        prefix[i]=k;
-    }
-    for (size_t i=0,k=0;i<text.size();i++) {
-        while (k && query[k]!=text[i]) k=prefix[k-1];
-        if (query[k]==text[i]) ++k;
-        if (k!=query.size()) continue;
-        if (f.hits.size()>=200000) {
-            f.issue=L"Limit reached";
-            f.hits.clear();
-            break;
-        }
-        f.hits.push_back(i+1-k);
-        f.hits.push_back(i+1);
-        k=0;
-    }
-    f.ready=true;
+    f.reset();
+    f.issue=L"Search failed";
     if (s->hwnd) InvalidateRect(s->hwnd,nullptr,FALSE);
-    return 1;
+    return 0;
 }
 extern "C" u64 sm_matches(u64 host,u64 offset,u64 *out,size_t cap) {
     auto s=surface(host);
     if (!s) return 0;
-    auto &hits=s->find.hits;
+    auto &f=s->find;
+    if (f.scan) {
+        if (!f.scan->done) return UINT64_MAX;
+        f.hits=std::move(f.scan->hits);
+        f.issue=std::move(f.scan->issue);
+        f.scan.reset();
+        f.ready=true;
+        if (s->hwnd) InvalidateRect(s->hwnd,nullptr,FALSE);
+    }
+    auto &hits=f.hits;
     if (offset<hits.size()/2) std::copy_n(hits.data()+2*offset,std::min(cap,hits.size()-2*offset),out);
     return hits.size()/2;
 }
@@ -159,7 +191,7 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
         else if (y<top+32) {
             int tag=find_navigation(x-w);
             if (tag) command(host,tag);
-        } else if (x<w+54) { f.exact=!f.exact; post(1,76,host); }
+        } else if (x<w+54) { f.exact=!f.exact; f.reset(); post(1,76,host); }
         else command(host,x<w+148?77:78);
         return;
     }
@@ -171,7 +203,7 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
         c->text(20,row,w-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
     }
     auto count=std::to_wstring(f.match)+L" of "+std::to_wstring(f.hits.size()/2);
-    c->text(w,top,100,32,f.issue.empty()?count:f.issue,c->muted,true);
+    c->text(w,top,100,32,f.scan?L"Searching":f.issue.empty()?count:f.issue,c->muted,true);
     c->text(w,top+32,54,32,L"Aa",f.exact?c->accent:c->muted,true);
     c->text(w+54,top+32,94,32,L"Replace",c->ink,true);
     c->text(w+148,top+32,92,32,L"Replace all",c->ink,true);

@@ -3,14 +3,9 @@
 #include <cstdio>
 #include <cassert>
 using namespace std;
+#include "../windows/find_panel.h"
 struct Surface {
-    struct {
-        bool open, replace, all, ready, exact;
-        wstring query, replacement, issue;
-        string source;
-        vector<u64> hits;
-        int match;
-    } find;
+    FindPanel find;
     HWND hwnd;
     int w, scale, zen;
     unsigned back,ink;

@@ -111,6 +111,7 @@ int main() {
     assert(sm_search_chunk(1,(const u8 *)text.data(),5,0));
     assert(sm_search_chunk(1,(const u8 *)text.data()+5,text.size()-5,1));
     u64 pairs[4];
+    while (sm_matches(1,0,pairs,4)==UINT64_MAX) Sleep(1);
     assert(sm_search_ready(1) && sm_matches(1,0,pairs,4)==2);
     assert(pairs[0]==4 && pairs[1]==8 && pairs[2]==9 && pairs[3]==13);
     find_key(s,1,VK_TAB,0);

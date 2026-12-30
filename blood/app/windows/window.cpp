@@ -8,14 +8,7 @@
 #include <cstdio>
 
 #include "../shared/controls.h"
-struct FindPanel {
-    bool open=false, replace=false, all=false, ready=false, exact=false;
-    wstring query, replacement;
-    string source;
-    vector<u64> hits;
-    int match=0;
-    wstring issue;
-};
+#include "find_panel.h"
 struct Voice {
     A11yNode node;
     wstring label;
