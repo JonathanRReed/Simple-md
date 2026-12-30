@@ -86,6 +86,9 @@ int main(void) {
         assert(preferences.window != docWindow);
         assert([preferences.window.title isEqual:@"Settings"]);
         NSWindow *firstWindow = preferences.window;
+        assert(NSEqualSizes(firstWindow.minSize, NSMakeSize(440,480)));
+        assert(NSWidth(firstWindow.frame)==540);
+        assert(NSHeight(firstWindow.frame)==MIN(720,NSHeight(NSScreen.mainScreen.visibleFrame)));
 
         // CFG-138: Reuse one Settings window; disable minimize, maximize, full screen.
         assert((firstWindow.styleMask & NSWindowStyleMaskMiniaturizable) == 0);
@@ -139,7 +142,10 @@ int main(void) {
             NSControl *ctl = preferences.fields[idx.integerValue];
             assert(!ctl.enabled);
             NSInteger before = settingValue(ctl);
+            int sent=eventCount;
             [ctl performClick:nil];
+            [ctl sendAction:ctl.action to:ctl.target];
+            assert(eventCount==sent);
             assert(settingValue(ctl) == before);
         }
         v[3] = 0; // Leave GitHub style -> re-enabled and original values intact

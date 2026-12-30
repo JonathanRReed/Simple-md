@@ -107,8 +107,19 @@ static double stepperMax(NSInteger i) {
 @end
 
 @interface SmSections : NSSegmentedControl
+@property BOOL highContrast;
 @end
 @implementation SmSections
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    if (!_highContrast || self.selectedSegment<0) return;
+    CGFloat width=NSWidth(self.bounds)/self.segmentCount;
+    NSRect segment=NSMakeRect(self.selectedSegment*width,0,width,NSHeight(self.bounds));
+    NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(segment,2,2) xRadius:5 yRadius:5];
+    ring.lineWidth=2;
+    [NSColor.labelColor setStroke];
+    [ring stroke];
+}
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)keyDown:(NSEvent *)event {
     NSInteger selected = self.selectedSegment;
@@ -139,6 +150,7 @@ static BOOL holdFonts;
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
+@property NSLayoutConstraint *minimumBodyHeight;
 @property NSButton *disclosure;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
@@ -190,6 +202,7 @@ static void refitGeneral(void) {
     [self fitControls];
 }
 - (void)change:(NSControl *)sender {
+    if (!sender.enabled) return;
     NSString *name=nil;
     if (sender.tag==10 || sender.tag==18 || sender.tag==19) {
         name=((NSPopUpButton *)sender).titleOfSelectedItem;
@@ -206,6 +219,11 @@ static void refitGeneral(void) {
     NSRect frame=_window.frame;
     NSRect screen=(_window.screen ?: NSScreen.mainScreen).visibleFrame;
     CGFloat chrome=NSHeight(frame)-NSHeight(_window.contentView.bounds);
+    // Size the whole window, including its title bar. Keep General at
+    // launch height and grow it by the disclosed config controls.
+    CGFloat minimum=_groups.firstObject.hidden ? 480 : 720;
+    if (!_groups.firstObject.hidden && !_more.hidden) minimum+=ceil(_more.fittingSize.height);
+    _minimumBodyHeight.constant=MAX(0,minimum-warning-chrome);
     CGFloat height=MIN(NSHeight(screen),ceil([scroll.documentView fittingSize].height+warning+chrome));
     if (height>chrome && fabs(height-NSHeight(frame))>=0.5) {
         frame.origin.y=MAX(NSMinY(screen),NSMaxY(frame)-height);
@@ -282,7 +300,8 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Settings";
     _window.releasedWhenClosed = NO;
-    _window.contentMinSize = NSMakeSize(440,160);
+    CGFloat chrome=NSHeight(_window.frame)-NSHeight(_window.contentView.bounds);
+    _window.contentMinSize = NSMakeSize(440,480-chrome);
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenNone;
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     [_window standardWindowButton:NSWindowZoomButton].enabled = NO;
@@ -318,6 +337,8 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
     [_window.contentView addSubview:scroll];
     scroll.documentView = body;
     body.translatesAutoresizingMaskIntoConstraints = NO;
+    _minimumBodyHeight=[body.heightAnchor constraintGreaterThanOrEqualToConstant:0];
+    _minimumBodyHeight.active=YES;
     [body.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor].active = YES;
     [body.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor].active = YES;
     [body.centerXAnchor constraintEqualToAnchor:scroll.contentView.centerXAnchor].active = YES;
@@ -495,6 +516,8 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         BOOL dark=v[0]==0 ? sm_dark() : v[0]==2;
         const uint32_t *theme=colors+3*(dark ? 4+v[2] : v[1]);
         p.window.appearance=[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        p.sections.highContrast=(dark ? v[2] : v[1])==3 || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
+        p.sections.needsDisplay=YES;
         p.window.backgroundColor=tabColor(theme[0]);
         p.notice.textColor=tabColor(theme[1]);
         p.values[@4].stringValue=[NSString stringWithFormat:@"%u px",10+v[4]];
