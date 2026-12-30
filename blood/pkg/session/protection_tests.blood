@@ -582,7 +582,7 @@ test "plain error messages never leak system codes or paths and cover every fail
     let problems: Vec<store.Problem> = [
         .Missing, .ReadOnly, .Full, .Occupied, .Unsupported, .CrossDevice,
         .Cancelled, .DraftLimit, .Busy, .NotRegular, .TooLarge, .InvalidPath,
-        .Encoding, .Corrupt, .Sequence, .Conflict("/private/secret/note.md"), .Io
+        .Encoding, .Corrupt, .Sequence, .Conflict("/private/secret/note.md"), .NotEncrypted, .Io
     ]
     for p in problems {
         let msg = reason(p)

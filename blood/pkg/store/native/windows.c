@@ -2,6 +2,8 @@
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <winioctl.h>
+#include <winefs.h>
 #include <bcrypt.h>
 #include <aclapi.h>
 #include <sddl.h>
@@ -442,6 +444,9 @@ static int handle_to_utf8_path(HANDLE h, wchar_t hint_drive, char *out, size_t c
     return 0;
 }
 
+// Tells save.blood that Windows itself encrypts this file (EFS). Above every permission bit.
+#define SMD_ENCRYPTED 0x10000
+
 static int identify_handle(HANDLE h, Identity *id, DWORD *attrs_out) {
     BY_HANDLE_FILE_INFORMATION info;
     memset(&info, 0, sizeof info);
@@ -460,6 +465,7 @@ static int identify_handle(HANDLE h, Identity *id, DWORD *attrs_out) {
     id->changed = changed;
     id->created = (int64_t)ft_u64(info.ftCreationTime);
     id->mode = (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) ? 0444 : 0644;
+    if (info.dwFileAttributes & FILE_ATTRIBUTE_ENCRYPTED) id->mode |= SMD_ENCRYPTED;
     id->links = (uint64_t)info.nNumberOfLinks;
     id->writable = 0;
     if (attrs_out) *attrs_out = info.dwFileAttributes;
@@ -807,6 +813,50 @@ static int copy_streams(const wchar_t *src_path, HANDLE dst_h, char *names, size
     return rc;
 }
 
+static void slot_set(int fd, HANDLE h) {
+    AcquireSRWLockExclusive(&slot_lock);
+    slots[fd].h = h;
+    ReleaseSRWLockExclusive(&slot_lock);
+}
+
+// Encrypt the still empty new file for everyone who can read the note. Windows does that only while
+// nobody has the file open, so it is closed and opened again. In between, and after a failure, the
+// slot holds an event: closing it works, writing text to it doesn't.
+static int encrypt_like(const wchar_t *src_path, int fd, HANDLE *dst_h) {
+    BY_HANDLE_FILE_INFORMATION was, now;
+    wchar_t path[32768];
+    if (!GetFileInformationByHandle(*dst_h, &was)) return win_error(GetLastError());
+    if (was.dwFileAttributes & FILE_ATTRIBUTE_ENCRYPTED) return 0;
+    if (was.nFileSizeHigh || was.nFileSizeLow) return -12;
+    size_t len = handle_final_wide_path(*dst_h, path, 32768);
+    if (!len) return -8;
+    const wchar_t *dst_path = len - 4 < 240 ? path + 4 : path;
+    HANDLE closed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!closed) return win_error(GetLastError());
+    slot_set(fd, closed);
+    CloseHandle(*dst_h);
+    *dst_h = closed;
+    DWORD e = DuplicateEncryptionInfoFile(src_path, dst_path, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (e != ERROR_SUCCESS) {
+        int rc = win_error(e);
+        return rc == -1 || rc == -3 || rc == -6 ? rc : -12;
+    }
+    HANDLE h = CreateFileW(dst_path,
+                           GENERIC_READ | GENERIC_WRITE | WRITE_DAC | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return win_error(GetLastError());
+    int rc = lock_journal_handle(h);
+    if (!rc && (!GetFileInformationByHandle(h, &now) || now.dwVolumeSerialNumber != was.dwVolumeSerialNumber ||
+                now.nFileIndexHigh != was.nFileIndexHigh || now.nFileIndexLow != was.nFileIndexLow)) rc = -6;
+    if (!rc && !(now.dwFileAttributes & FILE_ATTRIBUTE_ENCRYPTED)) rc = -12;
+    if (rc) { CloseHandle(h); return rc; }
+    slot_set(fd, h);
+    CloseHandle(closed);
+    *dst_h = h;
+    return 0;
+}
+
 int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap) {
     wchar_t wpath[32768];
     if (!to_wide_path(s, n, wpath, 32768, 0) || !cap) return -8;
@@ -844,6 +894,15 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
         }
     }
     if (!same(*expected, st)) goto done;
+    if (src_attrs & FILE_ATTRIBUTE_ENCRYPTED) {
+        rc = encrypt_like(wpath, fd, &dst_h);
+        if (rc < 0) goto done;
+    } else if (src_attrs & FILE_ATTRIBUTE_COMPRESSED) {
+        // Only about space, so a refusal doesn't matter.
+        USHORT format = COMPRESSION_FORMAT_DEFAULT;
+        DWORD got = 0;
+        DeviceIoControl(dst_h, FSCTL_SET_COMPRESSION, &format, sizeof format, NULL, 0, &got, NULL);
+    }
 
     names[0] = 0;
     rc = copy_streams(wpath, dst_h, names, cap);

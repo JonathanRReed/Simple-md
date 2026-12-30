@@ -17,6 +17,7 @@ pub enum Problem {
     TooLarge
     InvalidPath
     Encoding
+    NotEncrypted
     Corrupt
     Sequence
     Conflict(str)

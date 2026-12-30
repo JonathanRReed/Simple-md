@@ -41,6 +41,7 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
         8 => fail .InvalidPath
         10 => fail .CrossDevice
         11 => fail .DraftLimit
+        12 => fail .NotEncrypted
         _ => fail .Io
     }
 }

@@ -19,6 +19,7 @@ extern int smd_close(int fd);
 extern int smd_create(const char *s, size_t n);
 extern int smd_write(int fd, const char *data, size_t len);
 extern int smd_flush(int fd);
+extern int smd_last_error(void);
 extern int smd_remove(const char *s, size_t n);
 extern int smd_elsewhere(const char *s, size_t n, const Identity *id);
 extern int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op);
@@ -152,6 +153,72 @@ static int test_ntfs_metadata_inheritance_and_ads(void) {
     DeleteFileW(src_w);
     RemoveDirectoryW(dir);
     if (!failed) printf("PASS ntfs_metadata_inheritance_and_ads\n");
+    return failed;
+}
+
+static DWORD attributes(const wchar_t *path) {
+    DWORD a = GetFileAttributesW(path);
+    return a == INVALID_FILE_ATTRIBUTES ? 0 : a;
+}
+
+// The new version of a note that Windows encrypts: encrypted while it is still empty, and refused in every other case.
+static int test_encrypted_note(void) {
+    if (running_under_wine()) {
+        printf("SKIP encrypted_note (Wine)\n");
+        return 0;
+    }
+    wchar_t tmp[MAX_PATH], wsrc[MAX_PATH], wdst[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp), w = 0;
+    if (!n || n >= MAX_PATH) return 1;
+    unsigned long long tag = smd_nonce();
+    swprintf(wsrc, MAX_PATH, L"%lssmd-efs-%016llx.md", tmp, tag);
+    swprintf(wdst, MAX_PATH, L"%lssmd-efs-%016llx.new", tmp, tag);
+    HANDLE sh = CreateFileW(wsrc, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (sh == INVALID_HANDLE_VALUE) return 1;
+    WriteFile(sh, "secret", 6, &w, NULL);
+    CloseHandle(sh);
+    BOOL encrypted = EncryptFileW(wsrc);
+    DWORD e = GetLastError();
+    if (!encrypted || !(attributes(wsrc) & FILE_ATTRIBUTE_ENCRYPTED)) {
+        DeleteFileW(wsrc);
+        printf("UNPROVEN encrypted_note: this Windows can't encrypt a file here (error %lu)\n", encrypted ? 0 : e);
+        return 0;
+    }
+    char src[1024], dst[1024], target[4096], lost[4096];
+    WideCharToMultiByte(CP_UTF8, 0, wsrc, -1, src, sizeof src, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, wdst, -1, dst, sizeof dst, NULL, NULL);
+    for (int i = 0; src[i]; i++) if (src[i] == '\\') src[i] = '/';
+    for (int i = 0; dst[i]; i++) if (dst[i] == '\\') dst[i] = '/';
+    Identity id;
+    int rfd = smd_reader(src, strlen(src), 1, &id, target, sizeof target);
+    int failed = rfd < 0;
+    if (rfd >= 0) smd_close(rfd);
+
+    // 0: as a save does it. 1: text is already in the file. 2: another program has the new file open.
+    for (int way = 0; way < 3 && !failed; way++) {
+        HANDLE other = INVALID_HANDLE_VALUE;
+        int fd = smd_create(dst, strlen(dst));
+        if (fd < 0) { failed = 1; break; }
+        if (way == 1) smd_write(fd, "bare", 4);
+        if (way == 2) other = CreateFileW(wdst, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          NULL, OPEN_EXISTING, 0, NULL);
+        int rc = smd_metadata(fd, src, strlen(src), &id, lost, sizeof lost);
+        DWORD native = (DWORD)smd_last_error();
+        int is = (attributes(wdst) & FILE_ATTRIBUTE_ENCRYPTED) != 0;
+        int wrote = way == 1 ? -1 : smd_write(fd, "secret two", 10);
+        printf("encrypted_note way %d: metadata %d (Windows error %lu), encrypted %d, write %d\n", way, rc, native, is, wrote);
+        if (way == 0) failed = rc != 0 || !is || wrote != 0;
+        if (way == 1) failed = rc != -12;
+        // Windows may allow it. If it doesn't, no text can follow.
+        if (way == 2) failed = rc < 0 ? wrote == 0 : !is;
+        if (other != INVALID_HANDLE_VALUE) CloseHandle(other);
+        smd_close(fd);
+        if (smd_remove(dst, strlen(dst)) != 0) failed = 1;
+    }
+    DeleteFileW(wdst);
+    DeleteFileW(wsrc);
+    if (failed) fprintf(stderr, "FAIL encrypted_note\n");
+    else printf("PASS encrypted_note\n");
     return failed;
 }
 
@@ -691,6 +758,7 @@ int main(int argc, char **argv) {
     failed += test_reader_direct_flag();
     failed += test_private_dir_preserves_owner_access();
     failed += test_ntfs_metadata_inheritance_and_ads();
+    failed += test_encrypted_note();
     failed += test_folder_lock_mutex_and_abandoned();
     failed += test_git_ignores_cwd_and_note_folder();
     return failed ? 1 : 0;

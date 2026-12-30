@@ -13,6 +13,7 @@ Tests:
 6. Paths over 260 characters (extended \\\\?\\ paths).
 7. Names that differ only in case (standard NTFS and per-dir case-sensitive NTFS).
 8. Renaming the parent folder while the note is open.
+9. A note that Windows encrypts or compresses stays that way, also in a folder that forbids encryption.
 """
 
 import ctypes
@@ -37,6 +38,8 @@ INHERITED_ACE = 0x10
 ACL_SIZE_INFO = 2
 FILE_ATTRIBUTE_HIDDEN = 0x2
 FILE_ATTRIBUTE_READONLY = 0x1
+FILE_ATTRIBUTE_COMPRESSED = 0x800
+FILE_ATTRIBUTE_ENCRYPTED = 0x4000
 
 advapi32.GetNamedSecurityInfoW.argtypes = [
     wintypes.LPCWSTR,
@@ -472,6 +475,75 @@ def test_folder_renamed_while_open(exe: Path):
     print("PASS Parent folder renamed while note is open", flush=True)
 
 
+def attributes(path: Path) -> int:
+    attrs = kernel32.GetFileAttributesW(str(path))
+    assert attrs != -1 and attrs != 0xFFFFFFFF, path
+    return attrs
+
+
+def test_encrypted_and_compressed(exe: Path) -> bool:
+    """False if this Windows can't encrypt a file. Then nothing here is proven about encryption."""
+    print("=== 9. Notes That Windows Encrypts or Compresses ===", flush=True)
+    edit = "menu 51\ntype new-\nmenu 52\nsay\nmenu 7\nquit?\n"
+
+    def saves(root: Path, note: Path, text: bytes):
+        rc, log = drive_app(exe, root, f"open {note}\n{edit}")
+        assert rc == 0, log
+        assert note.read_bytes() == b"new-" + text, (note.read_bytes(), log)
+        left = [x.name for x in note.parent.iterdir() if "simplemd-" in x.name]
+        assert not left, left
+
+    with tempfile.TemporaryDirectory(prefix="smd-efs-") as td:
+        root = Path(td).resolve()
+        plain = root / "plain.md"
+        plain.write_bytes(b"plain")
+        saves(root, plain, b"plain")
+        assert not attributes(plain) & (FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_COMPRESSED)
+
+        small = root / "small.md"
+        small.write_bytes(b"small")
+        subprocess.run(["compact", "/c", str(small)], capture_output=True)
+        if attributes(small) & FILE_ATTRIBUTE_COMPRESSED:
+            saves(root, small, b"small")
+            assert attributes(small) & FILE_ATTRIBUTE_COMPRESSED, hex(attributes(small))
+            print("  PASS a compressed note stays compressed", flush=True)
+        else:
+            print("  UNPROVEN compression: compact could not compress a file here", flush=True)
+
+        note = root / "secret.md"
+        note.write_bytes(b"secret")
+        with open(f"{note}:simplemd.meta", "wb") as f:
+            f.write(b"extra")
+        out = subprocess.run(["cipher", "/e", str(note)], capture_output=True)
+        if not attributes(note) & FILE_ATTRIBUTE_ENCRYPTED:
+            print(f"  UNPROVEN encryption: cipher could not encrypt a file here ({out.returncode}): "
+                  f"{(out.stdout + out.stderr).decode(errors='replace').strip()}", flush=True)
+            return False
+        saves(root, note, b"secret")
+        assert attributes(note) & FILE_ATTRIBUTE_ENCRYPTED, f"the save removed the encryption: {attributes(note):#x}"
+        assert Path(f"{note}:simplemd.meta").read_bytes() == b"extra"
+        print("  PASS an encrypted note stays encrypted", flush=True)
+
+        # Windows may refuse here. Either way the note stays encrypted and whole, and nothing is left beside it.
+        closed = root / "forbids"
+        closed.mkdir()
+        kept = closed / "kept.md"
+        kept.write_bytes(b"secret")
+        subprocess.run(["cipher", "/e", str(kept)], capture_output=True)
+        assert attributes(kept) & FILE_ATTRIBUTE_ENCRYPTED
+        advapi32.EncryptionDisable.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
+        assert advapi32.EncryptionDisable(str(closed), True), ctypes.get_last_error()
+        rc, log = drive_app(exe, root, f"open {kept}\nmenu 51\ntype new-\nmenu 52\nmenu 7\nsay\n")
+        assert rc == 0, log
+        text = kept.read_bytes()
+        assert text == b"new-secret" or (text == b"secret" and "could not encrypt" in log), (text, log)
+        assert attributes(kept) & FILE_ATTRIBUTE_ENCRYPTED, hex(attributes(kept))
+        left = [x.name for x in closed.iterdir() if "simplemd-" in x.name]
+        assert not left, left
+        print(f"  PASS in a folder that forbids encryption: {'saved encrypted' if text == b'new-secret' else 'refused, note unchanged'}", flush=True)
+    return True
+
+
 def main():
     exe = Path(sys.argv[1]).resolve()
     native_exe = Path(sys.argv[2]).resolve()
@@ -485,7 +557,9 @@ def main():
     test_long_path_over_260(exe)
     test_case_differing_names(exe)
     test_folder_renamed_while_open(exe)
-    print("ALL 8 REAL WINDOWS NTFS SAVING PROOFS PASSED", flush=True)
+    encrypted = test_encrypted_and_compressed(exe)
+    print("ALL 9 REAL WINDOWS NTFS SAVING PROOFS PASSED" if encrypted else
+          "8 REAL WINDOWS NTFS SAVING PROOFS PASSED, ENCRYPTION UNPROVEN: this Windows can't encrypt", flush=True)
 
 
 if __name__ == "__main__":
