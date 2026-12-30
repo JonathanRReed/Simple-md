@@ -39,3 +39,24 @@ test "a new creation time alone is no warning where no program can keep it" {
     assert worth_telling(store.Notice { birth_time_lost:true }) == (std.os.target_os() != 0u8)
     assert worth_telling(store.Notice { birth_time_lost:true,mode_changed:true })
 }
+
+test "the missing recovery copy is told while words are unsaved, and hides nothing else" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("no-copy-line")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        std.sys.write_text("$root/note.md","base")?
+        let w = session.Workers.new()
+        defer w.close()?
+        let s = session.open("$root/log",.Some(store.open("$root/note.md")?),false,w)?
+        defer s.close()
+        s.log_error = .Some(.NotEncrypted)
+        assert status(s,w,1) == "Saved"
+        let _ = s.insert("mine ",.Typing,2)?
+        assert status(s,w,3) == session.NO_COPY
+        s.failure = .Some(.NotEncrypted)
+        assert status(s,w,3).starts_with(session.reason(.NotEncrypted))
+        s.missing = true
+        assert status(s,w,3).starts_with("File missing")
+    }
+}
