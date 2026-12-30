@@ -4,7 +4,20 @@ priv fn record_line(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut ou
     let a = skip(d,0)
     let n = d.len()
     let b = peek(d,a)
-    if lang == DIFF {
+    if lang == BIBTEX {
+        // Identify the entry and its field names. Braced values may include
+        // arbitrary TeX and embedded quotes. Don't carry a quote into the next field.
+        if b==37 { put(mut out,base,0,n,.Comment); return }
+        let entry=b==64
+        let end=if entry { a+1 } else { a }
+        while end<n && (alpha(d[end]) || digit(d[end]) || d[end]==45) { end+=1 }
+        let eq=skip(d,end)
+        if entry || (end>a && peek(d,eq)==61) {
+            put(mut out,base,0,a,.Space)
+            put(mut out,base,a,end,if entry { .Keyword } else { .Type })
+            put(mut out,base,end,n,.Plain)
+        } else { put(mut out,base,0,n,.Plain) }
+    } else if lang == DIFF {
         let role = if b == 43 { Role.Inserted } else if b == 45 { Role.Deleted } else if b == 64 { Role.Heading } else { Role.Plain }
         put(mut out,base,0,n,role)
     } else if lang == CSV {
