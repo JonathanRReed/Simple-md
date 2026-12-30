@@ -122,7 +122,7 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
         s.clear()
         if job.caret is .Some(at) {
             live.close()
-            live = p.focus(tree, doc.text(), std.num.min(at, doc.text().len()))
+            live = p.live_focus(tree, doc.text(), std.num.min(at, doc.text().len()))
             p.paint_live(live, true, mut s.seen)
         } else { p.paint(mut s.seen) }
         let back = page.Quad { at: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, clip: page.Rect { x: 0.0, y: 0.0, w: job.width, h: job.height }, fill: page.solid(p.theme.back, 255), edge: 0, line: 0.0, radii: [0.0, 0.0, 0.0, 0.0] }

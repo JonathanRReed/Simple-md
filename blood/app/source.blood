@@ -38,7 +38,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             p.page.picked = .Some((p.page.display_place(sel.anchor), p.page.display_place(head)))
             while !p.page.settle(s.tree(), s.text()) {}
             p.editor.preview.close()
-            p.editor.preview = p.page.focus(s.tree(), s.text(), head)
+            p.editor.preview = p.page.live_focus(s.tree(), s.text(), head)
             let margin: f32=if p.editor.search && sel.anchor!=head { 64.0 } else { 0.0 }
             if p.editor.reveal && (!p.editor.preview.found || p.editor.preview.y < margin ||
                 p.editor.preview.y + p.editor.preview.height > p.room() - 24.0 - margin) {
@@ -46,7 +46,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
                 p.page.go(s.tree(), s.text(), display, p.room() * 0.45)
                 while !p.page.settle(s.tree(), s.text()) {}
                 p.editor.preview.close()
-                p.editor.preview = p.page.focus(s.tree(), s.text(), head)
+                p.editor.preview = p.page.live_focus(s.tree(), s.text(), head)
             }
             p.editor.source.top = p.page.source_of(p.page.reading().0)
         }
@@ -55,6 +55,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
         if p.editor.live {
             s.place.top = p.page.source_of(p.page.reading().0)
             let l: view page.Live = p.editor.preview
+            p.editor.source.link_rows(p.page,s.text(),l,p.editor.column)
             p.editor.geometry.clear()
             c.rows = [ui.MacRow { stops: [s.text().utf16_at(s.place.selection.head)], xs: [l.caret+p.left()], y: p.down() + l.y, h: l.height }]
         } else {

@@ -3,6 +3,7 @@ namespace page
 /// A visual row owns no text. Its paragraph stays alive until the next layout.
 @derive(Copy)
 pub struct SourceRow {
+    priv vertical: Option<u64> = .None
     pub advance: f32 = 0.0
     pub generation: u64
     pub id: u32
@@ -53,6 +54,7 @@ pub fn SourceRow.caret(r: SourceRow, at: u64) -> f32 needs { Shaper } {
 }
 
 pub fn SourceRow.hit(r: SourceRow, x: f32) -> u64 needs { Shaper } {
+    if r.vertical is .Some(at) { return at }
     if r.id == 0 { return r.from }
     std.num.clamp(r.origin + Shaper.at(r.id, r.line, x - r.x).to_u64(), r.from, r.to)
 }
@@ -224,3 +226,42 @@ pub fn Source.scroll(mut s: Source, by: i32) {
     s.top = s.rows[i.to_u64()].from
 }
 pub fn Source.new() -> Source { Source {} }
+
+/// Arrow keys use Source.rows even in Live Preview. Substitute the
+/// paragraph's visual rows, or just the active cell. Keep the stop at
+/// the preferred column, never a handle owned by a disposable layout.
+pub fn Source.link_rows(mut s: Source,p: Page,c: text.Content,l: Live,column: Option<f32>) needs { Shaper } {
+    if !l.found || p.revealed is .None { return }
+    let entry=p.index.holding(p.display_place(l.at))
+    let k=p.slot(entry.i)
+    if k>=p.blocks.len() || p.blocks[k].i!=entry.i { return }
+    let b:view Block=p.blocks[k]
+    let shown:view Shown=b.laid.shown
+    let pos=shown.place_of(l.at)
+    let id=0u32
+    for r in b.laid.rows { if r.from<=pos && pos<=r.to { id=r.text } }
+    if id==0 { return }
+    let rows: Vec<SourceRow>=[]
+    let x=column ?? l.caret
+    for i in 0..b.laid.rows.len() {
+        let r=b.laid.rows[i]
+        if r.text!=id || shown.first_real(r) is .None { continue }
+        let left=p.left+r.x-p.shift_of(b,r.area)
+        let at=std.num.clamp(r.origin+Shaper.at(id,r.line,x-left),r.from,r.to)
+        // The break belongs to the following line.
+        if at==r.to && at>r.from && i+1<b.laid.rows.len() && b.laid.rows[i+1].text==id {
+            at-=1
+            while at>r.from && shown.text.view_of()[at.to_u64()]&192==128 { at-=1 }
+        }
+        let from=shown.source_of(r.from,false)
+        rows.push(SourceRow { from,to:shown.source_of(r.to,true),number:c.point_at(from).line,
+            vertical:.Some(shown.source_of(at,at==r.to)),x:l.caret,y:r.top,id:0,line:r.line,origin:from,generation:0 })
+    }
+    if rows.is_empty() { return }
+    let first=rows[0].number
+    let last=rows[rows.len()-1].number
+    let old=std.mem.take(mut s.rows)
+    for row in old { if row.number<first { s.rows.push(row) } }
+    s.rows.append_copy(rows)
+    for row in old { if row.number>last { s.rows.push(row) } }
+}
