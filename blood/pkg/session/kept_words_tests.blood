@@ -448,3 +448,54 @@ test "every word typed and not given up is in the file, in a draft or on the pag
         assert sum.rescues*4 > rounds && sum.deaths*20 > rounds && sum.quits*2 > rounds
     }
 }
+
+/// Where two files can't be swapped, as on Windows, the note has no name for a moment. The old and
+/// the new text then stand beside it, and the recovery log has the newest one.
+test "a save that stops at any moment leaves the newest text for the next start" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let mine = "top\nmy words\n\nend\n"
+        let nameless = 0u64
+        let finished = false
+        for n in 0u64..60 {
+            let td = std.r#test.TempDir.with_prefix("stopped-save")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            put(path,old)?
+            let state = std.sync.Shared.new_mutex(Health { apart: true })
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Ailing(state) } {
+                let w = Workers.new()
+                defer w.close()?
+                let queue = Pool.new()
+                defer queue.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.apply(.Edit { changes: store.changes(old,mine), kind: .Other, after: .None },1)?
+                flushed(mut s,w,queue)?
+                assert s.save(w,2,"")
+                std.sync.Shared.with_mutex(state) { mut h => h.die = .Some(n) }
+                let _ = try work(mut s,w,queue,3,9)
+                let died = std.sync.Shared.with_mutex(state) { mut h => let d = h.dead; h.dead = false; h.die = .None; d }
+                if !died { finished = true }
+                w.finish()
+                w.drain()?
+            }
+            let logs = store.drafts("$root/log")?
+            assert logs.len() == 1
+            let draft = store.recover(logs[0])?
+            defer draft.close()?
+            assert draft.path == path && draft.doc.text().bytes(0,99) == std.bytes.of_str(mine)
+            if look(path) is .Some(text) { assert text == old || text == mine }
+            else {
+                nameless += 1
+                let beside: Vec<str> = []
+                for entry in std.sys.Fs.list(root)? { if entry.name.starts_with("simplemd-") { beside.push(std.sys.Fs.read_text("$root/${entry.name}")?) } }
+                assert beside.len() == 2 && beside.contains(old) && beside.contains(mine)
+            }
+        }
+        assert finished && nameless > 0
+        std.sys.Stdio.eprintln("moments without a name: $nameless")
+    }
+}
