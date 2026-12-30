@@ -14,6 +14,7 @@ struct Editor {
     allow_autosave: bool = false
     waiting: bool = false
     busy_checked: bool = false
+    conflict_read: bool = false
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
@@ -718,6 +719,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.editor.closing = true
             return 5
         }
+        // The save met another program's text. Read it once, so that the question can show both versions.
+        let met = if s.failure is .Some(e) { e is .Conflict(_) && s.incoming is .None && !s.missing && !s.failed_destination() } else { false }
+        if met && (s.checking || (!p.editor.conflict_read && s.check_disk(io))) {
+            p.editor.conflict_read = true
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        }
+        p.editor.conflict_read = false
         if s.failure is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !s.safe_without_log()) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
             p.closing = false
             let quitting = o.quitting
