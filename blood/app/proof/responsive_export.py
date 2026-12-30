@@ -44,6 +44,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(images(s))==2 and ' 320w' in s and ' 640w' in s and 'sizes="320px"' in s
     s=export('![Day](day.png#gh-light-mode-only)\n\n![Night](night.png#gh-dark-mode-only)')
     assert sorted(images(s))==sorted([png(11),png(33)]) and "@media" in s
+    # A dark picture needs a dark page behind it. Paper stays light.
+    dark=s.split("@media screen and (prefers-color-scheme:dark){",1)[1].split("</style>",1)[0]
+    assert ".night{display:inline}" in dark and re.search(r"body\{[^}]*color-scheme:dark;background:#1[0-9a-f]{5};color:#e",dark), dark
     (root/"private.png").write_bytes(png(55))
     (folder/"alias.png").symlink_to(root/"private.png")
     (folder/"marked.png").write_bytes(png(66,chunk(b"tEXt",b"Comment\0PRIVATE")))
