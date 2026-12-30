@@ -131,6 +131,8 @@ static int mods() {
     return (GetKeyState(VK_CONTROL) < 0 ? 1 : 0) | (GetKeyState(VK_SHIFT) < 0 ? 2 : 0) |
            (GetKeyState(VK_MENU) < 0 ? 4 : 0);
 }
+// While the app is busy, Windows can put repeats of a held key in one message.
+static int presses(LPARAM lp) { return std::max(1, int(LOWORD(lp))); }
 static void paint(Surface &s, HDC dc) {
     // A menu or resize can change the client dimensions between submission
     // and WM_PAINT. Keep the completed frame visible until its replacement.
@@ -285,7 +287,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (key == UI_KEY_END) key = UI_KEY_DOWN;
         }
         if (key) {
-            event(s, 7, m, key);
+            for (int i = 0; i < presses(lp); i++) event(s, 7, m, key);
             return 0;
         }
         break;
@@ -305,8 +307,10 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         s.high = 0;
         if (s.settings) return 0;
-        if (s.find.open) { find_character(s,host,ch); return 0; }
-        event(s, 8, mods() & 2, 0, ch);
+        for (int i = 0; i < presses(lp); i++) {
+            if (s.find.open) find_character(s,host,ch);
+            else event(s, 8, mods() & 2, 0, ch);
+        }
         return 0;
     }
     case WM_RBUTTONDOWN:
