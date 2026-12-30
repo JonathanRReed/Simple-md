@@ -410,8 +410,11 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
         [row addArrangedSubview:field];
         if (i<=3 || i==8 || i==13 || i==29) {
             NSLayoutConstraint *width=[field.widthAnchor constraintEqualToAnchor:row.widthAnchor multiplier:0.70];
-            width.priority=NSLayoutPriorityDefaultHigh;
+            // Below the priority of the window's own size, or the choices
+            // push the window wider than its frame.
+            width.priority=NSLayoutPriorityDragThatCannotResizeWindow-10;
             width.active=YES;
+            [field setContentCompressionResistancePriority:width.priority forOrientation:NSLayoutConstraintOrientationHorizontal];
         }
         [group addArrangedSubview:row];
         [row.widthAnchor constraintEqualToAnchor:body.widthAnchor constant:-48].active = YES;

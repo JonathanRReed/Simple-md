@@ -403,6 +403,8 @@ struct Renderer final : IDWriteTextRenderer {
     Text *text = nullptr;
     bool paper=false, direct=false;
     float base = 0, scale = 1;
+    // Where the target starts on the page, in pixels.
+    LONG left = 0, up = 0;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         *out = nullptr;
         if (id != IID_IUnknown && id != __uuidof(IDWriteTextRenderer) && id != __uuidof(IDWritePixelSnapping))
@@ -451,7 +453,7 @@ struct Renderer final : IDWriteTextRenderer {
         if (run->glyphAdvances)
             physical.glyphAdvances = advances.data();
         physical.glyphOffsets = offsets.data();
-        return bitmap->DrawGlyphRun(x * scale, y * scale, mode, &physical, params,
+        return bitmap->DrawGlyphRun(x * scale - left, y * scale - up, mode, &physical, params,
                                     RGB(c >> 24, c >> 16, c >> 8), nullptr);
     }
     HRESULT STDMETHODCALLTYPE DrawUnderline(void *, float, float, const DWRITE_UNDERLINE *,
@@ -474,7 +476,7 @@ struct Spare {
     int w = 0, h = 0;
     ~Spare() { if (bitmap) bitmap->Release(); }
 };
-static Spare spare;
+static Spare spare, scratch;
 // The map is local to the UI thread. Each window releases its target on
 // resize or close. A nested export still obtains a separate print surface.
 static auto &targets() {
@@ -537,21 +539,59 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
     auto t = lookup(id);
     if (!r || !t || line >= t->bases.size())
         return;
-    // GDI drew a line in full when its clip lay wholly outside the bitmap.
-    if (w <= 0 || h <= 0 || l + w <= 0 || top + h <= 0)
+    const Line &row = t->lines[line];
+    SIZE size{};
+    r->bitmap->GetSize(&size);
+    auto across = [&](float v) { return LONG(std::clamp(v * r->scale, 0.f, float(size.cx))); };
+    auto down = [&](float v) { return LONG(std::clamp(v * r->scale, 0.f, float(size.cy))); };
+    RECT box{across(l), down(top), across(l + w), down(top + h)};
+    // Slanted and stacked glyphs may reach past the line's own box.
+    float pad = row.up + row.down;
+    RECT ink{across(x + std::min(0.f, row.x) - pad), down(y - row.up - pad),
+             across(x + std::max(0.f, row.x) + row.width + pad), down(y + row.down + pad)};
+    bool cut = ink.left < box.left || ink.top < box.top || ink.right > box.right || ink.bottom > box.bottom;
+    if (t->slices[line] >= 0) {
+        box.left = std::max(box.left, across(x));
+        box.right = std::min(box.right, across(x + row.width));
+        x -= t->slices[line];
+        cut = true;
+    }
+    box = {std::max(box.left, ink.left), std::max(box.top, ink.top),
+           std::min(box.right, ink.right), std::min(box.bottom, ink.bottom)};
+    if (box.left >= box.right || box.top >= box.bottom)
         return;
     r->text = t;
     r->base = y;
-    HDC dc = r->bitmap->GetMemoryDC();
-    int saved = SaveDC(dc);
-    IntersectClipRect(dc, l * r->scale, top * r->scale, (l + w) * r->scale, (top + h) * r->scale);
-    if (t->slices[line]>=0) {
-        IntersectClipRect(dc,LONG(x*r->scale),LONG(top*r->scale),
-                          LONG((x+t->lines[line].width)*r->scale),LONG((top+h)*r->scale));
-        x-=t->slices[line];
+    // The bitmap target does not promise to follow the clip of its DC. A line
+    // that reaches past its clip is drawn beside the page and only the part
+    // inside is copied back.
+    int bw = box.right - box.left, bh = box.bottom - box.top;
+    if (cut && (!scratch.bitmap || scratch.w < bw || scratch.h < bh)) {
+        int nw = std::max(bw, scratch.w), nh = std::max(bh, scratch.h);
+        IDWriteBitmapRenderTarget *larger = nullptr;
+        if (FAILED(interop->CreateBitmapRenderTarget(nullptr, nw, nh, &larger)))
+            return;
+        larger->SetPixelsPerDip(1);
+        if (scratch.bitmap) scratch.bitmap->Release();
+        scratch.bitmap = larger;
+        scratch.w = nw;
+        scratch.h = nh;
+    }
+    auto page = r->bitmap;
+    if (cut) {
+        BitBlt(scratch.bitmap->GetMemoryDC(), 0, 0, bw, bh, page->GetMemoryDC(), box.left, box.top, SRCCOPY);
+        GdiFlush();
+        r->bitmap = scratch.bitmap;
+        r->left = box.left;
+        r->up = box.top;
     }
     t->layout->Draw(nullptr, r, x, y - t->bases[line]);
-    RestoreDC(dc, saved);
+    if (cut) {
+        r->bitmap = page;
+        r->left = r->up = 0;
+        BitBlt(page->GetMemoryDC(), box.left, box.top, bw, bh, scratch.bitmap->GetMemoryDC(), 0, 0, SRCCOPY);
+        GdiFlush();
+    }
 }
 extern "C" void end_text(void *context, int w, int h, u8 *pixels) {
     auto r = static_cast<Renderer *>(context);

@@ -191,6 +191,39 @@ int main(void) {
             assert(events[beforeCount].value == (uint64_t)(start + (NSInteger)step.increment));
         }
 
+        // CFG-135: With scroll bars that always take room, every section still fits
+        // the smallest and the first width. The window must not grow to its controls.
+        if ([firstWindow isKindOfClass:NSWindow.class]) {
+            scroll.scrollerStyle=NSScrollerStyleLegacy;
+            for (NSNumber *wide in @[@440,@540]) for (NSInteger section=0;section<4;section++) {
+                preferences.sections.selectedSegment=section;
+                [preferences selectSection:preferences.sections];
+                NSRect frame=firstWindow.frame;
+                frame.size.width=wide.doubleValue;
+                [firstWindow setFrame:frame display:NO];
+                [firstWindow layoutIfNeeded];
+                [firstWindow updateConstraintsIfNeeded];
+                NSRect all=[scroll.contentView convertRect:scroll.contentView.bounds toView:nil];
+                fprintf(stderr,"section %ld at %s: window %.1f controls %.1f\n",(long)section,wide.stringValue.UTF8String,
+                    NSWidth(firstWindow.frame),NSWidth(all));
+                assert(NSWidth(firstWindow.frame)==wide.doubleValue && NSWidth(all)<wide.doubleValue);
+                for (NSView *field in preferences.fields) {
+                    if (field.hiddenOrHasHiddenAncestor) continue;
+                    NSRect r=[field convertRect:field.bounds toView:nil];
+                    assert(NSMinX(r)>=NSMinX(all)+20 && NSMaxX(r)<=NSMaxX(all)-20);
+                    NSView *label=((NSStackView *)field.superview).arrangedSubviews.firstObject;
+                    assert(NSMaxX([label convertRect:label.bounds toView:nil])<=NSMinX(r));
+                }
+                if (getenv("SETTINGS_SHOTS")) {
+                    NSView *v=firstWindow.contentView;
+                    NSBitmapImageRep *image=[v bitmapImageRepForCachingDisplayInRect:v.bounds];
+                    [v cacheDisplayInRect:v.bounds toBitmapImageRep:image];
+                    [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:
+                        [NSString stringWithFormat:@"%s/%@-%ld.png",getenv("SETTINGS_SHOTS"),wide,(long)section] atomically:YES];
+                }
+            }
+        }
+
         // CFG-137: Config path, Open Config File, Reveal in Finder, open failure, default app refresh & registration failure.
         preferences.sections.selectedSegment = 0;
         [preferences selectSection:preferences.sections];

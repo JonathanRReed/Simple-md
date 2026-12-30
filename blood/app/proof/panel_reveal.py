@@ -7,6 +7,7 @@ import tempfile
 from PIL import Image
 
 assert os.environ["MAC_SLOT_HELD"]
+kept=Path("build/windows-proofs").resolve()
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp).resolve()
     note=root/"Harbor.md"
@@ -23,6 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,timeout=20,capture_output=True,text=True)
         assert not run.returncode,run.stderr[-500:]
         a,b=(Image.open(p).convert("RGB") for p in (moving,done))
+        if kept.is_dir(): a.save(kept/f"reveal-{name}.png")
         w,h=a.size
         scale=w/860
         left=1-(1-50/200)**3

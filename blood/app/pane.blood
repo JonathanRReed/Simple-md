@@ -17,6 +17,9 @@ fn Paper.syntax(p: Paper) -> view markdown.Tree from { p } {
 pub struct Pane {
     source_view: Option<SourceView> = .None
     folder_button:bool=false
+    /// What the toolbar was last told about editing. The check that ends after
+    /// a note opens changes it without a redraw.
+    toolbar_edits:bool=false
     import_offer:str=""
     offer:Offer=.Hidden
     motion:Motion=Motion {}
