@@ -99,11 +99,16 @@ priv fn unit_commands() -> Vec<math.tex.Macro> {
 fn formula_document(source: str,size: f32,accent_height: f32) -> Option<math.tex.MathDoc> {
     if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
     let units=source.contains("\\qty") || source.contains("\\SI") || source.contains("\\unit") || source.contains("\\si{")
-    let doc: math.tex.MathDoc=if units || source.contains("\\newcommand") || source.contains("\\renewcommand") {
+    let operator=source.contains("\\mathop")
+    let input=if units || operator || source.contains("\\newcommand") || source.contains("\\renewcommand") {
         let defs: Vec<math.tex.Macro>=if units { unit_commands() } else { [] }
-        let expanded=formula_macros(source,defs) ?? { return .None }
-        math.tex.parse(expanded) catch { math.tex.ParseError => { return .None } }
-    } else { math.tex.parse(source) catch { math.tex.ParseError => { return .None } } }
+        if operator {
+            defs.push(math.tex.Macro { name:"mathop",arity:1,body:"\\operatorname*{\\mathnormal{#1}}" })
+        }
+        formula_macros(source,defs) ?? { return .None }
+    } else { source.clone() }
+    let normalized=formula_notation(input,size) ?? { return .None }
+    let doc=math.tex.parse(normalized) catch { math.tex.ParseError => { return .None } }
     for gap in doc.row_gaps {
         let unit: f32=match gap.unit {
             .Point => 1.0
