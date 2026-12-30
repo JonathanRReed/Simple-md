@@ -160,6 +160,15 @@ def exercise(path,second,config,log):
     assert read.getpixel((round(24*scale),round(height*.65*scale)))[0]>160
     source=mode(3,"02-source")
     changed(read,source,3000)
+    if win and scale in (1,1.5):
+        key("ctrl","f")
+        ui.type_text("ferry")
+        time.sleep(.4)
+        search=picture("02-source-find")
+        # Require the editor toolbar to change even if the caret or selection moves.
+        top=(0,round(32*scale),source.width,round(72*scale))
+        changed(source.crop(top),search.crop(top),500)
+        key("Escape")
     key("ctrl","Home")
     ui.type_text("draft")
     time.sleep(.24)
