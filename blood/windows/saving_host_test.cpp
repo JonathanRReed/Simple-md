@@ -202,5 +202,62 @@ int main() {
     }
     RemoveDirectoryW(sym_dir.c_str());
 
+    // 7. A program that keeps the note open and writes on is followed after its first change, also by the next watcher.
+    //    A note that was parked under a dotted name is heard when it comes back, and other notes are not.
+    wstring open_dir = wstring(root_w) + L"_open";
+    wstring open_f = open_dir + L"\\note.md", parked_f = open_dir + L"\\.parked.md", back_f = open_dir + L"\\renamed.md";
+    CreateDirectoryW(open_dir.c_str(), nullptr);
+    string utf_open = utf8(drive_name(open_f).data(), drive_name(open_f).size());
+    auto heard = [&](int wait_ms) {
+        for (int i = 0; i < wait_ms / 10 && InterlockedCompareExchange(&posted_events, 0, 0) == 0; i++) Sleep(10);
+        return InterlockedExchange(&posted_events, 0) != 0;
+    };
+    auto check = [&](bool ok, const char *what) {
+        fprintf(ok ? stdout : stderr, "%s %s\n", ok ? "PASS" : "FAIL", what);
+        failed += !ok;
+    };
+    HANDLE of = CreateFileW(open_f.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (of == INVALID_HANDLE_VALUE) return 1;
+    WriteFile(of, "one\n", 4, &wrote, nullptr);
+    CloseHandle(of);
+    sm_watch(5, (const u8 *)utf_open.data(), utf_open.size());
+    Sleep(300);
+    InterlockedExchange(&posted_events, 0);
+    of = CreateFileW(open_f.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    check(of != INVALID_HANDLE_VALUE && heard(1000), "a rewrite is heard when it begins");
+    bool each = true;
+    for (int i = 0; i < 6; i++) {
+        WriteFile(of, "more\n", 5, &wrote, nullptr);
+        each = heard(400) && each;
+        Sleep(20);
+    }
+    check(each, "every part of an open rewrite is heard");
+    sm_watch(5, (const u8 *)utf_open.data(), utf_open.size());
+    Sleep(1000);
+    InterlockedExchange(&posted_events, 0);
+    WriteFile(of, "after a rest\n", 13, &wrote, nullptr);
+    check(heard(1000), "a writer that rested for a second is heard by the next watcher");
+    CloseHandle(of);
+    Sleep(400);
+    InterlockedExchange(&posted_events, 0);
+    check(MoveFileW(open_f.c_str(), parked_f.c_str()) && heard(1000), "a parked note is heard");
+    sm_watch(5, (const u8 *)utf_open.data(), utf_open.size());
+    Sleep(300);
+    InterlockedExchange(&posted_events, 0);
+    check(MoveFileW(parked_f.c_str(), back_f.c_str()) && heard(1000), "a parked note that comes back under another name is heard");
+    sm_unwatch(5);
+    string utf_back = utf8(drive_name(back_f).data(), drive_name(back_f).size());
+    sm_watch(5, (const u8 *)utf_back.data(), utf_back.size());
+    Sleep(300);
+    InterlockedExchange(&posted_events, 0);
+    of = CreateFileW(parked_f.c_str(), GENERIC_WRITE, 7, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (of != INVALID_HANDLE_VALUE) CloseHandle(of);
+    check(!heard(400), "another file in the folder is not heard while the note is there");
+    sm_unwatch(5);
+    DeleteFileW(parked_f.c_str());
+    DeleteFileW(back_f.c_str());
+    DeleteFileW(open_f.c_str());
+    RemoveDirectoryW(open_dir.c_str());
+
     return failed ? 1 : 0;
 }

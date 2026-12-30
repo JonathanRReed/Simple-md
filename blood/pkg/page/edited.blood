@@ -285,8 +285,12 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
         part.old.to>stop || part.now.to+e.gone!=part.old.to+e.added { return false }
     let shift=tree.options.mdx && p.facts.components.can_shift(here,now,part.now.to)
     if tree.options.mdx && !shift {
-        if !p.facts.components.plain_edit(here.from,e.at) || e.added!=1 || e.gone!=0 ||
-            !word_position(now,here.from,e,p.facts.components.markup_end==0) { return false }
+        let c:view Components=p.facts.components
+        let plain=c.markup_end==0
+        // A letter can leave a word only where no component, reference or note depends on its place.
+        let removed=e.gone==1 && e.added==0 && plain && c.declarations_end==0 && !has_far(p.facts) && p.facts.links.is_empty()
+        if (!removed && (e.added!=1 || e.gone!=0)) || !c.plain_edit(here.from,e.at) ||
+            !word_position(now,here.from,e,plain) { return false }
     }
     // A note body also has a visible copy at the end of the page.
     let copy=p.index.count

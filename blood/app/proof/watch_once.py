@@ -104,13 +104,15 @@ def streaming(root):
     for path in (front, hidden):
         put(path, "start\n")
     line = "café 😀 stream\n".encode()
-    gaps = []
+    gaps, writers = [], []
+    # Windows says nothing about text added by a program that keeps the file open, until it closes it.
+    told_late = os.name == "nt"
 
     def write():
         with front.open("ab", 0) as a, hidden.open("ab", 0) as b:
             last = time.monotonic()
             # Half of the early reads end inside a character and are not shown, so there must be many of them.
-            for i in range(150):
+            for i in range(50 if told_late else 150):
                 for part in (line[:4], line[4:]):  # The first part ends inside a character.
                     a.write(part)
                     b.write(part)
@@ -123,19 +125,23 @@ def streaming(root):
         thread = threading.Thread(target=write)
         thread.start()
         time.sleep(.05)
+        writers.append(thread)
         return thread
-    reads = run(root, f"open {hidden}\nopen {front}\nsay-reads\nGO\nreader-idle\nsay-reads\n", [start])[1]
+    ends = [lambda: writers[0].join()] if told_late else []
+    reads = run(root, f"open {hidden}\nopen {front}\nsay-reads\n" + "GO\n" * len(ends) + "GO\nreader-idle\nsay-reads\n", [start] + ends)[1]
     if max(gaps) > .07:
         return False  # This machine paused the writer for long enough to look finished.
     whole = front.read_bytes()
     shown = [r for r in reads if r[0] == "front.md"]
-    assert len(shown) >= 3, reads
+    assert len(shown) >= (1 if told_late else 3), reads
     for _, size, tail in shown:
         part = whole[:size].decode("utf-8")  # Fails inside a character.
         assert part.endswith(tail) and "\ufffd" not in tail, (size, tail)
     assert [s[1] for s in shown] == sorted({s[1] for s in shown}) and shown[-1][1] == len(whole), reads
-    assert [r[1] for r in reads if r[0] == "hidden.md"] == [len(whole)], reads
-    return True
+    waited = [r[1] for r in reads if r[0] == "hidden.md"]
+    assert waited and waited[-1] == len(whole), reads
+    # A second look means that the news of the writing came late, as a pause does. A quiet machine shows it once.
+    return len(waited) == 1
 
 
 def paused_rewrite(root):

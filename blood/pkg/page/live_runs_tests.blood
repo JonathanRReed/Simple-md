@@ -244,3 +244,102 @@ test "Source keeps the measured neighbor while deleting beside a Markdown footno
         assert anew(mut p,next,doc.text())==anew(mut fresh,full,doc.text())
     }
 }
+
+// Every kind of edit at every kind of place, in Markdown and MDX, with footnote names that repeat or lack a partner.
+fn every_edit(start: u64,rounds: u64) needs { std.sys.Host } fails { text.Refused } {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    let notes=["Boats[^a] and trains[^b] go.\n","Again[^a] the boats.\n","[^a]: Left *bank* words.\n","[^b]: Right words[^a].\n",
+        "[^a]: Twice named words.\n","Nobody[^c] knows words.\n","> Quoted[^b] words.\n","- item[^a] words\n","[^b]: Long words\n    and more words.\n","[^d]: No words refer here.\n"]
+    let forms=run_forms()
+    let seed=start
+    let local=0u64
+    let steps=0u64
+    provide { Even(state) } {
+        for round in 0..rounds {
+            let mdx=round%2==0
+            let raw=""
+            for _ in 0u64..9 {
+                raw.push(if next_pick(mut seed,3)==0 { notes[next_pick(mut seed,notes.len())].clone() } else { forms[next_pick(mut seed,forms.len())].clone() })
+                raw.push("\n")
+            }
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,if mdx { markdown.Options.for_path("test.mdx") } else { markdown.Options.github() })
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let at=0u64
+            let left=0u64
+            let trail=""
+            for step in 0u64..40 {
+                let len=doc.text().len()
+                if len<20 { break }
+                if left==0 {
+                    at=next_pick(mut seed,len-1)+1
+                    left=next_pick(mut seed,6)+1
+                    let rest=std.text.from_utf8_lossy(doc.text().bytes(at,len))
+                    let aim=["words","words","[^","]:"][next_pick(mut seed,4)]
+                    if (try rest.find(aim)) is .Ok(next) { at=std.num.min(at+next+next_pick(mut seed,5),len-1) }
+                }
+                left-=1
+                let kind=next_pick(mut seed,12)
+                let from=std.num.min(at,len)
+                while from>0 && from<len && doc.text().bytes(from,from+1)[0]&0xC0==0x80 { from-=1 }
+                let to=from
+                let add=""
+                if kind<5 { add=["t","a","b","7"," "][kind].clone() }
+                else if kind==5 { add=["\n","\n\n","[^a]","]","*","`","<","é"][next_pick(mut seed,8)].clone() }
+                else if kind<9 {
+                    to=std.num.min(from+1+next_pick(mut seed,if kind==8 { 14 } else { 3 }),len)
+                    while to<len && doc.text().bytes(to,to+1)[0]&0xC0==0x80 { to+=1 }
+                }
+                let delta=if kind==9 || kind==10 { match doc.undo() { .Some(u) => u.delta, .None => { continue } } }
+                    else if kind==11 { match doc.redo() { .Some(u) => u.delta, .None => { continue } } }
+                    else { doc.replace(from,to,add)? }
+                if kind<9 { at=from+add.len() }
+                trail.push(" $kind:$from-$to'$add'")
+                let made=p.made
+                let (after,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,after).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                steps+=1
+                if p.made-made<=2 { local+=1 }
+                let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.expand_components()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                let same=entries(p.index)==entries(fresh.index) && p.tag_names(doc.text())==fresh.tag_names(doc.text()) && p.facts.order==fresh.facts.order
+                for i in 1u64..5 { if p.mention_of(i)!=fresh.mention_of(i) || p.note_at(i)!=fresh.note_at(i) { same=false } }
+                let a=anew(mut p,tree,doc.text())
+                let b=anew(mut fresh,full,doc.text())
+                if same && a==b {
+                    for block in p.blocks {
+                        let e=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                        if portrait(block)!=portrait(e) { same=false; std.sys.Stdio.eprintln("KEPT ${block.i}\n${portrait(block)}\n${portrait(e)}") }
+                        e.laid.drop()
+                    }
+                }
+                if !same || a!=b {
+                    std.sys.Stdio.eprintln("seed $start round $round mdx $mdx step $step trail$trail made ${p.made-made} order ${p.facts.order==fresh.facts.order}\nA $a\n=====B $b\n=====\n${std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))}\n--")
+                    assert false
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("local $local of $steps")
+    assert local*4>steps
+}
+
+test "Every kind of edit leaves the page a fresh one gives, one" { provide { std.sys.Host } {
+    let seed=std.num.parse_u64(std.sys.Env.var("EDITS_SEED") ?? "11") ?? 11
+    every_edit(seed,std.num.parse_u64(std.sys.Env.var("EDITS_ROUNDS") ?? "30") ?? 30)?
+} }
+
+test "Every kind of edit leaves the page a fresh one gives, two" { provide { std.sys.Host } { every_edit(4099,30)? } }

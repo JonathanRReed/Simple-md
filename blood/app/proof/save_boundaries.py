@@ -27,7 +27,8 @@ def install(stage):
         if what == "benchmark-picker"''')
     # The only simulated UI decision is explicit discard or revert.
     patch("app/editor.blood"," || o.headless { continue }\n            if Mac.close_choice(s.path,1) != 2"," { continue }\n            if !o.headless && Mac.close_choice(s.path,1) != 2")
-    patch("app/editor.blood","if o.headless_close_choices.is_empty() { return 0 }","if o.headless_close_choices.is_empty() { return 2 }")
+    answer = 'match o.close_word() { "save" => 1, "discard" => 2, _ => 0 }'
+    patch("app/editor.blood",answer,"if o.headless_close_choices.is_empty() { return 2 }\n    "+answer)
     p = stage/"pkg/store/native/files.c"
     body = p.read_text()
     extra = r'''

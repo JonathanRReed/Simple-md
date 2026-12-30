@@ -36,6 +36,7 @@ DIAGRAMS = [
 ]
 FORMULAS = [r'\text{</mtext></math><script>go()</script>}', r'\href{javascript:go()}{x}+1', r'\color{red" onload="go()}x',
             r'\textcolor{#f00;background:url(x)}{y}', r'a<b>c&d', r'\url{https://example.invalid/x}', r'\frac{\text{"\'><img src=x onerror=go()>}}{2}',
+            r'''\frac{\text{"'><img src=x onerror=go()>}}{2}''',
             r'\htmlData{x=1}{y}', r'\includegraphics{https://example.invalid/x.png}', r'\tag{<script>go()</script>} z']
 TAGS = {"svg","g","path","rect","circle","ellipse","line","polyline","polygon","text","tspan","defs","marker","title","desc",
         "math","mrow","mi","mn","mo","mtext","mspace","mfrac","msqrt","mroot","msub","msup","msubsup","munder","mover","munderover",

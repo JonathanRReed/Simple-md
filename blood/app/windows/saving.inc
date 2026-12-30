@@ -1,6 +1,7 @@
 // Windows file watching (ReadDirectoryChangesW), shutdown guard, and Win32 saving dialogs.
 #include <winioctl.h>
 #include <commctrl.h>
+#include <atomic>
 #include <cstddef>
 #include <memory>
 
@@ -16,6 +17,7 @@ struct WinWatch {
     u64 dev = 0;
     u64 ino = 0;
     u64 created = 0;
+    std::atomic<u64> grew_at{0};  // When the open file was last found longer without any news of it.
     HANDLE dir_h = INVALID_HANDLE_VALUE;
     HANDLE parent_h = INVALID_HANDLE_VALUE;
     HANDLE target_dir_h = INVALID_HANDLE_VALUE;
@@ -45,7 +47,7 @@ static wstring win_parent_dir(const wstring &full, size_t sep) {
     return full.substr(0, sep);
 }
 
-static bool notify_matches(const vector<u8> &buf, DWORD bytes, const wstring &target) {
+static bool notify_matches(const vector<u8> &buf, DWORD bytes, const wstring &target, bool any_arrival = false) {
     if (bytes == 0) return true;
     size_t off = 0;
     const size_t name_off = offsetof(FILE_NOTIFY_INFORMATION, FileName);
@@ -54,10 +56,25 @@ static bool notify_matches(const vector<u8> &buf, DWORD bytes, const wstring &ta
         if (info->FileNameLength > bytes - off - name_off) break;
         wstring name(info->FileName, info->FileNameLength / sizeof(wchar_t));
         if (!_wcsicmp(name.c_str(), target.c_str())) return true;
+        if (any_arrival && (info->Action == FILE_ACTION_ADDED || info->Action == FILE_ACTION_RENAMED_NEW_NAME)) return true;
         if (!info->NextEntryOffset || info->NextEntryOffset > bytes - off) break;
         off += info->NextEntryOffset;
     }
     return false;
+}
+
+// Asks by name and keeps no handle, so another program's save by replacement never meets one of ours.
+static bool file_size(const wstring &path, u64 &size) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return false;
+    size = (u64(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+    return true;
+}
+
+static bool file_gone(const wstring &path) {
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+    DWORD err = GetLastError();
+    return err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND;
 }
 
 static DWORD WINAPI watch_worker(void *param) {
@@ -91,6 +108,23 @@ static DWORD WINAPI watch_worker(void *param) {
             target_armed = false;
         }
     };
+    // Windows reports nothing while a program keeps the file open and writes on. After a change the size is
+    // compared for a moment, and for ten seconds once it has grown that way.
+    const ULONGLONG SOON = 150, LATER = 10000;
+    u64 size = 0;
+    ULONGLONG changed_at = 0;
+    auto changed = [&]() {
+        file_size(w->path, size);
+        changed_at = GetTickCount64();
+        post(5, w->id, 0);
+    };
+    auto patience = [&]() -> DWORD {
+        ULONGLONG now = GetTickCount64();
+        if (changed_at && now - changed_at < SOON) return 10;
+        if (w->grew_at && now - w->grew_at < LATER) return 250;
+        return INFINITE;
+    };
+    if (w->id > 0 && file_size(w->path, size)) changed_at = GetTickCount64();
     while (WaitForSingleObject(w->stop_ev, 0) == WAIT_TIMEOUT) {
         if (!dir_armed) {
             ResetEvent(ov_ev);
@@ -129,7 +163,15 @@ static DWORD WINAPI watch_worker(void *param) {
         DWORD count = 2;
         if (pov_ev && parent_armed) { handles[count] = pov_ev; tags[count] = 2; count++; }
         if (tov_ev && target_armed) { handles[count] = tov_ev; tags[count] = 3; count++; }
-        DWORD wait = WaitForMultipleObjects(count, handles, FALSE, INFINITE);
+        DWORD wait = WaitForMultipleObjects(count, handles, FALSE, w->id > 0 ? patience() : INFINITE);
+        if (wait == WAIT_TIMEOUT) {
+            u64 before = size;
+            if (file_size(w->path, size) && size != before) {
+                changed();
+                w->grew_at = changed_at;
+            }
+            continue;
+        }
         if (wait < WAIT_OBJECT_0 || wait >= WAIT_OBJECT_0 + count) break;
         int hit = tags[wait - WAIT_OBJECT_0];
         if (hit == 0) break;
@@ -137,10 +179,11 @@ static DWORD WINAPI watch_worker(void *param) {
             dir_armed = false;
             DWORD bytes = 0;
             if (!GetOverlappedResult(w->dir_h, &ov, &bytes, FALSE)) break;
-            if (notify_matches(buf, bytes, w->leaf) ||
+            // A note that was moved away may come back under any name.
+            if (notify_matches(buf, bytes, w->leaf, w->ino && file_gone(w->path)) ||
                 (w->target_dir_h == INVALID_HANDLE_VALUE && !w->target_leaf.empty() &&
                  notify_matches(buf, bytes, w->target_leaf)))
-                post(5, w->id, 0);
+                changed();
         } else if (hit == 2 && pov_ev) {
             parent_armed = false;
             DWORD bytes = 0;
@@ -157,7 +200,7 @@ static DWORD WINAPI watch_worker(void *param) {
                 CloseHandle(tov_ev);
                 tov_ev = nullptr;
             } else if (notify_matches(tbuf, bytes, w->target_leaf)) {
-                post(5, w->id, 0);
+                changed();
             }
         }
     }
@@ -248,6 +291,7 @@ extern "C" void sm_watch(int32_t id, const u8 *path, size_t n) {
     w->dev = fdev;
     w->ino = fino;
     w->created = fcreated;
+    if (old && !_wcsicmp(old->path.c_str(), full.c_str())) w->grew_at = old->grew_at.load();
     w->dir_h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);

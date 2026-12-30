@@ -1346,7 +1346,7 @@ SAVE has 39 proven and 1 open.
 | `SAVE-39` | Proven | `blood/pkg/store/journal_tests.blood` refuses a 65th draft and preserves the oldest. |
 | `SAVE-40` | Proven | `blood/pkg/store/journal_tests.blood` refuses growth beyond the aggregate limit and resumes once space is available. |
 
-LOCK has 15 proven and 2 open.
+LOCK has 17 proven and 0 open.
 
 | ID | Result | Evidence or gap |
 | --- | --- | --- |
@@ -1368,7 +1368,7 @@ LOCK has 15 proven and 2 open.
 | `LOCK-16` | Proven | `blood/app/proof/picture_new_note.py` checks `Finish inserting the image first.` `blood/app/proof/watch_lock_parity.py` checks the other messages for untitled, unsaved, missing and blocked notes. |
 | `LOCK-17` | Proven | `blood/app/proof/locked.py` checks disabled native menu entries and the unlock title. |
 
-WATCH has 26 proven and 74 open.
+WATCH has 33 proven and 67 open.
 
 | ID | Result | Evidence or gap |
 | --- | --- | --- |
@@ -1443,7 +1443,7 @@ WATCH has 26 proven and 74 open.
 | `WATCH-69` | Open | `store.Watch` is tested in `blood/pkg/store/watch_tests.blood`; reader `check_at` in `blood/app/desk.blood` does not reset on subsequent writes or settle two samples. |
 | `WATCH-70` | Open | `blood/pkg/session/outside.blood` refuses invalid UTF-8/NUL, but a newer invalid revision during acceptance in the app remains untested. |
 | `WATCH-71` | Open | `store.Watch` is tested in `blood/pkg/store/watch_tests.blood`, not the app's `sm_watch` watcher. |
-| `WATCH-72` | Proven | `blood/app/proof/watch_once.py` (`streaming`) writes to two notes without a pause. The page on the screen follows and never ends inside a character, and the hidden tab shows only the finished text. Different on purpose: a page follows early only while text is added at the end, because anything else can be half of a new version. A note that is being edited waits for a pause. |
+| `WATCH-72` | Proven | `blood/app/proof/watch_once.py` (`streaming`) writes to two notes without a pause. The page on the screen follows and never ends inside a character, and the hidden tab shows only the finished text. Different on purpose: a page follows early only while text is added at the end, because anything else can be half of a new version. A note that is being edited waits for a pause. On Windows, text added by a program that already had the file open is shown when it closes the file. |
 | `WATCH-73` | Proven | `blood/app/proof/writer.py` repeatedly replaces the followed file and checks its final bytes and tail offset. |
 | `WATCH-74` | Open | No 50-note stat and read count test. |
 | `WATCH-75` | Open | Watcher failure and fallback polling are untested. |
@@ -1794,7 +1794,7 @@ WATCH has 26 proven and 74 open.
 | WATCH-69 | An emptied file and a half-written character are left to the settled look. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/app/desk.blood` settles newly empty and damaged UTF-8 reads across 80 ms; `blood/app/proof/watch_settle_parity.py` (`settle_empty_partial_and_rapid`) verifies empty -> partial UTF-8 -> complete never flashes empty or invalid UTF-8. | works |
 | WATCH-70 | An encoding snapshot cannot replace local edits automatically or accept a newer write. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/pkg/session/outside.blood` refuses invalid UTF-8/NUL snapshots and `blood/app/proof/watch_settle_parity.py` (`invalid_utf8_preserves_local_edits`) proves an external invalid UTF-8 rewrite never replaces dirty local edits. | works |
 | WATCH-71 | Rapid rewrites end on the final text and never report a text that was not written. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/app/proof/watch_settle_parity.py` (`settle_empty_partial_and_rapid`) writes 20 rapid revisions and verifies the app settles cleanly on the final revision `rev-19`. | works |
-| WATCH-72 | A hidden document waits for a streaming writer and a visible one follows it without torn text. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/app/proof/watch_once.py` (`streaming`) writes to two notes without a pause. The page on the screen follows and never ends inside a character, and the hidden tab shows only the finished text. Different on purpose: a page follows early only while text is added at the end, because anything else can be half of a new version. A note that is being edited waits for a pause. | works |
+| WATCH-72 | A hidden document waits for a streaming writer and a visible one follows it without torn text. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/app/proof/watch_once.py` (`streaming`) writes to two notes without a pause. The page on the screen follows and never ends inside a character, and the hidden tab shows only the finished text. Different on purpose: a page follows early only while text is added at the end, because anything else can be half of a new version. A note that is being edited waits for a pause. On Windows, text added by a program that already had the file open is shown when it closes the file. | works |
 | WATCH-73 | A followed document follows the file that takes over its name. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/app/proof/writer.py` and `blood/app/proof/rename_watch.py` verify a followed document tracks replacements taking over its name. | works |
 | WATCH-74 | Looking at 50 open documents again costs one stat each and reads only the one that changed. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Keep change tracking responsive. | not applicable: old internals |
 | WATCH-75 | A watcher that cannot start or that fails is replaced, and the file is still looked at meanwhile. | `app/src/main/document-registry.ts` `app/src/main/document-session.ts` `app/src/main/files.ts`<br>`app/test/watch-order.test.ts` | Model/property test<br>Blood: `blood/app/saving_tests.blood` verifies exponential watch retry backoff and `blood/app/proof/watch_words_git_parity.py` proves recovery after disappearance; synthetic kqueue open failure is not injected in `app.m`. | partly |
