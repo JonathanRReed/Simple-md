@@ -1,0 +1,40 @@
+namespace page
+
+pub fn main() -> u8 fails { text.Refused } {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        for size in [25000u64,250000,1000000] {
+            let prefix="A walk along the water.\n\n"
+            let item="<CardGroup>\n\n<Card title='One'>North</Card>\n\n<Card title='Two'>South</Card>\n\n</CardGroup>\n\n<Tabs>\n\n<Tab title='East'>Here</Tab>\n\n<Tab title='West'>There</Tab>\n\n</Tabs>\n\n<Tip>Good</Tip>\n\n"
+            let raw="$prefix${item.repeat((size-prefix.len())/item.len())}"
+            raw.push("a".repeat(size-raw.len()))
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("test.mdx"))
+            defer tree.close()
+            let theme=Theme.make(false,1.0).for_writing()
+            let read=read_document(tree,doc.text(),theme.measures(500.0))
+            let p=Page.open(move read,move theme,"",560.0,700.0,2.0)
+            defer p.forget_all()
+            p.expand_components()
+            p.go(tree,doc.text(),6,0.0)
+            while !p.settle(tree,doc.text()) {}
+            std.sys.Stdio.eprintln("$size ${p.facts.components.frames.len()} frames ${p.facts.components.problem}")
+            let before=p.made
+            let times: Vec<u64>=[]
+            for i in 0..6u64 {
+                let at=6+i
+                let delta=doc.replace(at,at,"x")?
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,move next).close()
+                let start=std.perf.now_ns()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                times.push(std.perf.now_ns()-start)
+            }
+            std.sys.Stdio.eprintln("6 keys: ${p.rescanned} component bytes, ${p.made-before} layouts, page ns ${times}")
+        }
+    }
+    0
+}
