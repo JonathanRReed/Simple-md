@@ -98,11 +98,13 @@ pub struct Record {
 const TAKEN: u64 = std.u64.MAX - 1
 
 /// Mark the moment another program wrote over words that were already saved, because it knew
-/// only this older text.
-pub fn Record.taken(mut r: Record, read: str) {
+/// only this older text. `wrote` is what the file held then. The page can have more: words that
+/// were not saved yet.
+pub fn Record.taken(mut r: Record, read: str, wrote: str) {
     let body = std.bytes.Bytes.new()
-    for value in [TAKEN, 0, read.len()] { body.push_u64_le(value) }
+    for value in [TAKEN, wrote.len(), read.len()] { body.push_u64_le(value) }
     body.push_str(read)
+    body.push_str(wrote)
     body.push_bytes(r.body)
     r.body = std.bytes.Bytes.into_vec(move body)
 }

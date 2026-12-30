@@ -400,6 +400,8 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.backoff = 2000
         s.notice = move notice
         s.incoming = .None
+        // Saved in another way than by an answer: that ends the rescue too.
+        if s.rescued { s.rescued = false; s.behind = .None; s.record_path() }
         if s.base is .Some(f) { s.path = f.path.clone() }
         if named && action == .Save {
             s.settled()
@@ -477,8 +479,12 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
     }
     if s.rev() != w.durable() { fail .Sequence }
     // The next start offers the words that an older version took out of the file.
-    if !s.saved() || !s.robbed.is_empty() { return }
+    if !s.saved() { return }
     let draft = store.recover(s.log)?
+    if s.marked && !s.robbed.is_empty() {
+        let wanted = draft.offers() catch { _ => true }
+        if wanted { draft.close()?; return }
+    }
     if s.base is .Some(f) {
         // Save As may have changed the path since the initial checkpoint.
         // clear_saved rereads this file and verifies every byte before removal.

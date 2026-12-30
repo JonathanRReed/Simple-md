@@ -66,7 +66,7 @@ pub linear struct Draft {
     priv taken: Vec<(str, str)> = []
     /// The words came back into this draft. What the file gets later must not get lost for them.
     pub rescued: bool = false
-    // The page right after the last time, or the text the file held when the words came back.
+    // What the file held right after the last time, or when the words came back.
     priv after: str = ""
     // The file still holds what the page showed at some moment since then.
     priv known: bool = false
@@ -98,6 +98,13 @@ pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
     let start: u64 = if next.starts_with("\u{feff}") { 3 } else { 0 }
     let list = changes(last[old..last.len()], next[start..next.len()])
     let _ = d.doc.edit(list, [], text.Context { bom: .Some(start == 3) }) catch { _ => fail .Corrupt }
+}
+
+/// Whether words that were taken are still missing in the file.
+pub fn Draft.offers(mut d: Draft) -> bool fails { Problem } {
+    d.bring_back()?
+    let .Ok(f) = d.disk else { return true }
+    std.bytes.of_str(whole(d.doc)?) != f.bytes
 }
 
 pub fn Draft.close(move d: Draft) needs { Disk } fails { Problem } {
@@ -209,19 +216,22 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
         let body = b[at + 8..end]
         let mark = size >= 24 && number(body, 0) == TAKEN
         let read = ""
+        let wrote = ""
         let mine = ""
         if mark {
+            let m = number(body, 8)
             let n = number(body, 16)
-            if n > size - 24 { break }
+            if n > size - 24 || m > size - 24 - n { break }
             read = std.text.from_utf8_slice(body[24..24 + n]) catch { _ => break }
+            wrote = std.text.from_utf8_slice(body[24 + n..24 + n + m]) catch { _ => break }
             mine = whole(doc)?
-            body = body[24 + n..body.len()]
+            body = body[24 + n + m..body.len()]
         }
         if rev == std.u64.MAX || (try replay(mut doc, body)) is .Err(_) { break }
         if mark {
             taken.push((read, mine))
-            after = whole(doc)?
-            known = std.bytes.of_str(after) == now
+            after = wrote
+            known = std.bytes.of_str(after) == now || std.bytes.of_str(whole(doc)?) == now
         }
         // Undo went back past that moment, so the user has seen the words again.
         else {
