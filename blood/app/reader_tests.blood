@@ -67,6 +67,43 @@ test "one notice per change and no pending speech after the window closes" {
     }
 }
 
+test "a retry, an autosave or a pause in typing says nothing twice" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p=new_pane(1,ui.Window.headless(.Light),700.0,500.0,page.Theme.make(false,1.0))
+        // A full disk, tried again and again.
+        for i in 0..3 {
+            p.set_status("Disk full",.SaveFailed)
+            p.set_status("Saving…",.Quiet)
+            p.set_status("Editing",.Quiet)
+            assert p.take_speech(true).len()==(if i==0 { 1 } else { 0 })
+        }
+        // It worked in between, so the next failure is a new one.
+        p.set_status("Saved",.Clear)
+        p.set_status("Disk full",.SaveFailed)
+        assert p.take_speech(true).len()==1
+        // A note that never gets a recovery copy says so once, not after every pause in typing.
+        for i in 0..3 {
+            p.set_status(session.NO_COPY,.RecoveryFailed)
+            p.set_status("Saving…",.Quiet)
+            p.set_status("Saved",.Clear)
+            assert p.take_speech(true).len()==(if i==0 { 1 } else { 0 })
+        }
+        // Any other trouble with the recovery copy is new after a save.
+        for _ in 0..2 {
+            p.set_status("Recovery failed",.RecoveryFailed)
+            p.set_status("Saved",.Clear)
+            assert p.take_speech(true).len()==1
+        }
+        // Two conflicts with a save in between are two.
+        p.set_status("Draft one",.Conflict)
+        p.set_status("Saved",.Clear)
+        p.set_status("Draft two",.Conflict)
+        assert p.take_speech(true).len()==2
+    }
+}
+
 test "tab visits each visible deletion once even across line wraps" {
     let state=std.sync.Shared.new_mutex(page.EvenState.new())
     defer std.sync.Shared.release_mutex(move state)

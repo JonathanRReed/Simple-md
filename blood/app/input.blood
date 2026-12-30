@@ -10,19 +10,20 @@ fn notice_ms(words:str,action:bool) -> u64 {
 }
 
 @derive(Copy, Eq)
-pub enum NoticeKind { Quiet, Routine, Conflict, WordsTaken, SaveFailed, RecoveryFailed }
+// Quiet is progress that nobody needs to hear. Clear is a note without a problem.
+pub enum NoticeKind { Quiet, Clear, Routine, Conflict, WordsTaken, SaveFailed, RecoveryFailed }
 
 fn NoticeKind.priority(kind: NoticeKind) -> u32 {
     match kind {
         .Conflict | .WordsTaken | .SaveFailed | .RecoveryFailed => 1
-        .Quiet | .Routine => 0
+        .Quiet | .Clear | .Routine => 0
     }
 }
 
 // Keep the words with their priority. A second notice in the same round can
 // replace the visible toast before the host gets a chance to speak the first.
 fn Pane.speak(mut p: Pane, words: str, kind: NoticeKind) {
-    if words=="" || kind==.Quiet { return }
+    if words=="" || kind==.Quiet || kind==.Clear { return }
     for (text,prior) in p.speech { if text==words && prior==kind { return } }
     p.speech.push((words.clone(),kind))
 }

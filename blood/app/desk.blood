@@ -558,11 +558,13 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     if p.following { p.jump(true) }
                     p.part = part
                     if o.logs != "" {
+                        p.editor.said=""
+                        p.editor.said_kind=.Clear
                         p.set_status(if part { "Read only while loading" }
                             else if p.damaged { "Read only. This file is not UTF-8." }
                             else if id.writable == 0 || id.links != 1 { "Read only. Check write access and links." }
                             else if !p.editor.authorized { "Read only. Use Open to edit this file." }
-                            else { "" },.Routine)
+                            else { "" },if part { .Quiet } else { .Routine })
                     }
                     p.missing = false
                     p.resolved = resolved

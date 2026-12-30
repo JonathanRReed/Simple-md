@@ -63,7 +63,10 @@ struct Editor {
     extra: Extra = Extra {}
     at: Option<u64> = .None
     status: str = ""
-    status_kind: NoticeKind = .Routine
+    status_kind: NoticeKind = .Clear
+    /// The last status that was spoken, until the note is without a problem again.
+    said: str = ""
+    said_kind: NoticeKind = .Clear
     drag: bool = false
     toggle: i32 = 0
     styled: text.Selection = text.Selection {}
@@ -258,8 +261,17 @@ fn worth_telling(n: store.Notice) -> bool {
 
 fn Pane.set_status(mut p: Pane, words: str, kind: NoticeKind) {
     if words == p.editor.status && kind == p.editor.status_kind { return }
+    // A retry does not make a problem new, a save in between does. But a note that cannot have a
+    // recovery copy loses it with every save, and hearing that once is enough.
+    if kind==.Clear {
+        if p.editor.said!=session.NO_COPY { p.editor.said=""; p.editor.said_kind=.Clear }
+    }
     // Typing changes the draft excerpt in the same unresolved conflict.
-    if kind!=.Conflict || p.editor.status_kind!=.Conflict { p.speak(words,kind) }
+    else if kind!=.Quiet && words!=p.editor.said && (kind!=.Conflict || p.editor.said_kind!=.Conflict) {
+        p.speak(words,kind)
+        p.editor.said=words.clone()
+        p.editor.said_kind=kind
+    }
     p.editor.status_kind=kind
     p.editor.status=words.clone()
     p.dirty=true
@@ -288,12 +300,12 @@ fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,Noti
     if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
     match s.state(now) {
         .Slow => ("Still saving. Choose Stop Waiting or Save As in File.",.Routine)
-        .Saving => ("Saving…",.Routine)
+        .Saving => ("Saving…",.Quiet)
         .Editing => if bare { (session.NO_COPY,.RecoveryFailed) } else { ("Editing",.Quiet) }
         // The notice is about the last save, so newer unsaved words come first.
-        _ => if s.path.is_empty() { ("Untitled",.Routine) }
+        _ => if s.path.is_empty() { ("Untitled",.Clear) }
             else if worth_telling(s.notice) { ("Saved, but some permissions, tags or file details could not be copied.",.Routine) }
-            else { ("Saved",.Quiet) }
+            else { ("Saved",.Clear) }
     }
 }
 
@@ -683,7 +695,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
-    if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { p.set_status("",.Routine) }
+    if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { p.set_status("",.Clear) }
     else {
         let (words,kind)=editor_notice(s,io,now)
         p.set_status(words,kind)
