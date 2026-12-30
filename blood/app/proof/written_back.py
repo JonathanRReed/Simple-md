@@ -7,6 +7,7 @@ program writes its older text back over the user's words.
 - Without an Undo the words come back at the next start, after a quit and after a kill. They come
   into what the file holds then, so nothing written since is missing. Where they no longer fit,
   both texts stay. The file changes only with the user's answer.
+- After a kill they also have what a still older text took out before the app could look.
 - After a save that stopped between two names, the next start shows the newest text.
 - A program that read the words and changed something else causes no notice and leaves no draft.
 """
@@ -119,6 +120,24 @@ def next_start(root, name, kill, theirs, back, keep=True, after=(), saved=None, 
     assert n.text() == want and n.drafts() == 0, (name, n.text(), n.drafts())
 
 
+def older_still(root, name, kill, keep):
+    """Words were taken once, with a notice. The app stops, and a still older text is in the file at the next
+    start. After a kill every word the page had is offered, and a line that differs stands there in both forms.
+    After a quit only the words that were taken before."""
+    n = Note(root, name)
+    n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, "writing-select 42 42", "type  and later", SAVE, "reader-idle", "edited 0",
+           "WAIT", page(MINE), "edited 0", TOLD] + ([] if kill else [QUIT, "quit?"]), [(MINE.replace("last line", "last line and later"), MINE)], kill)
+    assert n.text() == MINE and n.drafts() == 1, (name, n.text(), n.drafts())
+    n.note.write_bytes(ADDED.encode())
+    both = OLD.replace("first line\n", "first line\nMy own words.first line\n")
+    back = (both if kill else OLD).replace("last line", "last line and later") + "\nagent text\n"
+    n.run(["reader-idle", page(back), "edited 1", SAVE, "reader-idle", "edited 1"])
+    assert n.text() == ADDED and n.drafts() == 1, (name, n.text(), n.drafts())
+    want = back if keep else ADDED
+    n.run(["reader-idle", page(back), KEEP if keep else ACCEPT, "reader-idle", page(want), "edited 0", QUIT, "quit?"])
+    assert n.text() == want and n.drafts() == 0, (name, n.text(), n.drafts())
+
+
 def quiet(root, name, theirs, steps=("notice-is", "undo-button hidden"), saved=None):
     n = Note(root, name)
     n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, "WAIT", page(theirs), "edited 0", *steps, QUIT, "quit?"],
@@ -187,6 +206,7 @@ JOBS = [
     (quiet, "seen", OLD, [UNDO, page(MINE), ACCEPT, "reader-idle", page(OLD), "edited 0"]),
 ]
 for keep in (True, False):
+    for kill in (True, False): JOBS.append((older_still, f"older-{keep}-{kill}", kill, keep))
     way = "mine" if keep else "theirs"
     for kill in (False, True):
         end = f"{way}-{'kill' if kill else 'quit'}"

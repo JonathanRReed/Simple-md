@@ -56,6 +56,9 @@ priv fn whole(doc: text.Document) -> str fails { Problem } {
     bytes.to_str() catch { _ => fail .Corrupt }
 }
 
+// The end of a log's name when the app closed in good order and left it for the words in it.
+priv const CLOSED: str = "-closed.smd"
+
 pub linear struct Draft {
     pub path: str
     pub doc: text.Document
@@ -85,6 +88,7 @@ pub fn Draft.secret(d: Draft) -> str {
 /// Another program wrote an older text over the user's words, and Undo did not bring them back
 /// before the end. Put them into what the file holds now, as an outside change goes into an
 /// edited note. Where both changed the same place, both texts stay.
+/// After a stop that was not a clean close, a draft also has what the page had last and the file lost.
 pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
     let taken = std.mem.take(mut d.taken)
     if taken.is_empty() && !d.rescued { return }
@@ -92,7 +96,10 @@ pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
     let next = last.clone()
     if d.disk is .Ok(f) {
         if (try std.text.from_utf8_slice(f.bytes)) is .Ok(now) {
-            if !d.known { next = merge_both(d.after, last, now) }
+            if !d.known {
+                let from = if d.log.ends_with(CLOSED) { d.after.clone() } else { kept(d.after, now) }
+                next = merge_both(from, last, now)
+            }
             d.after = now.clone()
         }
     }
@@ -106,6 +113,24 @@ pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
     let start: u64 = if next.starts_with("\u{feff}") { 3 } else { 0 }
     let list = changes(last[old..last.len()], next[start..next.len()])
     let _ = d.doc.edit(list, [], text.Context { bom: .Some(start == 3) }) catch { _ => fail .Corrupt }
+}
+
+/// What is left of the old text in the next one. Against this, words that went are the page's own.
+priv fn kept(old: str, next: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    for c in changes(old, next) { out.push(old[at..c.from]); at = c.to }
+    out.push(old[at..old.len()])
+    out
+}
+
+/// The app closes in good order and this draft waits. What the file gets from now on is as it should be.
+pub fn Draft.wait(mut d: Draft) needs { Disk } fails { Problem } {
+    Disk.verify_name(d.lock, d.log)?
+    let to = "${d.log[0..d.log.len()-4]}$CLOSED"
+    Disk.publish(d.log, to, .Exclusive)?
+    d.log = to
+    Disk.sync(folder(d.log))?
 }
 
 /// Whether words that were taken are still missing in the file.
