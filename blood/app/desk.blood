@@ -46,6 +46,7 @@ pub struct Office {
     headless_panel_folder: str = ""
     headless_close_choices: Vec<str> = []
     headless_close_asked: Vec<str> = []
+    headless_reads: Vec<str> = []
     pending_notice: str = ""
     close_queue: Vec<u64> = []
     has_backed_on_quit: bool = false
@@ -247,6 +248,8 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.settle_id = .None
     p.settle_bytes.clear()
     p.settle_at = 0
+    p.early = false
+    p.unread_since = 0
     p.follow_poll_at = 0
     p.watch_retry_at = 0
     p.watch_delay_ms = 0
@@ -273,6 +276,34 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.opening_since=0
     p.hold_loading=true
     p.words = ("", "")
+}
+
+/// A file is read 80 ms after its last write. A program that never pauses would keep its words off the
+/// screen for as long as it runs, so a page that is on the screen also looks in between.
+fn Pane.written(mut p: Pane, shown: bool, now: u64) {
+    if p.unread_since == 0 { p.unread_since = now }
+    p.quiet_at = now + 80_000_000
+    p.check_at = if shown && !p.editor.active { std.num.min(p.quiet_at, p.unread_since + 120_000_000) } else { p.quiet_at }
+}
+
+/// Another program wrote the same text again, or only touched the file. The page, its selection and its marks stay.
+fn Pane.settled_as(p: Pane, id: store.Identity, resolved: str) -> bool {
+    let .Some(old) = p.identity else { return false }
+    p.ready && !p.part && !p.missing && !p.damaged && p.goal is .None && p.launch_line == 0 &&
+        p.resolved == resolved && old.writable == id.writable && old.links == id.links
+}
+
+/// Text that was only added to the end is safe to show while the file is still being written.
+/// Anything else can be half of a new version.
+fn only_grew(old: text.Content, new: text.Content) -> bool {
+    if new.len() <= old.len() { return false }
+    let at: u64 = 0
+    while at < old.len() {
+        let end = std.num.min(at + 65536, old.len())
+        if old.bytes(at, end) != new.bytes(at, end) { return false }
+        at = end
+    }
+    true
 }
 
 priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
@@ -484,6 +515,12 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             let at = paper_of(papers, p.id)
             if p.ready && !p.part && !part && at is .Some(i) {
                 if doc is .Some(candidate) {
+                    if p.early && (damaged || !only_grew(papers[i].doc.text(), candidate.text())) {
+                        if p.check_at == 0 { p.check_at = p.quiet_at }
+                        if move doc is .Some(d) { d.close() }
+                        if move tree is .Some(t) { t.close() }
+                        return false
+                    }
                     let newly_empty = candidate.text().len() == 0 && papers[i].doc.text().len() > 0
                     let suspect = newly_empty || damaged || p.missing
                     if suspect {
@@ -506,6 +543,18 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
             p.settle_id = .None
             p.settle_bytes.clear()
             p.settle_at = 0
+            if !part && p.settled_as(id,resolved) && !damaged && at is .Some(i) && doc is .Some(again) {
+                let bytes: Vec<u8> = []
+                again.text().read_file() { piece => bytes.push_bytes(piece) }
+                if same_file(papers[i].doc.text(),bytes) {
+                    p.identity = .Some(id)
+                    p.watch_retry_at = 0
+                    p.watch_delay_ms = 0
+                    if move doc is .Some(d) { d.close() }
+                    if move tree is .Some(t) { t.close() }
+                    return false
+                }
+            }
             let kept: Option<(u64, f32)> = p.goal
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
@@ -544,6 +593,11 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     let showing = p.ready && p.identity.is_some() && p.page.show_deleted
                     p.show(papers[i], move r, kept, same)
                     p.damaged = damaged
+                    if o.headless && o.guard != "" && !part {
+                        let c = papers[i].content()
+                        let from = c.len().saturating_sub(24)
+                        o.headless_reads.push("${name_of(p.path)} ${c.len()} [${std.text.from_utf8_lossy(c.bytes(from,c.len()).view_of())}]".replace("\n","␊"))
+                    }
                     p.summary = summary
                     p.page.changed = p.changes.span
                     p.page.marks = std.mem.take(mut p.changes.marks)
@@ -1029,7 +1083,10 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                     d.panes[k].picker.deadline == 0 {
                     d.panes[k].picker.deadline = ui.WindowHost.now_ns() + 300_000_000
                 }
-                d.panes[k].check_at = ui.WindowHost.now_ns() + 80_000_000
+                let id = d.panes[k].id
+                let shown = d.panes[k].selected
+                for p in d.panes { if p.selected && p.split.id == id { shown = true } }
+                d.panes[k].written(shown && !d.panes[k].suspended, ui.WindowHost.now_ns())
             }
             _ => ()
         }
@@ -1121,7 +1178,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             if p.outline.reload_at>now { wait=std.num.min(wait,1+(p.outline.reload_at-now)/1_000_000) }
         }
         if !p.editor.active && !p.checking && !p.part && p.check_at != 0 && now >= p.check_at {
-            p.check_at = 0
+            p.early = now < p.quiet_at
+            p.unread_since = 0
+            p.check_at = if p.early { p.quiet_at } else { 0 }
             p.checking = true
             if p.identity is .Some(id) {
                 let path = p.moved_to(d.office,id)

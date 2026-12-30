@@ -113,6 +113,11 @@ pub struct Pane {
     pub copied_until: u64
     /// When to look at the file again, 0 for never.
     pub check_at: u64
+    /// When the last write is long enough ago, and when the first write came that has not been read.
+    quiet_at: u64 = 0
+    unread_since: u64 = 0
+    /// The read that is running started while the file was still being written.
+    early: bool = false
     pub buttons: Vec<Press>
     pub back: Vec<Stop>
     pub ahead: Vec<Stop>
@@ -365,8 +370,13 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
                 }
             }
         }
-        if p.editor.client == 0 {
-            draw_offscreen_pills(mut p.stage, p.page, p.theme, page_left, page_w, down, p.h, all, mut p.buttons)
+        if p.editor.client == 0 || is_split_edit {
+            let bottom = if p.stacked() { down+p.room() } else { p.h }
+            draw_offscreen_pills(mut p.stage, p.page, p.theme, box(page_left,down,page_w,bottom-down), false, all, mut p.buttons)
+        }
+        for r in p.split.right {
+            let area = box(p.second_x(),down+p.second_y(),p.w-p.second_x(),p.h-down-p.second_y())
+            draw_offscreen_pills(mut p.stage, r, p.theme, area, true, all, mut p.buttons)
         }
         if p.removal_popup is .Some(rem) && anchor is .Some(at) {
             let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&

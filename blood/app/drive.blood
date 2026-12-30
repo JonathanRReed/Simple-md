@@ -267,6 +267,14 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             d.say_state(papers)
             std.hot.box_put<Desk>(id, move d)
         }
+        if what == "say-reads" {
+            // Every text a page showed since the last time.
+            let d = std.hot.box_take<Desk>(id)
+            for line in d.office.headless_reads { std.sys.Stdio.eprintln("read $line") }
+            std.sys.Stdio.eprintln("reads done")
+            d.office.headless_reads.clear()
+            std.hot.box_put<Desk>(id, move d)
+        }
         if what == "say-status" {
             let d = std.hot.box_take<Desk>(id)
             std.sys.Stdio.eprintln("status [${d.panes[d.driver_pane()].editor.status}]")
@@ -2044,6 +2052,7 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "say" => ()
         "say-status" => ()
+        "say-reads" => ()
         _ => return d.office.testing && Mac.test_step(host, what, rest, at.x, at.y) != 0
     }
     true

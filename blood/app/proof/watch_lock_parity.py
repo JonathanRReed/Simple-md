@@ -119,7 +119,7 @@ def locked_scheme_line_jump_and_atomic_replace(root):
 
     rc, log = run(
         root,
-        f"open {watched}\nmenu 44\nsay\nwait-for-writer\nsay\nsay\nsay\nin-read\nreview 1\nmenu 51\nsay\nin-read\nreview 1\nmenu 44\nmenu 7\nquit?\n",
+        f"open {watched}\nmenu 44\nsay\nwait-for-writer\nreader-idle\nsay\nsay\nin-read\nreview 1\nmenu 51\nsay\nin-read\nreview 1\nmenu 44\nmenu 7\nquit?\n",
         on_line=("windows ", atomic_replace),
     )
     assert rc == 0, (rc, log)
