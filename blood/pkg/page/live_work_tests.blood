@@ -200,3 +200,59 @@ test "Live typing in nested MDX callouts keeps the remaining paragraphs and clos
         }
     }
 }
+
+test "Live moves later card grids, tabs and tags without laying them out again" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let top="<Tip>Already here.</Tip>\n\n"
+        let para="A walk along the water.\n\n"
+        let group="<CardGroup>\n\n<Card title='One'>North</Card>\n\n<Card title='Two'>South</Card>\n\n</CardGroup>\n\n<Tabs>\n\n<Tab title='East'>Here</Tab>\n\n<Tab title='West'>There</Tab>\n\n</Tabs>\n\n<Tip>Good</Tip>\n\n"
+        let raw="$top$para${group.repeat(30)}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.for_path("note.mdx"))
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.expand_components()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        let made=p.made
+        for i in 0..6u64 {
+            let at=top.len()+5+i
+            let delta=doc.replace(at,at,"x")?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,move next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            assert p.made==made+i+1
+        }
+        let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+        defer full.close()
+        let fresh=new_page(full,doc.text())
+        defer fresh.forget_all()
+        fresh.expand_components()
+        fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+        assert entries(p.index)==entries(fresh.index)
+        assert p.tag_names(doc.text())==fresh.tag_names(doc.text())
+        for block in p.blocks {
+            let expected=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+            defer expected.laid.drop()
+            assert portrait(block)==portrait(expected)
+        }
+        for i in 0..p.index.count {
+            let found=p.index.at(i)
+            let actual=p.lay(tree,doc.text(),found)
+            defer actual.laid.drop()
+            let expected=fresh.lay(full,doc.text(),fresh.index.at(i))
+            defer expected.laid.drop()
+            assert portrait(actual)==portrait(expected)
+            assert actual.laid.shown.plain(0,actual.laid.shown.here())==expected.laid.shown.plain(0,expected.laid.shown.here())
+            if fresh.tag_pair(found.from+1) is .Some(pair) {
+                let other=p.tag_pair(found.from+1) ?? { assert false; return }
+                assert pair.start==other.start && pair.body==other.body && pair.close==other.close && pair.after==other.after
+            }
+        }
+    }
+}

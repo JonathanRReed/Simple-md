@@ -197,6 +197,7 @@ pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
     for box in mut l.cell_boxes { box.source = by(box.source) }
     for m in mut l.shown.map { m.from = by(m.from) }
     for a in mut l.areas { a.key = by(a.key) }
+    for piece in mut l.shown.pieces { if piece.card>0 { piece.key=by(piece.key) } }
     for h in mut l.hits {
         let what: Deed = match h.what {
             .CopyMath { at } => .CopyMath { at:by(at) }

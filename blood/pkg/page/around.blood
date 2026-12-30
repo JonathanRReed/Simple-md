@@ -240,7 +240,7 @@ pub fn lay_block(move shown: Shown, around: Around, facts: Facts, room: Room, t:
         // An untitled Step can open on an empty line. Its first visible
         // block owns the number even when that block is a Markdown heading.
         if i>=shared && out.shown.step==0 && !room.printing {
-            if facts.components.captions.get_view(frame.from) is .Some(label) { out.shown.step=label.number }
+            if facts.components.captions.get_view(facts.components.original(frame.from)) is .Some(label) { out.shown.step=label.number }
         }
     }
     let marker = out.shown.alert>0 || (out.shown.step>0 && !room.printing)
