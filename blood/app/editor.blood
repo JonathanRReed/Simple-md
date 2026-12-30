@@ -711,7 +711,9 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
         let discard: Option<u64> = .None
         let unsaved_new = !o.quitting && s.path == "" && s.text().len() > 0
-        let ask_backed = s.path != "" && (!o.settings.prefs.autosave || s.guarded()) && !s.saved()
+        // A recovered note whose file is gone has nothing to save to by itself. Quitting keeps its draft.
+        let lost = !o.quitting && s.identity() is .None
+        let ask_backed = s.path != "" && (!o.settings.prefs.autosave || s.guarded() || lost) && !s.saved()
         if unsaved_new || ask_backed {
             if s.checking || s.state(now) != .Editing || s.pending(io) > 0 || io.durable() != s.rev() {
                 p.closing = false
