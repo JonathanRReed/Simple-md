@@ -26,6 +26,9 @@ pub struct Part {
 pub struct Changes {
     /// Only the length of a word in a single plain paragraph changed.
     pub word: bool = false
+    /// The edited bytes on both tapes were ordinary text or soft breaks.
+    /// No reference, marker or container changed even across a deletion.
+    pub prose: bool = false
     /// In order, without overlap.
     pub parts: Vec<Part>
     /// Lists that turned loose or tight and go on outside of the parts. Each is the place in the new
@@ -126,6 +129,27 @@ priv fn open_block_of(s: State) -> u32 {
     if s.leaf.kind == IN_FENCE || s.leaf.kind == IN_CODE { CODE } else if s.leaf.kind == IN_HTML { HTML } else if s.leaf.kind == IN_TABLE { TABLE } else { 0 }
 }
 
+// Compare markers on both sides of the splice in block coordinates.
+// The bytes inside the splice are gone by the time the page sees the edit.
+priv fn same_markup(old:[u32],now:[u32],before:u64,old_len:u64,new_len:u64,after:u64) -> bool {
+    let i=0u64
+    let j=0u64
+    let a=0u64
+    let b=0u64
+    loop {
+        while i<old.len() && (kind_of(old[i])==TEXT || kind_of(old[i])==SOFT_BREAK) { a+=bytes_of(old[i]); i+=1 }
+        while j<now.len() && (kind_of(now[j])==TEXT || kind_of(now[j])==SOFT_BREAK) { b+=bytes_of(now[j]); j+=1 }
+        if i==old.len() || j==now.len() { return i==old.len() && j==now.len() }
+        if old[i]!=now[j] { return false }
+        let len=bytes_of(old[i])
+        if !(a==b && a+len<=before) && !(old_len-a==new_len-b && old_len-a<=after) { return false }
+        a+=len
+        b+=len
+        i+=1
+        j+=1
+    }
+}
+
 /// Where the difference of two rows of tokens starts, the same in both, and where it ends in each.
 @derive(Copy)
 priv struct Cut {
@@ -150,6 +174,10 @@ priv fn compare(mut out: Changes, a: Flat, b: Flat, r: Part, before: u64, after:
         old: Span { from: r.old.from + start.bytes, to: r.old.to - end.bytes }, now: Span { from: r.now.from + start.bytes, to: r.now.to - end.bytes },
         old_block: r.old_block + start.leaves - cut, old_blocks: count_leaves(a.tape) - start.leaves - end.leaves + cut,
         block: r.block + start.leaves - cut, blocks: count_leaves(b.tape) - start.leaves - end.leaves + cut,
+    }
+    if part.old_blocks==1 && part.blocks==1 && start.bytes<=before && end.bytes<=after {
+        out.prose=same_markup(a.tape[start.tokens..a.tape.len()-end.tokens],b.tape[start.tokens..b.tape.len()-end.tokens],
+            before-start.bytes,part.old.to-part.old.from,part.now.to-part.now.from,after-end.bytes)
     }
     out.parts.push(part)
     let found = Cut { start: start.tokens, old_end: a.tape.len() - end.tokens, end: b.tape.len() - end.tokens }

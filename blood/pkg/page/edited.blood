@@ -65,8 +65,8 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     p.clear_link()
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
-    if visible && p.grow_prose(tree,now,delta,changes) {
-        p.go(tree,now,delta.map(place,.After),down)
+    if (visible || tree.options.mdx) && p.grow_prose(tree,now,delta,changes) {
+        if visible { p.go(tree,now,delta.map(place,.After),down) }
         return
     }
     // A closing tag can change the grouping of earlier paragraphs.
@@ -211,37 +211,39 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
         p.facts.marks.len()>64 || !p.collapsed.is_empty() || p.index.count==0 ||
         p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
     let e=delta.splice(0)
-    let shrink=e.gone==1 && e.added==0
-    if (!shrink && (e.gone!=0 || e.added!=1)) || e.at<2 || e.at+e.gone>=p.len { return false }
-    // Only reuse a deletion inside a plain word. No component offsets,
-    // references, footnotes or HTML regions can depend on the removed byte.
-    if shrink && (!tree.options.mdx || has_far(p.facts) || p.facts.components.markup_end!=0 ||
-        p.facts.components.declarations_end!=0 || !p.facts.links.is_empty()) { return false }
+    if !changes.prose || e.at==0 || e.at+e.gone>=p.len { return false }
     let part=changes.parts[0]
     if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
     let here=p.index.holding(e.at)
-    if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | NOTED | GONE)!=COUNTS ||
+    let stop=here.from+here.entry.len
+    if here.entry.kind!=markdown.PARA.to_u8() || here.entry.flags & (COUNTS | GONE)!=COUNTS ||
         here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
-        part.old.to>here.from+here.entry.len || part.now.to+e.gone!=part.old.to+e.added { return false }
-    let shift=tree.options.mdx && !shrink && !has_far(p.facts) &&
-        p.facts.components.can_shift(here,now,part.now.to)
-    if tree.options.mdx && !shift && !p.facts.components.plain_edit(here.from,e.at) { return false }
-    if shift {
-        if !letter(now.bytes(e.at,e.at+1)[0]) { return false }
-    } else {
-        if !word_position(now,here.from,e,tree.options.mdx && p.facts.components.markup_end==0) { return false }
+        e.at<=here.from || e.at+e.gone>=stop || here.entry.len+e.added-e.gone>=SLICE ||
+        part.old.to>stop || part.now.to+e.gone!=part.old.to+e.added { return false }
+    let shift=tree.options.mdx && p.facts.components.can_shift(here,now,part.now.to)
+    if tree.options.mdx && !shift {
+        if !p.facts.components.plain_edit(here.from,e.at) || e.added!=1 || e.gone!=0 ||
+            !word_position(now,here.from,e,p.facts.components.markup_end==0) { return false }
     }
-    let ok=false
-    tree.tokens(e.at,e.at+1) { t => if t.kind==markdown.TEXT && t.from<e.at { ok=true } }
-    if !ok { return false }
-
+    // A note body also has a visible copy at the end of the page.
+    let copy=p.index.count
+    if here.entry.flags & NOTED!=0 {
+        for i in 0..p.moved.len() {
+            if p.moved[i].from!=here.from { continue }
+            copy=p.index.count-p.moved.len()+i
+            let entry=p.index.at(copy).entry
+            if e.at+e.gone>=here.from+entry.len || entry.len+e.added-e.gone>=SLICE { return false }
+            p.index.resize(copy,entry.len+e.added-e.gone)
+            break
+        }
+    }
     if shift {
         if p.facts.components.original_end==0 {
             p.facts.components.paragraph=here.from
             p.facts.components.original_end=here.from+here.entry.len
         }
-        p.facts.components.current_end=here.from+here.entry.len+1
-        p.facts.components.markup_end+=1
+        p.facts.components.current_end=stop+e.added-e.gone
+        p.facts.components.markup_end=p.facts.components.markup_end+e.added-e.gone
     } else if tree.options.mdx && here.from<p.facts.components.markup_end {
         let c=std.mem.replace(mut p.facts.components,Components {})
         for frame in mut c.frames {
@@ -255,28 +257,35 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
     p.len=now.len()
     if !p.facts.marks.is_empty() {
         for mark in mut p.facts.marks {
-            if mark.at>=e.at { mark.at+=1; mark.to+=1 }
+            if mark.at>=e.at { mark.at=mark.at+e.added-e.gone; mark.to=mark.to+e.added-e.gone }
         }
-        for at in mut p.facts.flipped { if at>=e.at { at+=1 } }
+        for at in mut p.facts.flipped { if at>=e.at { at=at+e.added-e.gone } }
         p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
     }
-    for r in mut p.facts.refs { if r.at>=e.at { r.at+=1 } }
-    for n in mut p.facts.notes { if n.from>=e.at { n.from+=1; n.to+=1 } }
-    for m in mut p.moved { m.place+=1; if m.from>=e.at { m.from+=1 } }
+    for r in mut p.facts.refs { if r.at>=e.at { r.at=r.at+e.added-e.gone } }
+    for n in mut p.facts.notes { if n.from>=e.at { n.from=n.from+e.added-e.gone }; if n.to>=e.at { n.to=n.to+e.added-e.gone } }
+    let first_copy=p.index.count-p.moved.len()
+    for i in 0..p.moved.len() {
+        let m=p.moved[i]
+        let place=m.place+e.added-e.gone
+        if first_copy+i>copy { place=place+e.added-e.gone }
+        p.moved[i]=Moved { place,from:delta.map(m.from,.After) }
+    }
     for a in mut p.sideways { a.key=delta.map(a.key,.After) }
     for x in mut p.room.wrapped { x=delta.map(x,.After) }
     p.tables.forget()
     p.numbers=Numbers.new()
     let blocks=std.mem.take(mut p.blocks)
     for b in move blocks {
-        if b.i==here.i { b.laid.drop(); continue }
+        if b.i==here.i || b.i==copy { b.laid.drop(); continue }
         if b.place>=e.at { b.place=b.place+e.added-e.gone }
+        if b.i>copy { b.place=b.place+e.added-e.gone }
         if b.from>=e.at { b.from=b.from+e.added-e.gone }
         if shift {
-            b.around.me.move_after(e.at)
-            if move b.around.before is .Some(side) { side.move_after(e.at); b.around.before=.Some(move side) }
+            b.around.me.move_after(e)
+            if move b.around.before is .Some(side) { side.move_after(e); b.around.before=.Some(move side) }
             else { b.around.before=.None }
-            if move b.around.after is .Some(side) { side.move_after(e.at); b.around.after=.Some(move side) }
+            if move b.around.after is .Some(side) { side.move_after(e); b.around.after=.Some(move side) }
             else { b.around.after=.None }
         }
         b.laid.moved(|at: u64| if at>=e.at { at+e.added-e.gone } else { at })
@@ -311,13 +320,12 @@ priv fn Components.plain_edit(c:Components,from:u64,at:u64) -> bool {
 priv fn Components.can_shift(c:Components,here:Found,now:text.Content,to:u64) -> bool {
     if !c.expand || c.problem!="" || here.from<c.declarations_end || here.from>=c.markup_end ||
         c.frames.is_empty() || !c.includes.is_empty() || !c.templates.is_empty() ||
-        !c.multiline.is_empty() || !c.directives.is_empty() || !c.silent.is_empty() ||
-        !c.headings.is_empty() || !c.tables.is_empty() || !c.replacements.is_empty() { return false }
+        !c.directives.is_empty() || !c.silent.is_empty() || !c.tables.is_empty() { return false }
     if c.original_end!=0 && (c.paragraph!=here.from || c.current_end!=here.from+here.entry.len) { return false }
     let stop=here.from+here.entry.len
     let j=c.last_start(stop-1)
     if j==c.frames.len() { return false }
-    if j>0 && c.frames[j-1].start>=here.from { return false }
+    if j>0 && c.frame(j-1).start>=here.from { return false }
     // A card grid owns several entries and cannot be resized this way.
     while j>0 {
         let f=c.frame(j-1)
@@ -333,11 +341,11 @@ priv fn Components.can_shift(c:Components,here:Found,now:text.Content,to:u64) ->
     true
 }
 
-priv fn Side.move_after(mut side:Side,at:u64) {
-    if side.leaf.from>=at { side.leaf.from+=1 }
+priv fn Side.move_after(mut side:Side,e:text.Splice) {
+    if side.leaf.from>=e.at { side.leaf.from=side.leaf.from+e.added-e.gone }
     // Tree.open_at leaves the end of an open node at u64.MAX.
-    if side.leaf.to>=at && side.leaf.to!=std.u64.MAX { side.leaf.to+=1 }
-    for frame in mut side.frames { if frame.from>=at { frame.from+=1 } }
+    if side.leaf.to>=e.at && side.leaf.to!=std.u64.MAX { side.leaf.to=side.leaf.to+e.added-e.gone }
+    for frame in mut side.frames { if frame.from>=e.at { frame.from=frame.from+e.added-e.gone } }
 }
 
 priv fn word_position(now:text.Content,from:u64,e:text.Splice,inside:bool) -> bool {

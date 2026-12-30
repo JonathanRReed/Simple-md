@@ -779,6 +779,11 @@ fn Components.original(c:Components,at:u64) -> u64 {
     at-c.current_end+c.original_end
 }
 
+fn Components.lines(c:Components,at:u64) -> Option<markdown.Token> {
+    let t=c.multiline.get_view(c.original(at)) ?? { return .None }
+    .Some(markdown.Token { kind:t.kind,from:c.current(t.from),to:c.current(t.to),value:t.value })
+}
+
 fn Components.span(c:Components,span:Option<text.Span>) -> Option<text.Span> {
     let s=span ?? { return .None }
     .Some(text.Span { from:c.current(s.from),to:c.current(s.to) })
@@ -900,7 +905,7 @@ fn mdx_section(tree: markdown.Tree,src: [u8],facts: Facts,from: u64,to: u64) -> 
         else if t.kind<128 && t.kind!=markdown.PREFIX && t.kind!=markdown.SPACE && t.kind!=markdown.HARD_BREAK &&
             t.kind!=markdown.SOFT_BREAK && t.kind!=markdown.LINE_END { only = false }
     }
-    if info.multiline.get_view(from) is .Some(full) && full.kind==markdown.MDX_ESM &&
+    if info.lines(from) is .Some(full) && full.kind==markdown.MDX_ESM &&
         full.to<=to && trimmed(src[full.to-from..src.len()]).is_empty() {
         esm=true
         only=true
