@@ -93,7 +93,7 @@ extern "C" u32 sm_insert_filter(const u8 *p, size_t n) {
     return offscreen && string((const char *)p, n) == "png jpg jpeg gif webp svg avif";
 }
 extern "C" u64 sm_table_html(u8 *out, size_t cap) {
-    if (offscreen || !OpenClipboard(nullptr)) return 0;
+    if (offscreen || !open_clipboard(nullptr)) return 0;
     HANDLE data = GetClipboardData(RegisterClipboardFormatW(L"HTML Format"));
     size_t len = data ? GlobalSize(data) : 0;
     string value;
@@ -193,7 +193,7 @@ extern "C" u64 sm_board_image(u8 *out, size_t cap) {
         CloseHandle(h);
         return size;
     }
-    if (!OpenClipboard(nullptr)) return 0;
+    if (!open_clipboard(nullptr)) return 0;
     if (IsClipboardFormatAvailable(CF_UNICODETEXT) || IsClipboardFormatAvailable(RegisterClipboardFormatW(L"HTML Format"))) {
         CloseClipboard();
         return 0;

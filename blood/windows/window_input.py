@@ -66,6 +66,21 @@ def clipboard(value=None):
         board.CloseClipboard()
 
 
+def busy_copy():
+    # Another program has the clipboard open when Copy is pressed.
+    board.OpenClipboard()
+    try:
+        key("ctrl","c")
+        time.sleep(.06)
+    finally:
+        board.CloseClipboard()
+
+
+def copied(win):
+    # The test's own clipboard text has no owner window. The app's copy does.
+    return ctypes.windll.user32.GetClipboardOwner()==win
+
+
 def pid(win):
     return processes.GetWindowThreadProcessId(win)[1]
 

@@ -64,6 +64,12 @@ static bool pending() {
     std::lock_guard<std::recursive_mutex> guard(orders_lock);
     return !orders.empty();
 }
+// Clipboard history, remote desktops and other programs hold the clipboard for a moment.
+static bool open_clipboard(HWND hwnd) {
+    for (int tries=0; !OpenClipboard(hwnd); Sleep(10))
+        if (++tries==10) return false;
+    return true;
+}
 extern "C" void unavailable(const char *);
 #include "desktop.inc"
 #include "folders.inc"
@@ -312,7 +318,7 @@ u64 blood_ui_clipboard_read(u64 host, u8 *out, u64 cap) {
         return 0;
     if (!cap || snapshot.empty()) {
         snapshot.clear();
-        if (!OpenClipboard(s->hwnd))
+        if (!open_clipboard(s->hwnd))
             return 0;
         HANDLE handle = GetClipboardData(CF_UNICODETEXT);
         if (handle) {
@@ -353,7 +359,7 @@ u64 blood_ui_clipboard_write(u64 host, const u8 *data, u64 n) {
     memcpy(dest, value.c_str(), size);
     GlobalUnlock(handle);
     bool ok = false;
-    if (OpenClipboard(s->hwnd)) {
+    if (open_clipboard(s->hwnd)) {
         ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, handle);
         CloseClipboard();
     }
@@ -413,7 +419,7 @@ u32 sm_rich(const u8 *text, size_t n, const u8 *article, size_t len, u32 testing
     snprintf(header, sizeof header, fields, h, unsigned(b + end.size()), a, b);
     auto bytes = header + start + string((const char *)article, len) + end;
     UINT format = RegisterClipboardFormatW(L"HTML Format");
-    if (!format || !OpenClipboard(s->hwnd))
+    if (!format || !open_clipboard(s->hwnd))
         return 1;
     if (GetClipboardOwner() == s->hwnd) {
         auto handle = GlobalAlloc(GMEM_MOVEABLE, bytes.size() + 1);

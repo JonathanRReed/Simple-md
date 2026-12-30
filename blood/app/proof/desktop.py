@@ -87,10 +87,21 @@ def changed(before,after,minimum):
     assert count>minimum, (stage,"changed",count)
 
 
-def edit_text(expected):
+def edit_text(expected,busy=False):
     ui.clipboard("pending")
     key("ctrl","a")
-    key("ctrl","c")
+    if busy and win:
+        ui.busy_copy()
+        time.sleep(.19)
+    else:
+        key("ctrl","c")
+    if win and not ui.copied(window):
+        # Each key is sent once: a late copy is measured, a lost one still fails below.
+        sent=time.monotonic()
+        while not ui.copied(window) and time.monotonic()<sent+5:
+            time.sleep(.02)
+        print("Copy arrived" if ui.copied(window) else "No copy after",
+              round((time.monotonic()-sent)*1000),"ms late during",stage,flush=True)
     text=ui.clipboard()
     assert text==expected,(stage,len(text),text[:48])
     key("ctrl","Home")
@@ -229,6 +240,7 @@ def exercise(path,second,config,log):
     time.sleep(.3)
     picture("18-unsaved")
     edit_text("unsaved"+note)
+    edit_text("unsaved"+note,busy=True)
     stage="unsaved close"
     tab_width=min(210,max(112,(width-(320 if width>=680 else 114)-32)//2))
     click(tab_width-14,16 if win else 48)
