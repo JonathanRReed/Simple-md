@@ -46,6 +46,16 @@ static void panel_box(Canvas *c,int x,int y,int w,int h,int radius,unsigned rgb)
     SelectObject(c->dc,pen);
     SelectObject(c->dc,brush);
 }
+static void panel_arrow(Canvas *c,int x,int y,int down,unsigned rgb) {
+    LOGBRUSH ink{BS_SOLID,RGB(rgb>>16,rgb>>8,rgb),0};
+    auto line=ExtCreatePen(PS_GEOMETRIC|PS_SOLID|PS_ENDCAP_FLAT|PS_JOIN_MITER,std::max(1,int(1.5f*c->z+.5f)),&ink,0,nullptr);
+    auto pen=SelectObject(c->dc,line);
+    auto at=[&](float dx,float dy) { return POINT{LONG((x+dx)*c->z),LONG((y+dy)*c->z)}; };
+    POINT points[]={at(-5,-2.5f*down),at(0,2.5f*down),at(5,-2.5f*down)};
+    Polyline(c->dc,points,3);
+    SelectObject(c->dc,pen);
+    DeleteObject(line);
+}
 static TabLayout strip(Surface &s) {
     int selected=0,tabs=s.sidebar?0:int(s.tabs.size());
     for (int i=0;i<tabs;i++) if (s.tabs[i].id==s.selected) selected=i;

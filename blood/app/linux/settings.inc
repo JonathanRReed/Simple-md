@@ -58,6 +58,14 @@ static void panel_box(cairo_t *cr,int x,int y,int w,int h,int radius,unsigned rg
     cairo_close_path(cr);
     cairo_fill(cr);
 }
+static void panel_arrow(cairo_t *cr,int x,int y,int down,unsigned rgb) {
+    color(cr,rgb);
+    cairo_set_line_width(cr,1.5);
+    cairo_move_to(cr,x-5,y-2.5*down);
+    cairo_line_to(cr,x,y+2.5*down);
+    cairo_line_to(cr,x+5,y-2.5*down);
+    cairo_stroke(cr);
+}
 static void panel_text(cairo_t *cr,int x,int y,int w,int h,const char *s,unsigned rgb,int center) {
     caption_align(cr,s,x,y+h/2,w,13,450,rgb,center?PANGO_ALIGN_CENTER:PANGO_ALIGN_LEFT);
 }

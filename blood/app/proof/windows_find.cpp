@@ -20,6 +20,7 @@ using PanelDraw=Canvas;
 static unsigned tint(unsigned,unsigned,unsigned) { return 0; }
 static void panel_box(...) {}
 static void panel_text(...) {}
+static void panel_arrow(...) {}
 static void post(int,int,u64) {}
 static int clicked;
 static void command(u64,int tag) { clicked=tag; }

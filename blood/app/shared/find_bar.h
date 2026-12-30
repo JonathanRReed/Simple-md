@@ -11,8 +11,7 @@ static void find_controls(PanelDraw *d,int x,int y,int replace,unsigned back,uns
         int row=y+32*i;
         panel_box(d,12,row+2,x-space-18,28,6,i==replace?accent:tint(back,ink,20));
         panel_box(d,13,row+3,x-space-20,26,5,back);
-        for (int j=-5;j<=5;j++)
-            panel_box(d,x+120+40*i+j,y+15+(i?-1:1)*(abs(j)-2),1,2,0,ink);
+        panel_arrow(d,x+120+40*i,y+16,i?1:-1,ink);
     }
     panel_text(d,x-space,y,space,32,narrow?"Selection":"In selection",!available?muted:scoped?accent:ink,1);
     panel_text(d,x-space,y+32,space,32,narrow?"Words":"Whole words",words?accent:ink,1);
