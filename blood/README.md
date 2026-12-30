@@ -62,6 +62,22 @@ Removal leaves your documents where you saved them. Your settings live in `~/.co
 
 If you enabled Launch at Login, turn it off before removing the app. Pick another default editor first if you chose this one.
 
+## When another program changes your note
+
+Say a coding agent and you have the same note open. If the agent adds a paragraph, it shows up next to your words. If you both changed the same line, the app shows you both versions and asks which one to keep.
+
+An agent can also read your note, think for a minute and then write its older copy back over what you just typed. The app usually notices and tells you that words were removed. Press Undo right away and they come back. It can't tell when the app was closed at the time, when the note is very long, or when the program replaced your line with a different one. So don't let an agent work from an old copy of a note you're typing in.
+
+Leave files alone that a program is still writing to, like a log. A save swaps the whole file for a new one, and the program can keep writing to the old one.
+
+After a crash, you may see two versions of a note. Read both before you choose. "Save My Version" replaces the one on disk.
+
+If the app says it can't keep a recovery copy, save the note before you close it. That happens when the disk is full or when Windows refuses to encrypt the copy. If a Windows PC loses power in the middle of a save, the note can seem to be gone. Open SimpleMD Blood again and save once to bring it back.
+
+Network drives, iCloud Drive and Dropbox haven't been tested yet. If a note lives there, keep another copy somewhere else.
+
+An encrypted note on Windows stays encrypted in the app's own recovery copies. PDFs, HTML exports, printed pages and anything you copy aren't encrypted.
+
 ## What's missing
 
 These builds don't check for updates. You need to download each new version yourself. The Mac package leaves out Finder previews. See [platform differences](PLATFORMS.md) and the [feature list](FEATURES.md) for the other gaps.
