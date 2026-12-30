@@ -1320,7 +1320,8 @@ fn Desk.update_menus(mut d: Desk) needs { Mac } {
             build_menus(d.office.logs != "",d.office.settings.update.metadata)
             for pane in mut d.panes { pane.dirty=true }
         }
-        if !d.office.headless && !d.panes.is_empty() { show_state(d.office.menu, state) }
+        // Also without a window: Reopen Closed Tab must work after the only tab closes.
+        if first || (!d.office.headless && d.office.menu.theme != 9) { show_state(d.office.menu, state) }
         if !d.office.background { d.office.menu = state }
         if first || d.office.refresh_recent {
             d.office.list_recent()
