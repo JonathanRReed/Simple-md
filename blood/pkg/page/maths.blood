@@ -96,7 +96,7 @@ priv fn unit_commands() -> Vec<math.tex.Macro> {
 /// Definitions belong to a single expression. The native parser accepts
 /// explicit lengths only as matrix row gaps. Convert those to points with
 /// the same units and font metrics as the layout package.
-fn formula_document(source: str,size: f32,accent_height: f32) -> Option<math.tex.MathDoc> {
+fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=false) -> Option<math.tex.MathDoc> {
     if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
     let units=source.contains("\\qty") || source.contains("\\SI") || source.contains("\\unit") || source.contains("\\si{")
     let operator=source.contains("\\mathop")
@@ -107,7 +107,7 @@ fn formula_document(source: str,size: f32,accent_height: f32) -> Option<math.tex
         }
         formula_macros(source,defs) ?? { return .None }
     } else { source.clone() }
-    let normalized=formula_notation(input,size) ?? { return .None }
+    let normalized=formula_notation(input,size,exported) ?? { return .None }
     let doc=math.tex.parse(normalized) catch { math.tex.ParseError => { return .None } }
     for gap in doc.row_gaps {
         let unit: f32=match gap.unit {

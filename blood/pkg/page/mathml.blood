@@ -162,7 +162,7 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64) -> Option<s
 }
 
 pub fn mathml(source:str,display:bool) -> str {
-    let doc=formula_document(source,19.0,0.43) ?? { return "" }
+    let doc=formula_document(source,19.0,0.43,true) ?? { return "" }
     let body=math_node(doc,doc.root,0) ?? { return "" }
     if body=="" { return "" }
     if doc.tag is .Some(tag) {

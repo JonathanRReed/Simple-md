@@ -50,7 +50,9 @@ priv fn script_char(c:u32) -> (str,str) {
 
 // TeX's lexer skips comments and respects control word boundaries.
 // Leave literal text alone. Unknown commands must reach the parser.
-fn formula_notation(s:str,size:f32) -> Option<str> {
+// The font's prime already sits high at full size, so the page keeps it as written.
+// An exported formula says that it is a superscript.
+fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
     let data=std.bytes.of_str(s)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
     let out=""
@@ -80,10 +82,29 @@ fn formula_notation(s:str,size:f32) -> Option<str> {
                     let mark=math.tex.decode_utf8_at(data,lex.pos,s.len()) ?? { return .None }
                     let cmd=match mark.codepoint { 0x304=>"bar",0x307=>"dot",0x302=>"hat",_=>"" }
                     if cmd!="" { word="\\$cmd{$word}"; lex.pos+=mark.len }
-                } else if c==39 {
+                } else if c==39 && exported {
                     word="^{\\prime"
                     while lex.pos<s.len() && s.byte(lex.pos)==39 { word.push("\\prime"); lex.pos+=1 }
-                    word.push("}")
+                    // A power right after the prime shares its superscript.
+                    if lex.pos+1<s.len() && s.byte(lex.pos)==94 {
+                        lex.pos+=1
+                        word.push(" ")
+                        if s.byte(lex.pos)==123 {
+                            if starts.len()>=math.tex.MAX_DEPTH { return .None }
+                            lex.pos+=1
+                            starts.push(out.len()+word.len())
+                        } else {
+                            let next=math.tex.lex_next(data,mut lex) ?? { return .None }
+                            let alone=match next.kind {
+                                .Char { codepoint } => codepoint<128 && codepoint!=39
+                                // A command with an argument needs its own braces.
+                                .Command { .. } => lex.pos==s.len() || s.byte(lex.pos)!=123
+                                _ => false
+                            }
+                            if !alone { return .None }
+                            word.push("${s[next.offset.to_u64()..lex.pos]}}")
+                        }
+                    } else { word.push("}") }
                 } else if c>=128 {
                     let (mark,value)=script_char(c)
                     if mark!="" {

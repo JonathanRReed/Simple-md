@@ -27,6 +27,8 @@ For code, the probe checks for whole blocks without expected color, keywords ins
 
 Of 103 open Mermaid diagrams, the two refusals were invalid examples in the same Docusaurus file. I left diagrams unchanged.
 
+The formula counts look at the exported structure. They say nothing about where a glyph sits. After the held run, the review found that a prime drawn as a small superscript looked worse than before, because the font's own prime already sits high. The page now draws the font's prime and only the export writes a superscript. `f'^2` had fallen back to source in the counted version and is drawn again. The held run wasn't repeated for these two changes.
+
 ## Typing
 
 I inserted six letters into the first paragraph before repeating card grids, tabs and tips. The probe counts bytes passed to a new component scan and blocks laid out after each edit, including settling the page. Each row is one run with the test shaper on Linux.
@@ -37,7 +39,7 @@ I inserted six letters into the first paragraph before repeating card grids, tab
 | 250,000 | 9,401 | 250,001 to 250,006 | 0 | 30 | 1 |
 | 1,000,000 | 37,632 | 1,000,001 to 1,000,006 | 0 | 30 | 1 |
 
-The page keeps the offset change for one plain paragraph and applies it when it reads later tags. It still reads that paragraph. Moving to a different paragraph before the tags, editing structure, deleting text or using imported components can trigger a full scan. The test compares layouts, source maps and tag pairs with a fresh parse. The counts exclude parsing the edit, the native editor and display latency.
+The page keeps the offset change for one plain paragraph and applies it when it reads later tags. It still reads that paragraph. Moving to a different paragraph before the tags, editing structure, deleting text or using imported components can trigger a full scan. The test compares layouts, source maps and tag pairs with a fresh parse. A second test types runs of letters, odd characters and deletions between random tags and compares every block with a page opened anew. It ran once on 1,000 random notes with 40 keys each and found no difference. The suite keeps 40 of those notes. Footnotes, tags spread over several lines and deletions still read the whole note again. The counts exclude parsing the edit, the native editor and display latency.
 
 ## Reproduction
 

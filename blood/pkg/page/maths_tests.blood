@@ -72,7 +72,18 @@ test "math.public notes keep scripts, operators and text apart" {
     assert mathml("\\in\\hspace{0em}t",true).contains("∈")
     assert mathml("\\texttt{field_name}",true).contains("_")
     assert mathml("\\text{it's 1²}",true).contains("<mtext>it's 1²</mtext>")
-    for bad in ["\\Rogue","\\text{\\unknown}","\\mathop{\\unknown}","\\textit{a b}",
+    // A prime and a power make one superscript, in the order they are written.
+    for (raw,power) in [("f'^2","<mn>2</mn>"),("f'^{2}(x)","<mn>2</mn>"),("f''^{n+1}_k","<mi>𝑛</mi>"),("u'^*","<mo"),("A'^\\top","⊤"),("f'^{1\\over 2}","<mfrac>")] {
+        let html=mathml(raw,true)
+        assert html.contains(power) && html.contains("′") && html.find("′")?<html.find(power)?
+        assert html.split("<msup>").len()+html.split("<msubsup>").len()==3
+    }
+    // The page keeps the font's own raised prime. A second small raise hides it.
+    for raw in ["f'(x)","y''","x_1'","f'^{2}"] {
+        assert formula_notation(raw,19.0,false)==.Some(raw.clone())
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    for bad in ["f'^","f'^'","f'^\\mathrm{T}","f'^{2","f'^2^3","\\Rogue","\\text{\\unknown}","\\mathop{\\unknown}","\\textit{a b}",
         "x\\\\\\unknown","\\hspace{9999cm}","\\hspace{1😀}","\\text{a\\?b}","{1\\over 2\\over 3}","\\invalid{x}"] {
         assert mathml(bad,false)==""
     }
