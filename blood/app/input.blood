@@ -563,7 +563,7 @@ fn Pane.focus_removal(mut p: Pane, back: bool) -> bool {
     for b in p.buttons {
         if b.act is .OpenRemoval { index } && index<p.page.removals.len() && !marks.contains(index) { marks.push(index) }
     }
-    if marks.is_empty() { return false }
+    if marks.is_empty() { p.dismiss_removal(); return false }
     let next=if back { marks.len()-1 } else { 0u64 }
     for i in 0..marks.len() {
         if p.removal_focus!=.Some(marks[i]) { continue }
@@ -595,6 +595,7 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
             p.dirty=true
             return true
         }
+        if ev.a!=9 && ev.a!=25 { p.dismiss_removal() }
     }
     if ev.kind==7 && p.removal_popup is .Some(_) {
         if ev.a==27 { p.dismiss_removal(); return true }
@@ -625,7 +626,7 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
         let _=ui.WindowHost.set_cursor(p.host,if act.is_some() { 1 } else { 0 })
         if click && ((ev.mods>>16)&3!=0 || ev.mods&8!=0) { return true }
         if act is .Some(a) && a is .OpenRemoval { index } {
-            if (click || !p.removal_pinned) && index<p.page.removals.len() &&
+            if (click || (!p.removal_pinned && p.removal_focus.is_none())) && index<p.page.removals.len() &&
                 (click || p.removal_anchor is .None || !(p.removal_anchor ?? anchor).holds(x,y)) {
                 p.removal_popup=.Some(p.page.removals[index].clone())
                 p.removal_anchor=.Some(anchor)
