@@ -240,3 +240,67 @@ test "the answer about words that came back never costs newer text" {
         }
     }
 }
+
+/// An agent corrects what the user has just written. That takes no words out, in any language.
+test "a corrected typo in the user's newest line is no older text" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for (mine, better) in [("teh meetng","the meeting"),("my worsd are hree","my words are here"),
+            ("明日は東京で会議がありまず。資料を持って行く。","明日は東京で会議があります。資料を持って行く。")] {
+            assert after_quit([.User("top\n$mine\n\nend\n"),.Program("top\n$better\n\nend\n")])? is .None
+        }
+    }
+}
+
+/// The user moves a line, and the program writes its older text back. No word is gone, but the move is.
+test "a moved line that an older version put back waits for the next start" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "# Todo\ncall Bob\nbuy milk\n\n# Done\n\nwash car\n"
+        let mine = "# Todo\nbuy milk\n\n# Done\n\nwash car\ncall Bob\n"
+        assert after_quit([.User("$old"),.User("$mine"),.Program("$old")])? == .Some("$mine")
+        assert after_quit([.User("$old"),.User("$mine"),.Program("${old}more\n")])? == .Some("${mine}more\n")
+        // A formatter that only breaks the lines in other places takes nothing.
+        assert after_quit([.User("one two three four\nfive six\n"),.User("one two\nthree four five six\n"),.Program("one two three\nfour five six\n")])? is .None
+        // Also when it goes back to the line breaks from before.
+        assert after_quit([.User("one two three four\nfive six\n"),.User("one two\nthree four five six\n"),.Program("one two three four\nfive six\n\n")])? is .None
+    }
+}
+
+/// Words of the user were taken once. After that the program adds a line of its own and takes it
+/// out again. The line shares only "the" or a list mark with theirs, so it is not theirs.
+test "a program may take back its own line also after it took the user's words" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for (old, mine, own) in [("- [ ] one\n","- [ ] call Bob\n","- [ ] other thing\n"),("top\n","the words of the user\n","the build is green\n")] {
+            assert after_quit([.User("$old"),.User("$old$mine"),.Program("$old"),.Program("$old$own"),.Program("$old")])? == .Some("$old$mine")
+        }
+    }
+}
+
+/// The program had read all but the user's last line, and corrected an older one. Only that last
+/// line is missing, so nothing stands twice.
+test "a program that corrected one line and missed another gives no line twice" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        // The line is new in this session, or was there from the start.
+        assert after_quit([.User("top\n"),.User("top\nteh one\n"),.User("top\nteh one\ntwo\n"),.User("top\nteh one\ntwo\nthree\n"),.Program("top\nthe one\ntwo\n")])? == .Some("top\nthe one\ntwo\nthree\n")
+        assert after_quit([.User("teh one\n"),.User("teh one\ntwo\n"),.User("teh one\ntwo\nthree\n"),.Program("the one\ntwo\n")])? == .Some("the one\ntwo\nthree\n")
+        // Words cut out of a line can also be words it never saw. Then the line stands there in both forms.
+        assert after_quit([.User("top\n"),.User("top\none very very long\n"),.User("top\none very very long\ntwo\n"),.Program("top\none very long\n")])? == .Some("top\none very long\none very very long\ntwo\n")
+    }
+}
+
+/// The user deletes a line, saves, and brings it back. The program had read the text between, and
+/// adds lines that look a little like the one below. The line that came back is in the draft too.
+test "a line the user had deleted and brought back is not missing in the draft" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let draft = after_quit([.User("T32 some words\nend\n"),.User("top\nT32 some words\nend\nlast\n"),.Program("T79\nT80 T32 some words\nend\n")])? ?? ""
+        std.sys.Stdio.eprintln("draft: ${draft.replace("\n","/")}")
+        assert draft == "top\nT79\nT80 T32 some words\nend\nlast\n"
+    }
+}
+
+/// The user's word is part of a longer one that a program writes later. It is still missing.
+test "a word inside a longer word does not count as back" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        assert after_quit([.User("${old}we can\n"),.Program("$old"),.Program("${old}we can't\n"),.Program("${old}we can't\nmore\n")])? == .Some("${old}we can't\nmore\nwe can\n")
+    }
+}

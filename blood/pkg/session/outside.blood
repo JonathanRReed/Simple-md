@@ -16,6 +16,8 @@ struct Comparison {
     bom: Option<bool> = .None
     /// The older text the other program had read, if it took the user's words out of the file.
     robbed: Option<str> = .None
+    /// So many texts whose words had been taken have them all in the file again, and none is left.
+    whole: Option<u64> = .None
 }
 
 /// A text the file had before in this session.
@@ -25,15 +27,18 @@ struct Earlier {
     mine: bool
     /// Another program wrote older text over words in it.
     taken: bool = false
+    /// Its words may have come back in the next text: those that were taken, or with true any of
+    /// them. Looking takes too long for the page, so the next check does it.
+    open: Option<bool> = .None
 }
 
 // A longer note keeps no earlier texts. Together they stay below about twice this.
 priv const REMEMBERED: u64 = 2_000_000
 
 /// Keep a text that is no longer in the file. With many, every second one of the older half goes.
-fn Session.remember(mut s: Session, move file: store.File, mine: bool, taken: bool = false) {
+fn Session.remember(mut s: Session, move file: store.File, mine: bool, taken: bool = false, open: Option<bool> = .None) {
     if file.bytes.len() > REMEMBERED { s.earlier.clear(); return }
-    s.earlier.push(Earlier { file: move file, mine, taken })
+    s.earlier.push(Earlier { file: move file, mine, taken, open })
     let size = 0u64
     for e in s.earlier { size += e.file.bytes.len() }
     if s.earlier.len() < 64 && size < 2*REMEMBERED { return }
@@ -42,6 +47,7 @@ fn Session.remember(mut s: Session, move file: store.File, mine: bool, taken: bo
         i -= 1
         if i % 2 == 0 || i+1 >= s.earlier.len() { continue }
         s.earlier[i-1].mine = s.earlier[i-1].mine || s.earlier[i].mine
+        if s.earlier[i].open is .Some(any) { s.earlier[i-1].open = .Some(any || (s.earlier[i-1].open ?? false)) }
         let _ = try s.earlier.remove(i)
     }
 }
@@ -61,10 +67,7 @@ fn Session.ask(mut s: Session, move file: store.File) {
 fn Session.answered(mut s: Session) {
     let asked = std.mem.take(mut s.asked)
     if s.base is .Some(f) { asked.push(f.clone()) }
-    for i in 1..asked.len() {
-        let back = s.back_in(asked[i-1], asked[i], true)
-        s.remember(asked[i-1].clone(), back)
-    }
+    for i in 1..asked.len() { s.remember(asked[i-1].clone(), false, false, .Some(true)) }
 }
 
 priv fn words(value: str) -> Vec<str> {
@@ -99,6 +102,37 @@ priv fn distance(old: str, next: str) -> u64 {
 
 priv fn unmarked(value: str) -> str { if value.starts_with("\u{feff}") { value[3..value.len()].clone() } else { value.clone() } }
 
+/// How far apart two texts are.
+@derive(Copy)
+priv struct Apart {
+    /// The smaller of two measures: words that only one of them has, and what has to change in place.
+    /// The first alone would count a whole word twice for one corrected letter, and a whole line
+    /// in a language without spaces.
+    far: u64
+    /// What has to change in place. Only this one sees that a line was moved.
+    placed: u64
+    /// Nothing of the first text is missing in the second.
+    whole: bool
+    /// The same, but words can be changed in their place, as in a corrected line.
+    read: bool
+}
+
+priv fn apart(old: str, next: str) -> Apart {
+    let changes = store.changes(old, next)
+    let placed = 0u64
+    for c in changes { placed += c.to-c.from+c.text.len() }
+    let whole = !removes(old, changes) || within(words(old), words(next))
+    Apart { far: std.num.min(distance(old, next), placed), placed, whole, read: whole || !lacks(old, changes) }
+}
+
+/// Whether the longer text has all these words in the same order. The changes between two texts can
+/// name a line that was only pushed down by new ones above it.
+priv fn within(some: [str], all: [str]) -> bool {
+    let i: u64 = 0
+    for w in all { if i < some.len() && some[i] == w { i += 1 } }
+    i == some.len()
+}
+
 /// Another program read the note, the user saved more words, and then it wrote its older version
 /// back. Its text is then closer to a text from before those words than to the last one.
 /// A program that read those words and changed them is closer to the last one.
@@ -108,18 +142,22 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     let last = unmarked(last)
     let disk = unmarked(disk)
     if !removes(last, store.changes(last, disk)) { return .None }
-    let nearest = distance(last, disk)
+    // The same words in the same order: a formatter that breaks the lines in other places.
+    if words(last) == words(disk) { return .None }
+    let nearest = apart(last, disk)
     let found = false
-    // The newest text from then or before that has nothing the other program left out.
+    // The newest text from then or before of which the other program left nothing out.
     let whole: Option<u64> = .None
     let mine = false
     for n in 0..earlier.len() {
         let i = earlier.len()-1-n
         mine = mine || earlier[i].mine
         let old = unmarked(std.text.from_utf8_slice(earlier[i].file.bytes) catch { _ => continue })
-        let far = distance(old, disk)
-        if far < nearest { nearest = far; found = mine; whole = .None }
-        if found && whole is .None && !removes(old, store.changes(old, disk)) { whole = .Some(i) }
+        let next = apart(old, disk)
+        // The user may only have moved a line. Then the words are the same, and the program has the old places.
+        let moved = next.far == nearest.far && next.whole && next.placed < nearest.placed
+        if next.far < nearest.far || moved { nearest = next; found = mine; whole = .None }
+        if found && whole is .None && next.read { whole = .Some(i) }
     }
     if !found { return .None }
     // The text it really had read may be one that was dropped or never seen here. The nearest one can
@@ -128,31 +166,75 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     .Some(read.clone())
 }
 
+/// Whether a line of this text was missing in `last` and is there now.
+priv fn line_back(mine: str, last: str, now: str) -> bool {
+    let count = std.Map.new<str, u64>()
+    for l in last.split("\n") { let n = count.lookup(l.trim()) ?? 0; count.insert(l.trim().clone(), n+1) }
+    let new = std.Map.new<str, u64>()
+    for l in now.split("\n") {
+        let n = count.lookup(l.trim()) ?? 0
+        if n > 0 { count.insert(l.trim().clone(), n-1); continue }
+        // A rule or the end of a code block says nothing.
+        let says = for c in l.chars() { if c > 127 || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { break true } } else { false }
+        if says { new.insert(l.trim().clone(), 1) }
+    }
+    for l in mine.split("\n") { if new.contains(l.trim()) { return true } }
+    false
+}
+
 /// Whether some words that were taken are in the file again. They are the user's as before.
-priv fn Session.back_in(s: Session, old: store.File, next: store.File, any: bool) -> bool {
+priv fn back_in(earlier: [Earlier], old: store.File, next: store.File, any: bool) -> bool {
     let last = unmarked(std.text.from_utf8_lossy(old.bytes))
     let now = unmarked(std.text.from_utf8_slice(next.bytes) catch { _ => return false })
-    for e in s.earlier {
+    for e in earlier {
         if !e.taken && !any { continue }
         let mine = unmarked(std.text.from_utf8_slice(e.file.bytes) catch { _ => continue })
-        // More of it is there than before.
-        if distance(mine, now)+distance("", last) < distance(mine, last)+distance("", now) { return true }
+        if line_back(mine, last, now) { return true }
+        // Or most of the words that were missing, in lines that look different now. One word that
+        // both use, such as "the", does not count.
+        let size = distance("", mine)
+        let missing = size+distance(mine, last)-distance("", last)
+        let still = size+distance(mine, now)-distance("", now)
+        if still*3 < missing { return true }
         if removes(mine, store.changes(mine, last)) && !removes(mine, store.changes(mine, now)) { return true }
     }
     false
 }
 
-/// This file stays. When none of the taken words is missing any more, the next start has nothing to offer.
-priv fn Session.complete(mut s: Session) {
-    let now = if s.base is .Some(f) { unmarked(std.text.from_utf8_slice(f.bytes) catch { _ => return }) } else { return }
+/// Look at the texts that wait for it. The last one came before this file.
+priv fn look_back(mut earlier: Vec<Earlier>, base: store.File) {
+    for i in 0..earlier.len() {
+        let .Some(any) = earlier[i].open else { continue }
+        let back = earlier[i].mine || back_in(earlier[0..i], earlier[i].file, if i+1 < earlier.len() { earlier[i+1].file.clone() } else { base.clone() }, any)
+        earlier[i].mine = back
+        earlier[i].open = .None
+    }
+}
+
+/// This file stayed. When none of the taken words is missing any more, the next start has nothing to offer.
+priv fn complete(mut earlier: Vec<Earlier>, base: store.File) -> Option<u64> {
+    let now = unmarked(std.text.from_utf8_slice(base.bytes) catch { _ => return .None })
     let whole = 0u64
     let missing = false
-    for e in mut s.earlier {
+    for e in mut earlier {
         if !e.taken { continue }
         let mine = unmarked(std.text.from_utf8_slice(e.file.bytes) catch { _ => continue })
-        if removes(mine, store.changes(mine, now)) { missing = true } else { e.taken = false; whole += 1 }
+        // By whole words: "can" is not back when the file has "can't".
+        if within(words(mine), words(now)) { e.taken = false; whole += 1 } else { missing = true }
     }
-    if !missing && whole >= s.robbed.len() { s.robbed.clear() }
+    if missing { .None } else { .Some(whole) }
+}
+
+/// Whether words of `old` went without others in their place. A whole line that went counts always.
+priv fn lacks(old: str, changes: [text.Change]) -> bool {
+    for c in changes {
+        let was = old[c.from..c.to]
+        if was.trim().is_empty() { continue }
+        let starts = c.from == 0 || old.byte(c.from-1) == '\n' || old.byte(c.from-1) == '\r'
+        let ends = c.to == old.len() || old.byte(c.to) == '\n' || old.byte(c.to) == '\r'
+        if (starts && ends) || was.contains("\n") || was.contains("\r") || words(c.text).len() < words(was).len() { return true }
+    }
+    false
 }
 
 priv fn removes(old: str, changes: [text.Change]) -> bool {
@@ -202,11 +284,23 @@ fn inspect(move job: Write) -> Sample needs { store.Disk } {
     let Write { shot, base, earlier, stop, ticket, held, .. } = move job
     stop.close()
     defer shot.close()
-    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f, earlier, held) } else { .Err(.InvalidPath) }
+    let result: Result<Comparison, store.Problem> = if base is .Some(f) { try compare_disk(shot, f, mut earlier, held) } else { .Err(.InvalidPath) }
     Sample { ticket, rev: shot.rev, base: move base, earlier: move earlier, result: move result }
 }
 
-fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
+/// Whether the file has exactly this page.
+priv fn holds(file: store.File, shot: text.Snapshot) -> bool {
+    let at = 0u64
+    let same = true
+    shot.text().read_file() { part =>
+        let end = at + part.len()
+        if end > file.bytes.len() || !std.bytes.eq(part, file.bytes.view_of()[at..end]) { same = false }
+        at = end
+    }
+    same && at == file.bytes.len()
+}
+
+fn compare_disk(shot: text.Snapshot, base: store.File, mut earlier: Vec<Earlier>, held: bool) -> Comparison needs { store.Disk } fails { store.Problem } {
     let file = store.reopen(base)?
     let same = file.id.inode == base.id.inode && file.id.device == base.id.device
     if file.resolved != base.resolved {
@@ -215,7 +309,8 @@ fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held:
         file.path = file.resolved.clone()
     }
     if file.id.links != base.id.links { fail .ReadOnly }
-    if file.bytes == base.bytes { return Comparison { file: move file } }
+    // After a save that could not be read back, nothing counts as saved until this look at the file.
+    if file.bytes == base.bytes { return Comparison { saved: !held && holds(file, shot), file: move file } }
     if file.bytes.contains(0) { fail .Encoding }
     let disk = std.text.from_utf8(file.bytes) catch { _ => fail .Encoding }
     let before = std.text.from_utf8(base.bytes) catch { _ => fail .Encoding }
@@ -234,7 +329,9 @@ fn compare_disk(shot: text.Snapshot, base: store.File, earlier: [Earlier], held:
     let bom = next.starts_with("﻿")
     let start: u64 = if bom { 3 } else { 0 }
     let changes = store.changes(local[old..local.len()], next[start..next.len()])
-    Comparison { robbed: robs(earlier, before, disk), file: move file, saved, changes, bom: .Some(bom) }
+    look_back(mut earlier, base)
+    let whole = complete(mut earlier, base)
+    Comparison { whole, robbed: robs(earlier, before, disk), file: move file, saved, changes, bom: .Some(bom) }
 }
 
 /// Where a cursor goes when another program's text comes in. In an unchanged place it stays.
@@ -288,7 +385,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             fail e
         }
     }
-    let Comparison { file, saved, changes, conflict, bom, robbed } = move comparison
+    let Comparison { file, saved, changes, conflict, bom, robbed, whole } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
@@ -297,6 +394,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         return .None
     }
     let update: Option<Update> = .None
+    if whole is .Some(n) { if n >= s.robbed.len() { s.robbed.clear() } }
     if bom is .Some(_) {
         let was_allowed = s.allowed
         let changed = s.changed
@@ -318,11 +416,9 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
     // The page had all of it already, so this is a save of the user whose answer got lost.
     let ours = bom is .None && (if s.base is .Some(old) { old.bytes != file.bytes } else { false })
-    if changed_on_disk { if s.base is .Some(old) { ours = ours || s.back_in(old, file, false) } }
     let old = std.mem.replace(mut s.base, .Some(move file))
-    if changed_on_disk { if move old is .Some(f) { s.remember(move f, ours, robbed is .Some(_)) } }
+    if changed_on_disk { if move old is .Some(f) { s.remember(move f, ours, robbed is .Some(_), .Some(false)) } }
     if !s.asked.is_empty() { s.answered() }
-    if changed_on_disk && robbed is .None { s.complete() }
     s.incoming = .None
     s.offer()
     // An unrelated directory notification cannot acknowledge a failed publication.
@@ -427,11 +523,9 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
     s.destination.target = ""
     // This file can have the words again that were taken before.
     let next = std.mem.replace(mut s.incoming, .None)
-    let back = if next is .Some(g) { if s.base is .Some(known) { s.back_in(known, g, false) } else { false } } else { false }
     let old = std.mem.replace(mut s.base, move next)
-    if move old is .Some(known) { s.remember(move known, back) }
+    if move old is .Some(known) { s.remember(move known, false, false, .Some(false)) }
     if !s.asked.is_empty() { s.answered() }
-    if disk { s.complete() }
     move update
 }
 

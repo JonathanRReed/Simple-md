@@ -83,6 +83,11 @@ priv struct Keeper {
     unseen_lost: u64 = 0
     /// The file as it was before the app did its work. Nothing another program wrote there may vanish.
     theirs: str = ""
+    /// Two programs that write in turn, each from its own copy of the note. Like `versions`, a copy
+    /// is never older than this start: words from an earlier run are on the known list.
+    pair: Vec<str> = []
+    turns: u64 = 0
+    formats: u64 = 0
     /// What the file held last, also when it is gone now.
     filed: str = ""
     count: u64 = 0
@@ -212,6 +217,24 @@ priv fn grown(mut rng: u64, old: str, word: str) -> str {
     "${old[0..at]}$word${if draw(mut rng,2) == 0 { eol } else { " " }}${old[at..old.len()]}"
 }
 
+/// The same words in other lines, as from a formatter. Blank lines stay.
+priv fn reflowed(mut rng: u64, old: str) -> str {
+    let eol = if old.contains("\r\n") { "\r\n" } else { "\n" }
+    let out = ""
+    let open = false
+    for line in old.replace("\r","").split("\n") {
+        if line.trim().is_empty() { if open { out.push(eol) }; out.push(eol); open = false; continue }
+        for w in line.split(" ") {
+            if w.is_empty() { continue }
+            if open { out.push(if draw(mut rng,3) == 0 { eol } else { " " }) }
+            out.push(w)
+            open = true
+        }
+    }
+    if open { out.push(eol) }
+    out
+}
+
 priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Shared<std.sync.Mutex<Health>>, quit: bool) -> bool
     needs { store.Disk, std.sys.Fs, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
     k.starts += 1
@@ -251,6 +274,7 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
     if over != "" { std.sys.Stdio.eprintln("the next start lost the other program's $over\n${k.trail}\nfile: $disk\ndrafts: $texts"); assert false }
     if logs.is_empty() && look(k.path) is .None { put(k.path,"top\n\nend\n")?; k.mine.clear() }
     k.versions = [look(k.path) ?? texts[0].clone()]
+    k.pair.clear()
     k.beside = ""
     let w = Workers.new()
     defer w.close()?
@@ -287,7 +311,17 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             let span = s.text().line_span(at)
             if span.to > span.from { let _ = s.apply(.Edit { changes: [text.Change { from: span.from, to: span.to, text: "" }], kind: .Other, after: .None },now) catch { e => fail refused("$e") } }
         }
-        else if which < 24 {
+        else if which == 30 && s.base is .Some(f) && !s.checking && s.started is .None && look(k.path) == .Some(std.text.from_utf8_lossy(f.bytes)) {
+            // A formatter works over the whole note. It takes nothing, so there is no notice.
+            let text = std.text.from_utf8_lossy(f.bytes)
+            put(k.path,reflowed(mut rng,text))?
+            k.formats += 1
+            let notices = s.robbed.len()
+            let _ = s.check_disk(w)
+            work(mut s,w,queue,now,9)?
+            if s.robbed.len() > notices { std.sys.Stdio.eprintln("a formatter counts as older text\n${k.trail}\nwas: ${flat(text)}\nis: ${flat(look(k.path) ?? "none")}"); assert false }
+        }
+        else if which < 24 || which == 31 {
             // The other program: adds to what is there, writes from an older reading, writes in
             // two pieces, deletes, or brings the file back.
             let there = look(k.path)
@@ -295,10 +329,19 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             let word = "T${k.count}"
             let base = there ?? k.versions[k.versions.len()-1]
             let next = grown(mut rng,base,word)
-            if which > 18 {
+            if which > 18 && which < 24 {
                 next = k.versions[draw(mut rng,k.versions.len())].clone()
                 if draw(mut rng,2) == 0 { next = grown(mut rng,next,word) }
                 k.robberies += 1
+            }
+            if which == 31 {
+                if k.pair.len() < 2 { k.pair = [base.clone(), base.clone()] }
+                let i = k.turns%2
+                // Now and then it reads the note again first.
+                if draw(mut rng,4) == 0 { k.pair[i] = base.clone() }
+                next = grown(mut rng,k.pair[i],word)
+                k.pair[i] = next.clone()
+                k.turns += 1
             }
             if which == 17 { if there is .Some(_) { store.Disk.remove(k.path)? } }
             else if which == 18 && there is .Some(_) {
@@ -375,7 +418,7 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
         if s.path != k.path && s.path != "" { let to = s.path.clone(); s.record_path(); k.renamed(s,to) }
         if s.failure is .Some(_) { let _ = s.check_disk(w) }
         // The app made this file and never saw what an older one held. That is on the known list.
-        if created && look(k.path) is .Some(text) { k.versions = [text] }
+        if created && look(k.path) is .Some(text) { k.versions = [text]; k.pair.clear() }
         if s.base is .Some(f) { if look(k.path) is .Some(text) {
             if f.bytes == std.bytes.of_str(text) && k.versions[k.versions.len()-1] != text { k.versions.push(text) }
         } }
@@ -441,6 +484,7 @@ priv fn Keeper.renamed(mut k: Keeper, s: Session, to: str) needs { std.sys.Fs } 
     for w in std.mem.take(mut k.mine) { if has(page,w) || (has(disk,w) && s.robbed.is_empty()) || has(k.beside,w) { kept.push(w.clone()) } }
     k.mine = move kept
     k.versions = [disk]
+    k.pair.clear()
 }
 
 @timeout(ms: 240000)
@@ -482,9 +526,11 @@ test "every word typed and not given up is in the file, in a draft or on the pag
             sum.waits += k.waits
             sum.count += k.count
             sum.unseen_lost += k.unseen_lost
+            sum.turns += k.turns
+            sum.formats += k.formats
         }
-        std.sys.Stdio.eprintln("starts ${sum.starts} words ${sum.count} robberies ${sum.robberies} rescued drafts ${sum.rescues} deaths ${sum.deaths} quits ${sum.quits} joined ${sum.joined} busy ${sum.waits} on the known list ${sum.unseen_lost}")
-        assert sum.rescues*4 > rounds && sum.deaths*20 > rounds && sum.quits*2 > rounds
+        std.sys.Stdio.eprintln("starts ${sum.starts} words ${sum.count} robberies ${sum.robberies} rescued drafts ${sum.rescues} deaths ${sum.deaths} quits ${sum.quits} joined ${sum.joined} busy ${sum.waits} turns ${sum.turns} formats ${sum.formats} on the known list ${sum.unseen_lost}")
+        assert sum.rescues*4 > rounds && sum.deaths*20 > rounds && sum.quits*2 > rounds && sum.turns > rounds && sum.formats*4 > rounds
     }
 }
 
