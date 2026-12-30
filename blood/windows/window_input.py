@@ -25,7 +25,7 @@ class Input(ctypes.Structure):
     _fields_=[("kind",ctypes.c_ulong),("data",Payload)]
 
 
-def key(*names):
+def strokes(*names):
     aliases={"ctrl":con.VK_CONTROL,"alt":con.VK_MENU,"comma":0xbc}
     def code(name):
         if name in aliases: return aliases[name]
@@ -35,11 +35,18 @@ def key(*names):
         if up: flags|=con.KEYEVENTF_KEYUP
         return Input(1,Payload(key=Keyboard(vk,api.MapVirtualKey(vk,0),flags,0,0)))
     codes=[code(name) for name in names]
-    # Submit each chord as one ordered batch, checking the OS accepted it.
-    batch=[event(k,False) for k in codes]+[event(k,True) for k in reversed(codes)]
+    return [event(k,False) for k in codes]+[event(k,True) for k in reversed(codes)]
+
+
+def submit(batch):
+    # Submit the strokes as one ordered batch, checking the OS accepted it.
     events=(Input*len(batch))(*batch)
     sent=ctypes.windll.user32.SendInput(len(batch),events,ctypes.sizeof(Input))
     if sent!=len(batch): raise ctypes.WinError()
+
+
+def key(*names):
+    submit(strokes(*names))
 
 
 def type_text(value):
