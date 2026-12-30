@@ -413,7 +413,7 @@ jobs:
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -static windows/services.cpp -o build/services.exe \
             -lshell32 -lole32 -luuid -lshlwapi
           x86_64-w64-mingw32-g++ -std=c++17 -I"$MINGW_CURL/include" -Wall -Werror -static \
-            windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp \
+            windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp app/windows/pattern.cpp \
             -o build/provider.exe "$MINGW_CURL/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -lwindowscodecs \
             -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -lole32 -luuid -lshlwapi -lgdi32 -lws2_32 -lbcrypt
       - name: Build stand-ins for interrupted Windows upgrades
@@ -1083,7 +1083,7 @@ jobs:
           export SIMPLEMD_XVFB=1
           exe="$PWD/build/simplemd-blood/bin/simplemd-blood"
           status=0
-          for proof in app/proof/close_dialogs.py app/proof/keyboard_desktop.py linux/app-access.py linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py app/proof/every_key.py app/proof/composed_text.py; do
+          for proof in app/proof/close_dialogs.py app/proof/keyboard_desktop.py linux/app-access.py linux/check-find linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py app/proof/every_key.py app/proof/composed_text.py; do
             echo "=== $proof ==="
             timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- bash -ec '
               if [[ "$1" == app/proof/* ]]; then

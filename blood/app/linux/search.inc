@@ -119,7 +119,7 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
 static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
     int top = bar(c), w = c->width - FIND_TOOLS;
     if (!cr) {
-        if (x < w - FIND_OPTIONS) {
+        if (x < w - option_space(w)) {
             c->replace = y >= top + 32;
             c->all = true;
         } else if (x < w) {
@@ -152,7 +152,7 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
                 v->len ? v->str
                 : i    ? "Replace"
                        : "Find",
-                20, row + 16, w - FIND_OPTIONS - 36, 13, 400, v->len ? c->ink : c->muted);
+                20, row + 16, w - option_space(w) - 36, 13, 400, v->len ? c->ink : c->muted);
     }
     char count[40];
     snprintf(count, sizeof count, "%d of %u", c->match, c->hits->len / 2);

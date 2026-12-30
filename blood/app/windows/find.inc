@@ -261,7 +261,7 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
     auto &f=s.find;
     int top=s.zen?0:32,w=int(s.w/s.scale)-FIND_TOOLS;
     if (!c) {
-        if (x<w-FIND_OPTIONS) { f.replace=y>=top+32; f.all=true; }
+        if (x<w-option_space(w)) { f.replace=y>=top+32; f.all=true; }
         else if (x<w) {
             if (y>=top+32) f.words=!f.words;
             else if (f.available) f.scoped=!f.scoped;
@@ -285,7 +285,7 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
     for (int i=0;i<2;i++) {
         int row=top+i*32;
         auto &v=i?f.replacement:f.query;
-        c->text(20,row,w-FIND_OPTIONS-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
+        c->text(20,row,w-option_space(w)-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
     }
     auto count=std::to_wstring(f.match)+L" of "+std::to_wstring(f.hits.size()/2);
     c->text(w,top,100,32,f.scan?L"Searching":f.issue.empty()?count:f.issue,c->muted,true);

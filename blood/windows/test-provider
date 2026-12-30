@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 curl=${MINGW_CURL:-"$PWD/build/curl"}
-x86_64-w64-mingw32-g++ -std=c++17 -I"$curl/include" -Wall -Werror -static windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp \
+x86_64-w64-mingw32-g++ -std=c++17 -I"$curl/include" -Wall -Werror -static windows/provider.cpp app/windows/web.cpp app/windows/paths.cpp app/windows/bitmap.cpp app/windows/chart.cpp app/windows/pattern.cpp \
     -o build/provider.exe "$curl/lib/libcurl.a" -liphlpapi -lgdiplus -lcrypt32 -lwindowscodecs -ldwmapi -lcomdlg32 -limm32 -lshell32 -loleaut32 -lole32 -luuid -lshlwapi -lgdi32 -lws2_32 -lbcrypt
 WINEDEBUG=-all wine build/provider.exe

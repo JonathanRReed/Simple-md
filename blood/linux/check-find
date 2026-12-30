@@ -85,6 +85,12 @@ for scale in (1,2):
             tool("key","Tab")
             tool("type","--delay",75,"port")
             time.sleep(.35)
+            if not wine:
+                from PIL import ImageGrab
+                shot=exe.parents[2]/"linux-desktop"
+                shot.mkdir(exist_ok=True)
+                x,y=[int(re.search(k+r"=(-?\d+)",tool("getwindowgeometry","--shell",wid))[1]) for k in ("X","Y")]
+                ImageGrab.grab((x,y,x+width,y+height),xdisplay=os.environ["DISPLAY"]).save(shot/f"find-narrow-{scale}x.png")
             click(383,top+48)
             click(388,top+16)
             tool("key","--delay",125,"ctrl+a","ctrl+c")

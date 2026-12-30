@@ -1,17 +1,21 @@
 // The count occupies the first 100 points. The two chevrons have 40 each.
-enum { FIND_TOOLS=240, FIND_OPTIONS=96 };
+enum { FIND_TOOLS=240 };
+// A narrow window gets shorter names here, so the word being typed keeps its room.
+static int option_space(int x) { return x<320?64:96; }
 static int find_navigation(int x) { return x<100?0:x<140?81:x<180?80:79; }
 static void find_controls(PanelDraw *d,int x,int y,int replace,unsigned back,unsigned ink,unsigned accent,
                           unsigned muted,bool available,bool scoped,bool words,bool exact,bool regex) {
+    int space=option_space(x);
+    bool narrow=space<96;
     for (int i=0;i<2;i++) {
         int row=y+32*i;
-        panel_box(d,12,row+2,x-FIND_OPTIONS-18,28,6,i==replace?accent:tint(back,ink,20));
-        panel_box(d,13,row+3,x-FIND_OPTIONS-20,26,5,back);
+        panel_box(d,12,row+2,x-space-18,28,6,i==replace?accent:tint(back,ink,20));
+        panel_box(d,13,row+3,x-space-20,26,5,back);
         for (int j=-5;j<=5;j++)
             panel_box(d,x+120+40*i+j,y+15+(i?-1:1)*(abs(j)-2),1,2,0,ink);
     }
-    panel_text(d,x-FIND_OPTIONS,y,FIND_OPTIONS,32,"In selection",!available?muted:scoped?accent:ink,1);
-    panel_text(d,x-FIND_OPTIONS,y+32,FIND_OPTIONS,32,"Whole words",words?accent:ink,1);
+    panel_text(d,x-space,y,space,32,narrow?"Selection":"In selection",!available?muted:scoped?accent:ink,1);
+    panel_text(d,x-space,y+32,space,32,narrow?"Words":"Whole words",words?accent:ink,1);
     panel_text(d,x,y+32,45,32,"Aa",exact?accent:muted,1);
     panel_text(d,x+45,y+32,41,32,".*",regex?accent:muted,1);
     panel_text(d,x+86,y+32,88,32,"Replace",ink,1);

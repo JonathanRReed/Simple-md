@@ -106,5 +106,11 @@ int main() {
     if (clicked!=79) return 6;
     search_bar(window,1,nullptr,383,80);
     if (clicked!=78) return 7;
+    // In a narrow window the fields reach further than in a wide one.
+    window.find.replace=window.find.words=false;
+    search_bar(window,1,nullptr,110,80);
+    if (!window.find.replace || window.find.words) return 8;
+    search_bar(window,1,nullptr,130,80);
+    if (!window.find.words) return 9;
     puts("Windows Find passed");
 }
