@@ -19,6 +19,7 @@ typedef struct {
 static Surface *surfaces[UI_MAX_WINDOWS + 1];
 static Surface *surface(uint64_t host) { return host <= UI_MAX_WINDOWS ? surfaces[host] : NULL; }
 static uint64_t active;
+static uint64_t answering; // The window whose check last gave Blood something to do.
 static void release_surface(Surface *s) {
     g_free(s->pixels);
     s->pixels = NULL;
@@ -65,6 +66,7 @@ uint64_t blood_ui_close(uint64_t host) {
     g_free(s);
     surfaces[host] = NULL;
     if (active == host) active = 0;
+    if (answering == host) answering = 0;
     return 1;
 }
 uint64_t sm_key(void) { return active; }

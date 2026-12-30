@@ -454,17 +454,26 @@ uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait, HostEvent *out, uint64
         }
     }
     GQueue *queue = &x->events;
-    if (wait && !queue->length && !atomic_exchange(&awake, 0)) {
-        GSource *timer = g_timeout_source_new(MIN(wait, INT_MAX));
-        g_source_set_callback(timer, tick, NULL, NULL);
-        g_source_attach(timer, NULL);
-        g_main_context_iteration(NULL, TRUE);
-        g_source_destroy(timer);
-        g_source_unref(timer);
+    // Blood checks each window once a round and then runs letters before commands.
+    // Hand out nothing more, in any window, until it has answered what it has.
+    if (answering == host)
+        answering = 0;
+    if (!answering) {
+        bool busy = queue->length || atomic_exchange(&awake, 0);
+        if (wait && !busy) {
+            GSource *timer = g_timeout_source_new(MIN(wait, INT_MAX));
+            g_source_set_callback(timer, tick, NULL, NULL);
+            g_source_attach(timer, NULL);
+            g_main_context_iteration(NULL, TRUE);
+            g_source_destroy(timer);
+            g_source_unref(timer);
+            busy = queue->length || atomic_exchange(&awake, 0);
+        }
+        for (int i = 0; i < 64 && !busy && g_main_context_iteration(NULL, FALSE); i++)
+            busy = queue->length || atomic_exchange(&awake, 0);
+        if (busy)
+            answering = host;
     }
-    for (int i = 0; i < 64 && !queue->length && !atomic_exchange(&awake, 0); i++)
-        if (!g_main_context_iteration(NULL, FALSE))
-            break;
 
     unsigned n = 0;
     while (n < cap && queue->length) {
@@ -472,5 +481,7 @@ uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait, HostEvent *out, uint64
         out[n++] = *event;
         g_free(event);
     }
+    if (queue->length)
+        sm_wake();
     return n;
 }

@@ -19,6 +19,10 @@ constexpr int firstRecent=31000;
 static int building = -1;
 static bool offscreen;
 static HANDLE bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+static void hand_over() {
+    handed = true;
+    SetEvent(bell);
+}
 static bool trace, timing;
 static u32 preferences[30];
 static string font_names[3];
@@ -88,6 +92,7 @@ static void event(Surface &s, u32 kind, u32 mods = 0, int a = 0, int b = 0) {
         s.events.back() = e;
     else
         s.events.push_back(e);
+    handed = true;
 }
 #include "access.inc"
 #include "tsf.inc"

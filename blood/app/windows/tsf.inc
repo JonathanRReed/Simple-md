@@ -96,7 +96,7 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
         if (marked && op(8)!=INT64_MAX) {
             if (op(18,sel->acpStart,sel->acpEnd-sel->acpStart)!=1) return TS_E_INVALIDPOS;
         } else if (op(5,sel->acpStart,sel->acpEnd-sel->acpStart)!=1) return TS_E_INVALIDPOS;
-        SetEvent(bell);
+        hand_over();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetText(LONG a,LONG b,WCHAR *text,ULONG cap,ULONG *used,
@@ -118,7 +118,7 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
         if (!range(a,b) || n>1048576 || (n && (!text || wmemchr(text,0,n)))) return TS_E_INVALIDPOS;
         if (editor_op(host,marked?2:1,a,b-a,text,n,nullptr)!=1) return E_FAIL;
         if (change) *change={a,b,a+LONG(n)};
-        SetEvent(bell);
+        hand_over();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE InsertTextAtSelection(DWORD flags,const WCHAR *text,ULONG n,LONG *a,LONG *b,TS_TEXTCHANGE *change) override {
@@ -181,7 +181,7 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
     HRESULT STDMETHODCALLTYPE OnEndComposition(ITfCompositionView *) override {
         if (marked && valid() && op(8)!=INT64_MAX) op(4);
         marked=false;
-        SetEvent(bell);
+        hand_over();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetFormattedText(LONG,LONG,IDataObject **) override { return E_NOTIMPL; }

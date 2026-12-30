@@ -53,6 +53,8 @@ static Surface *surface(u64 id) {
     return it == windows.end() ? nullptr : &it->second;
 }
 static u64 active;
+static u64 answering; // The window whose check last gave Blood something to do.
+static bool handed;
 struct Order {
     u32 kind;
     int tag;
@@ -210,6 +212,8 @@ u64 blood_ui_close(u64 id) {
     blood_ui_editor_attach(id, 0, nullptr, 0, nullptr);
     if (active == id)
         active = 0;
+    if (answering == id)
+        answering = 0;
     if (auto s = surface(id); s && s->hwnd) {
         sharing::requests.erase(s->hwnd);
         DestroyWindow(s->hwnd);
@@ -268,25 +272,30 @@ u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventF
         update_menu(*s);
         s->menu_dirty = false;
     }
-    if (wait && s->events.empty() && !pending())
+    // Blood checks each window once a round and then runs letters before commands.
+    // Hand out nothing more, in any window, until it has answered what it has.
+    if (answering == host) answering = 0;
+    const auto busy = [&] { return answering || handed || !s->events.empty() || pending(); };
+    if (wait && !busy())
         MsgWaitForMultipleObjectsEx(1, &bell, std::min<u64>(wait, INT_MAX), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     MSG msg;
     s->polling = true;
     if (GetFocus()==s->hwnd) services.focus(host);
     position_editor(*s,host);
-    for (int i = 0; i < 128 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+    for (int i = 0; i < 128 && !busy() && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
         if (services.filter(msg)) continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
-        if (pending() || !s->events.empty())
-            break;
     }
+    if (!answering && busy()) answering = host;
+    handed = false;
     s->polling = false;
     u64 n = 0;
     while (n < cap && !s->events.empty()) {
         out[n++] = s->events.front();
         s->events.pop_front();
     }
+    if (!s->events.empty()) handed = true;
     return n;
 }
 u64 blood_ui_set_theme(u64 host, u64 light) {

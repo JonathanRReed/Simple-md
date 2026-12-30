@@ -158,7 +158,7 @@ struct Document final : IRawElementProviderSimple, ITextProvider, IInvokeProvide
     HRESULT STDMETHODCALLTYPE Invoke() override {
         if (!current() || !focus || surface(host)->focus != focus) return E_FAIL;
         event(*surface(host), UI_EV_A11Y_ACTION, UI_A11Y_ACT_PRESS, int(focus), int(focus >> 32));
-        SetEvent(bell);
+        hand_over();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID prop, VARIANT *v) override {
@@ -289,7 +289,7 @@ HRESULT Range::FindText(BSTR word, BOOL back, BOOL fold, ITextRangeProvider **ou
 HRESULT Range::Select() {
     if (doc->request(8)!=INT64_MAX || doc->request(5,a,b-a) != 1) return E_FAIL;
     SetFocus(doc->hwnd);
-    SetEvent(bell);
+    hand_over();
     return S_OK;
 }
 HRESULT Range::GetEnclosingElement(IRawElementProviderSimple **out) {

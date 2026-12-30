@@ -143,7 +143,7 @@ static bool composition(HWND hwnd, u64 host, LPARAM flags) {
         handled |= editor_op(host, kind == GCS_RESULTSTR ? 1 : 2, INT64_MAX, 0, value.data(), value.size(), nullptr) == 1;
     }
     ImmReleaseContext(hwnd, context);
-    if (handled) SetEvent(bell);
+    if (handled) hand_over();
     return handled;
 }
 extern "C" u64 blood_ui_set_ime_cursor(u64 host, const UiImeCursor *cursor, u64 n) {
