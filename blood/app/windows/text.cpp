@@ -537,6 +537,9 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
     auto t = lookup(id);
     if (!r || !t || line >= t->bases.size())
         return;
+    // GDI drew a line in full when its clip lay wholly outside the bitmap.
+    if (w <= 0 || h <= 0 || l + w <= 0 || top + h <= 0)
+        return;
     r->text = t;
     r->base = y;
     HDC dc = r->bitmap->GetMemoryDC();
