@@ -210,15 +210,28 @@ priv fn picture_box(mut out: Laid, at: u32, written: str, alt: str, own_w: f32, 
     }
     // A quiet chip with the words that stand for the picture, or where it is.
     let small = Style { size: 12.0 * z, line: 16.0 * z, weight: 400, ink: solid(t.muted, OPAQUE), bits: 0, face: 1, tabular: false, track: 0.0 }
-    let said = alt.trim()
     let reason = if web { web_label(address,state,token) } else if blocked { "Blocked picture" } else { "Missing picture" }
-    let caption = if said=="" { "" } else { short(said,if alone { 60 } else { 36 }) }
-    let words = if caption=="" { reason } else { "$reason · $caption" }
+    let words = picture_label(reason,alt,address,alone)
     let before = out.labels.len()
     let w = put_label(mut out, words, small, 0.0, 0.0, 0, false)
     let chip: u32 = if out.labels.len() > before { before.to_u32() + 1 } else { 0 }
     let whole = std.num.min(w + 32.0 * z, width)
     Boxed { at, w: whole, up: 17.0 * z, down: 7.0 * z, pic: .None, chip, chip_w: w, formula: .None }
+}
+
+fn picture_label(reason: str,alt: str,address: str,alone: bool) -> str {
+    let caption=alt.trim()
+    let limit=if alone { 60u64 } else { 36u64 }
+    if reason=="Missing picture" {
+        let lower=caption.lower()
+        if lower=="" || lower=="missing picture" {
+            let parts=path_of("/",address).split("/")
+            caption=parts[parts.len()-1].clone()
+        } else if lower.starts_with("missing picture ") || lower.starts_with("missing picture:") {
+            return short(caption,limit+reason.len())
+        }
+    }
+    if caption=="" { reason.clone() } else { "$reason · ${short(caption,limit)}" }
 }
 
 /// The start of a text, cut between characters.
