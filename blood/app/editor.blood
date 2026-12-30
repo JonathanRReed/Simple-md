@@ -611,6 +611,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         // A draft that just opened already names its file. One that was saved has a new name.
         if p.editor.draft == "" || s.saved() || s.identity() is .Some(_) { s.record_path() }
+        // The person chose this file, also when they typed on while it was written.
+        if s.identity() is .Some(_) { p.editor.authorized = true }
         p.editor.draft = ""
         p.stdin_name = ""
         p.stdin_recoverable = false
