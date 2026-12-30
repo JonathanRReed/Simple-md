@@ -744,6 +744,103 @@ test "words that came back after an answer are kept when they are taken again" {
     }
 }
 
+/// The order of a failing random run, step by step. The user keeps their own version, a program adds a line,
+/// a text with the user's saved words comes back and the user takes it, and then the older text comes again.
+/// Undo gives the words back while the note is open, and nothing is saved over the file without an answer.
+test "words are kept when they are taken again after both answers" {
+    provide { std.sys.Host, store.Native, store.Mac } { for gone in [false, true] {
+        let td = std.r#test.TempDir.with_prefix("taken-both")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let old = "top\n\nmiddle\n\nend\n"
+        let mine = "\nT4 middle\n\nu3.\nend\n"
+        std.sys.write_text(path,old)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        write_own(mut s,w,"$mine",1)?
+        let page = "\n\nmiddle\nu8. \nu3.\nend\n"
+        let _ = s.apply(.Edit { changes: store.changes(mine,page), kind: .Other, after: .None },9000)?
+        arrives(mut s,w,path,old,9001)?
+        assert s.incoming is .Some(_)
+        let _ = s.choose(false,9002)?
+        // The program can also delete the file before it writes the next one. The app still holds the old one open.
+        let watch = store.Disk.track(store.open(path)?)?
+        defer { let _ = try store.Disk.close(watch) }
+        if gone {
+            store.Disk.remove(path)?
+            assert s.check_disk(w)
+            let _ = try answer(mut s,w,9003)
+            assert s.missing
+        }
+        arrives(mut s,w,path,"top\n\nmiddle\n\nT12 end\n",9004)?
+        assert s.incoming is .None
+        arrives(mut s,w,path,mine,9005)?
+        assert s.incoming is .Some(_)
+        let _ = s.choose(true,9006)?
+        assert s.text().bytes(0,99) == std.bytes.of_str(mine)
+        arrives(mut s,w,path,old,9007)?
+        assert s.text().bytes(0,99) == std.bytes.of_str(old)
+        assert s.words_taken()
+        let _ = s.apply(.Undo,20000)?
+        assert s.text().bytes(0,99) == std.bytes.of_str(mine)
+        assert s.incoming is .Some(_) && !s.save(w,90000,"")
+        assert std.sys.Fs.read_text(path)? == old
+        let _ = s.choose(false,90001)?
+        assert s.save(w,90002,"") && s.receive_now(w) && s.saved()
+        assert std.sys.Fs.read_text(path)? == mine
+        w.finish()
+        w.drain()?
+    } }
+}
+
+/// Another program changes the user's line in its place. That gives no notice, and Undo still has the words.
+/// The same holds after the user took the file's version.
+test "undo gives words back that went without a notice or with the file's version" {
+    provide { std.sys.Host, store.Native, store.Mac } { for asks in [false, true] {
+        let td = std.r#test.TempDir.with_prefix("undo-words")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"top\n\nend\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let page = "top\nmy own words\n\nend\n"
+        write_own(mut s,w,page,1)?
+        if asks {
+            let next = "top\nmy own new words\n\nend\n"
+            let _ = s.apply(.Edit { changes: store.changes(page,next), kind: .Other, after: .None },9000)?
+            page = next
+        }
+        let theirs = "top\nmy own other line\n\nend\n"
+        arrives(mut s,w,path,theirs,9001)?
+        assert (s.incoming is .Some(_)) == asks
+        if asks { let _ = s.choose(true,9002)? }
+        assert s.text().bytes(0,99) == std.bytes.of_str(theirs) && !s.words_taken()
+        let _ = s.apply(.Undo,20000)?
+        assert s.text().bytes(0,99) == std.bytes.of_str(page)
+        // The file still has the other text, so the app asks before it saves.
+        assert s.incoming is .Some(_) && !s.save(w,90000,"")
+        assert std.sys.Fs.read_text(path)? == theirs
+        w.finish()
+        w.drain()?
+    } }
+}
+
+/// Another program writes this text, and the app looks at the file.
+priv fn arrives(mut s: Session, w: Workers, path: str, text: str, now: u64) needs { store.Disk, std.sys.Fs } fails { store.Problem, std.sys.IoError } {
+    // The app holds its file open, which tells its own file from another note.
+    let watch: Option<i32> = if look(path) is .Some(_) { .Some(store.Disk.track(store.open(path)?)?) } else { .None }
+    defer { if watch is .Some(fd) { let _ = try store.Disk.close(fd) } }
+    std.sys.write_text(path,text)?
+    assert s.check_disk(w)
+    answer(mut s,w,now)?
+}
+
 /// A scanner that takes hold of the note after every save must not make the app write it again and again.
 test "a save that ended as busy is written once and then counts as saved" {
     provide { std.sys.Host, store.Native, store.Mac } {

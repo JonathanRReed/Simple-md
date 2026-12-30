@@ -83,6 +83,8 @@ priv struct Keeper {
     beside: str = ""
     /// The other program's words the person took out.
     refused: Vec<str> = []
+    /// The same, once for every copy they took out. A program's word can stand in the note twice.
+    emptied: Vec<str> = []
     /// Saved words that another program took out of the file while the app was closed or had no
     /// file of its own yet. The app never sees that moment. This is on the known list.
     unseen: Vec<str> = []
@@ -129,6 +131,23 @@ priv fn Keeper.own(mut k: Keeper, before: str, after: str) {
     k.mine = move kept
     k.gone = move still
     k.old(before,after)
+    let left = words_of(after,"T")
+    for w in words_of(before,"T") { if !strike(mut left,w) { k.emptied.push(w.clone()) } }
+    // Their Undo brought these back.
+    for w in left { let _ = strike(mut k.emptied,w) }
+}
+
+/// Take one copy of the word off the list.
+priv fn strike(mut list: Vec<str>, word: str) -> bool {
+    for i in 0..list.len() { if list[i] == word { let _ = try list.remove(i); return true } }
+    false
+}
+
+/// The person took out every copy of this word that the file has. One they left alone still counts.
+priv fn Keeper.cleared(k: Keeper, disk: str, word: str) -> bool {
+    let left = k.emptied.clone()
+    for w in words_of(disk,"T") { if w == word && !strike(mut left,w) { return false } }
+    true
 }
 
 priv fn Keeper.gave(mut k: Keeper, before: str, after: str) {
@@ -262,7 +281,7 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             // A line they had deleted and saved, and had only just brought back with Undo. On the list too.
             for w in k.revived { if !has(text,w) && !has(disk,w) { k.unseen.push(w.clone()) } }
             if draft.path == k.path { for w in words_of(disk,"T") {
-                if !has(text,w) && !k.refused.contains(w) { std.sys.Stdio.eprintln("the draft misses newer $w\n${k.trail}\nfile: $disk\ndraft: $text"); assert false }
+                if !has(text,w) && !k.refused.contains(w) && !k.cleared(disk,w) { std.sys.Stdio.eprintln("the draft misses newer $w\n${k.trail}\nfile: $disk\ndraft: $text"); assert false }
             } }
         } else if quit && logs.is_empty() && k.beside == "" {
             std.sys.Stdio.eprintln("a clean quit left an old text: $text\n${k.trail}")
@@ -626,4 +645,18 @@ test "an error on letting go of the recovery log does not keep the page open for
             assert draft.doc.text().bytes(0,99) == std.bytes.of_str("mine base\n")
         }
     }
+}
+
+/// The pages of a random run. The program's word stood twice, and the person emptied both lines at different
+/// times. In between an older text brought the first one back.
+test "a word that stood twice counts as taken out only once both copies were" {
+    let both = "u15. T2\nu5. top\nT2\nend\n"
+    let k = Keeper { path: "" }
+    k.own(both,"\nu5. top\nT2\nend\n")
+    assert !k.cleared(both,"T2")
+    k.own(both,"u15. T2\nu5. top\n\nend\n")
+    assert k.cleared(both,"T2")
+    // Undo brings one of them back, so the app must keep it again.
+    k.own("u15. T2\nu5. top\n\nend\n",both)
+    assert !k.cleared(both,"T2")
 }
