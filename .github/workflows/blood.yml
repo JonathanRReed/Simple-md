@@ -327,6 +327,61 @@ jobs:
           ./linux/check_acl_clamp.sh
           ./linux/saving-proofs 2000 "$exe"
 
+  linux-drives:
+    name: Linux notes on drives and shares
+    needs: linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download Linux package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-linux-x86_64
+          path: blood/build
+      - name: Install Linux drive proof tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fuse3 libfuse3-dev pkg-config gcc samba smbclient cifs-utils fonts-dejavu-core \
+            libgtk-3-0t64 libpoppler-glib8t64 libcurl4t64 libenchant-2-2 librsvg2-common
+          # The runner's own kernel may come without SMB.
+          sudo modprobe cifs || { sudo apt-get install -y "linux-modules-extra-$(uname -r)"; sudo modprobe cifs; }
+      - name: Unpack the app
+        working-directory: blood
+        run: |
+          tar -C build -xzf build/SimpleMD-Blood-Linux-x64.tar.gz
+          echo "APP=$PWD/build/simplemd-blood/bin/simplemd-blood" >> "$GITHUB_ENV"
+      - name: Disturb every step of a save on a drive of our own
+        working-directory: blood
+        run: |
+          python3 -B linux/drives.py "$APP" window away refused start gone after
+          python3 -B linux/drives.py "$APP" lost once other same copy apart stepwise
+      - name: Save on a file share
+        if: ${{ !cancelled() }}
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d)"
+          guard="$root/session-proof"
+          mkdir -m 700 "$guard"
+          mkdir "$guard/drive" "$root/server"
+          sudo tee /etc/samba/smb.conf >/dev/null <<CONF
+          [global]
+          server min protocol = SMB2
+          map to guest = never
+          [notes]
+          path = $root/server
+          read only = no
+          CONF
+          chmod 755 "$root"
+          printf 'notes-only\nnotes-only\n' | sudo smbpasswd -s -a "$USER"
+          sudo systemctl restart smbd
+          sudo mount -t cifs //127.0.0.1/notes "$guard/drive" -o "username=$USER,password=notes-only,uid=$(id -u),gid=$(id -g)"
+          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" smbd
+
   windows-build:
     if: github.ref == 'refs/heads/blood'
     name: Windows x64 cross-build
@@ -579,6 +634,39 @@ jobs:
           if-no-files-found: ignore
           retention-days: 5
           path: blood/build/windows-proofs
+
+  windows-cloud-files:
+    name: Windows notes that are still in the cloud
+    needs: windows-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: 'utf-8'
+    steps:
+      - name: Preserve byte-exact fixtures and scripts
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download Windows x64 package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-windows-x64
+          path: blood/build
+      - name: Build the cloud drive
+        shell: cmd
+        working-directory: blood
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /W3 /O2 /utf-8 /D_CRT_SECURE_NO_WARNINGS /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A00000C windows\cloud_drive.c /Fo:build\ /Fe:build\cloud_drive.exe cldapi.lib ole32.lib
+      - name: Open and save notes in it
+        shell: pwsh
+        working-directory: blood
+        run: |
+          python -m zipfile -e 'build\SimpleMD-Blood-Windows-x64.zip' build
+          python -B app/proof/cloud_notes.py 'build\SimpleMD Blood\SimpleMD Blood.exe' 'build\cloud_drive.exe'
+          exit $LASTEXITCODE
 
   windows-saving-build:
     if: github.ref == 'refs/heads/blood'
@@ -931,6 +1019,71 @@ jobs:
             blood/build/simplemd-blood-macos-arm64.tar.gz
             blood/build/SimpleMD-Blood-macOS-arm64.zip
             blood/build/SimpleMD-Blood-macOS-arm64.dmg
+
+  macos-drives:
+    name: macOS notes in the cloud and on a share
+    needs: macos-build
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Download macOS build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: simplemd-blood-macos-arm64
+          path: blood/build
+      - name: Unpack the app
+        working-directory: blood
+        run: |
+          tar -xzf build/simplemd-blood-macos-arm64.tar.gz -C build
+          echo "APP=$PWD/build/SimpleMD Blood.app/Contents/MacOS/simplemd-blood" >> "$GITHUB_ENV"
+      - name: Open and save notes whose text is slow or away
+        working-directory: blood
+        run: |
+          # A signed release app takes no added layer, so this runs on a copy with a plain signature.
+          cp -R "build/SimpleMD Blood.app" "$RUNNER_TEMP/plain.app"
+          codesign --force --deep --sign - "$RUNNER_TEMP/plain.app"
+          python3 -B app/proof/cloud_notes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood"
+      - name: Save on a file share
+        if: ${{ !cancelled() }}
+        working-directory: blood
+        run: |
+          set -euo pipefail
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install samba
+          smbd="$(brew --prefix samba)/sbin/samba-dot-org-smbd"
+          [ -x "$smbd" ] || smbd="$(brew --prefix samba)/sbin/smbd"
+          # A socket's path has room for about 100 letters, so the folder has a short name.
+          root="$(cd "$(mktemp -d /tmp/sm.XXXX)" && pwd -P)"
+          guard="$root/session-proof"
+          mkdir -m 700 "$guard"
+          mkdir "$guard/drive" "$root/server" "$root/s"
+          chmod 755 "$root"
+          cat > "$root/smb.conf" <<CONF
+          [global]
+          smb ports = 1445
+          server min protocol = SMB2
+          map to guest = never
+          private dir = $root/s
+          lock directory = $root/s
+          state directory = $root/s
+          cache directory = $root/s
+          pid directory = $root/s
+          ncalrpc dir = $root/s
+          log file = $root/s/log
+          disable spoolss = yes
+          load printers = no
+          [notes]
+          path = $root/server
+          read only = no
+          CONF
+          printf 'notes-only\nnotes-only\n' | sudo "$(brew --prefix samba)/bin/smbpasswd" -c "$root/smb.conf" -s -a "$USER"
+          sudo "$smbd" -D -s "$root/smb.conf"
+          for i in $(seq 40); do nc -z 127.0.0.1 1445 && break; sleep 0.25; done
+          mount_smbfs "//$USER:notes-only@127.0.0.1:1445/notes" "$guard/drive"
+          mount | grep session-proof
+          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$(basename "$smbd")" || { sudo tail -40 "$root/s/log"; exit 1; }
 
   macos-install:
     name: Mac installation beside SimpleMD
