@@ -125,6 +125,31 @@ test "image import summary distinguishes partial failures, total failures and un
     assert import_summary(0, 0, "", ["assets/a.png", "assets/b.png"]) == "Saved without a link: assets/a.png, assets/b.png"
 }
 
+test "a waiting picture never replaces words typed after it was pasted" {
+    let base = "one two three"
+    let cases = [
+        // Typed at the caret, in front of it, and behind it.
+        (3u64, 3u64, 3u64, 3u64, "X", 3u64, 3u64),
+        (3u64, 3u64, 0u64, 0u64, "ab", 5u64, 5u64),
+        (3u64, 3u64, 7u64, 7u64, "ab", 3u64, 3u64),
+        // Chosen text that nobody touched still gives way, words beside it stay.
+        (4u64, 7u64, 0u64, 3u64, "", 1u64, 4u64),
+        (4u64, 7u64, 4u64, 4u64, "X", 5u64, 8u64),
+        (4u64, 7u64, 7u64, 7u64, "X", 4u64, 7u64),
+        // Changed chosen text stays.
+        (4u64, 7u64, 4u64, 7u64, "new", 4u64, 4u64),
+        (4u64, 7u64, 5u64, 5u64, "X", 4u64, 4u64),
+        (4u64, 7u64, 6u64, 9u64, "", 4u64, 4u64),
+    ]
+    for (from, to, cut_from, cut_to, words, want_from, want_to) in cases {
+        let doc = text.Document.open(std.bytes.of_str(base), text.Options {})?
+        defer doc.close()
+        let delta = doc.edit([text.Change { from: cut_from, to: cut_to, text: words.clone() }], [], text.Context { kind: .Other, at_ms: 1 })?
+        let place = moved_images(text.Span { from, to }, delta)
+        assert place.from == want_from && place.to == want_to
+    }
+}
+
 test "rename_recent preserves non-first order, reading place and timestamp" {
     let s = Settings { dir: "", zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
     s.seen("/a/first.md", .Some((10, 1.0)), 100)

@@ -1434,7 +1434,10 @@ fn Desk.file_command(mut d: Desk, k: u64, tag: i32) -> bool needs { ui.WindowHos
     }
     if tag == LOCK && !d.panes[k].locked {
         if d.panes[k].missing { d.panes[k].tell("Save the missing file before locking it."); return true }
-        if d.panes[k].editor.commands.contains(INSERT_IMAGE) { d.panes[k].tell("Finish inserting the image first."); return true }
+        if d.panes[k].editor.commands.contains(INSERT_IMAGE) || d.panes[k].editor.images is .Some(_) || !d.panes[k].dropped_images.is_empty() {
+            d.panes[k].tell("Finish inserting the image first.")
+            return true
+        }
         if d.panes[k].editor.edited { d.panes[k].tell("Save your changes before locking this tab."); return true }
         if d.panes[k].checking || d.panes[k].part { d.panes[k].tell("Wait for the file to finish loading."); return true }
     }

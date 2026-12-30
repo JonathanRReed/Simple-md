@@ -17,6 +17,7 @@ struct Editor {
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
+    images:Option<WaitingImages>=.None
     pairs:Vec<AutoPair>=[]
     selection_ink:u32=0
     matched:Option<text.Span>=.None
@@ -579,12 +580,16 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             let close_saving = p.editor.closing && (tag == SAVE || tag == SAVE_AS)
+            let told = p.toast_until
             let started = p.run_save_command(mut s, io, mut o, tag, now)
             if close_saving && !started {
                 p.closing = false
                 p.editor.closing = false
                 o.quitting = false
                 o.close_queue.clear()
+            }
+            if !started && tag!=DUPLICATE && p.editor.images is .Some(_) {
+                p.forget_images(if p.toast_until==told { "" } else { p.toast.clone() })
             }
         } else if p.editor.client != 0 || (tag == UNDO && s.words_taken()) {
             let rev = s.rev()
@@ -646,6 +651,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if p.selected { Mac.title(p.host, name_of(p.path), p.path) }
         Mac.watch(p.id.to_i32(), p.path)
     }
+    p.place_images(mut s,o,now)
     if p.check_at != 0 && now >= p.check_at / 1_000_000 && (!p.editor.authorized || s.check_disk(io)) { p.check_at = 0 }
     if s.checking && p.editor.marked.at == ui.MAC_NONE {
         let old = s.snapshot()
@@ -710,7 +716,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.tell("Still saving. Choose Stop Waiting or Save As in File.")
             return 50
         }
-        if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || s.rebinding() {
+        if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || p.editor.images is .Some(_) || s.rebinding() {
             p.closing = false
             p.editor.closing = true
             return 5

@@ -238,6 +238,21 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
+        if what=="paste-type" {
+            // The same for a picture that first needs a file: the words come while Save As runs.
+            let d=std.hot.box_take<Desk>(id)
+            let k=d.driver_pane()
+            let sent=d.office.headless && d.play(mut at,mut papers,"menu","12",jobs)
+            std.hot.box_put<Desk>(id,move d)
+            for _ in 0..2 { let _=round(id,mut papers,jobs,news,io,0) }
+            d=std.hot.box_take<Desk>(id)
+            let running=d.panes[k].path=="" && d.panes[k].editor.images is .Some(_) && d.office.headless_panel==""
+            let typed=d.play(mut at,mut papers,"type",rest,jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !sent || !typed || !running { std.sys.Stdio.eprintln("FAILED ${line}"); return 1 }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         // The measuring proofs look for this line.
         let d = std.hot.box_take<Desk>(id)
         let ok = d.play(mut at, mut papers, what, rest, jobs)
@@ -1141,13 +1156,13 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             let item: view Choice = g.items[g.rows[n.to_u64()]]
             return item.hint == "This file" && item.title == b
         }
-        "drop-and-close" => {
+        "drop-and-close" | "drop-and-lock" => {
             if !d.office.headless { return false }
             let path = input_path(rest)
             if path == "" { return false }
             let full = if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }
             d.panes[k].drop_image(full)
-            d.command(papers, CLOSE_TAB, host, jobs)
+            d.command(papers, if what=="drop-and-lock" { LOCK } else { CLOSE_TAB }, host, jobs)
             return true
         }
         "quit-rejects-open" => {
