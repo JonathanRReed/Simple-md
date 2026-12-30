@@ -109,6 +109,7 @@ jobs:
         run: |
           ./linux/check-services
           ./linux/check-controls
+          ./linux/check-compare
           cc app/proof/linux_find.c $(pkg-config --cflags --libs glib-2.0 icu-i18n) -o build/linux-find
           ./build/linux-find
           cc app/proof/linux_pattern.c $(pkg-config --cflags --libs glib-2.0 icu-i18n) -o build/linux-pattern
@@ -636,6 +637,8 @@ jobs:
             -ladvapi32 -lbcrypt -o build/windows-store-tests/store_native_test.exe
           x86_64-w64-mingw32-g++ -std=c++17 -O2 -static \
             windows/saving_host_test.cpp -lcomdlg32 -o build/windows-store-tests/saving_host_test.exe
+          BUILD_ONLY=1 ./windows/check-compare
+          mv build/compare_test.exe build/windows-store-tests/
       - name: Upload Windows saving test binaries
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -648,6 +651,7 @@ jobs:
             blood/build/windows-store-tests/storebench.exe
             blood/build/windows-store-tests/store_native_test.exe
             blood/build/windows-store-tests/saving_host_test.exe
+            blood/build/windows-store-tests/compare_test.exe
 
   windows-saving-proofs:
     if: github.ref == 'refs/heads/blood'
@@ -695,6 +699,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host '=== saving_host_test.exe ==='
           & '.\build\windows-store-tests\saving_host_test.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host '=== compare_test.exe ==='
+          & '.\build\windows-store-tests\compare_test.exe'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host '=== ntfs_saving_tests.py ==='
           python -B windows/ntfs_saving_tests.py $exe build/windows-store-tests/store_native_test.exe
@@ -896,6 +903,9 @@ jobs:
           ./build/night_toolbar
           xcrun clang -std=c23 -fobjc-arc -framework Cocoa app/proof/find_layout.m -o build/find_layout
           ./build/find_layout
+          xcrun clang -std=c23 -fobjc-arc -framework Cocoa app/proof/compare_sheet.m -o build/compare_sheet
+          ./build/compare_sheet
+          python3 -B app/proof/save_panel.py
           xcrun clang -fobjc-arc -framework PDFKit -framework CoreGraphics app/proof/read_pdf.m -o build/read_pdf
       - name: Prepare the disk image and ZIP on GitHub
         working-directory: blood
