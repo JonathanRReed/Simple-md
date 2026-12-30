@@ -42,3 +42,34 @@ test "specialist fences color language words and keep quoted keywords out of cod
         }
     }
 }
+
+test "an apostrophe cannot hide the next C++ line and a Julia command keeps its own keywords" {
+    let r=rules()
+    for (lang,raw,word,want) in [(CPP,"let A' = input\nwhile active","while",Role.Keyword),
+        (CPP,"auto n = 1'000; return n;","return",Role.Keyword),
+        (CPP,"auto q = '\\n'; return q;","return",Role.Keyword),
+        (JULIA,"run(`echo using text`)","using",Role.StringLit),
+        (JULIA,"(:if, true)","if",Role.Symbol),
+        (JULIA,"println(\"$([a for a in values])\")","for",Role.Keyword),
+        (DART,"var x = '$${true ? 1 : 2}';","true",Role.Constant)] {
+        let at=raw.find(word)?
+        let tokens:Vec<Token>=[]
+        let _=scan(r,lang,std.bytes.of_str(raw),mut tokens)
+        let found=false
+        for t in tokens {
+            if t.start<=at && t.end>=at+word.len() && t.role==want { found=true }
+        }
+        assert found
+    }
+}
+
+test "a trailing backslash in a raw Dart string leaves the next line visible" {
+    let r=rules()
+    let raw="var path = r'C:\\';\nreturn path;"
+    let tokens:Vec<Token>=[]
+    let _=scan(r,DART,std.bytes.of_str(raw),mut tokens)
+    let at=raw.find("return")?
+    let found=false
+    for t in tokens { if t.start==at && t.role==.Keyword { found=true } }
+    assert found
+}
