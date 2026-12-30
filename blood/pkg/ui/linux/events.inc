@@ -247,6 +247,8 @@ static void commit_text(GtkIMContext *im, const char *text, Native *x) {
     x->marked = x->composing = false;
 }
 static gboolean keyboard(GtkWidget *widget, GdkEventKey *event, Surface *s) {
+    if (hold((GdkEvent *)event))
+        return TRUE;
     Native *x = &s->x;
     int m = mods(event->state);
     guint key = event->keyval;
@@ -297,6 +299,8 @@ static gboolean pointer(GtkWidget *area, GdkEvent *event, Surface *s) {
     GdkModifierType state;
     if (!gdk_event_get_coords(event, &px, &py) || !gdk_event_get_state(event, &state))
         return FALSE;
+    if (hold(event))
+        return TRUE;
     Native *x = &s->x;
     int a = px / zoom(s), b = py / zoom(s), m = mods(state);
     unsigned button = 0;

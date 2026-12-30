@@ -96,7 +96,11 @@ static GBytes *receive(int type) {
         (gtk_clipboard_wait_is_text_available(c) ||
          gtk_clipboard_wait_is_target_available(c, gdk_atom_intern_static_string("text/html"))))
         return NULL;
-    GtkSelectionData *data = gtk_clipboard_wait_for_contents(c, gdk_atom_intern_static_string(types[type]));
+    // Some programs answer every request with their plain text.
+    GdkAtom kind = gdk_atom_intern_static_string(types[type]);
+    if (type != TEXT && !gtk_clipboard_wait_is_target_available(c, kind))
+        return NULL;
+    GtkSelectionData *data = gtk_clipboard_wait_for_contents(c, kind);
     if (!data)
         return NULL;
     int len = gtk_selection_data_get_length(data);
@@ -115,11 +119,28 @@ static GBytes *receive(int type) {
     gtk_selection_data_free(data);
     return bytes;
 }
+// GTK keeps handing out keys while another program prepares its text. They belong
+// after the paste, in the order they were pressed.
+static int receiving;
+static GQueue held = G_QUEUE_INIT;
+static gboolean hold(const GdkEvent *event) {
+    if (receiving)
+        g_queue_push_tail(&held, gdk_event_copy(event));
+    return receiving > 0;
+}
+static GBytes *receive_in_order(int type) {
+    receiving++;
+    GBytes *bytes = receive(type);
+    receiving--;
+    for (GdkEvent *event; !receiving && (event = g_queue_pop_head(&held)); gdk_event_free(event))
+        gdk_display_put_event(gdk_display_get_default(), event);
+    return bytes;
+}
 static uint64_t read_board(int type, uint8_t *out, size_t cap) {
     static GBytes *cache[FORMATS];
     if (!cap || !cache[type]) {
         g_clear_pointer(&cache[type], g_bytes_unref);
-        cache[type] = receive(type);
+        cache[type] = receive_in_order(type);
     }
     if (!cache[type])
         return 0;
