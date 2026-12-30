@@ -83,6 +83,8 @@ pub const SOURCE: i32 = 51
 pub const SAVE: i32 = 52
 pub const SAVE_AS: i32 = 53
 pub const UNDO: i32 = 54
+// The button on the notice about removed words. It undoes that and nothing else.
+const UNDO_TAKEN: i32 = 330
 pub const REDO: i32 = 55
 pub const LINE_NUMBERS: i32 = 56
 pub const CUT: i32 = 57

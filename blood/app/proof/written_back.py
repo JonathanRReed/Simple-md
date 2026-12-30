@@ -135,6 +135,13 @@ def once(root, name):
     n.run(steps, list(zip([MINE, *texts], texts)))
 
 
+def typed_first(root, name):
+    """A letter and a click on the button arrive together. The button may not take the letter away."""
+    n = Note(root, name)
+    n.run([f"open {n.note}", SOURCE, "reader-idle", *TYPED, "WAIT", page(OLD), "writing-select 0 0", "undo-button",
+           "type-click Z", "reader-idle", page("Z" + OLD), "undo-button hidden", UNDO, UNDO, page(MINE)], [(MINE, OLD)])
+
+
 ADDED = OLD + "\nagent text\n"
 MORE = ["writing-select 0 0", "type X", SAVE, "reader-idle", "edited 0"]
 # The user goes on after the words were taken: in the same tab, or in the note opened again.
@@ -152,6 +159,7 @@ JOBS = [
     (undone, "click", [], MINE, OLD, CLICK),
     (undone, "click-reading", [READ, "reader-idle"], MINE, OLD, CLICK),
     (undone, "click-live", [LIVE, "reader-idle"], MINE, OLD, CLICK),
+    (typed_first, "typed-first"),
     (once, "once"),
     (next_start, "quit", False, [OLD], MINE),
     (next_start, "kill", True, [OLD], MINE),

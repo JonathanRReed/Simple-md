@@ -765,7 +765,7 @@ fn Pane.undo_taken(mut p: Pane) {
     p.toast = ""
     p.toast_until = 0
     p.dirty = true
-    if p.editor.words_taken { p.editor.commands.push(UNDO) }
+    if p.editor.words_taken { p.editor.commands.push(UNDO_TAKEN) }
 }
 
 /// A press on that button must not reach the text or the footer below it.
