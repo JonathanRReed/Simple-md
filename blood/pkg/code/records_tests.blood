@@ -18,3 +18,27 @@ test "BibTeX fields and Markdown markers keep line boundaries" {
         assert at==raw.len() && colored==3
     }
 }
+
+test "specialist fences color language words and keep quoted keywords out of code" {
+    let r=rules()
+    for (name,sample) in [("smalltalk","self \"self\""),("tcl","set x \"set\""),("vb","Dim x = \"Dim\""),
+        ("scheme","define \"define\""),("elm","import \"import\""),("turtle","@prefix : \"prefix\""),
+        ("verilog","module x; // module"),("sparql","SELECT ?x WHERE { ?x :title \"SELECT\" } # SELECT"),
+        ("vhdl","entity t is -- entity"),("mdc","- public notes"),("markdown","1. first item")] {
+        let lang=r.language(name)
+        assert lang!=PLAIN
+        let tokens:Vec<Token>=[]
+        let _=scan(r,lang,std.bytes.of_str(sample),mut tokens)
+        let at=0u64
+        let colored=0u64
+        for t in tokens {
+            assert t.start==at && t.end>at && t.end<=sample.len()
+            at=t.end
+            if palette(t.role)!=0 { colored+=1 }
+        }
+        assert at==sample.len() && colored>0
+        if name!="mdc" && name!="markdown" {
+            assert tokens[tokens.len()-1].role==.StringLit || tokens[tokens.len()-1].role==.Comment
+        }
+    }
+}

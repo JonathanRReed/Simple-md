@@ -24,7 +24,7 @@ priv fn lower(b: u8) -> u8 {
 
 @inline
 priv fn folded(lang: u8) -> bool {
-    lang == PLAIN || lang == SQL || lang == POWERSHELL || lang == BAT || lang == DOCKER || lang == CMAKE
+    lang == PLAIN || lang == VB || lang == VHDL || lang == SPARQL || lang == SQL || lang == POWERSHELL || lang == BAT || lang == DOCKER || lang == CMAKE
 }
 
 @inline
@@ -108,6 +108,16 @@ priv const DECLARE: u8 = 6
 pub fn rules() -> Rules {
     let r = Rules { slots: Vec.filled(MASK + 1, Entry {}), words: [] }
     aliases(mut r)
+    add(mut r,SMALLTALK,LITERAL,"self super nil true false thisContext")
+    add(mut r,TCL,KEY,"package require namespace proc set unset puts if else while for foreach switch return expr source global variable incr catch")
+    add(mut r,VB,KEY,"dim as function sub end if then else elseif select case for each next to while do loop return new class public private const set on error exit option explicit")
+    add(mut r,SCHEME,KEY,"define lambda let if cond case else and or begin quote set do map apply display car cdr cons list")
+    add(mut r,ELM,KEY,"module import exposing as type alias if then else let in case of port")
+    add(mut r,TURTLE,KEY,"prefix base a PREFIX BASE")
+    add(mut r,VERILOG,KEY,"module endmodule begin end always assign wire input output reg posedge negedge if else case endcase default parameter initial timescale")
+    add(mut r,SPARQL,KEY,"prefix base select distinct ask construct describe from where optional filter graph union group by order limit offset bind as values service minus insert delete data")
+    add(mut r,VHDL,KEY,"library use entity architecture is of begin end process signal variable port in out inout generic if then else elsif when case others component map type range downto to constant")
+
     for lang in JAVASCRIPT..=TSX {
         add(mut r, lang, BIND, "const")
         add(mut r, lang, DECLARE, "class interface function type enum namespace")

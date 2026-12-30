@@ -52,7 +52,14 @@ priv fn markdown(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut out: 
     let i: u64 = 0
     let start: u64 = 0
     let marker=peek(d,a)
-    if marker==62 || ((marker==45 || marker==42 || marker==43) && blank(peek(d,a+1))) {
+    let digits=a
+    while digits<d.len() && digits-a<9 && digit(d[digits]) { digits+=1 }
+    if digits>a && (peek(d,digits)==46 || peek(d,digits)==41) && blank(peek(d,digits+1)) {
+        put(mut out,base,0,a,.Space)
+        put(mut out,base,a,digits+1,.Keyword)
+        start=digits+1
+        i=start
+    } else if marker==62 || ((marker==45 || marker==42 || marker==43) && blank(peek(d,a+1))) {
         put(mut out,base,0,a,.Space)
         put(mut out,base,a,a+1,.Keyword)
         start=a+1
