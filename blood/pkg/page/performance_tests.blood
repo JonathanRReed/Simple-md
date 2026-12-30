@@ -332,3 +332,23 @@ test "performance plain rendering while another page has a pending highlighted f
     std.sync.Channel.close_drain(move ready) { move _ => () }
     std.sync.Channel.close_drain(move resume) { move _ => () }
 }
+
+test "reading prose defers the language table until the first code block" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="Paragraph.\n\n```js\nconst n = 2\n```\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let prose=p.lay(tree,doc.text(),p.index.at(0))
+        defer prose.laid.drop()
+        assert p.rules.language("js")==code.PLAIN
+        let block=p.lay(tree,doc.text(),p.index.at(1))
+        defer block.laid.drop()
+        assert p.rules.language("js")==code.JAVASCRIPT && block.laid.shown.looks.len()>1
+    }
+}

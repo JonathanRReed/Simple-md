@@ -56,7 +56,7 @@ priv fn add(mut r: Rules, lang: u8, value: u8, list: str) {
 
 @inline
 priv fn find(r: Rules, lang: u8, word: [u8]) -> u8 {
-    if word.len() > 32 { return 0 }
+    if word.len() > 32 || r.slots.is_empty() { return 0 }
     let k = slot(lang, word)
     loop {
         let e = r.slots[k]
@@ -104,6 +104,14 @@ priv const KIND: u8 = 3
 priv const CALL: u8 = 4
 priv const BIND: u8 = 5
 priv const DECLARE: u8 = 6
+
+/// A reader without fenced code needs neither the keyword table nor
+/// the language names. Unknown labels still use their literal spelling.
+pub fn Rules.unloaded() -> Rules { Rules { slots:[],words:[] } }
+
+pub fn Rules.load(mut r:Rules) {
+    if r.slots.is_empty() { r=rules() }
+}
 
 pub fn rules() -> Rules {
     let r = Rules { slots: Vec.filled(MASK + 1, Entry {}), words: [] }
