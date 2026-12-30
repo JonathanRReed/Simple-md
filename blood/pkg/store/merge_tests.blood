@@ -181,3 +181,18 @@ test "the same new lines next to a changed line are not doubled" {
         assert merge_both(base,"teh one\ntwo\n".replace("\n",eol),"the one\nnew\n".replace("\n",eol)) == "the one\nnew\ntwo\n".replace("\n",eol)
     }
 }
+
+/// Both took one copy out. Neither meant to take out the line.
+test "a line that stood there twice is not lost when each side removes another copy" {
+    // Next to each other, as in a draft with doubled lines.
+    let base = "top\nnew\nmine\nmine\nend\n"
+    rejected(base, "top\nnew\nmine\n\nend\n", "top\nmine\nend\n", 1)
+    let draft = merge_both(base, "top\nnew\nmine\n\nend\n", "top\nmine\nend\n")
+    assert draft.contains("mine\n") && draft.contains("new\n")
+    // Apart from each other.
+    rejected("mine\na\nb\nmine\nc\n", "a\nb\nmine\nc\n", "mine\na\nb\nc\n", 1)
+    // Each ticked another one, and nothing went.
+    clean("- [ ] call\na\nb\n- [ ] call\nc\n", "- [x] call\na\nb\n- [ ] call\nc\n", "- [ ] call\na\nb\n- [x] call\nc\n", "- [x] call\na\nb\n- [x] call\nc\n")
+    // Marks alone are no words.
+    clean("---\na\n---\nb\n---\nc\n", "a\n---\nb\n---\nc\n", "---\na\n---\nb\nc\n", "a\n---\nb\nc\n")
+}
