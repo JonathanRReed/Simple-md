@@ -272,3 +272,15 @@ test "a program may take back its own line also after it took the user's words" 
         }
     }
 }
+
+/// The program had read all but the user's last line, and corrected an older one. Only that last
+/// line is missing, so nothing stands twice.
+test "a program that corrected one line and missed another gives no line twice" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        // The line is new in this session, or was there from the start.
+        assert after_quit([.User("top\n"),.User("top\nteh one\n"),.User("top\nteh one\ntwo\n"),.User("top\nteh one\ntwo\nthree\n"),.Program("top\nthe one\ntwo\n")])? == .Some("top\nthe one\ntwo\nthree\n")
+        assert after_quit([.User("teh one\n"),.User("teh one\ntwo\n"),.User("teh one\ntwo\nthree\n"),.Program("the one\ntwo\n")])? == .Some("the one\ntwo\nthree\n")
+        // Words cut out of a line can also be words it never saw. Then the line stands there in both forms.
+        assert after_quit([.User("top\n"),.User("top\none very very long\n"),.User("top\none very very long\ntwo\n"),.Program("top\none very long\n")])? == .Some("top\none very long\none very very long\ntwo\n")
+    }
+}

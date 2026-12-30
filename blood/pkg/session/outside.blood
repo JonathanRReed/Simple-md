@@ -110,13 +110,15 @@ priv struct Apart {
     placed: u64
     /// Nothing of the first text is missing in the second.
     whole: bool
+    /// The same, but words can be changed in their place, as in a corrected line.
+    read: bool
 }
 
 priv fn apart(old: str, next: str) -> Apart {
     let changes = store.changes(old, next)
     let placed = 0u64
     for c in changes { placed += c.to-c.from+c.text.len() }
-    Apart { far: std.num.min(distance(old, next), placed), placed, whole: !removes(old, changes) }
+    Apart { far: std.num.min(distance(old, next), placed), placed, whole: !removes(old, changes), read: !lacks(old, changes) }
 }
 
 /// Another program read the note, the user saved more words, and then it wrote its older version
@@ -130,7 +132,7 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     if !removes(last, store.changes(last, disk)) { return .None }
     let nearest = apart(last, disk)
     let found = false
-    // The newest text from then or before that has nothing the other program left out.
+    // The newest text from then or before of which the other program left nothing out.
     let whole: Option<u64> = .None
     let mine = false
     for n in 0..earlier.len() {
@@ -141,7 +143,7 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
         // The user may only have moved a line. Then the words are the same, and the program has the old places.
         let moved = next.far == nearest.far && next.whole && next.placed < nearest.placed
         if next.far < nearest.far || moved { nearest = next; found = mine; whole = .None }
-        if found && whole is .None && next.whole { whole = .Some(i) }
+        if found && whole is .None && next.read { whole = .Some(i) }
     }
     if !found { return .None }
     // The text it really had read may be one that was dropped or never seen here. The nearest one can
@@ -196,6 +198,18 @@ priv fn Session.complete(mut s: Session) {
         if removes(mine, store.changes(mine, now)) { missing = true } else { e.taken = false; whole += 1 }
     }
     if !missing && whole >= s.robbed.len() { s.robbed.clear() }
+}
+
+/// Whether words of `old` went without others in their place. A whole line that went counts always.
+priv fn lacks(old: str, changes: [text.Change]) -> bool {
+    for c in changes {
+        let was = old[c.from..c.to]
+        if was.trim().is_empty() { continue }
+        let starts = c.from == 0 || old.byte(c.from-1) == '\n' || old.byte(c.from-1) == '\r'
+        let ends = c.to == old.len() || old.byte(c.to) == '\n' || old.byte(c.to) == '\r'
+        if (starts && ends) || was.contains("\n") || was.contains("\r") || words(c.text).len() < words(was).len() { return true }
+    }
+    false
 }
 
 priv fn removes(old: str, changes: [text.Change]) -> bool {

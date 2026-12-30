@@ -165,3 +165,19 @@ test "merge_both keeps both texts where both sides changed the same place" {
         assert merge_both(base, local, disk) == want
     }
 }
+
+/// One side changes a line and both add the same lines below it. Those are there once.
+test "the same new lines next to a changed line are not doubled" {
+    for eol in ["\n", "\r\n"] {
+        let base = "teh one\n".replace("\n",eol)
+        let mine = "teh one\ntwo\nthree\nfour\n".replace("\n",eol)
+        let theirs = "the one\ntwo\nthree\n".replace("\n",eol)
+        assert merge_both(base,mine,theirs) == "the one\ntwo\nthree\nfour\n".replace("\n",eol)
+        assert merge_both(base,theirs,mine) == "the one\ntwo\nthree\nfour\n".replace("\n",eol)
+        // Above the line too, and without a last line ending.
+        assert merge_both(base,"zero\nteh one\n".replace("\n",eol),"zero\nnil\nthe one\n".replace("\n",eol)) == "zero\nnil\nthe one\n".replace("\n",eol)
+        assert merge_both(base,mine,"the one\ntwo".replace("\n",eol)) == "the one\ntwo\nthree\nfour\n".replace("\n",eol)
+        // Lines that only one side has all stay.
+        assert merge_both(base,"teh one\ntwo\n".replace("\n",eol),"the one\nnew\n".replace("\n",eol)) == "the one\nnew\ntwo\n".replace("\n",eol)
+    }
+}
