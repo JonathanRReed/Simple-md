@@ -25,7 +25,7 @@ def install(stage):
     source = stage/"pkg/store/native/files.c"
     code = source.read_text()
     begin = code.index("int smd_remove(")
-    remove = code.index("    return unlink(p) ? error() : 0;",begin)
+    remove = code.index("    return staged_end(p, unlink(p) ? error() : 0);",begin)
     sync = code.index("    return rc;",code.index("int smd_sync(",remove))
     source.write_text("#include <signal.h>\n#include <stdlib.h>\n#include <string.h>\n"
                       +code[:begin]+"static _Atomic int retired;\n"+code[begin:remove]+probe
