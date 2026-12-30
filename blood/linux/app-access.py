@@ -72,3 +72,53 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         p.terminate()
         p.wait(5)
+
+# Orca subscribes to this event. AT-SPI puts the live priority in detail1.
+from gi.repository import GLib, Atspi
+events=[]
+def received(event):
+    if event.source.get_process_id()==p.pid:
+        events.append((event.detail1,event.any_data))
+        print("AT-SPI",*events[-1],flush=True)
+def pump(seconds):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        GLib.MainContext.default().iteration(False)
+        time.sleep(.005)
+
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp)
+    note=root/"Changes.md"
+    note.write_text("Alpha beta gamma.\n")
+    profile=root/"profile"
+    profile.mkdir()
+    (profile/"config").write_text("autosave = false\n")
+    env=dict(os.environ,HOME=tmp,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=tmp,LANG="C.UTF-8")
+    p=subprocess.Popen([sys.argv[1],note],env=env)
+    try:
+        wid=call("xdotool","search","--onlyvisible","--sync","--name","SimpleMD Blood").splitlines()[0]
+        call("xdotool","windowfocus",wid)
+        target("Markdown")
+        at.Registry.registerEventListener(received,"object:announcement")
+        pump(.5)
+        key("ctrl+shift+j")
+        key("Escape")
+        note.write_text("Alpha gamma.\n")
+        assert target("Deleted: beta").getRole()==at.ROLE_PUSH_BUTTON
+        key("Tab")
+        pump(.5)
+        key("Escape")
+        key("ctrl+alt+3")
+        key("ctrl+a")
+        call("xdotool","type","local")
+        pump(.6)
+        note.write_text("incoming")
+        pump(2)
+        polite,urgent=Atspi.Live.POLITE,Atspi.Live.ASSERTIVE
+        assert events.count((polite,"Press Esc to exit Zen"))==1,events
+        assert events.count((polite,"Deleted: beta"))==1,events
+        assert events.count((urgent,"Draft: local    Disk: incoming    File > Compare Versions"))==1,events
+    finally:
+        at.Registry.deregisterEventListener(received,"object:announcement")
+        p.terminate()
+        p.wait(5)
