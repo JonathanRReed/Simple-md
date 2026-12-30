@@ -14,6 +14,7 @@ Tests:
 7. Names that differ only in case (standard NTFS and per-dir case-sensitive NTFS).
 8. Renaming the parent folder while the note is open.
 9. A note that Windows encrypts or compresses stays that way, also in a folder that forbids encryption.
+10. Recovery files and copies of an encrypted note are encrypted too, or not made, also when the app is killed.
 """
 
 import ctypes
@@ -533,7 +534,7 @@ def test_encrypted_and_compressed(exe: Path) -> bool:
         assert attributes(kept) & FILE_ATTRIBUTE_ENCRYPTED
         advapi32.EncryptionDisable.argtypes = [wintypes.LPCWSTR, wintypes.BOOL]
         assert advapi32.EncryptionDisable(str(closed), True), ctypes.get_last_error()
-        rc, log = drive_app(exe, root, f"open {kept}\nmenu 51\ntype new-\nmenu 52\nsay\n")
+        rc, log = drive_app(exe, root, f"open {kept}\nmenu 51\ntype new-\nmenu 52\nsay-status\n")
         assert rc == 0, log
         text = kept.read_bytes()
         assert text == b"new-secret" or (text == b"secret" and "could not encrypt" in log), (text, log)
@@ -541,6 +542,192 @@ def test_encrypted_and_compressed(exe: Path) -> bool:
         left = [x.name for x in closed.iterdir() if "simplemd-" in x.name]
         assert not left, left
         print(f"  PASS in a folder that forbids encryption: {'saved encrypted' if text == b'new-secret' else 'refused, note unchanged'}", flush=True)
+    return True
+
+
+def killed_app(exe: Path, root: Path, steps: str, during):
+    """Run these steps and kill the app where `during` returns. It gets the running app."""
+    (root / "home").mkdir(exist_ok=True)
+    (root / "home/config").write_text("autosave = false\n", encoding="utf-8")
+    for mark in root.glob(".writer-done*"):
+        mark.unlink()
+    script = root / "steps"
+    script.write_text(steps + "say\n" * 2000, encoding="utf-8")
+    with open(root / "log", "wb") as log:
+        with subprocess.Popen([str(exe), "--headless-drive", str(script)], env=app_env(root), stderr=log) as app:
+            try:
+                during(app)
+                assert app.poll() is None, "the app ended before it was killed"
+            finally:
+                app.kill()
+                app.wait(timeout=10)
+    return (root / "log").read_text(encoding="utf-8", errors="replace")
+
+
+def app_env(root: Path) -> dict:
+    return dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root / "home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), MAC_SLOT_HELD="windows")
+
+
+def eventually(app, what: str, check, seconds: float = 12):
+    end = time.monotonic() + seconds
+    while not check():
+        assert app.poll() is None, f"the app ended before: {what}"
+        assert time.monotonic() < end, f"not seen in {seconds} s: {what}"
+        time.sleep(0.01)
+
+
+def recovery(root: Path) -> list[Path]:
+    return sorted((root / ".drafts").glob("draft-*.smd"))
+
+
+def offered(exe: Path, root: Path) -> bytes:
+    """The note as its one recovery file gives it back. Every letter is a record of its own in there, so
+    the app reads it, from a copy: it only reads in a folder with this name, and the app may be running."""
+    logs = recovery(root)
+    if len(logs) != 1:
+        return b""
+    with tempfile.TemporaryDirectory(prefix="smd-efs-read-") as td:
+        proof = Path(td).resolve() / "session-proof"
+        (proof / ".drafts").mkdir(parents=True)
+        try:
+            (proof / ".drafts" / logs[0].name).write_bytes(logs[0].read_bytes())
+        except OSError:
+            return b""  # the app replaced it just now
+        return subprocess.run([str(exe), "--journal-read"], env=app_env(proof), capture_output=True, timeout=20).stdout
+
+
+def has(exe: Path, root: Path, words: bytes) -> bool:
+    return words in offered(exe, root)
+
+
+def test_encrypted_recovery(exe: Path) -> bool:
+    """False if this Windows can't encrypt a file. Then nothing here is proven."""
+    print("=== 10. Recovery Files and Copies of an Encrypted Note ===", flush=True)
+
+    def encrypted(path: Path) -> bool:
+        return bool(attributes(path) & FILE_ATTRIBUTE_ENCRYPTED)
+
+    def secret(path: Path, text: bytes) -> bool:
+        path.write_bytes(text)
+        subprocess.run(["cipher", "/e", str(path)], capture_output=True)
+        return encrypted(path)
+
+    def only_encrypted(root: Path):
+        logs = recovery(root)
+        assert len(logs) == 1 and encrypted(logs[0]), [(x.name, hex(attributes(x))) for x in logs]
+
+    with tempfile.TemporaryDirectory(prefix="smd-efs-log-") as td:
+        root = Path(td).resolve()
+        note = root / "secret.md"
+        if not secret(note, b"alpha"):
+            print("  UNPROVEN recovery: cipher could not encrypt a file here", flush=True)
+            return False
+        killed_app(exe, root, f"open {note}\nmenu 51\ntype bravo\n",
+                   lambda app: eventually(app, "bravo in the recovery file", lambda: has(exe, root, b"bravo")))
+        only_encrypted(root)
+        assert offered(exe, root) == b"bravoalpha" and note.read_bytes() == b"alpha"
+        print("  PASS typed and killed: the recovery file is encrypted and gives the words back", flush=True)
+
+        # The next start goes on with a new recovery file, first beside the note and then without it.
+        killed_app(exe, root, "type charlie\n",
+                   lambda app: eventually(app, "charlie in the recovery file", lambda: has(exe, root, b"charlie")))
+        only_encrypted(root)
+        assert offered(exe, root) == b"charliebravoalpha", offered(exe, root)
+        note.unlink()
+        killed_app(exe, root, "type delta\n",
+                   lambda app: eventually(app, "delta in the recovery file", lambda: has(exe, root, b"delta")))
+        only_encrypted(root)
+        assert offered(exe, root) == b"deltacharliebravoalpha", offered(exe, root)
+        print("  PASS killed again, also when the note is gone: still encrypted, every word is back", flush=True)
+
+        # Saved from there under a new name.
+        again = root / "again.md"
+        rc, log = drive_app(exe, root, f"panel {again}\nmenu 53\nsay\n")
+        assert rc == 0 and again.read_bytes() == b"deltacharliebravoalpha", (rc, log)
+        assert encrypted(again), hex(attributes(again))
+        print("  PASS a gone note is saved again encrypted", flush=True)
+
+    # Encrypted while it is open and its recovery file is still plain.
+    with tempfile.TemporaryDirectory(prefix="smd-efs-late-") as td:
+        root = Path(td).resolve()
+        note = root / "late.md"
+        note.write_bytes(b"alpha")
+        late = []
+
+        def during(app):
+            eventually(app, "bravo in the recovery file", lambda: has(exe, root, b"bravo"))
+            assert not encrypted(recovery(root)[0])
+            out = subprocess.run(["cipher", "/e", str(note)], capture_output=True)
+            if not encrypted(note):
+                late.append((out.stdout + out.stderr).decode(errors="replace").strip())
+                return
+            eventually(app, "an encrypted recovery file", lambda: len(recovery(root)) == 1 and encrypted(recovery(root)[0]))
+            (root / ".writer-done").touch()
+            eventually(app, "charlie in the recovery file", lambda: has(exe, root, b"charlie"), 40)
+
+        # The app looks at the note between the steps, so it needs some before it waits.
+        killed_app(exe, root, f"open {note}\nmenu 51\ntype bravo\n" + "say\n" * 60 + "wait-for-writer\ntype charlie\n", during)
+        if late:
+            print(f"  UNPROVEN encrypted while open: cipher could not encrypt the open note: {late[0]}", flush=True)
+        else:
+            only_encrypted(root)
+            assert offered(exe, root) == b"bravocharliealpha", offered(exe, root)
+            print("  PASS encrypted while open: the plain recovery file is replaced by an encrypted one", flush=True)
+
+    # Copies.
+    with tempfile.TemporaryDirectory(prefix="smd-efs-copy-") as td:
+        root = Path(td).resolve()
+        note, twin, over, named = (root / x for x in ("note.md", "twin.md", "over.md", "named.md"))
+        assert secret(note, b"alpha")
+        over.write_bytes(b"theirs")
+        for steps, made in ((f"panel {twin}\nmenu 74\n", twin), (f"approved-panel {over}\nmenu 53\n", over),
+                            (f"panel {named}\nmenu 53\n", named)):
+            rc, log = drive_app(exe, root, f"open {note}\nmenu 51\ntype new-\n{steps}" + "say\n" * 5 + "say-status\n")
+            assert rc == 0 and made.read_bytes() == b"new-alpha", (made.name, rc, log)
+            assert encrypted(made), (made.name, hex(attributes(made)))
+            for log in recovery(root):
+                assert encrypted(log), log.name
+                log.unlink()
+        folder = root / "folder"
+        folder.mkdir()
+        rc, log = drive_app(exe, root, f"open {twin}\nmenu 51\npanel {folder / 'moved.md'}\nmenu 75\n" + "say\n" * 5 + "say-status\n")
+        assert rc == 0 and not twin.exists() and encrypted(folder / "moved.md"), log
+        print("  PASS Duplicate, Save As, Save As over a plain file and Move keep the encryption", flush=True)
+
+    # Folders that forbid encryption. Windows decides. Whatever it says, no word may be in a plain file.
+    with tempfile.TemporaryDirectory(prefix="smd-efs-no-") as td:
+        root = Path(td).resolve()
+        note = root / "note.md"
+        assert secret(note, b"alpha")
+        closed = root / "forbids"
+        for folder in (closed, root / ".drafts"):
+            folder.mkdir()
+            assert advapi32.EncryptionDisable(str(folder), True), ctypes.get_last_error()
+        copy = closed / "copy.md"
+        rc, log = drive_app(exe, root, f"open {note}\nmenu 51\ntype bravo\n" + "say\n" * 5 +
+                            f"say-status\npanel {copy}\nmenu 74\n" + "say\n" * 5 + "say-status\n")
+        assert rc == 0, log
+        logs = recovery(root)
+        if logs:
+            assert all(encrypted(x) for x in logs)
+            print("  UNPROVEN refusal of a recovery file: this Windows encrypts in a folder that forbids it", flush=True)
+        else:
+            assert "Windows could not encrypt a recovery copy of this note" in log, log
+            print("  PASS refused: no recovery file, and the person is told", flush=True)
+        if copy.exists():
+            assert encrypted(copy), hex(attributes(copy))
+            print("  UNPROVEN refusal of a copy: this Windows encrypts in a folder that forbids it", flush=True)
+        else:
+            assert "could not encrypt" in log, log
+            print("  PASS refused: no plain copy", flush=True)
+        for left in (x for folder in (closed, root / ".drafts") for x in folder.iterdir()):
+            assert left.is_dir() or encrypted(left) or b"alpha" not in left.read_bytes(), left
+        for x in logs:
+            x.unlink()
+        # Saving goes on as before.
+        rc, log = drive_app(exe, root, f"open {note}\nmenu 51\ntype new-\nmenu 52\n" + "say\n" * 5 + "say-status\n")
+        assert rc == 0 and note.read_bytes() == b"new-alpha" and encrypted(note), log
+        print("  PASS typing and saving go on without a recovery file", flush=True)
     return True
 
 
@@ -558,7 +745,8 @@ def main():
     test_case_differing_names(exe)
     test_folder_renamed_while_open(exe)
     encrypted = test_encrypted_and_compressed(exe)
-    print("ALL 9 REAL WINDOWS NTFS SAVING PROOFS PASSED" if encrypted else
+    encrypted = test_encrypted_recovery(exe) and encrypted
+    print("ALL 10 REAL WINDOWS NTFS SAVING PROOFS PASSED" if encrypted else
           "8 REAL WINDOWS NTFS SAVING PROOFS PASSED, ENCRYPTION UNPROVEN: this Windows can't encrypt", flush=True)
 
 

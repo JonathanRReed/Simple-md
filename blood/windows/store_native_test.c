@@ -17,6 +17,7 @@ extern uint64_t smd_nonce(void);
 extern int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap);
 extern int smd_close(int fd);
 extern int smd_create(const char *s, size_t n);
+extern int smd_encrypt(int fd, const char *s, size_t n);
 extern int smd_write(int fd, const char *data, size_t len);
 extern int smd_flush(int fd);
 extern int smd_last_error(void);
@@ -210,6 +211,33 @@ static int test_encrypted_note(void) {
         if (way == 0) failed = rc != 0 || !is || wrote != 0;
         if (way == 1) failed = rc != -12;
         // Windows may allow it. If it doesn't, no text can follow.
+        if (way == 2) failed = rc < 0 ? wrote == 0 : !is;
+        if (other != INVALID_HANDLE_VALUE) CloseHandle(other);
+        smd_close(fd);
+        if (smd_remove(dst, strlen(dst)) != 0) failed = 1;
+    }
+    // A recovery log or a copy, which has no old version. 0: like the note. 1: text is already in it.
+    // 2: another program has it open. 3: the note is gone, so for this user alone. 4: like a plain file.
+    for (int way = 0; way < 5 && !failed; way++) {
+        HANDLE other = INVALID_HANDLE_VALUE;
+        if (way == 3) DeleteFileW(wsrc);
+        if (way == 4) {
+            HANDLE plain = CreateFileW(wsrc, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (plain == INVALID_HANDLE_VALUE) { failed = 1; break; }
+            CloseHandle(plain);
+        }
+        int fd = smd_create(dst, strlen(dst));
+        if (fd < 0) { failed = 1; break; }
+        if (way == 1) smd_write(fd, "bare", 4);
+        if (way == 2) other = CreateFileW(wdst, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          NULL, OPEN_EXISTING, 0, NULL);
+        int rc = smd_encrypt(fd, src, strlen(src));
+        DWORD native = (DWORD)smd_last_error();
+        int is = (attributes(wdst) & FILE_ATTRIBUTE_ENCRYPTED) != 0;
+        int wrote = way == 1 ? -1 : smd_write(fd, "secret two", 10);
+        printf("encrypted_log way %d: encrypt %d (Windows error %lu), encrypted %d, write %d\n", way, rc, native, is, wrote);
+        if (way == 0 || way > 2) failed = rc != 0 || !is || wrote != 0;
+        if (way == 1) failed = rc != -12;
         if (way == 2) failed = rc < 0 ? wrote == 0 : !is;
         if (other != INVALID_HANDLE_VALUE) CloseHandle(other);
         smd_close(fd);
