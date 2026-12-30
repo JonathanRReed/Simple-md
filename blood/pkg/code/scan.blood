@@ -22,6 +22,7 @@ pub struct State {
     priv braces: u8 = 0
     priv elements: u8 = 0
     priv started: u8 = 0
+    priv dart_raw: bool = false
 }
 
 @inline(always)
@@ -93,7 +94,7 @@ pub fn line(r: Rules, root: u8, mut s: State, data: [u8], base: u64, mut out: Ve
             put(mut out,base,n,data.len(),.Space)
             return
         } else if lang == YAML { yaml_line(r,mut s,d,base,mut out) }
-        else if (lang >= SHELLSESSION && lang <= DIFF) || lang >= GIT_COMMIT || lang == CSV {
+        else if (lang >= SHELLSESSION && lang <= DIFF) || (lang >= GIT_COMMIT && lang <= BIBTEX) || lang == CSV {
             record_line(r,lang,mut s,d,base,mut out)
         } else if lang == LATEX || lang == REGEXP { notation(lang,mut s,d,base,mut out)
         } else if lang == HTTP { http_line(r,mut s,d,base,mut out) }
@@ -154,7 +155,7 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
     let q = s.quote
     let stop = if q == 3 || q == 5 { 34u8 } else if q == 4 || q == 6 { 39u8 } else { q & 127 }
     let wide = q >= TRIPLE || q == 5 || q == 6
-    let comment = q == PS_COMMENT || q == HASKELL_COMMENT || q == LUA_COMMENT || q == BLOCK || q == HTML_COMMENT || q == 5 || q == 6
+    let comment = (lang==SMALLTALK && q==34) || q == PS_COMMENT || q == HASKELL_COMMENT || q == LUA_COMMENT || q == BLOCK || q == HTML_COMMENT || q == 5 || q == 6
     let role = if comment { Role.Comment } else { Role.StringLit }
     let i = from
     let start = a
@@ -190,6 +191,8 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             if b == 45 && has(d,i,"->") { i += 2
                 s.quote = 0
                 break }
+        } else if b==stop && (lang==SMALLTALK || lang==VB || lang==VHDL) && peek(d,i)==b {
+            i+=1
         } else if b == stop && (!wide || (peek(d,i) == b && peek(d,i+1) == b)) {
             if wide { i += 2 }
             s.quote = 0
@@ -210,14 +213,15 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             put(mut out,base,i-1,i+1,.Constant)
             i += 1
             start = i
-        } else if b == 92 && i < d.len() && lang != BAT && lang != POWERSHELL && !(lang == GO && q == 96) && !(lang == SHELLSCRIPT && q == 39) {
+        } else if b == 92 && i < d.len() && !s.dart_raw && lang != BAT && lang != POWERSHELL && !(lang == GO && q == 96) && !(lang == SHELLSCRIPT && q == 39) {
             let escape = i - 1
             put(mut out,base,start,i-1,role)
             i += 1
             while i < d.len() && (d[i] & 192) == 128 { i += 1 }
             put(mut out,base,escape, i,.Escape)
             start = i
-        } else if b == 36 && q == 96 && lang <= TSX && peek(d,i) == 123 && s.resume == 0 {
+        } else if b==36 && s.resume==0 && (((q==96 && lang<=TSX || lang==DART && !s.dart_raw) && peek(d,i)==123) ||
+            (lang==JULIA && (q==34 || q==96 || q==34+TRIPLE) && peek(d,i)==40)) {
             put(mut out,base,start,i-1,role)
             put(mut out,base,i-1,i+1,.Operator)
             s.resume = q
@@ -226,6 +230,10 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             return i+1
         }
     }
+    // A stray apostrophe in pseudocode cannot turn the rest of a
+    // C++ fence into a character literal. Keep escaped line continuations.
+    if lang==CPP && q==39 && s.quote==q && (d.is_empty() || d[d.len()-1]!=92) { s.quote=0 }
+    if lang==DART && s.quote==0 { s.dart_raw=false }
     if q == BLOCK && (lang <= TSX || lang == JAVA || lang == PHP || lang == KOTLIN) {
         documentation(lang,d[start..i],base+start,mut out)
         return i
@@ -333,9 +341,9 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         // These separators cannot change the lexical context in the common
         // case. Calls, markup and paired delimiters use the full path below.
         if !markup_mode && ((b == 44 && lang != OCAML && lang != SWIFT && lang != R && lang != ERLANG && lang != NIX) ||
-            (b == 59 && lang != ASM && lang != CLOJURE && lang != WASM && lang != INI && lang != OCAML && !shell) ||
+            (b == 59 && lang != ASM && lang != SCHEME && lang != CLOJURE && lang != WASM && lang != INI && lang != OCAML && !shell) ||
             ((b == 91 || b == 93) && lang != OBJECTIVE_C && lang != PRISMA && lang != OCAML) ||
-            ((b == 123 || b == 125) && s.braces == 0 && lang != OCAML && lang != HASKELL)) {
+            ((b == 123 || b == 125) && s.braces == 0 && lang != OCAML && lang != HASKELL && lang != ELM)) {
             put(mut out,base,a,i,.Punctuation)
             before = b
             continue
@@ -390,6 +398,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                     if prev == DECLARE && !has(d,a,"type") && !has(d,a,"let") { role = .Constant }
                     if before == 39 || prev == KEY && has(d,a,"include") { role = .Keyword }
                 }
+                if lang==JULIA && a>0 && d[a-1]==58 && (a==1 || d[a-2]!=58 && !alpha(d[a-2]) && !digit(d[a-2])) { role=.Symbol }
                 if lang == JULIA && b >= 65 && b <= 90 && next != 40 { role = .TypeName }
                 if lang == KOTLIN && b >= 65 && b <= 90 { role = .Type }
                 if lang == CLOJURE && prev == 0 && before == 40 { role = .Keyword }
@@ -515,13 +524,22 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             put(mut out,base,a,i,role)
             continue
         }
-        let hash = lang == ELIXIR || lang == R || lang == JULIA || lang == PERL || (config && lang != BAT && lang != LOG && lang != SHELLSESSION) || shell || lang == PYTHON || lang == YAML || lang == GRAPHQL || lang == RUBY || lang == PHP
-        let line_comment = (b == 59 && (lang == ASM || lang == CLOJURE || (lang == WASM && c == 59))) ||
-            (b == 37 && lang == ERLANG) || (b == 45 && c == 45 && (lang == LUA || lang == HASKELL))
-        let slash = lang != ASM && lang != HTTP && !hash && lang != SQL && !markup_mode
+        let hash = lang == SPARQL || lang == TURTLE || lang == TCL || lang == ELIXIR || lang == R || lang == JULIA || lang == PERL || (config && lang != BAT && lang != LOG && lang != SHELLSESSION) || shell || lang == PYTHON || lang == YAML || lang == GRAPHQL || lang == RUBY || lang == PHP
+        let line_comment = (b==39 && lang==VB) || (b == 59 && (lang == SCHEME || lang == ASM || lang == CLOJURE || (lang == WASM && c == 59))) ||
+            (b == 37 && lang == ERLANG) || (b == 45 && c == 45 && (lang == LUA || lang == HASKELL || lang == VHDL || lang == ELM))
+        let slash = (lang<SMALLTALK || lang==VERILOG || lang==VHDL) && lang != ASM && lang != HTTP && !hash && lang != SQL && !markup_mode
         if (lang == R && b == 35 && c == 39) || (lang == LUA && b == 45 && has(d,a,"---")) {
             documentation(lang,d[a..n],base+a,mut out)
             return
+        }
+        if (lang==TURTLE || lang==SPARQL) && b==60 && i<n && !blank(c) {
+            let limit=std.num.min(n,i+4096)
+            let end=std.bytes.find_byte(d,i,limit,62)
+            if end<limit {
+                i=end+1
+                put(mut out,base,a,i,.Link)
+                continue
+            }
         }
         if lang == OCAML && b == 123 && c == 124 {
             s.quote = OCAML_RAW
@@ -529,7 +547,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             continue
         }
         if (lang == POWERSHELL && b == 60 && c == 35) || (lang == NIX && b == 39 && c == 39) ||
-            (lang == HASKELL && b == 123 && c == 45 && peek(d,i+1) != 35) || (lang == LUA && b == 45 && has(d,a,"--[[")) {
+            ((lang == HASKELL || lang == ELM) && b == 123 && c == 45 && peek(d,i+1) != 35) || (lang == LUA && b == 45 && has(d,a,"--[[")) {
             s.quote = if lang == POWERSHELL { PS_COMMENT } else if lang == NIX { NIX_STRING } else if lang == LUA { LUA_COMMENT } else { HASKELL_COMMENT }
             i = quoted(lang,mut s,d,a,if lang == LUA { a+4 } else { a+2 },base,mut out)
             continue
@@ -576,9 +594,15 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             s.resume = 10 + s.tag
             s.tag = 0
             s.braces = 1
-        } else if s.braces != 0 && b == 123 {
+        } else if lang==JULIA && s.resume!=0 && (b==40 || b==41) {
+            if b==40 && s.braces<255 { s.braces+=1 }
+            if b==41 {
+                s.braces-=1
+                if s.braces==0 { s.quote=s.resume; s.resume=0 }
+            }
+        } else if s.braces != 0 && b == 123 && lang!=JULIA {
             if s.braces < 255 { s.braces += 1 }
-        } else if s.braces != 0 && b == 125 {
+        } else if s.braces != 0 && b == 125 && lang!=JULIA {
             s.braces -= 1
             if s.braces == 0 {
                 if s.resume == 3 || s.resume == 4 { s.quote = s.resume
@@ -591,7 +615,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         } else if markup_mode && s.tag == 0 {
             while i < n && d[i] != 60 && !((jsx || component) && d[i] == 123) { i += 1 }
             role = .Plain
-        } else if line_comment || (b == 59 && lang == INI) || (b == 35 && hash && !(lang == PHP && c == 91) && !(shell && before == 123)) || ((slash || lang == PHP) && b == 47 && c == 47 && lang != CSS) || (lang == SQL && b == 45 && c == 45) {
+        } else if line_comment || (b == 59 && lang == INI) || (b == 35 && hash && !(lang == PHP && c == 91) && !(shell && before == 123)) || ((slash || lang == PHP) && b == 47 && c == 47 && lang != CSS && lang!=VHDL && !(css && before==58)) || (lang == SQL && b == 45 && c == 45) {
             if s.embed == 0 { i = n }
             else { while i < n && !(d[i] == 60 && closing(lang,d,i+1)) { i += 1 } }
             role = .Comment
@@ -599,6 +623,11 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             s.quote = BLOCK
             i = quoted(lang,mut s,d,a,i+1,base,mut out)
             continue
+        } else if b==39 && lang==CPP && a>0 && (digit(d[a-1]) || alpha(d[a-1])) &&
+            d[a-1]!=76 && d[a-1]!=85 && d[a-1]!=117 && !(d[a-1]==56 && a>1 && d[a-2]==117) {
+            role=.Punctuation
+        } else if b==39 && (lang==SCHEME || lang==TCL || lang==VERILOG || (lang==VHDL && peek(d,i+1)!=39)) {
+            role=.Punctuation
         } else if b == 39 && (lang == OCAML || lang == HASKELL || lang == CLOJURE || lang == SCALA || lang == JULIA || lang == BAT || lang == ASM || lang == LUA && before == 45) && peek(d,i+1) != 39 {
             role = .Punctuation
         } else if lang == RUST && b == 39 && alpha(c) && peek(d,i+1) != 39 {
@@ -612,7 +641,8 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 i += 1 }
             before = b
             continue
-        } else if b == 34 || b == 39 || (b == 96 && (lang <= TSX || lang == GO || shell || lang == SQL)) {
+        } else if b == 34 || b == 39 || (b == 96 && (lang <= TSX || lang == GO || shell || lang == SQL || lang == JULIA)) {
+            if lang==DART { s.dart_raw=a>0 && d[a-1]==114 && (a<2 || !alpha(d[a-2]) && !digit(d[a-2])) }
             if s.tag == 4 && has(d,i,"ts") && peek(d,i+2) == b { s.tag = 6 }
             s.quote = b
             if (lang == ELIXIR || lang == GRAPHQL) && b == 34 && c == 34 && peek(d,i+1) == 34 {

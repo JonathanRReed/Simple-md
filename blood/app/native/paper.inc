@@ -3,6 +3,7 @@
 #import "../../pkg/ui/mac/ui_abi.h"
 extern uint32_t smt_prepared(uint32_t, uint32_t, const UiGlyphRun **);
 #import <ImageIO/ImageIO.h>
+#include "../shared/original.h"
 #include <sys/stat.h>
 
 static NSMutableData *pdfData;
@@ -207,7 +208,7 @@ void sm_line(uint32_t text, uint32_t line, float x, float base, uint32_t decorat
 
 // Only regular raster files within the document directory. Read from
 // the checked descriptor so a later rename cannot change what gets embedded.
-static CGImageRef raster(const uint8_t *path, size_t n, float w, float h, NSArray **cacheKey) {
+static CGImageRef raster(const uint8_t *path, size_t n, float w, float h, NSArray **cacheKey, NSData **original) {
     if (!(w > 0 && h > 0) || memchr(path,0,n)) return NULL;
     NSString *file = text_of(path,n);
     NSData *data;
@@ -263,6 +264,7 @@ static CGImageRef raster(const uint8_t *path, size_t n, float w, float h, NSArra
         (id)kCGImageSourceThumbnailMaxPixelSize:@(MIN(2048.,ceil(2*MAX(w,h))))};
     CGImageRef image = CGImageSourceCreateThumbnailAtIndex(src,0,(__bridge CFDictionaryRef)opts);
     CFRelease(src);
+    if (image && original && ![file hasPrefix:@"web:"]) *original=data;
     return image;
 }
 
@@ -283,7 +285,7 @@ void sm_pdf_picture(const uint8_t *path, size_t n, float x, float y, float w, fl
     @autoreleasepool {
         if (sm_progress(0)) return;
         NSTimeInterval start = outputNow();
-        CGImageRef image = raster(path,n,w,h,NULL);
+        CGImageRef image = raster(path,n,w,h,NULL,NULL);
         imageTime += outputNow()-start;
         if (!image) return;
         if (sm_progress(0)) { CGImageRelease(image); return; }
@@ -341,21 +343,29 @@ uint32_t sm_print(const uint8_t *data, size_t n) {
     }
 }
 
-// Return only freshly rasterized pixels, never authored SVG or other markup.
+// Use the already checked bytes only for a metadata-free local bitmap.
 static NSData *encodedPNG;
 uint64_t sm_encode_picture(const uint8_t *path, size_t n, float w, float h) {
     @autoreleasepool {
         NSArray *key=nil;
-        CGImageRef image = raster(path,n,w,h,&key);
+        NSData *original=nil;
+        CGImageRef image = raster(path,n,w,h,&key,&original);
         NSData *encoded=key ? encodedByFile[key] : nil;
         if (encoded) {
             if (sm_output_proof()) fprintf(stderr,"reused raster\n");
         } else {
             if (!image) return 0;
-            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+            const char *kind=original_image(original.bytes,original.length);
+            if (kind) {
+                NSString *url=[NSString stringWithFormat:@"data:image/%s;base64,%@",kind,
+                    [original base64EncodedStringWithOptions:0]];
+                encoded=[url dataUsingEncoding:NSASCIIStringEncoding];
+            } else {
+                NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+                NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                encoded = [png base64EncodedDataWithOptions:0];
+            }
             CGImageRelease(image);
-            NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-            encoded = [png base64EncodedDataWithOptions:0];
         }
         // Each appearance still costs bytes in the finished HTML.
         if (seenImages && (encodedBytes += encoded.length) > 128ull*1024*1024) {

@@ -110,3 +110,137 @@ fn runs_of_typing(start: u64,rounds: u64) needs { std.sys.Host } fails { text.Re
 test "Runs of typing between MDX tags leave the page a fresh one gives, one" { provide { std.sys.Host } { runs_of_typing(3,20)? } }
 
 test "Runs of typing between MDX tags leave the page a fresh one gives, two" { provide { std.sys.Host } { runs_of_typing(7001,20)? } }
+
+// Keep the edited text fixed while the surrounding note changes. Exercise
+// the actual history deltas and compare the retained blocks as well as new ones.
+test "Return, join, cut, undo and redo before multiline tags keep a local edit local" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let seed=993u64
+        let forms=run_forms()
+        for round in 0u64..20 {
+            let raw=if round%2==0 { "The ferry crosses here[^a].\n\n" } else { "[^a]: The ferry crosses here.\n\n" }
+            let at=raw.find("ferry")?+2
+            raw.push("<Tip\n title='Route'>\n\nTravel words.\n\n</Tip>\n\n")
+            raw.push(if round%2==0 { "[^a]: See the map.\n\n" } else { "See the map[^a].\n\n" })
+            raw.push("> [!NOTE]\n> North.\n\n- one\n- two\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n<details><summary>More</summary>Text</details>\n\n")
+            for _ in 0..6 { raw.push(forms[next_pick(mut seed,forms.len())]); raw.push("\n") }
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("route.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            for step in 0u64..8 {
+                let delta=match step {
+                    0 => doc.replace(at,at,"r")?
+                    1 => doc.replace(at,at+1,"")?
+                    2 => doc.replace(at,at+5,"")?
+                    3 | 5 => (doc.undo() ?? { assert false; return }).delta
+                    4 => (doc.redo() ?? { assert false; return }).delta
+                    6 => doc.replace(at,at,"\n")?
+                    _ => doc.replace(at,at+1,"")?
+                }
+                let made=p.made
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,move next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                let layouts=p.made-made
+                let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.expand_components()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                assert entries(p.index)==entries(fresh.index) && p.tag_names(doc.text())==fresh.tag_names(doc.text())
+                assert p.note_at(1)==fresh.note_at(1) && p.mention_of(1)==fresh.mention_of(1)
+                assert anew(mut p,tree,doc.text())==anew(mut fresh,full,doc.text())
+                for block in p.blocks {
+                    let e=fresh.lay(full,doc.text(),fresh.index.at(block.i))
+                    assert portrait(block)==portrait(e)
+                    e.laid.drop()
+                }
+                if layouts>2 || p.facts.components.original_end==0 {
+                    std.sys.Stdio.eprintln("round $round step $step layouts $layouts parts ${changes.parts.len()} labels ${changes.labels}")
+                    assert false
+                }
+            }
+        }
+    }
+}
+
+test "renaming either end of a footnote and undoing it keeps later components indexed" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let raw="First[^abc] and second[^def].\n\n[^abc]: Left.\n\n[^def]: Right.\n\n<Tip\n title='Later'>Look here.</Tip>\n"
+        for pos in [raw.find("abc")?,raw.find("abc]:")?] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("route.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            for step in 0u64..4 {
+                let delta=match step {
+                    0 => doc.replace(pos+1,pos+1,"s")?
+                    1 | 3 => (doc.undo() ?? { assert false; return }).delta
+                    _ => (doc.redo() ?? { assert false; return }).delta
+                }
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,move next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.expand_components()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+                assert entries(p.index)==entries(fresh.index) && p.facts.order==fresh.facts.order
+                for i in [1u64,2] { assert p.mention_of(i)==fresh.mention_of(i) && p.note_at(i)==fresh.note_at(i) }
+                assert anew(mut p,tree,doc.text())==anew(mut fresh,full,doc.text())
+                if p.facts.components.original_end==0 {
+                    std.sys.Stdio.eprintln("position $pos step $step labels ${changes.labels} parts ${changes.parts.len()}")
+                    assert false
+                }
+            }
+        }
+    }
+}
+
+test "Source keeps the measured neighbor while deleting beside a Markdown footnote" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="North shore.\n\nThe ferry crosses[^a].\n\nSouth shore.\n\n[^a]: A small boat."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find("ferry")?
+        let first=p.index.at(0).entry
+        assert first.flags & MEASURED!=0
+        let delta=doc.replace(at,at+6,"")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited_in_source(next,doc.text(),delta,changes)
+        assert p.index.at(0).entry==first && p.blocks.is_empty()
+        let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+        defer full.close()
+        let fresh=new_page(full,doc.text())
+        defer fresh.forget_all()
+        assert entries(p.index)==entries(fresh.index) && p.mention_of(1)==fresh.mention_of(1)
+        assert anew(mut p,next,doc.text())==anew(mut fresh,full,doc.text())
+    }
+}

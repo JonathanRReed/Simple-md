@@ -84,7 +84,7 @@ pub fn Page.open(move read: Reading, move theme: Theme, folder: str, width: f32,
         width, height, left: 0.0, scale
         facts, index, len, moved, blocks: [], first: 0, into: 0.0
         sideways: [], tables: Tables.new(), maths: Maths.new(), numbers: Numbers.new()
-        rules: code.rules(), colors: code.light(), made: 0, picked: .None, matches: [], match_now: 0, mouse: .None
+        rules: code.Rules.unloaded(), colors: code.light(), made: 0, picked: .None, matches: [], match_now: 0, mouse: .None
     }
     p.fit()
     p.colors = p.theme.syntax()
@@ -205,12 +205,14 @@ priv fn sign(mut add: Vec<u64>, s: Side, me: Side) {
 }
 
 /// What an entry shows, without a layout.
-fn Page.read(p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: markdown.Token, reveal: Option<text.Span> = .None) -> Shown {
+fn Page.read(mut p: Page, tree: markdown.Tree, now: text.Content, f: Found, leaf: markdown.Token, reveal: Option<text.Span> = .None) -> Shown {
     let from = p.source_of(f.from)
     let last = if p.index.count > f.i + 1 {
         let n = p.index.at(f.i + 1)
         n.entry.flags & COUNTS != 0 || n.entry.kind != f.entry.kind || p.source_of(n.from) != from + f.entry.len || n.from == p.len
     } else { true }
+    // A card grid can contain a fence inside a paragraph entry.
+    if leaf.kind==markdown.CODE || (tree.options.mdx && !p.facts.components.grids.is_empty()) { p.rules.load() }
     if tree.options.mdx && p.facts.components.grids.get_view(p.facts.components.original(from)) is .Some(parts) {
         return p.read_cards(tree,now,parts)
     }

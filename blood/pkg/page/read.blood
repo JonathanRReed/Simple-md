@@ -9,6 +9,7 @@ pub struct Facts {
     pub links: Map<u64, (str, str)>
     pub notes: Vec<NoteBody>
     pub refs: Vec<NoteRef>
+    limited_refs: bool = false
     /// The keys of footnotes in the order of their first mention.
     pub order: Vec<u64>
     pub marks: Vec<HtmlMark>
@@ -268,7 +269,7 @@ priv fn inline_token(mut r: Reader, t: markdown.Token, d: [u8], facts: Facts) {
                 }
             }
             if kind==markdown.MDX_TAG && d.len()>2 {
-                if facts.components.replacements.get_view(t.from) is .Some(value) {
+                if facts.components.replacements.get_view(facts.components.original(t.from)) is .Some(value) {
                     show(mut r,value,t.from,d.len())
                     return
                 }
@@ -632,7 +633,7 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     let r = new_reader(tree.options)
     r.reveal=reveal
     r.writing=writing
-    if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(from) is .Some(number) {
+    if tree.options.mdx && leaf.kind==markdown.HEADING && facts.components.headings.get_view(facts.components.original(from)) is .Some(number) {
         r.out.step = number.to_owned()
         if !facts.components.compact { r.out.add("$number. ",from,0,Look { to:0,bits:BOLD }) }
     }
@@ -657,9 +658,9 @@ priv fn read_text(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.T
     tree.tokens(from, to) { t =>
         if done || t.from<until || t.from >= to && t.kind < 128 { return }
         if tree.options.mdx && t.kind>=markdown.MDX_TAG && t.kind<=markdown.MDX_ERROR &&
-            facts.components.multiline.get_view(t.from) is .Some(full) && full.from>=from && full.to<=to {
+            facts.components.lines(t.from) is .Some(full) && full.from>=from && full.to<=to {
             until=full.to
-            inline_token(mut r,full.to_owned(),src[full.from-from..full.to-from],facts)
+            inline_token(mut r,full,src[full.from-from..full.to-from],facts)
             return
         }
         if t.kind == markdown.PARA_END || t.kind == markdown.HEADING_END {

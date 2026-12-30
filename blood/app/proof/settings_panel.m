@@ -191,6 +191,18 @@ int main(void) {
             assert(events[beforeCount].value == (uint64_t)(start + (NSInteger)step.increment));
         }
 
+        v[4]=1000850000;
+        v[12]=1003250000;
+        sm_preferences(0,v,30,colors,24,NULL,0,NULL,0,NULL,0,2,0);
+        assert([preferences.values[@4].stringValue isEqual:@"18.5 px"]);
+        assert([preferences.values[@12].stringValue isEqual:@"72.5 characters"]);
+        NSStepper *sizeStep=(NSStepper *)preferences.fields[4];
+        sizeStep.doubleValue+=sizeStep.increment;
+        [sizeStep sendAction:sizeStep.action to:sizeStep.target];
+        assert(events[eventCount-1].value==1000950000);
+        v[4]=9;
+        v[12]=42;
+
         // CFG-135: With scroll bars that always take room, every section still fits
         // the smallest and the first width. The window must not grow to its controls.
         if ([firstWindow isKindOfClass:NSWindow.class]) {

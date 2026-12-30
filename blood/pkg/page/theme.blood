@@ -10,9 +10,9 @@ pub struct Theme {
     pub custom_code: str = ""
     pub writing: bool = false
     pub writing_face: u32 = 0
-    pub writing_size: u32 = 19
+    pub writing_size: f32 = 19.0
     pub writing_height: u32 = 168
-    pub writing_width: u32 = 58
+    pub writing_width: f32 = 58.0
     pub code_face: u32 = 0
     pub reading_size: u32 = 19
     pub dark: bool
@@ -191,7 +191,7 @@ fn mono_name(id: u32) -> str {
 
 pub fn Theme.code_name(t: Theme) -> str { if t.custom_code!="" { t.custom_code.clone() } else { mono_name(t.code_face) } }
 pub fn Theme.prose_name(t: Theme) -> str { if t.custom!="" { t.custom.clone() } else { reading_name(t.reading_face) } }
-pub fn Theme.source_size(t: Theme) -> f32 { t.writing_size.to_f32()*t.zoom*0.85 }
+pub fn Theme.source_size(t: Theme) -> f32 { t.writing_size*t.zoom*0.85 }
 
 pub fn Theme.for_writing(t: Theme) -> Theme needs { Shaper } {
     let live=t.clone()
@@ -199,8 +199,8 @@ pub fn Theme.for_writing(t: Theme) -> Theme needs { Shaper } {
     live.custom=t.custom_writing.clone()
     live.github=false
     live.reading_face=t.writing_face
-    live.size=t.writing_size.to_f32()*t.zoom
+    live.size=t.writing_size*t.zoom
     live.line=live.size*(t.writing_height.to_f32()/100.0)
-    live.measure=Shaper.font(live.prose_name(),live.size,400,0).zero*t.writing_width.to_f32()
+    live.measure=Shaper.font(live.prose_name(),live.size,400,0).zero*t.writing_width
     live
 }

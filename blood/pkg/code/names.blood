@@ -75,6 +75,15 @@ pub const GIT_COMMIT: u8 = 71
 pub const GIT_REBASE: u8 = 72
 pub const LOG: u8 = 73
 pub const BIBTEX: u8 = 74
+pub const SMALLTALK: u8 = 75
+pub const TCL: u8 = 76
+pub const VB: u8 = 77
+pub const SCHEME: u8 = 78
+pub const ELM: u8 = 79
+pub const TURTLE: u8 = 80
+pub const VERILOG: u8 = 81
+pub const SPARQL: u8 = 82
+pub const VHDL: u8 = 83
 
 
 priv fn aliases(mut r: Rules) {
@@ -144,7 +153,7 @@ priv fn aliases(mut r: Rules) {
     add(mut r, PLAIN, PROTO, "proto protobuf")
     add(mut r, PLAIN, REGEXP, "regexp regex")
     add(mut r, PLAIN, CSV, "csv")
-    add(mut r, PLAIN, MARKDOWN, "markdown md mdown mkd")
+    add(mut r, PLAIN, MARKDOWN, "markdown md mdown mkd mdc")
     add(mut r, PLAIN, MDX, "mdx")
     add(mut r, PLAIN, LATEX, "latex tex sty")
     add(mut r, PLAIN, TYPST, "typst typ")
@@ -152,4 +161,13 @@ priv fn aliases(mut r: Rules) {
     add(mut r, PLAIN, GIT_REBASE, "git-rebase git-rebase-todo")
     add(mut r, PLAIN, LOG, "log")
     add(mut r, PLAIN, BIBTEX, "bibtex bib")
+    add(mut r, PLAIN, SMALLTALK, "smalltalk st")
+    add(mut r, PLAIN, TCL, "tcl")
+    add(mut r, PLAIN, VB, "vb vbnet")
+    add(mut r, PLAIN, SCHEME, "scheme scm")
+    add(mut r, PLAIN, ELM, "elm")
+    add(mut r, PLAIN, TURTLE, "turtle ttl")
+    add(mut r, PLAIN, VERILOG, "verilog v")
+    add(mut r, PLAIN, SPARQL, "sparql rq")
+    add(mut r, PLAIN, VHDL, "vhdl vhd")
 }

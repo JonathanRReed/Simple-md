@@ -11,7 +11,7 @@ echo 'Workspace { members: ["text", "markdown", "code", "page"] }' > "$dir/works
 cp pkg/page/alone.lock "$dir/package.lock"
 cp "pkg/page/proof/notes/$1.in" "$dir/page/measure.blood"
 cd "$dir"
-if [ "$1" = keys ]; then
+if [ "$1" = keys ] || [ "$1" = edits ]; then
     sed -i "/pub made: u64/a\    rescanned: u64 = 0" page/page.blood
     sed -i "/let reading = read_document(tree,now/i\        p.rescanned+=now.len()" page/edited.blood
 fi
