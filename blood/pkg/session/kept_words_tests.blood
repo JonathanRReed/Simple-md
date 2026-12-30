@@ -75,16 +75,16 @@ priv struct Keeper {
     revived: Vec<str> = []
     /// Words the person took out and a program wrote back.
     brought: Vec<str> = []
-    /// The file as the app knew it last.
-    based: str = ""
     /// Texts of the file that the app saw since this start. A program can have read any of them.
     versions: Vec<str> = []
     /// Drafts that are still waiting beside the open one.
     beside: str = ""
     /// The other program's words the person took out.
     refused: Vec<str> = []
-    /// Saved words that another program took out of the file while the app was closed or had no
-    /// file of its own yet. The app never sees that moment. This is on the known list.
+    /// The same, once for every copy they took out. A program's word can stand in the note twice.
+    emptied: Vec<str> = []
+    /// Saved words that may go: a program changed their line in its place, or an Undo had only just
+    /// brought them back. Both are on the known list.
     unseen: Vec<str> = []
     unseen_lost: u64 = 0
     /// The file as it was before the app did its work. Nothing another program wrote there may vanish.
@@ -129,6 +129,23 @@ priv fn Keeper.own(mut k: Keeper, before: str, after: str) {
     k.mine = move kept
     k.gone = move still
     k.old(before,after)
+    let left = words_of(after,"T")
+    for w in words_of(before,"T") { if !strike(mut left,w) { k.emptied.push(w.clone()) } }
+    // Their Undo brought these back.
+    for w in left { let _ = strike(mut k.emptied,w) }
+}
+
+/// Take one copy of the word off the list.
+priv fn strike(mut list: Vec<str>, word: str) -> bool {
+    for i in 0..list.len() { if list[i] == word { let _ = try list.remove(i); return true } }
+    false
+}
+
+/// The person took out every copy of this word that the file has. One they left alone still counts.
+priv fn Keeper.cleared(k: Keeper, disk: str, word: str) -> bool {
+    let left = k.emptied.clone()
+    for w in words_of(disk,"T") { if w == word && !strike(mut left,w) { return false } }
+    true
 }
 
 priv fn Keeper.gave(mut k: Keeper, before: str, after: str) {
@@ -163,7 +180,7 @@ priv fn Keeper.changed(mut k: Keeper, before: str, after: str) {
 }
 
 /// The recovery log as the next start would show it after a kill right now.
-priv fn next_draft(log: str, root: str) -> (str, bool) needs { store.Disk } fails { store.Problem } {
+priv fn next_draft(log: str, root: str) -> str needs { store.Disk } fails { store.Problem } {
     let copy = "$root/crash/draft-1.smd"
     store.Disk.secure("$root/crash")?
     let raw = store.Disk.read(log,false,store.LIMIT)?
@@ -173,10 +190,9 @@ priv fn next_draft(log: str, root: str) -> (str, bool) needs { store.Disk } fail
     let draft = store.recover(copy)?
     let _ = try draft.bring_back()
     let text = std.text.from_utf8_lossy(draft.doc.text().bytes(0,draft.doc.text().len()))
-    let rescued = draft.rescued
     draft.close()?
     store.Disk.remove(copy)?
-    (text, rescued)
+    text
 }
 
 priv fn Keeper.missing(mut k: Keeper, places: [str]) -> str {
@@ -208,10 +224,6 @@ priv fn Keeper.aside(k: Keeper) -> str needs { std.sys.Fs } {
     let list = std.sys.Fs.list(k.root) catch { _ => return all }
     for entry in list { if entry.name.starts_with("simplemd-") { all.push("${look("${k.root}/${entry.name}") ?? ""}\n") } }
     all
-}
-
-priv fn Keeper.dropped(mut k: Keeper, before: str, after: str) {
-    for w in k.mine { if has(before,w) && !has(after,w) { k.unseen.push(w.clone()) } }
 }
 
 /// A line of the other program: on a line of its own or in front of one.
@@ -256,13 +268,10 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
         let text = std.text.from_utf8_lossy(raw)
         if draft.rescued {
             k.rescues += 1
-            // Saved words that went while the app was not there. That is on the known list.
-            let based = k.based.clone()
-            k.dropped(based,"$text\n$disk")
             // A line they had deleted and saved, and had only just brought back with Undo. On the list too.
             for w in k.revived { if !has(text,w) && !has(disk,w) { k.unseen.push(w.clone()) } }
             if draft.path == k.path { for w in words_of(disk,"T") {
-                if !has(text,w) && !k.refused.contains(w) { std.sys.Stdio.eprintln("the draft misses newer $w\n${k.trail}\nfile: $disk\ndraft: $text"); assert false }
+                if !has(text,w) && !k.refused.contains(w) && !k.cleared(disk,w) { std.sys.Stdio.eprintln("the draft misses newer $w\n${k.trail}\nfile: $disk\ndraft: $text"); assert false }
             } }
         } else if quit && logs.is_empty() && k.beside == "" {
             std.sys.Stdio.eprintln("a clean quit left an old text: $text\n${k.trail}")
@@ -294,7 +303,6 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
     } else { open("$root/log",.Some(store.open(k.path)?),false,w)? }
     defer s.close()
     k.trail.push("\n START resumed $resumed rescued ${s.rescued} base ${s.base is .Some(_)} asks ${s.incoming is .Some(_)} missing ${s.missing} filed ${flat(k.versions[0])}\n")
-    let asked = false
     for step in 0u64..12+draw(mut rng,20) {
         let now = step*3000
         let which = if s.incoming is .Some(_) && draw(mut rng,3) == 0 { 40 } else if s.words_taken() && draw(mut rng,4) == 0 { 41 } else { draw(mut rng,32) }
@@ -363,7 +371,6 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             if there is .Some(was) { k.old(was,written) }
             k.shared(k.filed.clone(),written)
             k.changed(k.filed.clone(),written)
-            if s.base is .None && !s.checking && s.started is .None { let was = k.filed.clone(); k.dropped(was,written) }
             // Sometimes a save starts before the app has heard of new text.
             if which > 16 || draw(mut rng,2) == 0 { let _ = s.check_disk(w) } else { let _ = s.save(w,now,"") }
         }
@@ -433,16 +440,11 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
         if over != "" { std.sys.Stdio.eprintln("step $step lost the other program's $over\n${k.trail}\nit was: ${k.theirs}\npage: $page\nfile: ${look(k.path) ?? "none"}"); assert false }
         k.old(before,page)
         if look(k.path) is .Some(text) { k.filed = text }
-        if s.base is .Some(f) { k.based = std.text.from_utf8_lossy(f.bytes) }
         k.trail.push("\n   page ${flat(page)}\n   file ${flat(look(k.path) ?? "none")} incoming ${s.incoming is .Some(_)} taken ${s.words_taken()} fail ${s.failure is .Some(_)} missing ${s.missing} saved ${s.saved()}\n")
         // Whatever comes from outside may change the page, but not take a word that was never in the file.
         flushed(mut s,w,queue)?
         if s.log_error is .Some(_) || s.pending(w) > 0 { k.trail.push(" log"); continue }
-        let (draft, rescued) = next_draft(s.log,root)?
-        // The file lost words a second time, and the page has not settled that yet. The next start
-        // follows the file then. That is on the known list.
-        asked = s.incoming is .Some(_) || s.held || (asked && !s.saved())
-        if rescued && asked { k.dropped(page,"$draft\n${look(k.path) ?? ""}") }
+        let draft = next_draft(s.log,root)?
         let lost = k.missing([page.clone(), look(k.path) ?? "", draft.clone(), k.beside.clone()])
         if lost != "" {
             std.sys.Stdio.eprintln("step $step lost $lost\n${k.trail}\nbefore: $shown_before\npage: $page\nfile: ${look(k.path) ?? "none"}\ndraft: $draft")
@@ -626,4 +628,18 @@ test "an error on letting go of the recovery log does not keep the page open for
             assert draft.doc.text().bytes(0,99) == std.bytes.of_str("mine base\n")
         }
     }
+}
+
+/// The pages of a random run. The program's word stood twice, and the person emptied both lines at different
+/// times. In between an older text brought the first one back.
+test "a word that stood twice counts as taken out only once both copies were" {
+    let both = "u15. T2\nu5. top\nT2\nend\n"
+    let k = Keeper { path: "" }
+    k.own(both,"\nu5. top\nT2\nend\n")
+    assert !k.cleared(both,"T2")
+    k.own(both,"u15. T2\nu5. top\n\nend\n")
+    assert k.cleared(both,"T2")
+    // Undo brings one of them back, so the app must keep it again.
+    k.own("u15. T2\nu5. top\n\nend\n",both)
+    assert !k.cleared(both,"T2")
 }

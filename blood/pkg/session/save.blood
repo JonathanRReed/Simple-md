@@ -490,8 +490,15 @@ pub fn Session.check_closed(s: Session, w: Workers) needs { store.Disk } fails {
     if !s.saved() { return }
     let draft = store.recover(s.log)?
     if s.marked && !s.robbed.is_empty() {
+        // A text that came in the last moment was never shown.
+        let seen = if draft.disk is .Ok(f) && s.base is .Some(b) { f.bytes == b.bytes } else { false }
         let wanted = draft.offers() catch { _ => true }
-        if wanted { draft.close()?; return }
+        if wanted {
+            // Under its old name it offers more, never less.
+            if seen { let _ = try draft.wait() }
+            draft.close()?
+            return
+        }
     }
     if s.base is .Some(f) {
         // Save As may have changed the path since the initial checkpoint.

@@ -14,8 +14,8 @@ priv fn after_quit(steps: [Event]) -> Option<str> needs { store.Disk, std.sys.Fs
 }
 
 /// What the recovery folder gives back after the steps and a quit. Before the next start the
-/// file gets the later text, if there is one.
-priv fn next_start(steps: [Event], later: str) -> Option<str> needs { store.Disk, std.sys.Fs, std.sys.Env } fails { store.Problem, std.sys.IoError, std.Malformed, text.Refused } {
+/// file gets the later text, if there is one. The app can also be stopped instead, before it sees that text.
+priv fn next_start(steps: [Event], later: str, stopped: bool = false) -> Option<str> needs { store.Disk, std.sys.Fs, std.sys.Env } fails { store.Problem, std.sys.IoError, std.Malformed, text.Refused } {
     let td = std.r#test.TempDir.with_prefix("written-back")?
     defer std.r#test.TempDir.close_quiet(move td)
     let root = std.r#test.TempDir.path(td)
@@ -48,7 +48,7 @@ priv fn next_start(steps: [Event], later: str) -> Option<str> needs { store.Disk
     let last = std.sys.Fs.read_text(path)?
     w.finish()
     w.drain()?
-    s.check_closed(w)?
+    if !stopped { s.check_closed(w)? }
     if later != "" { std.sys.write_text(path,later)?; last = later.clone() }
     let logs = store.drafts("$root/log")?
     if logs.is_empty() { return .None }
@@ -302,5 +302,43 @@ test "a word inside a longer word does not count as back" {
     provide { std.sys.Host, store.Native, store.Mac } {
         let old = "top\n\nend\n"
         assert after_quit([.User("${old}we can\n"),.Program("$old"),.Program("${old}we can't\n"),.Program("${old}we can't\nmore\n")])? == .Some("${old}we can't\nmore\nwe can\n")
+    }
+}
+
+/// Words were taken once, with a notice. The user goes on, a still older text is written, and the app is
+/// stopped before it looks. The draft has all that the page had last.
+test "a draft after a stop also has what the page had last and the file lost" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let one = "top\nfirst words\n\nend\n"
+        let two = "top\nfirst words\nmy words\n\nend\n"
+        let steps: Vec<Event> = [.User("$one"),.User("$two"),.Program("$one"),.User("${one}more of mine\n")]
+        for later in ["${old}theirs\n","theirs\n$old","top\ntheirs\n\nthe end\n","theirs\n"] {
+            let shown = next_start(steps,later,true)? ?? ""
+            for line in ["top\n","first words\n","my words\n","end\n","more of mine\n","theirs\n"] {
+                if !shown.contains(line) { std.sys.Stdio.eprintln("lost $line: $later | $shown"); assert false }
+            }
+        }
+        // Without a line of the program, and without any words taken before.
+        assert next_start(steps,"$old",true)? == .Some("${two}more of mine\n")
+        assert next_start([.User("$one"),.User("$two")],"$old",true)? == .Some("$two")
+        // What the user deleted stays away.
+        assert next_start([.User("$one"),.User("$two"),.Program("$one"),.User("top\nfirst words\n\n")],"${old}theirs\n",true)? == .Some("top\nfirst words\nmy words\n\ntheirs\n")
+        // The file has everything, so the draft is the same as the file and nothing is offered.
+        for later in ["${two}more of mine\n","${two}more of mine\ntheirs\n"] { assert next_start(steps,later,true)? == .Some("$later") }
+    }
+}
+
+/// After a clean close another program may take out what it likes.
+test "a draft after a clean close follows the file" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let one = "top\nfirst words\n\nend\n"
+        let two = "top\nfirst words\nmy words\n\nend\n"
+        assert next_start([.User("$one"),.User("$two")],"$old")? is .None
+        let steps: Vec<Event> = [.User("$one"),.User("$two"),.Program("$one")]
+        assert next_start(steps,"${old}theirs\n")? == .Some("top\nmy words\n\nend\ntheirs\n")
+        // The words are in the file again and others are gone. Nothing is offered.
+        assert next_start(steps,"top\nmy words\n\nend\n")? == .Some("top\nmy words\n\nend\n")
     }
 }

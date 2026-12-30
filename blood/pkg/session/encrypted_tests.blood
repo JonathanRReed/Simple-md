@@ -429,3 +429,62 @@ test "an ordinary note never asks for encryption" {
         }
     }
 }
+
+/// An older text is written again and the app is stopped before it looks, with a notice before that or
+/// without one. The next start has every word, leaves the file alone, and writes nothing in plain text.
+test "a draft after a stop has every word and stays encrypted" {
+    provide { std.sys.Host, store.Native, store.Mac } { for secret in [false, true] { for before in [false, true] {
+        let td = std.r#test.TempDir.with_prefix("encrypted-stop")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let old = "top\n\nend\n"
+        let later = "${old}theirs\n"
+        std.sys.write_text(path,old)?
+        let state = std.sync.Shared.new_mutex(Safe {})
+        defer std.sync.Shared.release_mutex(move state)
+        if secret { cipher(state,path) }
+        let words: Vec<str> = ["alpha","bravo"]
+        provide { EncryptingDisk(state) } {
+            {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let one = "top\nalpha\n\nend\n"
+                write_own(mut s,w,one,1)?
+                write_own(mut s,w,"${one}bravo\n",4000)?
+                // The app holds its file open, which tells its own file from another note.
+                let watch = store.Disk.track(store.open(path)?)?
+                defer { let _ = try store.Disk.close(watch) }
+                if before {
+                    std.sys.write_text(path,one)?
+                    if secret { cipher(state,path) }
+                    assert s.check_disk(w)
+                    answer(mut s,w,8000)?
+                    assert s.words_taken()
+                    write_own(mut s,w,"${one}delta\n",9000)?
+                    words.push("delta")
+                }
+                turns(mut s,w,9010)?
+                assert s.saved() && s.rev() == w.durable()
+                std.sys.write_text(path,later)?
+                if secret { cipher(state,path) }
+            }
+            let logs = store.drafts("$root/log")?
+            assert logs.len() == 1 && store.open(logs[0])?.id.encrypted() == secret
+            let w = Workers.new()
+            defer w.close()?
+            let s = resume("$root/log",store.recover(logs[0])?,w)?
+            defer s.close()
+            assert s.incoming is .Some(_) && !s.save(w,20000,"")
+            for word in words { assert shown(s).contains(word) }
+            let _ = s.insert("charlie",.Typing,20001)?
+            turns(mut s,w,20002)?
+            assert store.open(s.log)?.id.encrypted() == secret && s.rev() == w.durable()
+            assert std.sys.Fs.read_text(path)? == later
+            words.push("charlie")
+            if secret { for word in words { assert !leaked(state,word) } }
+        }
+    } } }
+}
