@@ -57,6 +57,15 @@ pub fn begin(dir: str, path: str, shot: text.Snapshot, like: str = "") -> Journa
     checkpoint(dir,path,shot,-1,"",like)?
 }
 
+// The end of a log's name while its first text is what was read from the file. Later logs never get it.
+const OPENED: str = "-opened.smd"
+
+/// The log of a file that was just opened. Its name says so, after comparing the text with what was read.
+pub fn begin_file(dir: str, file: File, shot: text.Snapshot, like: str = "") -> Journal needs { Disk } fails { Problem } {
+    let end = if encoded(shot)? == file.bytes { OPENED } else { ".smd" }
+    checkpoint(dir,file.path,shot,-1,"",like,end)?
+}
+
 /// No log, because Windows refused to encrypt one. It takes no text. `restart` tries again.
 pub fn without(dir: str, shot: text.Snapshot) -> Journal needs { Disk } {
     Journal { source: shot.source, path: child_path(dir, "draft-${Disk.nonce()}.smd"), fd: -1, hash: 0, length: 0, rev: shot.rev, failed: true }
@@ -72,10 +81,10 @@ priv fn write_draft(dir: str, fd: i32, bytes: [u8], replacing: i32) needs { Disk
 }
 
 /// A draft with words that came back also names the text the file held when they did.
-fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32, held: str, like: str) -> Journal needs { Disk } fails { Problem } {
+fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32, held: str, like: str, end: str = ".smd") -> Journal needs { Disk } fails { Problem } {
     if !valid_path(path) { fail .InvalidPath }
     Disk.secure(dir)?
-    let log = child_path(dir, "draft-${Disk.nonce()}.smd")
+    let log = child_path(dir, "draft-${Disk.nonce()}$end")
     let base = encoded(shot)?
     let header = std.bytes.Bytes.new()
     let literal = !shot.text().file().bom && std.bytes.starts_with(base,b"\xEF\xBB\xBF")

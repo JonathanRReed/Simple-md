@@ -5,7 +5,32 @@ const SHARE_FILE:i32=310
 
 fn Pane.can_share(p:Pane) -> bool {
     !p.split.routing && p.ready && !p.part && !p.missing && page.absolute(p.path) && (!p.editor.active ||
-        (!p.editor.edited && p.editor.marked.at==ui.MAC_NONE && p.editor.recovery.is_empty()))
+        (p.editor.marked.at==ui.MAC_NONE && p.editor.recovery.is_empty() && !p.editor.conflict &&
+        (!p.editor.edited || (p.editor.authorized && !p.locked))))
+}
+
+fn Pane.share(p:Pane,mut o:Office,x:f32,y:f32) needs { Mac } {
+    if o.testing || o.headless { o.copied="share ${p.path}" }
+    else { Mac.share(p.host,p.path,x,y) }
+}
+
+/// The file goes out with the words that were on the page when the person chose Share.
+struct Sharing { at: (f32,f32), rev: u64 }
+
+fn Pane.save_and_share(mut p:Pane,mut s:session.Session,io:session.Workers,mut o:Office,now:u64)
+    needs { ui.WindowHost,Mac,page.Shaper,store.Disk } {
+    let .Some(sharing)=p.editor.sharing else { return }
+    if s.saved() || (o.save_first(s,"sharing") && p.run_save_command(mut s,io,mut o,SAVE,now)) {
+        p.editor.sharing=.Some(Sharing { at: sharing.at, rev: s.rev() })
+    } else { p.editor.sharing=.None }
+}
+
+fn Pane.share_saved(mut p:Pane,s:session.Session,mut o:Office) needs { ui.WindowHost,Mac } {
+    let .Some(sharing)=p.editor.sharing else { return }
+    if s.rev()!=sharing.rev { p.editor.sharing=.None; p.tell("The text changed. Choose Share again.") }
+    else if p.editor.clean { p.editor.sharing=.None; p.share(mut o,sharing.at.0,sharing.at.1) }
+    else if s.incoming is .Some(f) { p.editor.sharing=.None; p.tell("${session.reason(.Conflict(f.path.clone()))} The file was not shared.",.Conflict) }
+    else if s.failure is .Some(e) { p.editor.sharing=.None; p.tell("${session.reason(e)} The file was not shared.",.SaveFailed) }
 }
 
 fn Pane.share_item(p:Pane) needs { Mac } {
@@ -93,9 +118,10 @@ fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,job
     if tag==SHARE_FILE {
         if !p.can_share() { return }
         let i=paper_of(papers,id) ?? { return }
-        if !papers[i].writing.is_empty() && !papers[i].writing[0].saved() { return }
-        if o.testing || o.headless { o.copied="share ${p.path}" }
-        else { Mac.share(p.host,p.path,x,y) }
+        if papers[i].writing.is_empty() || (!p.editor.edited && papers[i].writing[0].saved()) { return p.share(mut o,x,y) }
+        if p.editor.sharing is .Some(_) { return }
+        p.editor.sharing=.Some(Sharing { at: (x,y), rev: papers[i].writing[0].rev() })
+        p.editor.commands.push(SHARE_FILE)
         return
     }
     if tag==LOOK_UP {

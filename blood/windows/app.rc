@@ -37,3 +37,5 @@ BEGIN
  DEFPUSHBUTTON "&Go", IDOK, 66, 50, 50, 19
  PUSHBUTTON "Cancel", IDCANCEL, 124, 50, 50, 19
 END
+
+#include "versions.rc"

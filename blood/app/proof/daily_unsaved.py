@@ -27,8 +27,8 @@ with tempfile.TemporaryDirectory() as tmp:
             args=["-"]
             actions=["in-read","no-image","web-output missing"]
         elif name=="untitled":
-            actions=["menu 3","menu 73","notice-is Save the document before inserting an image.",
-                f"image-board {image}","menu 12","notice-is Save the document before inserting an image.",
+            actions=["menu 3","menu 73","notice-is Image not inserted. The file was not saved.",
+                f"image-board {image}","menu 12","notice-is Image not inserted. The file was not saved.",
                 "source-bytes","menu 59","private-paste "+raw,"menu 162","writing-select 0 0",
                 "source-bytes "+raw,"no-image","web-output missing"]
         elif name=="formats":

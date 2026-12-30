@@ -35,4 +35,8 @@ with tempfile.TemporaryDirectory() as tmp:
                   "reader-idle", "edited 0", "menu 7", "quit?"])
     assert "file Named.md" in seen, seen
     assert named.read_bytes() == b"One! two", named.read_bytes()
+    # The note has its file now, so Save writes there and does not ask for a name again.
+    second = guard / "Second.md"
+    drive(["menu 3", "type One", f"panel {second}", "save-type  two", "edited 1", "menu 52", "edited 0", "menu 7", "quit?"])
+    assert second.read_bytes() == b"One two", second.read_bytes()
 print("Words typed while a recovered note gets its first file come back for that file.")

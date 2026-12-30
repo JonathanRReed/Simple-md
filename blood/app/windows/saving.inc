@@ -496,18 +496,20 @@ extern "C" u64 sm_save_panel(const u8 *root, size_t n, const u8 *name, size_t m,
     return chosen.size() + (existing ? cap : 0);
 }
 
-extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
+// 0 asks before closing, 1 before reverting, 2 before moving, 3 before sharing.
+extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 kind) {
     if (offscreen) return 0;
     auto p = wide(path, n);
     auto sep = p.find_last_of(L"/\\");
     auto name = p.empty() ? wstring(L"Untitled") : (sep == wstring::npos ? p : p.substr(sep + 1));
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
-    if (revert) {
+    if (kind == 1) {
         wstring msg = L"Revert \u201C" + name + L"\u201D to the version on disk?";
         return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) == IDOK ? 2 : 0;
     }
     wstring heading = L"Save changes to \u201C" + name + L"\u201D?";
-    wstring detail = (sep != wstring::npos) ? p : L"Your changes will be lost if you don\u2019t save them.";
+    if (kind) heading = L"Save \u201C" + name + (kind == 2 ? L"\u201D before moving?" : L"\u201D before sharing?");
+    wstring detail = kind ? L"" : (sep != wstring::npos) ? p : L"Your changes will be lost if you don\u2019t save them.";
     using TaskDialogIndirectFn = HRESULT(WINAPI *)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
     static HMODULE mod = LoadLibraryW(L"comctl32.dll"); // Stays loaded between questions.
     if (mod) {
@@ -526,7 +528,7 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
             cfg.pszMainIcon = TD_WARNING_ICON;
             cfg.pszMainInstruction = heading.c_str();
             cfg.pszContent = detail.c_str();
-            cfg.cButtons = 2;
+            cfg.cButtons = kind ? 1 : 2;
             cfg.pButtons = buttons;
             cfg.nDefaultButton = 101;
             int pressed = IDCANCEL;
@@ -534,9 +536,9 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 revert) {
                 return pressed == 101 ? 1 : pressed == 102 ? 2 : 0;
         }
     }
-    wstring msg = heading + L"\n\n" + detail;
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
-    return res == IDYES ? 1 : res == IDNO ? 2 : 0;
+    wstring msg = heading + (kind ? L"" : L"\n\n") + detail;
+    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", (kind ? MB_OKCANCEL : MB_YESNOCANCEL) | MB_ICONWARNING);
+    return res == IDOK || res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }
 
 extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_t m, u32 missing) {
@@ -560,42 +562,4 @@ extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_
     msg += L"\n\nYes: Retry\nNo: Save As...\nCancel: Cancel";
     int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
     return res == IDYES ? 1 : res == IDNO ? 2 : 0;
-}
-
-static wstring compare_excerpt(const u8 *data, size_t n, const u64 *ranges, size_t count, size_t max_units) {
-    auto full = wide(data, n);
-    if (full.size() <= max_units) return full;
-    size_t start = 0;
-    if (count >= 2 && ranges && ranges[0] < full.size()) {
-        start = ranges[0] > 80 ? (size_t)(ranges[0] - 80) : 0;
-        // Avoid starting on a trailing UTF-16 surrogate.
-        if (start > 0 && start < full.size() && full[start] >= 0xDC00 && full[start] <= 0xDFFF) start--;
-    }
-    size_t end = std::min<size_t>(full.size(), start + max_units);
-    // Avoid ending on a leading UTF-16 surrogate.
-    if (end > start && end < full.size() && full[end - 1] >= 0xD800 && full[end - 1] <= 0xDBFF) end--;
-    wstring out;
-    if (start > 0) out += L"...";
-    out.append(full, start, end - start);
-    if (end < full.size()) out += L"...";
-    return out;
-}
-
-extern "C" int32_t sm_compare(u64 host, const u8 *draft, size_t n, const u8 *file, size_t m,
-                              const u64 *left, size_t l, const u64 *right, size_t r) {
-    if (offscreen) return 0;
-    auto a = compare_excerpt(draft, n, left, l, 400);
-    auto b = compare_excerpt(file, m, right, r, 400);
-    wstring msg = L"The file changed on disk while you were editing.\n\n"
-                  L"Your version:\n" + a + L"\n\nOn disk:\n" + b +
-                  L"\n\nYes: Save My Version\nNo: Use Disk Version (or Save As...)\nCancel: Cancel";
-    HWND owner = surface(host) ? surface(host)->hwnd : nullptr;
-    int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3);
-    if (res == IDYES) return 60;
-    if (res != IDNO) return 0;
-    int res2 = MessageBoxW(owner,
-                           L"Use the version on disk, or save your version to a new file?\n\n"
-                           L"Yes: Use Disk Version\nNo: Save As...\nCancel: Cancel",
-                           L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON3);
-    return res2 == IDYES ? 61 : res2 == IDNO ? 53 : 0;
 }

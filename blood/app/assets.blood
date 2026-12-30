@@ -47,7 +47,7 @@ fn asset_name(path: str, nonce: u64, ext: str) -> str {
 }
 
 fn Pane.drop_image(mut p: Pane, path: str) {
-    if p.editor.client==0 || !p.editor.authorized || p.locked || p.editor.marked.at!=ui.MAC_NONE { return }
+    if p.editor.client==0 || (p.path!="" && !p.editor.authorized) || p.locked || p.editor.marked.at!=ui.MAC_NONE { return }
     if p.dropped_images.is_empty() {
         if p.editor.drop_at is .Some(at) {
             p.editor.dropping=.Some((at,p.revision))
@@ -59,10 +59,89 @@ fn Pane.drop_image(mut p: Pane, path: str) {
     p.dropped_images.push(path.clone())
 }
 
+/// Pictures for a note without a file. They wait for Save As, and the place moves with the text.
+struct WaitingImages {
+    paths: Vec<str> = []
+    png: Vec<u8> = []
+    choose: bool = false
+    place: text.Span
+}
+
+/// The picture replaces the chosen text only while nobody changed it. Newer words always stay.
+fn moved_images(place: text.Span, delta: text.Delta) -> text.Span {
+    if place.from==place.to {
+        let at=delta.map(place.from,.Before)
+        return text.Span { from:at,to:at }
+    }
+    let from=delta.map(place.from,.After)
+    let to=delta.map(place.to,.Before)
+    for i in 0..delta.len() {
+        let part=delta.splice(i)
+        if part.at<place.to && part.at+part.gone>place.from { to=from }
+    }
+    text.Span { from,to:std.num.max(from,to) }
+}
+
+fn chosen_span(s: session.Session) -> text.Span {
+    let sel=s.place.selection
+    text.Span { from:std.num.min(sel.anchor,sel.head),to:std.num.max(sel.anchor,sel.head) }
+}
+
+fn Pane.wait_for_file(mut p: Pane, s: session.Session, move paths: Vec<str>, move png: Vec<u8>, choose: bool) needs { ui.WindowHost } {
+    if p.editor.images is .Some(_) { return p.tell("Wait for the image to finish inserting.") }
+    p.editor.images=.Some(WaitingImages { paths:move paths,png:move png,choose,place:chosen_span(s) })
+    p.editor.commands.push(if p.draft_path!="" { SAVE } else { SAVE_AS })
+}
+
+/// `reason` is what the person was just told about the file, if anything.
+fn Pane.forget_images(mut p: Pane, reason: str) needs { ui.WindowHost } {
+    p.editor.images=.None
+    p.tell(if reason=="" { "Image not inserted. The file was not saved." } else { "$reason The image was not inserted." })
+}
+
+/// Save As was answered. Insert once the note has its file, or say that it has none.
+fn Pane.place_images(mut p: Pane, mut s: session.Session, o: Office, now: u64)
+    needs { Mac,store.Disk,page.Shaper,ui.WindowHost,ui.MacTextHost } {
+    if p.editor.images is .None || p.editor.marked.at!=ui.MAC_NONE { return }
+    for tag in p.editor.commands { if tag==SAVE || tag==SAVE_AS { return } }
+    let state=s.state(now)
+    if state==.Saving || state==.Slow { return }
+    if s.path=="" { return p.forget_images("") }
+    if s.path!=p.path { return }
+    let waiting=std.mem.take(mut p.editor.images) ?? { return }
+    let paths=waiting.paths.clone()
+    if waiting.choose {
+        let path=choose_image(s.path)
+        if path=="" { return }
+        paths.push(path)
+    }
+    p.import_images(mut s,o,paths,waiting.png,.Some(waiting.place),now)
+}
+
+fn choose_image(note: str) -> str needs { Mac } {
+    let out: [u8;8192]=[0;8192]
+    let n=Mac.image_path(folder_of(note),mut out)
+    std.text.from_utf8_lossy(out[0..n])
+}
+
+/// The PNG on the clipboard and why it can't be used. Both are empty when there is none.
+fn board_png() -> (Vec<u8>,str) needs { Mac } {
+    let bytes: Vec<u8>=[]
+    let n=Mac.board_image(mut bytes)
+    if n==0 { return ([],"") }
+    if n>IMAGE_BYTES { return ([],"Images must be 25 MiB or smaller.") }
+    bytes=Vec.filled<u8>(n,0)
+    if Mac.board_image(mut bytes)!=n { return ([],"The clipboard changed. Paste again.") }
+    if n<8 || bytes.view_of()[0..8]!=b"\x89PNG\r\n\x1a\n" { return ([],"Could not read this PNG.") }
+    (move bytes,"")
+}
+
 enum ImportResult {
-    Linked
+    /// The address of a picture that was already in the note's project.
+    Linked(str)
+    /// The address and the name of a new copy.
+    Copied(str,str)
     Failed(str)
-    SavedUnlinked(str)
 }
 
 fn import_summary(linked: u64, failed: u64, last_error: str, unlinked: [str]) -> str {
@@ -80,8 +159,42 @@ fn import_summary(linked: u64, failed: u64, last_error: str, unlinked: [str]) ->
     ""
 }
 
-fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, paste: u64, now: u64) -> ImportResult
+/// All pictures of one drop go in together, each on its own line.
+fn Pane.import_images(mut p: Pane, mut s: session.Session, o: Office, paths: [str], png: [u8], place: Option<text.Span>, now: u64)
     needs { Mac,store.Disk,page.Shaper,ui.WindowHost,ui.MacTextHost } {
+    let urls: Vec<str>=[]
+    let saved: Vec<str>=[]
+    let failed: u64=0
+    let last_error=""
+    let count=if png.is_empty() { paths.len() } else { 1 }
+    for i in 0..count {
+        match p.import_asset(s,o,if png.is_empty() { paths[i] } else { "" },png) {
+            .Linked(url) => urls.push(url)
+            .Copied(url,relative) => { urls.push(url); saved.push(relative) }
+            .Failed(words) => { failed+=1; last_error=words }
+        }
+    }
+    let linked=urls.len()
+    if linked!=0 {
+        let body=""
+        for i in 0..linked {
+            if i!=0 { body.push(")${s.text().file().ending().text()}![](") }
+            body.push(urls[i])
+        }
+        let at=place ?? chosen_span(s)
+        let plan=session.plan(s.text(),text.Selection { anchor:at.from,head:at.to },.Image(body))
+        // Someone who typed on during the save keeps their own cursor.
+        if at!=chosen_span(s) { plan.after=.None }
+        let before=p.revision
+        let _=p.execute_plan(mut s,move plan,now)
+        if p.revision!=before { saved.clear() } else { linked=0 }
+    }
+    let summary=import_summary(linked,failed,last_error,saved)
+    if summary!="" { p.tell(summary) }
+}
+
+fn Pane.import_asset(mut p: Pane, s: session.Session, o: Office, path: str, png: [u8]) -> ImportResult
+    needs { Mac,store.Disk,page.Shaper,ui.WindowHost } {
     if s.path=="" || !p.editor.authorized || !allowed(o,s.path) || s.tracked() is .None {
         return .Failed("Save the document before inserting an image.")
     }
@@ -95,14 +208,8 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
     let use_public=site!="" && (folder=="public" || folder.starts_with("public/"))
     let bytes: Vec<u8>=[]
     let ext="png"
-    if paste!=0 {
-        if paste>IMAGE_BYTES { return .Failed("Images must be 25 MiB or smaller.") }
-        bytes=Vec.filled<u8>(paste,0)
-        if Mac.board_image(mut bytes)!=paste { return .Failed("The clipboard changed. Paste again.") }
-        if paste<8 || bytes[0]!=137 || bytes[1]!=80 || bytes[2]!=78 || bytes[3]!=71 || bytes[4]!=13 || bytes[5]!=10 || bytes[6]!=26 || bytes[7]!=10 {
-            return .Failed("Could not read this PNG.")
-        }
-    } else {
+    if !png.is_empty() { bytes.push_bytes(png) }
+    else {
         if path=="" { return .Failed("Could not open this image.") }
         let file=store.open(path) catch { _ => { return .Failed("Could not open this image.") } }
         if !allowed(o,file.resolved) { return .Failed("Could not open this image.") }
@@ -114,21 +221,14 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
         if file.bytes.is_empty() { return .Failed("Could not open this image.") }
         if file.bytes.len()>IMAGE_BYTES { return .Failed("Images must be 25 MiB or smaller.") }
         if site!="" && file.resolved.starts_with("$site/public/") {
-            let url=asset_url(file.resolved[site.len()+7..file.resolved.len()].clone())
-            let _=p.planned(mut s,.Image(url),now)
-            return .Linked
+            return .Linked(asset_url(file.resolved[site.len()+7..file.resolved.len()].clone()))
         }
         if file.resolved.starts_with("$dir/") {
-            let url=asset_url(file.resolved[dir.len()+1..file.resolved.len()].clone())
-            let _=p.planned(mut s,.Image(url),now)
-            return .Linked
+            return .Linked(asset_url(file.resolved[dir.len()+1..file.resolved.len()].clone()))
         }
         if project!="" && file.resolved.starts_with("$project/") {
             let relative=destination(dir,asset_url(file.resolved))
-            if relative!="" {
-                let _=p.planned(mut s,.Image(asset_url(relative)),now)
-                return .Linked
-            }
+            if relative!="" { return .Linked(asset_url(relative)) }
         }
         bytes=file.bytes.clone()
     }
@@ -136,9 +236,6 @@ fn Pane.import_asset(mut p: Pane, mut s: session.Session, o: Office, path: str, 
     let relative="$folder/$name"
     let base=if use_public { site.clone() } else { dir.clone() }
     if !allowed(o,"$base/image") || Mac.asset(base,relative,bytes)==0 { return .Failed("Could not import $relative.") }
-    let before=p.revision
     let link=if use_public { relative[6..relative.len()].clone() } else { relative.clone() }
-    let _=p.planned(mut s,.Image(asset_url(link)),now)
-    if p.revision==before { return .SavedUnlinked(relative) }
-    .Linked
+    .Copied(asset_url(link),relative)
 }

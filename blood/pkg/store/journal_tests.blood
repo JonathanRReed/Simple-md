@@ -659,3 +659,98 @@ test "a marked record gives the words before it back, unless Undo already did" {
         }
     }
 }
+
+// The log before and after it is compacted, and what the first one held.
+priv fn type_and_compact(dir: str, file: File, mut doc: text.Document) -> (str, str, Vec<u8>) needs { Disk, std.sys.Fs } fails { Problem, std.sys.IoError, text.Refused } {
+    let shot = doc.snapshot()
+    defer shot.close()
+    let k = begin_file(dir, file, shot)?
+    defer k.close()?
+    let typed = doc.replace(0, 0, "mine ")?
+    k.append([record(doc, typed)?])?
+    let _ = k.flush()?
+    let first = k.path.clone()
+    let bytes = std.sys.Fs.read(first)?
+    let after = doc.snapshot()
+    defer after.close()
+    k.compact(file.path, after)?
+    (first, k.path.clone(), bytes)
+}
+
+test "only the first log of an opened file says that nothing was written in it" {
+    provide { std.sys.Host, Native, Mac } {
+        let td = std.r#test.TempDir.with_prefix("store-opened")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.Fs.write(path, b"old\n")?
+        let file = open(path)?
+        let doc = text.Document.open(file.bytes.clone(), text.Options {})?
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+
+        // Untouched, and the file is newer: nothing to choose. The same text is not outdated by a missing,
+        // an empty or an unreadable file, because then the draft can be the only copy.
+        let j = begin_file("$root/a", file, shot)?
+        let log = j.path.clone()
+        j.close()?
+        for (now, gone) in [("newer\n", true), ("", false), ("bad\0", false)] {
+            std.sys.Fs.write(path, std.bytes.of_str(now))?
+            let draft = recover(log)?
+            assert draft.untouched && draft.outdated() == gone
+            draft.close()?
+        }
+        std.sys.Fs.write(path, [0xff, 0xfe])?
+        let unreadable = recover(log)?
+        assert !unreadable.outdated()
+        unreadable.close()?
+        Disk.remove(path)?
+        let alone = recover(log)?
+        assert alone.untouched && !alone.outdated()
+        assert (try alone.forget()) is .Err(_)
+        assert drafts("$root/a")?.len() == 1
+
+        // The file is read again before the draft goes.
+        std.sys.Fs.write(path, b"newer\n")?
+        let late = recover(log)?
+        let emptied = try std.sys.Fs.write(path, b"")
+        assert (try late.forget()) is .Err(.Conflict(_))
+        assert emptied is .Ok(_)
+        assert drafts("$root/a")?.len() == 1
+        std.sys.Fs.write(path, b"newer\n")?
+        recover(log)?.forget()?
+        assert drafts("$root/a")?.is_empty()
+        assert std.sys.Fs.read(path)? == b"newer\n"
+
+        // A text that is not what was read from the file, and a log that was begun without the file.
+        let other = File { bytes: b"other\n".to_vec(), ..file.clone() }
+        for named in [true, false] {
+            let j = if named { begin_file("$root/b", other, shot)? } else { begin("$root/b", path, shot)? }
+            let log = j.path.clone()
+            j.close()?
+            let draft = recover(log)?
+            assert !draft.untouched && !draft.outdated()
+            assert (try draft.forget()) is .Err(.Conflict(_))
+        }
+        assert drafts("$root/b")?.len() == 2
+
+        // Words, words that were taken back, a compacted log with unsaved words, and a torn first word.
+        let (first, second, bytes) = type_and_compact("$root/c", file, mut doc)?
+        assert second != first
+        let compacted = recover(second)?
+        assert compacted.rev == doc.rev() && !compacted.torn
+        assert !compacted.untouched && !compacted.outdated()
+        assert compacted.doc.text().bytes(0, compacted.doc.text().len()) == b"mine old\n"
+        assert (try compacted.forget()) is .Err(.Conflict(_))
+        assert drafts("$root/c")?.len() == 1
+        std.sys.Fs.write(first, bytes)?
+        let words = recover(first)?
+        assert !words.untouched && !words.torn
+        words.close()?
+        std.sys.Fs.write(first, bytes.slice(0, bytes.len()-3))?
+        let torn = recover(first)?
+        assert torn.torn && !torn.untouched && !torn.outdated()
+        torn.close()?
+    }
+}

@@ -419,6 +419,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         else { return d.panes[k].source_view_event(ev) }
     }
     if (ev.kind==3 || ev.kind==4) && d.panes[k].undo_button(ev) { return }
+    if (ev.kind==3 || ev.kind==4) && d.panes[k].change_button(papers,ev) { return }
     if d.panes[k].editor.client != 0 && ev.kind >= 3 && ev.kind <= 8 {
         if d.panes[k].editor.split && d.panes[k].editor.marked.at==ui.MAC_NONE && !d.panes[k].editor.search &&
             d.panes[k].preview_image_key(ev) { return }
@@ -812,7 +813,7 @@ fn Pane.moved(mut p: Pane, x: f32, y: f32) needs { ui.WindowHost, page.Shaper } 
         }
     }
     for i in 0..p.buttons.len() {
-        if p.buttons[i].at.holds(x, y) && !p.buttons[i].act.is_removal() {
+        if p.buttons[i].at.holds(x, y) && !p.buttons[i].act.is_removal() && !(p.buttons[i].act is .JumpChange { .. }) {
             shape = if p.buttons[i].disabled { 0 } else { 1 }
             over = BUTTON_OVER + i
         }
@@ -843,6 +844,36 @@ priv fn Pane.undo_button(mut p: Pane, ev: ui.engine.HostEvent) -> bool needs { u
         if ev.kind==4 { p.undo_taken() }
     }
     over
+}
+
+/// The counts of changes above and below work beside the editor and on both pages of a split.
+priv fn Pane.change_button(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, page.Shaper } {
+    if (p.picker.kind!=0 && !p.picker.docked) || (ev.kind==4 && (ev.mods>>16)&3!=0) ||
+        !(p.drag is .Nothing) || p.editor.drag || p.editor.resizing || p.split.dragging { return false }
+    let x = ev.a.to_f32()/16.0
+    let y = ev.b.to_f32()/16.0
+    let hit: Option<(bool,bool)> = for b in p.buttons {
+        if b.act is .JumpChange { above,right } && b.at.holds(x,y) { break .Some((above,right)) }
+    } else { .None }
+    let .Some((above,right)) = hit else { return false }
+    let _ = ui.WindowHost.set_cursor(p.host,1)
+    p.mouse = (x-p.left(),y)
+    p.dirty = p.dirty || p.hover!=""
+    p.hover = ""
+    if ev.kind==3 { return true }
+    let i = paper_of(papers,if right { p.split.id } else { p.id }) ?? { return true }
+    p.note = NotePopup {}
+    p.focus_reader(right)
+    p.dirty = true
+    if right {
+        for r in mut p.split.right { let _ = r.jump_nearest_change(papers[i].syntax(),papers[i].content(),above) }
+        return true
+    }
+    if p.page.jump_nearest_change(papers[i].syntax(),papers[i].content(),above) is .Some(_) && p.editor.client!=0 {
+        while !p.page.settle(papers[i].syntax(),papers[i].content()) {}
+        p.preview_anchor(p.page.reading().0)
+    }
+    true
 }
 
 fn Pane.can_edit_reading(p: Pane,o: Office) -> bool {
@@ -876,7 +907,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
     if p.outline.open && x < 0.0 && y >= p.down() { return p.outline_click(papers, y - p.down()) }
     let act: Option<Act> = .None
     for b in p.buttons {
-        if !b.at.holds(x,y) || b.act.is_removal() { continue }
+        if !b.at.holds(x,y) || b.act.is_removal() || b.act is .JumpChange { .. } { continue }
         if b.disabled { return }
         if p.find.open && y<p.down() { p.find.held_x=b.at.x; p.dirty=true }
         act=.Some(b.act.clone())
@@ -932,16 +963,7 @@ fn Pane.pressed(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, 
             }
             .OpenRemoval { .. } | .CopyRemoval | .RestoreRemoval => ()
             .Undo => p.undo_taken()
-            .JumpChangeAbove => {
-                if paper_of(papers, p.id) is .Some(i) {
-                    if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), true) is .Some(_) { p.dirty = true }
-                }
-            }
-            .JumpChangeBelow => {
-                if paper_of(papers, p.id) is .Some(i) {
-                    if p.page.jump_nearest_change(papers[i].syntax(), papers[i].content(), false) is .Some(_) { p.dirty = true }
-                }
-            }
+            .JumpChange { .. } => ()
         }
         return
     }

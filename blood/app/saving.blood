@@ -98,8 +98,7 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
         let quitting = o.quitting
         p.closing = false
         o.quitting = false
-        let answer = if !o.headless { Mac.save_problem(p.path,session.reason(.Missing),1) }
-            else if !o.headless_close_choices.is_empty() && o.ask_close(p.path) == 2 { 3u32 } else { 0u32 }
+        let answer = o.save_problem(p.path,session.reason(.Missing),true)
         if answer == 3 { p.closing = true; o.quitting = quitting; return true }
         o.close_queue.clear()
         if answer == 0 { return true }
@@ -142,31 +141,128 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
     true
 }
 
-/// Byte ranges are ordered. Convert them to the selection units of NSTextView in one pass.
-fn comparison_ranges(before: [u8], after: [u8]) -> Vec<u64> {
-    let marks = page.change_marks(before,after)
-    let ranges: Vec<u64> = []
-    let i = 0u64
-    let units = 0u64
-    for mark in marks {
-        for stop in [mark.from,mark.to] {
-            while i < stop {
-                if after[i] < 128 || after[i] >= 192 { units += 1 }
-                if after[i] >= 240 { units += 1 }
-                i += 1
-            }
-            ranges.push(units)
-        }
-    }
-    ranges
+/// Both versions as the comparison shows them. Each difference has a place in both, so counting and
+/// jumping agree. A side that lacks the lines has an empty range where they would be.
+struct Versions {
+    mine: Vec<u8>
+    disk: Vec<u8>
+    /// Four numbers for each difference, in UTF-16 units: from and to in mine, from and to on disk.
+    pairs: Vec<u64> = []
+    kind: u32 = DIFFERENT
 }
 
-fn compare_versions(host: u64, local: text.Content, disk: [u8]) -> i32 needs { Mac } {
+priv const DIFFERENT: u32 = 0
+priv const IDENTICAL: u32 = 1
+priv const ENDINGS: u32 = 2
+
+/// Without the byte order mark and with one kind of line ending.
+priv fn plain_lines(raw: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i = if raw.starts_with(b"\xef\xbb\xbf") { 3u64 } else { 0u64 }
+    while i < raw.len() {
+        if raw[i] == 13 {
+            out.push(10)
+            if i+1 < raw.len() && raw[i+1] == 10 { i += 1 }
+        } else { out.push(raw[i]) }
+        i += 1
+    }
+    out
+}
+
+/// The first line at or after `from` where `part` stands.
+priv fn lines_at(text: [u8], from: u64, part: [u8]) -> Option<u64> {
+    let at = from
+    while at+part.len() <= text.len() {
+        if text[at..at+part.len()] == part { return .Some(at) }
+        while at < text.len() && text[at] != 10 { at += 1 }
+        at += 1
+    }
+    .None
+}
+
+/// The lines between two marks are the same in both texts and in the same order.
+priv fn difference_pairs(mine: [u8], disk: [u8]) -> Vec<u64> {
+    let marks = page.change_marks(disk,mine)
+    let pairs: Vec<u64> = []
+    if marks.is_empty() { return pairs }
+    let at = marks[0].from
+    for k in 0..marks.len() {
+        let last = k+1 == marks.len()
+        let same = mine[marks[k].to..if last { mine.len() } else { marks[k+1].from }]
+        let next: Option<u64> = if !last { lines_at(disk,at,same) }
+            else if at+same.len() <= disk.len() && disk[disk.len()-same.len()..disk.len()] == same { .Some(disk.len()-same.len()) }
+            else { .None }
+        if next is .Some(end) {
+            pairs.push(marks[k].from); pairs.push(marks[k].to); pairs.push(at); pairs.push(end)
+            at = end+same.len()
+        } else {
+            pairs.push(marks[k].from); pairs.push(mine.len()); pairs.push(at); pairs.push(disk.len())
+            break
+        }
+    }
+    let i = 0u64
+    let j = 0u64
+    let left = 0u64
+    let right = 0u64
+    for k in 0..pairs.len() {
+        if k%4 < 2 { left += wide_units(mine,i,pairs[k]); i = pairs[k]; pairs[k] = left }
+        else { right += wide_units(disk,j,pairs[k]); j = pairs[k]; pairs[k] = right }
+    }
+    pairs
+}
+
+priv fn wide_units(text: [u8], from: u64, to: u64) -> u64 {
+    let n = 0u64
+    for i in from..to {
+        if text[i] < 128 || text[i] >= 192 { n += 1 }
+        if text[i] >= 240 { n += 1 }
+    }
+    n
+}
+
+fn versions(mine: [u8], disk: [u8]) -> Versions {
+    let a = plain_lines(mine)
+    let b = plain_lines(disk)
+    let pairs = difference_pairs(a,b)
+    let kind = if mine == disk { IDENTICAL } else if pairs.is_empty() { ENDINGS } else { DIFFERENT }
+    Versions { mine: move a, disk: move b, pairs: move pairs, kind }
+}
+
+/// Save As, Use Disk Version, Save My Version, or 0 for Cancel. `keep` says that the file may be written.
+fn Office.compare(mut o: Office, host: u64, local: text.Content, disk: [u8], keep: bool) -> i32 needs { Mac } {
     let raw: Vec<u8> = []
     local.read_file() { part => raw.push_bytes(part) }
-    let left = comparison_ranges(disk,raw)
-    let right = comparison_ranges(raw,disk)
-    Mac.compare(host,raw,disk,left,right)
+    let v = versions(raw,disk)
+    if !o.headless { return Mac.compare(host,v.mine,v.disk,v.pairs,v.kind | if keep { 4 } else { 0 }) }
+    let word = if v.kind == IDENTICAL { "identical" } else if v.kind == ENDINGS { "endings" } else { "different" }
+    o.headless_close_asked.push("Compare ${v.pairs.len()/4} $word${if keep { "" } else { ", locked" }}")
+    match o.close_word() {
+        "copy" => SAVE_AS
+        "disk" => ACCEPT
+        "keep" => if keep { KEEP } else { 0 }
+        _ => 0
+    }
+}
+
+/// The next answer of a headless drive. Without one it is Cancel.
+fn Office.close_word(mut o: Office) -> str {
+    if o.headless_close_choices.is_empty() { return "" }
+    let word = o.headless_close_choices[0].clone()
+    let _ = try o.headless_close_choices.remove(0)
+    word
+}
+
+/// Recreate or Retry is 1, Save As is 2, Discard is 3 and only for a missing file, Cancel is 0.
+fn Office.save_problem(mut o: Office, path: str, reason: str, missing: bool) -> u32 needs { Mac } {
+    if !o.headless { return Mac.save_problem(path,reason,if missing { 1 } else { 0 }) }
+    let name = if path != "" { name_of(path) } else { "Untitled" }
+    o.headless_close_asked.push("Could not save \u{201c}${name}\u{201d}: $reason")
+    match o.close_word() {
+        "retry" => 1
+        "copy" => 2
+        "discard" => if missing { 3 } else { 0 }
+        _ => 0
+    }
 }
 
 fn next_watch_delay(current_ms: u64) -> u64 {

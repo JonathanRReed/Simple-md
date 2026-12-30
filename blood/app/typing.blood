@@ -24,6 +24,10 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
     p.later_ranges.clear()
     p.editor.others.clear()
     p.editor.drop_at=.None
+    if std.mem.take(mut p.editor.images) is .Some(waiting) {
+        waiting.place=moved_images(waiting.place,u.delta)
+        p.editor.images=.Some(waiting)
+    }
     p.editor.remap_pairs(u.delta,s.text())
     p.editor.vim.changed(u.delta)
     if p.editor.vim.enabled {
@@ -325,44 +329,24 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 if target.1!=p.revision || target.0>s.text().len() { return p.tell("The document changed. Drop the image again.") }
                 p.select(mut s,target.0,false)
             }
-            let linked: u64 = 0
-            let failed: u64 = 0
-            let last_error = ""
-            let unlinked: Vec<str> = []
-            for path in paths {
-                match p.import_asset(mut s,o,path,0,now) {
-                    .Linked => linked += 1
-                    .Failed(msg) => { failed += 1; last_error = msg }
-                    .SavedUnlinked(rel) => unlinked.push(rel)
-                }
-            }
-            let summary = import_summary(linked, failed, last_error, unlinked)
-            if summary != "" { p.tell(summary) }
+            if s.path=="" { return p.wait_for_file(s,move paths,[],false) }
+            p.import_images(mut s,o,paths,[],.None,now)
         }
         INSERT_IMAGE => {
-            if s.path=="" || !p.editor.authorized || !allowed(o,s.path) || s.tracked() is .None {
+            if s.path=="" { return p.wait_for_file(s,[],[],true) }
+            if !p.editor.authorized || !allowed(o,s.path) || s.tracked() is .None {
                 return p.tell_action("Save the document before inserting an image.")
             }
-            let out: [u8;8192]=[0;8192]
-            let n=Mac.image_path(folder_of(s.path),mut out)
-            if n!=0 {
-                match p.import_asset(mut s,o,std.text.from_utf8_lossy(out[0..n]),0,now) {
-                    .Failed(msg) => p.tell(msg)
-                    .SavedUnlinked(rel) => p.tell("Saved without a link: $rel")
-                    .Linked => ()
-                }
-            }
+            let path=choose_image(s.path)
+            if path!="" { p.import_images(mut s,o,[path],[],.None,now) }
         }
         PASTE | PASTE_MARKDOWN | PLAIN_PASTE => {
             if tag==PASTE {
-                let empty: Vec<u8>=[]
-                let n=Mac.board_image(mut empty)
-                if n!=0 {
-                    match p.import_asset(mut s,o,"",n,now) {
-                        .Failed(msg) => p.tell(msg)
-                        .SavedUnlinked(rel) => p.tell("Saved without a link: $rel")
-                        .Linked => ()
-                    }
+                let (png,problem)=board_png()
+                if problem!="" { return p.tell(problem) }
+                if !png.is_empty() {
+                    if s.path=="" { return p.wait_for_file(s,[],move png,false) }
+                    p.import_images(mut s,o,[],png,.None,now)
                     return
                 }
             }

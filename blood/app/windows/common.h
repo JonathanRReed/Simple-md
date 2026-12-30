@@ -125,3 +125,5 @@ inline wstring directory(const wstring &s) {
 using Request = u64 (*)(u64, u64, u64, u64, u64, u64, u64, const void *, size_t, const void *, size_t,
                         float *, size_t);
 extern "C" u64 blood_ui_editor_attach(u64, u64, const void *, u64, Request);
+// For Open and Save As.
+static const wchar_t documents[] = L"Markdown and text\0*.md;*.mdx;*.markdown;*.mdown;*.mkd;*.txt\0All files\0*.*\0";

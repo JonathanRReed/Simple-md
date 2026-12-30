@@ -158,7 +158,7 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
         let all = box(0.0, 0.0, job.width, job.height)
         let page_left = if job.side { width } else { 0.0 }
         let visible_rems = p.visible_removals()
-        draw_offscreen_pills(mut s, p, p.theme, page_left, width, 0.0, job.height, all, mut dummy)
+        draw_offscreen_pills(mut s, p, p.theme, box(page_left, 0.0, width, job.height), false, all, mut dummy)
         if job.popup && !visible_rems.is_empty() {
             let vr = visible_rems[0]
             let rem = p.removals[vr.index].clone()

@@ -3,7 +3,6 @@
 #include <shellapi.h>
 #include <imm.h>
 static const wchar_t pictures[] = L"Images\0*.png;*.jpg;*.jpeg;*.gif;*.webp;*.svg;*.avif\0";
-static const wchar_t documents[] = L"Markdown and text\0*.md;*.mdx;*.markdown;*.mdown;*.mkd;*.txt\0All files\0*.*\0";
 static string slash(wstring path) {
     path = drive_name(std::move(path));
     auto text = utf8(path.data(),path.size());

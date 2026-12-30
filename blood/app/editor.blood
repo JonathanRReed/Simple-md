@@ -14,9 +14,14 @@ struct Editor {
     allow_autosave: bool = false
     waiting: bool = false
     busy_checked: bool = false
+    conflict_read: bool = false
+    /// The file changed just before closing. Until then, closing waits for the read. 0 when that did not happen.
+    seal_until: u64 = 0
     link_candidates: Vec<str> = []
     drop_at:Option<u64>=.None
     dropping:Option<(u64,u64)>=.None
+    images:Option<WaitingImages>=.None
+    sharing:Option<Sharing>=.None
     pairs:Vec<AutoPair>=[]
     selection_ink:u32=0
     matched:Option<text.Span>=.None
@@ -314,10 +319,15 @@ fn Office.ask_close(mut o: Office, path: str) -> u32 needs { Mac } {
     if !o.headless { return Mac.close_choice(path,0) }
     let name = if path != "" { name_of(path) } else { "Untitled" }
     o.headless_close_asked.push("Save changes to \u{201c}${name}\u{201d}?")
-    if o.headless_close_choices.is_empty() { return 0 }
-    let choice = o.headless_close_choices[0]
-    let _ = try o.headless_close_choices.remove(0)
-    choice
+    match o.close_word() { "save" => 1, "discard" => 2, _ => 0 }
+}
+
+/// Move and Share take the file, so words that only the person may save need an answer first.
+fn Office.save_first(mut o: Office, s: session.Session, before: str) -> bool needs { Mac } {
+    if s.saved() || (o.settings.prefs.autosave && !s.guarded()) { return true }
+    if !o.headless { return Mac.close_choice(s.path,if before == "moving" { 2 } else { 3 }) == 1 }
+    o.headless_close_asked.push("Save \u{201c}${name_of(s.path)}\u{201d} before $before?")
+    o.close_word() == "save"
 }
 
 fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: std.sync.Channel<Job>) -> u64
@@ -517,7 +527,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if tag == COMPARE {
             if s.checking { p.tell("Checking the file. Compare again in a moment."); continue }
             let .Some(f) = s.incoming else { continue }
-            tag = compare_versions(p.host,s.text(),f.bytes)
+            tag = o.compare(p.host,s.text(),f.bytes,!p.locked)
             if tag == 0 { continue }
         }
         if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
@@ -577,14 +587,20 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if s.incoming is .Some(newer) { p.tell(session.reason(.Conflict(newer.path.clone())),.Conflict) }
             else if tag == KEEP { let _ = s.save(io, now, "") }
         }
+        else if tag == SHARE_FILE { p.save_and_share(mut s,io,mut o,now) }
+        else if tag == MOVE && s.path != "" && !o.save_first(s,"moving") { continue }
         else if tag == SAVE || tag == SAVE_AS || tag == DUPLICATE || tag == MOVE {
             let close_saving = p.editor.closing && (tag == SAVE || tag == SAVE_AS)
+            let told = p.toast_until
             let started = p.run_save_command(mut s, io, mut o, tag, now)
             if close_saving && !started {
                 p.closing = false
                 p.editor.closing = false
                 o.quitting = false
                 o.close_queue.clear()
+            }
+            if !started && tag!=DUPLICATE && p.editor.images is .Some(_) {
+                p.forget_images(if p.toast_until==told { "" } else { p.toast.clone() })
             }
         } else if p.editor.client != 0 || (tag == UNDO && s.words_taken()) {
             let rev = s.rev()
@@ -611,6 +627,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     if s.path != p.path {
         // A draft that just opened already names its file. One that was saved has a new name.
         if p.editor.draft == "" || s.saved() || s.identity() is .Some(_) { s.record_path() }
+        // The person chose this file, also when they typed on while it was written.
+        if s.identity() is .Some(_) { p.editor.authorized = true }
         p.editor.draft = ""
         p.stdin_name = ""
         p.stdin_recoverable = false
@@ -644,6 +662,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if p.selected { Mac.title(p.host, name_of(p.path), p.path) }
         Mac.watch(p.id.to_i32(), p.path)
     }
+    p.place_images(mut s,o,now)
     if p.check_at != 0 && now >= p.check_at / 1_000_000 && (!p.editor.authorized || s.check_disk(io)) { p.check_at = 0 }
     if s.checking && p.editor.marked.at == ui.MAC_NONE {
         let old = s.snapshot()
@@ -653,7 +672,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if update is .Some(u) {
             p.changed(s, old.text(), u)
             if s.words_taken() { p.tell_action(WORDS_TAKEN,.WordsTaken) }
-            if p.editor.client == 0 {
+            if p.editor.client == 0 || p.editor.split {
                 p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree()))
                 if p.changes.span is .Some(_) {
                     p.changes_seen_since = 0
@@ -668,8 +687,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.changes_len = s.text().len()
                 p.page.mark_index = .None
                 p.dismiss_removal()
-                if p.following { p.jump(true) }
-                else {
+                if p.editor.client == 0 && p.following { p.jump(true) }
+                else if p.editor.client == 0 {
                     let at = moved_place(old.text(),s.text(),place.0)
                     p.page.go(s.tree(),s.text(),at,place.1)
                 }
@@ -695,11 +714,13 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     p.editor.waiting = s.state(now) == .Slow
     p.editor.clean = s.state(now) == .Saved && s.path != "" && s.log_error is .None && s.pending(io) == 0 &&
         !s.checking && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty()
+    p.share_saved(s,mut o)
     if p.editor.client == 0 && p.editor.clean && !s.read_only() && !worth_telling(s.notice) { p.set_status("",.Clear) }
     else {
         let (words,kind)=editor_notice(s,io,now)
         p.set_status(words,kind)
     }
+    if !p.closing && !p.editor.closing { p.editor.seal_until = 0 }
     if p.closing || p.editor.closing {
         if p.editor.waiting && !s.only_checking(now) {
             o.quitting = false
@@ -708,34 +729,46 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.tell("Still saving. Choose Stop Waiting or Save As in File.")
             return 50
         }
-        if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || s.rebinding() {
+        if !p.editor.commands.is_empty() || !p.dropped_images.is_empty() || p.editor.images is .Some(_) || s.rebinding() {
             p.closing = false
             p.editor.closing = true
             return 5
         }
+        if now < p.editor.seal_until && (p.check_at != 0 || s.checking) {
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        }
+        // The save met another program's text. Read it once, so that the question can show both versions.
+        let met = if s.failure is .Some(e) { e is .Conflict(_) && s.incoming is .None && !s.missing && !s.failed_destination() } else { false }
+        if met && (s.checking || (!p.editor.conflict_read && s.check_disk(io))) {
+            p.editor.conflict_read = true
+            p.closing = false
+            p.editor.closing = true
+            return 5
+        }
+        p.editor.conflict_read = false
         if s.failure is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !s.safe_without_log()) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
             p.closing = false
             let quitting = o.quitting
             o.quitting = false
             p.editor.closing = false
-            if s.incoming is .Some(_) && !o.headless {
+            if s.incoming is .Some(_) {
                 p.editor.commands.push(COMPARE)
             } else if s.failure is .Some(e) {
                 p.tell(session.reason(e),.SaveFailed)
-                if !o.headless {
-                    let rev = s.rev()
-                    let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
-                    let choice = Mac.save_problem(dialog_path,session.reason(e),if s.missing { 1 } else { 0 })
-                    if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
-                        io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
-                        p.closing = true
-                        o.quitting = quitting
-                        return 0
-                    }
-                    if choice == 1 && e == .ReadOnly && !s.failed_destination() { let _ = s.check_disk(io) }
-                    if choice == 1 { p.editor.commands.push(if s.missing { RECREATE } else if s.failed_destination() { SAVE_AS } else { SAVE }) }
-                    if choice == 2 { p.editor.commands.push(SAVE_AS) }
+                let rev = s.rev()
+                let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
+                let choice = o.save_problem(dialog_path,session.reason(e),s.missing)
+                if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
+                    io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
+                    p.closing = true
+                    o.quitting = quitting
+                    return 0
                 }
+                if choice == 1 && e == .ReadOnly && !s.failed_destination() { let _ = s.check_disk(io) }
+                if choice == 1 { p.editor.commands.push(if s.missing { RECREATE } else if s.failed_destination() { SAVE_AS } else { SAVE }) }
+                if choice == 2 { p.editor.commands.push(SAVE_AS) }
             } else { p.tell("Finish editing or save a copy before closing.") }
             return 50
         }
@@ -785,6 +818,15 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             let seal_err: Option<store.Problem> = .None
             io.seal_revision(s,discard) catch { e => seal_err = .Some(e) }
             if seal_err is .Some(e) {
+                // No event told of this change yet. Take it in once like any other, then close.
+                if e is .Conflict(_) && discard is .None && p.editor.seal_until == 0 {
+                    p.editor.seal_until = now + 1000
+                    p.check_at = (now + 80)*1_000_000
+                    p.closing = false
+                    p.editor.closing = true
+                    return 5
+                }
+                p.editor.seal_until = 0
                 let retired = false
                 if (discard is .Some(_) || (s.path == "" && s.text().len() == 0)) && e != .Busy && e != .Sequence {
                     if store.draft_fingerprint(s.log) is .Some((len, h1, h2)) {
@@ -912,6 +954,10 @@ fn Desk.reopen_draft(mut d: Desk) needs { store.Disk, std.sys.Fs, Mac, ui.Window
         }
         if identical {
             if (try draft.clear_saved()) is .Err(_) { continue }
+            continue
+        }
+        if draft.outdated() {
+            let _ = try draft.forget()
             continue
         }
         if (try draft.close()) is .Err(_) { continue }
