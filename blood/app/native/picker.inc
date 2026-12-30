@@ -212,9 +212,39 @@ static BOOL nearbyRoot(NSString *path, NSString *home) {
 #include "index.inc"
 uint64_t sm_project(const uint8_t *, size_t, uint8_t *, size_t);
 
-static NSMutableDictionary<NSNumber *,NSProgress *> *searches;
+static NSMutableDictionary<NSNumber *,NSProgress *> *searches, *historyChecks;
+static void checkHistory(uint64_t host,int32_t turn,NSString *names) {
+    static NSOperationQueue *queue;
+    NSProgress *check=[NSProgress discreteProgressWithTotalUnitCount:1];
+    @synchronized (NSProgress.class) {
+        if (!queue) {
+            queue=[NSOperationQueue new];
+            queue.maxConcurrentOperationCount=4;
+            queue.qualityOfService=NSQualityOfServiceUtility;
+            historyChecks=[NSMutableDictionary new];
+        }
+        [historyChecks[@(host)] cancel];
+        historyChecks[@(host)]=check;
+    }
+    for (NSString *path in [names componentsSeparatedByString:@"\n"]) {
+        if (!path.length) continue;
+        [queue addOperationWithBlock:^{
+            if (check.cancelled) return;
+            struct stat st;
+            // Never open a note to test existence. A missing parent could
+            // be a disconnected volume. Only hide a confirmed missing leaf.
+            if (!lstat(path.fileSystemRepresentation,&st)) return;
+            BOOL gone=errno==ENOENT && !stat(path.stringByDeletingLastPathComponent.fileSystemRepresentation,&st)
+                && S_ISDIR(st.st_mode);
+            if (!check.cancelled) add(7,turn,host,[(gone ? @"-" : @"?") stringByAppendingString:path]);
+        }];
+    }
+}
+
 void sm_cancel_nearby(uint64_t host) {
     @synchronized (NSProgress.class) {
+        [historyChecks[@(host)] cancel];
+        [historyChecks removeObjectForKey:@(host)];
         [searches[@(host)] cancel];
         [searches removeObjectForKey:@(host)];
     }
@@ -235,10 +265,14 @@ static void publishNotes(uint64_t host,int32_t turn,NSArray *paths) {
 
 void sm_nearby(uint64_t host, int32_t turn, uint32_t everywhere, const uint8_t *path, size_t n) {
     @autoreleasepool {
-        sm_cancel_nearby(host);
+        if (everywhere==2 && turn<0) {
+            checkHistory(host,turn,text_of(path,n));
+            return;
+        }
         NSProgress *scan=[NSProgress discreteProgressWithTotalUnitCount:1];
         @synchronized (NSProgress.class) {
             if (!searches) searches=[NSMutableDictionary new];
+            [searches[@(host)] cancel];
             searches[@(host)]=scan;
         }
         NSArray *folders = [text_of(path,n) componentsSeparatedByString:@"\n"];

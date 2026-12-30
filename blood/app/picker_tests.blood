@@ -235,3 +235,23 @@ test "desktop menus use the local file manager and put Ctrl first in the palette
 test "a Mac shortcut with both Control and Command cannot advertise Ctrl+S on a PC" {
     if std.os.target_os()!=1u8 { assert shortcut_label("⌘S")=="Ctrl+S" && shortcut_label("⌃⌘S")=="" }
 }
+
+test "picker history checks cannot disturb a newer search or selection" {
+    let p=Picker { kind:QUICK,history_turn: -4,loading:true }
+    p.file("/n/Open.md",1)
+    p.file("/n/Deleted.md",0)
+    p.file("/n/Offline.md",0)
+    p.filter()
+    p.selected=2
+    assert !p.receive_files(5,-3,"-/n/Offline.md")
+    assert !p.receive_files(5,-4,"-/n/Open.md")
+    assert p.receive_files(5,-4,"-/n/Deleted.md")
+    assert p.rows.len()==2 && p.selected==1 && p.items[p.rows[1]].title=="Offline.md"
+    assert p.receive_files(5,-4,"?/n/Offline.md")
+    assert p.loading && p.items[2].unavailable
+    p.query="Deleted"
+    assert p.receive_files(5,5,"") && p.rows.is_empty()
+    p.query="Offline"
+    p.filter()
+    assert p.rows.len()==1 && p.items[p.rows[0]].hint=="Unavailable"
+}

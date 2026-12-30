@@ -47,3 +47,15 @@ with tempfile.TemporaryDirectory() as tmp:
         later.write_text("Arrived")
         assert run.wait(timeout=12)==0,run.stderr.read()
     print("Recent path listed before its directory existed and opened once available.")
+
+    # An absent leaf under a reachable parent is a deletion. Losing
+    # access to the parent should keep the row available for a retry.
+    closed.unlink()
+    offline=root/"Disconnected"/"Archive.md"
+    (root/"profile/state").write_text(f"recent = 0 0 {closed}\nrecent = 0 0 {offline}\n")
+    steps.write_text("\n".join([f"open {note}","first-picker 35 Ferry.md","reader-idle",
+        "choices Ferry.md|Archive.md","picker-label Unavailable","type Closed","choices",
+        "key 27 0","menu 35","reader-idle","type Archive","choices Archive.md","picker-label Unavailable"]))
+    p=subprocess.run([sys.argv[1],"--headless-drive",steps],env=env,capture_output=True,text=True,timeout=12)
+    assert not p.returncode,p.stderr[-500:]
+    print("Deleted file filtered. Unavailable parent retained with a label.")
