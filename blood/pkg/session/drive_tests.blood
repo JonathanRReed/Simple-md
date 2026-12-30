@@ -1,0 +1,153 @@
+/// Notes on a file server or a synced drive.
+namespace session
+
+priv struct Drive {
+    /// So many times the note gets the same words again when a save has made its new copy. The
+    /// times of the file change then, as on a file server that sets them a moment later.
+    settling: u64 = 0
+    /// The drive gives no answer about the note.
+    silent: bool = false
+}
+
+priv layer Far(state: std.sync.Shared<std.sync.Mutex<Drive>>): store.Disk needs { store.Disk, std.sys.Fs } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } {
+        let settling = std.sync.Shared.with_mutex(state) { mut d => let n = d.settling; d.settling = n.saturating_sub(1); n > 0 }
+        if settling && path.contains("simplemd-conflict-") {
+            let note = "${folder_of_test(path)}/note.md"
+            let words = std.sys.Fs.read_text(note) catch { _ => fail .Io }
+            std.sys.write_text(note,words) catch { _ => fail .Io }
+        }
+        store.Disk.create(path)?
+    }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } { store.Disk.encrypt(fd,like)? }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } { store.Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { store.Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } { store.Disk.publish(a,b,operation)? }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { store.Disk.remove_version(path,expected)? }
+    fn remove(path: str) fails { store.Problem } { store.Disk.remove(path)? }
+    fn sync(dir: str) fails { store.Problem } { store.Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
+        let silent = std.sync.Shared.with_mutex(state) { mut d => d.silent }
+        if silent && path.ends_with("note.md") { fail .Silent }
+        store.Disk.read(path,follow,limit)?
+    }
+}
+
+priv fn folder_of_test(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i-1) != '/' && path.byte(i-1) != '\\' { i -= 1 }
+    path[0..i-1].clone()
+}
+
+test "a file server that sets the times of a note later does not count as another program" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for times in 0u64..3 {
+            let td = std.r#test.TempDir.with_prefix("settling")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"base")?
+            let state = std.sync.Shared.new_mutex(Drive {})
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Far(state) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.insert("mine ",.Typing,1)?
+                std.sync.Shared.with_mutex(state) { mut d => d.settling = times }
+                assert s.save(w,2,"") && s.receive_now(w)
+                if times < 2 { assert s.saved() && s.failure is .None }
+                else {
+                    // It goes on and on. The words are the same, so nobody changed them.
+                    assert s.failure == .Some(.Busy) && !s.saved()
+                    assert std.sys.Fs.read_text(path)? == "base"
+                    assert s.check_disk(w)
+                    answer(mut s,w,3)?
+                    assert s.failure is .None && s.save(w,4,"") && s.receive_now(w) && s.saved()
+                }
+                assert std.sys.Fs.read_text(path)? == "mine base"
+                w.finish()
+                w.drain()?
+            }
+        }
+    }
+}
+
+/// No event tells of a change on another computer. The save finds it, and one look at the file settles it.
+test "a save that met another computer's words goes on once they are in the page" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("met")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"top\n\nend\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("mine\n",.Typing,1)?
+        std.sys.write_text(path,"top\n\nend\ntheirs\n")?
+        assert s.save(w,2,"") && s.receive_now(w)
+        assert s.failure is .Some(.Conflict(_)) && std.sys.Fs.read_text(path)? == "top\n\nend\ntheirs\n"
+        assert s.check_disk(w)
+        answer(mut s,w,3)?
+        assert s.state(3) == .Editing && s.due(9_000)
+        assert s.save(w,4,"") && s.receive_now(w) && s.saved()
+        assert std.sys.Fs.read_text(path)? == "mine\ntop\n\nend\ntheirs\n"
+        w.finish()
+        w.drain()?
+    }
+}
+
+/// The words are in the file, but the drive is away when the note is closed. Closing works, and the
+/// draft stays for a start that can compare the two.
+test "a saved note closes while its drive is away and keeps its draft" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("away")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"base")?
+        let state = std.sync.Shared.new_mutex(Drive {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Far(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            let pool = Pool.new()
+            defer pool.close()?
+            w.dispatch(pool,s)?
+            pool.finish()
+            pool.journal()?
+            let .Some(reply) = pool.next() else { assert false; return }
+            w.accept(move reply)?
+            assert s.save(w,2,"") && s.receive_now(w) && s.saved() && s.ready_to_close(w,3)
+            std.sync.Shared.with_mutex(state) { mut d => d.silent = true }
+            w.seal(s)?
+            s.check_closed(w)?
+            let away = store.recover(s.log)?
+            assert away.disk is .Err(.Silent) && !away.outdated()
+            away.close()?
+            std.sync.Shared.with_mutex(state) { mut d => d.silent = false }
+            let back = store.recover(s.log)?
+            assert back.doc.text().bytes(0,99) == std.bytes.of_str("mine base")
+            back.clear_saved()?
+            assert std.sys.Fs.read_text(path)? == "mine base"
+        }
+    }
+}

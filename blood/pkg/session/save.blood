@@ -251,7 +251,17 @@ fn publish(job: Write, mut notice: store.Notice, mut placed: bool) -> store.File
         store.reopen(target)?
     } else if path.is_empty() {
         let .Some(base) = job.base else { fail .InvalidPath }
-        notice = store.save_placed(base,job.shot,.Some(job.stop),mut placed)?
+        notice = store.save_placed(base,job.shot,.Some(job.stop),mut placed) catch { e => {
+            // A file server can set the times of a file a moment after it was written, and a sync
+            // program can put the same words there again. The save goes on, with all its checks once more.
+            if placed || e != .Conflict(base.path.clone()) { fail e }
+            let now = store.reopen(base) catch { _ => fail e }
+            if now.resolved != base.resolved || now.bytes != base.bytes || now.id.links != 1 || now.id.mode != base.id.mode { fail e }
+            // The edited file lives on under a new name. Then this one is another document.
+            if (now.id.device != base.id.device || now.id.inode != base.id.inode) && store.Disk.elsewhere(base) { fail e }
+            // Still not settled: say busy, which tries again, and not that somebody changed the words.
+            store.save_placed(now,job.shot,.Some(job.stop),mut placed) catch { late => fail if !placed && late == .Conflict(base.path.clone()) { store.Problem.Busy } else { late } }
+        } }
         placed = true
         path = base.path.clone()
         store.reopen(base)?

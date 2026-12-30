@@ -613,8 +613,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
     }
     p.editor.allow_autosave = false
     if s.saved() && s.path != "" { p.editor.authorized = true }
-    if s.failure != .Some(.Busy) { p.editor.busy_checked = false }
-    if s.failure == .Some(.Busy) && !s.failed_destination() && !p.editor.busy_checked && p.check_at == 0 && !s.checking {
+    // Another program had the file, or a computer on the network changed it without an event here.
+    let met = if s.failure is .Some(e) { e == .Busy || (e is .Conflict(_) && s.incoming is .None) } else { false }
+    if !met { p.editor.busy_checked = false }
+    if met && !s.failed_destination() && !p.editor.busy_checked && p.check_at == 0 && !s.checking {
         p.editor.busy_checked = true
         p.check_at = (now + 150)*1_000_000
     }

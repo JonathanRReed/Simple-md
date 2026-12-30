@@ -424,7 +424,9 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // An unrelated directory notification cannot acknowledge a failed publication.
     // A read-only disk sample that sees unchanged bytes cannot clear a Busy save
     // failure (such as a Windows FILE_SHARE_READ lock held by another program).
-    let busy_resolved = s.failure == .Some(.Busy) && changed_on_disk
+    // A save that met another version is over too, once that version is in the page and the next save compares with it.
+    let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
+    let busy_resolved = (s.failure == .Some(.Busy) || met) && changed_on_disk
     if !s.failed_destination() && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
         s.moved_unsynced = false
