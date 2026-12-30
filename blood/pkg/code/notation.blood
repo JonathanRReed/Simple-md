@@ -3,6 +3,21 @@ namespace code
 priv fn notation(lang: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>) {
     let i: u64 = 0
     let n = d.len()
+    // Some notes label a bibliography as TeX. Recognize the entry
+    // introducer only when it is followed by the opening delimiter.
+    if lang==LATEX && s.quote==0 {
+        let at=skip(d,0)
+        if peek(d,at)==64 {
+            let end=at+1
+            while end<n && alpha(d[end]) { end+=1 }
+            let open=peek(d,skip(d,end))
+            if end>at+1 && (open==123 || open==40) {
+                put(mut out,base,0,at,.Space)
+                put(mut out,base,at,end,.Keyword)
+                i=end
+            }
+        }
+    }
     while i < n {
         let a = i
         let b = d[i]
@@ -30,6 +45,8 @@ priv fn notation(lang: u8, mut s: State, d: [u8], base: u64, mut out: Vec<Token>
                     role = if has(d,a+1,"item") || has(d,a+1,"usepackage") || has(d,a+1,"documentclass") { .Keyword } else { .Function }
                     if has(d,a+1,"begin{") || has(d,a+1,"end{") { s.tag = 1 }
                 }
+            } else if alpha(b) {
+                while i<n && alpha(d[i]) { i+=1 }
             } else if b == 123 && s.tag == 1 {
                 put(mut out,base,a,i,.Punctuation)
                 let j = i

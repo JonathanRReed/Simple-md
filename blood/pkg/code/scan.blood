@@ -100,6 +100,8 @@ pub fn line(r: Rules, root: u8, mut s: State, data: [u8], base: u64, mut out: Ve
         } else if lang == HTTP { http_line(r,mut s,d,base,mut out) }
         else if lang == MARKDOWN || lang == MDX {
             markdown(r,lang,mut s,d,base,mut out)
+        } else if lang == RST {
+            if !directive(d,base,mut out,true) { put(mut out,base,0,n,.Plain) }
         } else if lang == PLAIN { put(mut out,base,0,n,.Plain) }
         else { tokens(r,lang,mut s,d,base,mut out) }
     }
@@ -149,16 +151,27 @@ priv const NIX_STRING: u8 = 8
 priv const HASKELL_COMMENT: u8 = 9
 priv const LUA_COMMENT: u8 = 10
 priv const OCAML_RAW: u8 = 11
+priv const PRAGMA: u8 = 12
 priv const TRIPLE: u8 = 128
+
+priv fn vue_loop(d:[u8],at:u64) -> bool {
+    let i=at
+    while i>0 && blank(d[i-1]) { i-=1 }
+    if i==0 || d[i-1]!=61 { return false }
+    i-=1
+    while i>0 && blank(d[i-1]) { i-=1 }
+    i>=5 && (i==5 || blank(d[i-6])) && has(d,i-5,"v-for")
+}
 
 priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mut out: Vec<Token>) -> u64 {
     let q = s.quote
     let stop = if q == 3 || q == 5 { 34u8 } else if q == 4 || q == 6 { 39u8 } else { q & 127 }
     let wide = q >= TRIPLE || q == 5 || q == 6
     let comment = (lang==SMALLTALK && q==34) || q == PS_COMMENT || q == HASKELL_COMMENT || q == LUA_COMMENT || q == BLOCK || q == HTML_COMMENT || q == 5 || q == 6
-    let role = if comment { Role.Comment } else { Role.StringLit }
+    let role = if comment { Role.Comment } else if q==PRAGMA { Role.Directive } else { Role.StringLit }
     let i = from
     let start = a
+    let repetition=lang==VUE && s.tag!=0 && from>a && (q==34 || q==39) && vue_loop(d,a)
     while i < d.len() {
         let b = d[i]
         i += 1
@@ -168,7 +181,9 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             s.depth = 0
             break
         }
-        if q == OCAML_RAW || q == PS_COMMENT || q == NIX_STRING || q == HASKELL_COMMENT || q == LUA_COMMENT {
+        if q==PRAGMA {
+            if b==35 && has(d,i,"-}") { i+=2; s.quote=0; break }
+        } else if q == OCAML_RAW || q == PS_COMMENT || q == NIX_STRING || q == HASKELL_COMMENT || q == LUA_COMMENT {
             if (q == OCAML_RAW && b == 124 && peek(d,i) == 125) || (q == PS_COMMENT && b == 35 && peek(d,i) == 62) ||
                (q == NIX_STRING && b == 39 && peek(d,i) == 39) ||
                (q == LUA_COMMENT && b == 93 && peek(d,i) == 93) ||
@@ -204,6 +219,12 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             s.quote = 0
             s.braces = 1
             return i
+        } else if repetition && blank(b) && (has(d,i,"in") || has(d,i,"of")) && blank(peek(d,i+2)) {
+            put(mut out,base,start,i,role)
+            put(mut out,base,i,i+2,.Keyword)
+            i+=2
+            start=i
+            repetition=false
         } else if lang == BAT && b == 61 {
             put(mut out,base,start,i-1,role)
             put(mut out,base,i-1,i,.Operator)
@@ -221,12 +242,14 @@ priv fn quoted(lang: u8, mut s: State, d: [u8], a: u64, from: u64, base: u64, mu
             put(mut out,base,escape, i,.Escape)
             start = i
         } else if b==36 && s.resume==0 && (((q==96 && lang<=TSX || lang==DART && !s.dart_raw) && peek(d,i)==123) ||
+            (lang==SHELLSCRIPT && q==34 && peek(d,i)==40) ||
             (lang==JULIA && (q==34 || q==96 || q==34+TRIPLE) && peek(d,i)==40)) {
             put(mut out,base,start,i-1,role)
             put(mut out,base,i-1,i+1,.Operator)
             s.resume = q
             s.quote = 0
             s.braces = 1
+            if lang==SHELLSCRIPT && peek(d,i+1)==40 { s.depth=1 }
             return i+1
         }
     }
@@ -328,9 +351,16 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
         }
         if s.quote != 0 {
             i = quoted(lang,mut s,d,a,a,base,mut out)
+            if shell && s.resume!=0 && s.quote==0 { command=true }
             before = 34
             prev = 0
             continue
+        }
+        // Only an arithmetic shift can use << here. A numeric here-doc
+        // delimiter outside ((...)) still starts a literal body.
+        if shell {
+            if b==40 && (s.depth>0 || c==40) && s.depth<65535 { s.depth+=1 }
+            if b==41 && s.depth>0 { s.depth-=1 }
         }
         let prior = prev
         let follows_call = pending
@@ -431,6 +461,7 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
                 role = config_role(lang,find(r,lang,d[a..i]),before,next,before == 0)
                 if lang == POWERSHELL {
                     if before == 45 { role = .Keyword }
+                    else if before==0 && role==.Plain && next!=61 { role=.Function }
                     else if before != 36 {
                         for x in d[a..i] { if x == 45 { role = .Function
                             break } }
@@ -546,6 +577,11 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             i = quoted(lang,mut s,d,a,i+1,base,mut out)
             continue
         }
+        if lang==HASKELL && b==123 && has(d,i,"-#") {
+            s.quote=PRAGMA
+            i=quoted(lang,mut s,d,a,i+2,base,mut out)
+            continue
+        }
         if (lang == POWERSHELL && b == 60 && c == 35) || (lang == NIX && b == 39 && c == 39) ||
             ((lang == HASKELL || lang == ELM) && b == 123 && c == 45 && peek(d,i+1) != 35) || (lang == LUA && b == 45 && has(d,a,"--[[")) {
             s.quote = if lang == POWERSHELL { PS_COMMENT } else if lang == NIX { NIX_STRING } else if lang == LUA { LUA_COMMENT } else { HASKELL_COMMENT }
@@ -594,15 +630,15 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             s.resume = 10 + s.tag
             s.tag = 0
             s.braces = 1
-        } else if lang==JULIA && s.resume!=0 && (b==40 || b==41) {
+        } else if (lang==JULIA || shell) && s.resume!=0 && (b==40 || b==41) {
             if b==40 && s.braces<255 { s.braces+=1 }
             if b==41 {
                 s.braces-=1
                 if s.braces==0 { s.quote=s.resume; s.resume=0 }
             }
-        } else if s.braces != 0 && b == 123 && lang!=JULIA {
+        } else if s.braces != 0 && b == 123 && lang!=JULIA && !shell {
             if s.braces < 255 { s.braces += 1 }
-        } else if s.braces != 0 && b == 125 && lang!=JULIA {
+        } else if s.braces != 0 && b == 125 && lang!=JULIA && !shell {
             s.braces -= 1
             if s.braces == 0 {
                 if s.resume == 3 || s.resume == 4 { s.quote = s.resume
@@ -659,9 +695,9 @@ priv fn tokens(r: Rules, outer: u8, mut s: State, d: [u8], base: u64, mut out: V
             if lang == HCL && before != 61 && before != 91 && before != 44 && out.len() == first+1 { out[first].role = .Plain }
             if shell && command && before == 0 && b == 34 && a == 0 && peek(d,i-1) == 34 && out.len() == first+1 { out[first].role = .Function }
             before = b
-            command = false
+            command = shell && s.resume!=0 && s.quote==0
             continue
-        } else if (shell || lang == PHP || lang == RUBY || lang == PERL) && b == 60 && c == 60 {
+        } else if ((shell && s.depth==0) || lang == PHP || lang == RUBY || lang == PERL) && b == 60 && c == 60 {
             // A here-string has no closing line.
             if shell && peek(d,i+1) == 60 {
                 i += 2

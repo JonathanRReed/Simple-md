@@ -51,6 +51,17 @@ priv fn record_line(r: Rules, lang: u8, mut s: State, d: [u8], base: u64, mut ou
             put(mut out,base,0,i,.Function)
             put(mut out,base,i,n,.Plain)
         } else { put(mut out,base,0,n,.Plain) }
+    } else if lang==POWERSHELL && s.quote==0 && b==46 && (peek(d,a+1)==92 || peek(d,a+1)==47) {
+        let end=a+2
+        while end<n && !blank(d[end]) && d[end]!=59 && d[end]!=124 { end+=1 }
+        put(mut out,base,0,a,.Space)
+        put(mut out,base,a,end,.Function)
+        tokens(r,lang,mut s,d[end..n],base+end,mut out)
+    } else if lang==SHELLSESSION && b==36 && blank(peek(d,a+1)) {
+        put(mut out,base,0,a,.Space)
+        put(mut out,base,a,a+1,.Operator)
+        let command=State {}
+        tokens(r,SHELLSCRIPT,mut command,d[a+1..n],base+a+1,mut out)
     } else if lang == SHELLSESSION && b != 36 && b != 35 { put(mut out,base,0,n,.Plain) }
     else if lang == INI && b == 91 { put(mut out,base,0,n,.Heading) }
     else if lang == BAT && has(d,a,"@rem") {
