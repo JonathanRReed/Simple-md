@@ -122,11 +122,10 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .OpenRemoval { .. } => "Show Removed Text"
                 .CopyRemoval => "Copy Removed Text"
                 .RestoreRemoval => "Restore Removed Text"
-                .JumpChangeAbove => "Previous Change"
-                .JumpChangeBelow => "Next Change"
+                .JumpChange { above,.. } => if above { "Previous Change" } else { "Next Change" }
                 .Undo => "Undo"
             }
-            let at = if b.act.is_removal() { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
+            let at = if b.act.is_removal() || b.act is .Undo { page.Rect { x:p.left()+b.at.x, ..b.at } } else { b.at }
             let removal:Option<u64>=if b.act is .OpenRemoval { index } { .Some(index) } else { .None }
             out.push(Control { label, role:.Button, at, disabled:b.disabled, removal })
         }

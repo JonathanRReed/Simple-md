@@ -670,7 +670,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if update is .Some(u) {
             p.changed(s, old.text(), u)
             if s.words_taken() { p.tell_action(WORDS_TAKEN,.WordsTaken) }
-            if p.editor.client == 0 {
+            if p.editor.client == 0 || p.editor.split {
                 p.changes.accept_trees(old.text(), s.text(), .None, .Some(s.tree()))
                 if p.changes.span is .Some(_) {
                     p.changes_seen_since = 0
@@ -685,8 +685,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.changes_len = s.text().len()
                 p.page.mark_index = .None
                 p.dismiss_removal()
-                if p.following { p.jump(true) }
-                else {
+                if p.editor.client == 0 && p.following { p.jump(true) }
+                else if p.editor.client == 0 {
                     let at = moved_place(old.text(),s.text(),place.0)
                     p.page.go(s.tree(),s.text(),at,place.1)
                 }

@@ -186,7 +186,7 @@ pub struct Stop { authorized: bool, pub path: str, pub place: u64, pub down: f32
 @derive(Copy)
 pub enum Drag { Nothing, RailDrag { start: f32, moved: bool }, Text { first: (u64, u64), grain: page.Grain, moved: bool }, Knob { at: f32 } }
 
-pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index: u64 }, CopyRemoval, RestoreRemoval, JumpChangeAbove, JumpChangeBelow, Undo }
+pub enum Act { OutlineButton, HeadingButton { row:u64 }, OpenProblem { forget:bool }, LoadPictures, LoadRight, New, MoreRecent, MakeDefault, HideOffer, ImportSettings, SkipImport, Open { path: str }, Panel, Next, Previous, Close, Exact, Pattern, OpenRemoval { index: u64 }, CopyRemoval, RestoreRemoval, JumpChange { above:bool, right:bool }, Undo }
 
 const WORDS_TAKEN: str = "Another program removed words you typed."
 const BUTTON_OVER:u64 = 1_000_000_000_000
@@ -573,26 +573,19 @@ priv fn Pane.draw_chip(mut p:Pane,chip:str,muted:u32,all:page.Rect) -> (f32,f32)
     (x+w,y)
 }
 
-fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, left: f32, col_w: f32, down: f32, h: f32, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
+/// The buttons are in window coordinates, because a window can show two pages with their own changes.
+fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, area: page.Rect, right: bool, all: page.Rect, mut buttons: Vec<Press>) needs { page.Shaper } {
     let (above, below) = pg.offscreen_changes()
     let link = page.solid(theme.link, 255)
-    let bg = page.solid(theme.code_back, 255)
-    let edge = page.solid(theme.rule, 255)
-    if above > 0 {
-        let label = "↑ $above"
+    for up in [true, false] {
+        let count = if up { above } else { below }
+        if count == 0 { continue }
+        let label = if up { "↑ $count" } else { "↓ $count" }
         let w = stage.measure(label, 12.0, 500, link) + 18.0
-        let r = box(left + col_w - w - 16.0, down + 10.0, w, 24.0)
-        stage.quad(plain(r, all, bg, edge, 12.0), true)
+        let r = box(area.x + area.w - w - 16.0, if up { area.y + 10.0 } else { area.y + area.h - 46.0 }, w, 24.0)
+        stage.quad(plain(r, all, page.solid(theme.code_back, 255), page.solid(theme.rule, 255), 12.0), true)
         let _ = stage.say(label, r.x + 9.0, r.y + 16.0, 12.0, 500, link, r, true)
-        buttons.push(Press { at: box(col_w - w - 16.0, down + 10.0, w, 24.0), act: .JumpChangeAbove })
-    }
-    if below > 0 {
-        let label = "↓ $below"
-        let w = stage.measure(label, 12.0, 500, link) + 18.0
-        let r = box(left + col_w - w - 16.0, h - 46.0, w, 24.0)
-        stage.quad(plain(r, all, bg, edge, 12.0), true)
-        let _ = stage.say(label, r.x + 9.0, r.y + 16.0, 12.0, 500, link, r, true)
-        buttons.push(Press { at: box(col_w - w - 16.0, h - 46.0, w, 24.0), act: .JumpChangeBelow })
+        buttons.push(Press { at: r, act: .JumpChange { above: up, right } })
     }
 }
 
