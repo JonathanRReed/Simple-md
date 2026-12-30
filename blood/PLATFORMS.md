@@ -105,6 +105,38 @@ closing the file handle immediately so external atomic replaces are
 never blocked and using `OpenFileById` in `sm_moved` (refusing
 `$RECYCLE.BIN` and `.Trash`).
 
+#### Encrypted notes on Windows
+
+A note that Windows encrypts (EFS, "Encrypt contents to secure data") stays
+encrypted when it is saved. Its recovery file, and the file that Save As,
+Duplicate or a save after deletion makes, is encrypted while it is still
+empty: with the note's own keys, or for this user if the note is gone. A
+recovery file that began plain is replaced by an encrypted one before the
+next words are recorded.
+
+If Windows refuses, no file is made. For a recovery file the status line says
+that there is none and that the changes should be saved. Save As and Duplicate
+stop with a message. This follows Windows' own copy function, which fails with
+`ERROR_ENCRYPTION_FAILED` unless the caller allows a plain copy
+([Handling Encrypted Files and Directories](https://learn.microsoft.com/en-us/windows/win32/fileio/handling-encrypted-files-and-directories)).
+To make a plain copy anyway, copy the note in File Explorer. Move renames on
+the same drive, which keeps the encryption, and refuses another drive.
+
+Words can still reach a plain place on disk here:
+
+- An exported PDF, HTML or picture is an ordinary file where you saved it.
+- Windows' print queue holds the pages while they print.
+- Copied text is in the clipboard, and in clipboard history if that is on.
+- A word you teach the spelling checker goes to Windows' own dictionary.
+- Windows can keep the app's memory in its page file, in the hibernation file
+  or in a crash report. The app writes no crash report itself.
+- A plain recovery file from before the note was encrypted is deleted. Its
+  old bytes stay on the disk until Windows reuses the space.
+- Words typed between the encryption of an open note and the app noticing it.
+
+The app's settings and tab list hold names and places, no text. Search and
+charts stay in memory, and the Windows app keeps no cache of them on disk.
+
 Compare with Last Commit resolves only an installed Git for Windows
 binary from the Windows registry (`GitForWindows\InstallPath`) or
 standard Program Files folders (never `PATH`, cwd, or the note's

@@ -117,7 +117,7 @@ pub fn create_bytes(path: str, data: [u8], like: str = "") needs { Disk } fails 
 }
 
 /// The words of an encrypted note stay encrypted, or no file is made. Windows' own CopyFileEx also fails
-/// then, and Explorer writes nothing before the person agrees to lose the encryption.
+/// then, unless its caller allows a plain copy. See "Encrypted notes on Windows" in PLATFORMS.md.
 pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>, mut placed: bool, like: str = "") needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = child_path(dir, ".simplemd-${Disk.nonce()}")
