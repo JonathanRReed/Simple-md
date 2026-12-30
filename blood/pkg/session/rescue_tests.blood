@@ -27,3 +27,66 @@ test "text saved after words were taken is in the next draft only once" {
         }
     }
 }
+
+/// Holds the note right after a save has put it in place, as a virus scanner does.
+priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>): store.Disk needs { store.Disk } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } { store.Disk.create(path)? }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } { store.Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { store.Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } { store.Disk.publish(a,b,operation)? }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } {
+        store.Disk.remove_version(path,expected)?
+        std.sync.Shared.with_mutex(held) { mut h => h = true }
+    }
+    fn remove(path: str) fails { store.Problem } { store.Disk.remove(path)? }
+    fn sync(dir: str) fails { store.Problem } { store.Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
+        let busy = std.sync.Shared.with_mutex(held) { mut h => h }
+        if busy && path.ends_with(".md") { fail .Busy }
+        store.Disk.read(path,follow,limit)?
+    }
+}
+
+/// The save is on the disk but could not be read back. The user takes a removed line back before
+/// the app looks again. The line stays.
+test "Undo right after a save that ended as busy is not undone by the file" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("busy-undo")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let full = "top\nmy line\n\nend\n"
+        std.sys.write_text(path,full)?
+        let held = std.sync.Shared.new_mutex(false)
+        defer std.sync.Shared.release_mutex(move held)
+        provide { Scanner(held) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.apply(.Edit { changes: store.changes(full,"top\n\nend\n"), kind: .Other, after: .None },1)?
+            assert s.save(w,2,"") && s.receive_now(w)
+            assert s.failure == .Some(.Busy)
+            std.sync.Shared.with_mutex(held) { mut h => h = false }
+            assert std.sys.Fs.read_text(path)? == "top\n\nend\n"
+            let _ = s.apply(.Undo,3)?
+            assert s.check_disk(w)
+            answer(mut s,w,9)?
+            assert s.text().bytes(0,99) == std.bytes.of_str(full)
+            w.finish()
+            w.drain()?
+        }
+    }
+}

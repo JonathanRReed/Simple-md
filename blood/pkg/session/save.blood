@@ -235,7 +235,7 @@ fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
     }
 }
 
-fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Disk } fails { store.Problem } {
+fn publish(job: Write, mut notice: store.Notice, mut placed: bool) -> store.File needs { store.Disk } fails { store.Problem } {
     if job.stop.requested() { fail .Cancelled }
     let path = job.path.clone()
     if job.action == .Move {
@@ -248,6 +248,7 @@ fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Dis
     } else if path.is_empty() {
         let .Some(base) = job.base else { fail .InvalidPath }
         notice = store.save_unless_stopped(base,job.shot,.Some(job.stop))?
+        placed = true
         path = base.path.clone()
         store.reopen(base)?
     } else {
@@ -268,7 +269,8 @@ fn publish(job: Write, mut notice: store.Notice) -> store.File needs { store.Dis
 fn write(move job: Write) -> Receipt needs { store.Disk } {
     let notice = store.Notice {}
     let named = !job.path.is_empty()
-    let result = try publish(job, mut notice)
+    let placed = false
+    let result = try publish(job, mut notice, mut placed)
     let Write { shot, base, path: target, ticket, action, stop, .. } = move job
     stop.close()
     defer shot.close()
@@ -300,6 +302,14 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
                         moved_unsynced = true
                     }
                 }
+            }
+            // The text is in place, but reading it back failed or found more. What the file gets from
+            // here on is a change to this text. The next check brings the rest up to date.
+            if placed && base is .Some(old) {
+                let text: Vec<u8> = []
+                shot.text().read_file() { part => text.push_bytes(part) }
+                replaced = .Some(old.clone())
+                base = .Some(store.File { path: old.path.clone(), resolved: old.resolved.clone(), id: old.id.clone(), bytes: move text, same_name: old.same_name })
             }
             error = .Some(move e)
         }
@@ -367,8 +377,10 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.checking = false
         s.check = 0
     }
-    let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, .. } = move r
+    let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, prior, .. } = move r
     if move replaced is .Some(f) { s.remember(move f, true) }
+    // The file was gone and is saved again under its name. Its old text can still come back.
+    if move prior is .Some(f) { if f.path == target { s.remember(move f, true) } }
     s.base = move base
     s.started = .None
     s.failure = move error
