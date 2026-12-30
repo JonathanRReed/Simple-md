@@ -134,6 +134,9 @@ void sm_background(uint32_t hidden) {
     // Its event pump must still service the menu bar and second launches.
     if (!NSApp) [NSApplication sharedApplication];
     [NSApp setActivationPolicy:hidden ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+    // No shell will attach on a background-only launch. A message-port
+    // callback must wake nextEventMatchingMask even before the first window.
+    if (hidden) atomic_store(&attached,true);
 }
 
 void sm_share(uint64_t host,const uint8_t *path,size_t length,float x,float y) {
