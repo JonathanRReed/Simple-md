@@ -36,7 +36,7 @@ with candidate(mirror) as stage:
           "assert(host); captionWindow=[TestWindow new]; NSWindow *w=(id)captionWindow;\n        w.title = text_of(title, n);")
     patch("native/services.inc","if (desktopServices()) changeRecents(NSDocumentController.sharedDocumentController,",
           "if (recorder) changeRecents((id)recorder,")
-    patch("desk.blood","if !d.office.headless && !d.panes.is_empty() { show_state(",
+    patch("desk.blood","if first || (!d.office.headless && d.office.menu.theme != 9) { show_state(",
           "if d.office.associations.native && !d.panes.is_empty() { show_state(")
     with (native/"app.m").open("a") as out:
         out.write('\n#include "../proof/document_actions.inc"\n')
