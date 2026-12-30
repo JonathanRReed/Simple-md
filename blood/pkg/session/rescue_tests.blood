@@ -467,3 +467,32 @@ test "Undo right after a save that ended as busy is not undone by the file" {
         }
     }
 }
+
+/// The words were typed once more, so nothing is missing. A program writes in the moment of the quit.
+/// That is a change like any other and leaves no old text for the next start.
+test "words typed once more after they were taken leave no old text behind" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("taken-typed")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let old = "top\n\nend\n"
+        let mine = "top\nmy words\n\nend\n"
+        std.sys.write_text(path,old)?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        write_own(mut s,w,"$mine",1)?
+        std.sys.write_text(path,old)?
+        assert s.check_disk(w)
+        answer(mut s,w,5)?
+        assert s.words_taken()
+        write_own(mut s,w,"$mine",9)?
+        std.sys.write_text(path,"${mine}newer\n")?
+        w.finish()
+        w.drain()?
+        let ended = try s.check_closed(w)
+        assert ended is .Err(.Conflict(_))
+    }
+}

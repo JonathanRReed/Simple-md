@@ -102,6 +102,7 @@ pub fn Draft.bring_back(mut d: Draft) fails { Problem } {
 
 /// Whether words that were taken are still missing in the file.
 pub fn Draft.offers(mut d: Draft) -> bool fails { Problem } {
+    if d.taken.is_empty() && !d.rescued { return false }
     d.bring_back()?
     let .Ok(f) = d.disk else { return true }
     std.bytes.of_str(whole(d.doc)?) != f.bytes
