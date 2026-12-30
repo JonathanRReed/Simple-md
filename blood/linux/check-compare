@@ -1,0 +1,7 @@
+#!/bin/bash
+# The real comparison dialog on a display of its own.
+set -eu
+mkdir -p build
+clang -O1 -g -ffunction-sections -fdata-sections -Wl,--gc-sections -Iapp/linux linux/compare-test.c \
+    -o build/compare-test $(pkg-config --cflags --libs gtk+-3.0 poppler-glib) -lm -licui18n -licuuc
+timeout 120 xvfb-run -a build/compare-test "$@"

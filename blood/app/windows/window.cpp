@@ -72,6 +72,7 @@ extern "C" void unavailable(const char *);
 #include "status.inc"
 #include "share.inc"
 #include "saving.inc"
+#include "versions.inc"
 
 // Only activation and New Window cross this boundary. File arguments stay
 // in the process that parsed them. Keep disposable profiles independent.

@@ -35,12 +35,60 @@ test "saving suggests Markdown names and compares changed lines in UTF16 units" 
     ] {
         assert !has_relative_resources(text)
     }
-    assert comparison_ranges("first","first").is_empty()
-    assert comparison_ranges("a\nold\nc\nlast","a\n🐾\nc\n終") == [2,5,7,8]
-    assert comparison_ranges("a\nb","a\r\nb") == [0,3]
-    // Conflict comparison marks only lines the other side lacks.
-    assert comparison_ranges("keep\ndisk\nend\n", "keep\nlocal\nend\n") == [5,11]
-    assert comparison_ranges("keep\nlocal\nend\n", "keep\ndisk\nend\n") == [5,10]
+}
+
+test "a comparison counts the same differences on both sides" {
+    // Mine, on disk, and for each difference the two places in UTF-16 units.
+    let cases: Vec<(str, str, Vec<u64>, u32)> = [
+        ("first", "first", [], IDENTICAL),
+        ("", "", [], IDENTICAL),
+        // Only line endings or the byte order mark differ: no lines to jump to.
+        ("a\r\nb", "a\nb", [], ENDINGS),
+        ("a\rb\r", "a\nb\n", [], ENDINGS),
+        ("\u{feff}a", "a", [], ENDINGS),
+        ("a\n🐾\nc\n終", "a\nold\nc\nlast", [2,5,2,6,7,8,8,12], DIFFERENT),
+        ("a\nold\nc\nlast", "a\n🐾\nc\n終", [2,6,2,5,8,12,7,8], DIFFERENT),
+        // Only the lines that the other side lacks.
+        ("keep\nlocal\nend\n", "keep\ndisk\nend\n", [5,11,5,10], DIFFERENT),
+        // A changed word in a file with other line endings is one difference.
+        ("a\nmine\nc\n", "a\r\ntheirs\r\nc\r\n", [2,7,2,9], DIFFERENT),
+        // Added here, added there: two differences, each beside the place where the lines are missing.
+        ("new\na\nb\n", "a\nb\nend\n", [0,4,0,0,8,8,4,8], DIFFERENT),
+        ("a\nb\nend\n", "new\na\nb\n", [0,0,0,4,4,8,8,8], DIFFERENT),
+        ("", "all\n", [0,0,0,4], DIFFERENT),
+        ("all\n", "", [0,4,0,0], DIFFERENT),
+    ]
+    for (mine, disk, pairs, kind) in cases {
+        let v = versions(std.bytes.of_str(mine), std.bytes.of_str(disk))
+        assert v.pairs == pairs && v.kind == kind
+    }
+}
+
+test "both sides of every difference put together give both texts" {
+    let seed = 7u64
+    for _ in 0..400 {
+        let texts: [str; 2] = ["", ""]
+        for k in 0..2u64 {
+            for _ in 0..12 {
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                let pick = seed / 65536 % 7
+                if pick < 6 { texts[k].push(["a\n", "b\n", "c\n", "\n", "long line\n", "é😀\n"][pick]) }
+            }
+        }
+        let v = versions(std.bytes.of_str(texts[0]), std.bytes.of_str(texts[1]))
+        let mine = std.text.from_utf8_lossy(v.mine)
+        let i = 0u64
+        let j = 0u64
+        for k in 0..v.pairs.len()/4 {
+            let (a, b, c, d) = (v.pairs[k*4], v.pairs[k*4+1], v.pairs[k*4+2], v.pairs[k*4+3])
+            // The lines before a difference are the same length on both sides, and no difference is empty.
+            assert a >= i && b >= a && c >= j && d >= c && a-i == c-j && (b > a || d > c)
+            i = b
+            j = d
+        }
+        assert wide_units(v.mine,0,v.mine.len())-i == wide_units(v.disk,0,v.disk.len())-j
+        assert (texts[0] == texts[1]) == (v.kind == IDENTICAL) && mine == texts[0]
+    }
 }
 
 test "failed watch retry uses exponential delays capped at 30 seconds" {

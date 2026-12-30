@@ -1,0 +1,11 @@
+#!/bin/bash
+# The real comparison dialog. Runs under Wine with a disposable prefix, or build only with BUILD_ONLY=1.
+set -euo pipefail
+mkdir -p build
+prefix=x86_64-w64-mingw32
+"$prefix-windres" -O coff windows/versions.rc build/versions.o
+"$prefix-g++" -std=c++17 -O1 -Wall -Werror -static windows/compare_test.cpp build/versions.o -o build/compare_test.exe \
+    -lgdi32 -luser32 -lole32 -luuid
+[[ ${BUILD_ONLY:-} == 1 ]] && exit
+: "${WINEPREFIX:?run under Wine with a disposable prefix}"
+timeout 120 xvfb-run -a wine build/compare_test.exe

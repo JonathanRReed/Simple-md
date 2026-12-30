@@ -315,10 +315,7 @@ fn Office.ask_close(mut o: Office, path: str) -> u32 needs { Mac } {
     if !o.headless { return Mac.close_choice(path,0) }
     let name = if path != "" { name_of(path) } else { "Untitled" }
     o.headless_close_asked.push("Save changes to \u{201c}${name}\u{201d}?")
-    if o.headless_close_choices.is_empty() { return 0 }
-    let choice = o.headless_close_choices[0]
-    let _ = try o.headless_close_choices.remove(0)
-    choice
+    match o.close_word() { "save" => 1, "discard" => 2, _ => 0 }
 }
 
 fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: std.sync.Channel<Job>) -> u64
@@ -518,7 +515,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if tag == COMPARE {
             if s.checking { p.tell("Checking the file. Compare again in a moment."); continue }
             let .Some(f) = s.incoming else { continue }
-            tag = compare_versions(p.host,s.text(),f.bytes)
+            tag = o.compare(p.host,s.text(),f.bytes,!p.locked)
             if tag == 0 { continue }
         }
         if tag == EDIT || tag == SOURCE || tag == LIVE || tag == SIDE {
@@ -726,24 +723,22 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             let quitting = o.quitting
             o.quitting = false
             p.editor.closing = false
-            if s.incoming is .Some(_) && !o.headless {
+            if s.incoming is .Some(_) {
                 p.editor.commands.push(COMPARE)
             } else if s.failure is .Some(e) {
                 p.tell(session.reason(e),.SaveFailed)
-                if !o.headless {
-                    let rev = s.rev()
-                    let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
-                    let choice = Mac.save_problem(dialog_path,session.reason(e),if s.missing { 1 } else { 0 })
-                    if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
-                        io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
-                        p.closing = true
-                        o.quitting = quitting
-                        return 0
-                    }
-                    if choice == 1 && e == .ReadOnly && !s.failed_destination() { let _ = s.check_disk(io) }
-                    if choice == 1 { p.editor.commands.push(if s.missing { RECREATE } else if s.failed_destination() { SAVE_AS } else { SAVE }) }
-                    if choice == 2 { p.editor.commands.push(SAVE_AS) }
+                let rev = s.rev()
+                let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
+                let choice = o.save_problem(dialog_path,session.reason(e),s.missing)
+                if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
+                    io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
+                    p.closing = true
+                    o.quitting = quitting
+                    return 0
                 }
+                if choice == 1 && e == .ReadOnly && !s.failed_destination() { let _ = s.check_disk(io) }
+                if choice == 1 { p.editor.commands.push(if s.missing { RECREATE } else if s.failed_destination() { SAVE_AS } else { SAVE }) }
+                if choice == 2 { p.editor.commands.push(SAVE_AS) }
             } else { p.tell("Finish editing or save a copy before closing.") }
             return 50
         }

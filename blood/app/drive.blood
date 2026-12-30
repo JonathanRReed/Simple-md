@@ -320,7 +320,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
     }
     if what == "close-choice" && d.office.headless {
         for word in rest.split_whitespace() {
-            d.office.headless_close_choices.push(if word == "save" { 1u32 } else if word == "discard" { 2u32 } else { 0u32 })
+            d.office.headless_close_choices.push(word.clone())
         }
         return true
     }
@@ -331,11 +331,10 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             actual.push(d.office.headless_close_asked[i])
         }
         d.office.headless_close_asked.clear()
-        if actual != rest {
-            std.sys.Stdio.eprintln("Close asked [$actual] expected [$rest]")
-            return false
-        }
-        return true
+        // Another program's change is seen before or after the first question. Both orders are right.
+        for either in rest.split("||") { if actual == either { return true } }
+        std.sys.Stdio.eprintln("Close asked [$actual] expected [$rest]")
+        return false
     }
     if what == "tab-count" && d.office.headless {
         let want = std.num.parse_u64(rest) ?? std.u64.MAX
@@ -1156,6 +1155,11 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             let item: view Choice = g.items[g.rows[n.to_u64()]]
             return item.hint == "This file" && item.title == b
         }
+        // A conflict can be there before the lock, for example in a note that came back from a draft.
+        "lock-now" => {
+            if !d.office.headless || d.office.guard == "" { return false }
+            d.panes[k].locked = true
+        }
         "drop-and-close" | "drop-and-lock" => {
             if !d.office.headless { return false }
             let path = input_path(rest)
@@ -1163,6 +1167,14 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             let full = if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }
             d.panes[k].drop_image(full)
             d.command(papers, if what=="drop-and-lock" { LOCK } else { CLOSE_TAB }, host, jobs)
+            return true
+        }
+        // The quit comes before the first byte of the file has been read.
+        "open-and-quit" => {
+            if !d.office.headless { return false }
+            let path = input_path(rest)
+            d.open_file(if std.os.target_os() == 2u8 { path } else { page.joined("/", path) }, host, jobs)
+            d.command(papers, QUIT, host, jobs)
             return true
         }
         "quit-rejects-open" => {

@@ -16,6 +16,8 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
     }
 }
 
+#include "../shared/versions.h"
+
 @interface SmVersions : NSView
 @property NSTextField *position;
 @property NSColor *paper, *ink;
@@ -23,20 +25,50 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
 @property NSArray<NSArray<NSValue *> *> *marks;
 @property NSInteger index, count;
 @property BOOL scrolling;
+@property NSArray<NSMutableData *> *places;
 @end
 
+// The top of the line at this place, or the bottom of the text.
+static CGFloat versionY(NSTextView *text, NSUInteger at) {
+    NSLayoutManager *layout = text.layoutManager;
+    NSUInteger glyphs = layout.numberOfGlyphs;
+    NSUInteger glyph = at < text.string.length ? [layout glyphIndexForCharacterAtIndex:at] : glyphs;
+    CGFloat y = glyph < glyphs ? NSMinY([layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL])
+                               : NSMaxY([layout usedRectForTextContainer:text.textContainer]);
+    return y + text.textContainerInset.height;
+}
+static CGFloat versionEnd(NSScrollView *scroll) {
+    return MAX(0,NSHeight(scroll.documentView.frame)-NSHeight(scroll.contentView.bounds));
+}
+static void versionMove(NSScrollView *scroll, CGFloat y) {
+    [scroll.contentView scrollToPoint:NSMakePoint(0,MIN(MAX(0,y),versionEnd(scroll)))];
+    [scroll reflectScrolledClipView:scroll.contentView];
+}
+
 @implementation SmVersions
+- (void)measure {
+    NSMutableArray *places = [NSMutableArray array];
+    for (NSUInteger side = 0; side < 2; side++) {
+        [_views[side].layoutManager ensureLayoutForTextContainer:_views[side].textContainer];
+        [_views[side] sizeToFit];
+        NSMutableData *list = [NSMutableData dataWithLength:_marks[side].count*2*sizeof(double)];
+        double *y = list.mutableBytes;
+        for (NSValue *mark in _marks[side]) {
+            *y++ = versionY(_views[side],mark.rangeValue.location);
+            *y++ = versionY(_views[side],NSMaxRange(mark.rangeValue));
+        }
+        [places addObject:list];
+    }
+    self.places = places;
+}
 - (void)scroll:(NSNotification *)note {
-    if (_scrolling) return;
+    if (_scrolling || !_places) return;
     _scrolling = YES;
     NSClipView *clip = note.object;
-    for (NSTextView *text in _views) {
-        NSScrollView *scroll = text.enclosingScrollView;
-        if (scroll.contentView != clip) {
-            [scroll.contentView scrollToPoint:clip.bounds.origin];
-            [scroll reflectScrolledClipView:scroll.contentView];
-        }
-    }
+    NSUInteger side = _views[1].enclosingScrollView.contentView == clip;
+    NSScrollView *moved = _views[side].enclosingScrollView, *other = _views[!side].enclosingScrollView;
+    versionMove(other,versions_follow(NSMinY(clip.bounds),_places[side].bytes,_places[!side].bytes,
+        (size_t)_count*2,versionEnd(moved),versionEnd(other)));
     _scrolling = NO;
 }
 - (void)jump:(NSButton *)button {
@@ -45,17 +77,15 @@ uint64_t sm_spelling(const uint8_t *raw, size_t n, uint64_t *ranges, size_t cap)
     _index = (_index + button.tag + _count) % _count;
     _position.stringValue = [NSString stringWithFormat:@"Difference %ld of %ld",(long)_index+1,(long)_count];
     for (NSUInteger i = 0; i < _views.count; i++) {
-        if ((NSUInteger)_index >= _marks[i].count) continue;
-        NSRange range = _marks[i][_index].rangeValue;
-        [_views[i] setSelectedRange:NSMakeRange(range.location,0)];
-        [_views[i] scrollRangeToVisible:range];
+        [_views[i] setSelectedRange:NSMakeRange(_marks[i][_index].rangeValue.location,0)];
+        versionMove(_views[i].enclosingScrollView,((const double *)_places[i].bytes)[_index*2]-36);
     }
     _scrolling = NO;
 }
 @end
 
 static NSTextView *version(SmVersions *pair, NSRect frame, NSString *name, NSString *value,
-                           const uint64_t *ranges, size_t n, NSMutableArray *marks) {
+                           const uint64_t *pairs, size_t n, NSMutableArray *marks) {
     NSTextField *label = [NSTextField labelWithString:name];
     label.textColor=pair.ink;
     label.font=[NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
@@ -78,9 +108,9 @@ static NSTextView *version(SmVersions *pair, NSRect frame, NSString *name, NSStr
     NSColor *mark=[pair.paper blendedColorWithFraction:.18 ofColor:pair.ink];
     text.selectedTextAttributes=@{NSForegroundColorAttributeName:pair.ink,NSBackgroundColorAttributeName:mark};
     [text.textStorage addAttribute:NSForegroundColorAttributeName value:pair.ink range:NSMakeRange(0,value.length)];
-    for (size_t i=0; i+1<n; i+=2) {
-        if (ranges[i+1] > value.length) break;
-        NSRange range = NSMakeRange(ranges[i],ranges[i+1]-ranges[i]);
+    for (size_t i=0; i+1<n; i+=4) {
+        NSUInteger end=MIN(pairs[i+1],value.length), start=MIN(pairs[i],end);
+        NSRange range = NSMakeRange(start,end-start);
         [marks addObject:[NSValue valueWithRange:range]];
         [text.textStorage addAttribute:NSBackgroundColorAttributeName value:mark range:range];
         if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast)
@@ -94,31 +124,22 @@ static NSTextView *version(SmVersions *pair, NSRect frame, NSString *name, NSStr
     return text;
 }
 
-static NSString *normalized(NSString *s) {
-    return [[s stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"] stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
-}
-
-int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
-                   const uint64_t *left, size_t l, const uint64_t *right, size_t r) {
-    @autoreleasepool {
-        NSWindow *window = window_of(host);
-        if (!window || window.attachedSheet) return 0;
-        NSAlert *alert = [NSAlert new];
-        NSString *a = text_of(draft,n), *b = text_of(file,m);
-        alert.messageText = @"The file changed on disk while you were editing.";
-        if ([a isEqual:b]) alert.messageText = @"The two versions are identical";
-        else if ([normalized(a) isEqual:normalized(b)]) alert.messageText = @"Only the line endings differ";
-        BOOL narrow = window.frame.size.width <= 600;
+// `width` is the window's. The sheet never gets wider than that.
+static SmVersions *versionsView(CGFloat width, NSColor *paper, NSColor *ink, NSString *a, NSString *b,
+                                const uint64_t *pairs, size_t count) {
+        BOOL narrow = width <= 600;
         CGFloat height=!narrow && MAX(a.length,b.length)<300 ? 152 : 316;
-        SmVersions *pair = [[SmVersions alloc] initWithFrame:NSMakeRect(0,0,narrow ? 400 : 676,narrow ? 372 : height+56)];
-        pair.paper=tabsFor(window).paper ?: NSColor.textBackgroundColor;
-        pair.ink=tabsFor(window).ink ?: NSColor.textColor;
+        CGFloat column=narrow ? 400 : MIN(332,floor((width-60)/2));
+        SmVersions *pair = [[SmVersions alloc] initWithFrame:NSMakeRect(0,0,narrow ? column : column*2+12,narrow ? 372 : height+56)];
+        pair.paper=paper;
+        pair.ink=ink;
         NSMutableArray *mine = [NSMutableArray array], *theirs = [NSMutableArray array];
-        NSRect first = narrow ? NSMakeRect(0,204,400,144) : NSMakeRect(0,32,332,height);
-        NSRect second = narrow ? NSMakeRect(0,32,400,144) : NSMakeRect(344,32,332,height);
-        pair.views = @[version(pair,first,@"Your version",a,left,l,mine),
-                       version(pair,second,@"On disk",b,right,r,theirs)];
+        NSRect first = narrow ? NSMakeRect(0,204,column,144) : NSMakeRect(0,32,column,height);
+        NSRect second = narrow ? NSMakeRect(0,32,column,144) : NSMakeRect(column+12,32,column,height);
+        pair.views = @[version(pair,first,@"Your version",a,pairs,count,mine),
+                       version(pair,second,@"On disk",b,pairs+2,count>2 ? count-2 : 0,theirs)];
         pair.marks = @[mine,theirs];
+        [pair measure];
         // Trim common words from each changed group without splitting a composed character.
         for (NSUInteger i=0;i<MIN(mine.count,theirs.count);i++) {
             NSRange ma=[mine[i] rangeValue], mb=[theirs[i] rangeValue];
@@ -138,7 +159,7 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
                 [text.textStorage addAttribute:NSBackgroundColorAttributeName value:text.selectedTextAttributes[NSBackgroundColorAttributeName] range:inner];
             }
         }
-        pair.count = MAX(mine.count,theirs.count);
+        pair.count = mine.count;
         pair.position = [NSTextField labelWithString:@""];
         pair.position.textColor=pair.ink;
         pair.position.frame = NSMakeRect(0,6,192,20);
@@ -151,11 +172,24 @@ int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t 
             [pair addSubview:button];
         }
         [pair jump:nil];
+        return pair;
+}
+
+int32_t sm_compare(uint64_t host, const uint8_t *draft, size_t n, const uint8_t *file, size_t m,
+                   const uint64_t *pairs, size_t count, uint32_t flags) {
+    @autoreleasepool {
+        NSWindow *window = window_of(host);
+        if (!window || window.attachedSheet) return 0;
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @(versions_title(flags));
+        BOOL narrow = window.frame.size.width <= 600;
+        SmVersions *pair = versionsView(NSWidth(window.frame),tabsFor(window).paper ?: NSColor.textBackgroundColor,
+            tabsFor(window).ink ?: NSColor.textColor,text_of(draft,n),text_of(file,m),pairs,count);
         alert.accessoryView = pair;
         [alert addButtonWithTitle:@"Save As…"];
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:@"Use Disk Version"];
-        [alert addButtonWithTitle:@"Save My Version"];
+        if (flags & VERSIONS_KEEP) [alert addButtonWithTitle:@"Save My Version"];
         if (testBoard) {
             fprintf(stderr,"compare %s stacked %d\n",pair.position.stringValue.UTF8String,narrow);
             const char *path = getenv("SMD_COMPARE_PICTURE");

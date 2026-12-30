@@ -71,18 +71,7 @@ int main() {
     RemoveDirectoryW(subB.c_str());
     RemoveDirectoryW(root_w);
 
-    // 2. compare_excerpt must never split UTF-8/UTF-16 surrogates and must show diffs past byte 400.
-    string utf_split(399, 'a');
-    utf_split += "\xF0\x9F\x8C\x99"; // 4-byte emoji crossing byte 400
-    utf_split += " DIFF_MARKER tail";
-    u64 range[2] = {401, 412};
-    auto ex = compare_excerpt((const u8 *)utf_split.data(), utf_split.size(), range, 2, 400);
-    if (ex.empty() || ex.find(L"DIFF_MARKER") == wstring::npos) {
-        fprintf(stderr, "FAIL compare_excerpt: empty or missing DIFF_MARKER\n");
-        failed++;
-    } else {
-        printf("PASS compare_excerpt utf8+offset\n");
-    }
+    // 2. The comparison dialog has its own test: compare_test.cpp.
 
     // 3. Extended drive-root path \\?\C:\long... must keep trailing backslash on parent dir.
     wstring ext_root = L"\\\\?\\C:\\" + wstring(250, L'x');

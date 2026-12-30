@@ -98,8 +98,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert c.drafts() == []
 
     c = Case(root, "close")
-    p = c.vanish("close-choice cancel discard", "menu 101", "reader-idle", "close-asked Save changes to “Gone.md”?", "missing 1",
-                 "menu 101", "reader-idle", "close-asked Save changes to “Gone.md”?", "tab-count 0")
+    p = c.vanish("close-choice cancel discard", "menu 101", "reader-idle", "close-asked Could not save “Gone.md”: The file was moved or deleted. Use Save As.", "missing 1",
+                 "menu 101", "reader-idle", "close-asked Could not save “Gone.md”: The file was moved or deleted. Use Save As.", "tab-count 0")
     c.go_on("2")
     c.finish(p)
     assert c.drafts() == []

@@ -44,7 +44,7 @@ pub struct Office {
     headless_panel: str = ""
     headless_existing: bool = false
     headless_panel_folder: str = ""
-    headless_close_choices: Vec<u32> = []
+    headless_close_choices: Vec<str> = []
     headless_close_asked: Vec<str> = []
     pending_notice: str = ""
     close_queue: Vec<u64> = []
