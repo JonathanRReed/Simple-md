@@ -200,7 +200,8 @@ pub fn Workers.seal_revision(w: Workers, s: Session, discard: Option<u64>) needs
     // Check before taking the journal. Failure must leave a working editor.
     if discard is .None && s.saved() {
         if s.base is .Some(f) {
-            let now = store.open(f.path)?
+            // The text is in the file, but its disk is away now. The draft stays until a start that can compare them.
+            let now = store.open(f.path) catch { e => { if e != .Silent { fail e }; f.clone() } }
             if now.resolved != f.resolved || now.bytes != f.bytes { fail .Conflict(f.path.clone()) }
         }
     }

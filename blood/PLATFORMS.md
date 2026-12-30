@@ -175,6 +175,31 @@ the selected row across pages.
 The fallback directory walk stops at 20,000 entries or six levels and
 skips hidden directories and links.
 
+### Notes on drives and in the cloud
+
+| Drive | What happens | Proof |
+| --- | --- | --- |
+| SMB share, Linux | Saves in steps, because the share can't swap two files. Its file times aren't compared, only the words, size and file number. | `app/proof/share_notes.py` on Samba |
+| SMB share, Mac | Not run yet. | job `macos-drives` |
+| NFS, Linux | A new note is saved. A save over an existing note is refused: the drive has no rename that leaves an existing file alone. | by hand, versions 3 and 4.2 |
+| FAT and exFAT, Linux | Saves in steps. | by hand |
+| A drive that fails, hangs or goes away at any step of a save | No words are lost. The window waits 0.8 s at most, then says "The disk is not answering." | `linux/drives.py` |
+| Text still in the cloud, Mac | Lists, Open Quickly and saving beside such notes download nothing. | `app/proof/cloud_notes.py`, with a file layer of our own in place of iCloud |
+| Text still in the cloud, Windows | Not run yet. The proof is written, with real placeholder files and a cloud drive of our own. | `windows/cloud_drive.c`, job `windows-cloud-files` |
+
+A command without a window, such as `export`, waits for the drive as long
+as it takes. A note named on the command line does too, before the window
+opens. A reading page on a network drive doesn't notice what another
+computer writes until the note is opened, edited or saved again.
+
+During a save these names exist beside a note: `simplemd-conflict-*` (the
+new text, for a few milliseconds), `simplemd-old-*` (the old text, only
+without a swap), `.simplemd-*` (hidden, for new notes and for clearing
+up). None ends in `.md`, so no list, search or Open Quickly shows them,
+on this computer or another one. If a drive goes away in the middle, one
+can stay. On Mac and Linux the next save clears a copy of our own text
+that the app itself left behind. A copy of any other version always stays.
+
 ## Repeating the checks
 
 Run from `blood/` with Blood 0.0.23 (`BLOOD_LINUX_SHA256`
@@ -186,6 +211,10 @@ Run from `blood/` with Blood 0.0.23 (`BLOOD_LINUX_SHA256`
 - Linux full tests & saving proofs: `./linux/tests`, `./linux/package`,
   `./linux/check_fsync_order.sh`, `./linux/check_acl_clamp.sh`,
   `./linux/saving-proofs 2000 <exe>`
+- Drives that fail and file shares: `python3 linux/drives.py <exe>` (needs
+  FUSE 3), `app/proof/share_notes.py` and `app/proof/cloud_notes.py`. The
+  jobs `linux-drives`, `macos-drives` and `windows-cloud-files` in
+  `blood.yml` show how to set them up.
 - Windows cross-build & saving proofs: `./windows/emit-app && ./windows/build && ./windows/package build/simplemd.exe`,
   `./windows/store-tests store session bench`, and on Windows NTFS:
   `store_native_test.exe`, `test_exclusive_publish.py`,

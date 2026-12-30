@@ -1,0 +1,124 @@
+/// Drives of a file server or a cloud program, on the real disk.
+namespace store
+
+/// The time of the note is another one at every second look, or for two looks in a row, and `meddle` writes into the note the
+/// moment a save has made its new copy.
+priv layer Share(looks: std.sync.Shared<std.sync.Mutex<u64>>, long: u64, meddle: str): Disk needs { Disk, std.sys.Fs } {
+    fn track(file: File) -> i32 fails { Problem } { Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { Problem } { Disk.locate(fd)? }
+    fn elsewhere(file: File) -> bool { Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem } { Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { Problem } { Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { Problem } { Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { Problem } { Disk.claim(path)? }
+    fn nonce() -> u64 { Disk.nonce() }
+    fn create(path: str) -> i32 fails { Problem } {
+        if meddle != "" { std.sys.write_text("${folder(path)}/note.md",meddle) catch { _ => fail .Io } }
+        Disk.create(path)?
+    }
+    fn encrypt(fd: i32, like: str) fails { Problem } { Disk.encrypt(fd,like)? }
+    fn write(fd: i32, data: [u8]) fails { Problem } { Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { Problem } { Disk.flush(fd)? }
+    fn close(fd: i32) fails { Problem } { Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } { Disk.publish(a,b,operation)? }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { Disk.remove_version(path,expected)? }
+    fn remove(path: str) fails { Problem } { Disk.remove(path)? }
+    fn sync(dir: str) fails { Problem } { Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } {
+        let file = Disk.read(path,follow,limit)?
+        let look = std.sync.Shared.with_mutex(looks) { mut n => n += 1; n }
+        file.id.mode = file.id.mode | SHARE
+        if (look/long) % 2 == 0 { file.id.modified_ns += 1_000_000; file.id.changed_ns += 1_000_000 }
+        move file
+    }
+}
+
+test "a share that reports two times for one note takes a save, and never over other words" {
+    if std.os.target_os() != 0u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        for (other, look, long) in [("",0u64,1u64),("",1,1),("",0,2),("",1,2),("same size!",0,1),("same size!",1,1),("same size!",0,2),("same size!",1,2)] {
+            let td = std.r#test.TempDir.with_prefix("share")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"note words")?
+            let doc = text.Document.open(std.bytes.of_str("my words"),text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            let looks = std.sync.Shared.new_mutex(look)
+            defer std.sync.Shared.release_mutex(move looks)
+            provide { Share(looks,long,other) } {
+                let base = open(path)?
+                let done = try save(base,shot)
+                if other == "" { assert done is .Ok(_) } else { assert done is .Err(.Conflict(_)) }
+            }
+            assert std.sys.Fs.read_text(path)? == if other == "" { "my words" } else { other }
+            assert std.sys.Fs.list(root)?.len() == 1
+        }
+    }
+}
+
+/// The drive does the work and its answer gets lost, for one kind of step. Another program can have
+/// replaced the note just before.
+priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
+    fn track(file: File) -> i32 fails { Problem } { Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { Problem } { Disk.locate(fd)? }
+    fn elsewhere(file: File) -> bool { Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem } { Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { Problem } { Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { Problem } { Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { Problem } { Disk.claim(path)? }
+    fn nonce() -> u64 { Disk.nonce() }
+    fn create(path: str) -> i32 fails { Problem } { Disk.create(path)? }
+    fn encrypt(fd: i32, like: str) fails { Problem } { Disk.encrypt(fd,like)? }
+    fn write(fd: i32, data: [u8]) fails { Problem } { Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } { Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { Problem } { Disk.flush(fd)? }
+    fn close(fd: i32) fails { Problem } { Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: Publish) fails { Problem } {
+        let swap = operation is .Swap
+        if swap && step == 1 { fail .Unsupported }
+        let now = if step == 0 { swap } else { a.ends_with("note.md") }
+        if now && other != "" { std.sys.write_text(if swap { b } else { a },other) catch { _ => fail .Io } }
+        Disk.publish(a,b,operation)?
+        if now { fail .Io }
+    }
+    fn remove_version(path: str, expected: Identity) fails { Problem } { Disk.remove_version(path,expected)? }
+    fn remove(path: str) fails { Problem } { Disk.remove(path)? }
+    fn sync(dir: str) fails { Problem } { Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { Problem } { Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> File fails { Problem } { Disk.read(path,follow,limit)? }
+}
+
+test "a drive that does the work and loses its answer loses no words" {
+    if std.os.target_os() == 2u8 { return }
+    provide { std.sys.Host, Native, Mac } {
+        for (step, other) in [(0u32,""),(0,"their words"),(1,""),(1,"their words")] {
+            let td = std.r#test.TempDir.with_prefix("answer")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"note words")?
+            let doc = text.Document.open(std.bytes.of_str("my words"),text.Options {})?
+            defer doc.close()
+            let shot = doc.snapshot()
+            defer shot.close()
+            provide { LostAnswer(step,other) } {
+                let base = open(path)?
+                let done = try save(base,shot)
+                assert (done is .Ok(_)) == (step == 0 && other == "")
+            }
+            let all = ""
+            for entry in std.sys.Fs.list(root)? { all.push("${std.sys.Fs.read_text("$root/${entry.name}")?}|") }
+            if step == 0 && other == "" { assert all == "my words|" }
+            // Nobody else wrote, so the note has its name and its words again.
+            else if other == "" { assert std.sys.Fs.read_text(path)? == "note words" && all == "note words|" }
+            else { assert all.contains(other) }
+        }
+    }
+}

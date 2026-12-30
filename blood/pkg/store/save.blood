@@ -159,7 +159,12 @@ priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem
 priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool) needs { Disk } fails { Problem } {
     let dir = folder(base.resolved)
     let old = child_path(dir, "simplemd-old-${Disk.nonce()}")
-    Disk.publish(base.resolved, old, .Exclusive) catch { e => { Disk.remove(tmp)?; fail e } }
+    Disk.publish(base.resolved, old, .Exclusive) catch { e => {
+        // Done, but the answer got lost. The note gets its name back.
+        if matches(old, base.bytes, base.id) { let _ = try Disk.publish(old, base.resolved, .Exclusive) }
+        Disk.remove(tmp)?
+        fail e
+    } }
     if !matches(old, base.bytes, base.id) { put_back(old, base.resolved, tmp)? }
     // Fails if someone took the name or the disk is failing.
     Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => put_back(old, base.resolved, tmp)? }
@@ -183,8 +188,21 @@ priv fn same_path(a: str, b: str) -> bool {
     norm_win_path(a) == norm_win_path(b)
 }
 
+/// The file is on a Samba share, which can report two times in turn for one unchanged file. Set by
+/// smd_reader in linux.c. All its words are compared anyway.
+priv const SHARE: u64 = 0x20000
+
+priv fn same_version(now: Identity, base: Identity) -> bool {
+    if now == base { return true }
+    if (now.mode & SHARE) == 0 { return false }
+    let settled = now.clone()
+    settled.modified_ns = base.modified_ns
+    settled.changed_ns = base.changed_ns
+    settled == base
+}
+
 priv fn unchanged(now: File, base: File) -> bool {
-    same_path(now.resolved, base.resolved) && now.id == base.id && now.bytes == base.bytes
+    same_path(now.resolved, base.resolved) && same_version(now.id, base.id) && now.bytes == base.bytes
 }
 
 priv fn same_payload(now: File, data: Vec<u8>, expected: Identity) -> bool {
@@ -272,7 +290,12 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
             step_in(tmp, base, data, staged.id, mut placed) catch { e => fail gone(e, dir_lock) }
             return notice
         }
-        e => { Disk.remove(tmp)?; fail e }
+        e => {
+            // The answer of a drive can get lost after the work was done. Then another version is
+            // at tmp now, and it goes through the same checks as after any swap.
+            let aside = Disk.read(tmp, false, LIMIT) catch { _ => { let _ = try Disk.remove_version(tmp, staged.id); fail e } }
+            if same_payload(aside, data, staged.id) { Disk.remove(tmp)?; fail e }
+        }
     }
     if !matches(tmp, base.bytes, base.id) {
         rollback(tmp, base.resolved, data, staged.id)?

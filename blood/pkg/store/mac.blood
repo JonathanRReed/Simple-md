@@ -1,6 +1,8 @@
 namespace store
 
 pub shareable extern service Native {
+    /// Call this on the window's own thread. From then on it does not wait long for a file.
+    fn window() = "smd_window"
     fn locate(fd: i32, mut target: [u8]) -> i32 = "smd_locate"
     fn elsewhere(path: [u8], id: Identity) -> i32 = "smd_elsewhere"
     fn reserve(dir: [u8], bytes: u64, replacing: i32) -> i32 = "smd_reserve"
@@ -43,6 +45,7 @@ priv fn checked(n: i32) -> i32 fails { Problem } {
         10 => fail .CrossDevice
         11 => fail .DraftLimit
         12 => fail .NotEncrypted
+        13 => fail .Silent
         _ => fail .Io
     }
 }
