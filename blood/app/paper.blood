@@ -71,7 +71,7 @@ priv fn paper_chart(block: Option<page.Laid>,theme: page.Theme,width: f32,height
     .Some(PaperChart { width:size.w*scale,height:size.h*scale,top,image:move image })
 }
 
-fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name: str, imports: Vec<page.Include>, web: Vec<page.WebPicture> = []) -> Vec<u8> needs { Mac, page.Shaper } {
+fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name: str, imports: Vec<page.Include>, web: Vec<page.WebPicture> = [], prefs:Preferences=Preferences {}) -> Vec<u8> needs { Mac, page.Shaper } {
     let country: [u8;2] = [0;2]
     let n_region = Mac.country(mut country)
     let letter = uses_letter(size,std.text.from_utf8_lossy(country[0..n_region]))
@@ -85,6 +85,13 @@ fn make_pdf(tree: markdown.Tree, now: text.Content, folder: str, size: u32, name
     let width = w - 86.4
     let height = h - 86.4
     let p = page.paper(tree,now,folder,width,height)
+    let metrics=prefs.reading(page.Theme.make(false,0.75))
+    p.theme.size=metrics.size
+    p.theme.line=metrics.line
+    p.theme.code_size=metrics.code_size
+    p.theme.code_line=metrics.code_line
+    if prefs.width!=58 || prefs.fractions[1]!=0 { p.room.width=std.num.min(width,metrics.measure) }
+    if prefs.code_width!=100 || prefs.fractions[5]!=0 { p.theme.code_measure=std.num.min(width,metrics.code_measure) }
     p.room.web=web.clone()
     p.facts.fill(imports)
     let anchors: Map<str,bool> = Map.new()
@@ -169,6 +176,7 @@ struct Output {
     path: str
     title: str
     size: u32
+    prefs: Preferences = Preferences {}
     source: Vec<u8>
     imports: Vec<page.Include>
     web: Vec<page.WebPicture>
@@ -181,7 +189,7 @@ fn Pane.request_output(mut p: Pane, o: Office, papers: Vec<Paper>, tag: i32) nee
     let i=paper_of(papers,p.id) ?? { return }
     let now=papers[i].content()
     p.output_job=.Some(Output { pane:p.id, tag, path:p.path.clone(), title:p.summary.title_of(name_of(p.path)),
-        size:o.settings.prefs.paper, source:now.bytes(0,now.len()), imports:p.page.facts.includes(),
+        size:o.settings.prefs.paper, prefs:o.settings.prefs, source:now.bytes(0,now.len()), imports:p.page.facts.includes(),
         web:p.page.room.web.clone(), remote:o.settings.prefs.remote })
 }
 
@@ -223,8 +231,8 @@ priv fn Output.export_once(mut job: Output, mut p: Pane, o: Office, tree: markdo
         let _=Mac.progress(3)
         return "Pictures took longer than 2 seconds to load."
     }
-    let bytes=if tag==HTML { make_html(tree,now,folder_of(job.path),job.imports,job.web) }
-        else { make_pdf(tree,now,folder_of(job.path),job.size,name_of(job.path),job.imports,job.web) }
+    let bytes=if tag==HTML { make_html(tree,now,folder_of(job.path),job.imports,job.web,job.prefs) }
+        else { make_pdf(tree,now,folder_of(job.path),job.size,name_of(job.path),job.imports,job.web,job.prefs) }
     let finish=Mac.progress(3)
     if finish==2 { return "Pictures took longer than 2 seconds to load." }
     if finish!=0 { return "Preparing the document took longer than 15 seconds." }
@@ -275,9 +283,10 @@ fn output_bytes(file: str, out: str, html: bool, plain: bool, move bytes: Vec<u8
     defer tree.close()
     let p = page.paper(tree,doc.text(),folder_of(file),520.0,700.0)
     resolve_imports(mut p,file)
-    let data = if html { make_html(tree,doc.text(),folder_of(file),p.facts.includes()) } else {
+    let prefs=export_preferences()
+    let data = if html { make_html(tree,doc.text(),folder_of(file),p.facts.includes(),[],prefs) } else {
         if plain { std.sys.Stdio.write_out(p.plain(tree,doc.text(),0,p.index.bytes))? }
-        make_pdf(tree,doc.text(),folder_of(file),export_size(),name_of(file),p.facts.includes())
+        make_pdf(tree,doc.text(),folder_of(file),prefs.paper,name_of(file),p.facts.includes(),[],prefs)
     }
     if data.is_empty() { return 3 }
     create_output(out,data) catch { e => { std.sys.Stdio.eprintln(session.reason(e)); return 4 } }

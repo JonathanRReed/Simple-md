@@ -9,6 +9,9 @@ struct Preferences {
     light: u32 = 0
     dark: u32 = 0
     github: bool = false
+    // Whole values also feed the native menu. Keep the signed remainder
+    // separately so 19.5 can still select the nearest whole menu size.
+    fractions: [i32;6] = [0;6]
     reading_size: u32 = 19
     reading_font: FontName = FontName {}
     writing_font: FontName = FontName {}
@@ -134,6 +137,35 @@ priv fn rounded_value(raw: str, low: u64, high: u64) -> u64 {
     if n>=low.to_f64() && n<=high.to_f64() { (n+0.5).to_u64() } else { 0 }
 }
 
+// A native stepper sends its offset above the minimum. Leave whole
+// offsets alone for older controls. Fractional offsets use five places.
+const METRIC_SCALE:u32=100000
+const FRACTIONAL:u32=1000000000
+
+fn Preferences.metric(p:Preferences,i:u64,whole:u32) -> f32 {
+    whole.to_f32()+p.fractions[i].to_f32()/100000.0
+}
+
+fn Preferences.step_value(p:Preferences,i:u64,offset:u32) -> u32 {
+    if p.fractions[i]==0 { return offset }
+    (FRACTIONAL.to_i32()+offset.to_i32()*100000+p.fractions[i]).to_u32()
+}
+
+fn Preferences.metric_text(p:Preferences,i:u64,whole:u32) -> str {
+    if p.fractions[i]==0 { return "$whole" }
+    let n=(whole.to_i32()*100000+p.fractions[i]).to_u32()
+    let tail="${METRIC_SCALE+n%METRIC_SCALE}"
+    let end=tail.len()
+    while end>1 && tail.byte(end-1)==48 { end-=1 }
+    "${n/METRIC_SCALE}.${tail[1..end]}"
+}
+
+fn Preferences.set_metric(mut p:Preferences,i:u64,n:u32) -> u32 {
+    let whole=(n+50000)/METRIC_SCALE
+    p.fractions[i]=n.to_i32()-(whole*METRIC_SCALE).to_i32()
+    whole
+}
+
 priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
     let value = if raw.starts_with("\"") {
         let text: Option<str> = try std.json.decode_bytes<str>(std.bytes.of_str(raw))
@@ -157,11 +189,11 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
             p.github = v == "github"
         }
         "reading_size" | "reading-font-size" | "writing-font-size" | "code-font-size" => {
-            let n = rounded_value(raw,10,40)
-            if n < 10 || n > 40 { return "Expected a number between 10 and 40." }
-            if key=="writing-font-size" { p.writing_size=n.to_u32() }
-            else if key=="code-font-size" { p.code_size=n.to_u32() }
-            else { p.reading_size=n.to_u32() }
+            let n = decimal(raw) ?? 0.0
+            if !(n>=10.0 && n<=40.0) { return "Expected a number between 10 and 40." }
+            if key=="writing-font-size" { p.writing_size=p.set_metric(2,(n*100000.0+0.5).to_u32()) }
+            else if key=="code-font-size" { p.code_size=p.set_metric(4,(n*100000.0+0.5).to_u32()) }
+            else { p.reading_size=p.set_metric(0,(n*100000.0+0.5).to_u32()) }
         }
         "reading-font-family" | "writing-font-family" | "code-font-family" => {
             let field=if key=="reading-font-family" { 10 } else if key=="writing-font-family" { 18 } else { 19 }
@@ -177,11 +209,11 @@ priv fn Preferences.assign(mut p: Preferences, key: str, raw: str) -> str {
         }
         "content-width" | "writing-content-width" | "code-content-width" => {
             let max=if key=="code-content-width" { 200u64 } else { 160u64 }
-            let n = rounded_value(raw,40,max)
-            if n<40 || n>max { return "Expected a width between 40 and $max." }
-            if key=="writing-content-width" { p.writing_width=n.to_u32() }
-            else if key=="code-content-width" { p.code_width=n.to_u32() }
-            else { p.width=n.to_u32() }
+            let n = decimal(raw) ?? 0.0
+            if !(n>=40.0 && n<=max.to_f64()) { return "Expected a width between 40 and $max." }
+            if key=="writing-content-width" { p.writing_width=p.set_metric(3,(n*100000.0+0.5).to_u32()) }
+            else if key=="code-content-width" { p.code_width=p.set_metric(5,(n*100000.0+0.5).to_u32()) }
+            else { p.width=p.set_metric(1,(n*100000.0+0.5).to_u32()) }
         }
         "open-in" => {
             if v != "tab" && v != "window" { return "Expected tab or window." }
@@ -253,20 +285,20 @@ priv fn Preferences.value(p: Preferences, key: str) -> str {
         "paper-size" => PAPER_SIZES[p.paper.to_u64()].clone()
         "reading-style" => if p.github { "github" } else { "editorial" }
         "github_style" => "${p.github}"
-        "reading-font-size" | "reading_size" => "${p.reading_size}"
+        "reading-font-size" | "reading_size" => p.metric_text(0,p.reading_size)
         "source-wrap" | "wrap" => "${p.wrap}"
         "source-line-numbers" | "line_numbers" => "${p.numbers}"
         "writing-font-family" => p.writing_font.config(FONTS[p.writing_face.to_u64()])
-        "writing-font-size" => "${p.writing_size}"
+        "writing-font-size" => p.metric_text(2,p.writing_size)
         "writing-line-height" => "${p.writing_height/100}.${p.writing_height/10%10}${p.writing_height%10}"
-        "writing-content-width" => "${p.writing_width}"
+        "writing-content-width" => p.metric_text(3,p.writing_width)
         "code-font-family" => p.code_font.config(MONO[p.code_face.to_u64()])
-        "code-font-size" => "${p.code_size}"
+        "code-font-size" => p.metric_text(4,p.code_size)
         "code-line-height" => "${p.code_height/100}.${p.code_height/10%10}${p.code_height%10}"
-        "code-content-width" => "${p.code_width}"
+        "code-content-width" => p.metric_text(5,p.code_width)
         "reading-font-family" => p.reading_font.config(FONTS[p.face.to_u64()])
         "reading-line-height" => "${p.height/100}.${p.height/10%10}${p.height%10}"
-        "content-width" => "${p.width}"
+        "content-width" => p.metric_text(1,p.width)
         "open-in" => if p.window { "window" } else { "tab" }
         "outline-rail" => "${p.rail}"
         "outline-rail-levels" => "${p.levels}"
@@ -374,7 +406,7 @@ fn patch_config(source: str, before: Preferences, after: Preferences, fresh: boo
     if fresh {
         out.push("# SimpleMD Blood\n")
         // Older Blood builds read these names. Keep their defaults before the new keys.
-        out.push("palette = ${after.light}\nline_numbers = ${after.numbers}\nreading_size = ${after.reading_size}\n")
+        out.push("palette = ${after.light}\nline_numbers = ${after.numbers}\nreading_size = ${after.metric_text(0,after.reading_size)}\n")
     }
     for key in KEYS {
         let value = after.value(key)

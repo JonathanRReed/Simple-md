@@ -1578,8 +1578,10 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         }
         BIG_TEXT | SMALL_TEXT => {
             if d.office.settings.prefs.github { return }
-            let size = d.office.settings.prefs.reading_size
-            d.office.settings.prefs.reading_size = std.num.clamp(if tag == BIG_TEXT { size+2 } else { size-2 },10,40)
+            let p=d.office.settings.prefs
+            let size=p.reading_size.to_i32()*100000+p.fractions[0]
+            let next=std.num.clamp(if tag==BIG_TEXT { size+200000 } else { size-200000 },1000000,4000000)
+            d.office.settings.prefs.select(4,(FRACTIONAL+next.to_u32()-1000000).to_u64())
             return
         }
         SYSTEM | LIGHT | DARK => {

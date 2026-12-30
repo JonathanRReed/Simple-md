@@ -103,7 +103,8 @@ static void paint_settings(PanelDraw *d,SettingsPanel *p,SettingsLayout l,const 
         char number[32];
         const char *value=v>=0 && v<6?o->values[v]:NULL;
         if (o->max) {
-            snprintf(number,sizeof number,"%d%s",v+o->base,o->suffix);
+            double offset=v>=1000000000?(v-1000000000)/100000.:v;
+            snprintf(number,sizeof number,"%.8g%s",offset+o->base,o->suffix);
             value=number;
         } else if (font>=0 && panel_font(font)) value=panel_font(font);
         panel_box(d,right-188,top,188,28,6,track);

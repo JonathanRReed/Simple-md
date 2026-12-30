@@ -99,7 +99,14 @@ static void move_setting(SettingsPanel *p, int step, const uint32_t *values, uns
     p->cursor=0;
 }
 static int next_setting(const Setting *o,int value,int dir) {
-    if (o->max) return value+dir<0?0:value+dir>o->max?o->max:value+dir;
+    if (o->max) {
+        if (value>=1000000000) {
+            int next=value+dir*100000;
+            return next<1000000000?0:next>1000000000+o->max*100000?o->max:next;
+        }
+        if (o->field==11 || o->field==24 || o->field==27) dir*=5;
+        return value+dir<0?0:value+dir>o->max?o->max:value+dir;
+    }
     int count=0;
     while (count<6 && o->values[count]) count++;
     return (value+count+dir)%count;

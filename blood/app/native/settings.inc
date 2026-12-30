@@ -1,15 +1,19 @@
 // The indices match Settings.show. Tests exercise the same controls and actions.
+static double stepOffset(NSInteger value) {
+    return value>=1000000000 ? (value-1000000000)/100000. : value;
+}
 static NSInteger settingValue(NSControl *c) {
     if ([c isKindOfClass:NSPopUpButton.class]) return ((NSPopUpButton *)c).indexOfSelectedItem;
     if ([c isKindOfClass:NSSegmentedControl.class]) return ((NSSegmentedControl *)c).selectedSegment;
     if ([c isKindOfClass:NSSwitch.class]) return ((NSSwitch *)c).state;
+    if (c.doubleValue!=c.integerValue) return 1000000000+llround(c.doubleValue*100000.);
     return c.integerValue;
 }
 static void setSetting(NSControl *c, NSInteger value) {
     if ([c isKindOfClass:NSPopUpButton.class]) [(NSPopUpButton *)c selectItemAtIndex:value];
     else if ([c isKindOfClass:NSSegmentedControl.class]) ((NSSegmentedControl *)c).selectedSegment=value;
     else if ([c isKindOfClass:NSSwitch.class]) ((NSSwitch *)c).state=value;
-    else c.integerValue=value;
+    else c.doubleValue=stepOffset(value);
 }
 
 @interface SmTopClip : NSClipView
@@ -528,20 +532,20 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         p.sections.needsDisplay=YES;
         p.window.backgroundColor=tabColor(theme[0]);
         p.notice.textColor=tabColor(theme[1]);
-        p.values[@4].stringValue=[NSString stringWithFormat:@"%u px",10+v[4]];
+        p.values[@4].stringValue=[NSString stringWithFormat:@"%.8g px",10+stepOffset(v[4])];
         p.values[@11].stringValue=[NSString stringWithFormat:@"%.2f",1+v[11]/100.];
-        p.values[@12].stringValue=[NSString stringWithFormat:@"%u characters",40+v[12]];
-        for (NSNumber *key in @[@22,@25]) p.values[key].stringValue=[NSString stringWithFormat:@"%u px",10+v[key.integerValue]];
+        p.values[@12].stringValue=[NSString stringWithFormat:@"%.8g characters",40+stepOffset(v[12])];
+        for (NSNumber *key in @[@22,@25]) p.values[key].stringValue=[NSString stringWithFormat:@"%.8g px",10+stepOffset(v[key.integerValue])];
         for (NSNumber *key in @[@23,@26]) p.values[key].stringValue=[NSString stringWithFormat:@"%.2f",1+v[key.integerValue]/100.];
-        for (NSNumber *key in @[@24,@27]) p.values[key].stringValue=[NSString stringWithFormat:@"%u characters",40+v[key.integerValue]];
+        for (NSNumber *key in @[@24,@27]) p.values[key].stringValue=[NSString stringWithFormat:@"%.8g characters",40+stepOffset(v[key.integerValue])];
         p.values[@28].stringValue=[NSString stringWithFormat:@"%u",1+v[28]];
-        CGFloat size=v[3] ? 16 : 10+v[4];
+        CGFloat size=v[3] ? 16 : 10+stepOffset(v[4]);
         CGFloat pitch=size*(v[3] ? 1.5 : 1+v[11]/100.);
         NSString *face=((NSPopUpButton *)p.fields[10]).titleOfSelectedItem;
         NSFont *font=(!v[3] ? [NSFont fontWithName:face size:size] : nil) ?: [NSFont systemFontOfSize:size];
         NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
         style.minimumLineHeight=style.maximumLineHeight=pitch;
-        p.sample.preferredMaxLayoutWidth=v[3] ? 472 : MIN(472, (40+v[12])*size*.36);
+        p.sample.preferredMaxLayoutWidth=v[3] ? 472 : MIN(472, (40+stepOffset(v[12]))*size*.36);
         p.sample.attributedStringValue=[[NSAttributedString alloc] initWithString:@"We crossed the footbridge at dawn. Across the lake, the first ferry pulled away from the pier."
             attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:tabColor(theme[1]),NSParagraphStyleAttributeName:style}];
         [p fitControls];

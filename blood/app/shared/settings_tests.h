@@ -12,6 +12,9 @@ static void check_panel_layout(void) {
     p.section=2;
     int count=setting_rows(2,rows,0);
     assert(count==12);
+    assert(next_setting(rows[1],1000850000,1)==1000950000);
+    assert(next_setting(rows[3],1000050000,-1)==0);
+    for (int i=2;i<12;i+=4) assert(next_setting(rows[i],68,1)==73);
     for (int height=260;height<=700;height++) {
         p.cursor=0;
         int visited=0;

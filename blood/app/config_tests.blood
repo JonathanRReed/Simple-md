@@ -218,3 +218,25 @@ test "config reports every invalid line with its line number and keeps one paper
     assert paper_keys == 1 && has_paper
     assert image_keys == 2 && has_image_folder && has_remote_images
 }
+
+test "fractional type and columns survive a preference write and reach the reader and editor" {
+    let c=parse_config("reading-font-size=18.5\ncontent-width=72.5\nwriting-font-size=17.5\nwriting-content-width=61.25\ncode-font-size=13.5\ncode-content-width=70.5")
+    assert c.problems==0
+    let saved=patch_config("",Preferences {},c.prefs,false)
+    assert saved.contains("18.5") && saved.contains("72.5") && saved.contains("61.25")
+    let p=parse_config(saved).prefs
+    assert p==c.prefs
+    let stepped=p
+    stepped.select(4,1000950000)
+    stepped.select(12,1003350000)
+    let updated=patch_config(saved,p,stepped,false)
+    assert updated.contains("19.5") && updated.contains("73.5") && parse_config(updated).prefs==stepped
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let t=p.reading(page.Theme.styled(false,1.0,page.Appearance {reading_size:p.reading_size}))
+        assert t.size==18.5 && t.measure==18.5*0.5*72.5 && t.code_size==13.5 && t.code_measure==13.5*0.5*70.5
+        let w=t.for_writing()
+        assert w.size==17.5 && w.measure==17.5*0.5*61.25 && w.source_size()==17.5*0.85
+    }
+}

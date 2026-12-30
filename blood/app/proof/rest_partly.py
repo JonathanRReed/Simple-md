@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     base_png = drive_shot("reading-font-size = 19\nreading-line-height = 1.68\ncontent-width = 58\n", "base", ["typography 19 1"])
     frac_lh = drive_shot("reading-font-size = 19\nreading-line-height = 1.73\ncontent-width = 58\n", "frac_lh", ["typography 19 1"])
-    frac_sz = drive_shot("reading-font-size = 19.5\nreading-line-height = 1.73\ncontent-width = 62.5\n", "frac_sz", ["typography 20 1"])
+    frac_sz = drive_shot("reading-font-size = 19.5\nreading-line-height = 1.73\ncontent-width = 62.5\n", "frac_sz", ["typography 19.5 1"])
     assert base_png != frac_lh, "Fractional reading-line-height (1.73 vs 1.68) must visibly affect rendered layout"
     assert frac_lh != frac_sz, "Fractional reading-font-size/content-width must visibly affect rendered layout"
     drive_shot("outline-rail-levels = 3.5\nsidebar-width = 250.7\n", "chk")

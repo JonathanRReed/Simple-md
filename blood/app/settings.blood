@@ -71,11 +71,11 @@ fn profile_path() -> str needs { std.sys.Env, Mac } {
 }
 
 // Export uses the same schema without starting a watch or creating a profile.
-fn export_size() -> u32 needs { std.sys.Env, std.sys.Fs, Mac } {
+fn export_preferences() -> Preferences needs { std.sys.Env, std.sys.Fs, Mac } {
     let dir = profile_path()
     let file = config_path("$dir/config")
-    if file == "" { return 0 }
-    parse_config(file_text(file)).prefs.paper
+    if file == "" { return Preferences {} }
+    parse_config(file_text(file)).prefs
 }
 
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
@@ -355,18 +355,19 @@ fn Preferences.reading(p: Preferences, move t: page.Theme) -> page.Theme needs {
     t.custom_writing=p.writing_font.name()
     t.custom_code=p.code_font.name()
     t.writing_face=if p.writing_face>=2 { p.writing_face+1 } else { p.writing_face }
-    t.writing_size=p.writing_size
+    t.writing_size=p.metric(2,p.writing_size)
     t.writing_height=p.writing_height
-    t.writing_width=p.writing_width
+    t.writing_width=p.metric(3,p.writing_width)
     t.code_face=p.code_face
-    t.code_size=p.code_size.to_f32()*t.zoom
+    t.code_size=p.metric(4,p.code_size)*t.zoom
     t.code_line=t.code_size*(p.code_height.to_f32()/100.0)
-    t.code_measure=page.Shaper.font(t.code_name(),t.code_size,400,page.CODE_FONT).zero*p.code_width.to_f32()
+    t.code_measure=page.Shaper.font(t.code_name(),t.code_size,400,page.CODE_FONT).zero*p.metric(5,p.code_width)
     if !t.github {
         t.reading_face = if p.face >= 2 { p.face+1 } else { p.face }
+        t.size=p.metric(0,p.reading_size)*t.zoom
         t.line = t.size * (p.height.to_f32()/100.0)
-        if t.custom!="" || p.face != 0 || p.width != 58 {
-            t.measure = page.Shaper.font(t.prose_name(),t.size,400,0).zero * p.width.to_f32()
+        if t.custom!="" || p.face != 0 || p.width != 58 || p.fractions[0]!=0 || p.fractions[1]!=0 {
+            t.measure = page.Shaper.font(t.prose_name(),t.size,400,0).zero * p.metric(1,p.width)
         }
     }
     t
@@ -503,21 +504,23 @@ fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let p = s.prefs
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
     let shown_issue = if s.details != "" { s.details.clone() } else { s.issue.clone() }
-    Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.reading_size-10,
+    Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.step_value(0,p.reading_size-10),
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
-        p.face,p.height-100,p.width-40,toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar),
-        p.writing_size-10,p.writing_height-100,p.writing_width-40,p.code_size-10,p.code_height-100,p.code_width-40,p.levels-1,toggle(p.tab_side)],page.swatches(),shown_issue,names,"${s.dir}/config",s.section,
+        p.face,p.height-100,p.step_value(1,p.width-40),toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar),
+        p.step_value(2,p.writing_size-10),p.writing_height-100,p.step_value(3,p.writing_width-40),p.step_value(4,p.code_size-10),p.code_height-100,p.step_value(5,p.code_width-40),p.levels-1,toggle(p.tab_side)],page.swatches(),shown_issue,names,"${s.dir}/config",s.section,
         if p.motion { MOVE_MS.to_u32() } else { 0 })
 }
 
 fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
+    if option>1016000000 { return }
     let n = option.to_u32()
+    let offset=if n>=FRACTIONAL { n-FRACTIONAL } else if n<=160 { n*METRIC_SCALE } else { std.u32.MAX }
     match field {
         0 => if n < 3 { p.theme = n }
         1 => if n < 4 { p.light = n }
         2 => if n < 4 { p.dark = n }
         3 => p.github = n == 1
-        4 => if !p.github && n <= 30 { p.reading_size = n+10 }
+        4 => if !p.github && offset<=30*METRIC_SCALE { p.reading_size=p.set_metric(0,offset+10*METRIC_SCALE) }
         5 => p.wrap = n == 1
         6 => p.numbers = n == 1
         7 => p.spelling = n == 1
@@ -525,19 +528,19 @@ fn Preferences.select(mut p: Preferences, field: i32, option: u64) {
         9 => if n < 3 { p.paper = n }
         10 => if !p.github && n < 5 { p.face = n; p.reading_font=FontName {} }
         11 => if !p.github && n <= 150 { p.height = n+100 }
-        12 => if !p.github && n <= 120 { p.width = n+40 }
+        12 => if !p.github && offset<=120*METRIC_SCALE { p.width=p.set_metric(1,offset+40*METRIC_SCALE) }
         13 => p.window = n == 1
         14 => p.folders = n == 1
         15 => p.autosave = n == 1
         17 => p.keep_info = n == 1
         21 => p.remote = n == 1
         22 => p.menu_bar = n == 1
-        23 => if n<=30 { p.writing_size=n+10 }
+        23 => if offset<=30*METRIC_SCALE { p.writing_size=p.set_metric(2,offset+10*METRIC_SCALE) }
         24 => if n<=150 { p.writing_height=n+100 }
-        25 => if n<=120 { p.writing_width=n+40 }
-        26 => if n<=30 { p.code_size=n+10 }
+        25 => if offset<=120*METRIC_SCALE { p.writing_width=p.set_metric(3,offset+40*METRIC_SCALE) }
+        26 => if offset<=30*METRIC_SCALE { p.code_size=p.set_metric(4,offset+10*METRIC_SCALE) }
         27 => if n<=150 { p.code_height=n+100 }
-        28 => if n<=160 { p.code_width=n+40 }
+        28 => if offset<=160*METRIC_SCALE { p.code_width=p.set_metric(5,offset+40*METRIC_SCALE) }
         29 => if n<=5 { p.levels=n+1 }
         30 => if n<2 { p.tab_side=n==1; p.tab_collapsed=false }
         16 => p.everywhere = n == 1

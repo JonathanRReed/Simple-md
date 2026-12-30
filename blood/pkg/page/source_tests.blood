@@ -186,9 +186,9 @@ test "Source uses writing metrics and scrolls unwrapped text to the caret" {
         let s=Source.new()
         defer s.clear()
         let t=Theme.make(false,1.0)
-        t.writing_size=20
+        t.writing_size=20.0
         t.writing_height=150
-        t.writing_width=40
+        t.writing_width=40.0
         s.numbers=true
         s.layout(tree,doc.text(),t,1000.0,700.0,0,true)
         assert s.pitch==25.5 && s.rows.len()>1
