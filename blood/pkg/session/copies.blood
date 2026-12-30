@@ -4,7 +4,7 @@ namespace session
 /// whose file is gone, and a stream that is still running. One worker owns these logs and takes
 /// the steps in the order they were sent.
 linear enum Step {
-    Start { key: u64, dir: str, path: str, shot: text.Snapshot }
+    Start { key: u64, dir: str, path: str, like: str, shot: text.Snapshot }
     More { key: u64, at: u64, bytes: Vec<u8> }
     End { key: u64, remove: bool }
 }
@@ -23,8 +23,9 @@ fn Pool.step(p: Pool, move step: Step) {
 }
 
 /// Write the whole text to a new log. It replaces the log this page may already have.
-pub fn Pool.start_copy(p: Pool, key: u64, dir: str, path: str, move shot: text.Snapshot) {
-    p.step(.Start { key, dir: dir.clone(), path: path.clone(), shot: move shot })
+/// `like` is the note if Windows encrypted it, from store.secret.
+pub fn Pool.start_copy(p: Pool, key: u64, dir: str, path: str, move shot: text.Snapshot, like: str = "") {
+    p.step(.Start { key, dir: dir.clone(), path: path.clone(), like: like.clone(), shot: move shot })
 }
 
 /// Add text that arrived at the end.
@@ -55,9 +56,9 @@ pub fn Pool.keep_copies(p: Pool) needs { store.Disk } fails { store.Problem } {
     loop {
         let .Ok(step) = try p.steps.recv() else { break }
         match move step {
-            .Start { key, dir, path, shot } => {
+            .Start { key, dir, path, like, shot } => {
                 defer shot.close()
-                let log = store.begin(dir, path, shot) catch { e => { let _ = p.copied.try_send((key, .Some(e))); continue } }
+                let log = store.begin(dir, path, shot, like) catch { e => { let _ = p.copied.try_send((key, .Some(e))); continue } }
                 // Only now that the new log is on the disk.
                 if move take(mut copies, key) is .Some(old) { let _ = try old.discard() }
                 copies.push_linear(Copy { key, log: move log })

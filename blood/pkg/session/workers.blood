@@ -62,7 +62,7 @@ pub fn Workers.close(move w: Workers) needs { store.Disk } fails { store.Problem
     if failed is .Some(e) { fail e }
 }
 
-linear enum Entry { Edit(store.Record), Checkpoint { shot: text.Snapshot, path: str } }
+linear enum Entry { Edit(store.Record), Checkpoint { shot: text.Snapshot, path: str, like: str } }
 
 fn discard(move item: Entry) {
     match move item { .Checkpoint { shot, .. } => shot.close(), .Edit(_) => {} }
@@ -86,6 +86,7 @@ pub fn Workers.drain(w: Workers) needs { store.Disk } fails { store.Problem } {
     loop {
         let .Ok(first) = try w.records.recv() else { break }
         let name = ""
+        let secret = ""
         let renew: Option<text.Snapshot> = match move first {
             .Edit(r) => {
                 let batch: Vec<store.Record> = [move r]
@@ -94,20 +95,21 @@ pub fn Workers.drain(w: Workers) needs { store.Disk } fails { store.Problem } {
                     let .Ok(item) = w.records.try_recv() else { break .None }
                     match move item {
                         .Edit(more) => batch.push(move more)
-                        .Checkpoint { shot, path } => { name = path; break .Some(move shot) }
+                        .Checkpoint { shot, path, like } => { name = path; secret = like; break .Some(move shot) }
                     }
                 }
-                if !broken { append(mut j, batch, w) catch { e => {
+                // The new log has these edits, and the old one may be plain.
+                if !broken && secret == "" { append(mut j, batch, w) catch { e => {
                     broken = true
                     let _ = w.errors.try_send(.Err(e))
                 } } }
                 move next
             }
-            .Checkpoint { shot, path } => { name = path; .Some(move shot) }
+            .Checkpoint { shot, path, like } => { name = path; secret = like; .Some(move shot) }
         }
         if move renew is .Some(shot) {
             defer shot.close()
-            j.restart(name, shot) catch { e => {
+            j.restart(name, shot, secret) catch { e => {
                 let _ = w.errors.try_send(.Err(e))
                 continue
             } }
@@ -139,9 +141,11 @@ fn Session.journal(mut s: Session, w: Workers, now: u64) -> bool {
             }
         }
     }
+    if s.exposed() { s.record_path(); changed = true }
     if s.log_error is .Some(_) && !s.destination.pending() && now >= s.retry_at {
-        match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
-            .Ok(_) => { s.destination.sent += 1; s.marked = false }
+        s.note_secret()
+        match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone(), like: s.secret.clone() }) {
+            .Ok(_) => { s.destination.sent += 1; s.marked = false; s.covered = s.secret != "" }
             .Err(back) => { reject(move back); s.retry_at = now + s.delay }
         }
         changed = true
@@ -162,8 +166,9 @@ pub fn Session.pending(s: Session, w: Workers) -> u64 {
 /// when a move or Save As did not change the revision number.
 pub fn Session.record_path(mut s: Session) {
     if s.log_error is .Some(_) { return }
-    match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone() }) {
-        .Ok(_) => { s.destination.sent += 1; s.marked = false }
+    s.note_secret()
+    match s.records.try_send(.Checkpoint { shot: s.doc.snapshot(), path: s.path.clone(), like: s.secret.clone() }) {
+        .Ok(_) => { s.destination.sent += 1; s.marked = false; s.covered = s.secret != "" }
         .Err(back) => { reject(move back); s.log_error = .Some(.Io) }
     }
 }
@@ -171,3 +176,20 @@ pub fn Session.record_path(mut s: Session) {
 pub fn Workers.available(w: Workers) -> bool { w.source.load(.Acquire) == 0 }
 
 pub fn Workers.stopped(w: Workers) -> bool { w.ended.load(.Acquire) }
+
+/// Windows encrypts the note, but nobody asked for an encrypted log yet: the person encrypted it while
+/// it was open, or saved these words over an encrypted note. Until then the log gets no more of them.
+fn Session.exposed(s: Session) -> bool {
+    if s.covered || s.log_error is .Some(_) { return false }
+    if s.incoming is .Some(f) { if store.secret(f) != "" { return true } }
+    if s.base is .Some(f) { return store.secret(f) != "" }
+    s.secret != ""
+}
+
+fn Session.note_secret(mut s: Session) {
+    if s.base is .Some(f) { s.secret = store.secret(f) }
+    if s.incoming is .Some(f) {
+        let name = store.secret(f)
+        if name != "" { s.secret = name }
+    }
+}

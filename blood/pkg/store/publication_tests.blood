@@ -38,6 +38,7 @@ priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { 42 }
     fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
     fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
@@ -202,6 +203,7 @@ priv layer BusyRead(state: Shared<std.sync.Mutex<ReadRace>>): Disk needs { Nativ
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { 77 }
     fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
     fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }
@@ -301,6 +303,7 @@ priv layer PreSwapRace(fail_cleanup: bool): Disk needs { Native, std.sys.Fs } {
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { 88 }
     fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
         let notice = provide { Mac } { Disk.metadata(fd, file)? }
@@ -403,6 +406,7 @@ priv layer RefusedLock(err: Problem, modify_before_swap: bool): Disk needs { Nat
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { 91 }
     fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd, data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
         let notice = provide { Mac } { Disk.metadata(fd, file)? }
@@ -683,6 +687,7 @@ priv layer InGaps(state: Shared<std.sync.Mutex<Gaps>>): Disk needs { Native, std
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { provide { Mac } { Disk.nonce() } }
     fn create(path: str) -> i32 fails { Problem } { strike(state); provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { strike(state); provide { Mac } { Disk.write(fd,data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } { strike(state); provide { Mac } { Disk.metadata(fd,file)? } }
     fn flush(fd: i32) fails { Problem } { strike(state); provide { Mac } { Disk.flush(fd)? } }
@@ -764,6 +769,7 @@ priv layer FreeName(other: Other): Disk needs { Native, std.sys.Fs } {
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { 91 }
     fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
         provide { Mac } {
@@ -836,6 +842,7 @@ priv layer HeldNew(held: Shared<std.sync.Mutex<bool>>, writes: bool): Disk needs
     fn claim(_path: str) -> i32 { 0 }
     fn nonce() -> u64 { 42 }
     fn create(path: str) -> i32 fails { Problem } { provide { Mac } { Disk.create(path)? } }
+    fn encrypt(fd: i32, like: str) fails { Problem } { provide { Mac } { Disk.encrypt(fd,like)? } }
     fn write(fd: i32, data: [u8]) fails { Problem } { provide { Mac } { Disk.write(fd,data)? } }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem } { provide { Mac } { Disk.metadata(fd,file)? } }
     fn flush(fd: i32) fails { Problem } { provide { Mac } { Disk.flush(fd)? } }

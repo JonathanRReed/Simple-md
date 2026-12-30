@@ -55,6 +55,10 @@ pub linear struct Session {
     pub join_insert: bool = false
     pub next_cursors: Vec<text.Selection> = []
     pub log_error: Option<store.Problem> = .None
+    // The note's name while Windows encrypts it, else "". Kept while a worker has the file.
+    priv secret: str = ""
+    // The log was made, or asked for, knowing that.
+    priv covered: bool = false
     priv base: Option<store.File>
     pub incoming: Option<store.File> = .None
     priv allowed: bool
@@ -117,9 +121,12 @@ pub fn resume(dir: str, move draft: store.Draft, io: Workers) -> Session
     let path = draft.path.clone()
     let incoming: Option<store.File> = if draft.disk is .Ok(file) { .Some(file.clone()) } else { .None }
     let rescued = draft.rescued
+    let secret = draft.secret()
     let (doc, j) = draft.restart(dir)?
     doc.mark_saved(std.u64.MAX)
     let s = connect(move doc, .None, false, io, move j, path.clone(), path)?
+    s.covered = secret != ""
+    s.secret = secret
     s.incoming = move incoming
     // Without a file nothing was merged into the page.
     s.rescued = rescued && s.incoming is .Some(_)
@@ -131,15 +138,24 @@ priv fn start(dir: str, move doc: text.Document, move base: Option<store.File>, 
     let path = if base is .Some(f) { f.path.clone() } else { "" }
     let shot = doc.snapshot()
     defer shot.close()
-    let j = store.begin(dir, path, shot) catch { e => { doc.close(); fail e } }
+    let secret = if base is .Some(f) { store.secret(f) } else { "" }
+    let j = store.begin(dir, path, shot, secret) catch {
+        // Without a log the note can still be edited and saved. The status says so.
+        store.Problem.NotEncrypted => store.without(dir, shot)
+        e => { doc.close(); fail e }
+    }
     let hint = if path != "" { path.clone() } else { syntax_name }
-    connect(move doc, move base, reading, io, move j, path, hint)?
+    let s = connect(move doc, move base, reading, io, move j, path, hint)?
+    s.covered = secret != ""
+    s.secret = secret
+    move s
 }
 
 priv fn connect(move doc: text.Document, move base: Option<store.File>, reading: bool, io: Workers,
     move j: store.Journal, path: str, syntax_name: str) -> Session needs { store.Disk } fails { store.Problem } {
     errdefer doc.close()
     let log = j.path.clone()
+    let refused = j.broken()
     match io.first.try_send(move j) {
         .Ok(_) => {}
         .Err(back) => match move back {
@@ -155,7 +171,8 @@ priv fn connect(move doc: text.Document, move base: Option<store.File>, reading:
         let skip: u64 = if doc.text().file().bom { 3 } else { 0 }
         markdown.parse(f.bytes.view_of()[skip..f.bytes.len()], markdown.Options.for_path(syntax_name))
     } else { markdown.parse(doc.text().bytes(0, doc.text().len()), markdown.Options.for_path(syntax_name)) }
-    Session { doc: move doc, tree: move tree, base: move base, log, path: path.clone(), records: io.records.sink(), allowed: !reading }
+    Session { doc: move doc, tree: move tree, base: move base, log, path: path.clone(), records: io.records.sink(), allowed: !reading,
+        log_error: if refused { .Some(.NotEncrypted) } else { .None } }
 }
 
 pub enum Action {
@@ -174,6 +191,8 @@ priv struct Robbed { read: str, wrote: str }
 
 priv fn record(mut s: Session, delta: text.Delta, robbed: Option<Robbed>) {
     if s.log_error is .Some(_) && !s.destination.pending() { return }
+    // The new log has this edit too.
+    if s.exposed() { s.record_path(); return }
     let item = store.record(s.doc, delta) catch { e => { s.log_error = .Some(e); return } }
     if robbed is .Some(r) { item.taken(r.read, r.wrote) }
     match s.records.try_send(.Edit(move item)) {

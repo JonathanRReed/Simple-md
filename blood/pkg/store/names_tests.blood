@@ -51,6 +51,7 @@ priv layer Names(m: Shared<std.sync.Mutex<Volume>>): Disk {
         Shared.with_mutex(m) { mut v => v.tick()?; v.put(path, []) }
         1
     }
+    fn encrypt(_fd: i32, _like: str) fails { Problem } { fail .NotEncrypted }
     fn write(_fd: i32, data: [u8]) fails { Problem } {
         Shared.with_mutex(m) { mut v =>
             v.tick()?

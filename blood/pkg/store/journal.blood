@@ -12,6 +12,8 @@ pub linear struct Journal {
     priv source: u64
     priv rev: u64
     priv failed: bool = false
+    // The encrypted note this log was encrypted like, else "".
+    priv like: str = ""
     priv stale: Vec<Stale> = []
 }
 
@@ -20,6 +22,7 @@ pub linear struct Journal {
 priv struct Stale { fd: i32, path: str }
 
 fn Journal.replaces(mut j: Journal, fd: i32, path: str) needs { Disk } {
+    if fd < 0 { return }
     j.stale.push(Stale { fd, path: path.clone() })
     j.sweep()
 }
@@ -48,9 +51,18 @@ priv fn valid_path(path: str) -> bool {
     path.is_empty() || (abs_path(path) && path.len() < 4096 && !std.bytes.of_str(path).contains(0))
 }
 
-pub fn begin(dir: str, path: str, shot: text.Snapshot) -> Journal needs { Disk } fails { Problem } {
-    checkpoint(dir,path,shot,-1,"")?
+/// `like` is the note when Windows encrypts it, from `secret`. Then the log is encrypted before its
+/// first word, or this fails with NotEncrypted and leaves nothing.
+pub fn begin(dir: str, path: str, shot: text.Snapshot, like: str = "") -> Journal needs { Disk } fails { Problem } {
+    checkpoint(dir,path,shot,-1,"",like)?
 }
+
+/// No log, because Windows refused to encrypt one. It takes no text. `restart` tries again.
+pub fn without(dir: str, shot: text.Snapshot) -> Journal needs { Disk } {
+    Journal { source: shot.source, path: child_path(dir, "draft-${Disk.nonce()}.smd"), fd: -1, hash: 0, length: 0, rev: shot.rev, failed: true }
+}
+
+pub fn Journal.broken(j: Journal) -> bool { j.failed }
 
 /// Serialize the size check and append only. Release before the full disk flush.
 priv fn write_draft(dir: str, fd: i32, bytes: [u8], replacing: i32) needs { Disk } fails { Problem } {
@@ -60,7 +72,7 @@ priv fn write_draft(dir: str, fd: i32, bytes: [u8], replacing: i32) needs { Disk
 }
 
 /// A draft with words that came back also names the text the file held when they did.
-fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32, held: str) -> Journal needs { Disk } fails { Problem } {
+fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32, held: str, like: str) -> Journal needs { Disk } fails { Problem } {
     if !valid_path(path) { fail .InvalidPath }
     Disk.secure(dir)?
     let log = child_path(dir, "draft-${Disk.nonce()}.smd")
@@ -81,11 +93,15 @@ fn checkpoint(dir: str, path: str, shot: text.Snapshot, replacing: i32, held: st
     errdefer {
         if (try Disk.verify_name(fd, log)) is .Ok(_) { let _ = try Disk.remove(log) }
     }
+    if like != "" {
+        // Its handle can be gone after a refusal, so it goes by its name, which nobody else knows.
+        Disk.encrypt(fd, like) catch { _ => { let _ = try Disk.remove(log); fail .NotEncrypted } }
+    }
     write_draft(dir,fd,header,replacing)?
     Disk.flush(fd)?
     Disk.sync(dir)?
     Disk.verify_name(fd, log)?
-    Journal { source: shot.source, path: log, fd, hash, length: header.len(), rev: shot.rev }
+    Journal { source: shot.source, path: log, fd, hash, length: header.len(), rev: shot.rev, like: like.clone() }
 }
 
 pub struct Record {
@@ -166,7 +182,7 @@ pub fn Journal.close(move j: Journal) needs { Disk } fails { Problem } {
     j.sweep()
     let Journal { fd, stale, .. } = move j
     for old in stale { let _ = try Disk.close(old.fd) }
-    Disk.close(fd)?
+    if fd >= 0 { Disk.close(fd)? }
 }
 
 /// Text that arrived at the end of a page nobody edits, such as a running stream. On the disk when this returns.
@@ -205,16 +221,18 @@ pub fn Journal.remove(mut j: Journal, saved_rev: u64) needs { Disk } fails { Pro
 
 pub fn Journal.compact(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
     if shot.source != j.source || shot.rev != j.rev || j.failed { fail .Sequence }
-    j.restart(path, shot)?
+    j.restart(path, shot, j.like.clone())?
 }
 
 /// After a failed append the only safe continuation is a new, fully
 /// flushed checkpoint. From then on it is the log, also when the older one
 /// can't be removed yet. That is tried again until the journal closes.
-pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
+/// A plain log gets no more words of an encrypted note, also when its successor is refused.
+pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot, like: str = "") needs { Disk } fails { Problem } {
     if shot.source != j.source || shot.rev < j.rev { fail .Sequence }
-    let next = checkpoint(folder(j.path),path,shot,j.fd,"")?
-    let Journal { fd, path: log, hash, rev, length, .. } = move next
+    if like != "" && j.like == "" { j.failed = true }
+    let next = checkpoint(folder(j.path),path,shot,j.fd,"",like)?
+    let Journal { fd, path: log, hash, rev, length, like: now, .. } = move next
     let old = j.fd
     let prior = j.path.clone()
     j.path = log
@@ -223,6 +241,7 @@ pub fn Journal.restart(mut j: Journal, path: str, shot: text.Snapshot) needs { D
     j.hash = hash
     j.rev = rev
     j.length = length
+    j.like = now
     j.replaces(old, prior)
 }
 

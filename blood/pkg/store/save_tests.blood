@@ -548,6 +548,13 @@ priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
             f.open_fd.len().to_i32()
         }
     }
+    fn encrypt(fd: i32, _like: str) fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let .Some(i) = f.find(f.open_fd[(fd - 1).to_u64()]) else { fail Problem.Io }
+            if f.refuses || !f.files[i].bytes.is_empty() { fail Problem.NotEncrypted }
+            f.files[i].encrypted = true
+        }
+    }
     fn write(fd: i32, data: [u8]) fails { Problem } {
         std.sync.Shared.with_mutex(m) { mut f =>
             let idx = (fd - 1).to_u64()
@@ -642,6 +649,47 @@ test "an encrypted note stays encrypted, and a refusal stops the save before any
             let .Some(i) = f.find("C:/plain.md") else { assert false; return }
             assert !f.files[i].encrypted && f.files[i].bytes == std.bytes.of_str("more secret two")
         }
+    }
+}
+
+test "a log of an encrypted note is encrypted before its first word, or not made" {
+    let m = std.sync.Shared.new_mutex(DriveFs {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { DriveDisk(m) } {
+        let d = text.Document.open(std.bytes.of_str("secret"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let j = begin("C:/log", "/note.md", shot)?
+        defer j.close()?
+        std.sync.Shared.with_mutex(m) { mut f =>
+            assert f.files.len() == 1 && !f.files[0].encrypted
+            f.refuses = true
+            f.writes = 0
+        }
+        // The successor is refused. The plain log keeps what it has and takes nothing more.
+        assert (try j.restart("/note.md", shot, "/note.md")) is .Err(.NotEncrypted)
+        let delta = d.replace(0, 0, "more ")?
+        assert (try j.append([record(d, delta)?])) is .Err(.Sequence)
+        let refused = false
+        match try begin("C:/log", "/note.md", shot, "/note.md") {
+            .Ok(other) => other.close()?
+            .Err(e) => refused = e == .NotEncrypted
+        }
+        assert refused
+        std.sync.Shared.with_mutex(m) { mut f =>
+            assert f.files.len() == 1 && f.writes == 0
+            f.refuses = false
+        }
+        let next = d.snapshot()
+        defer next.close()
+        j.restart("/note.md", next, "/note.md")?
+        std.sync.Shared.with_mutex(m) { mut f => assert f.files.len() == 1 && f.files[0].encrypted && f.writes == 1 }
+        // Shortened, it stays encrypted.
+        j.compact("/note.md", next)?
+        std.sync.Shared.with_mutex(m) { mut f => assert f.files.len() == 1 && f.files[0].encrypted }
+        // No log at all closes quietly.
+        without("C:/log", next).close()?
     }
 }
 

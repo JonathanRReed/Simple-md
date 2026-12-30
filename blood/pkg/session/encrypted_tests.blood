@@ -1,0 +1,431 @@
+namespace session
+
+/// A Windows disk that encrypts single files, on top of the real one. It knows files by their number,
+/// so a renamed file stays encrypted.
+priv struct Safe {
+    inodes: Vec<u64> = []
+    open: Vec<(i32, str)> = []
+    /// Windows refuses to encrypt anything new.
+    refuses: bool = false
+    /// Everything that was ever written to a file that was not encrypted.
+    plain: str = ""
+    asked: u64 = 0
+}
+
+priv const BIT: u64 = 0x10000
+
+priv fn bare(id: store.Identity) -> store.Identity {
+    let out = id.clone()
+    out.mode = out.mode % BIT
+    out
+}
+
+priv fn bare_file(file: store.File) -> store.File {
+    store.File { path: file.path.clone(), resolved: file.resolved.clone(), id: bare(file.id), bytes: file.bytes.clone(), same_name: file.same_name }
+}
+
+priv fn Safe.name(s: Safe, fd: i32) -> str {
+    for i in 0..s.open.len() { let at = s.open.len()-1-i; if s.open[at].0 == fd { return s.open[at].1.clone() } }
+    ""
+}
+
+priv fn inode(path: str) -> u64 needs { store.Disk } {
+    let .Ok(f) = try store.Disk.read(path,false,store.LIMIT) else { return 0 }
+    f.id.inode
+}
+
+priv layer EncryptingDisk(state: std.sync.Shared<std.sync.Mutex<Safe>>): store.Disk needs { store.Disk } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(bare_file(file))? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(bare_file(file)) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } {
+        let fd = store.Disk.create(path)?
+        // The system can give a new file the number of one that is gone.
+        let n = inode(path)
+        std.sync.Shared.with_mutex(state) { mut s =>
+            let kept: Vec<u64> = []
+            for i in s.inodes { if i != n { kept.push(i) } }
+            s.inodes = kept
+            s.open.push((fd,path.clone()))
+        }
+        fd
+    }
+    fn encrypt(fd: i32, _like: str) fails { store.Problem } {
+        let path = std.sync.Shared.with_mutex(state) { mut s => s.asked += 1; s.name(fd) }
+        let f = store.Disk.read(path,false,store.LIMIT)?
+        std.sync.Shared.with_mutex(state) { mut s =>
+            if s.refuses || !f.bytes.is_empty() { fail store.Problem.NotEncrypted }
+            s.inodes.push(f.id.inode)
+        }
+    }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } {
+        let path = std.sync.Shared.with_mutex(state) { mut s => s.name(fd) }
+        let n = inode(path)
+        std.sync.Shared.with_mutex(state) { mut s => if !s.inodes.contains(n) { s.plain.push(std.text.from_utf8_lossy(data)) } }
+        store.Disk.write(fd,data)?
+    }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } {
+        if file.id.encrypted() {
+            let path = std.sync.Shared.with_mutex(state) { mut s => s.name(fd) }
+            let n = inode(path)
+            std.sync.Shared.with_mutex(state) { mut s => if s.refuses { fail store.Problem.NotEncrypted }; s.inodes.push(n) }
+        }
+        store.Disk.metadata(fd,bare_file(file))?
+    }
+    fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } { store.Disk.publish(a,b,operation)? }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { store.Disk.remove_version(path,bare(expected))? }
+    fn remove(path: str) fails { store.Problem } { store.Disk.remove(path)? }
+    fn sync(dir: str) fails { store.Problem } { store.Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
+        let f = store.Disk.read(path,follow,limit)?
+        if (std.sync.Shared.with_mutex(state) { mut s => s.inodes.contains(f.id.inode) }) { f.id.mode += BIT }
+        f
+    }
+}
+
+priv fn cipher(state: std.sync.Shared<std.sync.Mutex<Safe>>, path: str) needs { store.Disk } {
+    let n = inode(path)
+    std.sync.Shared.with_mutex(state) { mut s => s.inodes.push(n) }
+}
+
+priv fn refuse(state: std.sync.Shared<std.sync.Mutex<Safe>>, on: bool) { std.sync.Shared.with_mutex(state) { mut s => s.refuses = on } }
+
+/// Whether these words ever went into a plain file.
+priv fn leaked(state: std.sync.Shared<std.sync.Mutex<Safe>>, words: str) -> bool { std.sync.Shared.with_mutex(state) { mut s => s.plain.contains(words) } }
+
+/// One turn of the app: the poll, then what waits for a worker, as Desk.editors does it.
+priv fn turn(mut s: Session, w: Workers, now: u64) needs { store.Disk } fails { store.Problem } {
+    let _ = s.poll(w,now,false)
+    let _ = try s.outside(w,now,false)
+    let pool = Pool.new()
+    defer pool.close()?
+    w.dispatch_at(pool,s,now,true)?
+    pool.finish()
+    pool.save_files()?
+    pool.journal()?
+    while pool.next() is .Some(r) { w.accept(move r)? }
+}
+
+priv fn turns(mut s: Session, w: Workers, now: u64) needs { store.Disk } fails { store.Problem } { for i in 0u64..6 { turn(mut s,w,now+i)? } }
+
+/// What the next start would offer, and whether the only log is encrypted.
+priv fn offered(dir: str) -> (str, bool) needs { store.Disk, std.sys.Fs } fails { store.Problem, std.sys.IoError } {
+    let logs = store.drafts(dir)?
+    assert logs.len() == 1
+    let raw = store.Disk.read(logs[0],false,store.LIMIT)?
+    // The log of a running session is locked, so read a copy.
+    let copy = "$dir/crash.smd"
+    store.Disk.close(store.Disk.create(copy)?)?
+    std.sys.Fs.write(copy,raw.bytes)?
+    let d = store.recover(copy)?
+    let words = shown_text(d.doc)
+    d.close()?
+    store.Disk.remove(copy)?
+    (words, raw.id.encrypted())
+}
+
+priv fn shown_text(doc: text.Document) -> str { std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len())) }
+
+test "the recovery log of an encrypted note never holds a word in plain text" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("encrypted-log")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"alpha")?
+        let state = std.sync.Shared.new_mutex(Safe {})
+        defer std.sync.Shared.release_mutex(move state)
+        cipher(state,path)
+        provide { EncryptingDisk(state) } {
+            {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.insert("bravo",.Typing,1)?
+                turns(mut s,w,2)?
+                assert !leaked(state,"alpha") && !leaked(state,"bravo")
+                assert store.open(s.log)?.id.encrypted()
+                // The log is written again under a new name.
+                s.record_path()
+                let _ = s.insert("charlie",.Typing,20)?
+                turns(mut s,w,21)?
+                assert store.open(s.log)?.id.encrypted() && s.log_error is .None && s.rev() == w.durable()
+                assert !leaked(state,"alpha") && !leaked(state,"bravo") && !leaked(state,"charlie")
+            }
+            // Killed. The next start goes on with an encrypted log, also when the note is gone by then.
+            for gone in 0u32..2 {
+                if gone == 1 { store.Disk.remove(path)? }
+                let logs = store.drafts("$root/log")?
+                assert logs.len() == 1
+                let w = Workers.new()
+                defer w.close()?
+                let s = resume("$root/log",store.recover(logs[0])?,w)?
+                defer s.close()
+                assert shown(s).contains("bravo") && shown(s).contains("charlie")
+                let _ = s.insert("delta$gone",.Typing,40)?
+                turns(mut s,w,41)?
+                assert store.open(s.log)?.id.encrypted() && s.rev() == w.durable()
+                if gone == 1 {
+                    // Saved again under its name, and under another one.
+                    assert s.save(w,60,path)
+                    turns(mut s,w,61)?
+                    assert store.open(path)?.id.encrypted()
+                    assert s.request(w,80,Request { path: "$root/copy.md", action: .Duplicate })
+                    turns(mut s,w,81)?
+                    assert store.open("$root/copy.md")?.id.encrypted()
+                }
+            }
+            for word in ["alpha","bravo","charlie","delta0","delta1"] { assert !leaked(state,word) }
+        }
+    }
+}
+
+test "a plain log gets no more words once its note is encrypted" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for way in 0u32..3 {
+            let td = std.r#test.TempDir.with_prefix("encrypted-later")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"alpha\n")?
+            let state = std.sync.Shared.new_mutex(Safe {})
+            defer std.sync.Shared.release_mutex(move state)
+            provide { EncryptingDisk(state) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",if way == 2 { .None } else { .Some(store.open(path)?) },false,w)?
+                defer s.close()
+                let _ = s.insert("bravo",.Typing,1)?
+                turns(mut s,w,2)?
+                assert !store.open(s.log)?.id.encrypted()
+                if way == 2 {
+                    // An untitled note, saved over an encrypted one.
+                    cipher(state,path)
+                    assert s.request(w,20,Request { path: path.clone(), approved: .Some(store.open(path)?) })
+                } else {
+                    // Encrypted while it is open. In the second round its text changes at the same time.
+                    if way == 1 { std.sys.write_text(path,"alpha\nzulu\n")? }
+                    cipher(state,path)
+                    assert s.check_disk(w)
+                }
+                turns(mut s,w,21)?
+                let _ = s.insert("charlie",.Typing,40)?
+                turns(mut s,w,41)?
+                assert store.open(path)?.id.encrypted()
+                assert s.log_error is .None && s.rev() == w.durable()
+                let (words, encrypted) = offered("$root/log")?
+                assert encrypted && words.contains("bravo") && words.contains("charlie")
+                assert (way != 1) || words.contains("zulu")
+            }
+            assert !leaked(state,"zulu") && !leaked(state,"charlie")
+        }
+    }
+}
+
+test "when Windows refuses, there is no plain log, and typing and saving go on" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("encrypted-refused")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"alpha")?
+        let state = std.sync.Shared.new_mutex(Safe {})
+        defer std.sync.Shared.release_mutex(move state)
+        cipher(state,path)
+        refuse(state,true)
+        provide { EncryptingDisk(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            assert s.log_error == .Some(.NotEncrypted)
+            let _ = s.insert("bravo",.Typing,1)?
+            turns(mut s,w,100)?
+            assert shown(s) == "bravoalpha" && s.log_error == .Some(.NotEncrypted)
+            assert store.drafts("$root/log")?.is_empty()
+            assert !leaked(state,"alpha") && !leaked(state,"bravo")
+            // The note's own folder can encrypt, so saving works as before.
+            refuse(state,false)
+            assert s.save(w,200,"")
+            std.sync.Shared.with_mutex(state) { mut x => x.asked = 0 }
+            turns(mut s,w,201)?
+            assert s.saved() && store.open(path)?.id.encrypted()
+            // It is tried again, and from then on there is a log.
+            turns(mut s,w,90_000)?
+            let _ = s.insert("charlie",.Typing,90_010)?
+            turns(mut s,w,90_011)?
+            assert s.log_error is .None && s.rev() == w.durable()
+            let (words, encrypted) = offered("$root/log")?
+            assert encrypted && words == shown(s)
+            assert !leaked(state,"alpha") && !leaked(state,"bravo") && !leaked(state,"charlie")
+        }
+    }
+}
+
+test "a refusal never costs a recovery file with words that are not saved" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for way in 0u32..3 {
+            let td = std.r#test.TempDir.with_prefix("encrypted-older")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"alpha")?
+            let state = std.sync.Shared.new_mutex(Safe {})
+            defer std.sync.Shared.release_mutex(move state)
+            provide { EncryptingDisk(state) } {
+                {
+                    let w = Workers.new()
+                    defer w.close()?
+                    // The log of an older version of the app: plain, beside an encrypted note.
+                    let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                    defer s.close()
+                    let _ = s.insert("bravo",.Typing,1)?
+                    turns(mut s,w,2)?
+                    if way == 1 {
+                        // Refused while the note is open.
+                        cipher(state,path)
+                        refuse(state,true)
+                        assert s.check_disk(w)
+                        turns(mut s,w,20)?
+                        let _ = s.insert("charlie",.Typing,40)?
+                        turns(mut s,w,41)?
+                        assert s.log_error == .Some(.NotEncrypted) && !leaked(state,"charlie")
+                    }
+                }
+                cipher(state,path)
+                refuse(state,true)
+                let log = store.drafts("$root/log")?[0].clone()
+                if way == 2 {
+                    // Its end is damaged.
+                    let raw = std.sys.Fs.read(log)?
+                    raw.push_bytes(b"torn")
+                    std.sys.Fs.write(log,raw)?
+                }
+                let before = std.sys.Fs.read(log)?
+                let w = Workers.new()
+                defer w.close()?
+                let s = resume("$root/log",store.recover(log)?,w)?
+                defer s.close()
+                assert shown(s) == "bravoalpha" && s.log_error == .Some(.NotEncrypted)
+                let _ = s.insert("delta",.Typing,60)?
+                turns(mut s,w,61)?
+                // Killed now, the older words are still offered.
+                assert std.sys.Fs.read(log)? == before && !leaked(state,"delta")
+                refuse(state,false)
+                turns(mut s,w,90_000)?
+                assert s.log_error is .None && s.rev() == w.durable() && store.open(s.log)?.id.encrypted()
+                // The new log has all of it. A damaged one may hold more, so that one stays.
+                assert (try store.open(log)) is .Ok(_) == (way == 2)
+            }
+        }
+    }
+}
+
+test "Save As and Duplicate make no plain file from an encrypted note" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("encrypted-copies")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        let other = "$root/other.md"
+        std.sys.write_text(path,"alpha")?
+        std.sys.write_text(other,"theirs")?
+        let state = std.sync.Shared.new_mutex(Safe {})
+        defer std.sync.Shared.release_mutex(move state)
+        cipher(state,path)
+        provide { EncryptingDisk(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("bravo",.Typing,1)?
+            turns(mut s,w,2)?
+            // The target can't encrypt. Nothing is written there, and the note stays.
+            refuse(state,true)
+            assert s.request(w,20,Request { path: "$root/stick.md", action: .Duplicate })
+            turns(mut s,w,21)?
+            assert s.failure == .Some(.NotEncrypted) && (try store.open("$root/stick.md")) is .Err(.Missing)
+            assert s.request(w,30,Request { path: other.clone(), approved: .Some(store.open(other)?) })
+            turns(mut s,w,31)?
+            assert s.failure == .Some(.NotEncrypted) && std.sys.Fs.read_text(other)? == "theirs"
+            assert std.sys.Fs.read_text(path)? == "alpha" && s.path == path
+            refuse(state,false)
+            assert s.request(w,40,Request { path: "$root/copy.md", action: .Duplicate })
+            turns(mut s,w,41)?
+            assert store.open("$root/copy.md")?.id.encrypted() && std.sys.Fs.read_text("$root/copy.md")? == "bravoalpha"
+            // Over a plain file.
+            assert s.request(w,60,Request { path: other.clone(), approved: .Some(store.open(other)?) })
+            turns(mut s,w,61)?
+            assert s.path == other && store.open(other)?.id.encrypted() && std.sys.Fs.read_text(other)? == "bravoalpha"
+            assert s.request(w,80,Request { path: "$root/new.md" })
+            turns(mut s,w,81)?
+            assert s.path == "$root/new.md" && store.open(s.path)?.id.encrypted()
+            assert s.request(w,100,Request { path: "$root/moved.md", action: .Move })
+            turns(mut s,w,101)?
+            assert s.path == "$root/moved.md" && store.open(s.path)?.id.encrypted() && s.saved()
+            assert !leaked(state,"alpha") && !leaked(state,"bravo")
+        }
+    }
+}
+
+test "a page whose encrypted note is gone gets an encrypted copy or none" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("encrypted-page")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let state = std.sync.Shared.new_mutex(Safe {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { EncryptingDisk(state) } {
+            for refused in 0u32..2 {
+                refuse(state,refused == 1)
+                let pool = Pool.new()
+                defer pool.close()?
+                let dir = "$root/log$refused"
+                let note = "$root/gone.md"
+                pool.start_copy(1,dir,note,page("alpha")?,note)
+                pool.finish()
+                pool.keep_copies()?
+                let want: Option<store.Problem> = if refused == 1 { .Some(.NotEncrypted) } else { .None }
+                assert pool.copied() == .Some((1u64,want))
+                assert store.drafts(dir)?.len() == (if refused == 1 { 0u64 } else { 1u64 })
+            }
+            assert !leaked(state,"alpha")
+        }
+    }
+}
+
+test "an ordinary note never asks for encryption" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("encrypted-not")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"alpha")?
+        let state = std.sync.Shared.new_mutex(Safe { refuses: true })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { EncryptingDisk(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("bravo",.Typing,1)?
+            let log = s.log.clone()
+            assert s.save(w,2,"")
+            turns(mut s,w,3)?
+            assert s.request(w,20,Request { path: "$root/new.md" })
+            turns(mut s,w,21)?
+            assert s.saved() && s.log == log && s.log_error is .None
+            assert (std.sync.Shared.with_mutex(state) { mut x => x.asked }) == 0
+        }
+    }
+}

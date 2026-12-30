@@ -17,6 +17,7 @@ linear struct Batch {
     records: Vec<store.Record>
     checkpoint: Option<text.Snapshot>
     path: str
+    like: str = ""
 }
 
 pub linear struct Reply {
@@ -86,11 +87,11 @@ fn write_batch(mut log: store.Journal, records: [store.Record]) needs { store.Di
 pub fn Pool.journal(p: Pool) needs { store.Disk } fails { store.Problem } {
     loop {
         let .Ok(item) = try p.logs.recv() else { return }
-        let Batch { key, log, records, checkpoint, path } = move item
+        let Batch { key, log, records, checkpoint, path, like } = move item
         let restart = checkpoint is .Some(_)
         let result = if move checkpoint is .Some(shot) {
             defer shot.close()
-            try log.restart(path, shot)
+            try log.restart(path, shot, like)
         } else { try write_batch(mut log, records) }
         let failure: Option<store.Problem> = if result is .Err(e) { .Some(e.clone()) } else { .None }
         p.answer(Reply { key, journal: .Some(move log), failure, checkpoint: restart })?
@@ -150,7 +151,7 @@ pub fn Workers.dispatch_at(w: Workers, p: Pool, s: Session, now: u64, closing: b
             }
         }
     }
-    if s.rev() == w.durable() && !s.destination.pending() { return }
+    if (s.rev() == w.durable() && !s.destination.pending()) || s.exposed() { return }
     if !closing && !s.destination.pending() && s.started is .None && s.alternate is .None &&
         s.pending(w) < 16 && now < w.next_batch.load(.Acquire) { return }
     let .Ok(log) = w.first.try_recv() else { return }
@@ -159,10 +160,11 @@ pub fn Workers.dispatch_at(w: Workers, p: Pool, s: Session, now: u64, closing: b
         let .Ok(entry) = w.records.try_recv() else { break }
         match move entry {
             .Edit(record) => batch.records.push(move record)
-            .Checkpoint { shot, path } => {
+            .Checkpoint { shot, path, like } => {
                 let old = std.mem.replace(mut batch.checkpoint, .Some(move shot))
                 if move old is .Some(prior) { prior.close() }
                 batch.path = path
+                batch.like = like
                 break
             }
         }

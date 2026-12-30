@@ -79,14 +79,20 @@ priv fn encoded(shot: text.Snapshot) -> Vec<u8> fails { Problem } {
 /// Windows itself encrypts this file. Set by identify_handle in windows.c, never on other systems.
 priv const ENCRYPTED: u64 = 0x10000
 
-priv fn stage(tmp: str, data: [u8], base: Option<view File>) -> Notice needs { Disk } fails { Problem } {
+pub fn Identity.encrypted(id: Identity) -> bool { (id.mode & ENCRYPTED) != 0 }
+
+/// The name of a note that Windows encrypts, else "". Every file with its words is made `like` it.
+pub fn secret(file: File) -> str { if file.id.encrypted() { file.resolved.clone() } else { "" } }
+
+priv fn stage(tmp: str, data: [u8], base: Option<view File>, like: str) -> Notice needs { Disk } fails { Problem } {
     let fd = Disk.create(tmp)?
     errdefer { let _ = try Disk.remove(tmp) }
     defer Disk.close(fd)?
     let notice = Notice {}
     // The copy of an encrypted note is encrypted before its first byte of text, or not made.
-    let encrypted = if base is .Some(file) { (file.id.mode & ENCRYPTED) != 0 } else { false }
+    let encrypted = if base is .Some(file) { file.id.encrypted() } else { false }
     if encrypted && base is .Some(file) { notice = Disk.metadata(fd, file)? }
+    else if like != "" { Disk.encrypt(fd, like)? }
     Disk.write(fd, data)?
     if !encrypted && base is .Some(file) { notice = Disk.metadata(fd, file)? }
     Disk.flush(fd)?
@@ -100,20 +106,22 @@ pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
 }
 
 /// `placed` tells that the name has the text, also when a later step fails.
-pub fn create_snapshot(path: str, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool) needs { Disk } fails { Problem } {
-    create_unless_stopped(path,encoded(shot)?,stop,mut placed)?
+pub fn create_snapshot(path: str, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool, like: str = "") needs { Disk } fails { Problem } {
+    create_unless_stopped(path,encoded(shot)?,stop,mut placed,like)?
 }
 
 /// Publish binary exports under an unused name, just like a new document.
-pub fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
+pub fn create_bytes(path: str, data: [u8], like: str = "") needs { Disk } fails { Problem } {
     let placed = false
-    create_unless_stopped(path,data,.None,mut placed)?
+    create_unless_stopped(path,data,.None,mut placed,like)?
 }
 
-pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>, mut placed: bool) needs { Disk } fails { Problem } {
+/// The words of an encrypted note stay encrypted, or no file is made. Windows' own CopyFileEx also fails
+/// then, and Explorer writes nothing before the person agrees to lose the encryption.
+pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>, mut placed: bool, like: str = "") needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = child_path(dir, ".simplemd-${Disk.nonce()}")
-    let _ = stage(tmp, data, .None)?
+    let _ = stage(tmp, data, .None, like)?
     let staged = Disk.read(tmp,false,data.len())?
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
@@ -228,19 +236,20 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
     save_unless_stopped(base,shot,.None)?
 }
 
-pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view Stop>) -> Notice needs { Disk } fails { Problem } {
+/// `like` is the encrypted note whose words replace this file.
+pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view Stop>, like: str = "") -> Notice needs { Disk } fails { Problem } {
     let placed = false
-    save_placed(base,shot,stop,mut placed)?
+    save_placed(base,shot,stop,mut placed,like)?
 }
 
 /// `placed` tells that the name has the text, also when it could not be read back.
-pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool) -> Notice needs { Disk } fails { Problem } {
+pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool, like: str = "") -> Notice needs { Disk } fails { Problem } {
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     let dir = folder(base.resolved)
     let tmp = child_path(dir, "simplemd-conflict-${Disk.nonce()}")
     let data = encoded(shot)?
-    let notice = stage(tmp, data, .Some(base)) catch {
+    let notice = stage(tmp, data, .Some(base), like) catch {
         Problem.Busy | Problem.Missing => {
             if !unchanged(after_other(base)?, base) { fail .Conflict(base.path.clone()) }
             fail .Busy

@@ -81,6 +81,12 @@ fn choose_save_name(mut o: Office, guard: str, name: str) -> (str, bool) needs {
     save_name(guard, name)
 }
 
+/// The note's name if Windows encrypts it, else "". Also when it is gone.
+fn Pane.secret(p: Pane) -> str {
+    if p.identity is .Some(id) { if id.encrypted() { return p.path.clone() } }
+    ""
+}
+
 /// A missing or read-only reader still owns the bytes it displayed. Publish or relocate safely.
 fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: std.sync.Channel<Job>) -> bool
     needs { ui.WindowHost, Mac } {
@@ -132,7 +138,7 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
     }
     let bytes: Vec<u8> = []
     papers[i].content().read_file() { part => bytes.push_bytes(part) }
-    p.copying = jobs.send(.Copy { pane: p.id, turn: p.turn, path, bytes: move bytes }) is .Ok(_)
+    p.copying = jobs.send(.Copy { pane: p.id, turn: p.turn, path, bytes: move bytes, like: p.secret() }) is .Ok(_)
     true
 }
 

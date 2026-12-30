@@ -263,6 +263,9 @@ int smd_create(const char *s, size_t n) {
     return fd;
 }
 
+// Only Windows encrypts single files itself. Nothing asks for it here.
+int smd_encrypt(int fd, const char *s, size_t n) { (void)fd; (void)s; (void)n; return -12; }
+
 int smd_write(int fd, const char *data, size_t len) {
     while (len) {
         ssize_t written = write(fd, data, len);

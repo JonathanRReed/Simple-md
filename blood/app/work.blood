@@ -2,7 +2,7 @@
 namespace app
 
 pub enum Job {
-    Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8> }
+    Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8>, like: str }
     Move { pane: u64, turn: u64, from: str, to: str, expected: store.Identity }
     GitHead { pane: u64, turn: u64, path: str }
     GitPoll { pane: u64, turn: u64, path: str, stamp: str, pending_stamp: str, pending_at: u64, now_ms: u64 }
@@ -118,10 +118,10 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                 }
                 tell(move n, out)
             }
-            .Copy { pane,turn,path,bytes } => {
+            .Copy { pane,turn,path,bytes,like } => {
                 let n = news(pane,turn,path)
                 n.copied = true
-                store.create_bytes(path,bytes) catch { e => n.error = .Some(e) }
+                store.create_bytes(path,bytes,like) catch { e => n.error = .Some(e) }
                 tell(move n,out)
             }
             .Move { pane,turn,from,to,expected } => {

@@ -68,6 +68,8 @@ pub shareable service Disk {
     fn claim(path: str) -> i32 fails { Problem }
     fn nonce() -> u64
     fn create(path: str) -> i32 fails { Problem }
+    /// Encrypt this still empty file as Windows encrypts the note `like`. Without that note, for this user alone.
+    fn encrypt(fd: i32, like: str) fails { Problem }
     fn write(fd: i32, data: [u8]) fails { Problem }
     fn metadata(fd: i32, file: File) -> Notice fails { Problem }
     fn flush(fd: i32) fails { Problem }

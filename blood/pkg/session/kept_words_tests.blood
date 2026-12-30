@@ -32,6 +32,7 @@ priv layer Ailing(state: std.sync.Shared<std.sync.Mutex<Health>>): store.Disk ne
     fn claim(path: str) -> i32 fails { store.Problem } { alive(state)?; store.Disk.claim(path)? }
     fn nonce() -> u64 { store.Disk.nonce() }
     fn create(path: str) -> i32 fails { store.Problem } { alive(state)?; store.Disk.create(path)? }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } { alive(state)?; store.Disk.encrypt(fd,like)? }
     fn write(fd: i32, data: [u8]) fails { store.Problem } { alive(state)?; store.Disk.write(fd,data)? }
     fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { alive(state)?; store.Disk.metadata(fd,file)? }
     fn flush(fd: i32) fails { store.Problem } { alive(state)?; store.Disk.flush(fd)? }

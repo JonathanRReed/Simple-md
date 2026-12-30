@@ -85,6 +85,9 @@ priv layer Interrupted(calls: std.sync.Shared<std.sync.Mutex<u64>>, at: u64): st
     fn create(path: str) -> i32 fails { store.Problem } {
         provide { store.Mac } { store.Disk.create(path)? }
     }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.encrypt(fd, like)? }
+    }
     fn write(fd: i32, data: [u8]) fails { store.Problem } {
         let n = std.sync.Shared.with_mutex(calls) { mut count => count += 1; count }
         if at != 0 && (n == at || n == at + 1) { fail store.Problem.Full }

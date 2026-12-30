@@ -821,8 +821,9 @@ static void slot_set(int fd, HANDLE h) {
 
 // Encrypt the still empty new file for everyone who can read the note. Windows does that only while
 // nobody has the file open, so it is closed and opened again. In between, and after a failure, the
-// slot holds an event: closing it works, writing text to it doesn't.
-static int encrypt_like(const wchar_t *src_path, int fd, HANDLE *dst_h) {
+// slot holds an event: closing it works, writing text to it doesn't. With `own`, the file is encrypted
+// for this user alone if the note's keys can't be copied. CopyFileEx does it in the same order.
+static int encrypt_like(const wchar_t *src_path, int fd, HANDLE *dst_h, int own) {
     BY_HANDLE_FILE_INFORMATION was, now;
     wchar_t path[32768];
     if (!GetFileInformationByHandle(*dst_h, &was)) return win_error(GetLastError());
@@ -837,6 +838,8 @@ static int encrypt_like(const wchar_t *src_path, int fd, HANDLE *dst_h) {
     CloseHandle(*dst_h);
     *dst_h = closed;
     DWORD e = DuplicateEncryptionInfoFile(src_path, dst_path, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (own && (e != ERROR_SUCCESS || !(GetFileAttributesW(dst_path) & FILE_ATTRIBUTE_ENCRYPTED)))
+        e = EncryptFileW(dst_path) ? ERROR_SUCCESS : GetLastError();
     if (e != ERROR_SUCCESS) {
         int rc = win_error(e);
         return rc == -1 || rc == -3 || rc == -6 ? rc : -12;
@@ -855,6 +858,13 @@ static int encrypt_like(const wchar_t *src_path, int fd, HANDLE *dst_h) {
     CloseHandle(closed);
     *dst_h = h;
     return 0;
+}
+
+int smd_encrypt(int fd, const char *s, size_t n) {
+    wchar_t like[32768];
+    if (!to_wide_path(s, n, like, 32768, 0)) return -8;
+    HANDLE h = slot_get(fd);
+    return h == INVALID_HANDLE_VALUE ? -9 : encrypt_like(like, fd, &h, 1);
 }
 
 int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char *names, size_t cap) {
@@ -895,7 +905,7 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     }
     if (!same(*expected, st)) goto done;
     if (src_attrs & FILE_ATTRIBUTE_ENCRYPTED) {
-        rc = encrypt_like(wpath, fd, &dst_h);
+        rc = encrypt_like(wpath, fd, &dst_h, 0);
         if (rc < 0) goto done;
     } else if (src_attrs & FILE_ATTRIBUTE_COMPRESSED) {
         // Only about space, so a refusal doesn't matter.

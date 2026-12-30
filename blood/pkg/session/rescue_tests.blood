@@ -406,6 +406,7 @@ priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>, apart: bool): st
     fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
     fn nonce() -> u64 { store.Disk.nonce() }
     fn create(path: str) -> i32 fails { store.Problem } { store.Disk.create(path)? }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } { store.Disk.encrypt(fd,like)? }
     fn write(fd: i32, data: [u8]) fails { store.Problem } { store.Disk.write(fd,data)? }
     fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { store.Disk.metadata(fd,file)? }
     fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }

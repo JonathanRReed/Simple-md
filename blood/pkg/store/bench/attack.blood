@@ -86,6 +86,9 @@ priv layer Traced(state: std.sync.Shared<std.sync.Mutex<Trace>>): store.Disk nee
     fn create(path: str) -> i32 fails { store.Problem } {
         provide { store.Mac } { store.Disk.create(path) catch { e => { note(state, "create", e); fail e } } }
     }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } {
+        provide { store.Mac } { store.Disk.encrypt(fd, like) catch { e => { note(state, "encrypt", e); fail e } } }
+    }
     fn write(fd: i32, data: [u8]) fails { store.Problem } {
         provide { store.Mac } { store.Disk.write(fd, data) catch { e => { note(state, "write", e); fail e } } }
     }

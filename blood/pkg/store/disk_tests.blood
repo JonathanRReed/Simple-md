@@ -42,6 +42,7 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
     fn verify_name(_fd: i32, _path: str) {}
     fn claim(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 2 }
     fn create(_path: str) -> i32 fails { Problem } { Shared.with_mutex(m) { mut s => tick(mut s)? }; 1 }
+    fn encrypt(_fd: i32, _like: str) fails { Problem } { fail .NotEncrypted }
     fn write(_fd: i32, data: [u8]) fails { Problem } {
         Shared.with_mutex(m) { mut s =>
             if s.step + 1 == s.at && s.fault == 4 { s.temp.push_bytes(data[0..data.len() / 2]) }

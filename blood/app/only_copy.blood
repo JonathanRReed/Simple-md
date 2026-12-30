@@ -41,7 +41,7 @@ fn Desk.keep_copies(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> 
             } else if c.waiting == 0 { c.retry_at = 0; c.delay = 1000 }
         }
         if first && problem is .Some(e) && d.pane_of(id,0) is .Some(k) {
-            d.panes[k].tell("${session.reason(e)} This text has no recovery copy.")
+            d.panes[k].tell(if e == .NotEncrypted { session.NO_COPY } else { "${session.reason(e)} This text has no recovery copy." })
         }
     }
     let wait = IDLE
@@ -76,7 +76,7 @@ fn Desk.keep_copies(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool) -> 
         if retry && now < c.retry_at { wait = std.num.min(wait,c.retry_at-now); continue }
         let shown = if stream { d.office.feed.shown } else { 0 }
         if c.len == 0 || retry {
-            pool.start_copy(id,d.office.logs,d.panes[k].path,papers[i].doc.snapshot())
+            pool.start_copy(id,d.office.logs,d.panes[k].path,papers[i].doc.snapshot(),d.panes[k].secret())
         } else if shown > c.raw {
             pool.extend_copy(id,c.len,d.office.feed.bytes.slice(c.raw,shown))
         } else { continue }

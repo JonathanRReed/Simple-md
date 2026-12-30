@@ -70,8 +70,16 @@ pub linear struct Draft {
     priv after: str = ""
     // The file still holds what the page showed at some moment since then.
     priv known: bool = false
+    // What the next log is encrypted like: this log, or the note if only that is encrypted. Else "".
+    priv like: str = ""
     priv lock: i32
     priv log: str
+}
+
+/// The note if Windows encrypts it, else "". When it is gone, its log knows.
+pub fn Draft.secret(d: Draft) -> str {
+    if d.disk is .Ok(f) { return secret(f) }
+    if d.like != "" { d.path.clone() } else { "" }
 }
 
 /// Another program wrote an older text over the user's words, and Undo did not bring them back
@@ -181,6 +189,8 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     let file = Disk.read(log, false, CAP)?
     Disk.verify_name(lock, log)?
     let b = file.bytes.view_of()
+    // Stopped while Windows was still encrypting it, before its first word. Nothing to offer.
+    if b.len() == 0 && std.os.target_os() == 2u8 { Disk.remove(log)?; fail .Busy }
     if b.len() < 40 { fail .Corrupt }
     let literal = number(b,0) == MAGIC+1
     let rescued = number(b,0) == MAGIC+2
@@ -245,7 +255,8 @@ pub fn recover(log: str) -> Draft needs { Disk } fails { Problem } {
     }
     // Merging would take a leading U+FEFF that is text for the file's mark.
     if literal { taken.clear() }
-    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, taken: move taken, rescued, after, known, lock, log: log.clone() }
+    let like = if path == "" { "" } else if file.id.encrypted() { log.clone() } else if disk is .Ok(f) { secret(f) } else { "" }
+    Draft { path, doc: move doc, rev, torn: at != b.len(), disk, taken: move taken, rescued, after, known, like, lock, log: log.clone() }
 }
 
 /// Transfer the reconstructed document and its undo history. Keep the recovery file until
@@ -259,11 +270,18 @@ pub fn Draft.take_document(move d: Draft) -> text.Document needs { Disk } fails 
 
 /// Keep the old lock until the successor's header and directory are durable.
 pub fn Draft.restart(move d: Draft, dir: str) -> (text.Document, Journal) needs { Disk } fails { Problem } {
-    let Draft { doc, path, lock, log, torn, rescued, after, .. } = move d
+    let Draft { doc, path, lock, log, torn, rescued, after, like, .. } = move d
     errdefer doc.close()
     let shot = doc.snapshot()
     defer shot.close()
-    let j = checkpoint(dir,path,shot,lock,if rescued { after } else { "" }) catch { e => { Disk.close(lock)?; fail e } }
+    let j = checkpoint(dir,path,shot,lock,if rescued { after } else { "" },like) catch {
+        // Windows refuses to encrypt the new log. The old one keeps its words and gets no more.
+        Problem.NotEncrypted => {
+            if torn { Disk.close(lock)?; return (move doc, without(dir,shot)) }
+            return (move doc, Journal { source: shot.source, path: log, fd: lock, hash: 0, length: 0, rev: shot.rev, failed: true })
+        }
+        e => { Disk.close(lock)?; fail e }
+    }
     if !torn { j.replaces(lock, log); return (move doc, move j) }
     errdefer { let _ = try j.close() }
     set_aside(lock, log) catch { e => {

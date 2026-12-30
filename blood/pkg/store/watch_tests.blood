@@ -76,6 +76,7 @@ priv layer BusyWatch(busy: Shared<std.sync.Mutex<bool>>): Disk {
     fn claim(_path: str) -> i32 { 2 }
     fn nonce() -> u64 { 1 }
     fn create(_path: str) -> i32 { 1 }
+    fn encrypt(_fd: i32, _like: str) fails { Problem } { fail .NotEncrypted }
     fn write(_fd: i32, _data: [u8]) {}
     fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
     fn flush(_fd: i32) {}

@@ -40,6 +40,7 @@ priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk
             d.add(path).to_i32()
         }
     }
+    fn encrypt(_fd: i32, _like: str) fails { store.Problem } { fail .NotEncrypted }
     fn write(fd: i32, data: [u8]) fails { store.Problem } {
         std.sync.Shared.with_mutex(m) { mut d =>
             if d.full { fail store.Problem.Full }
