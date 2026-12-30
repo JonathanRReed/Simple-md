@@ -104,7 +104,8 @@ def streaming(root):
     def write():
         with front.open("ab", 0) as a, hidden.open("ab", 0) as b:
             last = time.monotonic()
-            for i in range(60):
+            # Half of the early reads end inside a character and are not shown, so there must be many of them.
+            for i in range(150):
                 for part in (line[:4], line[4:]):  # The first part ends inside a character.
                     a.write(part)
                     b.write(part)

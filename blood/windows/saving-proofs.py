@@ -252,7 +252,7 @@ def main():
                 run_cmd([sys.executable, "-B", str(blood / "windows/busy_file.py"), str(wrap), *prefix, str(bench_exe)], cwd=blood, env=env, timeout=120, label="a note another program holds open")
                 run_cmd([sys.executable, "-B", str(blood / "app/proof/loop_kills.py"), str(wrap), "100"], cwd=blood, env=env, timeout=300, label="app proof loop_kills (100)")
         else:
-            for proof in ("watch_save", "recovered", "recovered_gone", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "stream_draft", "missing_reader", "only_copy", "written_back", "picture_flush", "typed_while_naming", "picture_new_note", "ways_out", "compare_answers", "share_first", "recovered_keep", "outside_cursor", "shared_note", "mixed_kills", "watch_profile", "watch_lock_parity", "watch_settle_parity", "watch_words_git_parity"):
+            for proof in ("watch_save", "recovered", "recovered_gone", "rename_watch", "draft_limit", "follow_save", "other_note_undo", "stream_draft", "missing_reader", "only_copy", "written_back", "picture_flush", "typed_while_naming", "picture_new_note", "ways_out", "compare_answers", "share_first", "unwritten_draft", "recovered_keep", "outside_cursor", "shared_note", "mixed_kills", "watch_profile", "watch_lock_parity", "watch_settle_parity", "watch_words_git_parity"):
                 # Starting a program is slow on Windows, so these two run fewer rounds than on Linux.
                 rounds = {"mixed_kills": ["24"], "shared_note": ["40"]}.get(proof, [])
                 run_cmd([sys.executable, "-B", str(blood / "app/proof" / f"{proof}.py"), str(app_exe), *rounds], cwd=blood, env=env, timeout=300, label=f"app proof {proof}")

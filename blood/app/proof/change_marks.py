@@ -24,7 +24,7 @@ def press(label):
     return f"at-button {label}\nclick\n"
 
 
-def proof(steps, *names):
+def proof(steps, *names, width=1000):
     with tempfile.TemporaryDirectory(prefix="sm-change-marks-") as d:
         root = Path(d).resolve()
         for name in names:
@@ -35,7 +35,7 @@ def proof(steps, *names):
                 atomic_write(root / f"{name}.md", changed(name))
 
         opens = "".join(f"open {root / (name + '.md')}\n" for name in names)
-        code, out = run(root, "size 1000 640\n" + opens + steps + "menu 7\nquit?\n", actions=[("copied [ready]", rewrite)])
+        code, out = run(root, f"size {width} 640\n" + opens + steps + "menu 7\nquit?\n", actions=[("copied [ready]", rewrite)])
         assert code == 0 and "FAILED" not in out, (steps, out)
         for name in names:
             assert (root / f"{name}.md").read_text() == changed(name)
@@ -75,9 +75,10 @@ def edits_after_a_jump():
 
 
 def both_pages(stacked):
+    # Wide enough for the first line on one row in every font, so that going back to it ends at the very top.
     proof(WAIT + "menu 108\nmenu 92\n" + ("menu 193\nstack 50\n" if stacked else "") + "split 0 0\n" +
           press("Next Change") + "split 1 0\n" + press("Next Change") + "split 1 1\n" +
-          press("Previous Change") + "split 0 1\n" + press("Previous Change") + "split 0 0\n", "one", "two")
+          press("Previous Change") + "split 0 1\n" + press("Previous Change") + "split 0 0\n", "one", "two", width=1400)
 
 
 def right_page_alone():
@@ -86,7 +87,7 @@ def right_page_alone():
         root = Path(d).resolve()
         write_lf(root / "short.md", "# Short\n")
         write_lf(root / "one.md", note("one"))
-        steps = (f"size 1000 640\nopen {root / 'short.md'}\nopen {root / 'one.md'}\n" + WAIT +
+        steps = (f"size 1400 640\nopen {root / 'short.md'}\nopen {root / 'one.md'}\n" + WAIT +
                  "menu 108\nmenu 92\nsplit 0 0\n" + press("Next Change") + f"split 0 1\nfocused-reader {root / 'one.md'}\nat-right NEWEND\n" +
                  press("Previous Change") + "split 0 0\nat-right NEWTOP\nmenu 7\nquit?\n")
         code, out = run(root, steps, actions=[("copied [ready]", lambda: atomic_write(root / "one.md", changed("one")))])
