@@ -544,11 +544,39 @@ fn Act.is_removal(a: Act) -> bool {
 }
 
 fn Pane.dismiss_removal(mut p: Pane) {
-    if p.removal_popup is .Some(_) { p.dirty = true }
+    if p.removal_popup.is_some() || p.removal_focus.is_some() { p.dirty = true }
+    p.removal_focus=.None
     p.removal_popup = .None
     p.removal_pinned = false
     p.removal_anchor = .None
     p.removal_bounds = box(0.0,0.0,0.0,0.0)
+}
+
+fn removal_label(r: page.Removal) -> str {
+    if r.block { "Previous text: ${r.inline}" } else { "Deleted: ${r.inline}" }
+}
+
+// A wrapped deletion can have several hit boxes. Give it one tab stop.
+// Activation opens the popup. Merely tabbing to the mark must never restore it.
+fn Pane.focus_removal(mut p: Pane, back: bool) -> bool {
+    let marks: Vec<u64>=[]
+    for b in p.buttons {
+        if b.act is .OpenRemoval { index } && index<p.page.removals.len() && !marks.contains(index) { marks.push(index) }
+    }
+    if marks.is_empty() { return false }
+    let next=if back { marks.len()-1 } else { 0u64 }
+    for i in 0..marks.len() {
+        if p.removal_focus!=.Some(marks[i]) { continue }
+        if (back && i==0) || (!back && i+1==marks.len()) { p.dismiss_removal(); return false }
+        next=if back { i-1 } else { i+1 }
+        break
+    }
+    p.dismiss_removal()
+    p.reader_focus=false
+    p.removal_focus=.Some(marks[next])
+    p.speak(removal_label(p.page.removals[marks[next]]),.Routine)
+    p.dirty=true
+    true
 }
 
 // The popup is painted over the note. Handle it before the preview, editor or Zen
@@ -558,6 +586,16 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
         p.editor.search || p.editor.marked.at!=ui.MAC_NONE ||
         (p.editor.client!=0 && !p.editor.live && !p.editor.split) { return false }
     if ev.kind==6 { p.dismiss_removal(); return false }
+    if ev.kind==4 && p.removal_focus.is_some() { p.removal_focus=.None; p.dirty=true }
+    if ev.kind==7 && p.removal_focus is .Some(i) && p.removal_popup.is_none() {
+        if ev.a==27 { p.dismiss_removal(); return true }
+        if (ev.a==13 || ev.a==32) && ev.mods==0 && i<p.page.removals.len() && p.editor.client==0 && !p.find.open && !p.outline.focus {
+            p.removal_popup=.Some(p.page.removals[i].clone())
+            p.removal_pinned=true
+            p.dirty=true
+            return true
+        }
+    }
     if ev.kind==7 && p.removal_popup is .Some(_) {
         if ev.a==27 { p.dismiss_removal(); return true }
         if ev.a==13 && ev.mods&15==0 {
@@ -634,7 +672,11 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         if (p.rail.focus.is_some() || ev.a==63241) && ev.mods&13==0 {
             if paper_of(papers,p.id) is .Some(i) && p.rail_key(papers[i],ev.a,ev.mods&2!=0 || ev.a==25) { return }
         }
-        if (ev.a==9 || ev.a==25) && ev.mods & 13==0 && p.focus_note(ev.mods & 2!=0 || ev.a==25) { return }
+        if (ev.a==9 || ev.a==25) && ev.mods & 13==0 {
+            let back=ev.mods & 2!=0 || ev.a==25
+            if p.note.focus.is_none() && !p.page.removals.is_empty() && p.focus_removal(back) { return }
+            if p.focus_note(back) { return }
+        }
         if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
             if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0,jobs) }
         }

@@ -44,3 +44,48 @@ test "removal popup opens directly under its word and flips directly above at th
     let clamped = removal_popup_frame(right_anchor, 160.0, 30.0, 0.0, 700.0, 40.0, 500.0)
     assert clamped.x + clamped.w <= 692.0
 }
+
+test "one notice per change and no pending speech after the window closes" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p=new_pane(1,ui.Window.headless(.Light),700.0,500.0,page.Theme.make(false,1.0))
+        p.set_status("Editing",.Quiet)
+        p.set_status("Draft one",.Conflict)
+        p.set_status("Draft two",.Conflict)
+        p.speak("Another notice",.Routine)
+        p.speak("Another notice",.Routine)
+        let first=p.take_speech(true)
+        assert first.len()==2 && first[0].1.priority()==1 && first[1].1.priority()==0
+        p.set_status("Draft two",.Conflict)
+        assert p.take_speech(true).is_empty()
+        p.speak("Hidden",.Routine)
+        assert p.take_speech(false).is_empty() && p.take_speech(true).is_empty()
+        p.speak("Closed",.WordsTaken)
+        p.closing=true
+        assert p.take_speech(true).is_empty() && p.speech.is_empty()
+    }
+}
+
+test "tab visits each visible deletion once even across line wraps" {
+    let state=std.sync.Shared.new_mutex(page.EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { page.Even(state) } {
+        let p=new_pane(1,ui.Window.headless(.Light),700.0,500.0,page.Theme.make(false,1.0))
+        let long="word ".repeat(55)
+        p.page.removals=[
+            page.Removal { at:0,text:"beta ",inline:"beta" },
+            page.Removal { at:8,text:long.clone(),inline:page.inline_deletion_excerpt(long),block:true }
+        ]
+        for index in [0u64,0,1] {
+            p.buttons.push(Press { at:page.Rect { x:0.0,y:0.0,w:8.0,h:12.0 },act:.OpenRemoval { index } })
+        }
+        assert p.focus_removal(false) && p.removal_focus==.Some(0)
+        assert p.take_speech(true)[0].0=="Deleted: beta"
+        assert p.focus_removal(false) && p.removal_focus==.Some(1)
+        let previous=p.take_speech(true)
+        assert previous[0].0=="Previous text: ${"word ".repeat(47)}word…"
+        assert p.focus_removal(true) && p.removal_focus==.Some(0)
+        assert !p.focus_removal(true) && p.removal_focus.is_none() && p.removal_popup.is_none()
+    }
+}

@@ -115,7 +115,7 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 .Close => "Close Find"
                 .Pattern => "Regular Expression"
                 .Exact => "Match Case"
-                .OpenRemoval { .. } => "Show Removed Text"
+                .OpenRemoval { index } => if index<p.page.removals.len() { removal_label(p.page.removals[index]) } else { "Show Removed Text" }
                 .CopyRemoval => "Copy Removed Text"
                 .RestoreRemoval => "Restore Removed Text"
                 .JumpChangeAbove => "Previous Change"

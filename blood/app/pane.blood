@@ -121,6 +121,7 @@ pub struct Pane {
     selected_count: page.Summary = page.Summary.new()
     summary: page.Summary = page.Summary.new()
     changes: page.ChangesOnDisk = page.ChangesOnDisk {}
+    removal_focus: Option<u64> = .None
     removal_popup: Option<page.Removal> = .None
     removal_bounds: page.Rect = page.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     removal_pinned: bool = false
@@ -352,6 +353,11 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
             let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
             if hit.y+hit.h>down && hit.y<down+p.room() {
                 p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
+                if p.removal_focus==.Some(vr.index) && p.editor.client==0 && !p.find.open && p.picker.kind==0 {
+                    let ring=plain(box(p.left()+hit.x,hit.y,hit.w,hit.h),all,0,page.solid(p.theme.link,255),3.0)
+                    ring.line=2.0
+                    p.stage.quad(ring,true)
+                }
                 if p.removal_popup is .Some(rem) && anchor.is_none() &&
                     p.page.removals[vr.index].at==rem.at && p.page.removals[vr.index].text==rem.text {
                     if p.removal_anchor is .Some(at) && !hit.holds(at.x+at.w*0.5,at.y+at.h*0.5) { continue }
