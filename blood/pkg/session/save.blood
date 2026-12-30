@@ -252,7 +252,12 @@ fn publish(job: Write, mut notice: store.Notice, mut placed: bool) -> store.File
         path = base.path.clone()
         store.reopen(base)?
     } else {
-        store.create_snapshot(path,job.shot,.Some(job.stop))?
+        // Under its own name the note was gone and is saved again.
+        let again = job.action == .Save && if job.base is .Some(old) { old.path == path } else { false }
+        let arrived = false
+        let made = try store.create_snapshot(path,job.shot,.Some(job.stop),mut arrived)
+        placed = again && arrived
+        made?
         store.open(path)?
     }
     let at = 0u64

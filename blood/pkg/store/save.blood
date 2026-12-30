@@ -88,19 +88,22 @@ priv fn stage(tmp: str, data: [u8], base: Option<view File>) -> Notice needs { D
 
 /// New documents and conflict copies share the same exclusive publication path.
 pub fn create(path: str, shot: text.Snapshot) needs { Disk } fails { Problem } {
-    create_snapshot(path,shot,.None)?
+    let placed = false
+    create_snapshot(path,shot,.None,mut placed)?
 }
 
-pub fn create_snapshot(path: str, shot: text.Snapshot, stop: Option<view Stop>) needs { Disk } fails { Problem } {
-    create_unless_stopped(path,encoded(shot)?,stop)?
+/// `placed` tells that the name has the text, also when a later step fails.
+pub fn create_snapshot(path: str, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool) needs { Disk } fails { Problem } {
+    create_unless_stopped(path,encoded(shot)?,stop,mut placed)?
 }
 
 /// Publish binary exports under an unused name, just like a new document.
 pub fn create_bytes(path: str, data: [u8]) needs { Disk } fails { Problem } {
-    create_unless_stopped(path,data,.None)?
+    let placed = false
+    create_unless_stopped(path,data,.None,mut placed)?
 }
 
-pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>) needs { Disk } fails { Problem } {
+pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>, mut placed: bool) needs { Disk } fails { Problem } {
     let dir = folder(path)
     let tmp = child_path(dir, ".simplemd-${Disk.nonce()}")
     let _ = stage(tmp, data, .None)?
@@ -108,6 +111,7 @@ pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>) nee
     if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     let linked = arrive(tmp,path) catch { e => { Disk.remove(tmp)?; fail e } }
+    placed = true
     // Once published the staging name can belong to somebody else. Never retry an unlink.
     if linked { Disk.remove(tmp)? }
     Disk.sync(dir)?

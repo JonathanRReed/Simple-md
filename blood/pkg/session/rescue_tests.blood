@@ -409,7 +409,10 @@ priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>): store.Disk need
     fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { store.Disk.metadata(fd,file)? }
     fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
     fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
-    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } { store.Disk.publish(a,b,operation)? }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
+        store.Disk.publish(a,b,operation)?
+        if operation is .Exclusive && b.ends_with(".md") { std.sync.Shared.with_mutex(held) { mut h => h = true } }
+    }
     fn remove_version(path: str, expected: store.Identity) fails { store.Problem } {
         store.Disk.remove_version(path,expected)?
         std.sync.Shared.with_mutex(held) { mut h => h = true }
@@ -426,33 +429,41 @@ priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>): store.Disk need
 }
 
 /// The save is on the disk but could not be read back. The user takes a removed line back before
-/// the app looks again. The line stays.
+/// the app looks again. The line stays, also when the note was deleted before that save.
 test "Undo right after a save that ended as busy is not undone by the file" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        let td = std.r#test.TempDir.with_prefix("busy-undo")?
-        defer std.r#test.TempDir.close_quiet(move td)
-        let root = std.r#test.TempDir.path(td)
-        let path = "$root/note.md"
-        let full = "top\nmy line\n\nend\n"
-        std.sys.write_text(path,full)?
-        let held = std.sync.Shared.new_mutex(false)
-        defer std.sync.Shared.release_mutex(move held)
-        provide { Scanner(held) } {
-            let w = Workers.new()
-            defer w.close()?
-            let s = open("$root/log",.Some(store.open(path)?),false,w)?
-            defer s.close()
-            let _ = s.apply(.Edit { changes: store.changes(full,"top\n\nend\n"), kind: .Other, after: .None },1)?
-            assert s.save(w,2,"") && s.receive_now(w)
-            assert s.failure == .Some(.Busy)
-            std.sync.Shared.with_mutex(held) { mut h => h = false }
-            assert std.sys.Fs.read_text(path)? == "top\n\nend\n"
-            let _ = s.apply(.Undo,3)?
-            assert s.check_disk(w)
-            answer(mut s,w,9)?
-            assert s.text().bytes(0,99) == std.bytes.of_str(full)
-            w.finish()
-            w.drain()?
+        for deleted in 0u32..2 {
+            let td = std.r#test.TempDir.with_prefix("busy-undo")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let full = "top\nmy line\n\nend\n"
+            std.sys.write_text(path,full)?
+            let held = std.sync.Shared.new_mutex(false)
+            defer std.sync.Shared.release_mutex(move held)
+            provide { Scanner(held) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.apply(.Edit { changes: store.changes(full,"top\n\nend\n"), kind: .Other, after: .None },1)?
+                if deleted == 1 {
+                    store.Disk.remove(path)?
+                    assert s.check_disk(w)
+                    let _ = try answer(mut s,w,2)
+                    assert s.missing
+                    assert s.save(w,2,path) && s.receive_now(w)
+                } else { assert s.save(w,2,"") && s.receive_now(w) }
+                assert s.failure == .Some(.Busy)
+                std.sync.Shared.with_mutex(held) { mut h => h = false }
+                assert std.sys.Fs.read_text(path)? == "top\n\nend\n"
+                let _ = s.apply(.Undo,3)?
+                assert s.check_disk(w)
+                answer(mut s,w,9)?
+                assert s.text().bytes(0,99) == std.bytes.of_str(full)
+                w.finish()
+                w.drain()?
+            }
         }
     }
 }
