@@ -38,7 +38,7 @@ pub linear struct Session {
     priv earlier: Vec<Earlier> = []
     // Texts the open question was about before the file changed again.
     priv asked: Vec<store.File> = []
-    // The file's text now is the one the user answered about. The next one can bring back any earlier words.
+    // The user kept their own version, and it is not saved yet. Until then the file can get any earlier words back.
     priv answer: bool = false
     // The states right after an older version came back over the user's saved words.
     priv robbed: Vec<u64> = []
