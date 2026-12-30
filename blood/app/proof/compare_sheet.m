@@ -1,5 +1,5 @@
 // The comparison's own view on no window: no display, sheet or activation.
-// Covers SAVE-232, SAVE-233, SAVE-234 on the Mac.
+// Covers SAVE-232 to SAVE-235 on the Mac.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <assert.h>
@@ -32,9 +32,29 @@ static void picture(SmVersions *v, const char *folder, NSString *name) {
         writeToFile:[@(folder) stringByAppendingPathComponent:name] atomically:YES];
 }
 
+static BOOL contrast;
+static BOOL asked_contrast(id self, SEL name) { (void)self; (void)name; return contrast; }
+static BOOL underlined(SmVersions *v, NSUInteger side, NSUInteger at) {
+    return [[v.views[side].textStorage attribute:NSUnderlineStyleAttributeName atIndex:at effectiveRange:NULL] intValue]==NSUnderlineStyleDouble;
+}
+
+// SAVE-235: with increased contrast a color alone does not mark a changed line.
+static void check_contrast(void) {
+    Method asks = class_getInstanceMethod(object_getClass(NSWorkspace.sharedWorkspace),@selector(accessibilityDisplayShouldIncreaseContrast));
+    IMP before = method_setImplementation(asks,(IMP)asked_contrast);
+    const uint64_t pairs[] = {5,9,5,9};
+    for (int on = 0; on < 2; on++) {
+        contrast = on;
+        SmVersions *v = versionsView(600,NSColor.whiteColor,NSColor.blackColor,@"same\nmine\nsame\n",@"same\ndisk\nsame\n",pairs,4);
+        for (NSUInteger side = 0; side < 2; side++) assert(underlined(v,side,6)==on && !underlined(v,side,1) && !underlined(v,side,11));
+    }
+    method_setImplementation(asks,before);
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
     const char *folder = argc>1 ? argv[1] : NULL;
     check_versions();
+    check_contrast();
     // Ten changed lines, each after a moon that takes two UTF-16 units. The disk also has 60 lines more at line 110.
     NSMutableString *text[2] = {[NSMutableString new],[NSMutableString new]};
     uint64_t pairs[44];
