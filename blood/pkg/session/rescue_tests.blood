@@ -1,0 +1,29 @@
+namespace session
+
+/// A short line of the user can also be the end of somebody else's longer line. It is still a line of its own.
+test "a line that came back is not mistaken for a part of another line" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        // The program adds "smart", the user had "art", and the other way round.
+        assert next_start([.User("top\nart\n\nend\n"),.Program("$old")],"top\nsmart\n\nend\n")? == .Some("top\nsmart\nart\n\nend\n")
+        assert next_start([.User("top\nsmart\n\nend\n"),.Program("$old")],"top\nart\n\nend\n")? == .Some("top\nart\nsmart\n\nend\n")
+        // Without a last line ending.
+        assert next_start([.User("top\n\nend\nart"),.Program("$old")],"top\n\nend\nsmart")? == .Some("top\n\nend\nsmart\nart")
+        // The whole line is there already.
+        assert next_start([.User("top\nart\n\nend\n"),.Program("$old")],"top\nsmart\nart\nlast\n\nend\n")? == .Some("top\nsmart\nart\nlast\n\nend\n")
+    }
+}
+
+/// The user goes on writing for a day after other words were taken. A program then works on the
+/// file while the app is closed. What was saved that day must not be in the draft twice.
+test "text saved after words were taken is in the next draft only once" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        let taken = "top\nmy words\n\nend\n"
+        for (day, later, both) in [("one\ntwo\nthree\nfour\n","one\ntwo\nmore\nthree\nfour\n","one\ntwo\nmore\nthree\nfour\n"),("one\ntwo\n","one\nTWO!\n","one\nTWO!\ntwo\n")] {
+            let draft = next_start([.User("$taken"),.Program("$old"),.User("$old$day")],"$old$later")? ?? ""
+            if draft != "$taken$both" { std.sys.Stdio.eprintln("draft: $draft") }
+            assert draft == "$taken$both"
+        }
+    }
+}
