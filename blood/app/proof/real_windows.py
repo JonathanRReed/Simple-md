@@ -80,19 +80,22 @@ with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as tmp:
     library = root/"windows.dylib"
     subprocess.run(["clang", "-dynamiclib", "-fobjc-arc", "-framework", "Cocoa",
                     proof/"real_windows.m", "-o", library], check=True)
-    for case in ("settings", "menus", "export", "background"):
+    # A blocked native menu must not hide the result of another dismissal
+    # method or prevent the other format from reaching its own save panel.
+    for case in ("settings", "menu-aa-escape", "menu-aa-outside", "menu-layout-escape",
+                 "menu-layout-outside", "export-html", "export-pdf", "editing", "background"):
         print("Testing", case)
         try:
             launch(case, root/case, library)
-        except (RuntimeError, subprocess.SubprocessError) as exc:
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             print(case, exc)
             failed.append(case)
     for name in ("settings_panel", "settings_controls", "tab_input", "contrast_chrome"):
-        subprocess.run(["clang", "-fobjc-arc", "-framework", "Cocoa", "-framework", "CoreText",
-                        proof/(name+".m"), "-o", root/name], check=True)
         try:
+            subprocess.run(["clang", "-fobjc-arc", "-framework", "Cocoa", "-framework", "CoreText",
+                            proof/(name+".m"), "-o", root/name], check=True)
             subprocess.run([root/name], check=True, timeout=15)
-        except subprocess.SubprocessError as exc:
+        except (OSError, subprocess.SubprocessError) as exc:
             print(name, exc)
             failed.append(name)
 if failed:
