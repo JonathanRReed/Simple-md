@@ -202,17 +202,18 @@ struct Store final : ITextStoreACP, ITfContextOwnerCompositionSink {
 struct Services {
     ComPtr<ITfThreadMgr> thread;
     ComPtr<ITfKeystrokeMgr> keys;
-    ComPtr<ITfDocumentMgr> document;
+    ComPtr<ITfDocumentMgr> document,before; // The window's own input has the focus outside the editor.
     ComPtr<Store> store;
     TfClientId client=0;
     u64 activeHost=0,activeBox=0;
     void detach() {
         if (store) store->box=0;
         if (document) {
-            thread->SetFocus(nullptr);
+            thread->SetFocus(before.Get());
             document->Pop(TF_POPF_ALL);
         }
         document.Reset();
+        before.Reset();
         store.Reset();
         activeHost=activeBox=0;
     }
@@ -221,7 +222,7 @@ struct Services {
         if (thread) thread->Deactivate();
     }
     void focus(u64 host) {
-        u64 box=editor_document(host);
+        u64 box=in_field(*surface(host))?0:editor_document(host);
         if (activeHost==host && activeBox==box) return;
         detach();
         if (!box) return;
@@ -234,6 +235,7 @@ struct Services {
             if (!make || FAILED(make(&thread)) || FAILED(thread->Activate(&client))) { thread.Reset(); return; }
             thread.As(&keys);
         }
+        thread->GetFocus(&before);
         if (FAILED(thread->CreateDocumentMgr(&document))) return;
         store.Attach(new Store(host));
         ComPtr<ITfContext> context;

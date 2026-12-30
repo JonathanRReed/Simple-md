@@ -420,6 +420,11 @@ static void command(Controls *c, int tag) {
     }
     if (tag) post(1, tag, c->host, NULL);
 }
+// Find, a menu or Settings has the keyboard, so nothing typed belongs to the note.
+int sml_field(uint64_t host) {
+    Controls *c = controls(host);
+    return c && (c->settings || c->menu || c->searching);
+}
 int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const char *text, int n) {
     Controls *c = controls(host);
     if (!c) return 0;

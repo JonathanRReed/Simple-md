@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 extern void sml_controls(uint64_t, cairo_t *, int, int) __attribute__((weak));
 extern int sml_input(uint64_t, int, int, int, int, int, const char *, int) __attribute__((weak));
+extern int sml_field(uint64_t) __attribute__((weak));
 extern void sml_close_request(uint64_t) __attribute__((weak));
 extern void sml_drop(uint64_t, const char *, int, int, int) __attribute__((weak));
 #include "clipboard.inc"
@@ -189,9 +190,12 @@ static void type_text(Native *x, const char *text) {
     for (const char *p = text; *p; p = g_utf8_next_char(p))
         send_event(x, 8, 0, 0, g_utf8_get_char(p));
 }
+static bool in_field(Native *x) {
+    return x->picking || (sml_field && sml_field(x->host));
+}
 static void compose(Native *x, int op, const char *text, int cursor) {
     Editor *e = editor(x->host);
-    if (x->picking || !e || !e->box) {
+    if (in_field(x) || !e || !e->box) {
         if (op == 1)
             type_text(x, text);
         return;
@@ -207,7 +211,7 @@ static void compose(Native *x, int op, const char *text, int cursor) {
 }
 static gboolean surrounding(GtkIMContext *im, Native *x) {
     Editor *e = editor(x->host);
-    if (!e || !e->box || x->picking)
+    if (!e || !e->box || in_field(x))
         return FALSE;
     uint64_t cursor = request(e, 6, 0, 0, NULL);
     if (cursor > e->text->len)

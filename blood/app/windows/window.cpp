@@ -24,7 +24,7 @@ struct Surface {
     FindPanel find;
     SettingsPanel sheet{};
     int first=0, mode=0;
-    bool settings=false, toolbar=false, writable=false;
+    bool settings=false, picking=false, toolbar=false, writable=false;
     u32 back=0xf8f6f0,ink=0x272726;
     int w, h;
     float scale;
@@ -262,6 +262,9 @@ u64 blood_ui_set_visible(u64 id, u64 visible) {
         ShowWindow(s->hwnd, visible ? SW_SHOW : SW_HIDE);
     s->visible = visible;
     return 1;
+}
+void sm_picker(u64 host, u32 open) {
+    if (auto s = surface(host)) s->picking = open;
 }
 u32 sm_visible(u64 host) { return surface(host) && surface(host)->visible; }
 u64 blood_ui_poll_live(u64 host, u64 wait, HostEvent *out, u64 cap, UiLiveEventFn, u64) {

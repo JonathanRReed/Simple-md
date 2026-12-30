@@ -8,7 +8,6 @@ extern void unavailable(const char *);
 void sm_check_word(uint64_t host, uint64_t rev, const uint8_t *bytes, size_t n) {}
 uint64_t sm_correction(uint64_t host, uint64_t rev, uint8_t *out, size_t cap) { return 0; }
 uint32_t sm_prefer(uint64_t host) { return 1; }
-void sm_picker(uint64_t host, uint32_t open) {}
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
 uint32_t sm_always_scroll(void) { return 0; }

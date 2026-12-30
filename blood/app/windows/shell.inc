@@ -130,7 +130,10 @@ static void position_editor(Surface &s,u64 host) {
     if (at!=INT64_MAX && editor_op(host,12,at,0,nullptr,0,rect)!=INT64_MAX)
         position_ime(s,rect[0],rect[1],rect[2],rect[3]);
 }
+// These paint their own text. Words composed there reach them as ordinary letters.
+static bool in_field(const Surface &s) { return s.settings || s.find.open || s.picking; }
 static bool composition(HWND hwnd, u64 host, LPARAM flags) {
+    if (in_field(*surface(host))) return false;
     HIMC context = ImmGetContext(hwnd);
     if (!context) return false;
     bool handled = false;
