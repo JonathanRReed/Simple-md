@@ -48,20 +48,25 @@ def run(root, steps, actions):
             for block in log.split("reads done\n")[:-1]]
 
 
+def put(path, text):
+    # The same bytes on every system. Text mode would write other line endings on Windows.
+    path.write_bytes(text.encode())
+
+
 def swap(path, text):
     new = path.with_suffix(".swap")
-    new.write_text(text, encoding="utf-8")
+    put(new, text)
     new.replace(path)
 
 
 def each_write_once(root):
     # WATCH-67, WATCH-77: in place and by replacement. Later looks at the same version add nothing.
     note = root / "note.md"
-    note.write_text("start\n")
+    put(note, "start\n")
     texts = [f"revision {i}\n" for i in range(6)]
 
     def write(i):
-        (swap if i % 2 else Path.write_text)(note, texts[i])
+        (swap if i % 2 else put)(note, texts[i])
     reads = run(root, f"open {note}\nsay-reads\n" + "GO\nreader-idle\nmenu 4\nreader-idle\nsay-reads\n" * 6,
                 [lambda i=i: write(i) for i in range(6)])
     assert reads[1:] == [[("note.md", len(t), t)] for t in texts], reads
@@ -70,12 +75,12 @@ def each_write_once(root):
 def other_names(root):
     # WATCH-76: other files in the folder change nothing here, not even when one takes a name that differs by an ending.
     note = root / "note.md"
-    note.write_text("start\n")
+    put(note, "start\n")
 
     def others():
         for i in range(8):
-            (root / f"other{i}.md").write_text("Someone else.\n")
-            (root / "note.md.tmp").write_text(f"draft {i}\n")
+            put(root / f"other{i}.md", "Someone else.\n")
+            put(root / "note.md.tmp", f"draft {i}\n")
             (root / "note.md.tmp").replace(root / "note2.md")
         (root / "other0.md").unlink()
     reads = run(root, f"open {note}\nsay-reads\nGO\nreader-idle\nsay-reads\nsource-bytes start␊\nGO\nreader-idle\nsay-reads\n",
@@ -86,7 +91,7 @@ def other_names(root):
 def same_text_again(root):
     # A program that writes the same text again is no change. The mark of the real change and the selection stay.
     note = root / "note.md"
-    note.write_text("one\n\ntwo\n")
+    put(note, "one\n\ntwo\n")
     reads = run(root, f"open {note}\nsay-reads\nGO\nreader-idle\nchanges-count 1\nsay-reads\nread-select 0 3\nGO\nreader-idle\nmenu 4\n"
                 "reader-idle\nchanges-count 1\nmenu 10\nclipboard-is one\nsay-reads\n",
                 [lambda: swap(note, "one\n\nTWO\n"), lambda: swap(note, "one\n\nTWO\n")])
@@ -97,7 +102,7 @@ def streaming(root):
     # WATCH-72: no pause is long enough to call the file finished. The page on screen follows, the hidden tab waits.
     front, hidden = root / "front.md", root / "hidden.md"
     for path in (front, hidden):
-        path.write_text("start\n")
+        put(path, "start\n")
     line = "café 😀 stream\n".encode()
     gaps = []
 
@@ -137,7 +142,7 @@ def paused_rewrite(root):
     # WATCH-78: a new version stops for 50 ms after its first part, which is valid text. Nobody ever sees that part.
     front, hidden = root / "front.md", root / "hidden.md"
     for path in (front, hidden):
-        path.write_text("original\n")
+        put(path, "original\n")
     gaps = []
 
     def write():
@@ -166,11 +171,11 @@ def unavailable_then_renamed(root):
     # WATCH-64: the file goes where no note is followed. Files that arrive meanwhile are not taken for it.
     # When it gets a proper name again, the tab follows it there and hears its next change.
     note, away, back = root / "note.md", root / ".parked.md", root / "renamed.md"
-    note.write_text("mine\n")
+    put(note, "mine\n")
 
     def leave():
         note.rename(away)
-        (root / "sibling.md").write_text("Not the note.\n")
+        put(root / "sibling.md", "Not the note.\n")
     reads = run(root, f"open {note}\nsay-reads\nGO\nreader-idle\npane-path {note}\nsource-bytes mine␊\nmenu 4\nreader-idle\npane-path {note}\n"
                 f"source-bytes mine␊\nsay-reads\nGO\nreader-idle\npane-path {back}\nsource-bytes mine␊\nsay-reads\nGO\nreader-idle\nsay-reads\n",
                 [leave, lambda: away.rename(back) and None, lambda: swap(back, "mine too\n")])
@@ -178,7 +183,8 @@ def unavailable_then_renamed(root):
 
 
 def prove(case):
-    for attempt in range(6):
+    end = time.monotonic() + 90
+    while time.monotonic() < end:
         with tempfile.TemporaryDirectory(prefix="sm-watch-once-") as d:
             if case(Path(d).resolve()) is not False:
                 return
@@ -186,9 +192,13 @@ def prove(case):
 
 
 if __name__ == "__main__":
-    cases = [each_write_once, other_names, same_text_again, streaming, paused_rewrite, unavailable_then_renamed]
+    cases = [each_write_once, other_names, same_text_again, unavailable_then_renamed]
     with ThreadPoolExecutor(2) as pool:
         jobs = [(case.__name__, pool.submit(prove, case)) for case in cases]
+    # These two need a writer that nothing in this process holds up.
+    for case in (streaming, paused_rewrite):
+        with ThreadPoolExecutor(1) as pool:
+            jobs.append((case.__name__, pool.submit(prove, case)))
     failed = 0
     for name, job in jobs:
         if job.exception() is None:

@@ -19,6 +19,7 @@ static void post(int kind, int32_t id, uint64_t arg, const char *s) {
     __atomic_fetch_add(&posted_events, 1, __ATOMIC_RELAXED);
 }
 static int dialogs(void) { return 0; }
+void sm_frame(uint64_t host, float *out, size_t n) {}
 
 #include "../app/linux/saving.inc"
 

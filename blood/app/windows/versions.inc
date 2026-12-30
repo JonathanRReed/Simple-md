@@ -27,19 +27,26 @@ static DWORD CALLBACK version_bytes(DWORD_PTR cookie, LPBYTE out, LONG cap, LONG
     return 0;
 }
 
-static long version_page(Versions &v, int side) {
-    RECT r{};
-    SendMessageW(v.text[side], EM_GETRECT, 0, (LPARAM)&r);
+// The first line of the last page. Emoji and other scripts make a line taller, so measure from the end.
+static long version_end(Versions &v, int side) {
+    HWND view = v.text[side];
+    RECT box{};
+    SendMessageW(view, EM_GETRECT, 0, (LPARAM)&box);
     TEXTMETRICW metric{};
-    HDC dc = GetDC(v.text[side]);
+    HDC dc = GetDC(view);
     auto old = SelectObject(dc, v.mono);
     GetTextMetricsW(dc, &metric);
     SelectObject(dc, old);
-    ReleaseDC(v.text[side], dc);
-    return std::max<long>(1, (r.bottom - r.top) / std::max<long>(1, metric.tmHeight + metric.tmExternalLeading));
-}
-static long version_end(Versions &v, int side) {
-    return std::max<long>(0, (long)SendMessageW(v.text[side], EM_GETLINECOUNT, 0, 0) - version_page(v, side));
+    ReleaseDC(view, dc);
+    auto y = [&](long line) {
+        POINTL at{};
+        SendMessageW(view, EM_POSFROMCHAR, (WPARAM)&at, SendMessageW(view, EM_LINEINDEX, line, 0));
+        return at.y;
+    };
+    long top = std::max<long>(0, (long)SendMessageW(view, EM_GETLINECOUNT, 0, 0) - 1);
+    long highest = y(top) + metric.tmHeight + metric.tmExternalLeading - (box.bottom - box.top);
+    while (top > 0 && y(top - 1) >= highest) top--;
+    return top;
 }
 static void version_move(Versions &v, int side, double line) {
     long to = std::max<long>(0, std::min<long>(version_end(v, side), long(line + .5)));

@@ -106,8 +106,11 @@ int main() {
         for (size_t i = 0; i <= n; i++) {
             CHECK(words(d, 115) == L"Difference " + std::to_wstring(i % n + 1) + L" of 11");
             for (int side = 0; side < 2; side++) {
-                double y = v.places[side][i % n * 2] - (double)SendMessageW(v.text[side], EM_GETFIRSTVISIBLELINE, 0, 0);
-                CHECK(y >= 0 && y < version_page(v, side));
+                RECT box;
+                GetClientRect(v.text[side], &box);
+                POINTL at{};
+                SendMessageW(v.text[side], EM_POSFROMCHAR, (WPARAM)&at, LPARAM(pairs[i % n * 4 + side * 2]));
+                CHECK(at.y >= 0 && at.y < box.bottom);
             }
             SendMessageW(d, WM_COMMAND, 117, 0);
             settle(40);
