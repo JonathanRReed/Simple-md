@@ -11,7 +11,7 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
     let row:f32 = 0.0
     for i in 1..a.rows.len() {
         let r = a.rows[i]
-        let s = r.text
+        let s = before(r.text,"%%")
         if points.is_empty() && s.starts_with("title ") { title = after(s," ")
             continue }
         if s.starts_with("pipeline ") && s.ends_with("{") && pipeline.is_empty() {
@@ -62,7 +62,7 @@ fn wardley<M: mermaid.TextMeasure>(mut d: Drawing,a: Source,st: mermaid.Style,m:
             y = (422.0-row.to_f64())/310.0
             x = number(raw) ?? -1.0
         }
-        if (kind!="anchor" && kind!="component") || !block_id(key) || points.contains(id) || points.len()>=100 ||
+        if (kind!="anchor" && kind!="component") || !block_id(key.replace(" ","_")) || points.contains(id) || points.len()>=100 ||
             s.split("]").len()!=2 || x<0.0 || x>1.0 || y<0.0 || y>1.0 {
             problem(mut d,r.at.line,"expected a component with visibility and evolution in range")
             return

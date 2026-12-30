@@ -61,11 +61,12 @@ fn layout<M: mermaid.TextMeasure>(src: str,style: mermaid.Style,m: M) -> Drawing
         return d
     }
     let grammar = d.kind=="railroad-abnf-beta" || d.kind=="railroad-beta" || d.kind=="railroad-ebnf-beta" || d.kind=="railroad-peg-beta"
-    let regions_chart = d.kind=="wardley-beta" || grammar || d.kind=="venn-beta" || d.kind=="cynefin-beta"
+    let map = d.kind=="wardley" || d.kind=="wardley-beta"
+    let regions_chart = map || grammar || d.kind=="venn-beta" || d.kind=="cynefin-beta"
     if regions_chart || d.kind=="treeView-beta" || d.kind=="ishikawa" || d.kind=="ishikawa-beta" || d.kind=="info" {
         if (d.items.filter { item => item.role=="link" }).len()>0 || (a.rows[0].text!=d.kind && a.rows[0].text!="info showInfo") {
             problem(mut d,a.header,"unsupported configuration or link")
-        } else if d.kind=="wardley-beta" { wardley(mut d,a,st,m) }
+        } else if map { wardley(mut d,a,st,m) }
         else if grammar { railroad(mut d,a,st,m) }
         else if regions_chart { regions(mut d,a,st,m) }
         else if d.kind=="info" {

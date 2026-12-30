@@ -49,3 +49,8 @@ test "diagram.flat fishbone and radar rings" {
     drawn_words(src,"Food quality")
     assert(example(src.replace("ticks 3","ticks 0")).line==5)
 }
+
+test "wardley accepts the stable name, spaces and trailing comments" {
+    drawn_words("wardley\ntitle Transit\ncomponent Rail Service [0.3, 0.2]  %% south\ncomponent Ticket [0.7, 0.8]", "Transit Rail Service Ticket")
+    assert example("wardley\ncomponent Bad [0,2] %% invalid").line==2
+}
