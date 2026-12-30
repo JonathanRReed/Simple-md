@@ -150,6 +150,22 @@ fn robs(earlier: [Earlier], last: str, disk: str) -> Option<str> {
     .Some(read.clone())
 }
 
+/// Whether a line of this text was missing in `last` and is there now.
+priv fn line_back(mine: str, last: str, now: str) -> bool {
+    let count = std.Map.new<str, u64>()
+    for l in last.split("\n") { let n = count.lookup(l.trim()) ?? 0; count.insert(l.trim().clone(), n+1) }
+    let new = std.Map.new<str, u64>()
+    for l in now.split("\n") {
+        let n = count.lookup(l.trim()) ?? 0
+        if n > 0 { count.insert(l.trim().clone(), n-1); continue }
+        // A rule or the end of a code block says nothing.
+        let says = for c in l.chars() { if c > 127 || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') { break true } } else { false }
+        if says { new.insert(l.trim().clone(), 1) }
+    }
+    for l in mine.split("\n") { if new.contains(l.trim()) { return true } }
+    false
+}
+
 /// Whether some words that were taken are in the file again. They are the user's as before.
 priv fn Session.back_in(s: Session, old: store.File, next: store.File, any: bool) -> bool {
     let last = unmarked(std.text.from_utf8_lossy(old.bytes))
@@ -157,8 +173,13 @@ priv fn Session.back_in(s: Session, old: store.File, next: store.File, any: bool
     for e in s.earlier {
         if !e.taken && !any { continue }
         let mine = unmarked(std.text.from_utf8_slice(e.file.bytes) catch { _ => continue })
-        // More of it is there than before.
-        if distance(mine, now)+distance("", last) < distance(mine, last)+distance("", now) { return true }
+        if line_back(mine, last, now) { return true }
+        // Or most of the words that were missing, in lines that look different now. One word that
+        // both use, such as "the", does not count.
+        let size = distance("", mine)
+        let missing = size+distance(mine, last)-distance("", last)
+        let still = size+distance(mine, now)-distance("", now)
+        if still*3 < missing { return true }
         if removes(mine, store.changes(mine, last)) && !removes(mine, store.changes(mine, now)) { return true }
     }
     false

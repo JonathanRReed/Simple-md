@@ -262,3 +262,13 @@ test "a moved line that an older version put back waits for the next start" {
         assert after_quit([.User("one two three four\nfive six\n"),.User("one two\nthree four five six\n"),.Program("one two three\nfour five six\n")])? is .None
     }
 }
+
+/// Words of the user were taken once. After that the program adds a line of its own and takes it
+/// out again. The line shares only "the" or a list mark with theirs, so it is not theirs.
+test "a program may take back its own line also after it took the user's words" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for (old, mine, own) in [("- [ ] one\n","- [ ] call Bob\n","- [ ] other thing\n"),("top\n","the words of the user\n","the build is green\n")] {
+            assert after_quit([.User("$old"),.User("$old$mine"),.Program("$old"),.Program("$old$own"),.Program("$old")])? == .Some("$old$mine")
+        }
+    }
+}
