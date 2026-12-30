@@ -13,6 +13,9 @@ wine="--wine" in sys.argv
 assert not wine or os.environ["WINEPREFIX"]
 exe=Path(sys.argv[1]).resolve()
 
+def local_path(path):
+    return ("Z:" if wine else "") + str(path)
+
 def tool(*args):
     return sp.check_output(["xdotool",*map(str,args)],text=True,timeout=10).strip()
 
@@ -30,11 +33,11 @@ for scale in (1,2):
         profile.mkdir()
         (profile/"state").write_text("window = 0 0 420 540\n")
         (profile/"config").write_text("appearance = light\n")
-        env=dict(os.environ,HOME=tmp,WINEHOME=tmp,SIMPLEMD_BLOOD_HOME=str(profile),
+        env=dict(os.environ,HOME=tmp,WINEHOME=local_path(root),SIMPLEMD_BLOOD_HOME=local_path(profile),
                  SIMPLEMD_BLOOD_SCALE=str(scale),SIMPLEMD_WINE_TRACE="1",WINEDEBUG="-all")
         log=root/"log"
         with log.open("w") as sink:
-            p=sp.Popen((["wine"] if wine else [])+[exe,note],env=env,stdout=sink,stderr=sp.STDOUT)
+            p=sp.Popen((["wine"] if wine else [])+[exe,local_path(note)],env=env,stdout=sink,stderr=sp.STDOUT)
         try:
             wid=tool("search","--onlyvisible","--sync","--name","Night ferry").splitlines()[0]
             tool("windowfocus","--sync",wid)
@@ -49,8 +52,12 @@ for scale in (1,2):
             top=32 if wine else 66
             tool("key","ctrl+alt+3")
             time.sleep(.45)
-            tool("key","ctrl+f")
+            if wine:
+                tool("mousemove","--window",wid,80*scale,160*scale+menu)
+            tool("key","--delay",75,"ctrl+f")
             time.sleep(.35)
+            if wine:
+                tool("windowfocus","--sync",wid)
             tool("type","--delay",75,"pier")
             time.sleep(.45)
             tool("key","Tab")
@@ -63,7 +70,29 @@ for scale in (1,2):
             copied=sp.check_output(["xclip","-selection","clipboard","-o"],text=True,timeout=5)
             assert copied==body.replace("Pier","dock").replace("pier","dock"),repr(copied)
             assert note.read_text()==body
-            print(scale,"x: both matches changed in memory and the note kept its bytes")
+            # Undo before the next case so the autosave timer starts fresh.
+            # Only "pier." is selected. The other Pier must stay intact.
+            tool("key","ctrl+z")
+            time.sleep(.25)
+            tool("key","--delay",75,"ctrl+End",*(["shift+Left"]*5))
+            tool("key","--delay",75,"ctrl+f")
+            time.sleep(.35)
+            tool("key","ctrl+a")
+            tool("type","--delay",75,"pi.r")
+            click(130,top+16)
+            click(130,top+48)
+            click(242,top+48)
+            tool("key","Tab")
+            tool("type","--delay",75,"port")
+            time.sleep(.35)
+            click(383,top+48)
+            click(388,top+16)
+            tool("key","--delay",125,"ctrl+a","ctrl+c")
+            time.sleep(.3)
+            scoped=sp.check_output(["xclip","-selection","clipboard","-o"],text=True,timeout=5)
+            assert scoped==body.replace("pier.","port."),repr(scoped)
+            assert note.read_text()==body
+            print(scale,"x: Replace All, then a pattern in the selection. The file kept its bytes.")
         except BaseException:
             print(log.read_text()[-1400:],file=sys.stderr)
             raise
