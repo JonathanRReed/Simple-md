@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory() as tmp:
         profile=root/name
         profile.mkdir()
         (profile/"state").write_text(state)
+        if extra.get("SIMPLEMD_BLOOD_RESTORE"):
+            (profile/"tabs").write_text(f"window\nselected {files[0]}\n")
         (profile/"config").write_text("autosave=false\nreading-font-family=Georgia\ncontent-width=61\nreading-line-height=1.72\n")
         steps.write_text("\n".join(commands))
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu",**{k:str(v) for k,v in extra.items()})
@@ -34,4 +36,6 @@ with tempfile.TemporaryDirectory() as tmp:
         "menu 108","source-bytes Next","sleeping-pins Last.md","menu 109","source-bytes Last","sleeping-pins",
         "reading-layout 3 172 61"],args=[files[0]],state=state,SIMPLEMD_BLOOD_HOLD_PIN=files[1])
     run("no-request",["source-bytes Last","sleeping-pins Next.md","menu 194","choices Next.md|Last.md"],state=state)
+    run("remembered",["source-bytes Start","sleeping-pins Next.md|Last.md","menu 194",
+        "choices Next.md|Last.md|Start.md","menu 194","source-bytes Start"],state=state,SIMPLEMD_BLOOD_RESTORE="1")
     print("Native orders, extension policy, launch theme, held first pin and lazy pin order passed")
