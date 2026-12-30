@@ -707,6 +707,42 @@ test "words that went and came back during one question are kept when they are t
     }
 }
 
+/// A program takes saved words out, and the user keeps their own version. Before that is saved the program
+/// brings the words back, and then it writes the older text once more.
+test "words that came back right after an answer are kept when they are taken again" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("taken-answer")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"one\n\ntop\nmid\n\nend\nlast\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        write_own(mut s,w,"one\n\ntop\nmy words\nmid\n\nend\nlast\n",1)?
+        // Both change the last line, so the app asks.
+        let _ = s.apply(.Edit { changes: store.changes("one\n\ntop\nmy words\nmid\n\nend\nlast\n","one\n\ntop\nmy words\nmid\n\nmy end\nlast\n"), kind: .Other, after: .None },9000)?
+        std.sys.write_text(path,"one\n\ntop\nmid\n\ntheir other end\nlast\n")?
+        assert s.check_disk(w)
+        answer(mut s,w,9001)?
+        assert s.incoming is .Some(_)
+        let _ = s.choose(false,20000)?
+        for text in ["zero\none\n\ntop\nmy words\nmid\n\ntheir other end\nlast\n","one\n\ntop\nmid\n\ntheir other end\nlast\n"] {
+            // The app holds its file open, which tells its own file from another note.
+            let watch = store.Disk.track(store.open(path)?)?
+            defer { let _ = try store.Disk.close(watch) }
+            std.sys.write_text(path,text)?
+            assert s.check_disk(w)
+            answer(mut s,w,20001)?
+            assert s.incoming is .None
+        }
+        assert s.words_taken()
+        w.finish()
+        w.drain()?
+    }
+}
+
 /// A scanner that takes hold of the note after every save must not make the app write it again and again.
 test "a save that ended as busy is written once and then counts as saved" {
     provide { std.sys.Host, store.Native, store.Mac } {
