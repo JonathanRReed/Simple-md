@@ -20,10 +20,30 @@ target = (proof.parent/"native/settings.inc").read_text()
 target = target.replace("@interface SmSettingsWindow : NSWindow","@interface SmSettingsWindow : TestWindow")
 target = target.replace("_window = [[SmSettingsWindow alloc]", "_window = (id)[[SmSettingsWindow alloc]")
 test = (proof/"settings_panel.m").read_text().replace("[[NSWindow alloc]", "(id)[[TestWindow alloc]")
+# Let the real worker start, but stop it at the call to Core Text. If
+# loading moves to the main thread or a reply waits for it, the test times out.
+receiver += """
+static dispatch_semaphore_t started, resume;
+static CFArrayRef blockedFonts(void) {
+    assert(!NSThread.isMainThread);
+    dispatch_semaphore_signal(started);
+    dispatch_semaphore_wait(resume,DISPATCH_TIME_FOREVER);
+    return CFBridgingRetain(@[@"Delayed Font"]);
+}
+"""
+target = target.replace("CTFontManagerCopyAvailableFontFamilyNames()", "blockedFonts()")
+test = test.replace("holdFonts = YES;", """started=dispatch_semaphore_create(0);
+        resume=dispatch_semaphore_create(0);""")
+test = test.replace("        NSWindow *firstWindow", """        assert(!dispatch_semaphore_wait(started,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC)));
+        holdFonts=YES;
+        NSWindow *firstWindow""")
+test = test.replace("        puts(", "        dispatch_semaphore_signal(resume);\n        puts(")
 source = test.replace('#include "../native/settings.inc"', receiver+target)
 assert "[[NSWindow alloc]" not in source and "@interface SmSettingsWindow : TestWindow" in source
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp)/"receiver"
     subprocess.run(["clang", "-x", "objective-c", "-fobjc-arc", "-framework", "Cocoa",
                     "-framework", "CoreText", "-", "-o", exe], input=source.encode(), check=True)
-    subprocess.run([exe], timeout=12, check=True)
+    run = subprocess.run([exe], timeout=12, check=True, stderr=subprocess.PIPE, text=True)
+    requests = [line for line in run.stderr.splitlines() if line.startswith("config action ")]
+    assert requests==[f"config action {i} /tmp/fake-profile/config" for i in (0,1)],run.stderr
