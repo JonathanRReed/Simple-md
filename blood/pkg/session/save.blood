@@ -450,6 +450,7 @@ pub fn reason(p: store.Problem) -> str {
         .TooLarge => "The file is too large to save. Copy your edits."
         .Encoding => "This file is not UTF-8 text. Open a UTF-8 copy."
         .Busy => "The file is busy. Try again."
+        .NotEncrypted => "Windows could not encrypt the new version, so it was not saved and your note stays as it was."
         _ => "Could not save. Try again or use Save As."
     }
 }

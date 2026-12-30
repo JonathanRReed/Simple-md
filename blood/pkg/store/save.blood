@@ -76,12 +76,19 @@ priv fn encoded(shot: text.Snapshot) -> Vec<u8> fails { Problem } {
     bytes
 }
 
+/// Windows itself encrypts this file. Set by identify_handle in windows.c, never on other systems.
+priv const ENCRYPTED: u64 = 0x10000
+
 priv fn stage(tmp: str, data: [u8], base: Option<view File>) -> Notice needs { Disk } fails { Problem } {
     let fd = Disk.create(tmp)?
     errdefer { let _ = try Disk.remove(tmp) }
     defer Disk.close(fd)?
+    let notice = Notice {}
+    // The copy of an encrypted note is encrypted before its first byte of text, or not made.
+    let encrypted = if base is .Some(file) { (file.id.mode & ENCRYPTED) != 0 } else { false }
+    if encrypted && base is .Some(file) { notice = Disk.metadata(fd, file)? }
     Disk.write(fd, data)?
-    let notice = if base is .Some(file) { Disk.metadata(fd, file)? } else { Notice {} }
+    if !encrypted && base is .Some(file) { notice = Disk.metadata(fd, file)? }
     Disk.flush(fd)?
     notice
 }

@@ -516,12 +516,14 @@ test "relocation succeeds when Windows path differs only in folder capitalizatio
     }
 }
 
-priv struct DriveFile { name: str, bytes: Vec<u8>, inode: u64 }
+priv struct DriveFile { name: str, bytes: Vec<u8>, inode: u64, encrypted: bool = false }
 priv struct DriveFs {
     next: u64 = 10
     files: Vec<DriveFile> = []
     open_fd: Vec<str> = []
     synced: Vec<str> = []
+    refuses: bool = false
+    writes: u64 = 0
 }
 priv fn DriveFs.find(f: DriveFs, name: str) -> Option<u64> {
     for i in 0..f.files.len() { if f.files[i].name == name { return .Some(i) } }
@@ -550,10 +552,20 @@ priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
         std.sync.Shared.with_mutex(m) { mut f =>
             let idx = (fd - 1).to_u64()
             let .Some(i) = f.find(f.open_fd[idx]) else { fail Problem.Io }
+            f.writes += 1
             f.files[i].bytes.push_bytes(data)
         }
     }
-    fn metadata(_fd: i32, _file: File) -> Notice { Notice {} }
+    fn metadata(fd: i32, file: File) -> Notice fails { Problem } {
+        std.sync.Shared.with_mutex(m) { mut f =>
+            if (file.id.mode & ENCRYPTED) != 0 {
+                let .Some(i) = f.find(f.open_fd[(fd - 1).to_u64()]) else { fail Problem.Io }
+                if f.refuses || !f.files[i].bytes.is_empty() { fail Problem.NotEncrypted }
+                f.files[i].encrypted = true
+            }
+        }
+        Notice {}
+    }
     fn flush(_fd: i32) {}
     fn close(_fd: i32) {}
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
@@ -563,7 +575,7 @@ priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
             if f.find(b) is .Some(_) { fail Problem.Occupied }
             let .Some(i) = f.find(a) else { fail Problem.Missing }
             if operation is .Link {
-                f.files.push(DriveFile { name: b.clone(), bytes: f.files[i].bytes.clone(), inode: f.files[i].inode })
+                f.files.push(DriveFile { name: b.clone(), bytes: f.files[i].bytes.clone(), inode: f.files[i].inode, encrypted: f.files[i].encrypted })
             } else { f.files[i].name = b.clone() }
         }
     }
@@ -594,7 +606,41 @@ priv layer DriveDisk(m: std.sync.Shared<std.sync.Mutex<DriveFs>>): Disk {
             let .Some(i) = f.find(path) else { fail Problem.Missing }
             let bytes = f.files[i].bytes.clone()
             File { path: path.clone(), resolved: path.clone(), bytes: bytes.clone(),
-                id: Identity { size: bytes.len(), links: 1, writable: 1, inode: f.files[i].inode } }
+                id: Identity { size: bytes.len(), links: 1, writable: 1, inode: f.files[i].inode, mode: if f.files[i].encrypted { ENCRYPTED } else { 0 } } }
+        }
+    }
+}
+
+test "an encrypted note stays encrypted, and a refusal stops the save before any text" {
+    let m = std.sync.Shared.new_mutex(DriveFs {})
+    defer std.sync.Shared.release_mutex(move m)
+    provide { DriveDisk(m) } {
+        create_bytes("C:/note.md", b"secret")?
+        std.sync.Shared.with_mutex(m) { mut f => f.files[0].encrypted = true }
+        let d = text.Document.open(std.bytes.of_str("secret two"), text.Options {})?
+        defer d.close()
+        let shot = d.snapshot()
+        defer shot.close()
+        let _ = save(open("C:/note.md")?, shot)?
+        std.sync.Shared.with_mutex(m) { mut f =>
+            assert f.files.len() == 1 && f.files[0].encrypted && f.files[0].bytes == std.bytes.of_str("secret two")
+            f.refuses = true
+            f.writes = 0
+        }
+        let _ = d.replace(0, 0, "more ")?
+        let next = d.snapshot()
+        defer next.close()
+        assert (try save(open("C:/note.md")?, next)) is .Err(.NotEncrypted)
+        std.sync.Shared.with_mutex(m) { mut f =>
+            assert f.writes == 0 && f.files.len() == 1
+            assert f.files[0].encrypted && f.files[0].bytes == std.bytes.of_str("secret two")
+        }
+        // An ordinary note asks for nothing, and stays ordinary.
+        create("C:/plain.md", shot)?
+        let _ = save(open("C:/plain.md")?, next)?
+        std.sync.Shared.with_mutex(m) { mut f =>
+            let .Some(i) = f.find("C:/plain.md") else { assert false; return }
+            assert !f.files[i].encrypted && f.files[i].bytes == std.bytes.of_str("more secret two")
         }
     }
 }
