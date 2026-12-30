@@ -104,6 +104,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for theme in (24,25):
         log=drive("real",f"menu {theme}","menu 46")
         pdf=root/"result1.pdf"
+        assert pdf.exists(),(theme,sorted(x.name for x in root.iterdir()),log)
         raw=subprocess.check_output(["pdftoppm","-r","72","-gray","-singlefile",pdf])
         sheet=Image.open(BytesIO(raw))
         dark=sheet.point(lambda gray: 255 if gray<155 else 0)
