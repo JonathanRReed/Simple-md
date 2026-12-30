@@ -4,13 +4,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <unicode/uregex.h>
+#include "../linux/find.inc"
 
 typedef struct {
     uint64_t host;
-    GString *query, *replacement, *source;
+    GString *query, *replacement;
+    struct FindJob *scan;
     GArray *hits;
-    bool searching, ready, replace, all, exact, regex;
+    bool searching, ready, replace, all, exact, regex, words, available, scoped;
     int match, width, back, accent, bar, muted, ink;
     const char *issue;
 } Controls;
@@ -40,13 +41,16 @@ static uint64_t blood_ui_clipboard_read(uint64_t host, uint8_t *out, uint64_t ca
 }
 #include "../linux/search.inc"
 
+#include "long_find.h"
+
 int main(void) {
     Controls *c = &window;
     c->host = 1;
     c->query = g_string_new("old");
     c->replacement = g_string_new("");
-    c->source = g_string_new("");
     c->hits = g_array_new(false, false, sizeof(uint64_t));
+    long_find();
+    find_options();
     sm_search(1, 1);
     search_key(c, 9, 0, NULL, 0);
     search_key(c, 0, 0, "prior", 5);
@@ -90,7 +94,6 @@ int main(void) {
     sm_search(1, 0);
     if (sm_field_action(1, 12)) return 7;
     g_string_free(c->query, true);
-    g_string_free(c->source, true);
     g_string_free(c->replacement, true);
     g_array_unref(c->hits);
     puts("Linux Find passed");

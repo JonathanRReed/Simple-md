@@ -1,30 +1,16 @@
-// c++ -std=c++17 app/proof/windows_find.cpp -o build/windows-find
-// Run the Windows field handlers with an ASCII clipboard and no window.
-#include <algorithm>
-#include <cstdint>
+// Cross-build with MinGW. Use the real Windows UTF-16 and case conversions.
+#include "../windows/common.h"
 #include <cstdio>
-#include <cstring>
-#include <string>
-#include <vector>
+#include <cassert>
 using namespace std;
-using u64 = size_t;
-static_assert(sizeof(u64)==8);
-using u32 = uint32_t;
-using u8 = uint8_t;
+#include "../windows/find_panel.h"
 struct Surface {
-    struct {
-        bool open, replace, all, ready, exact;
-        wstring query, replacement, issue;
-        string source;
-        vector<u64> hits;
-        int match;
-    } find;
-    int hwnd, w, scale, zen;
+    FindPanel find;
+    HWND hwnd;
+    int w, scale, zen;
     unsigned back,ink;
 } window;
 static Surface *surface(u64 host) { return host == 1 ? &window : nullptr; }
-enum { FALSE, VK_ESCAPE, VK_RETURN, VK_TAB, VK_BACK, VK_DELETE };
-#define IS_LOW_SURROGATE(c) ((c) >= 0xdc00 && (c) <= 0xdfff)
 struct Canvas {
     int bar, back, accent, ink, muted;
     void fill(...) {}
@@ -34,16 +20,9 @@ using PanelDraw=Canvas;
 static unsigned tint(unsigned,unsigned,unsigned) { return 0; }
 static void panel_box(...) {}
 static void panel_text(...) {}
-static void InvalidateRect(int,void *,int) {}
-static void CharLowerBuffW(wchar_t *,size_t) {}
 static void post(int,int,u64) {}
 static int clicked;
 static void command(u64,int tag) { clicked=tag; }
-static wstring wide(const void *data,size_t n) {
-    auto p = static_cast<const char *>(data);
-    return wstring(p,p+n);
-}
-static string utf8(const wchar_t *p,size_t n) { return string(p,p+n); }
 static string board;
 extern "C" u64 blood_ui_clipboard_write(u64,const u8 *data,u64 n) {
     board.assign(reinterpret_cast<const char *>(data),n);
@@ -56,7 +35,46 @@ extern "C" u64 blood_ui_clipboard_read(u64,u8 *data,u64 n) {
 }
 #include "../windows/find.inc"
 
+#include "long_find.h"
+#include "../windows/pattern.cpp"
+
+static void reader_pattern() {
+    u32 spans[4];
+    assert(sm_pattern((const u8 *)"K.",2,1,150000000));
+    Sleep(200);
+    assert(sm_pattern_ranges((const u8 *)"Keep",4,spans,4)==2);
+    assert(spans[0]==0 && spans[1]==2);
+    assert(!sm_pattern((const u8 *)"(a+)+$",6,1,150000000));
+}
+
+static void cancel_windows() {
+    string note(1024*1024,'a');
+    note+="stop";
+    for (int i=0;i<60;i++) {
+        begin_find("stop");
+        auto old=window.find.scan;
+        assert(sm_search_chunk(1,(const u8 *)note.data(),note.size(),1));
+        switch (i%3) {
+        case 0: find_character(window,1,'x'); break;
+        case 1: sm_search(1,0); break;
+        case 2: sm_cancel_search(1); break;
+        }
+        assert(old->cancelled && !sm_search_ready(1));
+        u64 pairs[4];
+        assert(sm_matches(1,0,pairs,4)==0);
+        begin_find("OK");
+        assert(sm_search_chunk(1,(const u8 *)"OK",2,1));
+        while (!old->done) Sleep(1);
+        assert(results(pairs)==1 && pairs[0]==0 && pairs[1]==2);
+        sm_search(1,0);
+    }
+}
+
 int main() {
+    reader_pattern();
+    long_find();
+    find_options();
+    cancel_windows();
     sm_search(1,1);
     for (bool replace : {false,true}) {
         if (replace) find_key(window,1,VK_TAB,0);

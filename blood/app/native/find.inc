@@ -261,6 +261,8 @@ void sm_search(uint64_t host, uint32_t open) {
     }
 }
 
+void sm_cancel_search(uint64_t host) { [barFor(host) invalidateScan]; }
+
 uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     SmSearch *bar = barFor(host);
     [bar cancelPreview];
@@ -370,9 +372,10 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
 // pattern and options, with the caller's remaining budget on every slice.
 static NSRegularExpression *readerPattern;
 static NSTimeInterval readerDeadline;
+uint64_t sm_search_work_ns(void) { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); }
 uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaining_ns) {
     @autoreleasepool {
-        readerDeadline = NSProcessInfo.processInfo.systemUptime + (double)remaining_ns / 1e9;
+        readerDeadline = worked() + (double)remaining_ns / 1e9;
         if (!n || n > 2048) { readerPattern = nil; return 0; }
         NSString *query = text_of(q,n);
         NSRegularExpressionOptions options = exact ? 0 : NSRegularExpressionCaseInsensitive;
@@ -393,7 +396,7 @@ uint32_t sm_pattern_ranges(const uint8_t *s, size_t n, uint32_t *out, size_t cap
         [readerPattern enumerateMatchesInString:source options:NSMatchingReportProgress range:NSMakeRange(0,source.length)
             usingBlock:^(NSTextCheckingResult *hit, NSMatchingFlags flags, BOOL *stop) {
                 if (flags & NSMatchingInternalError) failure = UINT32_MAX - 2;
-                else if (NSProcessInfo.processInfo.systemUptime >= readerDeadline) failure = UINT32_MAX - 1;
+                else if (worked() >= readerDeadline) failure = UINT32_MAX - 1;
                 else if (count+2 > cap) failure = UINT32_MAX;
                 if (failure) { *stop = YES; return; }
                 if (!hit || !hit.range.length) return;

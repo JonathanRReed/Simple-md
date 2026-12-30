@@ -25,6 +25,7 @@ static gint64 worked_us(void) {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return (gint64)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
+uint64_t sm_search_work_ns(void) { return worked_us()*1000; }
 uint32_t sm_pattern(const uint8_t *q, size_t n, uint32_t exact, uint64_t remaining_ns) {
     if (pattern) uregex_close(pattern);
     pattern = NULL;

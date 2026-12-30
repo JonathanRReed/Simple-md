@@ -45,9 +45,10 @@ typedef struct {
     double title_scale,device_scale;
     unsigned title_serial;
     char *notice;
-    GString *query, *replacement, *source;
+    GString *query, *replacement;
+    struct FindJob *scan;
     GArray *hits;
-    bool searching, ready, replace, all, exact, regex;
+    bool searching, ready, replace, all, exact, regex, words, available, scoped;
     int match;
     const char *issue;
 } Controls;
@@ -66,11 +67,11 @@ void sm_attach(uint64_t host) {
     g_array_set_clear_func(c->tabs, tab_free);
     c->query = g_string_new(NULL);
     c->replacement = g_string_new(NULL);
-    c->source = g_string_new(NULL);
     c->hits = g_array_new(FALSE, FALSE, sizeof(uint64_t));
     c->back = 0xf8f6f0;
     c->ink = 0x272726;
 }
+static void cancel_find(Controls *c);
 void sml_closed(uint64_t host) {
     Controls *c = controls(host);
     if (!c) return;
@@ -79,7 +80,7 @@ void sml_closed(uint64_t host) {
     g_array_unref(c->hits);
     g_string_free(c->query, TRUE);
     g_string_free(c->replacement, TRUE);
-    g_string_free(c->source, TRUE);
+    cancel_find(c);
     g_free(c->notice);
     g_free(c);
     windows[host] = NULL;

@@ -24,6 +24,8 @@ prove([
     ("mixed", ["Cabin cabin\n\n🌙 cabin 月 CABIN\n\ncabin"],
         ["menu 14", "menu 87", "type c.b.n", "match 5 0", "find-case", "click", "match 3 0",
          "menu 15", "match 3 1", "menu 13", "type 月", "match 1 0", "find-case", "click", "menu 87"]),
+    ("gap", ["North "+"water "*800+"\n\nNorth"], ["menu 14", "menu 87", "type Nor.h",
+        "match 2 0", "pattern-gap", "match 2 0", "find-error", "menu 87"]),
     ("dense", ["cat " * 5001], ["menu 14", "menu 87", "type ca.", "match 5001 0",
                                 "info-has 1 of 5001", "type [", "find-error Invalid pattern", "info-has Invalid pattern", "menu 87"]),
     *[(f"fault{fault}",["North North"],["menu 14","menu 87","type Nor.h","match 2 0",
