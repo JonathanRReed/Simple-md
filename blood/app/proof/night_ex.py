@@ -1,4 +1,7 @@
 """Exercise commands through the Vim prompt, with one undo for each range edit."""
+import os
+import sys
+
 from drive_cases import prove, source
 
 cases = []
@@ -30,4 +33,10 @@ for mode in (51,59,84):
     cases.append((f"maps{mode}", ["abc def"],start+ex("nnoremap Q x")+["type Q",source("bc def")]+
         ex("nunmap Q")+["type Q",source("bc def")]+ex("vmap T d")+["type vlT",source(" def")]+
         ex("vmapclear")+["type vT",source(" def"),"menu 167"]))
+# Windows has its own matcher, which refuses this pattern instead of running out of time.
+if sys.platform!="win32" and not os.getenv("SIMPLEMD_WINE_CLI"):
+    body="a"*40+"!"
+    for i, command in enumerate(["s/(a+)+$/x/","g/(a+)+$/s/a/b/"]):
+        cases.append((f"slow-{i}",[body],["menu 51","menu 167","writing-select 0 0","type :"+command,"key 13 0",
+            "notice-is The search took too long. Try again.",source(body),"menu 167"]))
 prove(cases)
