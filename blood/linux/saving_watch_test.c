@@ -20,6 +20,9 @@ static void post(int kind, int32_t id, uint64_t arg, const char *s) {
 }
 static int dialogs(void) { return 0; }
 void sm_frame(uint64_t host, float *out, size_t n) {}
+// The folders here are local, so their disk always answers.
+int smd_answers(const char *path, size_t n, int whole) { (void)path; (void)n; (void)whole; return 1; }
+void smd_let_go(int fd) { close(fd); }
 
 #include "../app/linux/saving.inc"
 

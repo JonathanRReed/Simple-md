@@ -1453,7 +1453,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         "reading-layout" => {
             let (line,width) = cut(b,' ')
             let height = std.num.parse_u64(line) ?? 0
-            let columns = std.num.parse_u64(width) ?? 0
+            let columns = std.num.parse_f64(width) ?? 0.0
             for p in d.panes {
                 let t: view page.Theme = p.page.theme
                 let zero = page.Shaper.font(page.reading_name(t.reading_face),t.size,400,0).zero

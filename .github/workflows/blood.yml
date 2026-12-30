@@ -1079,11 +1079,14 @@ jobs:
           read only = no
           CONF
           printf 'notes-only\nnotes-only\n' | sudo "$(brew --prefix samba)/bin/smbpasswd" -c "$root/smb.conf" -s -a "$USER"
-          sudo "$smbd" -D -s "$root/smb.conf"
+          # Without root the server acts as this user and changes no identity, which macOS refuses.
+          sudo chown -R "$USER" "$root/s"
+          "$smbd" -D -s "$root/smb.conf"
           for i in $(seq 40); do nc -z 127.0.0.1 1445 && break; sleep 0.25; done
           mount_smbfs "//$USER:notes-only@127.0.0.1:1445/notes" "$guard/drive"
           mount | grep session-proof
-          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$(basename "$smbd")" || { sudo tail -40 "$root/s/log"; exit 1; }
+          mkdir "$guard/drive/first" && rmdir "$guard/drive/first" || { ls -lae "$root" "$root/server" "$guard/drive"; tail -40 "$root/s/log"; exit 1; }
+          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$(basename "$smbd")" || { tail -40 "$root/s/log"; exit 1; }
 
   macos-install:
     name: Mac installation beside SimpleMD

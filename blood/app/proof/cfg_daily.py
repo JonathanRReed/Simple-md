@@ -156,8 +156,8 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     run_drive(home133, [
         f"open {notes}/Alpha.md",
-        "typography 20 1",
-        "reading-layout 0 167 61",
+        "typography 19.6 1",
+        "reading-layout 0 167 60.6",
         "notice-is 1 config problem. Line 5: Expected a whole outline level.",
         "menu 97",
     ])
