@@ -546,9 +546,10 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
     auto down = [&](float v) { return LONG(std::clamp(v * r->scale, 0.f, float(size.cy))); };
     RECT box{across(l), down(top), across(l + w), down(top + h)};
     // Slanted and stacked glyphs may reach past the line's own box.
-    float pad = row.up + row.down;
-    RECT ink{across(x + std::min(0.f, row.x) - pad), down(y - row.up - pad),
-             across(x + std::max(0.f, row.x) + row.width + pad), down(y + row.down + pad)};
+    // `row.up` and `row.down` only measure boxes in the line, not its letters.
+    float reach = 2 * std::max({t->bases[line] - t->top[line], row.up, row.down});
+    RECT ink{across(x + std::min(0.f, row.x) - reach), down(y - reach),
+             across(x + std::max(0.f, row.x) + row.width + reach), down(y + reach)};
     bool cut = ink.left < box.left || ink.top < box.top || ink.right > box.right || ink.bottom > box.bottom;
     if (t->slices[line] >= 0) {
         box.left = std::max(box.left, across(x));

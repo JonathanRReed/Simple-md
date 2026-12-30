@@ -40,5 +40,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(colors)==1,(name,start,edge,sorted(colors,reverse=True)[:4])
         full=b.crop((start,int(40*scale),edge,h-int(40*scale)))
         assert len(full.getcolors(1<<20))>10,name
+        # The finished page has its words. Without this an empty page passes everything above.
+        words=b.crop((int(260*scale),int(60*scale),w-int(20*scale),h-int(40*scale))).convert("L")
+        # Letters are the smaller side, on a light page and on a dark one.
+        levels=words.histogram()
+        ink=min(sum(levels[:110]),sum(levels[146:]))
+        print("ink",name,round(ink/scale**2))
+        assert ink>800*scale**2,(name,ink)
         assert note.read_text()==body
         print("ok",name,gap.size)

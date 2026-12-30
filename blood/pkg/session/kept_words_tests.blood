@@ -501,7 +501,9 @@ test "every word typed and not given up is in the file, in a draft or on the pag
         let rng = std.num.parse_u64(std.sys.Env.var("KEPT_SEED") ?? "20261229") ?? 1
         let rounds = std.num.parse_u64(std.sys.Env.var("KEPT_ROUNDS") ?? "40") ?? 40
         let sum = Keeper { path: "" }
-        for round in 0..rounds {
+        // Where a crash falls depends on the machine. Go on until there were enough of them.
+        for round in 0..rounds*3 {
+            if round >= rounds && sum.deaths*20 > rounds { break }
             let td = std.r#test.TempDir.with_prefix("kept-words")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
