@@ -56,6 +56,7 @@ priv layer Ailing(state: std.sync.Shared<std.sync.Mutex<Health>>): store.Disk ne
 /// The model. `mine` are the words the person typed, never removed and never agreed to lose.
 priv struct Keeper {
     path: str
+    root: str = ""
     mine: Vec<str> = []
     /// Words the person took out. They count again when their Undo or Redo brings them back.
     gone: Vec<str> = []
@@ -75,6 +76,8 @@ priv struct Keeper {
     /// file of its own yet. The app never sees that moment. This is on the known list.
     unseen: Vec<str> = []
     unseen_lost: u64 = 0
+    /// The file as it was before the app did its work. Nothing another program wrote there may vanish.
+    theirs: str = ""
     /// What the file held last, also when it is gone now.
     filed: str = ""
     count: u64 = 0
@@ -173,6 +176,24 @@ priv fn Keeper.missing(mut k: Keeper, places: [str]) -> str {
     lost
 }
 
+/// A new word of another program that is nowhere any more, though nobody took it out.
+priv fn Keeper.overwritten(k: Keeper, places: [str]) -> str needs { std.sys.Fs } {
+    for w in words_of(k.theirs,"T") {
+        if k.refused.contains(w) { continue }
+        let found = for p in places { if has(p,w) { break true } } else { false }
+        if !found && !has(k.aside(),w) { return w.clone() }
+    }
+    ""
+}
+
+/// What a save that was stopped or met another program left beside the note.
+priv fn Keeper.aside(k: Keeper) -> str needs { std.sys.Fs } {
+    let all = ""
+    let list = std.sys.Fs.list(k.root) catch { _ => return all }
+    for entry in list { if entry.name.starts_with("simplemd-") { all.push("${look("${k.root}/${entry.name}") ?? ""}\n") } }
+    all
+}
+
 priv fn Keeper.dropped(mut k: Keeper, before: str, after: str) {
     for w in k.mine { if has(before,w) && !has(after,w) { k.unseen.push(w.clone()) } }
 }
@@ -204,6 +225,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             // Saved words that went while the app was not there. That is on the known list.
             let based = k.based.clone()
             k.dropped(based,"$text\n$disk")
+            // A line they had deleted and saved, and had only just brought back with Undo. On the list too.
+            for w in k.revived { if !has(text,w) && !has(disk,w) { k.unseen.push(w.clone()) } }
             if draft.path == k.path { for w in words_of(disk,"T") {
                 if !has(text,w) && !k.refused.contains(w) { std.sys.Stdio.eprintln("the draft misses newer $w\n${k.trail}\nfile: $disk\ndraft: $text"); assert false }
             } }
@@ -219,6 +242,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
     places.push(disk.clone())
     let lost = k.missing(places)
     if lost != "" { std.sys.Stdio.eprintln("the next start lost $lost\n${k.trail}\nfile: $disk\ndrafts: $texts"); assert false }
+    let over = k.overwritten(places)
+    if over != "" { std.sys.Stdio.eprintln("the next start lost the other program's $over\n${k.trail}\nfile: $disk\ndrafts: $texts"); assert false }
     if logs.is_empty() && look(k.path) is .None { put(k.path,"top\n\nend\n")?; k.mine.clear() }
     k.versions = [look(k.path) ?? texts[0].clone()]
     k.beside = ""
@@ -285,7 +310,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             k.shared(k.filed.clone(),written)
             k.changed(k.filed.clone(),written)
             if s.base is .None && !s.checking && s.started is .None { let was = k.filed.clone(); k.dropped(was,written) }
-            let _ = s.check_disk(w)
+            // Sometimes a save starts before the app has heard of new text.
+            if which > 16 || draw(mut rng,2) == 0 { let _ = s.check_disk(w) } else { let _ = s.save(w,now,"") }
         }
         else if which == 40 {
             own = true
@@ -334,6 +360,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
         let shown_before = shown(s)
         let created = look(k.path) is .None && s.base is .None && !s.checking
         let most = if dying { 9 } else { draw(mut rng,4) }
+        k.theirs = look(k.path) ?? ""
+        let name = k.path.clone()
         let done = try work(mut s,w,queue,now,most)
         let died = std.sync.Shared.with_mutex(state) { mut h => let d = h.dead; h.busy = false; h.dead = false; h.die = .None; d }
         if died { k.deaths += 1; k.trail.push(" DIED\n"); return false }
@@ -346,6 +374,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
             if f.bytes == std.bytes.of_str(text) && k.versions[k.versions.len()-1] != text { k.versions.push(text) }
         } }
         let page = shown(s)
+        let over = k.overwritten([page.clone(), look(k.path) ?? "", look(name) ?? "", k.beside.clone()])
+        if over != "" { std.sys.Stdio.eprintln("step $step lost the other program's $over\n${k.trail}\nit was: ${k.theirs}\npage: $page\nfile: ${look(k.path) ?? "none"}"); assert false }
         k.old(before,page)
         if look(k.path) is .Some(text) { k.filed = text }
         if s.base is .Some(f) { k.based = std.text.from_utf8_lossy(f.bytes) }
@@ -374,6 +404,7 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
     // Quit as the app does: only when everything is in its file and nothing is asked. Otherwise it is killed.
     let now = 900_000u64
     let quits = draw(mut rng,3) > 0
+    k.theirs = look(k.path) ?? ""
     if quits {
         for _ in 0u32..6 {
             work(mut s,w,queue,now,9)?
@@ -395,6 +426,8 @@ priv fn Keeper.start(mut k: Keeper, mut rng: u64, root: str, state: std.sync.Sha
 
 /// A new name gets a new log. Words that only the old log could bring back are on the known list.
 priv fn Keeper.renamed(mut k: Keeper, s: Session, to: str) needs { std.sys.Fs } {
+    // What the app never saw is still in the old file, if there is one.
+    if look(k.path) is .Some(_) { k.theirs = "" }
     k.path = to.clone()
     let page = shown(s)
     let disk = look(to) ?? ""
@@ -414,7 +447,7 @@ test "every word typed and not given up is in the file, in a draft or on the pag
             let td = std.r#test.TempDir.with_prefix("kept-words")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
-            let k = Keeper { path: "$root/note.md", trail: "round $round:" }
+            let k = Keeper { path: "$root/note.md", root: root.clone(), trail: "round $round:" }
             let first = "top\n\nmiddle\n\nend\n"
             if draw(mut rng,3) == 0 { first = first.replace("\n","\r\n") }
             if draw(mut rng,4) == 0 { first = "\u{feff}$first" }
