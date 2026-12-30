@@ -44,12 +44,10 @@ priv struct ListAt {
 /// tokens after the start of the region its first and its last difference are, old and new. Only a
 /// list that is open at one of those can have blocks outside of what is different.
 priv fn note_lists(mut out: Vec<u64>, old: Tree, t: Tree, r: Region, cut: Cut) {
-    let a = share_segments(old)
-    let b = share_segments(t)
-    let x = index_at(a.view_linear(), r.old_from)
-    let y = index_at(b.view_linear(), r.from)
-    note_flips(mut out, lists_open_at(a.view_linear(), x, r.old_from, cut.start), lists_open_at(b.view_linear(), y, r.from, cut.start))
-    note_flips(mut out, lists_open_at(a.view_linear(), x, r.old_from, cut.old_end), lists_open_at(b.view_linear(), y, r.from, cut.end))
+    let Nearby { list: a, from: old_base } = share_run(old, r.old_from, r.old_to)
+    let Nearby { list: b, from: base } = share_run(t, r.from, r.to)
+    note_flips(mut out, lists_open_at(a.view_linear(), old_base, r.old_from, cut.start), lists_open_at(b.view_linear(), base, r.from, cut.start))
+    note_flips(mut out, lists_open_at(a.view_linear(), old_base, r.old_from, cut.old_end), lists_open_at(b.view_linear(), base, r.from, cut.end))
     release_segments(move a)
     release_segments(move b)
 }
@@ -67,8 +65,9 @@ priv struct Open {
     found: ListAt
 }
 
-/// The lists that are open `count` tokens after the start of segment `i`, which is at `from`.
-priv fn lists_open_at(list: [Shared<Segment>], i: u64, from: u64, count: u64) -> Vec<ListAt> {
+/// The lists that are open `count` tokens after `from`, where a segment starts. The first of the list starts at `base`.
+priv fn lists_open_at(list: [Shared<Segment>], base: u64, from: u64, count: u64) -> Vec<ListAt> {
+    let i = index_at(list, base, from)
     let stack: Vec<Open> = []
     if i < list.len() {
         Shared.with(list[i]) { s => for f in s.start.frames { stack.push(Open { list: f.kind == IN_LIST, segment: std.u64.MAX, found: ListAt {} }) } }
@@ -91,7 +90,7 @@ priv fn lists_open_at(list: [Shared<Segment>], i: u64, from: u64, count: u64) ->
     let out: Vec<ListAt> = []
     for level in 0..stack.len() {
         let o = stack[level]
-        if o.list { out.push(if o.segment == std.u64.MAX { list_around(list, i, from, level) } else { list_from(list, o.segment, level, o.found) }) }
+        if o.list { out.push(if o.segment == std.u64.MAX { list_around(list, i, from, level) } else { list_from(list, base, o.segment, level, o.found) }) }
     }
     out
 }
@@ -103,8 +102,8 @@ priv fn is_box(kind: u32) -> bool { kind == QUOTE || kind == LIST || kind == ITE
 priv fn is_box_end(kind: u32) -> bool { kind == QUOTE_END || kind == LIST_END || kind == ITEM_END || kind == FOOTNOTE_END }
 
 /// A list that starts in segment `i`, with what later segments say about it.
-priv fn list_from(list: [Shared<Segment>], i: u64, level: u64, found: ListAt) -> ListAt {
-    let start: u64 = 0
+priv fn list_from(list: [Shared<Segment>], base: u64, i: u64, level: u64, found: ListAt) -> ListAt {
+    let start = base
     let last = ListAt {}
     Shared.with(list[i]) { s => last = open_at_end(s, level) }
     for k in 0..i { Shared.with(list[k]) { s => start += s.len } }
@@ -126,8 +125,8 @@ priv fn loose_later(list: [Shared<Segment>], i: u64, level: u64) -> bool {
     loose
 }
 
-priv fn index_at(list: [Shared<Segment>], at: u64) -> u64 {
-    let from: u64 = 0
+priv fn index_at(list: [Shared<Segment>], base: u64, at: u64) -> u64 {
+    let from = base
     let i: u64 = 0
     while i < list.len() && from < at {
         Shared.with(list[i]) { s => from += s.len }

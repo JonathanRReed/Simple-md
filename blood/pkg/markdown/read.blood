@@ -49,11 +49,13 @@ priv fn each_segment_in(t: Tree, from: u64, to: u64, f: |Segment, u64| -> ()) {
 
 /// The nodes that `at` touches, the outermost first: every one with `from <= at <= to`. That is what
 /// an editor needs to show the marks around the cursor. For a LIST bit 0 of `value` is final here.
-pub fn Tree.nodes_around(t: Tree, at: u64) -> Vec<Token> {
-    let all = share_segments(t)
+pub fn Tree.nodes_around(t: Tree, at: u64) -> Vec<Token> { nodes_in(share_run(t, at, at), at) }
+
+priv fn nodes_in(move run: Nearby, at: u64) -> Vec<Token> {
+    let Nearby { list: all, from: base } = move run
     let list: [Shared<Segment>] = all.view_linear()
     let i: u64 = 0
-    let from: u64 = 0
+    let from = base
     // The segment that ends at the place counts too: something can end there.
     while i + 1 < list.len() && from + segment_len(list[i]) < at {
         from += segment_len(list[i])
@@ -61,7 +63,7 @@ pub fn Tree.nodes_around(t: Tree, at: u64) -> Vec<Token> {
     }
     let found: Vec<Token> = []
     if list.len() > 0 { found = around_in(list, i, from, at) }
-    for n in 0..found.len() { if found[n].kind == LIST && loosened_later(list, found, n) { found[n].value |= 1 } }
+    for n in 0..found.len() { if found[n].kind == LIST && loosened_later(list, base, found, n) { found[n].value |= 1 } }
     release_segments(move all)
     found
 }
@@ -94,11 +96,13 @@ pub fn Tree.open_at(t: Tree, at: u64) -> Vec<Token> {
     open_across_segments(t, at)
 }
 
-priv fn open_across_segments(t: Tree, at: u64) -> Vec<Token> {
-    let all = share_segments(t)
+priv fn open_across_segments(t: Tree, at: u64) -> Vec<Token> { open_in(share_run(t, at, at), at) }
+
+priv fn open_in(move run: Nearby, at: u64) -> Vec<Token> {
+    let Nearby { list: all, from: base } = move run
     let list: [Shared<Segment>] = all.view_linear()
     let i: u64 = 0
-    let from: u64 = 0
+    let from = base
     while i + 1 < list.len() && from + segment_len(list[i]) < at {
         from += segment_len(list[i])
         i += 1
@@ -144,16 +148,83 @@ priv fn open_across_segments(t: Tree, at: u64) -> Vec<Token> {
 }
 
 /// Whether a segment after the one in which a list starts makes it loose.
-priv fn loosened_later(list: [Shared<Segment>], nodes: [Token], me: u64) -> bool {
+priv fn loosened_later(list: [Shared<Segment>], base: u64, nodes: [Token], me: u64) -> bool {
     let level: u64 = 0
     for i in 0..me { if is_box(nodes[i].kind) && nodes[i].to >= nodes[me].to && nodes[i].from <= nodes[me].from && nodes[i].to > nodes[me].from { level += 1 } }
     let i: u64 = 0
-    let end = segment_len(list[0])
+    let end = base + segment_len(list[0])
     while end <= nodes[me].from {
         i += 1
         end += segment_len(list[i])
     }
     nodes[me].to > end && loose_later(list, i + 1, level)
+}
+
+/// Segments in a row, and where the first one starts.
+priv linear struct Nearby {
+    list: Vec<Shared<Segment>>
+    from: u64
+}
+
+/// Whether no container and no block goes on over the start of a segment.
+priv fn starts_clean(s: Shared<Segment>) -> bool {
+    let clean = false
+    Shared.with(s) { one => clean = one.start.frames.is_empty() && open_block_of(one.start) == 0 }
+    clean
+}
+
+/// The segments that touch `[from, to]`, and those before and after them that something open there reaches.
+/// Pages further away are not opened, so this is as quick in a long document as in a short one.
+priv fn share_run(t: Tree, from: u64, to: u64) -> Nearby {
+    let out = Vec.new_linear<Shared<Segment>>()
+    let pages: [Shared<Page>] = t.pages.view_linear()
+    // The first page that reaches `from`.
+    let p: u64 = 0
+    let at: u64 = 0
+    while p + 1 < pages.len() {
+        let len = Shared.with(pages[p]) { page => page.len }
+        if at + len >= from { break }
+        at += len
+        p += 1
+    }
+    // The last segment up to there with nothing open at its start, or the first one of all.
+    let first: u64 = 0
+    let start = at
+    loop {
+        let found = false
+        Shared.with(pages[p]) { page =>
+            let list: [Shared<Segment>] = page.list.view_linear()
+            let here = at
+            for k in 0..list.len() {
+                if here > from || (k > 0 && here == from) { break }
+                if starts_clean(list[k]) {
+                    first = k
+                    start = here
+                    found = true
+                }
+                here += segment_len(list[k])
+            }
+        }
+        if found || p == 0 { break }
+        p -= 1
+        at -= Shared.with(pages[p]) { page => page.len }
+        start = at
+    }
+    let here = start
+    let done = false
+    while p < pages.len() && !done {
+        Shared.with(pages[p]) { page =>
+            let list: [Shared<Segment>] = page.list.view_linear()
+            for k in first..list.len() {
+                if here > to && starts_clean(list[k]) { done = true; break }
+                out.push_linear(Shared.share(list[k]))
+                here += segment_len(list[k])
+            }
+        }
+        first = 0
+        p += 1
+    }
+    Nearby { list: move out, from: start }
 }
 
 priv fn segment_len(s: Shared<Segment>) -> u64 {
