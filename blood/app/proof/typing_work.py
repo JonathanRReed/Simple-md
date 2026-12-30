@@ -146,7 +146,11 @@ def script(text,mode,case):
         s.add(case,"key 13 0",None); s.add("letter in it","type x",None)
     elif case=="#":
         s.put(text.index("A second",middle)); s.rest()
-        s.add(case,"type #","#"); s.add("space after #","command-space",None)
+        s.add(case,"type #",None)
+        s.put(after("Plain words follow here.")); s.rest()
+        s.steps+=["key 13 0","key 13 0"]
+        # A step of the driver can't end in a space.
+        s.add("a heading, 3 keys","type # x",None)
     elif case=="fence":
         s.put(after("Plain words follow here.")); s.rest()
         s.steps+=["key 13 0","key 13 0"]
@@ -187,7 +191,7 @@ def run(exe,size,refs,name,case):
         text=note(size,refs)
         file.write_text(text)
         s=script(text,MODES[name],case)
-        steps=[x.replace("command-space","type  ") if x=="command-space" else x for x in s.steps]+["reader-idle","reader-idle","reader-idle"]
+        steps=s.steps+["reader-idle"]
         (home/"steps").write_text("\n".join(steps)+"\n")
         env=dict(os.environ,HOME=str(home),SIMPLEMD_BLOOD_HOME=str(home/"profile"),SIMPLEMD_BLOOD_EDIT_ONLY=str(home),SIMPLEMD_BLOOD_DRAW="cpu")
         p=subprocess.run([exe,"--headless-drive",home/"steps",file],env=env,capture_output=True,text=True,timeout=120)
@@ -201,7 +205,7 @@ def run(exe,size,refs,name,case):
     out={}
     names=list(s.names)
     for i,(kind,what,n,made) in enumerate(rows):
-        if kind!=1 or not names or what!=names[0][1].replace("command-space","type  ").strip(): continue
+        if kind!=1 or not names or what!=names[0][1]: continue
         label=names.pop(0)[0]
         assert [r[0] for r in rows[i:i+4]]==[1,2,3,4],rows[i:i+5]
         out.setdefault(label,[]).append(((rows[i+2][2]-n)//1000,(rows[i+3][2]-rows[i+2][2])//1000,rows[i+3][3]-made))

@@ -26,6 +26,32 @@ test "MDX incremental edits equal a fresh parse" {
     assert wrong=="" && made>400
 }
 
+test "an unfinished tag before spaces and a line break keeps every byte once, and a letter after it can go" {
+    let pieces=["Words ","<Car","</Car","{x","<!-- a","<Card a='b","<A>ok</A>","import x"," ","  ","\t","\n","\r\n","**b**","`c`","> ","- ","|"]
+    let seed=17u64
+    for _ in 0u64..3000 {
+        let raw="Words"
+        for _ in 0u64..7 {
+            seed=(seed*1103515245+12345)%2147483648
+            raw.push(pieces[(seed/65536)%pieces.len()])
+        }
+        raw.push("\nand more words [^a].\n\nLast.\n")
+        let t=parse(raw,Options.for_path("a.mdx"))
+        defer t.close()
+        if t.fault(raw) is .Some(why) {
+            provide { std.sys.Host } { std.sys.Stdio.eprintln("$why in ${raw.replace("\n","␊").replace("\r","␍")}") }
+            assert false
+        }
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let at=raw.find("more")?
+        let delta=doc.replace(at,at+1,"")?
+        let (next,_)=t.edited(doc.text(),delta)
+        defer next.close()
+        assert next.fault(doc.text().bytes(0,doc.text().len())) is .None
+    }
+}
+
 test "MDX spans include children, attributes and exact byte positions" {
     let s = "import X from 'm'\nexport const x=1\n\n<Note>\n<A b={1}>hi</A>\n</Note>\n\n{/* text */}"
     let t = parse(s,Options.for_path("page.mdx"))
