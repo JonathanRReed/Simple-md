@@ -1,5 +1,16 @@
-// Find in Source and Live uses UTF-16 ranges. Edits and validation stay
-// in Pane.find_source. ICU runs on the immutable chunks supplied by Blood.
+#include "find_worker.inc"
+
+static void reset_find(Controls *c) {
+    cancel_find(c);
+    c->match = 0;
+    c->ready = false;
+    c->issue = NULL;
+    g_array_set_size(c->hits, 0);
+}
+static void find_changed(Controls *c) {
+    reset_find(c);
+    post(1, 76, c->host, NULL);
+}
 void sm_search(uint64_t host, uint32_t open) {
     Controls *c = controls(host);
     if (!c) return;
@@ -10,11 +21,7 @@ void sm_search(uint64_t host, uint32_t open) {
         g_string_truncate(c->query, 0);
         g_string_truncate(c->replacement, 0);
         c->regex = c->exact = false;
-        c->issue = NULL;
-        c->match = 0;
-        g_string_truncate(c->source, 0);
-        g_array_set_size(c->hits, 0);
-        c->ready = false;
+        reset_find(c);
     }
     sml_refresh(host);
 }
@@ -24,54 +31,53 @@ void sm_find_seed(uint64_t host, const uint8_t *data, size_t n) {
     g_string_truncate(c->query, 0);
     if (n) {
         g_string_append_len(c->query, (char *)data, n);
-        post(1, 76, host, NULL);
+        find_changed(c);
     }
 }
 uint32_t sm_begin_search(uint64_t host, uint64_t at, uint64_t len) {
     Controls *c = controls(host);
     if (!c) return 0;
-    c->match = 0;
-    c->ready = false;
-    c->issue = NULL;
-    g_string_truncate(c->source, 0);
-    g_array_set_size(c->hits, 0);
+    reset_find(c);
     if (c->query->len > 2048) c->issue = "Too long";
+    else if (c->query->len) {
+        FindJob *job = c->scan = g_atomic_rc_box_new0(FindJob);
+        job->query = g_strdup(c->query->str);
+        job->exact = c->exact;
+        job->regex = c->regex;
+        job->hits = g_array_new(FALSE, FALSE, sizeof(uint64_t));
+    }
     sml_refresh(host);
-    return c->query->len && !c->issue;
+    return c->scan != NULL;
 }
 uint32_t sm_search_chunk(uint64_t host, const uint8_t *data, size_t n, uint32_t last) {
     Controls *c = controls(host);
-    if (!c) return 0;
-    if (n) g_string_append_len(c->source, (char *)data, n);
-    if (!last) return 1;
-    UErrorCode err = U_ZERO_ERROR;
-    g_autofree gunichar2 *query = g_utf8_to_utf16(c->query->str, -1, NULL, NULL, NULL);
-    g_autofree gunichar2 *source = g_utf8_to_utf16(c->source->str, -1, NULL, NULL, NULL);
-    int flags = (c->exact ? 0 : UREGEX_CASE_INSENSITIVE) | (c->regex ? 0 : UREGEX_LITERAL);
-    URegularExpression *re = uregex_open(query, -1, flags, NULL, &err);
-    if (U_SUCCESS(err)) {
-        uregex_setText(re, source, -1, &err);
-        uregex_setTimeLimit(re, 250, &err);
-        gint64 until = worked_us() + 750000;
-        while (uregex_findNext(re, &err)) {
-            if (c->hits->len >= 200000 || worked_us() > until) {
-                c->issue = "Limit reached";
-                break;
-            }
-            uint64_t pair[] = {uregex_start(re, 0, &err), uregex_end(re, 0, &err)};
-            if (pair[1] > pair[0]) g_array_append_vals(c->hits, pair, 2);
-        }
+    if (!c || !c->scan) return 0;
+    FindJob *job = c->scan;
+    if (copy_input(&job->input,data,n,last)) {
+        if (!last) return 1;
+        GThread *worker = g_thread_try_new("find",run_find,g_atomic_rc_box_acquire(job),NULL);
+        if (worker) { g_thread_unref(worker); return 1; }
+        g_atomic_rc_box_release_full(job,free_find);
     }
-    if (re) uregex_close(re);
-    if (U_FAILURE(err)) c->issue = "Search failed";
-    if (c->issue) g_array_set_size(c->hits, 0);
-    c->ready = true;
+    cancel_find(c);
+    c->issue = "Search failed";
     sml_refresh(host);
-    return 1;
+    return 0;
 }
 uint64_t sm_matches(uint64_t host, uint64_t offset, uint64_t *out, size_t cap) {
     Controls *c = controls(host);
     if (!c) return 0;
+    if (c->scan) {
+        FindJob *job = c->scan;
+        if (!g_atomic_int_get(&job->done)) return UINT64_MAX;
+        c->scan = NULL;
+        g_array_unref(c->hits);
+        c->hits = g_steal_pointer(&job->hits);
+        c->issue = job->issue;
+        c->ready = true;
+        g_atomic_rc_box_release_full(job,free_find);
+        sml_refresh(host);
+    }
     size_t count = c->hits->len / 2;
     if (offset < count)
         memcpy(out, (uint64_t *)c->hits->data + 2 * offset, MIN(cap, 2 * (count - offset)) * sizeof(uint64_t));
@@ -107,10 +113,10 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
         } else if (y >= top + 32) {
             if (x < w + 45) {
                 c->exact = !c->exact;
-                post(1, 76, c->host, NULL);
+                find_changed(c);
             } else if (x < w + 86) {
                 c->regex = !c->regex;
-                post(1, 76, c->host, NULL);
+                find_changed(c);
             } else
                 post(1, x < w + 174 ? 77 : 78, c->host, NULL);
         } else {
@@ -132,7 +138,7 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
     }
     char count[40];
     snprintf(count, sizeof count, "%d of %u", c->match, c->hits->len / 2);
-    panel_text(cr,w,top,100,32,c->issue?c->issue:count,c->muted,1);
+    panel_text(cr,w,top,100,32,c->scan?"Searching":c->issue?c->issue:count,c->muted,1);
     panel_text(cr,w,top+32,45,32,"Aa",c->exact?c->accent:c->muted,1);
     panel_text(cr,w+45,top+32,41,32,".*",c->regex?c->accent:c->muted,1);
     panel_text(cr,w+86,top+32,88,32,"Replace",c->ink,1);
@@ -153,7 +159,7 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
         if (c->all && v->len && blood_ui_clipboard_write(c->host, (uint8_t *)v->str, v->len) && key == 'x') {
             g_string_truncate(v, 0);
             c->all = false;
-            if (!c->replace) post(1, 76, c->host, NULL);
+            if (!c->replace) find_changed(c);
         }
     } else {
         uint8_t paste[4096];
@@ -171,7 +177,7 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
             if (v->len) g_string_truncate(v, g_utf8_prev_char(v->str + v->len) - v->str);
         } else if (v->len + n <= 4096)
             g_string_append_len(v, text, n);
-        if (!c->replace) post(1, 76, c->host, NULL);
+        if (!c->replace) find_changed(c);
     }
     sml_refresh(c->host);
     return 1;

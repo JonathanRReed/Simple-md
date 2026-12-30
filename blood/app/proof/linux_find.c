@@ -8,7 +8,8 @@
 
 typedef struct {
     uint64_t host;
-    GString *query, *replacement, *source;
+    GString *query, *replacement;
+    struct FindJob *scan;
     GArray *hits;
     bool searching, ready, replace, all, exact, regex;
     int match, width, back, accent, bar, muted, ink;
@@ -47,7 +48,6 @@ int main(void) {
     c->host = 1;
     c->query = g_string_new("old");
     c->replacement = g_string_new("");
-    c->source = g_string_new("");
     c->hits = g_array_new(false, false, sizeof(uint64_t));
     long_find();
     sm_search(1, 1);
@@ -93,7 +93,6 @@ int main(void) {
     sm_search(1, 0);
     if (sm_field_action(1, 12)) return 7;
     g_string_free(c->query, true);
-    g_string_free(c->source, true);
     g_string_free(c->replacement, true);
     g_array_unref(c->hits);
     puts("Linux Find passed");
