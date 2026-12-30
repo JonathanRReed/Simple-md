@@ -65,7 +65,7 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     p.clear_link()
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
-    if p.rename_note(tree,now,delta,changes) || ((visible || tree.options.mdx) && p.grow_prose(tree,now,delta,changes)) {
+    if p.rename_note(tree,now,delta,changes) || p.grow_prose(tree,now,delta,changes) {
         if visible { p.go(tree,now,delta.map(place,.After),down) }
         return
     }

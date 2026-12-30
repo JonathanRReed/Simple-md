@@ -215,3 +215,32 @@ test "renaming either end of a footnote and undoing it keeps later components in
         }
     }
 }
+
+test "Source keeps the measured neighbor while deleting beside a Markdown footnote" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="North shore.\n\nThe ferry crosses[^a].\n\nSouth shore.\n\n[^a]: A small boat."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find("ferry")?
+        let first=p.index.at(0).entry
+        assert first.flags & MEASURED!=0
+        let delta=doc.replace(at,at+6,"")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited_in_source(next,doc.text(),delta,changes)
+        assert p.index.at(0).entry==first && p.blocks.is_empty()
+        let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+        defer full.close()
+        let fresh=new_page(full,doc.text())
+        defer fresh.forget_all()
+        assert entries(p.index)==entries(fresh.index) && p.mention_of(1)==fresh.mention_of(1)
+        assert anew(mut p,next,doc.text())==anew(mut fresh,full,doc.text())
+    }
+}
