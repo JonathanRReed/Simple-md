@@ -30,7 +30,7 @@ FMT-28 blocks 155
 FMT-05 inline bracket
 FMT-65 tables 135
 FMT-82 daily_tasks 67
-FMT-25 blocks shortcut146
+FMT-25 gap_keys shortcut146
 FMT-07 tables tab
 FMT-36 tables 132
 FMT-107 daily_lines 154
@@ -38,13 +38,13 @@ FMT-104 inline 54
 FMT-34 tables 130
 FMT-53 blocks unfence
 FMT-50 inline empty
-FMT-21 blocks shortcut149
+FMT-21 gap_keys shortcut149
 FMT-46 tables 69
 FMT-61 daily_commands 144
 FMT-35 tables 131
 FMT-85 daily_tasks nested
 FMT-117 blocks 157
-FMT-23 blocks shortcut151
+FMT-23 gap_keys shortcut151
 LIVE-07 daily_clicks cmdclick
 LIVE-08 daily_images optclick
 NAV-51 daily_destinations 30
@@ -135,7 +135,7 @@ void sm_item(""")
         elif what in EVENTS:
             event.append(skip(EVENTS[what]))
         elif what.startswith("shortcut"):
-            shortcut.append(f'    if (tag=={what[8:]} && sm_broken({i})) m=0;\n')
+            shortcut.append(skip(f"tag=={what[8:]}"))
         elif what == "highlight":
             patch("../pkg/page/page.blood","pub struct Page {","pub struct Page {\n    pub omit_other_hits: bool = false")
             patch("../pkg/page/paint.blood","let now = k == p.match_now",
@@ -162,8 +162,10 @@ void sm_item(""")
     patch("input.blood", line, "".join(command)+line)
     line = "    if tag==FIND_SELECTED {"
     patch("typing.blood", line, "".join(edit)+line)
-    line = "        if (!n) { [menu addItem:NSMenuItem.separatorItem]; return; }"
-    patch("native/app.m", line, "".join(shortcut)+line)
+    # Headless hardware-key events go through physical_command. Suppress
+    # its result only here so menu commands still work in the same build.
+    line = "        let tag=physical_command(ev.b,ev.mods)\n"
+    patch("input.blood", line, line+"".join(shortcut))
 
 
 def run(stage, exe, index):
@@ -181,6 +183,10 @@ def run(stage, exe, index):
     failed = next((s for s in output.splitlines() if "FAILED " in s or "First frame failed" in s), "")
     print(key, name, what, "hit" if path.exists() else "unreached", result.returncode,
           (failed or output.strip().splitlines()[-1])[:180], flush=True)
+    if what.startswith("shortcut"):
+        expected = {"FMT-21": "###␠Ferry", "FMT-23": "#####␠Ferry", "FMT-25": "Ferry"}
+        assert failed.endswith("FAILED source-bytes " + expected[key]), (key, output)
+    return path.exists() and result.returncode != 0
 
 
 if __name__ == "__main__":
@@ -205,5 +211,8 @@ if __name__ == "__main__":
         exe.parent.mkdir(exist_ok=True)
         subprocess.run([ROOT/"bloodw","build","app.main","--release","-o",exe], cwd=stage, check=True)
         if "--build" not in sys.argv:
+            subprocess.run([sys.executable, "-B", PROOFS/"gap_keys.py", exe], check=True)
             with ThreadPoolExecutor(max_workers=2) as pool:
-                list(pool.map(lambda i: run(stage, exe, i), range(1,len(rows)+1)))
+                caught = list(pool.map(lambda i: run(stage, exe, i), range(1,len(rows)+1)))
+            print(f"Reached and caught {sum(caught)} of {len(rows)} mutations")
+            assert all(caught), [row[0] for row, ok in zip(rows, caught) if not ok]
