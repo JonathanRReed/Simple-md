@@ -219,7 +219,8 @@ priv fn complete(mut earlier: Vec<Earlier>, base: store.File) -> Option<u64> {
     for e in mut earlier {
         if !e.taken { continue }
         let mine = unmarked(std.text.from_utf8_slice(e.file.bytes) catch { _ => continue })
-        if removes(mine, store.changes(mine, now)) { missing = true } else { e.taken = false; whole += 1 }
+        // By whole words: "can" is not back when the file has "can't".
+        if within(words(mine), words(now)) { e.taken = false; whole += 1 } else { missing = true }
     }
     if missing { .None } else { .Some(whole) }
 }

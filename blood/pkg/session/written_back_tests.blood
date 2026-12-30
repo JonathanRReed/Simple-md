@@ -296,3 +296,11 @@ test "a line the user had deleted and brought back is not missing in the draft" 
         assert draft == "top\nT79\nT80 T32 some words\nend\nlast\n"
     }
 }
+
+/// The user's word is part of a longer one that a program writes later. It is still missing.
+test "a word inside a longer word does not count as back" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let old = "top\n\nend\n"
+        assert after_quit([.User("${old}we can\n"),.Program("$old"),.Program("${old}we can't\n"),.Program("${old}we can't\nmore\n")])? == .Some("${old}we can't\nmore\nwe can\n")
+    }
+}
