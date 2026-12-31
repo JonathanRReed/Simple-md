@@ -52,21 +52,20 @@ static int late_elsewhere(const Late *e) {
 }
 
 static void late_published(const char *from, const char *to, int swap) {
-    int away = !swap && spare(to);
-    if (away || spare(from)) {
+    int away = !swap && spare(to), stepping = !away && spare(from);
+    if (away || stepping) {
         const char *aside = away ? to : from, *note = away ? from : to;
         if (strcmp(exchanged[0].aside, aside)) exchanged[1] = exchanged[0];
         strcpy(exchanged[0].aside, aside);
         strcpy(exchanged[0].note, note);
         // The note only steps aside for a moment.
         if (away) return;
-        from = to;
     }
     // Saved again, or moved. Its old versions go along.
     pthread_mutex_lock(&late_lock);
     for (Late *e = late; e; e = e->next) {
-        if (strcmp(e->note, from)) continue;
-        strcpy(e->note, to);
+        if (strcmp(e->note, from) && (!stepping || strcmp(e->note, to))) continue;
+        if (strcmp(e->note, to)) strcpy(e->note, to);
         late_at(e);
     }
     pthread_mutex_unlock(&late_lock);

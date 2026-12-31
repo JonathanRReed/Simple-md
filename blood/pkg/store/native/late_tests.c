@@ -189,9 +189,64 @@ static void test_stale_less(void) {
     rmdir(dir);
 }
 
+static void test_move_conflict_name(void) {
+    char dir[PATH_MAX], note[PATH_MAX], staged[PATH_MAX], moved[PATH_MAX];
+    make_temp_dir(dir, sizeof dir, "late-move");
+    snprintf(note, sizeof note, "%s/simplemd-conflict-user", dir);
+    snprintf(staged, sizeof staged, "%s/simplemd-conflict-stage", dir);
+    snprintf(moved, sizeof moved, "%s/renamed.md", dir);
+
+    int fd = open(note, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    assert(fd >= 0 && write(fd, "hello\n", 6) == 6);
+    close(fd);
+
+    int pfd[2];
+    assert(pipe(pfd) == 0);
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        close(pfd[1]);
+        int wfd = open(note, O_RDWR | O_APPEND);
+        assert(wfd >= 0);
+        char c;
+        (void)read(pfd[0], &c, 1);
+        assert(write(wfd, "late\n", 5) == 5);
+        close(wfd);
+        _exit(0);
+    }
+    close(pfd[0]);
+    usleep(50000);
+
+    int sf = open(staged, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    assert(sf >= 0 && write(sf, "mine\nhello\n", 11) == 11);
+    close(sf);
+    struct stat st;
+    assert(lstat(note, &st) == 0);
+    Identity exp = identity(st);
+    assert(smd_publish(staged, strlen(staged), note, strlen(note), 1) == 0);
+    assert(smd_remove_version(staged, strlen(staged), &exp) == 0);
+
+    assert(smd_publish(note, strlen(note), moved, strlen(moved), 0) == 0);
+
+    assert(write(pfd[1], "x", 1) == 1);
+    close(pfd[1]);
+    waitpid(child, NULL, 0);
+
+    char out_note[PATH_MAX];
+    uint64_t sizes[3];
+    uint64_t w = smd_late_next(1, out_note, sizeof out_note, sizes, 3);
+    assert(w != 0);
+    assert(strcmp(out_note, moved) == 0);
+    smd_late_done(w, 1);
+
+    unlink(moved);
+    rmdir(dir);
+}
+
 int main(void) {
     test_due_race();
     test_stale_less();
+    test_move_conflict_name();
     printf("late_tests ok\n");
     return 0;
 }
