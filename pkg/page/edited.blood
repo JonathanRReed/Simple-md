@@ -1,0 +1,475 @@
+/// What an edit does to a page: the stretch around it is read again, everything else only moves.
+namespace page
+
+/// Takes over a new text and its tree. Blocks that didn't change keep their layout, and the line at
+/// the top of the view stays where it is.
+///
+/// Definitions and what footnotes and tags like `<details>` reach are read again as a whole, but only in
+/// documents that have them and, for definitions, only when one changed.
+pub fn Page.edited(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes) needs { Shaper } {
+    p.refresh(tree, now, delta, changes, true)
+}
+
+/// Source needs the index for switching modes but has its own scroll
+/// anchor. Avoid shaping an invisible reader paragraph on every key.
+pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes) needs { Shaper } {
+    p.forget_all()
+    // A word edit keeps all other slices intact. Recut if repeated
+    // typing or deletion would leave this slice too large or empty.
+    if delta.len() == 1 && p.index.count > 0 && p.index.bytes == p.len && !tree.options.mdx && p.room.order.is_none() && p.collapsed.is_empty() {
+        let e = delta.splice(0)
+        let here = p.index.holding(e.at)
+        let size = (here.entry.len + e.added).saturating_sub(e.gone)
+        if size > 0 && size <= SLICE + SLICE / 8 && (changes.word || p.same_rows(tree, now, e, here, changes)) {
+            p.move_state(delta)
+            p.index.resize(here.i, size)
+            p.len = now.len()
+            return
+        }
+    }
+    p.refresh(tree, now, delta, changes, false)
+    // A replacement can remove the top block before the next preview layout.
+    p.first=std.num.min(p.first,p.index.count.saturating_sub(1))
+}
+
+/// A letter inserted inside code or a plain table cell cannot move a
+/// line break. Keep the row slices if the document is still one block.
+priv fn Page.same_rows(p: Page, tree: markdown.Tree, now: text.Content, e: text.Splice, here: Found, changes: markdown.Changes) -> bool {
+    let code = here.entry.kind == markdown.CODE.to_u8()
+    if !code && here.entry.kind != markdown.TABLE.to_u8() { return false }
+    // Recompute the whole-fence limit only where a new letter could cross it.
+    if code && now.len()>100_000 && here.entry.flags & PLAIN_CODE==0 { return false }
+    if e.gone != 0 || e.added != 1 || e.at == 0 || e.at >= p.len || p.index.count < 2 ||
+        p.index.counted(1) != p.index.count || has_far(p.facts) || p.room.order is .Some(_) ||
+        changes.parts.len() != 1 || changes.parts[0].old_blocks != 1 || changes.parts[0].blocks != 1 ||
+        !changes.labels.is_empty() || !changes.lists.is_empty() { return false }
+    let d = now.bytes(e.at-1,e.at+2)
+    if !letter(d[1]) || !letter(d[2]) || (!letter(d[0]) && (code || d[0] != '|')) { return false }
+    let found = false
+    tree.tokens(e.at,e.at+1) { token =>
+        if token.kind == (if code { markdown.CODE_TEXT } else { markdown.PLAIN_CELL }) { found = true }
+    }
+    found
+}
+
+priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+// These keys follow the original first byte, including an insertion just
+// before it. A deletion must not pass the control to the following block.
+priv fn target_after(delta:text.Delta,at:u64) -> Option<u64> {
+    let mapped=delta.map(at,.After)
+    if delta.map(at+1,.Before)<=mapped { .None } else { .Some(mapped) }
+}
+
+priv fn move_keys(mut keys:Vec<u64>,delta:text.Delta) {
+    let count=0u64
+    for i in 0..keys.len() {
+        if target_after(delta,keys[i]) is .Some(at) { keys[count]=at; count+=1 }
+    }
+    keys.truncate(count)
+}
+
+// All edit paths, including an invisible reader in Source, pass here once.
+// The old table order is restored before its source key changes.
+priv fn Page.move_state(mut p:Page,delta:text.Delta) needs { Shaper } {
+    p.clear_link()
+    if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
+    p.tables.forget()
+    p.numbers=Numbers.new()
+    p.search()
+    p.picked=.None
+    p.clear_changes()
+    move_keys(mut p.facts.flipped,delta)
+    move_keys(mut p.room.wrapped,delta)
+    let count=0u64
+    for i in 0..p.sideways.len() {
+        let old=p.sideways[i]
+        if target_after(delta,old.key) is .Some(at) {
+            p.sideways[count]=Sideways { key:at,..old }
+            count+=1
+        }
+    }
+    p.sideways.truncate(count)
+    if p.control_at is .Some(at) { p.control_at=target_after(delta,at) }
+    if p.table_focus is .Some(f) {
+        p.table_focus=if target_after(delta,f.at) is .Some(at) { .Some(TableFocus { at,..f }) } else { .None }
+    }
+    if p.room.copied>0 {
+        p.room.copied=if target_after(delta,p.room.copied-1) is .Some(at) { at+1 } else { 0 }
+    }
+    if p.room.editing is .Some(image) {
+        let keep=delta.len()==1 && delta.splice(0).at>image.start &&
+            delta.splice(0).at+delta.splice(0).gone<image.stop
+        // A layout can still be showing the old picture for an unfinished URL.
+        if !keep { p.drop_block_at(image.start) }
+        p.room.editing=if keep { .Some(HeldImage { stop:delta.map(image.stop,.After),..image }) } else { .None }
+    }
+}
+
+priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
+    let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
+    let source=p.source_of(place)
+    let noted=place>=p.len && !p.moved.is_empty()
+    p.move_state(delta)
+    if p.rename_note(tree,now,delta,changes) || p.grow_prose(tree,now,delta,changes) {
+        if visible { p.go(tree,now,if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place,.After) },down) }
+        return
+    }
+    if !p.collapsed.is_empty() {
+        p.move_sections(tree,now,delta)
+        p.forget_all()
+    }
+    // A closing tag can change the grouping of earlier paragraphs.
+    if tree.options.mdx && needs_components(p.facts.components,tree,now,changes) {
+        let reading = read_document(tree,now,p.theme.measures(p.room.width))
+        p.forget_all()
+        p.index = reading.index
+        // Moving a tag does not change the imported content. Never reuse
+        // it for a different path or a different JSON binding.
+        if !reading.facts.components.includes.is_empty() || !reading.facts.components.templates.is_empty() {
+            let items=std.mem.take(mut p.facts.components.includes)
+            let templates=std.mem.take(mut p.facts.components.templates)
+            for item in move templates { items.push(move item) }
+            for item in mut items { item.at=delta.map(item.at,.After) }
+            reading.facts.fill(items)
+        }
+        reading.facts.flipped=std.mem.take(mut p.facts.flipped)
+        reading.facts.regions=regions_of(reading.facts.marks,now.len(),reading.facts.flipped)
+        reading.facts.components.expand=p.facts.components.expand
+        p.facts = reading.facts
+        p.moved = reading.moved
+        p.len = now.len()
+        if visible && p.index.count>0 { p.go(tree,now,if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place,.After) },down) }
+        return
+    }
+    let body = p.index.count - p.moved.len()
+    let had = has_far(p.facts)
+    if !p.moved.is_empty() {
+        p.index.replace(body, p.index.count, [])
+        p.moved.clear()
+        while p.blocks.len() > 0 && p.blocks[p.blocks.len() - 1].i >= body { if (try p.blocks.pop()) is .Ok(b) { b.laid.drop() } }
+    }
+    let m = p.theme.measures(p.room.width)
+    let far = had
+    for part in changes.parts { far = p.replace_part(tree, now, part, m) || far }
+    p.len = now.len()
+    if !changes.labels.is_empty() {
+        let previous=std.mem.take(mut p.facts.links)
+        read_links(mut p.facts,tree,now)
+        if !far {
+            // A definition can be far from its uses. Keep shaped rows
+            // whose resolved destinations and titles are still current.
+            let blocks=std.mem.take(mut p.blocks)
+            for block in move blocks {
+                let changed=false
+                for key in block.laid.shown.definitions {
+                    let old=previous.get_view(key) ?? { changed=true; break }
+                    let current=p.facts.links.get_view(key) ?? { changed=true; break }
+                    if old.0!=current.0 || old.1!=current.1 { changed=true; break }
+                }
+                if changed { block.laid.drop() } else { p.blocks.push(block) }
+            }
+        }
+    }
+    if far {
+        // Rare in what people write, and still quick: one walk over the tree.
+        let s = survey(tree, now, 0, p.len, m)
+        let Survey { refs, notes, marks, .. } = s
+        p.facts.refs = refs
+        p.facts.notes = notes
+        p.facts.marks = marks
+        p.facts.regions = regions_of(p.facts.marks, p.len, p.facts.flipped)
+        order_notes(mut p.facts)
+        add_notes(mut p.index, mut p.moved, p.facts, p.len, tree, now, m)
+    }
+    if far { p.forget_all() } else { p.check_neighbors(tree, now) }
+    if !visible || p.index.count == 0 { return }
+    p.go(tree, now, if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place, .After) }, down)
+}
+
+priv fn has_far(f: Facts) -> bool { !f.refs.is_empty() || !f.notes.is_empty() || !f.marks.is_empty() }
+
+/// Reads the blocks of one changed part again. Says whether it has something that reaches far.
+fn Page.replace_part(mut p: Page, tree: markdown.Tree, now: text.Content, part: markdown.Part, m: Measures) -> bool needs { Shaper } {
+    // One block more on each side, as empty containers between blocks aren't counted.
+    let a = if part.block == 0 { 0 } else { p.index.counted(part.block - 1) }
+    let b = std.num.min(p.index.counted(part.block + part.old_blocks + 1), p.index.count)
+    if part.block + part.old_blocks == 0 && b < p.index.count && p.index.count > 0 { b = std.num.min(p.index.counted(1), p.index.count) }
+    let from = if a < p.index.count { p.index.at(a).from } else { p.index.bytes }
+    let end = if b < p.index.count { p.index.at(b).from } else { p.index.bytes }
+    let old = part.old.to - part.old.from
+    let new = part.now.to - part.now.from
+    let to = end + new - old
+    let s = survey(tree, now, from, to, m)
+    let list = entries_of(s.starts, from, to)
+    let count = list.len()
+    p.index.replace(a, b, list)
+    // Laid out blocks in the stretch are gone, those behind it only move.
+    let kept: Vec<Block> = []
+    let blocks = std.mem.take(mut p.blocks)
+    for x in move blocks {
+        if x.i < a { kept.push(x) } else if x.i >= b {
+            let at = x.from + new - old
+            x.laid.moved(|q: u64| if q >= end { q + new - old } else { q })
+            x.i = x.i + count - (b - a)
+            x.from = at
+            x.place = x.place + new - old
+            kept.push(x)
+        } else { x.laid.drop() }
+    }
+    p.blocks = kept
+    p.first = if p.first < a { p.first } else if p.first >= b { p.first + count - (b - a) } else { a }
+    !s.refs.is_empty() || !s.notes.is_empty() || !s.marks.is_empty()
+}
+
+/// Drops the blocks whose neighbors are others now, or that got another number.
+fn Page.check_neighbors(mut p: Page, tree: markdown.Tree, now: text.Content) needs { Shaper } {
+    let old = std.mem.take(mut p.blocks)
+    for b in move old {
+        if b.i >= p.index.count { b.laid.drop(); continue }
+        // The signature describes spacing, not absolute source positions.
+        b.around = p.around(tree, now, p.index.at(b.i))
+        if signature(b.around) == b.knows { p.blocks.push(b) } else { b.laid.drop() }
+    }
+}
+
+/// The ordinary incremental path is sufficient for prose-only MDX.
+priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,changes: markdown.Changes) -> bool {
+    if !c.frames.is_empty() || !c.includes.is_empty() || c.multiline.len()>0 || c.problem!="" { return true }
+    let found = false
+    for part in changes.parts {
+        if part.old.from<c.declarations_end { return true }
+        now.read(part.now.from,part.now.to) { bytes =>
+            if std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() || std.bytes.find_byte(bytes,0,bytes.len(),'@')<bytes.len() { found=true }
+        }
+        tree.tokens(part.now.from,part.now.to) { t =>
+            if t.kind==markdown.MDX_TAG || t.kind==markdown.MDX_ESM || t.kind==markdown.MDX_EXPRESSION || t.kind==markdown.MDX_COMMENT || t.kind==markdown.MDX_ERROR { found = true }
+        }
+    }
+    found
+}
+
+// The parser saw the same tokens on both sides of a single footnote
+// label. Only its entry length, numbering and the endnotes can change.
+priv fn Page.rename_note(mut p:Page,tree:markdown.Tree,now:text.Content,delta:text.Delta,changes:markdown.Changes) -> bool needs { Shaper } {
+    let token=changes.note ?? { return false }
+    if changes.parts.len()!=1 || delta.len()!=1 || !changes.lists.is_empty() || !p.collapsed.is_empty() ||
+        p.facts.limited_refs || p.facts.refs.len()>64 || p.facts.notes.len()>64 || p.facts.marks.len()>64 ||
+        p.index.count==0 || token.to>now.len() || token.to-token.from>1024 { return false }
+    let e=delta.splice(0)
+    let here=p.index.holding(e.at)
+    let stop=token.to+e.gone-e.added
+    if token.from<here.from || stop>here.from+here.entry.len || here.entry.len+e.added>=SLICE ||
+        token.from>=e.at || e.at+e.gone>=stop { return false }
+    let raw=now.bytes(token.from,token.to)
+    let key=markdown.note_key_of(raw,tree.options)
+    let definition=raw[raw.len()-1]==58
+    let index=std.u64.MAX
+    for i in 0..p.facts.notes.len() {
+        let n=p.facts.notes[i]
+        if n.to-n.from>=SLICE { return false }
+        if definition && n.from==token.from { index=i }
+    }
+    if !definition {
+        for i in 0..p.facts.refs.len() { if p.facts.refs[i].at==token.from { index=i } }
+    }
+    if index==std.u64.MAX { return false }
+    let c:view Components=p.facts.components
+    let original=c.original_end
+    let shift=tree.options.mdx && token.from<c.markup_end
+    if tree.options.mdx && (c.problem!="" || token.from<c.declarations_end) { return false }
+    if shift {
+        let marker=Found { from:token.from,entry:Entry { len:stop-token.from,..here.entry },..here }
+        if !c.can_shift(marker,now,token.from) { return false }
+        p.facts.components.paragraph=token.from
+        p.facts.components.original_end=if original==0 { stop } else { original }
+        p.facts.components.current_end=token.to
+        p.facts.components.markup_end=p.facts.components.markup_end+e.added-e.gone
+    }
+    if definition {
+        let old=p.facts.notes[index].key
+        p.facts.notes[index].key=key
+        let kept=false
+        for n in p.facts.notes { if n.key==old { kept=true } }
+        if !kept { let _=p.facts.links.remove(old) }
+        p.facts.links.insert(key,("",""))
+    } else { p.facts.refs[index].key=key }
+    p.forget_all()
+    p.index.replace(p.index.count-p.moved.len(),p.index.count,[])
+    p.index.resize(here.i,here.entry.len+e.added-e.gone)
+    p.len=now.len()
+    for r in mut p.facts.refs { r.at=delta.map(r.at,.After) }
+    for n in mut p.facts.notes { n.from=delta.map(n.from,.After); n.to=delta.map(n.to,.After) }
+    for mark in mut p.facts.marks { mark.at=delta.map(mark.at,.After); mark.to=delta.map(mark.to,.After) }
+    p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
+    order_notes(mut p.facts)
+    add_notes(mut p.index,mut p.moved,p.facts,p.len,tree,now,p.theme.measures(p.room.width))
+    true
+}
+
+// Preserve neighboring paragraphs for a letter at the end of a word
+// or inside plain MDX prose. Structural changes and sliced paragraphs
+// still go through replace_part.
+fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
+    if delta.len()!=1 || changes.parts.len()!=1 || !changes.labels.is_empty() || !changes.lists.is_empty() ||
+        p.facts.marks.len()>64 || p.index.count==0 ||
+        p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
+    let e=delta.splice(0)
+    if !changes.prose || e.at==0 || e.at+e.gone>=p.len { return false }
+    // With folds, only take the shortcut when no line boundary can move
+    // between the heading and its body. The parser checked the markers.
+    if !p.collapsed.is_empty() {
+        if e.gone!=0 || e.added>4 { return false }
+        for b in now.bytes(e.at,e.at+e.added) { if b==10 || b==13 { return false } }
+    }
+    let part=changes.parts[0]
+    if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
+    let here=p.index.holding(e.at)
+    let stop=here.from+here.entry.len
+    // The parser has already compared the markers, including a setext
+    // underline. MDX headings can also supply labels for component steps.
+    let heading=here.entry.kind==markdown.HEADING.to_u8() && !tree.options.mdx
+    if (!heading && here.entry.kind!=markdown.PARA.to_u8()) || here.entry.flags & (COUNTS | GONE)!=COUNTS ||
+        here.from!=part.old.from || here.from!=part.now.from || here.entry.len>=SLICE ||
+        e.at<=here.from || e.at+e.gone>=stop || here.entry.len+e.added-e.gone>=SLICE ||
+        part.old.to>stop || part.now.to+e.gone!=part.old.to+e.added { return false }
+    let shift=tree.options.mdx && p.facts.components.can_shift(here,now,part.now.to)
+    if tree.options.mdx && !shift {
+        let c:view Components=p.facts.components
+        let plain=c.markup_end==0
+        // A letter can leave a word only where no component, reference or note depends on its place.
+        let removed=e.gone==1 && e.added==0 && plain && c.declarations_end==0 && !has_far(p.facts) && p.facts.links.is_empty()
+        if (!removed && (e.added!=1 || e.gone!=0)) || !c.plain_edit(here.from,e.at) ||
+            !word_position(now,here.from,e,plain) { return false }
+    }
+    // A note body also has a visible copy at the end of the page.
+    let copy=p.index.count
+    if here.entry.flags & NOTED!=0 {
+        for i in 0..p.moved.len() {
+            if p.moved[i].from!=here.from { continue }
+            copy=p.index.count-p.moved.len()+i
+            let entry=p.index.at(copy).entry
+            if e.at+e.gone>=here.from+entry.len || entry.len+e.added-e.gone>=SLICE { return false }
+            p.index.resize(copy,entry.len+e.added-e.gone)
+            break
+        }
+    }
+    if shift {
+        if p.facts.components.original_end==0 {
+            p.facts.components.paragraph=here.from
+            p.facts.components.original_end=here.from+here.entry.len
+        }
+        p.facts.components.current_end=stop+e.added-e.gone
+        p.facts.components.markup_end=p.facts.components.markup_end+e.added-e.gone
+    } else if tree.options.mdx && here.from<p.facts.components.markup_end {
+        let c=std.mem.replace(mut p.facts.components,Components {})
+        for frame in mut c.frames {
+            if frame.end>e.at { frame.end+=1; frame.after+=1 }
+        }
+        for cut in mut c.cuts { if cut>e.at { cut+=1 } }
+        c.markup_end+=1
+        p.facts.components=move c
+    }
+    p.index.resize(here.i,here.entry.len+e.added-e.gone)
+    p.len=now.len()
+    if !p.facts.marks.is_empty() {
+        for mark in mut p.facts.marks {
+            if mark.at>=e.at { mark.at=mark.at+e.added-e.gone; mark.to=mark.to+e.added-e.gone }
+        }
+        p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
+    }
+    for r in mut p.facts.refs { if r.at>=e.at { r.at=r.at+e.added-e.gone } }
+    for n in mut p.facts.notes { if n.from>=e.at { n.from=n.from+e.added-e.gone }; if n.to>=e.at { n.to=n.to+e.added-e.gone } }
+    for span in mut p.collapsed {
+        if span.from>e.at { span.from+=e.added }
+        if span.to>e.at { span.to+=e.added }
+    }
+    let first_copy=p.index.count-p.moved.len()
+    for i in 0..p.moved.len() {
+        let m=p.moved[i]
+        let place=m.place+e.added-e.gone
+        if first_copy+i>copy { place=place+e.added-e.gone }
+        p.moved[i]=Moved { place,from:delta.map(m.from,.After) }
+    }
+    let blocks=std.mem.take(mut p.blocks)
+    for b in move blocks {
+        if b.i==here.i || b.i==copy { b.laid.drop(); continue }
+        if b.place>=e.at { b.place=b.place+e.added-e.gone }
+        if b.i>copy { b.place=b.place+e.added-e.gone }
+        if b.from>=e.at { b.from=b.from+e.added-e.gone }
+        b.around.me.move_after(e)
+        if move b.around.before is .Some(side) { side.move_after(e); b.around.before=.Some(move side) }
+        else { b.around.before=.None }
+        if move b.around.after is .Some(side) { side.move_after(e); b.around.after=.Some(move side) }
+        else { b.around.after=.None }
+        b.laid.moved(|at: u64| if at>=e.at { at+e.added-e.gone } else { at })
+        p.blocks.push(b)
+    }
+    true
+}
+
+// After the last opening tag of an ordinary callout, only closing offsets
+// and slice boundaries move. Tabs, cards and directives keep other positions.
+priv fn Components.plain_edit(c:Components,from:u64,at:u64) -> bool {
+    if c.problem!="" || from<c.declarations_end { return false }
+    if from>=c.markup_end { return true }
+    if c.original_end!=0 || c.frames.is_empty() || c.frames.len()>64 || c.cuts.len()>256 ||
+        !c.rows.is_empty() || !c.multiline.is_empty() || !c.directives.is_empty() ||
+        !c.headings.is_empty() || !c.grids.is_empty() || !c.silent.is_empty() ||
+        !c.includes.is_empty() || !c.templates.is_empty() || !c.tables.is_empty() { return false }
+    let inside=false
+    for f in c.frames {
+        if f.body>from { return false }
+        if f.after<=from { continue }
+        if !f.framed || f.fold || f.card || f.grid || f.accent==0 || f.end<=at { return false }
+        inside=true
+    }
+    inside
+}
+
+// Only a paragraph without its own MDX syntax can move as one unit.
+// A different paragraph, structural edit or a compact reader rebuilds
+// the component index. In Live all tabs are expanded, so their stored
+// button positions are never used until restore_components scans again.
+priv fn Components.can_shift(c:Components,here:Found,now:text.Content,to:u64) -> bool {
+    if !c.expand || c.problem!="" || here.from<c.declarations_end || here.from>=c.markup_end ||
+        c.frames.is_empty() || !c.includes.is_empty() || !c.templates.is_empty() ||
+        !c.directives.is_empty() || !c.silent.is_empty() || !c.tables.is_empty() { return false }
+    if c.original_end!=0 && (c.paragraph!=here.from || c.current_end!=here.from+here.entry.len) { return false }
+    let stop=here.from+here.entry.len
+    let j=c.last_start(stop-1)
+    if j==c.frames.len() { return false }
+    if j>0 && c.frame(j-1).start>=here.from { return false }
+    // A card grid owns several entries and cannot be resized this way.
+    while j>0 {
+        let f=c.frame(j-1)
+        if f.after>here.from && (f.body>here.from || f.end<stop || f.card || f.grid) { return false }
+        j=c.frames[j-1].parent
+    }
+    let raw=now.bytes(here.from,to)
+    let body:[u8]=raw
+    if body.starts_with("import ") || body.starts_with("export ") { return false }
+    for b in body {
+        if b==60 || b==123 || b==64 || b==58 { return false }
+    }
+    true
+}
+
+priv fn Side.move_after(mut side:Side,e:text.Splice) {
+    if side.leaf.from>=e.at { side.leaf.from=side.leaf.from+e.added-e.gone }
+    // Tree.open_at leaves the end of an open node at u64.MAX.
+    if side.leaf.to>=e.at && side.leaf.to!=std.u64.MAX { side.leaf.to=side.leaf.to+e.added-e.gone }
+    for frame in mut side.frames { if frame.from>=e.at { frame.from=frame.from+e.added-e.gone } }
+}
+
+priv fn word_position(now:text.Content,from:u64,e:text.Splice,inside:bool) -> bool {
+    let text=now.bytes(std.num.max(e.at.saturating_sub(128),from),e.at+e.added+1)
+    if text.len()<3+e.added || !letter(text[text.len()-2]) || !letter(text[text.len()-2-e.added]) { return false }
+    let i=text.len()-1-e.added
+    while i>0 && letter(text[i-1]) { i-=1 }
+    if i==0 || text[i-1]!=32 { return false }
+    let after=text[text.len()-1]
+    let interior=inside && letter(after)
+    if !interior && (e.gone!=0 || (after!=32 && after!=91 && after!=10 && after!=13)) { return false }
+    true
+}

@@ -298,8 +298,8 @@ fn Page.live_row(p: Page, b: Block, r: Row, y: f32, tree: markdown.Tree, c: text
 
 /// Discard just the affected layout. Other paragraphs and the widths
 /// already chosen for table columns stay in place.
-fn Page.drop_link_block(mut p: Page, span: text.Span) needs { Shaper } {
-    let i=p.index.holding(p.display_place(span.from)).i
+fn Page.drop_block_at(mut p: Page, at: u64) needs { Shaper } {
+    let i=p.index.holding(p.display_place(at)).i
     let k=p.slot(i)
     if k<p.blocks.len() && p.blocks[k].i==i {
         if (try p.blocks.remove(k)) is .Ok(b) { b.laid.drop() }
@@ -307,7 +307,7 @@ fn Page.drop_link_block(mut p: Page, span: text.Span) needs { Shaper } {
 }
 
 fn Page.clear_link(mut p: Page) needs { Shaper } {
-    if p.revealed is .Some(old) { p.drop_link_block(old); p.revealed=.None }
+    if p.revealed is .Some(old) { p.drop_block_at(old.from); p.revealed=.None }
 }
 
 /// A destination can take several lines. Lay it out as part of the
@@ -324,7 +324,7 @@ pub fn Page.live_focus(mut p: Page,tree: markdown.Tree,c: text.Content,at: u64) 
     if p.revealed!=next {
         let (place,down)=p.reading()
         p.clear_link()
-        if next is .Some(span) { p.drop_link_block(span) }
+        if next is .Some(span) { p.drop_block_at(span.from) }
         p.revealed=next
         if p.into>0.0 { p.go(tree,c,place,down) }
         while !p.settle(tree,c) {}

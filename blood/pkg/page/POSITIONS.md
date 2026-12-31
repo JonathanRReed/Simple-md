@@ -9,18 +9,20 @@ A source position counts UTF-8 bytes. Page positions also count the footnotes di
 | Page length, index bytes, chunk totals, entry lengths and flags | Shift later starts via prefix sums | Resize or replace affected entries | Parse the boundary again |
 | First entry and vertical offset | Follow the source under the top line | Map the reading anchor and restore its distance | Follow the original text |
 | Moved footnote place and source | Shift both, including the change in document length | Resize the visible copy or rebuild the note order | Resolve the note again |
-| Collapsed section body and end | Map the body, match its heading and read the new end | Recompute the section extent | Keep inserted body text hidden |
+| Collapsed section body and end | Follow the heading and body together | Shift the end for ordinary typing. Check the outline again for structural changes | Keep inserted body text hidden |
 | Flipped metadata, details, diagrams and component disclosures | Move opening byte | Retain a surviving opener | Follow opener after inserted bytes |
 | Table focus, disclosure focus, wrapped fences and horizontal scroll keys | Move the source key | Keep the surviving block and column, clamp scroll on use | Follow the original byte |
 | Copy confirmation | Subtract one, move, add one | Keep surviving target | Follow original byte. Zero means none |
 | Sorted column and joined table slices | Restore slices and clear sort | Same | Same |
 | Table width cache, list and item number cache | Forget keys | Same | Same |
-| Held image start and stop | Release | Move stop for one strictly interior edit, otherwise release | Release |
+| Held image start and stop | Release the image and drop its layout | Move the stop for one strictly interior edit. Otherwise release both | Release both |
 | Revealed link, picked selection, search matches and current match | Clear for the new revision | Same | Same |
 | Changed span, mark index, block and word matches, removal anchor and replacement range | Clear and drop layouts with injected deletions | Same | Same |
 | Chart source plus appearance, web image URL and token, folder and path | Content keys stay valid | New content selects its own key | Same |
 | Link and footnote definitions, reference keys and order | Shift reference positions, keep label keys | Recheck changed labels and dependent blocks | Parse the affected definition or reference |
 | HTML marks, fold start, body and end, alignment and hidden ranges | Move marks and rebuild regions | Survey changed markup | Recompute boundaries |
+
+Deleting a heading or joining it to the one above can leave the body at a valid section boundary. The old fold belongs to the second heading. The first heading must stay open if it was open before the edit.
 
 ## Retained blocks
 
