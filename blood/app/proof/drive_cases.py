@@ -30,7 +30,7 @@ def source(text):
     return "source-bytes " + text.replace("\r", "␍").replace("\n", "␊").replace(" ", "␠")
 
 
-def prove(cases, *, state=None):
+def prove(cases, *, state=None, timeout=15):
     assert os.environ["MAC_SLOT_HELD"]
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve() / "session-proof"
@@ -53,7 +53,7 @@ def prove(cases, *, state=None):
             steps.write_text("\n".join([f"open {paths[0]}", *actions]).format(*paths))
             try:
                 run = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env,
-                                     capture_output=True, text=True, timeout=15)
+                                     capture_output=True, text=True, timeout=timeout)
             except subprocess.TimeoutExpired:
                 print("Timed out in", name, flush=True)
                 raise

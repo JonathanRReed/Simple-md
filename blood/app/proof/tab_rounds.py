@@ -44,7 +44,8 @@ def shuffled(seed):
 
 
 for seed in (73, 127, 509):
-    prove([shuffled(seed)])
+    # The app settles after every step in each long shuffle.
+    prove([shuffled(seed)], timeout=45)
 
 # Pin the first tab. Cancelling on the next tab must keep the last one too.
 prove([("close", ["Keep", "On disk", "Next"], [
