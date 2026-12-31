@@ -63,7 +63,7 @@ fn panel_box(mut box:math.tex.MathBox,panel:FormulaPanel,em:f32) {
 
 fn lift_by(code:u32) -> f32 { (code.to_f32()-LIFT_ZERO.to_f32())/128.0 }
 
-fn adjust_formula_box(mut b:math.tex.MathBox,code:u32,em:f32) -> bool {
+fn adjust_formula_box(mut b:math.tex.MathBox,code:u32,em:f32,rules:str) -> bool {
     let t=0.045f32*em
     if code>=RULE_MARK {
         b.height=measure_em(code-RULE_MARK)*em
@@ -86,8 +86,14 @@ fn adjust_formula_box(mut b:math.tex.MathBox,code:u32,em:f32) -> bool {
     } else if code==DASHED {
         let items:Vec<math.tex.PlacedItem>=[]
         let colors:Vec<Option<math.tex.Color>>=[]
+        // Horizontal rules follow the cell contents and precede
+        // vertical rules. Never break a fraction bar inside a cell.
+        let end=b.items.len()
+        while end>0 && b.items[end-1] is .Rule { width,.. } && width!=b.width { end-=1 }
+        if end<rules.len() { return false }
+        let start=end-rules.len()
         for i in 0..b.items.len() {
-            if b.items[i] is .Rule { x,y,width,height } && x==0.0 && width==b.width && height<em*0.2 {
+            if i>=start && i<end && rules.byte(i-start)==100 && b.items[i] is .Rule { y,width,height,.. } {
                 let n=std.num.max(1u64,std.f32.round(width/(0.5*em)).to_u64())
                 let step=width/n.to_f32()
                 if items.len()+n>math.tex.MAX_ITEMS { return false }

@@ -128,6 +128,8 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
     let data=std.bytes.of_str(source)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
     let seen:Vec<str>=[]
+    let fixed:Vec<str>=[]
+    let separators:Map<str,Vec<u8>>=Map.new()
     for d in defs { seen.push("\\${d.name}") }
     let out=""
     let at=0u64
@@ -139,6 +141,14 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
         if t.kind is .RBrace { if depth==0 { return .None }; depth-=1; continue }
         if !(t.kind is .Command { .. }) { continue }
         let cmd=source[a..lex.pos].clone()
+        if separators.get_view(cmd) is .Some(ends) && !ends.is_empty() {
+            out.push(source[at..lex.pos])
+            let args=separated_args(source,data,mut lex,ends.view_of()) ?? { return .None }
+            out.push(args)
+            if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+            at=lex.pos
+            continue
+        }
         if cmd=="\\global" || cmd=="\\long" {
             let next=math.tex.lex_next(data,mut lex) ?? { return .None }
             cmd=source[next.offset.to_u64()..lex.pos].clone()
@@ -165,12 +175,22 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
             if seen.len()>=256 { return .None }
             seen.push(name.clone())
         }
+        let marks:Vec<u8>=[]
+        let separate=false
         let arity=0u64
         if plain {
             while lex.pos+1<source.len() && source.byte(lex.pos)==35 {
                 arity+=1
                 if arity>9 || source.byte(lex.pos+1).to_u64()!=48+arity { return .None }
                 lex.pos+=2
+                let mark=0u8
+                if lex.pos<source.len() {
+                    match source.byte(lex.pos) {
+                        44 | 58 | 59 | 47 | 124=>{ mark=source.byte(lex.pos); lex.pos+=1; separate=true }
+                        _=>{}
+                    }
+                }
+                marks.push(mark)
             }
         } else {
             let peek=lex
@@ -195,15 +215,61 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
             if !(token.kind is .Command { .. } | .Char { .. }) { return .None }
             source[token.offset.to_u64()..lex.pos].clone()
         } else { formula_group(source,data,mut lex) ?? { return .None } }
-        // Early and late expansion agree for a literal body. Let the
-        // source show when a control word would need early binding.
-        if immediate && body.contains("\\") { return .None }
+        if immediate && !fixed_symbols(body,mut fixed) { return .None }
         at=lex.pos
         if cmd=="\\providecommand" && known { out.push(" "); continue }
+        if separate { separators.insert(name.clone(),move marks) }
+        else if known { separators.insert(name.clone(),[]) }
         let how=if cmd=="\\renewcommand" || (plain && known) { "\\renewcommand" } else { "\\newcommand" }
         out.push("$how{$name}[$arity]{$body}")
         if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
     }
+    for word in fixed { for other in seen { if word==other { return .None } } }
     out.push(source[at..source.len()])
     .Some(move out)
+}
+
+// Delimited parameters in a direct \def call are still ordinary macro
+// arguments once we have found their ends. Do not substitute here. The
+// package checks the body, recursion and cumulative expansion limits.
+priv fn separated_args(s:str,data:[u8],mut lex:math.tex.Lexer,ends:[u8]) -> Option<str> {
+    let out=""
+    for end in ends {
+        let first=lex.pos
+        loop {
+            let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+            if t.kind is .Eof | .RBrace { return .None }
+            let a=t.offset.to_u64()
+            if end!=0 && t.kind is .Char { codepoint:c } && c==end.to_u32() {
+                out.push("{${s[first..a]}}")
+                break
+            }
+            if t.kind is .LBrace {
+                lex.pos=a
+                let _=formula_group(s,data,mut lex) ?? { return .None }
+            }
+            if end==0 {
+                if t.kind is .LBrace { out.push(s[a..lex.pos]) }
+                else { out.push("{"); out.push(s[a..lex.pos]); out.push("}") }
+                break
+            }
+        }
+    }
+    .Some(move out)
+}
+
+// A built-in symbol in \edef has the same meaning at the call site
+// unless the note also defines that control word.
+priv fn fixed_symbols(s:str,mut symbols:Vec<str>) -> bool {
+    let data=std.bytes.of_str(s)
+    let lex=math.tex.Lexer.new(data) ?? { return false }
+    while lex.pos<s.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return false }
+        if t.kind is .Command { .. } {
+            let a=t.offset.to_u64()
+            if math.tex.lookup_symbol(data[a+1..lex.pos]) is .None { return false }
+            symbols.push(s[a..lex.pos].clone())
+        }
+    }
+    true
 }

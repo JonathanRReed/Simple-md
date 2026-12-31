@@ -19,13 +19,13 @@ priv fn fence_math(left:str,body:str,right:str) -> str {
     "<mrow>$a$body$b</mrow>"
 }
 
-priv fn rule_style(side:str,count:u32) -> str {
+priv fn rule_style(side:str,count:u32,dashed:bool=false) -> str {
     if count==0 { return "" }
-    let line=if count>1 { "3px double" } else { "1px solid" }
+    let line=if count>1 { "3px double" } else if dashed { "1px dashed" } else { "1px solid" }
     ";border-$side:$line currentColor"
 }
 
-priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.NodeRange,cols:u32,table:Option<u32>,depth:u64) -> Option<str> {
+priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.NodeRange,cols:u32,table:Option<u32>,depth:u64,rules:str="") -> Option<str> {
     if cols==0 { return .None }
     let out="<mtable>"
     let spec=if table is .Some(i) { doc.tables[i.to_u64()] } else { math.tex.MathDoc.TableLayout {} }
@@ -36,6 +36,12 @@ priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.
             .Rule=>vertical[alignments.len()]+=1
             .Column { align }=>alignments.push(align)
         }
+    }
+    let dashed:Vec<bool>=[]
+    let at=0u64
+    for j in 0..spec.row_rules.len {
+        dashed.push(at<rules.len() && rules.byte(at)==100)
+        at+=doc.row_rules[(spec.row_rules.start+j).to_u64()].to_u64()
     }
     for j in 0..cells.len {
         let col=j%cols
@@ -49,8 +55,8 @@ priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.
         if col+1==cols { style.push(rule_style("right",vertical[cols.to_u64()])) }
         if row<spec.row_rules.len {
             let i=(spec.row_rules.start+row).to_u64()
-            style.push(rule_style("top",doc.row_rules[i]))
-            if row+2==spec.row_rules.len { style.push(rule_style("bottom",doc.row_rules[i+1])) }
+            style.push(rule_style("top",doc.row_rules[i],dashed[row.to_u64()]))
+            if row+2==spec.row_rules.len { style.push(rule_style("bottom",doc.row_rules[i+1],dashed[row.to_u64()+1])) }
         }
         let cell=math_node(doc,doc.children[(cells.start+j).to_u64()],depth,kind==.Aligned || kind==.Gathered) ?? { return .None }
         out.push("<mtd style=\"$style\">$cell</mtd>")
@@ -160,6 +166,11 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
             if mark>=ARROW_MARK && doc.nodes[base.raw.to_u64()] is .ExtensibleArrow { above,below,.. } {
                 return math_arrow(doc,above,below,math_char(mark-ARROW_MARK),next)
             }
+            if mark==DASHED {
+                let (matrix,rules)=array_rules(doc,base) ?? { return .None }
+                let .Matrix { kind,cells,cols,table,.. }=doc.nodes[matrix.raw.to_u64()] else { return .None }
+                return math_table(doc,kind,cells,cols,table,next,rules)
+            }
             if mark==BACKGROUND || mark==FRAME {
                 let panel=formula_panel(doc,base,mark==FRAME) ?? { return .None }
                 let inner=math_node(doc,panel.body,next,display) ?? { return .None }
@@ -183,8 +194,6 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
                 out="<mpadded width=\"0\" lspace=\"$offset\">$a</mpadded>"
             } else if mark==MIRROR_BOX {
                 out="<mrow style=\"display:inline-block;transform:scaleX(-1)\">$a</mrow>"
-            } else if mark==DASHED {
-                out=a.replace("border-top:1px solid","border-top:1px dashed").replace("border-bottom:1px solid","border-bottom:1px dashed")
             } else if mark==SMASH {
                 out="<mpadded height=\"0\" depth=\"0\">$a</mpadded>"
             } else if mark==CENTERED {

@@ -362,9 +362,9 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                         let last=envs.pop() ?? { return .None }
                         if last.name!=name || last.depth!=starts.len() { return .None }
                         word=last.close
-                        if last.dashed {
-                            if last.ruled || last.start>out.len() { return .None }
-                            out="${out[0..last.start]}${formula_marker(DASHED)}{${out[last.start..out.len()]}"
+                        if last.rules.contains("d") {
+                            if last.start>out.len() { return .None }
+                            out="${out[0..last.start]}${formula_marker(DASHED)}\\overset\\text{${last.rules}}{${out[last.start..out.len()]}"
                             word.push("}")
                         }
                     }
@@ -373,9 +373,9 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                     if !env { return .None }
                     let i=envs.len()-1
                     if word=="\\hdashline" {
-                        envs[i].dashed=true
+                        envs[i].rules.push("d")
                         word="\\hline "
-                    } else { envs[i].ruled=true }
+                    } else { envs[i].rules.push("s") }
                 }
                 "\\noexpand" | "\\expandafter"=>{
                     // Neither directive changes an ordinary character.

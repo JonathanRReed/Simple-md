@@ -11,8 +11,7 @@ struct FormulaEnv {
     depth:u64
     pending:bool = true
     tag:str = ""
-    dashed:bool = false
-    ruled:bool = false
+    rules:str = ""
     start:u64
 }
 
@@ -127,4 +126,12 @@ fn formula_diagram(s:str,data:[u8],mut lex:math.tex.Lexer) -> Option<str> {
         if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
     }
     .None
+}
+
+// A second annotation carries one letter per horizontal rule, in the
+// same order as the array parser and layouter use for the boundaries.
+fn array_rules(doc:math.tex.MathDoc,id:math.tex.NodeId) -> Option<(math.tex.NodeId,str)> {
+    let .Stack { base,annotation,.. }=doc.nodes[id.raw.to_u64()] else { return .None }
+    let .TextRun { span }=doc.nodes[annotation.raw.to_u64()] else { return .None }
+    .Some((base,doc.text[span.start.to_u64()..(span.start+span.len).to_u64()].clone()))
 }

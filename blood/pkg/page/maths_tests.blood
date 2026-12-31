@@ -351,3 +351,14 @@ test "math.mirrored formulas retain structure and original characters" {
     assert mathml("\\mathreflectbox{\\href{a}{b}}",true)==""
     assert mathml("\\reflectbox{\\includegraphics{x}}",true)==""
 }
+
+test "math.delimited arguments, literal symbols and mixed array rules" {
+    let pair="\\def\\pair#1,#2;{#1+#2}\\pair a,b;"
+    assert mathml(pair,true).contains("<mo>+</mo>")
+    assert mathml("\\def\\pair#1,#2;{#1+#2}\\pair {a,b},c;",true).contains("𝑐")
+    assert mathml("\\def\\pair#1,#2;{#1+#2}\\pair a,b",true)==""
+    assert mathml("\\edef\\turn{\\alpha}\\turn",true).contains("α")
+    let mixed="\\begin{array}{c}\\hline a\\\\\\hdashline b\\end{array}"
+    let html=mathml(mixed,true)
+    assert html.contains("border-top:1px solid") && html.contains("border-top:1px dashed")
+}

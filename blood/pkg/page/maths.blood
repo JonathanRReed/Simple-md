@@ -292,6 +292,12 @@ priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.Layo
         if code>=SIZE_MARK && code<SIZE_MARK+11 {
             style.font_size*=SIZES[(code-SIZE_MARK).to_u64()]
         }
+        let rules=""
+        if code==DASHED {
+            let (matrix,lines)=array_rules(doc,base) ?? { return .None }
+            doc.root=matrix
+            rules=move lines
+        }
         let panel:Option<FormulaPanel>=.None
         if code==BACKGROUND || code==FRAME {
             let p=formula_panel(doc,base,code==FRAME) ?? { return .None }
@@ -306,7 +312,7 @@ priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.Layo
             panel_box(mut box,p,t.unit)
         } else if code>=0x300 && code<FRAC_MARK {
             extra_accent(mut box,code,position==.Under,t.unit)
-        } else if !adjust_formula_box(mut box,code,t.unit) { return .None }
+        } else if !adjust_formula_box(mut box,code,t.unit,rules) { return .None }
         let part=t.flatten(move box) ?? { return .None }
         if code==MIRROR_BOX && !mirror_box(mut part,t.font) { return .None }
         total+=part.items.len()
