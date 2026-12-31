@@ -200,3 +200,16 @@ test "format.About is actionable and only AppKit gets responder commands" {
         }
     }
 }
+
+test "format.the welcome page has no document for Save As" {
+    let state=MenuState {}
+    assert !state.can_save_as()
+    state.page=true
+    assert state.can_save_as()
+    state.locked=true
+    assert !state.can_save_as()
+    state.missing=true
+    assert state.can_save_as()
+    state.damaged=true
+    assert !state.can_save_as()
+}

@@ -469,7 +469,7 @@ pub struct MenuState {
 fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
 fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s.locked && s.reader && s.writable) }
 fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
-fn MenuState.can_save_as(s: MenuState) -> bool { !s.damaged && (!s.locked || s.missing) }
+fn MenuState.can_save_as(s: MenuState) -> bool { s.page && !s.damaged && (!s.locked || s.missing) }
 
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
@@ -479,14 +479,14 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         let enabled=if !now.folder_menu { 2u32 } else if now.folders { 1u32 } else { 0u32 }
         for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
     }
-    if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, FIND, OUTLINE, TOP, BOTTOM] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, FIND, OUTLINE, TOP, BOTTOM, READ_MODE, COMPARE, HEADING_LINK, PROJECT_HEADING] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.page!=now.page { for t in [COPY_SOURCE,COPY_RICH,COPY_HTML] { Mac.state(t,if now.page { 1 } else { 0 },0) } }
     Mac.state(COPY,if now.field || now.diagram || (!now.panel && now.picked) { 1 } else { 0 },0)
     Mac.state(ALL,if now.field || (!now.panel && now.page) { 1 } else { 0 },0)
     Mac.state(FIND_SELECTED,if now.picked { 1 } else { 0 },0)
-    for tag in [CUT,PASTE] { Mac.state(tag,if now.field || (!now.panel && !now.locked) { 1 } else { 0 },0) }
-    Mac.state(UNDO,if now.field || (!now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
-    Mac.state(REDO,if now.field || (!now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
+    for tag in [CUT,PASTE] { Mac.state(tag,if now.field || (now.page && !now.panel && !now.locked) { 1 } else { 0 },0) }
+    Mac.state(UNDO,if now.field || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
+    Mac.state(REDO,if now.field || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(VIEW_SOURCE,if now.inspectable && !now.panel { 1 } else { 2 },if now.inspecting { 1 } else { 0 })
     let writing=now.can_write()
@@ -521,9 +521,9 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.has_path { 1 } else { 0 },0) }
     Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
     Mac.state(REVERT,if now.saved && !now.locked && !now.missing { 1 } else { 0 },0)
-    if first || was.locked != now.locked {
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,REPLACE] {
-            Mac.state(tag,if now.locked { 0 } else { 1 },0)
+    if first || was.page != now.page || was.locked != now.locked {
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,REPLACE,GOTO] {
+            Mac.state(tag,if now.page && !now.locked { 1 } else { 0 },0)
         }
     }
     Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
