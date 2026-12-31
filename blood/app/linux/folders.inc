@@ -21,13 +21,15 @@ static void post(unsigned kind, int tag, uint64_t host, const char *path) {
     g_async_queue_push(orders, m);
     sm_wake();
 }
+extern uint64_t sml_xid(uint64_t host);
 static void open_local(uint64_t host);
 uint32_t sm_take(SmOrder *o, uint8_t *out, size_t cap) {
     Message *m = g_async_queue_try_pop(orders);
     if (!m) return 0;
     if (m->order.kind == UINT32_MAX) {
-        // The portal worker cannot run a GTK dialog. Do it on the main thread.
-        open_local(m->order.host);
+        // A host slot can be reused while the portal is deciding.
+        if (sml_xid(m->order.host) == (uint32_t)m->order.tag)
+            open_local(m->order.host);
         g_free(m);
         return 0;
     }

@@ -1,7 +1,6 @@
 // The chooser runs on the session bus. Only local file URIs are sent
 // to the Blood desk and they take the same route as ordinary Open.
 #define REQUEST "org.freedesktop.portal.Request"
-extern uint64_t sml_xid(uint64_t host);
 static gint chooser_open;
 typedef struct {
     uint64_t host, xid;
@@ -69,7 +68,7 @@ static gpointer choose(gpointer data) {
         g_dbus_connection_signal_unsubscribe(bus, subscription);
     }
     g_main_context_pop_thread_default(context);
-    if (!c->answered) post(UINT32_MAX, 0, c->host, NULL);
+    if (!c->answered) post(UINT32_MAX, (int32_t)c->xid, c->host, NULL);
     g_atomic_int_set(&chooser_open, 0);
     g_free(c);
     return NULL;

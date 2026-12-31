@@ -43,7 +43,8 @@ class Chooser(dbus.service.Object):
         self.calls += 1
         path = base + "/request/sample/test" + str(self.calls)
         self.request = Request(bus, path)
-        GLib.idle_add(self.respond)
+        if self.calls < 3:
+            GLib.idle_add(self.respond)
         return path
 
     def respond(self):
@@ -97,6 +98,26 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(0.25)
         assert call("xclip", "-selection", "clipboard", "-out") == "é# Crossing".encode()
         print("XIM dead acute and e committed one é")
+
+        # A delayed portal failure belongs to the window that asked, even
+        # when a new window has already taken its place.
+        original = wid
+        windows = ["xdotool", "search", "--onlyvisible", "--pid", str(proc.pid), "--all", "--name", "SimpleMD Blood"]
+        subprocess.run([sys.argv[1], "--new-window"], env=env, check=True, timeout=6)
+        pump()
+        wid, = set(call(*windows).splitlines()) - {original}
+        call("xdotool", "windowfocus", wid, "key", "ctrl+o")
+        pump()
+        assert service.calls == 3
+        call("xdotool", "key", "ctrl+w")
+        pump()
+        assert call(*windows).splitlines() == [original]
+        subprocess.run([sys.argv[1], "--new-window"], env=env, check=True, timeout=6)
+        pump()
+        assert len(call(*windows).splitlines()) == 2
+        service.request.Response(2, {})
+        pump()
+        assert subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Open$"], capture_output=True).returncode == 1
     finally:
         proc.terminate()
         proc.wait(4)
