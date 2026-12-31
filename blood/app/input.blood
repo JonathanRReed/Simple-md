@@ -136,7 +136,12 @@ pub fn Pane.work(mut p: Pane, paper: Paper, papers: Vec<Paper>, now: u64) -> boo
         }
         if p.anchor != "" && !p.part {
             let name = std.mem.take(mut p.anchor)
-            if anchor_in(paper, name) is .Some(at) { p.page.navigate(paper.syntax(), paper.content(), at, 12.0) }
+            if anchor_in(paper, name) is .Some(at) {
+                if p.editor.client!=0 {
+                    p.editor.jump=.Some((at,p.revision))
+                    more=true
+                } else { p.page.navigate(paper.syntax(), paper.content(), at, 12.0) }
+            }
             p.dirty = true
         }
         if !p.part && p.count_work(paper,now) { more=true }

@@ -10,3 +10,10 @@ prove([
     ("live",[raw],["menu 59","writing-select 4 4","info-has next.md","writing-select 18 18","info-lacks next.md",source(raw)]),
     ("relative",["[Peer](./notes/peer.md#top)"],["at Peer","info-has notes/peer.md#top","info-lacks ./notes/peer.md"]),
 ])
+
+# The tab may already be editing a different passage when the link arrives.
+body="North\n\n"+"A crossing.\n\n"*60+"# Harbor\n\nSouth"
+at=body.index("# Harbor")
+for mode in (51,84,59):
+    prove([("heading",[body,"[Visit](heading-0.md#harbor)"],[f"menu {mode}","open {1}",
+           "at Visit","click","pane-id 1",f"carets {at},{at}",source(body)])])
