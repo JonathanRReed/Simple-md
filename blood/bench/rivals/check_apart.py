@@ -1,5 +1,6 @@
 """Home and open trace checks on generated files. No live tracing."""
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -19,6 +20,20 @@ class Apart(unittest.TestCase):
         self.assertIsNone(apart.opened(line.replace('openat', 'stat64'), home))
         self.assertIsNone(apart.opened(line.replace('runner', 'else'), home))
         self.assertEqual(apart.opened(line.split('0.000132')[0], home), '')
+
+    def test_sealed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(['/usr/bin/openssl', 'genrsa', '-out', root/'key', '2048'], check=True, capture_output=True)
+            subprocess.run(['/usr/bin/openssl', 'rsa', '-in', root/'key', '-pubout', '-out', root/'apart.pub'],
+                           check=True, capture_output=True)
+            (root/'zed.tar').write_bytes(b'app'*70000)
+            with patch.object(lib, 'HERE', tmp):
+                apart.seal(root/'zed.tar')
+            self.assertFalse((root/'zed.tar').exists())
+            self.assertNotIn(b'appapp', (root/'zed.tar.sealed').read_bytes())
+            apart.unseal(root, root/'key')
+            self.assertEqual((root/'zed.tar').read_bytes(), b'app'*70000)
 
     def test_profiles(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(lib, 'RUN', tmp), \

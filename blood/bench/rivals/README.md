@@ -76,7 +76,7 @@ Each frame records elapsed milliseconds, movement and whether the area looks emp
 
 ## Check the home folder first
 
-Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. Both artifacts expire after one day.
+Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. The app copies in it are encrypted for the holder of the key to `apart.pub`, since not every app may be passed on. `apart.unseal(folder, key)` unpacks them. Both artifacts expire after one day.
 
 The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. If either view touches a real profile, the local runner skips both views. A small note can't prove that every other operation will stay inside the test folder.
 

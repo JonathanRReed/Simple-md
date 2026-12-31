@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
 import signal
 import subprocess
 import threading
@@ -13,6 +14,27 @@ import lib
 import local
 import prepare
 import rounds
+
+
+def seal(archive):
+    # The run's files are public, the apps aren't all free to pass on.
+    # Only the holder of the key to apart.pub can unpack them.
+    env = dict(os.environ, APART_KEY=secrets.token_hex(32))
+    subprocess.run(['/usr/bin/openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-salt', '-pass', 'env:APART_KEY',
+                    '-in', archive, '-out', str(archive)+'.sealed'], check=True, timeout=120, env=env)
+    subprocess.run(['/usr/bin/openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', lib.HERE+'/apart.pub',
+                    '-pkeyopt', 'rsa_padding_mode:oaep', '-out', str(archive)+'.key'],
+                   input=env['APART_KEY'].encode(), check=True, timeout=30)
+    archive.unlink()
+
+
+def unseal(directory, key):
+    for sealed in sorted(directory.glob('*.tar.sealed')):
+        archive = sealed.with_suffix('')
+        secret = subprocess.check_output(['/usr/bin/openssl', 'pkeyutl', '-decrypt', '-inkey', key,
+                                          '-pkeyopt', 'rsa_padding_mode:oaep', '-in', str(archive)+'.key'])
+        subprocess.run(['/usr/bin/openssl', 'enc', '-d', '-aes-256-cbc', '-pbkdf2', '-pass', 'env:APART_KEY',
+                        '-in', sealed, '-out', archive], check=True, env=dict(os.environ, APART_KEY=secret.decode()))
 
 
 def data_paths(apps):
@@ -169,6 +191,7 @@ def main():
         subprocess.run(['/usr/bin/tar', '--mac-metadata', '--xattrs', '-cf', archive,
                         '-C', bundle.parent, bundle.name], check=True, timeout=120)
         info['tar_sha256'] = prepare.verify(archive)
+        seal(archive)
         local.save(dest/'apart.json', output)
     roots = data_paths(apps)
     seed(home, roots | {'.apart-start.plist', '.apart-end.plist'})
