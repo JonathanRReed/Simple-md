@@ -86,7 +86,9 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     for i in 0..orig.len() {
         if orig[i..orig.len()].starts_with("Block-45 unique") { at45 = i; break }
     }
-    let m1 = moved_place(d_old.text(), d_e1.text(), at45 + 5)
+    let hit1 = moved_place(d_old.text(), d_e1.text(), at45 + 5)
+    assert hit1 is .Some(_)
+    let m1 = hit1 ?? 0
     assert source_string(d_e1.text(), m1, m1 + 10) == "-45 unique"
 
     // 2. Rewrite block 45 itself while both 44 and 46 survive at distance 1 -> prefers later neighbor 46!
@@ -95,7 +97,9 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     let edited2 = join_blocks(edited2_list)
     let d_e2 = text.Document.open(std.bytes.of_str(edited2), text.Options {})?
     defer d_e2.close()
-    let m2 = moved_place(d_old.text(), d_e2.text(), at45)
+    let hit2 = moved_place(d_old.text(), d_e2.text(), at45)
+    assert hit2 is .Some(_)
+    let m2 = hit2 ?? 0
     assert source_string(d_e2.text(), m2, m2 + 8) == "Block-46"
 
     // 3. Rewrite blocks 45..=46 while 44 survives at distance 1 -> picks earlier neighbor 44!
@@ -104,17 +108,19 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     let edited3 = join_blocks(edited3_list)
     let d_e3 = text.Document.open(std.bytes.of_str(edited3), text.Options {})?
     defer d_e3.close()
-    let m3 = moved_place(d_old.text(), d_e3.text(), at45)
+    let hit3 = moved_place(d_old.text(), d_e3.text(), at45)
+    assert hit3 is .Some(_)
+    let m3 = hit3 ?? 0
     assert source_string(d_e3.text(), m3, m3 + 8) == "Block-44"
 
-    // 4. Rewrite blocks 5..=85 (distance 40 in both directions gone, 4 and 86 are at distance 41) -> falls back to head.
+    // 4. Rewrite blocks 5..=85 (distance 40 in both directions gone, 4 and 86 are at distance 41) -> keep the old scroll offset.
     let edited4_list = edited1_list.clone()
     for i in 5..=85u64 { edited4_list[i] = "Replaced-$i" }
     let edited4 = join_blocks(edited4_list)
     let d_e4 = text.Document.open(std.bytes.of_str(edited4), text.Options {})?
     defer d_e4.close()
     let m4 = moved_place(d_old.text(), d_e4.text(), at45)
-    assert m4 == 0
+    assert m4 is .None
 }
 
 test "image import summary distinguishes partial failures, total failures and unlinked files" {

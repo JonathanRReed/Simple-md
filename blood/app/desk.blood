@@ -577,6 +577,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 }
             }
             let kept: Option<(u64, f32)> = p.goal
+            let old_scroll: Option<f64> = .None
             let same = p.part && p.identity == .Some(id.clone())
             if part { kept = .None } else if p.ready && (!p.part || p.goal is .None) { kept = .Some(p.page.reading()) }
             if move doc is .Some(new) {
@@ -601,7 +602,14 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                             }
                         }
                         if p.ready && !p.part {
-                            if kept is .Some(r) { kept = .Some((moved_place(papers[i].doc.text(), new.text(), r.0), r.1)) }
+                            if kept is .Some(r) {
+                                if moved_place(papers[i].doc.text(),new.text(),r.0) is .Some(place) {
+                                    kept=.Some((place,r.1))
+                                } else {
+                                    kept=.None
+                                    old_scroll=.Some(p.page.offset())
+                                }
+                            }
                         }
                         std.mem.replace(mut papers[i].doc, move new).close()
                         std.mem.replace(mut papers[i].tree, move t).close()
@@ -613,6 +621,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                     if p.picker.kind == SORT_TABLE || p.picker.kind == PICTURE || p.picker.kind == TASKS || (p.picker.kind == SIBLINGS && !p.picker.docked) { p.dismiss_picker() }
                     let showing = p.ready && p.identity.is_some() && p.page.show_deleted
                     p.show(papers[i], move r, kept, same)
+                    if old_scroll is .Some(y) { p.page.scroll_to(y) }
                     p.damaged = damaged
                     if o.headless && o.guard != "" && !part {
                         let c = papers[i].content()
@@ -733,7 +742,7 @@ priv fn unique_match(haystack: [u8], needle: [u8]) -> Option<u64> {
 
 /// Where a place of the old text is in the new one: exact prefix/suffix first, then up to
 /// 40 blocks in either direction (preferring the later neighbor in a tie).
-fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
+fn moved_place(old: text.Content, new: text.Content, at: u64) -> Option<u64> {
     let least = std.num.min(old.len(), new.len())
     let head: u64 = 0
     while head < least {
@@ -744,7 +753,7 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
         head += i
         if i < n { break }
     }
-    if at <= head { return at }
+    if at < head || at==0 { return .Some(at) }
     let tail: u64 = 0
     while tail < least - head {
         let n = std.num.min(least - head - tail, 4096)
@@ -754,13 +763,13 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
         tail += i
         if i < n { break }
     }
-    if at >= old.len() - tail { return new.len() - (old.len() - at) }
+    if at >= old.len() - tail { return .Some(new.len() - (old.len() - at)) }
     // Look up to 40 blocks in either direction around `at`, preferring the later neighbor on ties.
     let win_from = at.saturating_sub(131_072)
     let win_to = std.num.min(old.len(), at + 131_072)
     let old_slice = old.bytes(win_from, win_to)
     let blocks = block_bounds(old_slice, win_from)
-    if blocks.is_empty() { return head }
+    if blocks.is_empty() { return .None }
     let lo: u64 = 0
     for i in 0..blocks.len() {
         lo = i
@@ -768,7 +777,7 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
     }
     let search_from = head.saturating_sub(4096)
     let search_to = std.num.min(new.len(), new.len().saturating_sub(tail) + 4096)
-    if search_to.saturating_sub(search_from) > 524_288 { return head }
+    if search_to.saturating_sub(search_from) > 524_288 { return .None }
     let new_slice = new.bytes(search_from, search_to)
     for d in 0..=40u64 {
         let candidates: Vec<u64> = if d == 0 { [lo] } else {
@@ -782,11 +791,11 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> u64 {
             let needle = old_slice[bf - win_from..bt - win_from]
             if unique_match(new_slice, needle) is .Some(pos) {
                 let inside = if d == 0 { std.num.min(at.saturating_sub(bf), bt - bf) } else { 0 }
-                return search_from + pos + inside
+                return .Some(search_from + pos + inside)
             }
         }
     }
-    head
+    .None
 }
 
 /// Another zoom or other colors for all windows.

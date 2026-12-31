@@ -115,6 +115,17 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     print("NAV-58 passed: reload matched later surviving neighbor on equal-distance tie and respected user scroll.", flush=True)
 
+    # A complete rewrite has no surviving anchor. Stay at the old scroll offset.
+    whole = root / "Whole.md"
+    whole.write_text("\n\n".join(f"## Before{i}" for i in range(90)))
+    log = run_sync(["reader-idle", "at Before45", "say", "shot @READY@", "wait-for-writer",
+                    "menu 4", "reader-idle", "say", "at After45"],
+                   lambda: whole.write_text("\n\n".join(f"## After{i}" for i in range(90))),
+                   f"{whole}#before45")
+    offsets = [float(line.split(" offset ")[1].split()[0]) for line in log.splitlines()
+               if "file Whole.md ready true offset " in line]
+    assert len(offsets) == 2 and offsets[0] > 0 and abs(offsets[0]-offsets[1]) <= 1, offsets
+
     # ------------------------------------------------------------------
     # 2. LIVE-25 & TAB-74: Moving a document invalidates Live resource URLs
     #    without changing source and keeps editor state attached to the tab.
