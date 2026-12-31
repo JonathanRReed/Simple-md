@@ -619,7 +619,7 @@ pub fn read_block(tree: markdown.Tree, now: text.Content, facts: Facts, leaf: ma
         markdown.CODE => read_code(tree, now, src, leaf, from, to, last, rules, colors, plain_code, facts.components)
         markdown.TABLE => read_table(tree, src, facts, leaf, from, to, last, reveal)
         markdown.HTML => read_html(tree, src, facts, from, to)
-        markdown.FRONT => read_front(tree, src, facts, leaf, from, to, last)
+        markdown.FRONT => read_front(tree, now, src, facts, leaf, from, to, last)
         markdown.RULE => {
             let out = Shown.new()
             out.pieces.push(Piece { part: .Rule, from: 0, to: 0 })
@@ -925,14 +925,24 @@ priv fn read_table(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
 }
 
 /// Frontmatter as names and values. Anything deeper stays as it is written.
-priv fn read_front(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool) -> Shown {
+priv fn read_front(tree: markdown.Tree, now: text.Content, src: [u8], facts: Facts, leaf: markdown.Token, from: u64, to: u64, last: bool) -> Shown {
     let out = Shown.new()
     let cells: Vec<Cell> = []
     let first = leaf.from == from
     let open = facts.flipped.contains(leaf.from)
     if !open {
         if first {
-            let said = front_summary(src)
+            // The summary belongs to the metadata block, even when the
+            // expanded rows span multiple layout slices. RAW ends before
+            // the closing fence. Keep the title reader's 64 KiB budget.
+            let end = to
+            if !last {
+                tree.tokens(from,to) { t =>
+                    if t.kind == markdown.RAW { end = t.to }
+                }
+                if end > 65536 { end = now.line_start(now.point_at(65536).line) }
+            }
+            let said = if last { front_summary(src) } else { front_summary(now.bytes(from,end)) }
             out.add(said, from, 0, Look { to: 0, bits: 0 })
             let here = out.here()
             out.pieces.push(Piece { part: .Front { cells: [], open: false, first, last }, from: 0, to: here })
@@ -982,8 +992,8 @@ priv fn read_front(tree: markdown.Tree, src: [u8], facts: Facts, leaf: markdown.
 
 /// What the closed frontmatter shows: its title, date and tags.
 priv fn front_summary(src: [u8]) -> str {
-    let out = ""
-    for want in ["title:", "date:", "tags:"] {
+    let out = metadata_title(std.text.from_utf8_lossy(src))
+    for want in ["date:", "tags:"] {
         each_line(src) { line, _ =>
             if line.starts_with(want) {
                 let v = std.text.from_utf8_lossy(trimmed(line[want.len()..line.len()])).replace("\"", "").replace("[", "").replace("]", "")
