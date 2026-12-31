@@ -1,6 +1,6 @@
 namespace app
 
-const USAGE: str = "Usage: simplemd-blood [--wait] [--new-window] [--background] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE|-\n       simplemd-blood [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --install-command [FOLDER]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
+const USAGE: str = "Usage: simplemd-blood [--wait] [--new-window] [--background] [--] FILE[:LINE[:COLUMN]|#SLUG]...\n       simplemd-blood --follow FILE[:LINE[:COLUMN]|#SLUG]\n       simplemd-blood [--wait|--follow] [--stdin-name NAME] -\n       simplemd-blood export FILE --format html|pdf|png -o OUTPUT [--force]\n       simplemd-blood --install-command [FOLDER]\n       simplemd-blood --help | --version\nExit codes: 0 success, 1 operational failure, 2 usage error.\n"
 
 struct Opening {
     ticket: i32 = 0
@@ -202,21 +202,17 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { Mac, pag
         if !path_fits(target.path) { return diagnostic("Path exceeds 32768 UTF-16 units",2) }
         launch.files.push(target)
     }
-    if launch.wait && (follow || stdin) { return diagnostic("The --wait option requires files without --follow",2) }
+    if launch.wait && follow { return diagnostic("The --wait and --follow options cannot be combined",2) }
     if follow && !stdin {
-        if launch.files.len()!=1 || launch.files[0].line!=0 || launch.files[0].slug!="" {
-            return diagnostic("--follow requires one file without a location",2)
+        if launch.files.len()!=1 {
+            return diagnostic("--follow requires one file",2)
         }
         launch.files[0].follow=true
     }
     if stdin {
         if !launch.files.is_empty() { return diagnostic("Stdin requires a single input",2) }
         if !named { launch.stdin_name = "stdin.md" }
-        if follow { launch.stream=true; return 0 }
-        let bytes = std.sys.Stdio.read_all_bytes(10485761) catch { _ => return diagnostic("Cannot read stdin within 10 MiB",1) }
-        if bytes.len() > 10485760 { return diagnostic("Stdin exceeds 10 MiB",1) }
-        launch.content = bytes.to_str() catch { _ => return diagnostic("Stdin must be UTF-8",1) }
-        if launch.content.contains("\0") { return diagnostic("Stdin must be UTF-8",1) }
+        launch.stream=follow
         return 0
     }
     if (launch.background || launch.new_window) && launch.files.is_empty() && !named && !launch.wait { return 0 }
@@ -234,14 +230,25 @@ fn parse_open(args: [str], here: str, mut launch: Launch) -> u8 needs { Mac, pag
     if launch.files.is_empty() { 1 } else { 0 }
 }
 
+// With --wait the terminal and its child inherit the same pipe. Only the
+// process opening the note can consume it, after the caller handshake.
+fn read_stdin(mut launch: Launch) -> u8 needs { std.sys.Stdio } {
+    let bytes = std.sys.Stdio.read_all_bytes(10485761) catch { _ => return diagnostic("Cannot read stdin within 10 MiB",1) }
+    if bytes.len() > 10485760 { return diagnostic("Stdin exceeds 10 MiB",1) }
+    launch.content = bytes.to_str() catch { _ => return diagnostic("Stdin must be UTF-8",1) }
+    if launch.content.contains("\0") { return diagnostic("Stdin must be UTF-8",1) }
+    0
+}
+
 fn Desk.launch_file(mut d: Desk, file: Opening, jobs: std.sync.Channel<Job>) needs { Mac, ui.WindowHost, page.Shaper } {
     d.open_file(file.path,0,jobs)
     for p in mut d.panes {
         if p.path != file.path { continue }
-        p.following=file.follow
+        // An explicit location takes precedence over jumping to the end.
+        p.following=file.follow && file.line==0 && file.slug==""
         p.wait_tab=d.office.wait_batch
         p.wait_ticket=file.ticket
-        p.launch_line = if file.follow { 0 } else if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
+        p.launch_line = if p.following { 0 } else if file.line != 0 || file.slug != "" || markdown_path(file.path) { file.line } else { 1 }
         if p.wait_tab && p.launch_line==0 && file.slug=="" { p.launch_line=1 }
         if file.slug != "" { p.goal = .Some((file.at,12.0)) }
         return
@@ -308,6 +315,11 @@ fn Desk.stdin_page(mut d: Desk, launch: Launch, mut papers: Vec<Paper>) -> bool 
     }
     let id = d.open_window(0,launch.stream)
     let k = d.pane_of(id,0) ?? { return false }
+    if launch.wait {
+        d.panes[k].wait_tab=true
+        d.panes[k].wait_ticket=-1
+        d.panes[k].editor.commands.push(SOURCE)
+    }
     let raw = std.bytes.of_str(launch.content)
     let too_large = raw.len() > store.LIMIT
     let i = papers.len()
@@ -398,11 +410,14 @@ fn begin_caller(mut launch: Launch) -> u8 needs { Mac,std.sys.Stdio } {
             launch.files.push(accepted)
         }
     }
-    let role=Mac.cli_client(if launch.stream { 1 } else { 0 },if launch.failed { 1 } else { 0 })
+    // A finite stdin note needs a reply on close, but no stream slot or file lock.
+    let pipe=launch.wait && launch.stdin_name!=""
+    let role=Mac.cli_client(if launch.stream { 1 } else if pipe { 2 } else { 0 },if launch.failed { 1 } else { 0 })
     if role==3 { return diagnostic("Close a followed stdin tab before starting another. Four streams are open.",1) }
     if role==1 && launch.stream { return diagnostic("Cannot follow stdin. Use UTF-8 text up to 1 MiB.",1) }
+    if role==1 && pipe { return diagnostic("Cannot open stdin. Use UTF-8 text up to 10 MiB.",1) }
     if role!=2 { return role.to_u8() }
     if launch.failed { launch.wait=false }
-    if launch.wait && launch.files.is_empty() { return 0 }
+    if launch.wait && !pipe && launch.files.is_empty() { return 0 }
     2
 }
