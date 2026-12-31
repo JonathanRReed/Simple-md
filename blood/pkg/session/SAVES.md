@@ -83,36 +83,3 @@ The new version is written beside the note. Where the disk can do it, the two fi
 | Holds the new version for a moment, as a virus scanner does | Told as busy until the next look. The old version goes, because the page has its words. |
 | The disk loses an answer | The app looks what is there. The note keeps its name, and only a file that exists is named. |
 | Any of these | Every word another program wrote is in the note or in the file that is named. |
-
-## A program that goes on writing into the old version
-
-A program that opened the note before a save writes into the version it opened. The save waits a quarter of a second for it. If it is still there after that, the save is done, and the app keeps the old version open. It has no name any more, so nothing lies on the disk for it and a crash leaves nothing behind. `store/late.blood` and `store/native/late.h` do this on Mac and Linux.
-
-Words that come later go into the note file, merged against the text that program had opened. From there it is a change by another program like any other: it comes onto the page, or it is a question with both texts, and Undo past it asks.
-
-That happens only if nothing is in doubt. The file under the note's name has to be the very one the last save left there, an ordinary file with that one name that can be read and written, and the words have to belong to a place nobody else changed. Otherwise the whole text of the other program goes into a file beside the note, the message names it, and the note stays as it is. `into_note` in `store/late.blood` decides this, and nothing else does. A program that goes on writing after that gets one more file when it is done.
-
-The app looks after a quarter of a second, then less and less often, every 30 seconds at last. "Still" means no change for one second, or ten seconds after the first change if it never rests.
-
-| The old version | Nothing new in it | New words, still being written | New words, and still | The program closes it |
-| --- | --- | --- | --- | --- |
-| Longer than before, or as long | Kept, for as long as the program has it open. No file, no message, no slower saves (choice). | Wait. | Into the note, and told. Kept. The next words are compared with these. | The last words go into the note, and that is told. Without new words it goes, and nothing is told. |
-| Shorter | | Wait. The program is probably halfway through writing it anew. | Wait for the program to close it, 30 seconds at most. Then into a file beside the note, and told. Kept. | Into the note, and told. |
-| Empty | | Wait. | Wait. | It goes. The program wrote no words, and the note has its text (choice). |
-
-| Meanwhile | Outcome |
-| --- | --- |
-| More saves | The program is still in the version it opened first, so there is one old version and not one for each save. Only a program that opens every new version and closes none leaves more. |
-| The page has unsaved words | They stay on the page and unsaved. Only the other program's words are written. |
-| The note is saved, or another program writes, at the same moment | One of the two meets a change and tries again. |
-| The tab closes | The words still go into the note, as long as the app runs, and the window in front says it. Without a window nobody is told. |
-| The app moves the note | The words go into it under its new name. |
-| The note is gone, moved or replaced by another program, a link, read-only, over 64 MB or not UTF-8, or both changed the same place | The words go into a second file beside the place of the note, and the message names it. |
-| The disk is full or the note is busy | The app keeps the old version and tries again. |
-| Quit | One last look. New words go into the note. Half a new version goes into a second file. What the program writes after that is lost, and nobody is told. |
-| Crash | The note is whole and nothing is left behind. What the program had written into the old version, and the app had not taken yet, is lost. |
-| Large notes | The app keeps the old text in memory to compare with. At most 16 old versions and 256 MB. Above that the oldest one without new words goes. |
-| It grows over 64 MB | The app reads no notes of that size. It looks every 30 seconds whether the version got shorter. What it holds when the program closes it is lost, and nobody is told. |
-| Network drive | Nothing. The app only reads notes there. |
-| The program belongs to another user of the computer | Mac does not tell the app about it, so the save does not wait and nothing is kept. Linux tells it for every file of the user. |
-| Windows | Nothing yet. A program that opened a note without sharing it for deletion makes the save fail as busy, so no words are lost. One that did share it can still lose its last words. |

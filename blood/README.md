@@ -76,7 +76,7 @@ Say a coding agent and you have the same note open. If the agent adds a paragrap
 
 An agent can also read your note, think for a minute and then write its older copy back over what you just typed. The app usually notices and tells you that words were removed. Press Undo right away and they come back. It can't tell when the app was closed at the time, when the note is very long, or when the program replaced your line with a different one. So don't let an agent work from an old copy of a note you're typing in.
 
-A save swaps the whole file for a new one, and a program that opened the note earlier can keep writing to the old one. On a Mac and on Linux the app stays with the old file for as long as that program has it open, and what the program adds later ends up in your note. If you both changed the same place, or somebody moved or replaced the note, it goes into a file next to it instead. The app tells you the name, which starts with `simplemd-conflict-`. None of this works after you quit, after a crash, or once the program's version is over 64 MB. On a Mac it also can't see programs that run under another user account. The Windows app doesn't do this yet, so leave files alone there that a program is still writing to, like a log.
+Leave files alone that a program is still writing to, like a log. A save swaps the whole file for a new one, and the program can keep writing to the old one.
 
 After a crash, you may see two versions of a note. Read both before you choose. "Save My Version" replaces the one on disk.
 

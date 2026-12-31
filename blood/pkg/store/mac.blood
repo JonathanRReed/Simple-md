@@ -22,12 +22,6 @@ pub shareable extern service Native {
     /// Only for the thread that saves. The window has another one.
     fn pause(ms: u32) = "smd_pause"
     fn remove_version(path: [u8], expected: Identity) -> i32 = "smd_remove_version"
-    /// See late.blood.
-    fn late_due() -> i64 = "smd_late_due"
-    fn late_next(last: i32, mut note: [u8], mut sizes: [u64]) -> u64 = "smd_late_next"
-    fn late_take(which: u64, mut old: [u8], mut now: [u8]) = "smd_late_take"
-    fn late_home(which: u64, device: u64, inode: u64) -> i32 = "smd_late_home"
-    fn late_done(which: u64, taken: i32) = "smd_late_done"
     fn remove(path: [u8]) -> i32 = "smd_remove"
     fn sync(dir: [u8]) -> i32 = "smd_sync"
     fn lock_dir(dir: [u8]) -> i32 = "smd_lock_dir"

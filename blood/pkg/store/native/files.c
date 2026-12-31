@@ -71,7 +71,6 @@ static int same(Identity a, Identity b) {
 }
 #include "answers.h"
 #include "leftovers.h"
-#include "late.h"
 
 // Whether the disk itself refuses writing. A drive that is away gives another error.
 static int refused(const char *p, int how) { return access(p, how) && (errno == EACCES || errno == EPERM || errno == EROFS || errno == ETXTBSY); }
@@ -385,11 +384,10 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     if (!op && smd_share(x)) {
         if (move_new(1,AT_FDCWD,x,AT_FDCWD,y)) return error();
         staged_drop(x);
-        late_published(x,y,0);
         return 0;
     }
     if (!renames(x,op ? VOL_CAP_INT_RENAME_SWAP : VOL_CAP_INT_RENAME_EXCL)) return -5;
-    if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) { if (!op) staged_drop(x); late_published(x,y,op); return 0; }
+    if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) { if (!op) staged_drop(x); return 0; }
     return errno == EINVAL ? -5 : error();
 }
 void smd_pause(uint32_t ms) { usleep(ms * 1000); }
@@ -552,16 +550,14 @@ static pid_t writer(const struct stat *st, pid_t *pids, struct proc_fdinfo *fds)
 // words would go into a file without a name. Give it a moment to finish, so the comparison after
 // this sees them. macOS keeps file leases to itself, so look at what each program has open.
 // Whatever can't be read is left out. A save never fails over it.
-// 1 if it is still there after that.
-static int wait_for_writer(int dir, const char *name) {
+static void wait_for_writer(int dir, const char *name) {
     struct stat st;
-    if (fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)) return 0;
-    pid_t pid = 0;
+    if (fstatat(dir,name,&st,AT_SYMLINK_NOFOLLOW)) return;
     pid_t *pids = malloc(WRITER_PROCESSES*sizeof *pids);
     struct proc_fdinfo *fds = malloc(WRITER_FILES*sizeof *fds);
     if (pids && fds) {
         uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)+250000000;
-        pid = writer(&st,pids,fds);
+        pid_t pid = writer(&st,pids,fds);
         while (pid && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end) {
             nanosleep(&(struct timespec){.tv_nsec = 5000000},NULL);
             if (!writes(pid,&st,fds)) pid = writer(&st,pids,fds);
@@ -569,18 +565,6 @@ static int wait_for_writer(int dir, const char *name) {
     }
     free(pids);
     free(fds);
-    return pid != 0;
-}
-
-static int written(int fd) {
-    struct stat st;
-    if (fstat(fd,&st)) return 0;
-    pid_t *pids = malloc(WRITER_PROCESSES*sizeof *pids);
-    struct proc_fdinfo *fds = malloc(WRITER_FILES*sizeof *fds);
-    int found = pids && fds && writer(&st,pids,fds);
-    free(pids);
-    free(fds);
-    return found;
 }
 
 // Detach the public name before checking it. Unlink only inside a private
@@ -597,7 +581,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     struct stat st;
     int share = dir >= 0 && on_share(dir);
     int moved = dir < 0 ? -1 : move_new(share,AT_FDCWD,p,dir,"old");
-    Late *late_old = !moved && wait_for_writer(dir,"old") ? late_open(dir,"old",p) : NULL;
+    if (!moved) wait_for_writer(dir,"old");
     if (moved) rc = error();
     else if (fstatat(dir,"old",&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
              st.st_dev != expected->device || st.st_ino != expected->inode ||
@@ -606,8 +590,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
              unlinkat(dir,"old",0)) {
         move_new(share,dir,"old",AT_FDCWD,p);
         rc = -6;
-        late_free(late_old);
-    } else if (late_old) late_keep(late_old);
+    }
     if (dir >= 0) close(dir);
     remove_folder(tmp);
     return staged_end(p, rc);

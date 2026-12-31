@@ -13,8 +13,6 @@ pub enum Job {
     ChartCopy { pane:u64, turn:u64, path:str, theme:page.Theme, vector:bool }
     Chart { pane: u64, path: str, theme: page.Theme }
     Decode { pane: u64, path: str, w: u32, h: u32 }
-    /// Another program still writes into a version that a save replaced. See store.late_words.
-    Late { last: bool }
 }
 
 /// A document, or a part of one, as it comes from a worker.
@@ -49,7 +47,6 @@ pub linear struct News {
     imports: Option<Vec<page.Include>> = .None
     report: Option<Report> = .None
     summary: page.Summary = page.Summary.new()
-    late: Option<Vec<store.Late>> = .None
 }
 
 pub struct Decoded { svg:str = "", export_chart:bool = false, pub chart: Option<page.Chart> = .None, pub path: str, pub w: u32, pub h: u32, pub pixels: Vec<u8> }
@@ -176,11 +173,6 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                         n.error = .Some(e)
                     }
                 }
-                tell(move n,out)
-            }
-            .Late { last } => {
-                let n = news(0,0,"")
-                n.late = .Some(store.late_words(last))
                 tell(move n,out)
             }
             .Links { pane,turn,folder,source } => {
