@@ -62,7 +62,7 @@ open {c}
 tabs count 4
 invoke 185
 tabs count 2
-invoke 184
+menu-check 184 0 1 0 Close Other Tabs
 tabs count 2
 menu 35
 type brk

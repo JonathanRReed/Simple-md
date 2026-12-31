@@ -460,6 +460,7 @@ pub struct MenuState {
     git_compare: bool = false
     closed: bool = false
     pinned: bool = false
+    outline: bool = false
     multiple_tabs: bool = false
     other_window: bool = false
     last_tab: bool = false
@@ -546,7 +547,7 @@ fn MenuState.context_rows(s:MenuState) -> [(i32,bool,bool);47] {
         (WRAP_CODE,s.fence,s.wrapped),(COPY_CODE,s.fence,false),
         (SORT_TABLE,s.sortable,false),(COPY_TSV,s.table && s.reader,false),
         (FOCUS_OTHER,s.split,false),(LOAD_PICTURES,s.web,false),(PICTURE,s.picture,false),
-        (PROJECT_HEADING,path,false),
+        (PROJECT_HEADING,path && s.outline,false),
         (PIN,s.saved,s.pinned),(CLOSE_PIN,s.pinned,false),
         (CLOSE_OTHERS,s.tab_enabled(CLOSE_OTHERS),false),(CLOSE_RIGHT,s.tab_enabled(CLOSE_RIGHT),false),
         (LAST_TAB,s.tab_enabled(LAST_TAB),false),(MOVE_LEFT,s.tab_enabled(MOVE_LEFT),false),(MOVE_RIGHT,s.tab_enabled(MOVE_RIGHT),false),

@@ -191,7 +191,8 @@ fn rank(value: str, query: str) -> u64 {
     for b in std.bytes.of_str(s) {
         if b == q[i] {
             i += 1
-            if i == q.len() { return 3 }
+            // A name that starts like the query beats letters scattered over other words.
+            if i == q.len() { return if s.byte(0)==q[0] { 3 } else { 4 } }
         }
     }
     9
@@ -226,19 +227,19 @@ fn Picker.filter(mut p: Picker) {
                 for root in p.roots { if x.path.starts_with(root) { from=root.len(); break } }
             }
             let path=x.path[from..x.path.len()].lower()
-            if path.contains(q) { score=4 }
+            if path.contains(q) { score=5 }
             else if p.kind==QUICK && tokens.len()>1 {
                 score=3
                 for token in tokens {
                     if token=="" || rank(x.title,token)<9 { continue }
                     if !path.contains(token) { score=9; break }
-                    score=4
+                    score=5
                 }
             }
         }
         scores.push(score)
     }
-    for score in 0..5u64 {
+    for score in 0..6u64 {
         for i in 0..scores.len() {
             if scores[i] == score { p.rows.push(i) }
             if p.kind==QUICK && p.rows.len()>=200 { return }

@@ -52,6 +52,19 @@ test "picker ranks outline boundaries and compact matches first" {
     assert heading_rank("Tide","trl") == std.u64.MAX
 }
 
+test "picker finds Outline before the heading link that only an open outline can copy" {
+    let state=MenuState { page:true,saved:true,has_path:true,reader:true }
+    for open in [false,true] {
+        state.outline=open
+        let p=Picker { kind:PALETTE,query:"otln" }
+        p.commands(true,state)
+        p.filter()
+        let tags:Vec<i32>=[]
+        for i in p.rows { tags.push(p.items[i].tag) }
+        assert tags==(if open { [OUTLINE,PROJECT_HEADING] } else { [OUTLINE] })
+    }
+}
+
 test "picker ranks commands, files and headings together and restores recent files" {
     let p = Picker { kind:PALETTE }
     p.file("/notes/Ridge walk.md",0)

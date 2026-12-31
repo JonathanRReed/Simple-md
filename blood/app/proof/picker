@@ -27,6 +27,10 @@ type otln
 choices Outline
 key 13 0
 state
+cmd P
+type otln
+choices Outline|Copy Repository Heading Link
+key 27 0
 menu 34
 menu 37
 choices apple.markdown|inner.md|note 2.md|note 10.md|Zebra.MDX

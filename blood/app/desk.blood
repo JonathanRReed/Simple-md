@@ -1441,6 +1441,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     }
     out.web = if d.panes[k].split.focused { d.panes[k].split.web_action!="" } else { d.panes[k].web.action!="" }
     out.zen = d.panes[k].zen
+    out.outline = active.outline.open
     out.wrap = d.office.settings.prefs.wrap
     out.numbers = d.office.settings.prefs.numbers
     out.tab_list = d.office.settings.prefs.tab_side && !d.office.settings.prefs.tab_collapsed

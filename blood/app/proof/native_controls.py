@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as temp:
     play("tabs", [f"open {note}", f"open {peer}", "tabs geometry",
                   "menu-check 37 1 0 0 Files in This Folder…", "menu-check 194 1 0 0 Show Tab Sidebar",
                   "cmd-control s", "sidebar 180", "menu-check 194 1 0 1 Hide Tab Sidebar",
-                  "tabs no-strip 2", "cmd-control s", "sidebar 0", "tabs no-strip 2",
+                  "tabs no-strip 2", "cmd-control s", "sidebar 0", "tabs geometry",
                   "cmd J", "to 300 3", "reader-idle", "chrome 0", "tabs name peer.txt", "key 27 0"])
     play("ratios", [f"open {note}", f"open {peer}", "cmd \\", "move-split 38", "ratio 38",
                     "cmd-shift |", "move-stack 62", "stack 62"])

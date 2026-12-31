@@ -301,6 +301,7 @@ fn check_menu_rows() needs { std.sys.Stdio } {
     pinned.move_right=false
     let changed=saved
     changed.changed=true
+    changed.outline=true
     changed.fence=true
     changed.table=true
     changed.sortable=true
