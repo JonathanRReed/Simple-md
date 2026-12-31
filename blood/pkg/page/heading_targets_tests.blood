@@ -84,3 +84,26 @@ test "Live heading edits keep empty table cells clickable after a color change" 
         assert at==before
     }
 }
+
+test "Retained HTML list starts follow a heading edit" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\n\n<ol><li>North</li></ol>"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let next=grow_heading(mut p,tree,mut doc)?
+        defer next.close()
+        let fresh=new_page(next,doc.text())
+        defer fresh.forget_all()
+        fresh.change(next,doc.text(),fresh.theme.for_writing(),560.0,260.0)
+        while !fresh.settle(next,doc.text()) {}
+        let expected=fresh.blocks[1].laid.shown.pieces[0].list_start
+        assert expected==raw.find("<ol>")?+3+1
+        assert p.blocks[1].laid.shown.pieces[0].list_start==expected
+    }
+}
