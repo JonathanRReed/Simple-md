@@ -341,18 +341,44 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         let y = ev.b.to_f32()/16.0
         let edge = d.panes[k].left()
         let top = d.panes[k].down()
+        let tabs=d.panes[k].picker.kind==TAB_LIST
+        if tabs && d.panes[k].picker.focus && !d.panes[k].resizing_side {
+            if ev.kind==7 && ev.a==9 && ev.mods&13==0 {
+                d.panes[k].picker.edge_focus=!d.panes[k].picker.edge_focus
+                d.panes[k].dirty=true
+                return
+            }
+            if d.panes[k].picker.edge_focus && ev.kind==7 && ev.mods&13==0 {
+                let step=if ev.mods&2!=0 { 10.0 } else { 1.0 }
+                let wanted=match ev.a {
+                    63234 => edge-step
+                    63235 => edge+step
+                    63273 => 140.0
+                    63275 => 420.0
+                    _ => 0.0
+                }
+                if wanted!=0.0 {
+                    let width=side_width(d.panes[k].w,wanted,true)
+                    d.office.settings.prefs.tab_width=width.to_u32()
+                    d.panes[k].sidebar=width
+                    d.panes[k].picker.width=width
+                    return d.panes[k].fit(papers)
+                }
+            }
+            if ev.kind==4 || ev.kind==7 || ev.kind==8 { d.panes[k].picker.edge_focus=false }
+        }
         if ev.kind==3 && y>=top && std.f32.abs(x-edge)<=STEP && !d.panes[k].resizing_side && d.panes[k].drag is .Nothing {
             let _ = ui.WindowHost.set_cursor(host,ui.PointerCursor.ResizeEW.raw())
             return
         }
         if ev.kind==4 && y>=top && std.f32.abs(x-edge)<=STEP {
             if ev.mods>>18>=2 {
-                let tabs=d.panes[k].picker.kind==TAB_LIST
                 if tabs { d.office.settings.prefs.tab_width=180 } else { d.office.settings.sidebar=DEFAULT_SIDE }
                 d.panes[k].sidebar=if tabs { 180.0 } else { DEFAULT_SIDE }
                 d.panes[k].picker.width=d.panes[k].sidebar
                 return d.panes[k].fit(papers)
             }
+            if tabs { d.panes[k].picker.edge_grab=x-edge }
             d.panes[k].resizing_side = true
             return
         }
@@ -364,14 +390,16 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             return d.panes[k].fit(papers)
         }
         if d.panes[k].resizing_side && ev.kind<=5 {
+            if tabs || ev.kind!=5 {
+                let desired=if tabs { x-d.panes[k].picker.edge_grab } else { x }
+                d.panes[k].sidebar=side_width(d.panes[k].w,desired,tabs)
+                d.panes[k].picker.width=d.panes[k].sidebar
+                d.panes[k].fit(papers)
+            }
             if ev.kind==5 {
                 d.panes[k].resizing_side = false
-                if d.panes[k].picker.kind==TAB_LIST { d.office.settings.prefs.tab_width=d.panes[k].sidebar.to_u32() }
+                if tabs { d.office.settings.prefs.tab_width=d.panes[k].sidebar.to_u32() }
                 else { d.office.settings.sidebar = d.panes[k].sidebar }
-            } else {
-                d.panes[k].sidebar = side_width(d.panes[k].w,x,d.panes[k].picker.kind==TAB_LIST)
-                d.panes[k].picker.width = d.panes[k].sidebar
-                d.panes[k].fit(papers)
             }
             return
         }
@@ -1341,6 +1369,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             return d.panes[k].fit(papers)
         }
         if tag==FOCUS_TABS && d.panes[k].picker.kind==TAB_LIST {
+            d.panes[k].picker.edge_focus=false
             d.panes[k].picker.focus=true
             d.panes[k].dirty=true
             return Mac.picker(host,1)

@@ -21,6 +21,8 @@ struct Picker {
     history_turn:i32 = 0
     hot_y:f32 = -1.0
     tab_drag:TabDrag=TabDrag {}
+    edge_focus:bool=false
+    edge_grab:f32=0.0
     tab_context:u64=0
     section: FolderSection = FolderSection {}
     pan_x:f32 = 0.0
