@@ -100,12 +100,14 @@ fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=fals
     if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
     let units=source.contains("\\qty") || source.contains("\\SI") || source.contains("\\unit") || source.contains("\\si{")
     let operator=source.contains("\\mathop")
-    let input=if units || operator || source.contains("\\newcommand") || source.contains("\\renewcommand") {
+    let plain=source.contains("\\def") || source.contains("\\gdef") || source.contains("\\providecommand") || source.contains("\\let")
+    let input=if plain || units || operator || source.contains("\\newcommand") || source.contains("\\renewcommand") {
         let defs: Vec<math.tex.Macro>=if units { unit_commands() } else { [] }
         if operator {
             defs.push(math.tex.Macro { name:"mathop",arity:1,body:"\\operatorname*{\\mathnormal{#1}}" })
         }
-        formula_macros(source,defs) ?? { return .None }
+        let ready=if plain { formula_declarations(source,defs) ?? { return .None } } else { source.clone() }
+        formula_macros(ready,defs) ?? { return .None }
     } else { source.clone() }
     let normalized=formula_notation(input,size,exported) ?? { return .None }
     let doc=math.tex.parse(normalized) catch { math.tex.ParseError => { return .None } }

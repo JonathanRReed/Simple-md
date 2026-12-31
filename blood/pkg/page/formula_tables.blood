@@ -1,0 +1,51 @@
+namespace page
+
+// Use the package's arrays and aligned equations. Check names before
+// translating so that similar but mismatched environments stay in source.
+struct FormulaEnv {
+    name:str
+    close:str
+    style:str = ""
+    columns:u64 = 0
+    column:u64 = 1
+    depth:u64
+    pending:bool = true
+}
+
+fn formula_begin(name:str,s:str,data:[u8],mut lex:math.tex.Lexer,depth:u64,mut envs:Vec<FormulaEnv>) -> Option<str> {
+    if envs.len()>=math.tex.MAX_DEPTH { return .None }
+    let env=FormulaEnv { name:name.clone(),close:"\\end{$name}",depth }
+    let open="\\begin{$name}"
+    match name {
+        "equation" | "equation*"=>{ open=" "; env.close=" " }
+        "alignat" | "alignat*" | "alignedat"=>{
+            let n=formula_group(s,data,mut lex) ?? { return .None }
+            if n.len()>3 { return .None }
+            for b in std.bytes.of_str(n) {
+                if b<48 || b>57 { return .None }
+                env.columns=env.columns*10+(b-48).to_u64()
+            }
+            env.columns*=2
+            if env.columns==0 || env.columns>math.tex.MAX_MATRIX_CELLS { return .None }
+            open="\\begin{aligned}"
+            env.close="\\end{aligned}"
+        }
+        "dcases" | "rcases" | "drcases"=>{
+            let right=name!="dcases"
+            open=if right { "\\left.\\begin{array}{ll}" } else { "\\begin{cases}" }
+            env.close=if right { "\\end{array}\\right\\}" } else { "\\end{cases}" }
+            if name!="rcases" { env.style="\\displaystyle " }
+            env.columns=2
+        }
+        "darray" | "subarray"=>{
+            let spec=formula_group(s,data,mut lex) ?? { return .None }
+            if name=="subarray" && spec!="l" && spec!="c" { return .None }
+            open="\\begin{array}{$spec}"
+            env.close="\\end{array}"
+            env.style=if name=="darray" { "\\displaystyle " } else { "\\scriptstyle " }
+        }
+        _=>{}
+    }
+    envs.push(move env)
+    .Some(move open)
+}

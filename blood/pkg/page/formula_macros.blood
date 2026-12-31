@@ -99,3 +99,101 @@ fn formula_macros(source:str,defs:[math.tex.Macro]) -> Option<str> {
     }
     .None
 }
+
+
+// Read a balanced argument without unescaping its contents. The lexer
+// handles escaped braces, comments, UTF-8 and the token budget.
+fn formula_group(s:str,data:[u8],mut lex:math.tex.Lexer) -> Option<str> {
+    let first=math.tex.lex_next(data,mut lex) ?? { return .None }
+    if !(first.kind is .LBrace) { return .None }
+    let start=lex.pos
+    let depth=1u64
+    while lex.pos<s.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        match t.kind {
+            .LBrace=>{ depth+=1; if depth>math.tex.MAX_DEPTH { return .None } }
+            .RBrace=>{
+                depth-=1
+                if depth==0 { return .Some(s[start..t.offset.to_u64()].clone()) }
+            }
+            _=>{}
+        }
+    }
+    .None
+}
+
+// Translate undelimited TeX definitions into the package's bounded
+// definition syntax. Never expand a body or evaluate a definition here.
+fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
+    let data=std.bytes.of_str(source)
+    let lex=math.tex.Lexer.new(data) ?? { return .None }
+    let seen:Vec<str>=[]
+    for d in defs { seen.push("\\${d.name}") }
+    let out=""
+    let at=0u64
+    let depth=0u64
+    while lex.pos<source.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        let a=t.offset.to_u64()
+        if t.kind is .LBrace { depth+=1; continue }
+        if t.kind is .RBrace { if depth==0 { return .None }; depth-=1; continue }
+        if !(t.kind is .Command { .. }) { continue }
+        let cmd=source[a..lex.pos].clone()
+        if cmd=="\\global" || cmd=="\\long" {
+            let next=math.tex.lex_next(data,mut lex) ?? { return .None }
+            cmd=source[next.offset.to_u64()..lex.pos].clone()
+            if cmd!="\\def" && cmd!="\\gdef" && cmd!="\\let" { return .None }
+        }
+        let plain=cmd=="\\def" || cmd=="\\gdef" || cmd=="\\let"
+        if !plain && cmd!="\\providecommand" && cmd!="\\newcommand" && cmd!="\\renewcommand" { continue }
+        if depth!=0 { return .None }
+        out.push(source[at..a])
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        let grouped=!plain && t.kind is .LBrace
+        if grouped { t=math.tex.lex_next(data,mut lex) ?? { return .None } }
+        let name=source[t.offset.to_u64()..lex.pos].clone()
+        if !name.starts_with("\\") || name.len()<2 { return .None }
+        for i in 1..name.len() { if !std.text.is_ascii_alpha(name.byte(i)) { return .None } }
+        if grouped {
+            let close=math.tex.lex_next(data,mut lex) ?? { return .None }
+            if !(close.kind is .RBrace) { return .None }
+        }
+        let known=false
+        for old in seen { if old==name { known=true; break } }
+        if !known {
+            if seen.len()>=256 { return .None }
+            seen.push(name.clone())
+        }
+        let arity=0u64
+        if plain {
+            while lex.pos+1<source.len() && source.byte(lex.pos)==35 {
+                arity+=1
+                if arity>9 || source.byte(lex.pos+1).to_u64()!=48+arity { return .None }
+                lex.pos+=2
+            }
+        } else {
+            let peek=lex
+            let next=math.tex.lex_next(data,mut peek) ?? { return .None }
+            if next.kind is .LBracket {
+                if peek.pos+1>=source.len() || source.byte(peek.pos+1)!=93 { return .None }
+                let digit=source.byte(peek.pos)
+                if digit<48 || digit>57 { return .None }
+                arity=(digit-48).to_u64()
+                lex.pos=peek.pos+2
+            }
+        }
+        let body=if cmd=="\\let" {
+            let token=math.tex.lex_next(data,mut lex) ?? { return .None }
+            if token.kind is .Char { codepoint:61 } { token=math.tex.lex_next(data,mut lex) ?? { return .None } }
+            if !(token.kind is .Command { .. } | .Char { .. }) { return .None }
+            source[token.offset.to_u64()..lex.pos].clone()
+        } else { formula_group(source,data,mut lex) ?? { return .None } }
+        at=lex.pos
+        if cmd=="\\providecommand" && known { out.push(" "); continue }
+        let how=if cmd=="\\renewcommand" || (plain && known) { "\\renewcommand" } else { "\\newcommand" }
+        out.push("$how{$name}[$arity]{$body}")
+        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+    }
+    out.push(source[at..source.len()])
+    .Some(move out)
+}

@@ -152,3 +152,64 @@ test "math.inline automatic limits sit beside their operator" {
     assert mathml("\\sum_{i=1}^n",false).contains("<msubsup>")
     assert mathml("\\sum\\limits_{i=1}^n",false).contains("<munderover>")
 }
+
+test "math.definitions expand within one formula and leave copies and voices alone" {
+    let formula="\\def\\sq#1{#1^2}\\sq{x}"
+    let html=mathml(formula,false)
+    assert html.contains("<msup>") && html.contains(formula)
+    assert mathml("\\sq{x}",false)==""
+    assert mathml("\\def\\sumtwo#1#2{#1+#2}\\sumtwo12",true).contains("<mn>2</mn>")
+    assert mathml("\\gdef \\foo {\\beta}\\foo",true).contains("β")
+    assert mathml("\\def\\foo{x}\\def\\foo{y}\\foo",true).contains("𝑦")
+    assert mathml("\\def\\foo{a}\\providecommand{\\foo}{b}\\foo",true).contains("𝑎")
+    for bad in ["\\def\\x{\\x}\\x","\\def\\x#1{\\x{#1#1}}\\x{a}","\\def\\x#2{x}\\x{a}","\\def\\x#1{#2}\\x{a}",
+                "\\def\\x{\\href{bad}{x}}\\x","\\url{x}","\\includegraphics{x}","\\htmlClass{x}{y}","\\htmlStyle{x}{y}","\\htmlData{x=y}{z}","\\htmlId{x}{z}"] {
+        assert formula_document(bad,19.0,0.43) is .None
+        assert mathml(bad,false)==""
+    }
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let raw="See $$$formula$$ here."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        assert p.formula_source(4)==formula
+        let found=false
+        for voice in p.voices() { if voice.label==raw { found=true } }
+        assert found
+    }
+}
+
+test "math.equations, aligned pairs and ruled arrays preserve columns in the export" {
+    for (raw,mark) in [("\\begin{equation*}a=b\\end{equation*}","𝑎"),
+        ("\\begin{alignedat}{2}x&=a&y&=b\\\\z&=c&&\\end{alignedat}","<mtable>"),
+        ("\\begin{array}{r|l}a&b\\\\\\hline c&d\\end{array}","border-left:"),
+        ("\\begin{dcases}x&x>0\\\\0&x=0\\end{dcases}","displaystyle"),
+        ("\\begin{rcases}a&b\\\\c&d\\end{rcases}","}</mo>")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        assert mathml(raw,true).contains(mark)
+    }
+    for bad in ["\\begin{alignat}{0}a\\end{alignat}","\\begin{equation}x\\end{equation*}","\\begin{darray}{c}x\\end{array}"] {
+        assert mathml(bad,true)==""
+    }
+}
+
+test "math.text styles, operators, bras and sets retain the words and spacing" {
+    for (raw,mark) in [("\\textsf{speed (m/s)}","𝗌"),("\\text{go \\emph{left!} now}","𝑙"),
+        ("\\textbf{rate: 50\\%}","%"),("\\text{sm\\o r \\ae \\ss}","ø"),
+        ("\\text{\\v{s} \\H{o} \\r{a}}","š ő å"),("\\mathscr{L}","ℒ"),("\\bm{\\alpha}","𝜶"),
+        ("\\argmax_x x","<munder>"),("\\operatornamewithlimits{arg\\,min}_x","<munder>"),
+        ("\\Braket{a|b}","⟩"),("\\ket{0}","⟩"),("\\Set{x|x>0}","<mo stretchy"),
+        ("a\\kern-2pt b","<mspace"),("a\\mkern3mu b","<mspace"),("a\\newline b","<mtable>")] {
+        let html=mathml(raw,true)
+        assert html.contains(mark) && html.contains(raw.replace(">","&gt;"))
+    }
+    for bad in ["\\textsf{\\url{foo}}","\\text{a \\unknown b}","\\text{a \\ocean}","\\kern-2000em x","\\mkern1abc"] {
+        assert mathml(bad,true)==""
+    }
+}
