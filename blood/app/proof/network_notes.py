@@ -87,7 +87,8 @@ with tempfile.TemporaryDirectory() as tmp:
         layer, plain = root/"layer.dylib", root/"plain.app"
         subprocess.run(["/usr/bin/clang", "-dynamiclib", "-O1", "-Wall", "-Werror", Path(__file__).with_name("network_disk.c"), "-o", layer], check=True)
         # Only a plain signature lets the layer in.
-        shutil.copytree(exe.parents[2], plain, symlinks=True)
+        # Other proofs keep their folders next to the binary while they run.
+        shutil.copytree(exe.parents[2], plain, symlinks=True, ignore=shutil.ignore_patterns("tmp*"))
         signed = subprocess.run(["codesign", "--force", "--deep", "-s", "-", plain], capture_output=True, text=True)
         assert not signed.returncode, signed.stderr
         exe = plain/"Contents/MacOS"/exe.name
