@@ -64,7 +64,7 @@ In the second run, MarkEdit had one uncovered window on each note on both Macs. 
 
 ## Local checks
 
-From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. The app launches and downloads require a GitHub-hosted Mac.
+From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. Run `python3 -B check_local.py` to test interruption and cleanup on generated data.
 
 ## Scrolling on a 120 Hz Mac
 
@@ -73,3 +73,19 @@ The recorder watches a moving pattern for five seconds. If it misses 12 of the 6
 The Mac opens the 5 MB note in the same view as the opening test. It waits five seconds after the estimated opening time, checks the heading, then sends 600 downward wheel events to that process at 120 per second. Each moves 40 points. The target is the window center, or the center of the left pane in MacDown.
 
 Each frame records elapsed milliseconds, movement and whether the area looks empty. The recorder samples every other pixel in the middle half of the window height across a third of its width. A change of 35 brightness levels in at least 0.2% of samples counts as movement. Fewer than 0.1% of neighboring samples that far apart counts as empty. A refresh without a new frame repeats the previous picture. The results give the share of still and empty refreshes and the longest run of still refreshes in milliseconds. A very sparse page can look empty by this rule.
+
+## One Mac
+
+Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. The local tools never mount an image. They download the VS Code ZIP directly, copy the shipping SimpleMD Blood you supply and check signatures again. The disk image apps come from the hosted Mac as tar files. A missing home check, a change to home data or an open file in an app's real profile rules that app out.
+
+```sh
+python3 -B local.py state before.json
+python3 -B local.py prepare DIR --apart apart
+python3 -B local.py run DIR --minutes 180 --app "/path/to/SimpleMD Blood.app"
+python3 -B local.py clean DIR
+python3 -B local.py state before.json
+```
+
+The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner skips bundles with Finder extensions and apps already running.
+
+The first state command saves a baseline. The second lists differences against it. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a new file only when the app had no trace before the run and the file still matches the after inventory. It leaves the results and app copies in DIR.

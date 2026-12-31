@@ -17,6 +17,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 
+static NSInteger ownCopy;
 static BOOL scrolling;
 static pid_t app;
 static NSRunningApplication *opened;
@@ -121,12 +122,22 @@ static void closeApp(void) {
 static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
     out[@"outcome"] = outcome; if (why) out[@"why"] = why;
     closeApp();
+#ifdef LOCAL_MAC
+    if (ownCopy && ownCopy == NSPasteboard.generalPasteboard.changeCount)
+        [NSPasteboard.generalPasteboard clearContents];
+#endif
     NSData *d = [NSJSONSerialization dataWithJSONObject:out options:NSJSONWritingSortedKeys error:nil];
     fwrite(d.bytes, 1, d.length, stdout); puts(""); fflush(stdout);
     _exit([outcome isEqual:@"input"] || [outcome isEqual:@"not quiet"] ? 3 : 0);
 }
 static volatile sig_atomic_t told;
-static void tell(int s) { told = 1; }
+static void tell(int s) {
+    told = 1;
+#ifdef LOCAL_MAC
+    // Vision can block the main thread. Stop the measured app even then.
+    if (app > 0) kill(app, SIGTERM);
+#endif
+}
 static void check(void) {
     int status;
     if (told || getppid() == 1) finish(@"input", @"asked to stop");
@@ -374,8 +385,12 @@ static BOOL snapshot(CGRect *middle) {
 #include "scroll.inc"
 
 int main(int argc, char **argv) { @autoreleasepool {
+#ifdef LOCAL_MAC
+    if (strcmp(getenv("LOCAL_MEASURE") ?: "", "quiet")) return 2;
+#else
     if (strcmp(getenv("GITHUB_ACTIONS") ?: "", "true") ||
         strcmp(getenv("RUNNER_ENVIRONMENT") ?: "", "github-hosted")) return 2;
+#endif
     if (argc == 2 && !strcmp(argv[1], "--reader")) {
         if (CGPreflightScreenCaptureAccess()) puts("picture");
         else if (AXIsProcessTrusted()) puts("accessibility");
@@ -448,6 +463,15 @@ int main(int argc, char **argv) { @autoreleasepool {
         for (char **p = argv; *p; p++) with[n++] = *p;
         argv = with;
     }
+#ifdef LOCAL_MAC
+    if (told || getppid() == 1) finish(@"input", nil);
+    NSString *path = @(argv[0]);
+    if ([path containsString:@"/Contents/MacOS/"]) {
+        NSString *ident = [NSBundle bundleWithPath:[path componentsSeparatedByString:@"/Contents/"].firstObject].bundleIdentifier;
+        if (!ident || [NSRunningApplication runningApplicationsWithBundleIdentifier:ident].count)
+            finish(@"app already running or unidentified", nil);
+    }
+#endif
     if (document) openDocument(argv, env);
     else {
         t0 = now();

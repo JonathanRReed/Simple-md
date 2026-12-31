@@ -28,8 +28,12 @@ SOURCES = {
 }
 
 
-def compile_measure(idle=None):
+def compile_measure(idle=None, local=False):
     flags = [f'-DIDLE_FILE="{idle}"'] if idle else []
+    if local:
+        flags.append('-DLOCAL_MAC')
+        subprocess.run(['clang', '-O2', '-fobjc-arc', '-framework', 'Cocoa', '-framework', 'QuartzCore',
+                        HERE+'/moving.m', '-o', RUN+'/moving'], check=True)
     subprocess.run(['clang', '-O2', '-fobjc-arc', *flags, '-framework', 'Cocoa', '-framework', 'IOKit',
                     '-framework', 'CoreMedia', '-framework', 'CoreVideo',
                     '-framework', 'Vision', '-framework', 'ScreenCaptureKit', HERE+'/measure.m',

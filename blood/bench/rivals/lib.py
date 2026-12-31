@@ -32,8 +32,12 @@ NO_RECENTS=('standin-nonetypes','standin-web')
 COCOA=['-ApplePersistenceIgnoreState','YES','-NSQuitAlwaysKeepsWindows','NO','-NSRecentDocumentsLimit','0']     # for AppKit's document apps: no old windows
 
 
+COPIES = {}
+
 def bundle(a):
     a = VIEWS.get(a, a)
+    if a in COPIES:
+        return str(COPIES[a])
     if a == 'ours':
         return os.path.abspath(HERE + '/../../build/' + SOURCE[a])
     return f'{RUN}/{a}/{SOURCE[a]}'

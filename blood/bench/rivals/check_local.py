@@ -1,0 +1,115 @@
+"""Synthetic profiles and process doubles only. No screen, real home or downloads."""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import homes
+import lib
+import local
+import prepare
+import rounds
+
+
+class Local(unittest.TestCase):
+    def test_resume(self):
+        apps = ['ours', 'markedit', 'zed']
+        data = dict(apps=apps, runs=[], left_out={}, missing={'small': {}, 'five': {}},
+                    skipped={'typing': {}, 'scroll': {}}, scroll=True)
+        def measure(app, kind, mode, after):
+            if mode != 'word':
+                self.assertEqual(after, 100)
+            return dict(outcome='ok', word_ms=100)
+        def stop(*args):
+            if len(data['runs']) == 5:
+                raise local.Pause()
+            return measure(*args)
+        with self.assertRaises(local.Pause):
+            local.collect(data, stop, lambda: None)
+        self.assertEqual(data['complete_through'], -1)
+        local.collect(data, measure, lambda: None)
+        self.assertEqual(data['complete_through'], 10)
+        keys = [(r['round'], r['kind'], r['app'], r['mode']) for r in data['runs']]
+        self.assertEqual(keys, list(local.plan(apps, True)))
+        self.assertEqual(len(set(keys)), 11*6*len(apps))
+        self.assertEqual([row[2] for row in keys[::18]][:3], apps)
+        self.assertFalse(any(k[-1] == 'scroll' for k in local.plan(apps, False)))
+
+    def test_guard(self):
+        with patch.object(subprocess, 'run', return_value=Mock(returncode=1)) as call:
+            with self.assertRaises(local.Pause):
+                local.quiet(float('inf'))
+            self.assertEqual(call.call_args.args[0], [local.QUIET])
+        with tempfile.TemporaryDirectory() as d, patch.object(lib, 'RUN', d), patch.object(rounds, 'RUN', d), \
+                patch.object(subprocess, 'Popen') as start, patch.object(rounds.os, 'killpg'):
+            guard = Mock(side_effect=local.Pause)
+            with self.assertRaises(local.Pause):
+                rounds.launch('ours', 'five', 'scroll', 80, 'picture', 'test', guard)
+            start.assert_not_called()
+            guard.side_effect = [None, local.Pause()]
+            proc = start.return_value
+            proc.communicate.side_effect = subprocess.TimeoutExpired('test', .55)
+            proc.poll.return_value = None
+            with self.assertRaises(local.Pause):
+                rounds.launch('ours', 'five', 'scroll', 80, 'picture', 'test', guard)
+            proc.terminate.assert_called_once()
+            self.assertLessEqual(proc.communicate.call_args.kwargs['timeout'], .7)
+            self.assertIn('--scroll', start.call_args.args[0])
+            self.assertFalse(Path(lib.home('ours')).exists())
+
+    def test_private(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d).resolve()
+            for name in homes.PRIVATE:
+                path = home/name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text('stand-in')
+            with patch.object(homes, 'verify', side_effect=AssertionError):
+                for app in homes.IDS:
+                    homes.snapshot(home, app)
+
+    def test_cleanup(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d).resolve()
+            folder = home/'Library/Caches/dev.zed.Zed'
+            folder.mkdir(parents=True)
+            old, new = folder/'old', folder/'new'
+            old.write_text('old')
+            before = {'zed': homes.snapshot(home, 'zed')}
+            new.write_text('new')
+            after = {'zed': homes.snapshot(home, 'zed')}
+            homes.remove_new(home, 'zed', before, after)
+            self.assertTrue(new.exists())
+            old.write_text('later')
+            late = folder/'later'
+            late.write_text('late')
+            homes.remove_new(home, 'zed', {'zed': {}}, after)
+            self.assertTrue(old.exists() and late.exists())
+            self.assertFalse(new.exists())
+            self.assertTrue(folder.exists())
+
+    def test_artifact(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(prepare, 'copy_image', side_effect=AssertionError), \
+                patch.object(lib, 'RUN', d), patch.object(prepare, 'RUN', d):
+            dest = Path(d)
+            app = dest/'Zed.app'
+            app.mkdir()
+            (app/'file').write_text('example')
+            (app/'link').symlink_to('file')
+            archive = dest/'zed.tar'
+            subprocess.run(['/usr/bin/tar', '--mac-metadata', '--xattrs', '-cf', archive, '-C', dest, app.name], check=True)
+            _, url, sha = prepare.SOURCES['zed']
+            info = dict(source=url, sha256=sha, identifier='test', tar_sha256=prepare.verify(archive))
+            with patch.object(prepare, 'check_bundle', return_value={'identifier':'test'}) as check:
+                local.unpack(dest, dest, 'zed', info)
+                check.assert_called_once_with('zed', dest/'zed/Zed.app', '1.33.0')
+                self.assertTrue((dest/'zed/Zed.app/link').is_symlink())
+                archive.write_text('bad')
+                with self.assertRaises(prepare.ArchiveError):
+                    local.unpack(dest, dest, 'zed', info)
+
+
+if __name__ == '__main__':
+    unittest.main()
