@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import lib
 import prepare
+import rounds
 
 
 class Inputs(unittest.TestCase):
@@ -70,6 +71,51 @@ class Inputs(unittest.TestCase):
                 with self.assertRaises(OSError):
                     prepare.copy_image(archive, app)
                 self.assertEqual(run.call_args.args[0], commands[3])
+
+    def test_strict_verification(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(lib, 'RUN', d), patch.object(prepare, 'RUN', d), \
+                patch.object(subprocess, 'run') as run, patch.object(prepare, 'copy_image') as copy:
+            for app in ('obsidian', 'release'):
+                with self.subTest(app=app):
+                    with patch.object(prepare, 'verify', side_effect=prepare.ArchiveError('checksum')):
+                        with self.assertRaisesRegex(prepare.ArchiveError, 'checksum'):
+                            prepare.prepare(app)
+                    copy.assert_not_called()
+                    Path(d, app).rmdir()
+                    run.side_effect = [None, subprocess.CalledProcessError(1, ['codesign'])]
+                    with patch.object(prepare, 'verify', return_value='digest') as verify:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            prepare.prepare(app)
+                        verify.assert_called_once_with(Path(d, app+'.dmg'), prepare.SOURCES[app][2])
+                    copy.assert_called_once_with(Path(d, app+'.dmg'), Path(lib.bundle(app)))
+                    self.assertEqual(run.call_args.args[0],
+                                     ['codesign', '--verify', '--deep', '--strict', Path(lib.bundle(app))])
+                    run.side_effect = None
+                    copy.reset_mock()
+
+    def test_launch_commands(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(lib, 'RUN', d), patch.object(rounds, 'RUN', d), \
+                patch.object(subprocess, 'Popen') as popen:
+            popen.return_value.communicate.return_value = ('{"outcome":"ok"}', None)
+            popen.return_value.returncode = 0
+            for app in lib.APPS:
+                for mode in ('word', 'memory', 'typing'):
+                    rounds.launch(app, 'five', mode, 0, 'picture', 'stand-in')
+                    args = popen.call_args.args[0]
+                    self.assertEqual('--document' in args, app == 'markedit')
+                    self.assertEqual('--typing' in args, mode == 'typing')
+                    self.assertEqual('--edit' in args, mode == 'typing' and app in ('release', 'ours'))
+                    self.assertEqual('--memory' in args, mode == 'memory')
+                    self.assertEqual('--last' in args, mode == 'word')
+                    if mode == 'word':
+                        self.assertEqual(args[args.index('--last')+1], f'{d}/pictures/{app}-five.png')
+                        self.assertEqual(args[args.index('--capture')+1], '25000')
+                    if app == 'markedit':
+                        self.assertEqual(args[args.index('--')+2], lib.note(app, 'five'))
+            popen.reset_mock()
+            row = rounds.launch('ours', 'five', 'typing', 0, 'accessibility', '')
+            self.assertEqual(row['outcome'], 'typing needs pictures')
+            popen.assert_not_called()
 
     def test_same_notes(self):
         texts = lib.notes()
