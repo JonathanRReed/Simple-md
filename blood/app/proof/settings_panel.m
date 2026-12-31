@@ -97,6 +97,8 @@ int main(void) {
         sm_preferences(1, v, 30, colors, 24, (const uint8_t *)issue, strlen(issue),
             (const uint8_t *)names, strlen(names), (const uint8_t *)cfgPath, strlen(cfgPath), 1, 0);
         assert(preferences.window == firstWindow);
+        assert(preferences.sections.selectedSegment == 1);
+        assert(events[eventCount-1].kind==9 && events[eventCount-1].tag==20 && events[eventCount-1].value==1);
 
         // CFG-10: Multi-line config errors show every invalid line with line numbers.
         assert(!preferences.notice.hidden);
@@ -239,6 +241,9 @@ int main(void) {
         // CFG-137: Config path, Open Config File, Reveal in Finder, open failure, default app refresh & registration failure.
         preferences.sections.selectedSegment = 0;
         [preferences selectSection:preferences.sections];
+        assert(preferences.more.hidden && !preferences.disclosure.isAccessibilityExpanded);
+        [preferences.disclosure performClick:nil];
+        assert(!preferences.more.hidden && preferences.disclosure.isAccessibilityExpanded);
         assert([preferences.config.stringValue isEqual:@"/tmp/fake-profile/config"]);
         [preferences.openConfig performClick:nil];
         [preferences.revealConfig performClick:nil];
@@ -297,12 +302,52 @@ int main(void) {
         [second finishFonts:@[@"LateFont"]];
         assert(((NSPopUpButton *)second.fields[10]).numberOfItems == countBefore);
 
+        // A config error and a failed font listing can arrive in either order.
+        SmPreferences *both = [SmPreferences new];
+        both.notice.stringValue = @(issue);
+        both.notice.hidden = NO;
+        [both finishFonts:nil];
+        assert([both.notice.stringValue containsString:@(issue)]);
+        assert([both.notice.stringValue containsString:both.fontError]);
+        for (int i=0; i<2; ++i) {
+            sm_preferences(0,v,30,colors,24,(const uint8_t *)issue,strlen(issue),NULL,0,NULL,0,0,0);
+            assert([preferences.notice.stringValue containsString:@(issue)]);
+            assert([preferences.notice.stringValue componentsSeparatedByString:preferences.fontError].count==2);
+        }
+
+        // Both messages must fit at the minimum width, including in dark contrast.
+        [preferences.window setFrame:NSMakeRect(0,0,440,480) display:NO];
+        preferences.notice.font=[NSFont systemFontOfSize:16];
+        for (int appearance=1;appearance<=2;appearance++) {
+            v[0]=appearance;
+            v[1]=v[2]=3;
+            sm_preferences(0,v,30,colors,24,(const uint8_t *)issue,strlen(issue),NULL,0,NULL,0,0,0);
+            assert(preferences.sections.highContrast);
+            assert([preferences.notice.accessibilityValue isEqual:preferences.notice.stringValue]);
+            assert([preferences.notice.stringValue containsString:preferences.fontError]);
+            assert([preferences.notice.stringValue containsString:@(issue)]);
+            assert(NSContainsRect(preferences.window.contentView.bounds,preferences.notice.frame));
+            assert(!NSIntersectsRect(scroll.frame,preferences.notice.frame));
+        }
+
+        // A failed Open or default-app request must not hide the font warning.
+        setenv("SIMPLEMD_BLOOD_TEST_OPEN_FAIL", "1", 1);
+        [preferences configAction:preferences.openConfig];
+        unsetenv("SIMPLEMD_BLOOD_TEST_OPEN_FAIL");
+        assert([preferences.notice.stringValue containsString:@"Could not open the config file."]);
+        assert([preferences.notice.stringValue containsString:preferences.fontError]);
+        sm_service_notice((const uint8_t *)regErr, strlen(regErr));
+        assert([preferences.notice.stringValue containsString:@(regErr)]);
+        assert([preferences.notice.stringValue containsString:preferences.fontError]);
+        assert([preferences.notice.accessibilityValue isEqual:preferences.notice.stringValue]);
+
         // CFG-138: Load failure displays recovery instructions on how to reopen Settings.
         preferences.notice.stringValue = @"";
         preferences.notice.hidden = YES;
         sm_preferences(1, v, 5, colors, 24, NULL, 0, NULL, 0, NULL, 0, 0, 0);
         assert(!preferences.notice.hidden);
         assert([preferences.notice.stringValue containsString:@"Close this window and open it again"]);
+        assert([preferences.notice.stringValue containsString:preferences.fontError]);
         sm_preferences(1,v,30,colors,24,NULL,0,NULL,0,(const uint8_t *)cfgPath,strlen(cfgPath),0,0);
         assert(preferences.window==firstWindow);
         assert(![preferences.notice.stringValue containsString:@"Couldn’t load settings"]);

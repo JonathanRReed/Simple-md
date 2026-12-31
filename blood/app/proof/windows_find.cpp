@@ -11,6 +11,7 @@ struct Surface {
     unsigned back,ink;
 } window;
 static Surface *surface(u64 host) { return host == 1 ? &window : nullptr; }
+static vector<string> status_lines;
 struct Canvas {
     int bar, back, accent, ink, muted;
     void fill(...) {}
@@ -19,7 +20,12 @@ struct Canvas {
 using PanelDraw=Canvas;
 static unsigned tint(unsigned,unsigned,unsigned) { return 0; }
 static void panel_box(...) {}
-static void panel_text(...) {}
+static void panel_text(Canvas *,int x,int y,int w,int h,const char *s,unsigned,int) {
+    if (x==180 && w==100 && y<64) {
+        assert(y==32+16*int(status_lines.size()) && h==16);
+        status_lines.push_back(s);
+    }
+}
 static void panel_arrow(...) {}
 static void post(int,int,u64) {}
 static int clicked;
@@ -99,6 +105,15 @@ int main() {
     }
     window.scale=1;
     window.w=420;
+    Canvas canvas{};
+    window.find.hits.resize(200000);
+    window.find.match=100000;
+    search_bar(window,1,&canvas,0,0);
+    assert((status_lines==vector<string>{"100000","of 100000"}));
+    status_lines.clear();
+    window.find.issue=L"Search timed out";
+    search_bar(window,1,&canvas,0,0);
+    assert((status_lines==vector<string>{"Search","timed out"}));
     search_bar(window,1,nullptr,283,48);
     if (clicked!=81) return 4;
     search_bar(window,1,nullptr,321,48);

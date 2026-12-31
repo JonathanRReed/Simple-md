@@ -27,12 +27,14 @@ uint32_t sm_prefer(uint64_t host) { return 1; }
 #include "web.inc"
 uint64_t sm_visible_matches(uint64_t host, uint64_t *positions, size_t cap) { return 0; }
 uint32_t sm_expand(uint64_t host) { return 0; }
+#include "dark.inc"
 void sm_start(uint32_t testing) {
     orders = g_async_queue_new();
     offscreen = testing == 2;
     // A file argument can open the first window without a window_request.
     // Also register that reader for a later --new-window on the same bus.
     if (!testing) register_desktop();
+    if (!offscreen) follow_dark();
 }
 uint32_t sm_increase_contrast(void) { return getenv("SIMPLEMD_BLOOD_TEST_CONTRAST") != NULL; }
 uint32_t sm_always_scroll(void) { return 0; }
@@ -48,7 +50,6 @@ uint32_t sm_reduce_motion(void) {
 }
 uint64_t sm_seconds(void) { return time(NULL); }
 uint32_t sm_accent(void) { return offscreen && getenv("SIMPLEMD_BLOOD_TEST_ACCENT") ? 0xc04012 : 0x2468ce; }
-uint32_t sm_dark(void) { return 0; }
 void sm_capture(uint64_t host) {}
 
 void sm_look_up(uint64_t host, const uint8_t *word, size_t n, float x, float y) { unavailable("Dictionary"); }

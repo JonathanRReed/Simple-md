@@ -1278,6 +1278,37 @@ test "save table fault 11: a Move after a failed Save As and a failed Duplicate 
     provide { std.sys.Host } { assert both([[.Type, .SaveAsTaken, .Answer, .DuplicateTaken, .Answer, .Move], [.Type, .SaveAsTaken, .DuplicateTaken, .Move]])? }
 }
 
+/// The message of a refused Move stays for a moment. Command S on a saved page ends it, so closing asks nothing.
+test "save table fault 12: Save does not end the message of a refused Move" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("save-table")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        std.sys.write_text("$root/note.md", "words\n")?
+        std.sys.write_text("$root/taken.md", "other")?
+        let state = std.sync.Shared.new_mutex(Drive {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Far(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log", .Some(store.open("$root/note.md")?), false, w)?
+            defer s.close()
+            assert s.request(w, 1, Request { path: "$root/taken.md", action: .Move })
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            w.write_now(move job)
+            assert s.poll(w, 2, false) && s.failure is .Some(_) && s.saved()
+            // Without a word of the user it stays that long.
+            assert s.check_disk(w)
+            answer(mut s, w, 3)?
+            assert s.failure is .Some(_)
+            assert s.save(w, 4, "")
+            answer(mut s, w, 5)?
+            assert s.failure is .None && s.saved()
+        }
+        assert std.sys.Fs.read_text("$root/note.md")? == "words\n" && std.sys.Fs.read_text("$root/taken.md")? == "other"
+    }
+}
+
 /// The same with the real store in a real folder.
 test "save table faults on real files: 1, 2, 3, 4, 6 and 7" {
     provide { std.sys.Host, store.Native, store.Mac } {

@@ -58,6 +58,17 @@ struct Font {
     u32 id;
     float up, down, zero, x_height;
 };
+// DirectWrite joins neighbors with one font into one glyph run, and a run is
+// painted in one color. Marking every other color keeps them apart.
+struct Apart final : IUnknown {
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
+        *out = id == IID_IUnknown ? this : nullptr;
+        return *out ? S_OK : E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+};
+static Apart apart;
 struct Face {
     wstring name;
     float size;
@@ -211,6 +222,7 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
     if (tab > 0)
         layout->SetIncrementalTabStop(tab);
     u32 from = 0;
+    bool marked = false;
     for (u32 k = 0; k < count; k++) {
         auto &r = runs[k];
         if (!r.font || r.font >= faces.size() || r.to > n)
@@ -229,6 +241,10 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
             layout->SetInlineObject(box, range);
             box->Release();
         }
+        if (!t->colors.empty() && t->colors.back() != r.rgba)
+            marked = !marked;
+        if (marked)
+            layout->SetDrawingEffect(&apart, range);
         t->ends.push_back(end);
         t->colors.push_back(r.rgba);
         from = end;

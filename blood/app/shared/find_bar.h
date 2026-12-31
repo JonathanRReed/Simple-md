@@ -3,6 +3,18 @@ enum { FIND_TOOLS=240 };
 // A narrow window gets shorter names here, so the word being typed keeps its room.
 static int option_space(int x) { return x<320?64:96; }
 static int find_navigation(int x) { return x<100?0:x<140?81:x<180?80:79; }
+// The status is either a fixed English message or two numbers. Keep
+// long results on two lines without moving the buttons or hit targets.
+static void find_status(PanelDraw *d,int x,int y,const char *message,unsigned muted) {
+    const char *space=strchr(message,' ');
+    char first[16];
+    if (strlen(message)>12 && space && space-message<(int)sizeof first) {
+        memcpy(first,message,space-message);
+        first[space-message]=0;
+        panel_text(d,x,y,100,16,first,muted,1);
+        panel_text(d,x,y+16,100,16,space+1,muted,1);
+    } else panel_text(d,x,y,100,32,message,muted,1);
+}
 static void find_controls(PanelDraw *d,int x,int y,int replace,unsigned back,unsigned ink,unsigned accent,
                           unsigned muted,bool available,bool scoped,bool words,bool exact,bool regex) {
     int space=option_space(x);
