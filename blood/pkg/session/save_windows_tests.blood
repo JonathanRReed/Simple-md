@@ -421,6 +421,13 @@ test "save windows: a crash in the middle of a save, and a new start" {
     }
 }
 
+/// The hung save answers while a Save As that went past it still runs. The Move that waited for that save is older.
+test "save windows: an old Move does not take the note away from a Save As that went past it" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] { assert window_walk(6400000981, 40, swaps, true)?.0 == "" }
+    }
+}
+
 /// For a long run: SAVE_SEED and SAVE_WALKS. Without them it does nothing. One walk alone tells every step.
 @timeout(ms: 3000000)
 test "save windows seeds: more of them" {

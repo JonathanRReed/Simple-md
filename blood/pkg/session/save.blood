@@ -424,9 +424,10 @@ fn Session.not_saved(mut s: Session, why: store.Problem, now: u64) {
 /// The save that a move waited for did not come. That message is about the save, so the move gets its own.
 fn Session.drop_move(mut s: Session) { if std.mem.replace(mut s.moving,.None) is .Some(_) { s.hear(.Move,.NotMoved) } }
 
-/// The note is in its file, or the user decided. The move that waited for that comes next.
+/// The note is in its file, or the user decided. The move that waited for that comes next. A Save As that
+/// went past a hung job and still runs was chosen after it.
 priv fn Session.go_on(mut s: Session) {
-    if std.mem.replace(mut s.moving,.None) is .Some(ask) { s.requests.push_linear(Waiting { ask }); s.last_first() }
+    if std.mem.replace(mut s.moving,.None) is .Some(ask) { s.requests.push_linear(Waiting { ask, passed: s.alternate is .Some(_) }); s.last_first() }
 }
 
 /// The user's decision was the last thing that a move waited for.
