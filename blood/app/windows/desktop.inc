@@ -286,7 +286,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 command(host,101);
                 return 0;
             }
-            if (key == 's') {
+            if (key == 's' && m == 1) {
                 command(host, 52);
                 return 0;
             }

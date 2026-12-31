@@ -349,7 +349,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(SORT_TABLE, "Sort Table by Column…", "", 0)
     book.item(COPY_TSV, "Copy Table as TSV", "", 0)
     book.item(SPLIT_READ, "Left and Right Panes", "\\", CMD)
-    if os==0 { book.item(TAB_LIST,"Show Tab Sidebar","b",CMD | ALT) }
+    if os!=1 { book.item(TAB_LIST,"Show Tab Sidebar","b",CMD | ALT) }
     else { book.item(TAB_LIST,"Show Tab Sidebar","s",CMD | 8) }
     book.item(STACK_READ, "Top and Bottom Panes", "|", CMD | SHIFT)
     book.item(FOCUS_OTHER, "Focus Other Pane", "\u{F703}", CMD | ALT)
