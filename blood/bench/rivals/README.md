@@ -65,3 +65,11 @@ In the second run, MarkEdit had one uncovered window on each note on both Macs. 
 ## Local checks
 
 From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. The app launches and downloads require a GitHub-hosted Mac.
+
+## Scrolling on a 120 Hz Mac
+
+The recorder watches a moving pattern for five seconds. If it misses 12 of the 600 refreshes, the run has no scrolling results. The hosted jobs skip scrolling.
+
+The Mac opens the 5 MB note in the same view as the opening test. It waits five seconds after the estimated opening time, checks the heading, then sends 600 downward wheel events to that process at 120 per second. Each moves 40 points. The target is the window center, or the center of the left pane in MacDown.
+
+Each frame records elapsed milliseconds, movement and whether the area looks empty. The recorder samples every other pixel in the middle half of the window height across a third of its width. A change of 35 brightness levels in at least 0.2% of samples counts as movement. Fewer than 0.1% of neighboring samples that far apart counts as empty. A refresh without a new frame repeats the previous picture. The results give the share of still and empty refreshes and the longest run of still refreshes in milliseconds. A very sparse page can look empty by this rule.

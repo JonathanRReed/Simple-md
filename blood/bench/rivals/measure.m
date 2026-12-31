@@ -6,7 +6,7 @@
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
 //   Only for apps without a sandbox of their own inside: Chromium's helpers do not start in one.
-// The runner selects one reader for every app. Only typing runs post keys.
+// The runner selects one reader for every app. Only typing runs post keys. Scrolling is local only.
 #import <Cocoa/Cocoa.h>
 #import <Vision/Vision.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -17,6 +17,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 
+static BOOL scrolling;
 static pid_t app;
 static NSRunningApplication *opened;
 static NSString *lastPath;
@@ -306,7 +307,7 @@ static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queu
     config.width = MIN(MaxWidth, 2 * ceil(size.width * scale / 2));
     config.height = MIN(MaxHeight, 2 * ceil(size.height * scale / 2));
     config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    config.minimumFrameInterval = CMTimeMake(1, 60);
+    config.minimumFrameInterval = CMTimeMake(1, scrolling ? 120 : 60);
     config.showsCursor = NO;
     config.ignoreShadowsSingleWindow = YES;
     config.shouldBeOpaque = YES;
@@ -370,6 +371,7 @@ static BOOL snapshot(CGRect *middle) {
 }
 
 #include "typing.inc"
+#include "scroll.inc"
 
 int main(int argc, char **argv) { @autoreleasepool {
     if (strcmp(getenv("GITHUB_ACTIONS") ?: "", "true") ||
@@ -380,10 +382,16 @@ int main(int argc, char **argv) { @autoreleasepool {
         else puts("unavailable");
         return 0;
     }
+    BOOL calibration = NO, split = NO;
     BOOL typing = NO, edit = NO, document = NO, checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60, capture = 25000; const char *log = "/dev/null", *pids = NULL;
     char *env[64]; int envs = 0, i = 1;
     for (; i < argc && strcmp(argv[i], "--"); i++) {
         if (!strcmp(argv[i], "--memory")) memory = YES;
+#ifdef LOCAL_MAC
+        else if (!strcmp(argv[i], "--scroll")) scrolling = YES;
+        else if (!strcmp(argv[i], "--calibrate")) calibration = scrolling = YES;
+        else if (!strcmp(argv[i], "--split")) split = YES;
+#endif
         else if (!strcmp(argv[i], "--typing")) typing = YES;
         else if (!strcmp(argv[i], "--edit")) edit = YES;
         else if (!strcmp(argv[i], "--document")) document = YES;
@@ -404,7 +412,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     }
     env[envs] = NULL; argv += i + 1;
     if (i + 1 >= argc || (document && !argv[1])) return 2;
-    out = [@{@"program": @(argv[0]), @"mode": memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    out = [@{@"program": @(argv[0]), @"mode": scrolling ? @"scroll" : memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    if (scrolling && (!screen || typing || memory || (!calibration && !CGPreflightPostEventAccess()))) finish(@"scrolling unavailable", nil);
     if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
     if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
     if (screen && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
@@ -449,7 +458,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     AXUIElementRef ax = (memory || screen) ? NULL : AXUIElementCreateApplication(app);
     if (ax) AXUIElementSetMessagingTimeout(ax, 1);
     double end = t0 + limit * 1000, seen = 0, read = 0, before = 0;
-    while (now() < end && (!seen || (!memory && !typing && !read))) { @autoreleasepool {
+    while (now() < end && (!seen || (!memory && !typing && !scrolling && !read))) { @autoreleasepool {
         check();
         if (!handed) {
             NSRunningApplication *r = [NSRunningApplication runningApplicationWithProcessIdentifier:app];
@@ -459,7 +468,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         int n = windows(&blocked);
         if (n > 1) finish(@"dialog", @"more than one window");
         if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
-        if (n && !blocked && screen && !memory && !typing) {
+        if (n && !blocked && screen && !memory && !typing && !scrolling) {
             SCWindow *window = appWindow();
             if (window) {
                 read = recordWord(window, seen, MIN(end, seen + capture));
@@ -479,6 +488,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         usleep(seen ? 10000 : 4000);
     } }
     if (!seen) finish(@"no window", nil);
+    if (scrolling) scrollNote(calibration, split, after);
     if (typing) typeLetters(edit, after);
     if (!memory) {
         if (read) {

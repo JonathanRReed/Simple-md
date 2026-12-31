@@ -1,0 +1,129 @@
+// ScreenCaptureKit sends a new picture when the window changes. Count refreshes
+// on the display clock, including the ones for which no new picture arrived.
+enum { Hz = 120, Ticks = 5 * Hz };
+static double hostMS(void) { return CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * 1000; }
+
+@interface ScrollPictures : Pictures
+@property double center, start;
+@property NSData *previous;
+@property BOOL blank;
+@property NSMutableArray *samples;
+- (void)accept:(NSData *)area at:(double)stamp;
+- (NSDictionary *)result;
+@end
+
+@implementation ScrollPictures
+- (instancetype)init {
+    if ((self = [super init])) _samples = [NSMutableArray new];
+    return self;
+}
+- (void)accept:(NSData *)area at:(double)stamp {
+    if (_previous && area.length != _previous.length) { self.failure = @"window resized"; return; }
+    const uint8_t *old = _previous.bytes, *p = area.bytes;
+    unsigned edges = 0, changes = 0;
+    for (size_t i = 1; i < area.length; i++) {
+        edges += abs(p[i] - p[i-1]) >= 35;
+        changes += old && abs(p[i] - old[i]) >= 35;
+    }
+    _previous = area;
+    BOOL empty = edges < area.length / 1000;
+    if (!_start || stamp < _start) { _blank = empty; return; }
+    if (stamp < _start + 5000)
+        [_samples addObject:@[@(stamp - _start), @(changes >= area.length / 500), @(empty)]];
+}
+- (void)save:(CMSampleBufferRef)sample {
+    if (self.failure || !CMSampleBufferIsValid(sample)) return;
+    NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+    NSNumber *status = info.firstObject[SCStreamFrameInfoStatus];
+    if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
+    CVPixelBufferRef b = CMSampleBufferGetImageBuffer(sample);
+    double stamp = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))*1000;
+    if (!isfinite(stamp) || fabs(stamp - hostMS()) > 1000 || !b ||
+        CVPixelBufferGetPixelFormatType(b) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+        CVPixelBufferLockBaseAddress(b, kCVPixelBufferLock_ReadOnly)) {
+        self.failure = @"invalid scrolling picture"; return;
+    }
+    size_t w = CVPixelBufferGetWidthOfPlane(b, 0), h = CVPixelBufferGetHeightOfPlane(b, 0);
+    size_t row = CVPixelBufferGetBytesPerRowOfPlane(b, 0);
+    // Sample every other pixel, away from the title, gutter, status and scroll bars.
+    size_t width = w/6, height = h/4, left = w*_center - width;
+    if (w > MaxWidth || h > MaxHeight || width < 25 || height < 20 || row < w || left+2*width > w)
+        self.failure = @"invalid scrolling area";
+    else {
+        const uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(b, 0);
+        NSMutableData *area = [NSMutableData dataWithLength:width*height];
+        uint8_t *p = area.mutableBytes;
+        for (size_t y = 0; y < height; y++)
+            for (size_t x = 0; x < width; x++) *p++ = base[(h/4+2*y)*row + left+2*x];
+        [self accept:area at:stamp];
+    }
+    CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
+}
+- (NSDictionary *)result {
+    int still = 0, longest = 0, run = 0, empty = 0;
+    BOOL blank = _blank;
+    NSUInteger i = 0;
+    for (int tick = 1; tick <= Ticks; tick++) {
+        BOOL moved = NO;
+        while (i < _samples.count && [_samples[i][0] doubleValue] < tick*1000.0/Hz) {
+            moved |= [_samples[i][1] boolValue];
+            blank = [_samples[i++][2] boolValue];
+        }
+        if (moved) run = 0;
+        else { still++; run++; longest = MAX(longest, run); }
+        empty += blank;
+    }
+    return @{@"refreshes": @(Ticks), @"still": @(still), @"still_share": @(still/(double)Ticks),
+             @"standstill_ms": @(longest*1000.0/Hz), @"empty_share": @(empty/(double)Ticks),
+             @"frames": _samples};
+}
+@end
+
+static void scrollNote(BOOL calibration, BOOL split, double after) {
+    CGWindowID wanted = target;
+    rest(MAX(now(), t0 + after) + 5000 - now());
+    ensureEditor(wanted);
+    if (!calibration && !snapshot(NULL)) finish(@"scrolling note unavailable", nil);
+    SCWindow *window = appWindow();
+    if (!window) finish(@"no window", nil);
+    CGRect frame = window.frame;
+    NSScreen *main = NSScreen.screens.firstObject;
+    if (main.maximumFramesPerSecond != Hz || !CGRectContainsRect(CGDisplayBounds(CGMainDisplayID()), frame))
+        finish(@"needs a 120 Hz main screen", nil);
+    ScrollPictures *pictures = [ScrollPictures new];
+    pictures.center = split ? .25 : .5;
+    dispatch_queue_t queue = dispatch_queue_create("scroll", DISPATCH_QUEUE_SERIAL);
+    SCStream *stream = startStream(window, pictures, queue);
+    rest(500);
+    ensureEditor(wanted);
+    __block double start;
+    dispatch_sync(queue, ^{
+        if (!pictures.previous) pictures.failure = @"no initial scrolling picture";
+        start = pictures.start = hostMS() + 50;
+    });
+    NSMutableArray *events = [NSMutableArray new];
+    for (int i = 0; i < Ticks && !pictures.failure; i++) { @autoreleasepool {
+        if (!(i % 12)) ensureEditor(wanted);
+        double due = start + i*1000.0/Hz;
+        double wait = due - hostMS();
+        if (wait > 0) usleep((useconds_t)(wait*1000));
+        if (hostMS() - due >= 1000.0/Hz) finish(@"wheel schedule missed", nil);
+        if (!calibration) {
+            CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, -40);
+            if (!e) finish(@"wheel unavailable", nil);
+            CGEventSetLocation(e, CGPointMake(frame.origin.x + pictures.center*frame.size.width, CGRectGetMidY(frame)));
+            CGEventSetFlags(e, 0);
+            [events addObject:@(hostMS() - start)];
+            CGEventPostToPid(app, e);
+            CFRelease(e);
+        }
+    } }
+    rest(100);
+    ensureEditor(wanted);
+    stopStream(stream, pictures, queue);
+    if (pictures.failure) finish(pictures.failure, nil);
+    [out addEntriesFromDictionary:pictures.result];
+    out[@"wheel_ms"] = events;
+    if (calibration && [out[@"still_share"] doubleValue] >= .02) finish(@"recorder missed at least 2%", nil);
+    finish(@"ok", nil);
+}

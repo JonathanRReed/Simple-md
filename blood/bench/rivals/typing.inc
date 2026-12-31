@@ -1,4 +1,4 @@
-// Only a GitHub-hosted Mac can reach the event code. No clicks, Return or dialog responses.
+// No clicks, Return or dialog responses.
 enum { Letters = 60 };
 static void ensureEditor(CGWindowID wanted) {
     check();
