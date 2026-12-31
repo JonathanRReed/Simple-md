@@ -15,6 +15,8 @@ priv struct Tight {
     boxes: Vec<Option<(f32,f32)>>
     id: u32
     missing: u64 = 0
+    parts:Vec<math.tex.MathBox> = []
+    unit:f32 = 1.0
 }
 
 pub fn Maths.new() -> Maths { Maths { asked: false, font: .None } }
@@ -22,6 +24,11 @@ pub fn Maths.new() -> Maths { Maths { asked: false, font: .None } }
 impl math.tex.MathMetrics for Tight {
     fn constants(m: Tight) -> math.tex.MathConstants { m.font.constants() }
     fn glyph_metrics(m: Tight, codepoint: u32) -> math.tex.GlyphMetrics {
+        if codepoint>=FORMULA_MARK && (codepoint-FORMULA_MARK).to_u64()<m.parts.len() {
+            let part:view math.tex.MathBox=m.parts[(codepoint-FORMULA_MARK).to_u64()]
+            return math.tex.GlyphMetrics { glyph_id:0,advance:part.width/m.unit,ascent:part.height/m.unit,descent:part.depth/m.unit,
+                italic_correction:0.0,accent_attachment:part.width/(2.0*m.unit),has_exact_extents:true }
+        }
         let slanted = slant(codepoint)
         m.glyph_metrics_by_id(m.font.lookup_glyph(slanted), slanted)
     }
@@ -96,7 +103,7 @@ priv fn unit_commands() -> Vec<math.tex.Macro> {
 /// Definitions belong to a single expression. The native parser accepts
 /// explicit lengths only as matrix row gaps. Convert those to points with
 /// the same units and font metrics as the layout package.
-fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=false) -> Option<math.tex.MathDoc> {
+fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=false,display:bool=false) -> Option<math.tex.MathDoc> {
     if size<=0.0 || source.len()>math.tex.MAX_INPUT_BYTES { return .None }
     let units=source.contains("\\qty") || source.contains("\\SI") || source.contains("\\unit") || source.contains("\\si{")
     let operator=source.contains("\\mathop")
@@ -109,8 +116,9 @@ fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=fals
         let ready=if plain { formula_declarations(source,defs) ?? { return .None } } else { source.clone() }
         formula_macros(ready,defs) ?? { return .None }
     } else { source.clone() }
-    let normalized=formula_notation(input,size,exported) ?? { return .None }
+    let normalized=formula_notation(input,size,exported,display) ?? { return .None }
     let doc=math.tex.parse(normalized) catch { math.tex.ParseError => { return .None } }
+    if !formula_classes(mut doc) { return .None }
     for gap in doc.row_gaps {
         let unit: f32=match gap.unit {
             .Point => 1.0
@@ -134,14 +142,14 @@ fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=fals
 // another delimiter variant. Bound retries by filling the full table.
 priv fn Tight.layout(mut t: Tight, source: str, display: bool, size: f32, ink: u32) -> Option<Typeset> needs { Shaper } {
     let options = if display { math.tex.LayoutOptions.display(size) } else { math.tex.LayoutOptions.inline(size) }
-    let doc=formula_document(source,size,t.constants().accent_base_height) ?? { return .None }
+    let doc=formula_document(source,size,t.constants().accent_base_height,false,display) ?? { return .None }
     for pass in 0..4 {
         t.missing = std.hot.box_new<Vec<u16>>([])
-        let result = try math.tex.layout(doc, options, t)
+        let result = t.measure(mut doc,options)
         let pending = std.hot.box_into_inner<Vec<u16>>(t.missing)
         t.missing = 0
         if pending.is_empty() {
-            if move result is .Ok(box) {
+            if move result is .Some(box) {
                 let out = place_items(box, t, size, ink)
                 if out.w > 0.0 { return .Some(move out) }
                 for text in out.texts { Shaper.drop(text) }
@@ -251,4 +259,98 @@ priv fn words_at(mut out: Typeset, said: str, x: f32, y: f32, size: f32, color: 
     if id == 0 { return }
     out.texts.push(id)
     out.places.push((x, y))
+}
+
+
+// The package lays out a child before its parent. Measure a decorated
+// subtree once, then let ordinary fractions, scripts and rows position it
+// as a single glyph with the measured ascent, descent and advance.
+priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.LayoutOptions) -> Option<math.tex.MathBox> {
+    let root=doc.root
+    let saved:Vec<(u64,math.tex.Node)>=[]
+    defer {
+        doc.root=root
+        restore_formula(mut doc,saved)
+        t.parts.clear()
+    }
+    t.unit=options.font_size
+    let total=0u64
+    for i in 0..doc.nodes.len() {
+        let node=doc.nodes[i]
+        let .Stack { base,annotation,position,.. }=node else { continue }
+        let code=marked(doc,annotation)
+        if code==0 { continue }
+        if t.parts.len()>=math.tex.MAX_DEPTH { return .None }
+        let style=options
+        let kind=math.tex.AtomKind.Ord
+        doc.root=base
+        if code>=ARROW_MARK { kind=.Rel }
+        if code>=SIZE_MARK && code<SIZE_MARK+11 {
+            style.font_size*=SIZES[(code-SIZE_MARK).to_u64()]
+        }
+        let panel:Option<FormulaPanel>=.None
+        if code==BACKGROUND || code==FRAME {
+            let p=formula_panel(doc,base,code==FRAME) ?? { return .None }
+            doc.root=p.body
+            panel=.Some(p)
+        }
+        saved.push((i,node))
+        let box=math.tex.layout(doc,style,t) ?? { return .None }
+        if code>=ARROW_MARK {
+            if !labelled_arrow(mut box,code-ARROW_MARK,t.unit) { return .None }
+        } else if panel is .Some(p) {
+            panel_box(mut box,p,t.unit)
+        } else if code>=0x300 && code<FRAC_MARK {
+            extra_accent(mut box,code,position==.Under,t.unit)
+        } else if !adjust_formula_box(mut box,code,t.unit) { return .None }
+        let part=t.flatten(move box) ?? { return .None }
+        total+=part.items.len()
+        if total>math.tex.MAX_ITEMS { return .None }
+        doc.nodes[i]=.Glyph { codepoint:FORMULA_MARK+t.parts.len().to_u32(),kind,is_big_op:false,limits:.NoLimits }
+        t.parts.push(move part)
+    }
+    doc.root=root
+    let result=math.tex.layout(doc,options,t) ?? { return .None }
+    t.flatten(move result)
+}
+
+fn reposition(item:math.tex.PlacedItem,left:f32,base:f32,k:f32) -> math.tex.PlacedItem {
+    match item {
+        .Glyph { x,y,size,codepoint,glyph_id }=>.Glyph { x:left+k*x,y:base+k*y,size:size*k,codepoint,glyph_id }
+        .Text { x,y,size,byte_off,byte_len }=>.Text { x:left+k*x,y:base+k*y,size:size*k,byte_off,byte_len }
+        .Rule { x,y,width,height }=>.Rule { x:left+k*x,y:base+k*y,width:width*k,height:height*k }
+        .Line { x0,y0,x1,y1,thickness }=>.Line { x0:left+k*x0,y0:base+k*y0,x1:left+k*x1,y1:base+k*y1,thickness:k*thickness }
+    }
+}
+
+// All subtrees use the same text arena. Keep the package's item cap
+// across the complete formula, including nested changes of size.
+priv fn Tight.flatten(t:Tight,move box:math.tex.MathBox) -> Option<math.tex.MathBox> {
+    if t.parts.is_empty() { return .Some(move box) }
+    let items:Vec<math.tex.PlacedItem>=[]
+    let colors:Vec<Option<math.tex.Color>>=[]
+    for i in 0..box.items.len() {
+        let color=box.item_color(i)
+        if box.items[i] is .Glyph { x,y,size,codepoint:c,.. } && c>=FORMULA_MARK && (c-FORMULA_MARK).to_u64()<t.parts.len() {
+            let part:view math.tex.MathBox=t.parts[(c-FORMULA_MARK).to_u64()]
+            let scale=size/t.unit
+            if items.len()+part.items.len()>math.tex.MAX_ITEMS { return .None }
+            for j in 0..part.items.len() {
+                items.push(reposition(part.items[j],x,y,scale))
+                let ink=part.item_color(j)
+                colors.push(if ink is .None { color } else { ink })
+            }
+        } else {
+            if items.len()>=math.tex.MAX_ITEMS { return .None }
+            items.push(box.items[i])
+            colors.push(color)
+        }
+    }
+    box.items=move items
+    box.item_colors=move colors
+    .Some(move box)
+}
+
+priv fn restore_formula(mut doc:math.tex.MathDoc,saved:[(u64,math.tex.Node)]) {
+    for (i,node) in saved { doc.nodes[i]=node }
 }

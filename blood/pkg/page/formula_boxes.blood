@@ -1,0 +1,104 @@
+namespace page
+
+const LAP_LEFT:u32=8
+const LAP_RIGHT:u32=9
+const LAP_CENTER:u32=10
+const SMASH:u32=11
+const CENTERED:u32=12
+const MATH_STRIKE:u32=13
+const ANGLE:u32=14
+const PHASE:u32=15
+const BACKGROUND:u32=16
+const FRAME:u32=17
+const LIFT_MARK:u32=0x5000
+const LIFT_ZERO:u32=0x6000
+const RULE_MARK:u32=0x7000
+
+// Color arguments have already passed the normal color parser. Peel
+// them off before drawing the contents so they affect only the panel.
+struct FormulaPanel {
+    body:math.tex.NodeId
+    fill:math.tex.Color
+    edge:Option<math.tex.Color>
+}
+
+fn formula_panel(doc:math.tex.MathDoc,base:math.tex.NodeId,frame:bool) -> Option<FormulaPanel> {
+    let .Color { color,body }=doc.nodes[base.raw.to_u64()] else { return .None }
+    if !frame { return .Some(FormulaPanel { body,fill:color,edge:.None }) }
+    let .Group { items,.. }=doc.nodes[body.raw.to_u64()] else { return .None }
+    if items.len!=1 { return .None }
+    let inner=doc.children[items.start.to_u64()]
+    let .Color { color:edge,body:content }=doc.nodes[inner.raw.to_u64()] else { return .None }
+    .Some(FormulaPanel { body:content,fill:color,edge:.Some(edge) })
+}
+
+priv fn shift_items(mut box:math.tex.MathBox,x:f32,y:f32) {
+    for item in mut box.items { item=reposition(item,x,y,1.0) }
+}
+
+fn panel_box(mut box:math.tex.MathBox,panel:FormulaPanel,em:f32) {
+    let d=0.3f32*em
+    shift_items(mut box,d,0.0)
+    box.height+=d
+    box.depth+=d
+    box.width+=2.0*d
+    let t=if panel.edge is .Some(_) { 0.045f32*em } else { 0.0f32 }
+    let items:Vec<math.tex.PlacedItem>=[]
+    let colors:Vec<Option<math.tex.Color>>=[]
+    let h=box.height+box.depth
+    if t>0.0 {
+        items.push(.Rule { x:0.0,y:-box.depth,width:box.width,height:h })
+        colors.push(panel.edge)
+    }
+    items.push(.Rule { x:t,y:t-box.depth,width:box.width-2.0*t,height:h-2.0*t })
+    colors.push(.Some(panel.fill))
+    for i in 0..box.items.len() {
+        items.push(box.items[i])
+        colors.push(box.item_color(i))
+    }
+    box.items=move items
+    box.item_colors=move colors
+}
+
+fn lift_by(code:u32) -> f32 { (code.to_f32()-LIFT_ZERO.to_f32())/128.0 }
+
+fn adjust_formula_box(mut b:math.tex.MathBox,code:u32,em:f32) -> bool {
+    let t=0.045f32*em
+    if code>=RULE_MARK {
+        b.height=measure_em(code-RULE_MARK)*em
+        b.items.push(.Rule { x:0.0,y:0.0,width:b.width,height:b.height })
+    } else if code>=LIFT_MARK || code==CENTERED {
+        let y=if code==CENTERED { b.axis-(b.height-b.depth)/2.0 } else { lift_by(code)*em }
+        shift_items(mut b,0.0,y)
+        b.height=std.num.max(0.0,b.height+y)
+        b.depth=std.num.max(0.0,b.depth-y)
+    } else if code>=FRAC_MARK {
+        let last=b.items.pop() ?? { return false }
+        let .Rule { x,width,.. }=last else { return false }
+        let h=measure_em(code-FRAC_MARK)*em
+        if h>0.0 { b.items.push(.Rule { x,width,y:b.axis-h/2.0,height:h }) }
+        else if !b.item_colors.is_empty() { let _=b.item_colors.pop() ?? { return false } }
+    } else if code==LAP_LEFT || code==LAP_RIGHT || code==LAP_CENTER {
+        let x=if code==LAP_LEFT { -b.width } else if code==LAP_CENTER { -b.width/2.0 } else { 0.0 }
+        shift_items(mut b,x,0.0)
+        b.width=0.0
+    } else if code==SMASH {
+        b.height=0.0
+        b.depth=0.0
+    } else if code==MATH_STRIKE {
+        b.items.push(.Rule { x:0.0,y:b.axis-t/2.0,width:b.width,height:t })
+    } else if code==ANGLE {
+        b.height+=0.15*em
+        b.width+=0.17*em
+        b.items.push(.Rule { x:0.0,y:b.height-t,width:b.width,height:t })
+        b.items.push(.Rule { x:b.width-t,y:0.0,width:t,height:b.height })
+    } else if code==PHASE {
+        let dx=0.55f32*em
+        shift_items(mut b,dx,0.0)
+        b.width+=dx
+        b.depth+=0.1*em
+        b.items.push(.Rule { x:0.0,y:-b.depth,width:b.width,height:t })
+        b.items.push(.Line { x0:0.0,y0:-b.depth,x1:dx*0.8,y1:b.height,thickness:t })
+    }
+    true
+}

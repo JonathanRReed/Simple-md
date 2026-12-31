@@ -1,7 +1,7 @@
 namespace page
 
 // Signed decimal lengths only. Approximate to the nearest math unit.
-priv fn horizontal_space(raw:str,size:f32) -> Option<str> {
+priv fn length_em(raw:str,size:f32) -> Option<f32> {
     let negative=raw.starts_with("-")
     let raw=if negative || raw.starts_with("+") { raw[1..raw.len()].clone() } else { raw.clone() }
     if raw.len()<3 || raw.len()>16 { return .None }
@@ -26,7 +26,13 @@ priv fn horizontal_space(raw:str,size:f32) -> Option<str> {
     }
     let em=value/divisor*scale/size
     if !digits || !std.f32.is_finite(em) || em>20.0 { return .None }
-    let mu=std.f32.round(em*18.0).to_u64()
+    .Some(if negative { -em } else { em })
+}
+
+priv fn horizontal_space(raw:str,size:f32) -> Option<str> {
+    let em=length_em(raw,size) ?? { return .None }
+    let negative=em<0.0
+    let mu=std.f32.round(std.f32.abs(em)*18.0).to_u64()
     // Even a zero gap must separate neighboring control words.
     if mu==0 { return .Some(" ") }
     if negative {
@@ -67,7 +73,7 @@ priv fn accented(mark:u8,letter:u8) -> Option<str> {
         126=>("AINOUainou","ÃĨÑÕŨãĩñõũ")
         61=>("AEIOUaeiou","ĀĒĪŌŪāēīōū")
         117=>("AGUagu","ĂĞŬăğŭ")
-        46=>("CEGIZcegz","ĊĖĠİŻċėġż")
+        46=>("ACEGIZacegz","ȦĊĖĠİŻȧċėġż")
         114=>("AUau","ÅŮåů")
         72=>("OUou","ŐŰőű")
         118=>("CDELNRSTZcdelnrstz","ČĎĚĽŇŘŠŤŽčďěľňřšťž")
@@ -120,7 +126,7 @@ priv fn text_symbol(cmd:str) -> str {
         "\\S"=>"§", "\\P"=>"¶", "\\textdagger" | "\\dag"=>"†", "\\textdaggerdbl" | "\\ddag"=>"‡"
         "\\textdollar"=>"$$", "\\textunderscore"=>"_", "\\textbraceleft"=>"{", "\\textbraceright"=>"}"
         "\\textless"=>"<", "\\textgreater"=>">", "\\textbar"=>"|", "\\textbardbl"=>"‖"
-        "\\textasciicircum"=>"^", "\\textbackslash"=>"\\", "\\textellipsis" | "\\ldots"=>"…"
+        "\\textasciitilde"=>"˜", "\\textasciicircum"=>"^", "\\textbackslash"=>"\\", "\\textellipsis" | "\\ldots"=>"…"
         "\\textendash"=>"–", "\\textemdash"=>"—", "\\textquoteleft" | "\\lq"=>"‘", "\\textquoteright" | "\\rq"=>"’"
         "\\textquotedblleft"=>"“", "\\textquotedblright"=>"”", "\\textdegree" | "\\degree"=>"°"
         "\\textregistered" | "\\circledR"=>"®", "\\copyright" | "\\textcopyright"=>"©"
@@ -132,7 +138,7 @@ priv fn text_symbol(cmd:str) -> str {
 
 // Split literal runs only around a style, spacing command or inner formula.
 // Check the original command before the package can strip a backslash.
-priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,style:math.tex.MathAlphabet) -> Option<str> {
+priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,display:bool,style:math.tex.MathAlphabet) -> Option<str> {
     if depth>=6 || !raw.starts_with("{") || !raw.ends_with("}") { return .None }
     let data=std.bytes.of_str(raw)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
@@ -156,7 +162,7 @@ priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,style:math.tex.MathA
                 i+=1
             }
             if i+1>=raw.len() || raw[a..i].trim()=="" { return .None }
-            let inner=notation(raw[a..i],size,exported,depth+1) ?? { return .None }
+            let inner=notation(raw[a..i],size,exported,depth+1,display) ?? { return .None }
             out.push("{$inner}")
             i+=1
         } else {
@@ -168,7 +174,7 @@ priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,style:math.tex.MathA
                 formula_text_run(mut out,literal,style)
                 literal=""
                 let content=formula_group(raw,data,mut lex) ?? { return .None }
-                let inner=mixed_text("{$content}",size,exported,depth+1,font) ?? { return .None }
+                let inner=mixed_text("{$content}",size,exported,depth+1,display,font) ?? { return .None }
                 out.push(inner)
                 i=lex.pos
             } else if cmd=="\\," || cmd=="\\:" || cmd=="\\;" || cmd=="\\!" {
@@ -183,7 +189,15 @@ priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,style:math.tex.MathA
                     while i<raw.len() && raw.byte(i)<=32 { i+=1 }
                 }
                 let symbol=text_symbol(cmd)
-                if symbol!="" { literal.push(symbol) }
+                if cmd=="\\textcircled" {
+                    let value=formula_group(raw,data,mut lex) ?? { return .None }
+                    if value.len()!=1 { return .None }
+                    let c=value.byte(0).to_u32()
+                    let circle=if c>=65 && c<=90 { 0x24B6+c-65 } else if c>=97 && c<=122 { 0x24D0+c-97 }
+                        else if c>=49 && c<=57 { 0x2460+c-49 } else if c==48 { 0x24EAu32 } else { return .None }
+                    literal.push_char(std.text.Char(circle))
+                    i=lex.pos
+                } else if symbol!="" { literal.push(symbol) }
                 else if cmd.len()!=2 { return .None }
                 else {
                     match mark {
@@ -218,17 +232,18 @@ priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,style:math.tex.MathA
 // Leave literal text alone. Unknown commands must reach the parser.
 // The font's prime already sits high at full size, so the page keeps it as written.
 // An exported formula says that it is a superscript.
-fn formula_notation(s:str,size:f32,exported:bool) -> Option<str> {
-    notation(s,size,exported,0)
+fn formula_notation(s:str,size:f32,exported:bool,display:bool=false) -> Option<str> {
+    notation(s,size,exported,0,display)
 }
 
-priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
+priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<str> {
     let data=std.bytes.of_str(s)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
     let out=""
     let starts:Vec<u64>=[]
+    let scopes:Vec<u64>=[]
     let over=0u64
-    let fraction=false
+    let suffix=""
     let rows=false
     let envs:Vec<FormulaEnv>=[]
     let at=0u64
@@ -237,6 +252,12 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
         let a=t.offset.to_u64()
         out.push(s[at..a])
         let word=s[a..lex.pos].clone()
+        if t.kind is .RBrace | .Amp | .DoubleBackslash || word=="\\end" {
+            while !scopes.is_empty() && scopes[scopes.len()-1]==starts.len() {
+                let _=scopes.pop() ?? { return .None }
+                out.push("}")
+            }
+        }
         let env=!envs.is_empty()
         if env {
             let i=envs.len()-1
@@ -260,11 +281,12 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
                 starts.push(out.len()+1)
             }
             .RBrace=>{
-                if over>0 && starts.len()==over { word="}}"; over=0 }
+                if over>0 && starts.len()+1==over { word="}$suffix}"; over=0 }
                 let _=starts.pop() ?? { return .None }
             }
             .DoubleBackslash=>if starts.is_empty() && !env { rows=true }
             .Char { codepoint:c }=>{
+                if c>=FORMULA_MARK && c<FORMULA_MARK+65534 { return .None }
                 if (std.text.is_ascii_alpha(s.byte(a)) || (c>=0x3b1 && c<=0x3c9)) && lex.pos<s.len() && s.byte(lex.pos)==0xcc {
                     let mark=math.tex.decode_utf8_at(data,lex.pos,s.len()) ?? { return .None }
                     let cmd=match mark.codepoint { 0x304=>"bar",0x307=>"dot",0x302=>"hat",_=>"" }
@@ -320,13 +342,8 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
                     }
                 }
                 "\\kern" | "\\mkern" | "\\hskip" | "\\mskip"=>{
-                    while lex.pos<s.len() && s.byte(lex.pos)<=32 { lex.pos+=1 }
-                    let start=lex.pos
-                    if start<s.len() && (s.byte(start)==45 || s.byte(start)==43) { lex.pos+=1 }
-                    while lex.pos<s.len() && (s.byte(lex.pos)==46 || std.text.is_ascii_digit(s.byte(lex.pos))) { lex.pos+=1 }
-                    if lex.pos+2>s.len() || s.byte(lex.pos)>=128 || s.byte(lex.pos+1)>=128 { return .None }
-                    lex.pos+=2
-                    word=horizontal_space(s[start..lex.pos],size) ?? { return .None }
+                    let dim=bare_length(s,mut lex) ?? { return .None }
+                    word=horizontal_space(dim,size) ?? { return .None }
                 }
                 "\\newline"=>{ word="\\\\"; if !env { rows=true } }
                 "\\enskip"=>word="\\enspace "
@@ -344,7 +361,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
                 "\\bra" | "\\ket" | "\\braket" | "\\Bra" | "\\Ket" | "\\Braket" | "\\set" | "\\Set"=>{
                     if depth>=6 { return .None }
                     let body=formula_group(s,data,mut lex) ?? { return .None }
-                    let inner=notation(body,size,exported,depth+1) ?? { return .None }
+                    let inner=notation(body,size,exported,depth+1,display) ?? { return .None }
                     word=match word {
                         "\\bra"=>"{\\langle $inner|}"
                         "\\ket"=>"{|$inner\\rangle}"
@@ -377,15 +394,146 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
                         }
                     }
                 }
-                "\\over" | "\\choose"=>{
-                    // Only the unambiguous {numerator \over denominator} form.
-                    if starts.is_empty() || fraction || env { return .None }
-                    fraction=true
-                    over=starts.len()
-                    let left=starts[over-1]
+                "\\over" | "\\choose" | "\\atop" | "\\brace" | "\\brack" | "\\above"=>{
+                    if over!=0 || env { return .None }
+                    over=starts.len()+1
+                    let left=if starts.is_empty() { 0u64 } else { starts[starts.len()-1] }
                     let cmd=if word=="\\choose" { "\\binom" } else { "\\frac" }
+                    suffix=""
+                    if word!="\\over" && word!="\\choose" {
+                        let rule=if word=="\\above" {
+                            let dim=bare_length(s,mut lex) ?? { return .None }
+                            length_em(dim,size) ?? { return .None }
+                        } else { 0.0f32 }
+                        if rule<0.0 { return .None }
+                        cmd="${formula_marker(FRAC_MARK+units(rule))}\\frac"
+                        if word=="\\brace" { cmd="\\left\\{$cmd"; suffix="\\right\\}" }
+                        if word=="\\brack" { cmd="\\left[$cmd"; suffix="\\right]" }
+                    }
                     out="${out[0..left]}$cmd{${out[left..out.len()]}"
                     word="}{"
+                }
+                "\\genfrac"=>{
+                    if depth>=6 { return .None }
+                    let left=formula_group(s,data,mut lex) ?? { return .None }
+                    let right=formula_group(s,data,mut lex) ?? { return .None }
+                    let line=formula_group(s,data,mut lex) ?? { return .None }
+                    let style=formula_group(s,data,mut lex) ?? { return .None }
+                    let a=formula_group(s,data,mut lex) ?? { return .None }
+                    let b=formula_group(s,data,mut lex) ?? { return .None }
+                    let top=notation(a,size,exported,depth+1,false) ?? { return .None }
+                    let bottom=notation(b,size,exported,depth+1,false) ?? { return .None }
+                    let cmd=match style {
+                        ""=>"", "0"=>"\\displaystyle ", "1"=>"\\textstyle ", "2"=>"\\scriptstyle ", "3"=>"\\scriptscriptstyle "
+                        _=>return .None
+                    }
+                    let frac="\\frac{$top}{$bottom}"
+                    if line!="" {
+                        let em=length_em(line,size) ?? { return .None }
+                        if em<0.0 { return .None }
+                        frac="${formula_marker(FRAC_MARK+units(em))}$frac"
+                    }
+                    if left!="" || right!="" {
+                        let l=if left=="" { "." } else { left.clone() }
+                        let r=if right=="" { "." } else { right.clone() }
+                        frac="\\left$l $frac\\right$r"
+                    }
+                    word="{$cmd$frac}"
+                }
+                "\\mathchoice" | "\\TextOrMath"=>{
+                    if depth>=6 { return .None }
+                    let choice=if word=="\\TextOrMath" || !display { 1u64 } else { 0u64 }
+                    let n=if word=="\\TextOrMath" { 2u64 } else { 4u64 }
+                    for i in 0..n {
+                        let part=formula_group(s,data,mut lex) ?? { return .None }
+                        if i==choice {
+                            let inner=notation(part,size,exported,depth+1,display) ?? { return .None }
+                            word="{$inner}"
+                        }
+                    }
+                }
+                "\\mathllap" | "\\llap"=>word=formula_marker(LAP_LEFT)
+                "\\mathrlap" | "\\rlap"=>word=formula_marker(LAP_RIGHT)
+                "\\mathclap" | "\\clap"=>word=formula_marker(LAP_CENTER)
+                "\\smash"=>word=formula_marker(SMASH)
+                "\\vcenter"=>word=formula_marker(CENTERED)
+                "\\angl"=>word=formula_marker(ANGLE)
+                "\\angln"=>word="${formula_marker(ANGLE)}{n}"
+                "\\phase"=>word=formula_marker(PHASE)
+                "\\sout" | "\\colorbox" | "\\fcolorbox" | "\\raisebox"=>{
+                    let frame=word=="\\fcolorbox"
+                    let edge=if frame { formula_group(s,data,mut lex) ?? { return .None } } else { "" }
+                    let param=if word!="\\sout" { formula_group(s,data,mut lex) ?? { return .None } } else { "" }
+                    if edge.contains("\\") || param.contains("\\") { return .None }
+                    let body=formula_group(s,data,mut lex) ?? { return .None }
+                    let label=mixed_text("{$body}",size,exported,depth,display,.Roman) ?? { return .None }
+                    if word=="\\sout" { word="${formula_marker(MATH_STRIKE)}$label" }
+                    else if word=="\\raisebox" {
+                        let em=length_em(param,size) ?? { return .None }
+                        word="${formula_marker(LIFT_MARK+units(em+32.0))}$label"
+                    } else if frame {
+                        word="${formula_marker(FRAME)}\\textcolor{$param}{\\textcolor{$edge}$label}"
+                    } else {
+                        word="${formula_marker(BACKGROUND)}\\textcolor{$param}$label"
+                    }
+                }
+                "\\rule"=>{
+                    let width=formula_group(s,data,mut lex) ?? { return .None }
+                    let height=formula_group(s,data,mut lex) ?? { return .None }
+                    let em=length_em(height,size) ?? { return .None }
+                    if em<=0.0 || width.starts_with("-") { return .None }
+                    let space=horizontal_space(width,size) ?? { return .None }
+                    word="${formula_marker(RULE_MARK+units(em))}{$space}"
+                }
+                "\\pod"=>{
+                    if depth>=6 { return .None }
+                    let body=formula_group(s,data,mut lex) ?? { return .None }
+                    let inner=notation(body,size,exported,depth+1,display) ?? { return .None }
+                    word="\\quad ($inner)"
+                }
+                "\\tmspace"=>{
+                    let sign=formula_group(s,data,mut lex) ?? { return .None }
+                    let dim=formula_group(s,data,mut lex) ?? { return .None }
+                    let _=formula_group(s,data,mut lex) ?? { return .None }
+                    if sign!="+" && sign!="-" { return .None }
+                    word=horizontal_space("$sign$dim",size) ?? { return .None }
+                }
+                "\\verb"=>{
+                    if lex.pos>=s.len() || s.byte(lex.pos)>=128 { return .None }
+                    let delim=s.byte(lex.pos)
+                    lex.pos+=1
+                    let start=lex.pos
+                    while lex.pos<s.len() && s.byte(lex.pos)!=delim { lex.pos+=1 }
+                    if lex.pos>=s.len() { return .None }
+                    word=""
+                    formula_text_run(mut word,s[start..lex.pos],.Monospace)
+                    lex.pos+=1
+                }
+                "\\char"=>{
+                    let start=lex.pos
+                    let c=0u32
+                    while lex.pos<s.len() && std.text.is_ascii_digit(s.byte(lex.pos)) {
+                        c=c*10+(s.byte(lex.pos)-48).to_u32()
+                        if c>0x10FFFF { return .None }
+                        lex.pos+=1
+                    }
+                    if start==lex.pos || c<32 || (c>=0xD800 && c<=0xDFFF) { return .None }
+                    let literal=""
+                    literal.push_char(std.text.Char(c))
+                    word=""
+                    formula_text_run(mut word,literal,.Roman)
+                }
+                "\\bgroup"=>{ starts.push(out.len()+1); word="{" }
+                "\\egroup"=>{ let _=starts.pop() ?? { return .None }; word="}" }
+                "\\mathsfit"=>{
+                    let body=formula_group(s,data,mut lex) ?? { return .None }
+                    word="{"
+                    for c in std.bytes.of_str(body) {
+                        if !std.text.is_ascii_alpha(c) { return .None }
+                        let start=if c>=97 { 0x1D622u32-97 } else { 0x1D608u32-65 }
+                        word.push_char(std.text.Char(start+c.to_u32()))
+                    }
+                    word.push("}")
                 }
                 "\\text" | "\\mbox" | "\\hbox" | "\\textrm" | "\\textit" | "\\textbf" | "\\texttt" |
                 "\\textsf" | "\\textnormal" | "\\textup" | "\\textmd" | "\\emph"=>{
@@ -395,7 +543,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
                     let _=math.tex.lex_text_group(data,mut lex,mut text) ?? { return .None }
                     let raw=s[start..lex.pos].trim()
                     if raw.contains("\\") || raw.contains("$$") {
-                        word=mixed_text(raw,size,exported,depth,style) ?? { return .None }
+                        word=mixed_text(raw,size,exported,depth,display,style) ?? { return .None }
                     } else {
                         word=""
                         formula_text_run(mut word,text,style)
@@ -408,7 +556,25 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
                     if word=="\\hspace" { word=horizontal_space(text,size) ?? { return .None } }
                     else { word=s[a..lex.pos].clone() }
                 }
-                _=>{}
+                "\\rm" | "\\it" | "\\bf" | "\\tt" | "\\cal" | "\\sf"=>{
+                    let name=match word { "\\rm"=>"mathrm", "\\it"=>"mathit", "\\bf"=>"mathbf", "\\tt"=>"mathtt", "\\cal"=>"mathcal", _=>"mathsf" }
+                    word="\\$name{"
+                    scopes.push(starts.len())
+                }
+                _=>{
+                    if formula_size(word) is .Some(index) {
+                        word="${formula_marker(SIZE_MARK+index)}{"
+                        scopes.push(starts.len())
+                    } else if formula_class(word)!=0 {
+                        word=formula_marker(formula_class(word))
+                    } else if arrow_code(word)!=0 {
+                        word="${formula_marker(ARROW_MARK+arrow_code(word))}\\xrightarrow"
+                    } else if accent_code(word)!=0 {
+                        word=formula_marker(accent_code(word),word.starts_with("\\under") || word=="\\utilde")
+                    } else {
+                        word=formula_alias(word)
+                    }
+                }
             }
             _=>{}
         }
@@ -416,8 +582,20 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64) -> Option<str> {
         if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
         at=lex.pos
     }
+    out.push("}".repeat(scopes.len()))
+    if over==1 { out.push("}$suffix"); over=0 }
     if over!=0 || !starts.is_empty() { return .None }
     if !envs.is_empty() { return .None }
     if rows { return .Some("\\begin{gathered}$out\n\\end{gathered}") }
     .Some(move out)
+}
+
+priv fn bare_length(s:str,mut lex:math.tex.Lexer) -> Option<str> {
+    while lex.pos<s.len() && s.byte(lex.pos)<=32 { lex.pos+=1 }
+    let start=lex.pos
+    if start<s.len() && (s.byte(start)==45 || s.byte(start)==43) { lex.pos+=1 }
+    while lex.pos<s.len() && (s.byte(lex.pos)==46 || std.text.is_ascii_digit(s.byte(lex.pos))) { lex.pos+=1 }
+    if lex.pos+2>s.len() || s.byte(lex.pos)>=128 || s.byte(lex.pos+1)>=128 { return .None }
+    lex.pos+=2
+    .Some(s[start..lex.pos].clone())
 }

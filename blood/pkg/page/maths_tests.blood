@@ -213,3 +213,50 @@ test "math.text styles, operators, bras and sets retain the words and spacing" {
         assert mathml(bad,true)==""
     }
 }
+
+test "math.symbol classes, arrows and colors survive nested scripts" {
+    for (raw,mark) in [("x\\coloneqq y","<mo>≔</mo>"),("A\\twoheadrightarrow B","<mo>↠</mo>"),
+        ("a\\boxplus b","<mo>⊞</mo>"),("\\mathrel{R}","<mo"),("\\Z","ℤ"),
+        ("\\red{a+\\blue{b}}","color:rgb"),("\\varGamma","𝛤"),("\\lparen x\\rparen","<mo>(</mo>")] {
+        assert mathml(raw,false).contains(mark)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+}
+
+test "math.extra arrow heads carry labels, accents and sizing stay scoped" {
+    for (raw,mark) in [("a\\xRightarrow[k]{n}b","⇒"),("a\\xleftrightarrow{ab}b","↔"),
+        ("\\overrightarrow{AB}","→"),("\\underleftarrow{x}","<munder>"),
+        ("\\dddot{x}","⃛"),("{\\Large x}y","mathsize"),("\\fbox{abc}","border:"),
+        ("\\genfrac{(}{)}{0pt}{}{a}{b}","linethickness")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        assert mathml(raw,true).contains(mark)
+    }
+}
+
+test "math.stacked fractions, scoped choices and literal labels" {
+    for (raw,mark) in [("{a\\atop b}","linethickness=\"0"),("{n\\brace k}","{</mo>"),
+        ("{n\\brack k}","]</mo>"),("{a\\above 1pt b}","linethickness="),
+        ("\\genfrac{[}{]}{0pt}{0}{n}{k}","<mfrac"),("\\mathchoice{a}{b}{c}{d}","𝑎"),
+        ("\\TextOrMath{abc}{x}","𝑥"),("\\verb|a_b|","𝚊"),("\\text{\\textcircled{a}}","ⓐ"),
+        ("\\bgroup x\\egroup","𝑥"),("\\char65","A"),("a\\tmspace{+}{3mu}{.1em}b","<mspace")] {
+        assert mathml(raw,true).contains(mark)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert mathml("\\mathchoice{a}{b}{c}{d}",false).contains("𝑏")
+    for bad in ["\\verb|oops","\\genfrac{(}{)}{999em}{}{a}{b}","\\char99999999999999999","\\char55296",
+                "\\mathchoice{a}{b}","\\text{\\textcircled{ab}}","\\bgroup x"] {
+        assert mathml(bad,true)==""
+    }
+}
+
+test "math.annotations occupy their own space and keep the content" {
+    for (raw,mark) in [("a\\mathclap{x}b","width=\"0"),("\\sout{old}","horizontalstrike"),
+        ("\\smash{x}","height=\"0"),("a\\vcenter{x}","vertical-align"),("a\\raisebox{2pt}{x}","voffset"),
+        ("\\colorbox{blue}{test}","background-color:"),("\\fcolorbox{red}{blue}{test}","border:"),
+        ("a\\rule{1em}{2pt}b","mathbackground"),("\\angl{x}","actuarial"),("\\phase{x}","phasorangle")] {
+        assert mathml(raw,true).contains(mark)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert mathml("\\colorbox{url(foo)}{x}",true)==""
+    assert mathml("\\raisebox{500in}{x}",true)==""
+}

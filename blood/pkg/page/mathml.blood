@@ -69,6 +69,17 @@ priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.
     .Some(fence_math(a,out,b))
 }
 
+priv fn math_arrow(doc:math.tex.MathDoc,above:math.tex.NodeId,below:Option<math.tex.NodeId>,mark:str,next:u64) -> Option<str> {
+    let out=""
+    let arrow="<mo stretchy=\"true\" minsize=\"1.75em\">$mark</mo>"
+    let top=math_node(doc,above,next) ?? { return .None }
+    if below is .Some(id) {
+        let bottom=math_node(doc,id,next) ?? { return .None }
+        out.push("<munderover>$arrow$bottom$top</munderover>")
+    } else { out.push("<mover>$arrow$top</mover>") }
+    .Some(move out)
+}
+
 priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool=false) -> Option<str> {
     if depth>128 { return .None }
     let next=depth+1
@@ -145,10 +156,47 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
             out.push("<mrow style=\"border:1px solid currentColor;padding:0.2em\">$a</mrow>")
         }
         .Stack { base,annotation,position,.. } => {
+            let mark=marked(doc,annotation)
+            if mark>=ARROW_MARK && doc.nodes[base.raw.to_u64()] is .ExtensibleArrow { above,below,.. } {
+                return math_arrow(doc,above,below,math_char(mark-ARROW_MARK),next)
+            }
+            if mark==BACKGROUND || mark==FRAME {
+                let panel=formula_panel(doc,base,mark==FRAME) ?? { return .None }
+                let inner=math_node(doc,panel.body,next,display) ?? { return .None }
+                let c=panel.fill
+                let edge=if panel.edge is .Some(b) { ";border:1px solid rgb(${b.r},${b.g},${b.b})" } else { "" }
+                return .Some("<mrow style=\"padding:0.3em;background-color:rgb(${c.r},${c.g},${c.b})$edge\">$inner</mrow>")
+            }
             let a=math_node(doc,base,next,display) ?? { return .None }
-            let b=math_node(doc,annotation,next) ?? { return .None }
             let tag=if position==.Over { "mover" } else { "munder" }
-            out.push("<$tag>$a$b</$tag>")
+            if mark>=RULE_MARK {
+                let h=measure_em(mark-RULE_MARK)
+                out="<mpadded height=\"${h}em\" mathbackground=\"currentColor\">$a</mpadded>"
+            } else if mark>=LIFT_MARK {
+                out="<mpadded voffset=\"${lift_by(mark)}em\">$a</mpadded>"
+            } else if mark>=FRAC_MARK {
+                let h=measure_em(mark-FRAC_MARK)
+                if !a.starts_with("<mfrac>") { return .None }
+                out="<mfrac linethickness=\"${h}em\">${a[7..a.len()]}"
+            } else if mark==LAP_LEFT || mark==LAP_RIGHT || mark==LAP_CENTER {
+                let offset=if mark==LAP_LEFT { "-1width" } else if mark==LAP_CENTER { "-0.5width" } else { "0" }
+                out="<mpadded width=\"0\" lspace=\"$offset\">$a</mpadded>"
+            } else if mark==SMASH {
+                out="<mpadded height=\"0\" depth=\"0\">$a</mpadded>"
+            } else if mark==CENTERED {
+                out="<mrow style=\"vertical-align:middle\">$a</mrow>"
+            } else if mark==ANGLE || mark==PHASE || mark==MATH_STRIKE {
+                let name=if mark==ANGLE { "actuarial" } else if mark==PHASE { "phasorangle" } else { "horizontalstrike" }
+                out="<menclose notation=\"$name\">$a</menclose>"
+            } else if mark>=SIZE_MARK && mark<SIZE_MARK+11 {
+                let factor=SIZES[(mark-SIZE_MARK).to_u64()]
+                out.push("<mstyle mathsize=\"${factor}em\">$a</mstyle>")
+            } else if mark!=0 {
+                out.push("<$tag>$a<mo stretchy=\"true\">${math_char(mark)}</mo></$tag>")
+            } else {
+                let b=math_node(doc,annotation,next) ?? { return .None }
+                out.push("<$tag>$a$b</$tag>")
+            }
         }
         .Sqrt { degree,body } => {
             let a=math_node(doc,body,next,display) ?? { return .None }
@@ -167,12 +215,7 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
         }
         .ExtensibleArrow { direction,above,below } => {
             let mark=if direction==.Left { "←" } else { "→" }
-            let arrow="<mo stretchy=\"true\" minsize=\"1.75em\">$mark</mo>"
-            let top=math_node(doc,above,next) ?? { return .None }
-            if below is .Some(id) {
-                let bottom=math_node(doc,id,next) ?? { return .None }
-                out.push("<munderover>$arrow$bottom$top</munderover>")
-            } else { out.push("<mover>$arrow$top</mover>") }
+            return math_arrow(doc,above,below,mark,next)
         }
         .Middle { codepoint:c } => out.push("<mo stretchy=\"true\">${math_char(c)}</mo>")
         .Accent { body,kind } => {
@@ -211,7 +254,7 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
 }
 
 pub fn mathml(source:str,display:bool) -> str {
-    let doc=formula_document(source,19.0,0.43,true) ?? { return "" }
+    let doc=formula_document(source,19.0,0.43,true,display) ?? { return "" }
     let body=math_node(doc,doc.root,0,display) ?? { return "" }
     if body=="" { return "" }
     if doc.tag is .Some(tag) {
