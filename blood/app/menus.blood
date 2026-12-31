@@ -421,6 +421,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
 pub struct MenuState {
     panel: bool = false
     field: bool = false
+    field_history: bool = false
     diagram: bool = false
     web: bool = false
     wrap: bool = true
@@ -515,8 +516,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(ALL,if now.field || (!now.panel && now.page) { 1 } else { 0 },0)
     Mac.state(FIND_SELECTED,if now.picked { 1 } else { 0 },0)
     for tag in [CUT,PASTE] { Mac.state(tag,if now.field || (now.page && !now.panel && !now.locked && (mac || now.editing)) { 1 } else { 0 },0) }
-    Mac.state(UNDO,if now.field || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
-    Mac.state(REDO,if now.field || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
+    Mac.state(UNDO,if now.field_history || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
+    Mac.state(REDO,if now.field_history || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     Mac.state(VIEW_SOURCE,if now.inspectable && !now.panel { 1 } else { 2 },if now.inspecting { 1 } else { 0 })
     let writing=now.can_write()

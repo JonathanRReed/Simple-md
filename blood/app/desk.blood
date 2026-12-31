@@ -1429,6 +1429,8 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
     let panel=d.panes[k].panel_focus()
     state.panel=panel!=0 || (d.panes[k].editor.search && Mac.field_action(d.panes[k].host,0)!=0)
     state.field=state.panel && panel!=PICTURE && panel!=FOCUS_TABS && !d.panes[k].picker.scope_focus
+    // Only AppKit and the Blood filter fields implement text undo.
+    state.field_history=state.field && (panel!=0 || std.os.target_os()==1u8)
     state.diagram=panel==PICTURE && d.panes[k].picker.diagram_open()
     state
 }
