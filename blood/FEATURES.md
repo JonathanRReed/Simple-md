@@ -61,8 +61,8 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 110 | 316 |
-| partly | 116 | 921 |
+| works | 114 | 339 |
+| partly | 112 | 898 |
 | missing | 48 | 249 |
 | not wanted | 5 | 24 |
 
@@ -103,8 +103,8 @@ A working group has evidence for every check. A partial group names what the pro
 | Recognize GitHub math | GH 19, 22-24, 31, 33 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks math delimiters. |
 | Disambiguate footnote targets | GH 29-30 | 2 | works | "footnote targets use each document's label" in `blood/pkg/page/select_tests.blood` checks two documents and heading collisions. `blood/app/proof/reader_keys.py` jumps to the note. |
 | Preserve MDX tab views | MDX 13, 16-17 | 3 | missing |  |
-| Edit prose around components | MDX 18-19, 47, 50, 52-54 | 7 | partly | `blood/pkg/markdown/mdx_tests.blood` checks inert ranges. |
-| Render MDX text and math | MDX 20-21, 30-33, 39 | 7 | partly | `blood/app/proof/mdx_pages.py` checks text in exported pages. |
+| Edit prose around components | MDX 18-19, 47, 50, 52-54 | 7 | works | `blood/app/proof/mdx_writing.py` and `blood/app/proof/daily_mdx_repair.py` check formatting and tasks before and after repairs. `blood/app/mdx_ranges_tests.blood` and `blood/app/spelling_tests.blood` check nested ranges and spelling. |
+| Render MDX text and math | MDX 20-21, 30-33, 39 | 7 | works | `blood/app/mdx_ranges_tests.blood` checks offsets and exclusions. `blood/pkg/page/live_tests.blood` and `blood/app/proof/mdx_writing.py` check formulas, components and metadata. `blood/app/proof/daily_commands.py` checks heading links. |
 | Ignore active and unfinished markup | MDX 27-28, 43 | 3 | partly | `blood/app/proof/mdx_output.py` checks inert output. |
 | Native Find commands | FIND 27, 40 | 2 | works | `blood/app/proof/patterns` sends Command+F, Command+G and Command+Shift+G through AppKit and checks the match index. |
 | Focus and Match Case | FIND 23-24, 29 | 3 | works | `blood/app/proof/find_read.py` checks input focus while typing, Escape and the case setting after reopening. |
@@ -213,9 +213,9 @@ A working group has evidence for every check. A partial group names what the pro
 | Refresh split previews | SIDE 3-5, 8-9, 16 | 6 | missing |  |
 | Remember and reset the divider | SIDE 13-15 | 3 | works | `blood/app/proof/writing.py` checks 20 and 80 percent limits. `blood/app/proof/side-editor` reopens at 33 percent and double clicks to restore half width. |
 | Switch to plain editing for large files | LIVE 2-4, 11, 37 | 5 | missing |  |
-| Open images, links and code in Live | LIVE 5-9, 34 | 6 | partly | `blood/app/proof/writing.py` checks keyboard edits in an image, formula, fence, diagram and disclosure. Clicks reach the expected line in fences and disclosure labels. Image gestures remain open. |
+| Open images, links and code in Live | LIVE 5-9, 34 | 6 | works | `blood/app/proof/daily_image_edit.py` and `blood/app/proof/daily_images.py` check replacement and Option-click. `blood/app/proof/daily_clicks.py` and `blood/app/proof/daily_frames.py` check links, notes, drags and code positions. |
 | Click a Live table cell | LIVE 10, 19 | 2 | works | `blood/pkg/page/grid_tests.blood` clicks both headers and a blank and a filled body cell. The row stays visible. |
-| Edit live tables | LIVE 17-18, 20 | 3 | partly | `blood/app/proof/writing.py` edits a quoted table in Live Preview. References and read-only Tab need separate checks. |
+| Edit live tables | LIVE 17-18, 20 | 3 | works | `blood/app/proof/daily_widgets.py` follows a quoted table link after an edit and undo, then checks Tab with and without review lock. `blood/pkg/page/live_tests.blood` checks titles. |
 | Refresh Live after edits | LIVE 14-16, 21-22, 25-26, 35, 38 | 9 | partly | `blood/pkg/page/source_tests.blood` checks a stable caret. |
 | Style inline widgets and references | LIVE 24, 27-33, 36 | 9 | missing |  |
 | Strikethrough and inline code | FMT 4, 16-17, 53 | 4 | works | `blood/app/proof/writing.py` toggles twice, including code with embedded backticks, and checks undo. |
