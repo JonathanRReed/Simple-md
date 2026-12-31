@@ -480,13 +480,48 @@ static int ours(const char *p) {
     return !strncmp(name, "simplemd-old-", 13) || !strncmp(name, "simplemd-conflict-", 18) || !strncmp(name, ".simplemd-", 10);
 }
 
-// Whether the server says that this name has the same file now. `now` is what it has.
+void smd_pause(uint32_t ms) { usleep(ms * 1000); }
+
+// Whether this name has the same file now, 1 or 0, and -1 if the server does not say.
+// `now` is what it has. A name that was free a moment ago is still free in this computer's memory
+// for an open, but lstat asks the server again.
 static int is_there(const char *p, const struct stat *file, struct stat *now) {
-    int fd = open_on_server(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return 0;
-    int same = !fstat(fd, now) && now->st_dev == file->st_dev && now->st_ino == file->st_ino;
-    close_now(fd);
-    return same;
+    for (int i = 0; i < 10; i++) {
+        if (i) smd_pause(100);
+        if (lstat(p, now)) { if (errno == ENOENT) return 0; continue; }
+        int fd = open_on_server(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) { if (errno == ELOOP || errno == EACCES || errno == EPERM) return 0; continue; }
+        int known = !fstat(fd, now), same = known && now->st_dev == file->st_dev && now->st_ino == file->st_ino;
+        close_now(fd);
+        if (known) return same;
+    }
+    return -1;
+}
+
+static int drop(const char *p) {
+    for (int i = 0; i < 3; i++) {
+        // The second try finds nothing if only the answer to the first one got lost.
+        if (!unlink(p) || errno == ENOENT) return 0;
+        smd_pause(100);
+    }
+    return error();
+}
+
+static int publish_on_share(const char *x, const char *y);
+
+// Our own empty file goes away again. The server can still be carrying out the rename that brings the
+// note to this name, so the file steps aside first and is deleted only once it is surely the empty one.
+static void drop_empty(const char *y, const struct stat *mine) {
+    char aside[PATH_MAX];
+    struct stat now;
+    const char *slash = strrchr(y, '/');
+    int len = slash ? (int)(slash - y + 1) : 0;
+    if (snprintf(aside, sizeof aside, "%.*s.simplemd-%016llx", len, y, (unsigned long long)smd_nonce()) >= (int)sizeof aside) return;
+    int moved = !rename(y, aside);
+    int empty = is_there(aside, mine, &now);
+    if (empty == 1 && !now.st_size) { drop(aside); return; }
+    // The note, or something that somebody else has just put there.
+    if (moved || !empty) publish_on_share(aside, y);
 }
 
 // On a share RENAME_NOREPLACE looks only into this computer's memory, and the server then replaces
@@ -498,28 +533,34 @@ static int publish_on_share(const char *x, const char *y) {
     if (ours(y)) return rename(x, y) ? error() : 0;
     if (ours(x)) {
         int failed = linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? errno : 0, rc = failed ? error() : 0;
-        if (failed && is_there(y, &note, &now)) failed = 0;
-        if (!failed) return unlink(x) && unlink(x) ? error() : 0;
+        if (failed && is_there(y, &note, &now) == 1) failed = 0;
+        if (!failed) return drop(x);
         if (failed != ENOTSUP && failed != ENOSYS && failed != EPERM && failed != EINVAL) return rc;
     }
     // A share without links, or a move: the server keeps the old name of a linked note for as long as
     // it is open here. An empty file of our own takes the new name first, and only that is replaced.
+    int free_name = lstat(y, &now) && errno == ENOENT;
     int fd = open(y, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     int new = fd >= 0;
     if (new) {
         if (fstat(fd, &mine)) mine.st_ino = 0;
         close(fd);
-    } else {
-        if (errno != EEXIST) return error();
+    } else if (errno == EEXIST) {
         // The same note under a name with other capitals.
-        if (!is_there(y, &note, &now) || note.st_nlink != 1) return -4;
+        if (is_there(y, &note, &now) != 1 || note.st_nlink != 1) return -4;
+    } else {
+        // An empty file under a name that was free just now is ours, and only the answer got lost.
+        int rc = error();
+        smd_pause(100);
+        if (!free_name || lstat(y, &mine) || !S_ISREG(mine.st_mode) || mine.st_size || mine.st_nlink != 1) return rc;
+        new = 1;
     }
     if (!rename(x, y)) return 0;
     int rc = error();
     if (!new) return rc;
-    if (is_there(y, &note, &now)) return 0;
-    // Only our own empty file goes away again, and only while the note is surely still under its old name.
-    if (mine.st_ino && is_there(x, &note, &now) && is_there(y, &mine, &now) && !now.st_size) unlink(y);
+    if (is_there(y, &note, &now) == 1) return 0;
+    // Only while the note is surely still under its old name.
+    if (mine.st_ino && is_there(x, &note, &now) == 1 && is_there(y, &mine, &now) == 1 && !now.st_size) drop_empty(y, &mine);
     return rc;
 }
 
@@ -528,8 +569,10 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     if (!path(x, a, an) || !path(y, b, bn)) return -8;
     if (!op) {
         // A share that doesn't say so now is no ordinary disk: there the rename below could replace a file.
+        // lstat first: only that asks the server again for a name that was free a moment ago.
         struct statfs fs;
-        if (statfs(x, &fs)) return error();
+        struct stat st;
+        if (lstat(x, &st) || statfs(x, &fs)) return error();
         if (share_type(fs)) {
             int rc = publish_on_share(x, y);
             if (!rc) staged_drop(x);

@@ -18,6 +18,8 @@ pub shareable extern service Native {
     fn metadata(fd: i32, path: [u8], id: Identity, mut names: [u8]) -> i32 = "smd_metadata"
     fn flush(fd: i32) -> i32 = "smd_flush"
     fn publish(a: [u8], b: [u8], op: i32) -> i32 = "smd_publish"
+    /// Only for the thread that saves. The window has another one.
+    fn pause(ms: u32) = "smd_pause"
     fn remove_version(path: [u8], expected: Identity) -> i32 = "smd_remove_version"
     fn remove(path: [u8]) -> i32 = "smd_remove"
     fn sync(dir: [u8]) -> i32 = "smd_sync"
@@ -106,7 +108,16 @@ pub layer Mac: Disk needs { Native } {
     fn close(fd: i32) fails { Problem } { let _ = checked(Native.finish(fd))? }
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
         let op: i32 = match operation { .Swap => 1, .Exclusive => 0, .Link => 2 }
-        let _ = checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))?
+        let done = try checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))
+        // A note that waits for its name gets it back as soon as the drive or a virus scanner lets go.
+        let rest: u32 = if op == 0 && a.contains("/$ASIDE") { 10 } else { 0 }
+        while rest > 0 && (done is .Err(.Io) || done is .Err(.Busy) || done is .Err(.Missing)) {
+            if done is .Err(.Missing) && (stat_stamp(b) ?? "") != "" { break }
+            Native.pause(100)
+            done = try checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))
+            rest -= 1
+        }
+        let _ = done?
     }
     fn remove_version(path: str, expected: Identity) fails { Problem } {
         let _ = checked(Native.remove_version(std.bytes.of_str(path),expected))?

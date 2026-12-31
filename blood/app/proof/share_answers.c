@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -19,6 +20,10 @@
 #endif
 
 static int lose_rename, lose_link, no_links;
+// How many of the next questions about a file get no answer, or create it and lose the answer. A name that
+// was free a moment ago stays free in this computer's memory until lstat asks. A rename that comes too late.
+static int deaf, lose_create, stale, late;
+static const char *late_from, *late_to;
 static unsigned long long gone, reused;
 static int as_share(struct statfs *f, int r) {
     if (r) return r;
@@ -30,9 +35,24 @@ static int as_share(struct statfs *f, int r) {
 #endif
     return 0;
 }
-static int t_statfs(const char *p, struct statfs *f) { return as_share(f, statfs(p, f)); }
+static int t_statfs(const char *p, struct statfs *f) {
+    if (stale) { errno = ENOENT; return -1; }
+    return as_share(f, statfs(p, f));
+}
+static int t_open(const char *p, int flags, ...) {
+    va_list l;
+    va_start(l, flags);
+    int mode = flags & O_CREAT ? va_arg(l, int) : 0;
+    va_end(l);
+    if (deaf && !(flags & O_CREAT)) { deaf--; errno = EIO; return -1; }
+    int fd = open(p, flags, mode);
+    if (fd >= 0 && lose_create && flags & O_CREAT) { close(fd); errno = EIO; return -1; }
+    return fd;
+}
 static int t_fstatfs(int d, struct statfs *f) { return as_share(f, fstatfs(d, f)); }
 static int t_rename(const char *a, const char *b) {
+    if (late == 1) { late = 2; late_from = a; late_to = b; errno = EIO; return -1; }
+    if (late == 2) { late = 0; rename(late_from, late_to); }
     int r = rename(a, b);
     if (!r && lose_rename) { errno = lose_rename; return -1; }
     return r;
@@ -44,6 +64,7 @@ static int t_linkat(int a, const char *x, int b, const char *y, int f) {
     return r;
 }
 static int t_lstat(const char *p, struct stat *s) {
+    stale = 0;
     int r = lstat(p, s);
     if (!r && reused && s->st_ino == reused) s->st_ino = gone;
     return r;
@@ -56,6 +77,7 @@ static struct dirent *t_readdir(DIR *d) {
 #define statfs(a, b) t_statfs(a, b)
 #define fstatfs(a, b) t_fstatfs(a, b)
 #define rename(a, b) t_rename(a, b)
+#define open(...) t_open(__VA_ARGS__)
 #define linkat(a, b, c, d, e) t_linkat(a, b, c, d, e)
 #define lstat(a, b) t_lstat(a, b)
 #define readdir(a) t_readdir(a)
@@ -115,6 +137,24 @@ int main(int argc, char **argv) {
     // Nothing is known any more: the note is gone and only the empty file is there.
     unlink(a);
     check("a move of a note that is gone leaves no empty file", publish(a, b) == -1 && has(b, ""));
+    no_links = 0;
+    lose_link = 1;
+    deaf = 1;
+    put(c, "new words");
+    check("a finished save whose answer is lost, and the next one too", !publish(c, a) && has(a, "new words") && has(c, ""));
+    lose_link = 0;
+    unlink(a);
+    put(c, "the note, aside");
+    stale = 1;
+    check("a note aside that this computer still thinks is gone", !publish(c, a) && has(a, "the note, aside") && has(c, ""));
+    unlink(a);
+    put(c, "the note, aside");
+    no_links = lose_create = 1;
+    check("a server without links that loses the answer to the empty file", !publish(c, a) && has(a, "the note, aside") && has(c, ""));
+    lose_create = 0;
+    late = 1;
+    check("a move that the server carries out after it was given up", publish(a, b) && (has(a, "the note, aside") || has(b, "the note, aside")));
+    late = 0;
 #else
     put(a, "mine");
     Identity id;

@@ -146,9 +146,27 @@ priv fn arrive(tmp: str, path: str) -> bool needs { Disk } fails { Problem } {
     false
 }
 
+/// The start of the name that a note has while its new version takes its place. Nobody else uses it.
+priv const ASIDE: str = "simplemd-old-"
+
+/// A note that stepped aside gets its name back, whatever is in it by now. True if the name is in use
+/// again. A drive or a virus scanner can be in the way for a moment: each try waits a little, see Mac.publish.
+priv fn back(old: str, target: str) -> bool needs { Disk } {
+    for _ in 0..3 {
+        match try Disk.publish(old, target, .Exclusive) {
+            .Ok(_) => return true
+            // It never left, or it is back already and only the answer got lost.
+            .Err(.Missing) => if (try Disk.read(target, false, LIMIT)) is .Ok(_) { return true }
+            .Err(.Io) | .Err(.Busy) => ()
+            .Err(_) => return false
+        }
+    }
+    false
+}
+
 /// Only to a free name. If a newer version took it, the older one stays beside it.
 priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem } {
-    Disk.publish(old, target, .Exclusive) catch { _ => fail .Conflict(tmp.clone()) }
+    if !back(old, target) { fail .Conflict(old.clone()) }
     Disk.sync(folder(target)) catch { _ => fail .Conflict(tmp.clone()) }
     fail .Conflict(tmp.clone())
 }
@@ -158,13 +176,16 @@ priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem
 /// between leaves both versions under the names of their siblings.
 priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool) needs { Disk } fails { Problem } {
     let dir = folder(base.resolved)
-    let old = child_path(dir, "simplemd-old-${Disk.nonce()}")
+    let old = child_path(dir, "$ASIDE${Disk.nonce()}")
     Disk.publish(base.resolved, old, .Exclusive) catch { e => {
-        // It can be done all the same, with only the answer lost. Then the note gets its name back,
-        // whatever is in it by now. `old` is a name that nobody else uses.
-        for _ in 0..3 { if !((try Disk.publish(old, base.resolved, .Exclusive)) is .Err(.Io)) { break } }
-        Disk.remove(tmp)?
-        fail e
+        // It can be done all the same, with only the answer lost.
+        if back(old, base.resolved) { Disk.remove(tmp)?; fail e }
+        // Our words stay beside the note until it surely has its name.
+        match try Disk.read(old, false, LIMIT) {
+            .Ok(_) => fail .Conflict(old)
+            .Err(.Missing) => { Disk.remove(tmp)?; fail e }
+            .Err(_) => fail e
+        }
     } }
     if !matches(old, base.bytes, base.id) { put_back(old, base.resolved, tmp)? }
     // Fails if someone took the name or the disk is failing.

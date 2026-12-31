@@ -64,8 +64,9 @@ test "a share that reports two times for one note takes a save, and never over o
 
 /// The drive does the work and its answer gets lost, for one kind of step: the swap, or without one
 /// the first or the second rename. Another program can have replaced the note just before, or in step 3
-/// written into it just after.
-priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
+/// written into it just after. In step 4 the second rename isn't done. `refused`: how often the drive
+/// then has no time to give the note its name back.
+priv layer LostAnswer(step: u32, other: str, refused: std.sync.Shared<std.sync.Mutex<u64>>): Disk needs { Disk, std.sys.Fs } {
     fn track(file: File) -> i32 fails { Problem } { Disk.track(file)? }
     fn locate(fd: i32) -> str fails { Problem } { Disk.locate(fd)? }
     fn elsewhere(file: File) -> bool { Disk.elsewhere(file) }
@@ -83,7 +84,9 @@ priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
         let swap = operation is .Swap
         if swap && step != 0 { fail .Unsupported }
-        let now = if step == 0 { swap } else if step == 2 { b.ends_with("note.md") } else { a.ends_with("note.md") }
+        if a.contains("simplemd-old-") && b.ends_with("note.md") && (std.sync.Shared.with_mutex(refused) { mut n => let more = n > 0; if more { n -= 1 }; more }) { fail .Busy }
+        if step == 4 && a.contains("simplemd-conflict-") && b.ends_with("note.md") { fail .Io }
+        let now = if step == 0 { swap } else if step == 4 { false } else if step == 2 { b.ends_with("note.md") } else { a.ends_with("note.md") }
         if now && other != "" && step != 3 { std.sys.write_text(if swap { b } else { a },other) catch { _ => fail .Io } }
         Disk.publish(a,b,operation)?
         if now && step == 3 { std.sys.write_text(b,other) catch { _ => fail .Io } }
@@ -100,7 +103,7 @@ priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
 test "a drive that does the work and loses its answer loses no words" {
     if std.os.target_os() == 2u8 { return }
     provide { std.sys.Host, Native, Mac } {
-        for (step, other) in [(0u32,""),(0,"their words"),(1,""),(1,"their words"),(2,""),(3,"their words")] {
+        for (step, other, times) in [(0u32,"",0u64),(0,"their words",0),(1,"",0),(1,"",2),(1,"their words",0),(1,"their words",2),(2,"",0),(3,"their words",0),(3,"their words",2),(4,"",0),(4,"",2)] {
             let td = std.r#test.TempDir.with_prefix("answer")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
@@ -110,7 +113,9 @@ test "a drive that does the work and loses its answer loses no words" {
             defer doc.close()
             let shot = doc.snapshot()
             defer shot.close()
-            provide { LostAnswer(step,other) } {
+            let refused = std.sync.Shared.new_mutex(times)
+            defer std.sync.Shared.release_mutex(move refused)
+            provide { LostAnswer(step,other,refused) } {
                 let base = open(path)?
                 let done = try save(base,shot)
                 assert (done is .Ok(_)) == ((step == 0 || step == 2) && other == "")
@@ -119,10 +124,11 @@ test "a drive that does the work and loses its answer loses no words" {
             for entry in std.sys.Fs.list(root)? { all.push("${std.sys.Fs.read_text("$root/${entry.name}")?}|") }
             if (step == 0 || step == 2) && other == "" { assert all == "my words|" }
             // Nobody else wrote, so the note has its name and its words again.
-            else if other == "" { assert std.sys.Fs.read_text(path)? == "note words" && all == "note words|" }
+            // After the second rename our words stay beside it.
+            else if other == "" { assert std.sys.Fs.read_text(path)? == "note words" && all.contains("note words|") && all.contains("my words|") == (step == 4) }
             else { assert all.contains(other) }
             // Without a swap the name is free for a moment. It never stays that way.
-            if step == 1 || step == 3 { assert std.sys.Fs.read_text(path)? == if other == "" { "note words" } else { other } }
+            if step == 1 || step >= 3 { assert std.sys.Fs.read_text(path)? == if other == "" { "note words" } else { other } }
         }
     }
 }

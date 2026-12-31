@@ -1199,6 +1199,8 @@ static int move_exclusive_atomic(const wchar_t *x, const wchar_t *y) {
     return win_error(GetLastError());
 }
 
+void smd_pause(uint32_t ms) { Sleep(ms); }
+
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     wchar_t x[32768], y[32768];
     if (!to_wide_path(a, an, x, 32768, 0) || !to_wide_path(b, bn, y, 32768, 0)) return -8;

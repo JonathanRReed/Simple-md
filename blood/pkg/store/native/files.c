@@ -380,6 +380,7 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) { if (!op) staged_drop(x); return 0; }
     return errno == EINVAL ? -5 : error();
 }
+void smd_pause(uint32_t ms) { usleep(ms * 1000); }
 int smd_remove(const char *s, size_t n) {
     char p[PATH_MAX];
     if (!path(p,s,n)) return -8;
