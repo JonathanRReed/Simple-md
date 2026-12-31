@@ -34,7 +34,11 @@ measure() { # NAME, options for local.py
         [ $rc = 0 ] && [ "$through" != "${ROUNDS:-10}" ] && { sleep 10; continue; }
         break
     done
-    [ -f "$D/local.json" ] || { say "$name: no result"; return 1; }
+    if [ ! -f "$D/local.json" ]; then
+        # No time left, or the Mac was in use all along: nothing is wrong, the next call starts this set.
+        [ "$(left)" -gt 3 ] || return 2
+        say "$name: no result"; return 1
+    fi
     # Take out what the apps registered and added, compare, and keep the results under the name of the set.
     (cd "$here" && python3 -B local.py clean "$D"); cp "$D/local.json" "$D/$name.json"
     (cd "$here" && python3 -B - "$D" <<'P'
