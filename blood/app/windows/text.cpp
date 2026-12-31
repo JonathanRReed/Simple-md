@@ -77,7 +77,6 @@ struct Face {
     DWRITE_FONT_STYLE style;
     IDWriteTextFormat *format;
     Font metrics;
-    bool mirror;
 };
 struct Glyph {
     u32 font, glyph, rgba;
@@ -176,14 +175,15 @@ extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags
     smt_connect();
     if (!factory)
         return 0;
-    bool math = n == 4 && !memcmp(name, "math", 4);
-    bool mirror = math && (flags & 8);
-    auto family = math ? math_face().name : resolve(wide(name, n));
-    if (family.empty()) return 0;
+    if (n == 4 && !memcmp(name, "math", 4)) {
+        *out = {MathSize::make(size, flags & 8), size * .8f, size * .2f, size * .6f, size * .5f};
+        return out->id;
+    }
+    auto family = resolve(wide(name, n));
     auto style = flags & 1 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
     auto bold = DWRITE_FONT_WEIGHT(weight);
     for (auto &f : faces)
-        if (f.format && f.name == family && f.size == size && f.weight == bold && f.style == style && f.mirror == mirror) {
+        if (f.format && f.name == family && f.size == size && f.weight == bold && f.style == style) {
             *out = f.metrics;
             return out->id;
         }
@@ -206,7 +206,7 @@ extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags
         }
         sample->Release();
     }
-    faces.push_back({family, size, bold, style, format, *out, mirror});
+    faces.push_back({family, size, bold, style, format, *out});
     return out->id;
 }
 extern "C" u32 smt_math(float size) {
@@ -225,7 +225,7 @@ extern "C" u32 smt_glyphs(const Glyph *list, u64 count) {
         float box[4];
         if (!smt_glyph_boxes(g.font, g.glyph, 1, box, 4)) continue;
         f.glyphs.push_back(g);
-        auto &font = faces[g.font];
+        MathSize font(g.font);
         f.left = std::min(f.left, g.x + font.size * (font.mirror ? -box[2] : box[0]));
         f.right = std::max(f.right, g.x + font.size * (font.mirror ? -box[0] : box[2]));
         f.top = std::min(f.top, -g.y - font.size * box[3]);
@@ -472,7 +472,7 @@ struct Renderer final : IDWriteTextRenderer {
         for (const auto &g : glyphs) {
             BYTE alpha = g.rgba & 255;
             if (!alpha) continue;
-            const auto &font = faces[g.font];
+            MathSize font(g.font);
             UINT16 id = g.glyph;
             float advance = 0;
             DWRITE_GLYPH_OFFSET offset{};
