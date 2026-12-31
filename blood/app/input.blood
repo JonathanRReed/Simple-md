@@ -315,9 +315,15 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if id==std.u64.MAX-1 {
             return d.pick_event(k,papers,ui.engine.HostEvent { kind:7,mods:0,a:13,b:0,t_ns:ev.t_ns },jobs)
         }
-        if id<FIRST_CONTROL && d.panes[k].picker.kind==0 && d.panes[k].editor.client==0 {
+        if id<FIRST_CONTROL && (d.panes[k].picker.kind==0 || d.panes[k].picker.docked) && d.panes[k].editor.client==0 {
             for v in d.panes[k].page.voices() {
-                if v.id==id && v.task is .Some(start) {
+                if v.id!=id { continue }
+                if v.link is .Some((url,note)) {
+                    d.panes[k].focus_reader(false)
+                    d.panes[k].follow(mut d.office,papers,url,note)
+                    return d.follow_link(k,papers,jobs,false)
+                }
+                if d.panes[k].picker.kind==0 && v.task is .Some(start) {
                     d.panes[k].task_focus=id
                     return d.panes[k].toggle_read_task(d.office,papers,start,start)
                 }

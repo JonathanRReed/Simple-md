@@ -244,7 +244,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     note,peer=root/"Pier.md",root/"Bay.md"
     note.write_text("Boat boat boat\n")
-    peer.write_text("Shore\n")
+    peer.write_text("Shore\n\nReturn to [the pier](Pier.md)\n")
     profile=root/"profile"
     profile.mkdir()
     (profile/"config").write_text("autosave = false\n")
@@ -339,6 +339,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(names(tabs))==2 and "Edited" in tabs[0].name,names(tabs)
         key("ctrl+z")
         assert "Edited" not in tabs[0].name
+        press(tabs[1])
+        link=target("the pier")
+        assert link.getRole()==at.ROLE_LINK
+        press(link)
+        assert len(names(tabs))==2 and selected(tabs[0]) and not selected(tabs[1]),names(tabs)
+        assert target("Editor").queryText().getText(0,-1)==note.read_text()
         print("AT-SPI tab order, state, switching and keyboard focus passed")
     at.Registry.registerEventListener(on_focus,"object:state-changed:focused")
     try:

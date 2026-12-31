@@ -13,9 +13,10 @@ pub struct Voice {
     pub role: Role
     pub at: Rect
     pub label: str
-    /// 1 to 6 for headings.
+    pub link: Option<(str,u64)> = .None
     pub task: Option<u64> = .None
     pub pressed: Option<bool> = .None
+    /// 1 to 6 for headings.
     pub level: u32
 }
 
@@ -137,7 +138,10 @@ fn Page.tell(p: Page, b: Block, y: f32, mut t: Teller) needs { Shaper } {
     }
     for l in shown.links {
         if i >= 64 { break }
-        if p.box_of(b, y, l.at, l.to) is .Some(at) { t.out.push(Voice { id: name_of(b.place, 256 + i), parent: 0, role: .Link, at, label: shown.plain(l.at, l.to), level: 0 }) }
+        if p.box_of(b, y, l.at, l.to) is .Some(at) {
+            t.out.push(Voice { id: name_of(b.place, 256 + i), parent: 0, role: .Link, at,
+                label: shown.plain(l.at, l.to), link: .Some((l.url.clone(),l.note)), level: 0 })
+        }
         i += 1
     }
     for q in b.laid.pics {
