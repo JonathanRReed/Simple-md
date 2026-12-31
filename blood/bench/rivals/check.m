@@ -64,7 +64,12 @@ static void checkPictures(NSString *body) {
         assert(start <= p.frames[i].stamp && p.frames[i].stamp <= now());
     }
     assert(!p.failure && p.frames.count == 32 && !p.reads && p.bytes < MaxBytes);
+    lastPath = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     double found = firstWord(p, t0);
+    NSBitmapImageRep *saved = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:lastPath]];
+    assert(saved.pixelsWide == 800 && saved.pixelsHigh == 450);
+    assert([NSFileManager.defaultManager removeItemAtPath:lastPath error:nil]);
+    lastPath = nil;
     assert(found == p.frames[13].stamp && p.reads <= 6);
     assert([out[@"word_ms"] doubleValue] == round(found - t0));
     assert([out[@"word_step_ms"] doubleValue] == round(found - p.frames[12].stamp));
@@ -115,6 +120,12 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert(question(standinText(@"dialog", body)));
         assert(!question(body));
     }
+    char *args[] = {"app", "note.md", "-ApplePersistenceIgnoreState", "YES", NULL};
+    char *env[] = {"HOME=/test=h", NULL};
+    NSWorkspaceOpenConfiguration *config = configuration(args, env);
+    assert(config.createsNewApplicationInstance && !config.addsToRecentItems && !config.promptsUserIfNeeded);
+    assert(config.arguments.count == 2 && [config.arguments[0] isEqual:@"-ApplePersistenceIgnoreState"]);
+    assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkPictures(contents(argv[1]));
     puts("Stand-in checks passed");
 } }

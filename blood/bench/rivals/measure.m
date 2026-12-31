@@ -1,11 +1,11 @@
 // measure: starts one app with one note, measures it, closes it by its process id. One line of JSON on stdout.
 //   measure [--memory] [--picture] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
 // Without --memory: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
-// With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 8 s after the window (or after --after).
+// With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 3 s after the window (or after --after).
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
 //   Only for apps without a sandbox of their own inside: Chromium's helpers do not start in one.
-// The runner selects one reader for every app. Only stand-in tests simulate keyboard input.
+// The runner selects one reader for every app. Only typing runs post keys.
 #import <Cocoa/Cocoa.h>
 #import <Vision/Vision.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -17,6 +17,8 @@
 #include <sys/wait.h>
 
 static pid_t app;
+static NSRunningApplication *opened;
+static NSString *lastPath;
 static double t0;
 static NSMutableDictionary *out;
 static NSString *word = @"Sunflower";
@@ -95,9 +97,16 @@ static NSArray *names(NSSet *pids) {
 static void closeApp(void) {
     if (app <= 0) return;
     NSSet *pids = family(); int status;
-    kill(app, SIGTERM);
-    for (int i = 0; i < 150 && !waitpid(app, &status, WNOHANG); i++) usleep(20000);
-    if (!waitpid(app, &status, WNOHANG)) { kill(app, SIGKILL); waitpid(app, &status, 0); }
+    if (opened) {
+        // Launch Services owns this process. It isn't a child we can waitpid().
+        [opened forceTerminate];
+        for (int i = 0; i < 150 && !opened.terminated; i++)
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    } else {
+        kill(app, SIGTERM);
+        for (int i = 0; i < 150 && !waitpid(app, &status, WNOHANG); i++) usleep(20000);
+        if (!waitpid(app, &status, WNOHANG)) { kill(app, SIGKILL); waitpid(app, &status, 0); }
+    }
     usleep(200000);
     // Helpers normally leave with the app. A number can be reused, so look at the program's path again.
     NSString *root = [out[@"program"] componentsSeparatedByString:@"/Contents/"][0];
@@ -119,7 +128,8 @@ static void tell(int s) { told = 1; }
 static void check(void) {
     int status;
     if (told || getppid() == 1) finish(@"input", @"asked to stop");
-    if (waitpid(app, &status, WNOHANG) == app) { app = 0; finish(@"died", [NSString stringWithFormat:@"status %d", status]); }
+    if (opened && kill(app, 0) && errno == ESRCH) { app = 0; finish(@"died", @"document app closed"); }
+    if (!opened && waitpid(app, &status, WNOHANG) == app) { app = 0; finish(@"died", [NSString stringWithFormat:@"status %d", status]); }
 #ifdef IDLE_FILE
     if (idle() < now() - t0) finish(@"input", @"keyboard or mouse");
 #endif
@@ -151,6 +161,54 @@ static int windows(BOOL *covered) {
 }
 static void systemPrompt(void) {
     for (id w in prompts()) if (![known containsObject:w]) finish(@"dialog", @"a question from macOS itself");
+}
+
+// Give a sandboxed document app the URL and its access grant in the same open event.
+static NSWorkspaceOpenConfiguration *configuration(char **argv, char **env) {
+    NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+    config.createsNewApplicationInstance = YES;
+    config.addsToRecentItems = NO;
+    config.promptsUserIfNeeded = NO;
+    NSMutableArray *args = [NSMutableArray new];
+    for (char **p = argv + 2; *p; p++) [args addObject:@(*p)];
+    config.arguments = args;
+    NSMutableDictionary *vars = [NSMutableDictionary new];
+    for (char **p = env; *p; p++) {
+        NSString *pair = @(*p);
+        NSRange split = [pair rangeOfString:@"="];
+        if (split.location == NSNotFound) finish(@"bad environment", nil);
+        vars[[pair substringToIndex:split.location]] = [pair substringFromIndex:NSMaxRange(split)];
+    }
+    config.environment = vars;
+    return config;
+}
+static void openDocument(char **argv, char **env) {
+    NSURL *file = [NSURL fileURLWithPath:@(argv[1])];
+    NSURL *exe = [NSURL fileURLWithPath:@(argv[0])].URLByResolvingSymlinksInPath;
+    NSURL *bundle = exe.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
+    NSWorkspaceOpenConfiguration *config = configuration(argv, env);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    __block NSRunningApplication *received;
+    t0 = now();
+    [workspace openURLs:@[file] withApplicationAtURL:bundle configuration:config
+        completionHandler:^(NSRunningApplication *running, NSError *error) {
+        received = running;
+        dispatch_semaphore_signal(done);
+    }];
+    // The callback can come after the first window. Observe the process from the start.
+    while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW)) {
+        for (NSRunningApplication *r in workspace.runningApplications)
+            if ([r.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path]) { opened = r; break; }
+        if (opened) break;
+        if (told || now() - t0 > 30000) finish(@"document launch timed out", nil);
+        systemPrompt();
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+    }
+    if (!opened) opened = received;
+    if (opened.processIdentifier <= 0 || ![opened.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path])
+        finish(@"document launch failed", nil);
+    app = opened.processIdentifier;
 }
 
 // ---- reading the window's text by accessibility
@@ -303,15 +361,18 @@ int main(int argc, char **argv) { @autoreleasepool {
         else puts("unavailable");
         return 0;
     }
-    BOOL checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60; const char *log = "/dev/null", *pids = NULL;
+    BOOL document = NO, checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60, capture = 25000; const char *log = "/dev/null", *pids = NULL;
     char *env[64]; int envs = 0, i = 1;
     for (; i < argc && strcmp(argv[i], "--"); i++) {
         if (!strcmp(argv[i], "--memory")) memory = YES;
+        else if (!strcmp(argv[i], "--document")) document = YES;
         else if (!strcmp(argv[i], "--check-files")) checkFiles = YES;
         else if (!strcmp(argv[i], "--picture")) screen = YES;
         else if (!strcmp(argv[i], "--front")) front = YES;
         else if (!strcmp(argv[i], "--no-recents")) recents = NO;
         else if (i + 1 >= argc) return 2;
+        else if (!strcmp(argv[i], "--last")) lastPath = @(argv[++i]);
+        else if (!strcmp(argv[i], "--capture")) capture = atof(argv[++i]);
         else if (!strcmp(argv[i], "--after")) after = atof(argv[++i]);
         else if (!strcmp(argv[i], "--limit")) limit = atof(argv[++i]);
         else if (!strcmp(argv[i], "--word")) word = @(argv[++i]);
@@ -321,7 +382,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         else return 2;
     }
     env[envs] = NULL; argv += i + 1;
-    if (i + 1 >= argc) return 2;
+    if (i + 1 >= argc || (document && !argv[1])) return 2;
     out = [@{@"program": @(argv[0]), @"mode": memory ? @"memory" : @"word"} mutableCopy];
     if (screen && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
     if (!screen && !memory && !AXIsProcessTrusted()) finish(@"no accessibility", @"the program this runs from may not use accessibility");
@@ -342,7 +403,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     // Its own responsible program, as when Finder starts it: macOS then charges WebKit's helpers to it.
     int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
     BOOL separate = disclaim && !disclaim(&a, 1);
-    if (memory && (!separate || !dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid")))
+    if (memory && ((!document && !separate) || !dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid")))
         finish(@"helper accounting unavailable", nil);
     posix_spawn_file_actions_t f; posix_spawn_file_actions_init(&f);
     posix_spawn_file_actions_addopen(&f, 0, "/dev/null", O_RDONLY, 0);
@@ -355,8 +416,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         for (char **p = argv; *p; p++) with[n++] = *p;
         argv = with;
     }
-    t0 = now();
-    if (posix_spawn(&app, argv[0], &f, &a, argv, env)) { app = 0; finish(@"died", @"could not start"); }
+    if (document) openDocument(argv, env);
+    else {
+        t0 = now();
+        if (posix_spawn(&app, argv[0], &f, &a, argv, env)) { app = 0; finish(@"died", @"could not start"); }
+    }
     if (pids) { FILE *p = fopen(pids, "a"); if (p) { fprintf(p, "%d\n", app); fclose(p); } }
     BOOL covered = NO, handed = !front;
     AXUIElementRef ax = (memory || screen) ? NULL : AXUIElementCreateApplication(app);
@@ -375,7 +439,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (n && !blocked && screen && !memory) {
             SCWindow *window = appWindow();
             if (window) {
-                read = recordWord(window, seen, MIN(end, seen + 22000));
+                read = recordWord(window, seen, MIN(end, seen + capture));
                 break;
             }
         }
@@ -394,7 +458,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (!seen) finish(@"no window", nil);
     if (!memory) {
         if (read) {
-            rest(1000);
+
             systemPrompt();
             if (!(screen ? picture() : readable(ax))) finish(@"no word", nil);
         }
@@ -407,7 +471,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         finish(read ? @"ok" : @"no word", nil);
     }
     // Keep recognition out of the memory and CPU measurements too.
-    rest(MAX(seen, t0 + after) + 8000 - now());
+    rest(MAX(seen, t0 + after) + 3000 - now());
     systemPrompt();
     int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
     if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");

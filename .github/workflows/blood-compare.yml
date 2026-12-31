@@ -88,7 +88,16 @@ jobs:
       - name: Measure the apps
         working-directory: blood/bench/rivals
         run: python3 -B rounds.py --out "$RUNNER_TEMP/mac-$MAC_NUMBER.json"
+      - name: Save final pictures
+        if: ${{ !cancelled() && env.COMPARE_DIR != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pictures-${{ matrix.mac }}
+          path: ${{ env.COMPARE_DIR }}/pictures/*.png
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Save Mac measurements
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mac-${{ matrix.mac }}

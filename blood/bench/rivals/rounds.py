@@ -63,6 +63,13 @@ def launch(app, kind, mode, after, reader, body):
         return dict(outcome='window text unavailable')
     if reader == 'picture':
         args.append('--picture')
+    if app == 'markedit':
+        args.append('--document')
+    if mode == 'word' and reader == 'picture' and not app.startswith('standin-'):
+        pictures = Path(RUN, 'pictures')
+        pictures.mkdir(exist_ok=True)
+        duration = min(25000, max(6000, 2000 + 2*after)) if after else 25000
+        args += ['--last', str(pictures/f'{app}-{kind}.png'), '--capture', str(duration)]
     if mode == 'memory':
         args += ['--memory', '--after', str(after)]
     if app.startswith('standin-'):
