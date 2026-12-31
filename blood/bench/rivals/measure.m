@@ -198,41 +198,11 @@ static BOOL readable(AXUIElementRef ax) {
     return found;
 }
 
-// Read only this process's window. Keep the image in memory and report the
-// capture time, not the time Vision spent recognizing the text afterwards.
-static BOOL picture(double *captured) {
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    __block CGImageRef frame = NULL;
-    __block double stamp = 0;
-    CGWindowID wanted = target;
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
-        completionHandler:^(SCShareableContent *content, NSError *error) {
-        for (SCWindow *w in content.windows) {
-            if (w.windowID != wanted || w.owningApplication.processID != app) continue;
-            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
-            SCStreamConfiguration *config = [SCStreamConfiguration new];
-            config.width = w.frame.size.width * filter.pointPixelScale;
-            config.height = w.frame.size.height * filter.pointPixelScale;
-            config.showsCursor = NO;
-            config.ignoreShadowsSingleWindow = YES;
-            [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *e) {
-                stamp = now();
-                if (image) frame = CGImageRetain(image);
-                dispatch_semaphore_signal(done);
-            }];
-            return;
-        }
-        dispatch_semaphore_signal(done);
-    }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
-        finish(@"capture timeout", nil);
-    if (!frame) return NO;
-    *captured = stamp;
+static BOOL recognize(CGImageRef frame) {
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     request.recognitionLanguages = @[@"en-US"];
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame options:@{}];
-    CGImageRelease(frame);
     if (![handler performRequests:@[request] error:nil]) finish(@"recognition failed", nil);
     BOOL found = NO;
     for (VNRecognizedTextObservation *line in request.results) {
@@ -240,6 +210,87 @@ static BOOL picture(double *captured) {
         if (question(text)) finish(@"dialog", @"sign-in, licence or question");
         if (hasWord(text)) found = YES;
     }
+    return found;
+}
+
+#include "pictures.inc"
+
+// Restrict both the stream and the final check to this process's window.
+static SCWindow *appWindow(void) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block SCWindow *window;
+    CGWindowID wanted = target;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+        for (SCWindow *w in content.windows)
+            if (w.windowID == wanted && w.owningApplication.processID == app) { window = w; break; }
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
+        finish(@"capture timeout", nil);
+    return window;
+}
+
+static double recordWord(SCWindow *window, double seen, double end) {
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    CGSize size = window.frame.size;
+    double scale = MIN(filter.pointPixelScale, MIN(MaxWidth/size.width, MaxHeight/size.height));
+    config.width = MIN(MaxWidth, 2 * ceil(size.width * scale / 2));
+    config.height = MIN(MaxHeight, 2 * ceil(size.height * scale / 2));
+    config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    config.minimumFrameInterval = CMTimeMake(1, 60);
+    config.showsCursor = NO;
+    config.ignoreShadowsSingleWindow = YES;
+    config.shouldBeOpaque = YES;
+    Pictures *pictures = [Pictures new];
+    dispatch_queue_t queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
+    SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:pictures];
+    if (![stream addStreamOutput:pictures type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:nil])
+        finish(@"capture failed", nil);
+    [stream startCaptureWithCompletionHandler:^(NSError *error) { if (error) pictures.failure = @"capture failed"; }];
+    while (now() < end && !pictures.failure) { @autoreleasepool {
+        check();
+        systemPrompt();
+        BOOL covered = NO;
+        int n = windows(&covered);
+        if (n > 1) finish(@"dialog", @"more than one window");
+        if (!n || target != window.windowID) finish(@"window changed", nil);
+        if (covered) finish(@"covered window", nil);
+        usleep(50000);
+    } }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [stream stopCaptureWithCompletionHandler:^(NSError *error) {
+        if (error) pictures.failure = @"capture failed";
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
+        finish(@"capture timeout", nil);
+    dispatch_sync(queue, ^{});  // Drain callbacks before reading the pictures.
+    return firstWord(pictures, seen);
+}
+
+// Verify that the note stayed open. This picture never supplies a timing.
+static BOOL picture(void) {
+    SCWindow *window = appWindow();
+    if (!window) return NO;
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    config.width = window.frame.size.width * filter.pointPixelScale;
+    config.height = window.frame.size.height * filter.pointPixelScale;
+    config.showsCursor = NO;
+    config.ignoreShadowsSingleWindow = YES;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block CGImageRef frame = NULL;
+    [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *e) {
+        if (image) frame = CGImageRetain(image);
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
+        finish(@"capture timeout", nil);
+    if (!frame) return NO;
+    BOOL found = recognize(frame);
+    CGImageRelease(frame);
     return found;
 }
 
@@ -311,7 +362,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     AXUIElementRef ax = (memory || screen) ? NULL : AXUIElementCreateApplication(app);
     if (ax) AXUIElementSetMessagingTimeout(ax, 1);
     double end = t0 + limit * 1000, seen = 0, read = 0, before = 0;
-    while (now() < end && (!seen || ((screen || !memory) && !read))) { @autoreleasepool {
+    while (now() < end && (!seen || (!memory && !read))) { @autoreleasepool {
         check();
         if (!handed) {
             NSRunningApplication *r = [NSRunningApplication runningApplicationWithProcessIdentifier:app];
@@ -321,14 +372,12 @@ int main(int argc, char **argv) { @autoreleasepool {
         int n = windows(&blocked);
         if (n > 1) finish(@"dialog", @"more than one window");
         if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
-        if (n && !blocked && screen) {
-            double stamp = 0;
-            if (picture(&stamp)) {
-                read = stamp;
-                out[@"word_ms"] = @(round(read - t0));
-                out[@"word_step_ms"] = @(round(read - (before ?: seen)));
+        if (n && !blocked && screen && !memory) {
+            SCWindow *window = appWindow();
+            if (window) {
+                read = recordWord(window, seen, MIN(end, seen + 22000));
+                break;
             }
-            if (stamp) before = stamp;
         }
         if (n && !blocked && ax) {
             AXUIElementSetAttributeValue(ax, CFSTR("AXManualAccessibility"), kCFBooleanTrue);   // Electron; others refuse it
@@ -347,8 +396,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (read) {
             rest(1000);
             systemPrompt();
-            double stamp;
-            if (!(screen ? picture(&stamp) : readable(ax))) finish(@"no word", nil);
+            if (!(screen ? picture() : readable(ax))) finish(@"no word", nil);
         }
         int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
         NSString *ours = [[[out[@"program"] componentsSeparatedByString:@"/Contents/"][0] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
@@ -358,8 +406,8 @@ int main(int argc, char **argv) { @autoreleasepool {
         if (n > 1) finish(@"dialog", @"more than one window");
         finish(read ? @"ok" : @"no word", nil);
     }
-    if (screen && !read) finish(@"no word", nil);
-    rest(screen ? 8000 : MAX(seen, t0 + after) + 8000 - now());
+    // Keep recognition out of the memory and CPU measurements too.
+    rest(MAX(seen, t0 + after) + 8000 - now());
     systemPrompt();
     int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
     if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
@@ -383,8 +431,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     systemPrompt();
     if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
     out[@"covered"] = @(covered);
-    double stamp;
-    if (screen && !picture(&stamp)) finish(@"no word", nil);
+    if (screen && !picture()) finish(@"no word", nil);
     for (id p in c1) cpu += [c1[p] doubleValue] - [c0[p] doubleValue];
     out[@"cpu_ms_in_10s"] = @(round(cpu * 10000 / took * 10) / 10);
     finish(@"ok", nil);

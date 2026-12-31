@@ -7,7 +7,7 @@ import sys
 from lib import APPS, KINDS
 from rounds import ROUNDS
 
-METRICS = {'window_ms': 'word', 'word_ms': 'word', 'memory_mb': 'memory', 'cpu_ms_in_10s': 'memory'}
+METRICS = {'window_ms': 'word', 'word_ms': 'word', 'word_step_ms': 'word', 'memory_mb': 'memory', 'cpu_ms_in_10s': 'memory'}
 SIZES = ('download_bytes', 'installed_bytes')
 STARTUP = {
     'ours': 'SimpleMD Blood opens one local note in its reading view.',
@@ -16,8 +16,12 @@ STARTUP = {
     'vscode': 'VS Code starts its workbench with Markdown preview selected. Updates, telemetry, AI and welcome pages are off.',
 }
 READING = {
-    'picture': 'First word uses the timestamp of the first window image in which Vision reads "Sunflower".',
-    'accessibility': 'First word measures when the app exposes "Sunflower" through accessibility. The text can appear earlier or later.',
+    'picture': 'First word uses the arrival time of the first picture where Vision reads "Sunflower". '
+               'Word step starts at the previous picture or at window appearance for the first picture. '
+               'The table shows the observed gaps, which can exceed the 50 ms target.',
+    'accessibility': 'First word measures when the app exposes "Sunflower" through accessibility. '
+                     'The text can appear earlier or later. Word step starts when the previous check began, '
+                     'or when the first check began if it found the word.',
     'unavailable': 'Neither screen capture nor accessibility was available.',
 }
 # Published HTTP Content-Length. No launch or local copy of Typora.
@@ -65,6 +69,8 @@ def combine(pair):
             if any(excluded(data, kind, a) for data in pair for a in (app, 'ours')):
                 continue
             for key in (*METRICS, *SIZES):
+                if key == 'word_step_ms':  # Sampling interval, not app performance
+                    continue
                 diff = []
                 for data in pair:
                     def value(a):
@@ -79,7 +85,7 @@ def combine(pair):
 
 
 def table(result):
-    lines = ['Mac\tNote\tApp\tVersion\tDownload B\tInstalled B\tWindow ms\tFirst word ms\tMemory MiB\tCPU ms per 10 s\tExcluded']
+    lines = ['Mac\tNote\tApp\tVersion\tDownload B\tInstalled B\tWindow ms\tFirst word ms\tWord step ms\tMemory MiB\tCPU ms per 10 s\tExcluded']
     for n, data in enumerate(result['machines'], 1):
         for kind in KINDS:
             for app, stats in data['summary'][kind].items():

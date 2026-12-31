@@ -1,0 +1,103 @@
+// The stream owns the pixel buffers. Copy only the full-range brightness plane,
+// then release the buffer before the next picture. Vision runs after capture.
+@interface WordPicture : NSObject
+@property double stamp;
+@property NSData *bytes;
+@end
+@implementation WordPicture
+@end
+
+enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 1024 * 1024 };
+
+@interface Pictures : NSObject <SCStreamOutput, SCStreamDelegate>
+@property NSMutableArray<WordPicture *> *frames;
+@property size_t width, height, stride, bytes;
+@property (atomic) NSString *failure;
+@end
+
+@implementation Pictures
+- (instancetype)init {
+    if ((self = [super init])) _frames = [NSMutableArray new];
+    return self;
+}
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
+    self.failure = @"capture failed";
+}
+- (void)stream:(SCStream *)stream didOutputSampleBuffer:(CMSampleBufferRef)sample ofType:(SCStreamOutputType)type {
+    if (type == SCStreamOutputTypeScreen) [self save:sample];
+}
+- (void)save:(CMSampleBufferRef)sample {
+    double stamp = now();
+    @autoreleasepool {
+        if (self.failure || !CMSampleBufferIsValid(sample)) return;
+        NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(sample, false);
+        NSNumber *status = info.firstObject[SCStreamFrameInfoStatus];
+        if (!status || (status.integerValue != SCFrameStatusComplete && status.integerValue != SCFrameStatusStarted)) return;
+        CVPixelBufferRef buffer = CMSampleBufferGetImageBuffer(sample);
+        if (!buffer) return;
+        if (CVPixelBufferGetPixelFormatType(buffer) != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+            CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)) {
+            self.failure = @"unexpected picture format";
+            return;
+        }
+        size_t w = CVPixelBufferGetWidthOfPlane(buffer, 0), h = CVPixelBufferGetHeightOfPlane(buffer, 0);
+        size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+        if (!_frames.count) { _width = w; _height = h; _stride = stride; }
+        if (_frames.count >= MaxPictures) self.failure = @"picture count limit";
+        else if (!w || !h || w > MaxWidth || h > MaxHeight || stride < w || stride > 2*MaxWidth ||
+            w != _width || h != _height || stride != _stride) {
+            self.failure = @"unexpected picture size";
+        } else {
+            NSData *gray = [NSData dataWithBytesNoCopy:CVPixelBufferGetBaseAddressOfPlane(buffer, 0)
+                                                length:stride*h freeWhenDone:NO];
+            WordPicture *frame = [WordPicture new];
+            frame.stamp = stamp;
+            frame.bytes = [gray compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
+            if (!frame.bytes) self.failure = @"picture compression failed";
+            else if (_bytes + frame.bytes.length > MaxBytes) self.failure = @"picture memory limit";
+            else {
+                _bytes += frame.bytes.length;
+                [_frames addObject:frame];
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    }
+}
+- (BOOL)read:(NSUInteger)i {
+    @autoreleasepool {
+        NSData *gray = [_frames[i].bytes decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
+        if (gray.length != _stride * _height) finish(@"unreadable picture", nil);
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)gray);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+        CGImageRef frame = CGImageCreate(_width, _height, 8, 8, _stride, space, (CGBitmapInfo)kCGImageAlphaNone,
+                                         provider, NULL, false, kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        if (!frame) finish(@"unreadable picture", nil);
+        BOOL found = recognize(frame);
+        CGImageRelease(frame);
+        return found;
+    }
+}
+@end
+
+// The note should stay open. Require the last picture to show the word,
+// then halve the remaining interval until the two pictures are adjacent.
+static double firstWord(Pictures *pictures, double seen) {
+    NSArray<WordPicture *> *frames = pictures.frames;
+    if (pictures.failure) finish(pictures.failure, nil);
+    if (!frames.count) finish(@"no pictures", nil);
+    out[@"pictures"] = @(frames.count);
+    out[@"first_picture_ms"] = @(round(frames.firstObject.stamp - t0));
+    NSUInteger low = 0, high = frames.count - 1;
+    if (![pictures read:high]) return 0;
+    while (low < high) {
+        NSUInteger mid = low + (high - low) / 2;
+        if ([pictures read:mid]) high = mid;
+        else low = mid + 1;
+    }
+    double stamp = frames[low].stamp;
+    out[@"word_ms"] = @(round(stamp - t0));
+    out[@"word_step_ms"] = @(round(stamp - (low ? frames[low-1].stamp : seen)));
+    return stamp;
+}

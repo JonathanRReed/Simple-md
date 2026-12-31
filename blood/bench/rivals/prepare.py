@@ -21,6 +21,7 @@ SOURCES = {
 def compile_measure(idle=None):
     flags = [f'-DIDLE_FILE="{idle}"'] if idle else []
     subprocess.run(['clang', '-O2', '-fobjc-arc', *flags, '-framework', 'Cocoa', '-framework', 'IOKit',
+                    '-framework', 'CoreMedia', '-framework', 'CoreVideo',
                     '-framework', 'Vision', '-framework', 'ScreenCaptureKit', HERE+'/measure.m',
                     '-o', RUN+('/measure-test' if idle else '/measure')], check=True)
 

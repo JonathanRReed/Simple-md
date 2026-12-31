@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-tmp=$(mktemp -d)
+mkdir -p ../../build/tmp
+tmp=$(mktemp -d ../../build/tmp/standin.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 clang -fsyntax-only -fobjc-arc standin.m
-clang -fobjc-arc -mmacosx-version-min=15.0 -framework Cocoa -framework IOKit -framework Vision -framework ScreenCaptureKit check.m -o "$tmp/check"
+clang -fobjc-arc -mmacosx-version-min=15.0 -framework Cocoa -framework IOKit -framework CoreText -framework CoreMedia -framework CoreVideo -framework Vision -framework ScreenCaptureKit check.m -o "$tmp/check"
 python3 -B - "$tmp" <<'PYTHON'
 from pathlib import Path
 from lib import notes
@@ -12,4 +13,7 @@ import sys
 for name, body in notes().items():
     Path(sys.argv[1],name).write_text(body)
 PYTHON
-"$tmp/check" "$tmp/small" "$tmp/five" "$tmp/mdx"
+result=$("$tmp/check" "$tmp/small" "$tmp/five" "$tmp/mdx")
+echo "$result"
+# The measurement program also returns zero for an excluded launch.
+echo "$result" | grep -qx 'Stand-in checks passed'

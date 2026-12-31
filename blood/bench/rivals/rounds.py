@@ -135,7 +135,7 @@ def main():
 
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     # The Mac creates RUN before the build. Reserve time for the last launch and upload.
-    deadline = Path(RUN).stat().st_birthtime + 140 * 60
+    deadline = Path(RUN).stat().st_birthtime + 170 * 60
     collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial, deadline)
     args.out.write_text(json.dumps(data, indent=2))
 

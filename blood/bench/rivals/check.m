@@ -6,6 +6,92 @@
 #define HEADLESS
 #include "standin.m"
 
+// A windowless stand-in. Draw its first line into the same kind of buffer
+// that the screen stream delivers. Do not read a window or the display.
+static CMSampleBufferRef sample(NSString *text, SCFrameStatus status) {
+    CVPixelBufferRef pixel;
+    assert(!CVPixelBufferCreate(NULL, 960, 540, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, NULL, &pixel));
+    assert(!CVPixelBufferLockBaseAddress(pixel, 0));
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef c = CGBitmapContextCreate(CVPixelBufferGetBaseAddressOfPlane(pixel, 0), 960, 540, 8,
+                                           CVPixelBufferGetBytesPerRowOfPlane(pixel, 0), gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    assert(c);
+    CGContextSetGrayFillColor(c, 1, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 960, 540));
+    CGContextSetGrayFillColor(c, 0, 1);
+    CGContextSetTextPosition(c, 36, 455);
+    id font = CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"), 32, NULL));
+    NSAttributedString *line = [[NSAttributedString alloc] initWithString:text attributes:@{(id)kCTFontAttributeName:font}];
+    CTLineRef title = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)line);
+    CTLineDraw(title, c);
+    CFRelease(title);
+    CGContextRelease(c);
+    CVPixelBufferUnlockBaseAddress(pixel, 0);
+    CMVideoFormatDescriptionRef format;
+    assert(!CMVideoFormatDescriptionCreateForImageBuffer(NULL, pixel, &format));
+    CMSampleTimingInfo timing = {kCMTimeInvalid, kCMTimeZero, kCMTimeInvalid};
+    CMSampleBufferRef s;
+    assert(!CMSampleBufferCreateReadyWithImageBuffer(NULL, pixel, format, &timing, &s));
+    NSArray *info = (__bridge NSArray *)CMSampleBufferGetSampleAttachmentsArray(s, true);
+    info.firstObject[SCStreamFrameInfoStatus] = @(status);
+    CFRelease(format);
+    CVPixelBufferRelease(pixel);
+    return s;
+}
+
+@interface CountedPictures : Pictures
+@property int reads;
+@end
+@implementation CountedPictures
+- (BOOL)read:(NSUInteger)i { self.reads++; return [super read:i]; }
+@end
+
+static void checkPictures(NSString *body) {
+    NSString *heading = [[standinText(@"text", body) componentsSeparatedByString:@"\n"] firstObject];
+    CMSampleBufferRef empty = sample(standinText(@"never", body), SCFrameStatusComplete);
+    CMSampleBufferRef shown = sample(heading, SCFrameStatusComplete);
+    CMSampleBufferRef idle = sample(heading, SCFrameStatusIdle);
+    CountedPictures *p = [CountedPictures new];
+    out = [NSMutableDictionary new];
+    t0 = now();
+    [p save:idle];
+    assert(!p.frames.count);
+    for (int i = 0; i < 32; i++) {
+        usleep(20000);
+        double start = now();
+        [p save:i < 13 ? empty : shown];
+        assert(start <= p.frames[i].stamp && p.frames[i].stamp <= now());
+    }
+    assert(!p.failure && p.frames.count == 32 && !p.reads && p.bytes < MaxBytes);
+    double found = firstWord(p, t0);
+    assert(found == p.frames[13].stamp && p.reads <= 6);
+    assert([out[@"word_ms"] doubleValue] == round(found - t0));
+    assert([out[@"word_step_ms"] doubleValue] == round(found - p.frames[12].stamp));
+    printf("Stand-in: 32 pictures, %zu bytes, %d reads, word %.0f ms, step %.0f ms\n",
+           p.bytes, p.reads, found - t0, found - p.frames[12].stamp);
+    WordPicture *first = p.frames[13], *prior = p.frames[12];
+    p.frames = [NSMutableArray arrayWithObject:first];
+    assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == round(found - t0));
+    // Two widely spaced pictures must not be reported at the requested rate.
+    prior.stamp = found - 170;
+    [p.frames insertObject:prior atIndex:0];
+    assert(firstWord(p, t0) == found && [out[@"word_step_ms"] doubleValue] == 170);
+    [p.frames removeAllObjects];
+    [p save:empty];
+    assert(!firstWord(p, t0));
+    p.bytes = MaxBytes;
+    [p save:shown];
+    assert([p.failure isEqual:@"picture memory limit"] && p.frames.count == 1);
+    Pictures *full = [Pictures new];
+    for (int i = 0; i < MaxPictures; i++) [full.frames addObject:first];
+    [full save:shown];
+    assert([full.failure isEqual:@"picture count limit"] && full.frames.count == MaxPictures);
+    CFRelease(empty);
+    CFRelease(shown);
+    CFRelease(idle);
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
     assert(!question(@"Sunflower by the water"));
     assert(question(@"Sign in"));
@@ -29,5 +115,6 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert(question(standinText(@"dialog", body)));
         assert(!question(body));
     }
-    puts("Stand-in text checks passed on all three notes");
+    checkPictures(contents(argv[1]));
+    puts("Stand-in checks passed");
 } }
