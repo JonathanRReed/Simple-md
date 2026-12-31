@@ -264,7 +264,8 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     struct stat st;
     if (!path(p, s, n) || cap < 2) return -8;
     if (window_thread() && !smd_answers(s, n, 1)) return -13;
-    if ((follow ? stat(p, &st) : lstat(p, &st))) return error();
+    // A link loop on open cannot be resolved by waiting for a writer.
+    if ((follow ? stat(p, &st) : lstat(p, &st))) return follow == 1 && errno == ELOOP ? -8 : error();
     if (!S_ISREG(st.st_mode)) return -7;
     int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW);
     int fd = share_at(p) ? open_on_server(p, flags) : open_note(p, flags);
