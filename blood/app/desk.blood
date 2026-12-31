@@ -546,6 +546,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
         p.checking = n.part
         if n.problem is .Some(why) {
             if p.part && why != .Same {
+                p.set_status("",.Clear)
                 p.page.forget_all()
                 p.ready = false
                 p.identity = .None
