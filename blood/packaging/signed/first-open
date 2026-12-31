@@ -6,6 +6,8 @@ dmg=$1 pictures=$2 want=$3
 app="/Applications/SimpleMD Blood.app"
 mkdir -p "$pictures"
 bad=0
+# A question on the screen must not hold the job up.
+within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 judge() {
     local name=$1 answer=refused
     shift
@@ -20,7 +22,7 @@ spctl --status
 # The mark a browser leaves on a download. Finder's copies inherit it.
 mark="0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)"
 xattr -w com.apple.quarantine "$mark" "$dmg"
-judge Image spctl -a -vv -t open --context context:primary-signature "$dmg"
+judge Image within 60 spctl -a -vv -t open --context context:primary-signature "$dmg"
 
 volume=$(mktemp -d "$RUNNER_TEMP/volume.XXXXXXXX")
 hdiutil attach -readonly -nobrowse -mountpoint "$volume" "$dmg" || exit 1
@@ -30,26 +32,26 @@ xattr -r -w com.apple.quarantine "$mark" "$app"
 xattr -p com.apple.quarantine "$app"
 codesign -dvv "$app" 2>&1 | grep -E "Authority|TeamIdentifier|flags|Timestamp|Signature"
 xcrun stapler validate "$app"
-judge App spctl -a -vv -t exec "$app"
+judge App within 60 spctl -a -vv -t exec "$app"
 
 # Open it the way Finder does and photograph whatever the Mac shows.
 note="$RUNNER_TEMP/Ferry.md"
 printf '# Ferry\n\nThe boat leaves at noon.\n' > "$note"
-open -a "$app" "$note"
+within 30 open -a "$app" "$note"
 for i in 1 2 3 4 5 6; do
     sleep 3
-    screencapture -x "$pictures/$want-$i.png"
+    within 10 screencapture -x "$pictures/$want-$i.png"
 done
 echo "Dialogs:"
-osascript -e 'tell application "System Events" to get name of every process whose visible is true' || true
-osascript -e 'tell application "System Events" to get value of every static text of every window of process "CoreServicesUIAgent"' || true
+within 15 osascript -e 'tell application "System Events" to get name of every process whose visible is true' || true
+within 15 osascript -e 'tell application "System Events" to get value of every static text of every window of process "CoreServicesUIAgent"' || true
 echo "Running before a click:"
 pgrep -fl "Contents/MacOS/simplemd-blood" || echo none
 # A signed app still asks once whether to open something from the internet.
-osascript -e 'tell application "System Events" to click button "Open" of window 1 of process "CoreServicesUIAgent"' || true
+within 15 osascript -e 'tell application "System Events" to click button "Open" of window 1 of process "CoreServicesUIAgent"' || true
 sleep 5
-screencapture -x "$pictures/$want-after.png"
+within 10 screencapture -x "$pictures/$want-after.png"
 judge Running pgrep -fl "Contents/MacOS/simplemd-blood"
-log show --last 2m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i "simplemd\|notar\|GK evaluate" | cut -c1-240 | tail -20
-osascript -e 'quit app "SimpleMD Blood"' >/dev/null 2>&1 || true
+within 60 log show --last 2m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i "simplemd\|notar\|GK evaluate" | cut -c1-240 | tail -20
+within 15 osascript -e 'quit app "SimpleMD Blood"' >/dev/null 2>&1 || true
 exit "$bad"
