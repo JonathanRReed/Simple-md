@@ -326,11 +326,11 @@ test "save reader: Save As over an existing file, on a disk that fails or with o
 // ---- Single cases.
 
 /// The first disk steps on the note after the new version has its name fail as busy, as with a virus scanner.
-priv struct Scan { on: bool = false, placed: bool = false, left: u64 = 0 }
+priv struct Scan { on: bool = false, placed: bool = false, left: u64 = 0, all: bool = false }
 
 priv fn scanned(b: std.sync.Shared<std.sync.Mutex<Scan>>, path: str) fails { store.Problem } {
     let held = std.sync.Shared.with_mutex(b) { mut d =>
-        if d.on && d.placed && d.left > 0 && path == NOTE { d.left -= 1; true } else { false }
+        if d.on && d.placed && d.left > 0 && (path == NOTE || (d.all && beside(path))) { d.left -= 1; true } else { false }
     }
     if held { fail .Busy }
 }
@@ -368,10 +368,10 @@ priv layer HeldFile(b: std.sync.Shared<std.sync.Mutex<Scan>>): store.Disk needs 
 test "save reader: a virus scanner holds the new version for a moment and no file stays behind unnamed" {
     provide { std.sys.Host } {
         let good = true
-        for swaps in [true, false] { for left in 1u64..=12 {
+        for all in [false, true] { for swaps in [true, false] { for left in 1u64..=12 {
             let m = std.sync.Shared.new_mutex(Ram { swaps })
             defer std.sync.Shared.release_mutex(move m)
-            let b = std.sync.Shared.new_mutex(Scan { left })
+            let b = std.sync.Shared.new_mutex(Scan { left, all })
             defer std.sync.Shared.release_mutex(move b)
             std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
             provide { RamDisk(m) } { provide { HeldFile(b) } {
@@ -399,7 +399,7 @@ test "save reader: a virus scanner holds the new version for a moment and no fil
                     std.sys.Stdio.eprintln("swaps $swaps, busy $left times: told [$first] then [${s.told()}], saved ${s.saved()}, beside: ${f.replace("\n", "/")}")
                 } }
             } }
-        } }
+        } } }
         assert good
     }
 }

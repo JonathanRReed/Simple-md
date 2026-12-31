@@ -220,7 +220,7 @@ priv fn step_in(tmp: str, old: str, base: File, data: Vec<u8>, staged: Identity,
         // unless the old one also has something new.
         if synced && (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) && matches(old, base.bytes, base.id) {
             placed = true
-            Disk.remove_version(old, base.id)?
+            Disk.remove_version(old, base.id) catch { _ => fail .Conflict(old.clone()) }
             fail .Busy
         }
         if !keep { step_back(old, tmp, base, data, staged)? }
@@ -366,14 +366,15 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
     }
     exchange(base, data, stop, mut placed, keep, tmp, old) catch { e => {
         // Any step can be done with only its answer lost. So look what is really left beside the note.
-        if there(old) { fail .Conflict(old) }
-        if there(tmp) { fail .Conflict(tmp) }
+        if there(old,e) { fail .Conflict(old) }
+        if there(tmp,e) { fail .Conflict(tmp) }
         fail if e is .Conflict(_) { Problem.Conflict(base.path.clone()) } else { e }
     } }
     notice
 }
 
-priv fn there(path: str) -> bool needs { Disk } {
+/// If the disk does not tell, the step that failed with `e` knew it last.
+priv fn there(path: str, e: Problem) -> bool needs { Disk } {
     for _ in 0..3 {
         match try Disk.read(path, false, LIMIT) {
             .Ok(_) => return true
@@ -381,7 +382,7 @@ priv fn there(path: str) -> bool needs { Disk } {
             .Err(_) => ()
         }
     }
-    false
+    e == Problem.Conflict(path.clone())
 }
 
 /// The new version at `tmp` takes the place of the note. Where two files can't be swapped, the note
