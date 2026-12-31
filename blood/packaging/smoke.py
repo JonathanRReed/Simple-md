@@ -23,7 +23,10 @@ def size(paths):
     return sum({p.stat().st_ino:p.stat().st_size for p in paths if p.is_file() and not p.is_symlink()}.values())
 
 
-def check(command, archive, paths):
+def check(command, archive, paths, notices):
+    # The Windows checkout may use CRLF while the packager runs on Linux.
+    expected = Path("THIRD-PARTY.txt").read_text(encoding="utf-8")
+    assert expected and notices.read_text(encoding="utf-8") == expected, notices
     print(archive.name, "download", archive.stat().st_size, "installed", size(paths), flush=True)
     assert b"simplemd-blood " in subprocess.check_output([command, "--version"], timeout=10)
     run(command, "--window-drive", steps, "--wait", note)
@@ -53,7 +56,8 @@ def linux():
         run("desktop-file-validate", entry)
         assert "text/markdown;" in entry.read_text()
         assert (folder/"share/icons/hicolor/scalable/apps/simplemd-blood.svg").is_file()
-        check(path, archive, folder.rglob("*"))
+        base = prefix/"lib/simplemd-blood" if folder == prefix else app
+        check(path, archive, folder.rglob("*"), base/"THIRD-PARTY.txt")
         if folder == prefix: verify(path,entry)
         else: verify()
     run(prefix/"lib/simplemd-blood/uninstall")
@@ -67,7 +71,7 @@ def linux():
     assert [p for p in files if p.parent==Path("/usr/bin")]==[Path("/usr/bin/simplemd-blood")]
     assert Path("/usr/share/applications", desktop) in files
     assert Path("/usr/share/icons/hicolor/scalable/apps/simplemd-blood.svg") in files
-    check("/usr/bin/simplemd-blood", package, files)
+    check("/usr/bin/simplemd-blood", package, files, Path("/usr/share/doc/simplemd-blood/copyright"))
     verify(Path("/usr/bin/simplemd-blood"),Path("/usr/share/applications",desktop))
     run("sudo", "dpkg", "--purge", "simplemd-blood")
     verify()
@@ -96,7 +100,7 @@ def windows(verify):
     archive = build/"SimpleMD-Blood-Windows-x64.zip"
     shutil.unpack_archive(archive,root)
     portable = root/"SimpleMD Blood"
-    check(portable/"SimpleMD Blood.exe",archive,portable.rglob("*"))
+    check(portable/"SimpleMD Blood.exe",archive,portable.rglob("*"),portable/"THIRD-PARTY.txt")
     shutil.rmtree(portable)
     verify()
     setup = build/"SimpleMD-Blood-Windows-x64-Setup.exe"
@@ -113,7 +117,7 @@ def windows(verify):
             assert shortcut.is_file() and Path(value(key,"InstallLocation")[0]) == folder
             assert path()[0].split(";").count(str(folder/"bin")) == 1
             assert value(default,"ProgId") == association
-            check(folder/"bin/simplemd-blood.exe",setup,[*folder.rglob("*"),shortcut])
+            check(folder/"bin/simplemd-blood.exe",setup,[*folder.rglob("*"),shortcut],folder/"THIRD-PARTY.txt")
             verify(folder/"SimpleMD Blood.exe")
     assert not folder.exists() and not shortcut.exists() and not value(key,"InstallLocation")
     assert before == path() and value(default,"ProgId") == association
@@ -139,7 +143,7 @@ def darwin(app,verify):
         run(binary,"--install-command",root/"bin")
         command = root/"bin/simplemd-blood"
         assert command.samefile(binary)
-        check(command,archive,app.rglob("*"))
+        check(command,archive,app.rglob("*"),app/"Contents/Resources/THIRD-PARTY.txt")
         verify(True)
         command.unlink()
         assert set(command.parent.iterdir())=={root/"bin/simplemd"}

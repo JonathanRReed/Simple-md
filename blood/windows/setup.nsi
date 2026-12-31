@@ -63,6 +63,8 @@ FunctionEnd
 !macroend
 
 !macro discardStaging
+  Delete "$INSTDIR\notice.new"
+  Delete "$INSTDIR\notice.old"
   Delete "$INSTDIR\reader.new"
   Delete "$INSTDIR\bin\reader.new"
   Delete "$INSTDIR\path.new.exe"
@@ -92,6 +94,7 @@ Function recover
     ; recovery helper
     !insertmacro restore uninstall.old Uninstall.exe
     ; recovery uninstaller
+    !insertmacro restore notice.old THIRD-PARTY.txt
     ClearErrors
     WriteRegStr HKCU "${KEY}" "DisplayVersion" "$6"
     IfErrors restoreFailed
@@ -141,6 +144,9 @@ Section
   WriteUninstaller "$INSTDIR\uninstall.new.exe"
   IfErrors fail
   ; checkpoint staged-uninstaller
+  File /oname=notice.new "../THIRD-PARTY.txt"
+  IfErrors fail
+  ; checkpoint staged-notice
   StrCmp $5 "$INSTDIR" 0 first
   ReadRegStr $6 HKCU "${KEY}" "DisplayVersion"
   StrCmp $6 "" fail
@@ -153,6 +159,9 @@ Section
   ; checkpoint saved-helper
   !insertmacro backup Uninstall.exe uninstall.old
   ; checkpoint saved-uninstaller
+  ${If} ${FileExists} "$INSTDIR\THIRD-PARTY.txt"
+    !insertmacro backup THIRD-PARTY.txt notice.old
+  ${EndIf}
   ClearErrors
   WriteRegStr HKCU "${KEY}" "PreviousVersion" "$6"
   IfErrors fail
@@ -166,6 +175,8 @@ first:
   ; checkpoint helper
   !insertmacro publish uninstall.new.exe Uninstall.exe rollback
   ; checkpoint uninstaller
+  !insertmacro publish notice.new THIRD-PARTY.txt rollback
+  ; checkpoint notice
   ClearErrors
   ExecWait '"$INSTDIR\user-path.exe" add "$INSTDIR\bin"' $1
   IfErrors rollback
@@ -203,6 +214,7 @@ rollback:
     Delete "$INSTDIR\SimpleMD Blood.exe"
     Delete "$INSTDIR\Uninstall.exe"
     Delete "$INSTDIR\user-path.exe"
+    Delete "$INSTDIR\THIRD-PARTY.txt"
     Delete "$SMPROGRAMS\SimpleMD Blood.lnk"
     DeleteRegKey HKCU "${KEY}"
   ${EndIf}
@@ -250,6 +262,7 @@ Section "Uninstall"
   StrCmp $1 0 +2
     Abort "Windows could not update your Path. Try removing SimpleMD Blood again."
   Delete "$INSTDIR\user-path.exe"
+  Delete "$INSTDIR\THIRD-PARTY.txt"
   Delete "$INSTDIR\bin\simplemd-blood.exe"
   RMDir "$INSTDIR\bin"
   Delete "$SMPROGRAMS\SimpleMD Blood.lnk"

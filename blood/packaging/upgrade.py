@@ -44,6 +44,7 @@ def build():
             sp.run(["x86_64-w64-mingw32-gcc","-Os","-s","-Wall","-Werror",*args],check=True)
         cc("-municode","packaging/launch-check.c","-o",fixtures/"check.exe","-lshell32","-lole32","-luuid")
         for rev in (1,2):
+            (stage/"THIRD-PARTY.txt").write_text(f"Test notices {rev}")
             script.write_text((plain if rev==1 else injected).replace(
                 'Section "Uninstall"',f'Section "Uninstall"\n  DetailPrint "Test version {rev}"'))
             cc(f"-DREADER={rev}0","packaging/launch-check.c","-o",output/"simplemd.exe")
@@ -80,10 +81,10 @@ def exercise():
         return p.stdout.strip()
     def snapshot():
         return {f.name:f.read_bytes() for f in [folder/"SimpleMD Blood.exe",folder/"bin/simplemd-blood.exe",
-                folder/"user-path.exe",folder/"Uninstall.exe",shortcut]}
+                folder/"user-path.exe",folder/"Uninstall.exe",folder/"THIRD-PARTY.txt",shortcut]}
     def clean():
         assert {str(f.relative_to(folder).as_posix()) for f in folder.rglob("*") if f.is_file()}=={
-            "SimpleMD Blood.exe","bin/simplemd-blood.exe","user-path.exe","Uninstall.exe"}
+            "SimpleMD Blood.exe","bin/simplemd-blood.exe","user-path.exe","Uninstall.exe","THIRD-PARTY.txt"}
     def uninstall():
         run(folder/"Uninstall.exe")
         for _ in range(200):
@@ -131,6 +132,7 @@ def exercise():
         assert observed==" ".join(expected)
         run("v2.exe")
         assert run("check.exe")=="20 20 0.2.0"
+        assert (folder/"THIRD-PARTY.txt").read_text()=="Test notices 2"
         clean()
         run("v1.exe")
     uninstall()
