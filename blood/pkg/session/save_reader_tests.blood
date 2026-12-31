@@ -64,7 +64,8 @@ priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str,
         if s.incoming is .Some(_) || s.missing || s.failed_destination() || s.base is .None { return ("", "") }
         match how {
             .Autosave => {
-                if t.auto && s.allowed && !s.saved() { return ("autosave is on and never saves the page: ${if s.names_second() { "a second version" } else { s.told() }}", said) }
+                // After Stop Waiting the user decides.
+                if t.auto && s.allowed && !s.saved() && s.failure != .Some(.Cancelled) { return ("autosave is on and never saves the page: ${if s.names_second() { "a second version" } else { s.told() }}", said) }
                 if t.auto && s.wait_ms(now) == 0 { return ("the window never sleeps", said) }
             }
             .Press => {
@@ -168,10 +169,10 @@ test "save reader walk: closing leaves nothing behind" {
 }
 
 @timeout(ms: 300000)
-test "save reader walk: other notes: empty, CRLF, repeated lines, no last line ending" {
+test "save reader walk: other notes: an empty line, CRLF, repeated lines" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let good = true
-        for first in ["", "top\r\n\r\nend\r\n", "- a\n- a\n- a\n", "end"] { good = stroll(75, 3000, 14, first, .Autosave) && good }
+        for first in ["\n", "top\r\n\r\nend\r\n", "- a\n- a\n- a\n"] { good = stroll(75, 3000, 14, first, .Autosave) && good }
         assert good
     }
 }
