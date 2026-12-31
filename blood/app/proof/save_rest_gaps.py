@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "reader-idle",
         # TAB-126: palette puts open tabs first (2 tabs), then conflict banner action with "This file" hint
         "menu 36",
-        "palette-banner 2 Compare Versions",
+        "palette-banner 2 Compare Versions…",
         "key 27 0",
         # SAVE-163: disk conflict blocks close
         "menu 101",
