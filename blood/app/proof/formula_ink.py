@@ -26,16 +26,20 @@ def display(source):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     note, steps = root/"Formulas.md", root/"steps"
-    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"),
-               SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+    profile = root
+    if os.getenv("SIMPLEMD_WINE_CLI"):
+        profile = Path(subprocess.check_output(["winepath", "-w", root], text=True).strip().replace("\\", "/"))
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile/"home"),
+               SIMPLEMD_BLOOD_EDIT_ONLY=str(profile), SIMPLEMD_BLOOD_DRAW="cpu")
 
     def run(*args):
         subprocess.run([exe, *args], env=env, check=True, timeout=20)
 
-    def render(source, name, height):
+    def render(source, name, height, scroll=0):
         note.write_bytes(source.encode())
         png = root/(name+".png")
-        run("--headless-render", note, png, "--width", "760", "--height", str(height), "--theme", "light")
+        run("--headless-render", note, png, "--width", "760", "--height", str(height),
+            "--theme", "light", "--scroll", str(scroll))
         return png
 
     blocks = [cases[0]] + [display(s) for s in cases[1:]]
@@ -59,4 +63,17 @@ with tempfile.TemporaryDirectory() as tmp:
             mark = ink.crop(ink.getbbox())
             middle = mark.crop((0, mark.height//3, mark.width, 2*mark.height//3)).getbbox()
             assert middle and middle[0]+middle[2] > mark.width, (block, mark.size, middle)
+
+    # Half black over the light page. The Mac CPU painter blends in linear light.
+    with Image.open(render(display(r"\textcolor{#00000080}{M}"), "alpha", 240)) as image:
+        gray = image.convert("L")
+        contrast = gray.getpixel((0, 0)) - gray.getextrema()[0]
+        expected = 66 if sys.platform == "darwin" else 123
+        assert abs(contrast - expected) < 20, contrast
+
+    tall = display(r"\begin{matrix}" + r" \\ ".join(["M"]*32) + r"\end{matrix}")
+    for scroll in (0, 2000):
+        with Image.open(render(tall, f"matrix-{scroll}", 240, scroll)) as image:
+            middle = image.crop((image.width//3, 0, 2*image.width//3, image.height))
+            assert middle.convert("L").getextrema()[0] < 128, scroll
 print("Inline and display formulas have ink. The reflected sign points right.")

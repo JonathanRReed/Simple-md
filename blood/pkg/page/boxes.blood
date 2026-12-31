@@ -301,7 +301,8 @@ priv fn put_box(mut out: Laid, mut b: Boxed, r: Row, t: Theme) needs { Shaper } 
             if before<out.labels.len() { out.labels[before].area = r.area }
             out.marks[out.marks.len()-1].area = r.area
         }
-        for i in 0..f.texts.len() { out.labels.push(Label { text: f.texts[i], x: x + f.places[i].0, base: r.base - f.places[i].1, width: f.w, size: f.up, area: r.area, quiet: false }) }
+        let reach = std.num.max(f.up, f.down)
+        for i in 0..f.texts.len() { out.labels.push(Label { text: f.texts[i], x: x + f.places[i].0, base: r.base - f.places[i].1, width: f.w, size: reach, area: r.area, quiet: false }) }
         for m in f.rules { out.marks.push(Mark { x: m.x + x, y: m.y + r.base, area: r.area, ..m }) }
     }
 }

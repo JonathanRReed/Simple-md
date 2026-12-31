@@ -77,7 +77,6 @@ struct Face {
     DWRITE_FONT_STYLE style;
     IDWriteTextFormat *format;
     Font metrics;
-    bool mirror;
 };
 struct Glyph {
     u32 font, glyph, rgba;
@@ -160,7 +159,8 @@ static wstring choose(std::initializer_list<const wchar_t *> names) {
 }
 static wstring resolve(const wstring &name) {
     if (name == L"mono" || name == L"ui-monospace" || name == L"SF Mono" || name == L"Menlo" || name == L"Monaco") {
-        static auto mono = choose({L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New"});
+        static auto mono = choose({L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New",
+                                   L"Arial", L"Segoe UI", L"DejaVu Sans"});
         return mono;
     }
     if (name == L"serif" || name == L"ui-serif" || name == L"Charter" || name == L"New York" || name == L"Iowan Old Style") {
@@ -176,14 +176,15 @@ extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags
     smt_connect();
     if (!factory)
         return 0;
-    bool math = n == 4 && !memcmp(name, "math", 4);
-    bool mirror = math && (flags & 8);
-    auto family = math ? math_face().name : resolve(wide(name, n));
-    if (family.empty()) return 0;
+    if (n == 4 && !memcmp(name, "math", 4)) {
+        *out = {MathSize::make(size, flags & 8), size * .8f, size * .2f, size * .6f, size * .5f};
+        return out->id;
+    }
+    auto family = resolve(wide(name, n));
     auto style = flags & 1 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
     auto bold = DWRITE_FONT_WEIGHT(weight);
     for (auto &f : faces)
-        if (f.format && f.name == family && f.size == size && f.weight == bold && f.style == style && f.mirror == mirror) {
+        if (f.format && f.name == family && f.size == size && f.weight == bold && f.style == style) {
             *out = f.metrics;
             return out->id;
         }
@@ -206,7 +207,7 @@ extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags
         }
         sample->Release();
     }
-    faces.push_back({family, size, bold, style, format, *out, mirror});
+    faces.push_back({family, size, bold, style, format, *out});
     return out->id;
 }
 extern "C" u32 smt_math(float size) {
@@ -218,18 +219,20 @@ extern "C" u32 smt_glyphs(const Glyph *list, u64 count) {
     auto t = std::make_unique<Text>();
     t->formula = std::make_unique<Formula>();
     auto &f = *t->formula;
-    f.glyphs.assign(list, list + count);
+    f.glyphs.reserve(count);
     // Limit the scratch copy to the formula, even in a clipped split pane.
-    for (const auto &g : f.glyphs) {
+    for (u64 i = 0; i < count; ++i) {
+        const auto &g = list[i];
         float box[4];
         if (!smt_glyph_boxes(g.font, g.glyph, 1, box, 4)) continue;
-        auto &font = faces[g.font];
+        f.glyphs.push_back(g);
+        MathSize font(g.font);
         f.left = std::min(f.left, g.x + font.size * (font.mirror ? -box[2] : box[0]));
         f.right = std::max(f.right, g.x + font.size * (font.mirror ? -box[0] : box[2]));
         f.top = std::min(f.top, -g.y - font.size * box[3]);
         f.bottom = std::max(f.bottom, -g.y - font.size * box[1]);
     }
-    return keep(std::move(t));
+    return f.glyphs.empty() ? 0 : keep(std::move(t));
 }
 extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float width, float tab, u32 how,
                          Line *out, u64 cap) {
@@ -465,9 +468,12 @@ struct Renderer final : IDWriteTextRenderer {
     void formula(const vector<Glyph> &glyphs, float x, float y) {
         auto face = math_face().face.Get();
         if (!face) return;
+        Microsoft::WRL::ComPtr<IDWriteBitmapRenderTarget> layer;
+        SIZE capacity{};
         for (const auto &g : glyphs) {
-            if (!g.font || g.font >= faces.size() || !(g.rgba & 255)) continue;
-            const auto &font = faces[g.font];
+            BYTE alpha = g.rgba & 255;
+            if (!alpha) continue;
+            MathSize font(g.font);
             UINT16 id = g.glyph;
             float advance = 0;
             DWRITE_GLYPH_OFFSET offset{};
@@ -475,13 +481,43 @@ struct Renderer final : IDWriteTextRenderer {
             float a = x + g.x, b = y - g.y;
             if (paper) pdf_glyphs(run, a, b, scale / 2, g.rgba, font.mirror);
             run.fontEmSize *= scale;
-            float pen = a * scale - left;
+            float pen = a * scale - left, baseline = b * scale - up;
+            auto target = bitmap;
+            LONG l = 0, t = 0, w = 0, h = 0;
+            if (alpha < 255) {
+                // DirectWrite takes RGB. Draw over a copy of the pixels under
+                // this glyph, then blend the result back at the requested alpha.
+                float box[4];
+                SIZE size{};
+                if (!smt_glyph_boxes(g.font, g.glyph, 1, box, 4) || FAILED(bitmap->GetSize(&size))) continue;
+                auto em = run.fontEmSize;
+                l = std::max(0L, LONG(std::floor(pen + em * (font.mirror ? -box[2] : box[0]))) - 2);
+                t = std::max(0L, LONG(std::floor(baseline - em * box[3])) - 2);
+                w = std::min(size.cx, LONG(std::ceil(pen + em * (font.mirror ? -box[0] : box[2]))) + 2) - l;
+                h = std::min(size.cy, LONG(std::ceil(baseline - em * box[1])) + 2) - t;
+                if (w <= 0 || h <= 0) continue;
+                if (!layer || capacity.cx < w || capacity.cy < h) {
+                    if (FAILED(interop->CreateBitmapRenderTarget(nullptr, w, h, &layer))) continue;
+                    layer->SetPixelsPerDip(1);
+                    capacity = {w, h};
+                }
+                target = layer.Get();
+                if (!BitBlt(target->GetMemoryDC(), 0, 0, w, h, bitmap->GetMemoryDC(), l, t, SRCCOPY)) continue;
+                GdiFlush();
+                pen -= l;
+                baseline -= t;
+            }
             // Reflect around this pen. Blood already reversed the positions.
             DWRITE_MATRIX flip{-1, 0, 0, 1, 2 * pen, 0};
-            if (font.mirror) bitmap->SetCurrentTransform(&flip);
-            bitmap->DrawGlyphRun(pen, b * scale - up, DWRITE_MEASURING_MODE_NATURAL, &run, params,
+            if (font.mirror) target->SetCurrentTransform(&flip);
+            target->DrawGlyphRun(pen, baseline, DWRITE_MEASURING_MODE_NATURAL, &run, params,
                                  RGB(g.rgba >> 24, g.rgba >> 16, g.rgba >> 8), nullptr);
-            if (font.mirror) bitmap->SetCurrentTransform(nullptr);
+            if (font.mirror) target->SetCurrentTransform(nullptr);
+            if (alpha < 255) {
+                GdiAlphaBlend(bitmap->GetMemoryDC(), l, t, w, h, target->GetMemoryDC(), 0, 0, w, h,
+                              {AC_SRC_OVER, 0, alpha, 0});
+                GdiFlush();
+            }
         }
     }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {

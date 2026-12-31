@@ -45,8 +45,9 @@ pub fn Stage.quad(mut s: Stage, q: page.Quad, over: bool) {
 /// A line that `mactext` keeps, with its baseline at `base`.
 pub fn Stage.words(mut s: Stage, w: page.Words, over: bool) {
     // The renderer clips at the box of the run, which has to hold every letter that sticks out.
-    let up: f32 = 200.0
-    let box = ui.Rect.new(w.x - 16.0, w.base - up, 100_000.0, up + 200.0)
+    // The baseline offset travels in an unsigned 16-bit field in sixteenths of a point.
+    let up = std.num.min(4095.0, std.f32.ceil(w.reach))
+    let box = ui.Rect.new(w.x - 16.0, w.base - up, 100_000.0, up + w.reach)
     s.runs.push(ui.engine.text_run(box, rect(w.clip), w.text, w.line, up, 255, if over { 128 } else { 0 }, 0, 0, 0, s.opacity.to_u8()))
 }
 

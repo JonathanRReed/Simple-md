@@ -6,9 +6,9 @@
 #include <tuple>
 namespace {
 using Microsoft::WRL::ComPtr;
-string num(double v) {
+string num(double v, int precision=3) {
     char s[64];
-    snprintf(s,sizeof s,"%.3f",v);
+    snprintf(s,sizeof s,"%.*f",precision,v);
     string result=s;
     while (result.back()=='0') result.pop_back();
     if (result.back()=='.') result.pop_back();

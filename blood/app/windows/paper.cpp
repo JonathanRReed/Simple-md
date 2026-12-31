@@ -32,6 +32,13 @@ struct Sheet {
     string words;
     vector<Link> links;
     vector<PictureObject> images;
+    bool alpha[256]{};
+    string opacity(u32 color) {
+        unsigned a=color&255;
+        if (a==255) return {};
+        alpha[a]=true;
+        return "/A"+to_string(a)+" gs ";
+    }
 };
 struct Job {
     float width, height, scale, origin;
@@ -118,7 +125,10 @@ bool assemble() {
     for (size_t i=0;i<groups;++i) fonts+="/G"+to_string(i)+" "+to_string(first+i)+" 0 R ";
     for (size_t i=0;i<job.sheets.size();++i) {
         auto &sheet=job.sheets[i];
-        string refs,links;
+        string refs,links,states;
+        for (unsigned a=1;a<255;++a) if (sheet.alpha[a])
+            states+="/A"+to_string(a)+" << /ca "+num(a/255.)+" >> ";
+        if (!states.empty()) states="/ExtGState << "+states+">> ";
         for (size_t k=0;k<sheet.images.size();++k) refs+="/I"+to_string(k)+" "+to_string(image++)+" 0 R ";
         for (auto &link:sheet.links) {
             string action;
@@ -135,7 +145,7 @@ bool assemble() {
             links+="<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect ["+link.rect+"] "+action+" >> ";
         }
         add("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+num(job.width)+" "+num(job.height)+"] /Contents "+
-            to_string(6+2*i)+" 0 R /Annots ["+links+"] /Resources << /Font << "+fonts+" >> /XObject << "+refs+" >> >> >>");
+            to_string(6+2*i)+" 0 R /Annots ["+links+"] /Resources << "+states+"/Font << "+fonts+" >> /XObject << "+refs+" >> >> >>");
         add(stream("", "BT /F 9 Tf "+num(job.width/2)+" 20 Td ("+to_string(i+1)+") Tj ET\n"+sheet.words));
         if (pdf.size()>limit) return false;
     }
@@ -227,7 +237,23 @@ void sm_band(float y,float top,float scale) {
 void sm_rect(float x,float y,float w,float h,u32 fill,u32 edge,float line,float radius) {
     if (!job.dc) return;
     string rect=num(job.left(x))+" "+num(job.up(y+h))+" "+num(w*job.scale)+" "+num(h*job.scale)+" re ";
-    if (fill&255) job.write(rgb(fill)+" rg "+rect+"f\n");
+    BYTE alpha=fill&255;
+    if (alpha && alpha<255 && !line && !radius) {
+        // Fraction bars and other formula rules use the same ink as the letters.
+        job.write("q "+job.sheets.back().opacity(fill)+rgb(fill)+" rg "+rect+"f Q\n");
+        int left=job.x(x),top=job.y(y),width=job.x(x+w)-left,height=job.y(y+h)-top;
+        if (width<=0 || height<=0) return;
+        auto source=CreateCompatibleDC(job.dc);
+        auto pixel=CreateCompatibleBitmap(job.dc,1,1);
+        auto old=SelectObject(source,pixel);
+        if (!old || !SetPixelV(source,0,0,color(fill)) ||
+            !GdiAlphaBlend(job.dc,left,top,width,height,source,0,0,1,1,{AC_SRC_OVER,0,alpha,0})) job.failed=true;
+        if (old) SelectObject(source,old);
+        DeleteObject(pixel);
+        DeleteDC(source);
+        return;
+    }
+    if (alpha) job.write(rgb(fill)+" rg "+rect+"f\n");
     if (line>0 && (edge&255)) job.write(rgb(edge)+" RG "+num(line*job.scale)+" w "+rect+"S\n");
     auto brush = CreateSolidBrush(color(fill));
     auto pen = CreatePen(PS_SOLID,std::max(1,int(line*job.scale*2)),color(edge));
@@ -272,8 +298,9 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
         string where=num(ch.left)+" "+num(job.height-ch.base);
         string ink=rgb(ch.ink)+" rg ";
         if (outline || ch.mirror) {
-            auto scale=num(ch.size/1000);
-            job.write("q "+ink+(ch.mirror?"-":"")+scale+" 0 0 "+scale+" "+where+" cm "+glyph.path+"Q\n");
+            // The outline uses a 1000-unit em. Keep sub-point sizes after page fitting.
+            auto scale=num(ch.size/1000.,7);
+            job.write("q "+job.sheets.back().opacity(ch.ink)+ink+(ch.mirror?"-":"")+scale+" 0 0 "+scale+" "+where+" cm "+glyph.path+"Q\n");
         } else {
             char hex[3];
             snprintf(hex,3,"%02X",unsigned(index%254+2));
