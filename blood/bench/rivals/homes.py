@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import plistlib
 import stat
 import subprocess
 import tempfile
@@ -180,9 +181,24 @@ def state(home):
 
 def withdraw(app):
     """Take an app's Finder previews and its registration out again. The app itself stays where it is."""
+    # Both fail if there was nothing to take out. The comparison of the states afterwards is the proof.
     for extension in sorted((app/'Contents/PlugIns').glob('*.appex')):
-        subprocess.run(['pluginkit', '-r', extension], check=True, capture_output=True, timeout=30)
-    subprocess.run([REGISTER, '-u', app], check=True, capture_output=True, timeout=60)
+        subprocess.run(['pluginkit', '-r', extension], capture_output=True, timeout=30)
+    subprocess.run([REGISTER, '-u', app], capture_output=True, timeout=60)
+
+
+def forget_settings(home, app, before):
+    """Settings a run added. The settings service holds them too, and leaves an empty file when they are deleted."""
+    path = home/f'Library/Preferences/{IDS[app]}.plist'
+    if str(path) in before[app] or not path.is_file() or path.is_symlink():
+        return
+    subprocess.run(['defaults', 'delete', IDS[app]], capture_output=True, timeout=30)
+    for _ in range(20):
+        time.sleep(.2)
+        if not path.exists() or plistlib.loads(path.read_bytes()) == {}:
+            path.unlink(missing_ok=True)
+            return
+    print('Kept', path)
 
 
 def plain(item):

@@ -1,5 +1,6 @@
 """Synthetic profiles and process doubles only. No screen, real home or downloads."""
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -106,6 +107,25 @@ class Local(unittest.TestCase):
             self.assertTrue(old.exists() and late.exists())
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
+
+    def test_unexpected(self):
+        before = {'obsidian': {'a': ['file', 1]}, 'release': {'b': ['file', 1]}}
+        after = {'obsidian': {'a': ['file', 1], 'new': ['file', 1]}, 'release': {}}
+        self.assertEqual(local.unexpected(before, after), [])
+        for key, value in (('plugin +', ['plugin']), ('a', ['file', 2])):
+            changed = dict(after, obsidian=dict(after['obsidian'], **{key: value}))
+            self.assertEqual(len(local.unexpected(before, changed)), 1)
+
+    def test_settings(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'run') as run:
+            path = Path(d, 'Library/Preferences/com.zettlr.app.plist')
+            path.parent.mkdir(parents=True)
+            path.write_bytes(plistlib.dumps({}))
+            homes.forget_settings(Path(d), 'zettlr', {'zettlr': {str(path): ['file']}})  # was there before
+            self.assertTrue(path.exists())
+            run.assert_not_called()
+            homes.forget_settings(Path(d), 'zettlr', {'zettlr': {}})
+            self.assertFalse(path.exists())
 
     def test_withdraw(self):
         with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'run') as run:

@@ -249,6 +249,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False):
     if 'error' not in apps['macdown']:
         subprocess.run(['defaults', 'import', apps['macdown']['identifier'], '-'],
                        input=plistlib.dumps(lib.MACDOWN), check=True, timeout=30)
+        data['attempted'] = sorted({*data.get('attempted', []), 'macdown'})  # clean() removes the settings again
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
 
     def measure(app, kind, mode, after):
@@ -304,7 +305,9 @@ def run(directory, shipping, minutes, copies, only=(), previews=False):
 def unexpected(before, after):
     """New files of the apps are removed at the end. Anything that was there before must be the same."""
     # The installed SimpleMD isn't started here, but its owner may use it between two pieces.
-    return [c for c in homes.differences(before, after) if c[0] != 'new' and c[1] != 'release']
+    # A Finder preview must be gone again after every piece.
+    return [c for c in homes.differences(before, after)
+            if c[1] != 'release' and (c[0] != 'new' or c[2].startswith('plugin '))]
 
 
 def compare(directory, before):
@@ -328,10 +331,7 @@ def clean(directory):
         if (added or app in started) and path.is_dir() and path.resolve() == path:
             homes.withdraw(path)
         if app in started:
-            name = f'Library/Preferences/{homes.IDS[app]}.plist'
-            if str(Path.home()/name) not in before[app] and (Path.home()/name).exists():
-                # Otherwise the settings service writes the file again.
-                subprocess.run(['defaults', 'delete', homes.IDS[app]], capture_output=True, timeout=30)
+            homes.forget_settings(Path.home(), app, before)
             homes.remove_new(Path.home(), app, before, after)
     compare(directory, before)
 
