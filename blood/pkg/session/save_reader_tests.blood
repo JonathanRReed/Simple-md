@@ -60,25 +60,25 @@ priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str,
         let _ = s.check_disk(w)
         reader_turns(mut s, w, mut now, t.auto, 20)?
         let file = disk_text(m, s.path) ?? "none"
-        let said = "page [${shows(s)}], file [$file], told [${s.told()}], aside ${s.aside}, saved ${s.saved()}, unread ${s.unread.len()}, retry ${s.save_retry is .Some(_)}, wait ${s.wait_ms(now)}"
+        let said = "page [${shows(s)}], file [$file], told [${s.told()}], news ${s.news.len()}, saved ${s.saved()}, retry ${s.save_retry is .Some(_)}, wait ${s.wait_ms(now)}"
         if s.incoming is .Some(_) || s.missing || s.failed_destination() || s.base is .None { return ("", "") }
         match how {
             .Autosave => {
                 // After Stop Waiting the user decides.
-                if t.auto && s.allowed && !s.saved() && s.failure != .Some(.Cancelled) { return ("autosave is on and never saves the page: ${if s.names_second() { "a second version" } else { s.told() }}", said) }
+                if t.auto && s.allowed && !s.saved() && s.failure != .Some(.Cancelled) { return ("autosave is on and never saves the page: ${if s.news.len() > 0 && kept_beside(s.news[0]) { "a second version" } else { s.told() }}", said) }
                 if t.auto && s.wait_ms(now) == 0 { return ("the window never sleeps", said) }
             }
             .Press => {
                 for _ in 0u32..3 { let _ = s.save(w, now, ""); reader_turns(mut s, w, mut now, t.auto, 20)? }
-                if s.failure is .Some(_) { return ("the message stays after three times Command S: ${if s.names_second() { "a second version" } else { reason(s.failure ?? .Io) }}", said) }
+                if s.told() != "" { return ("the message stays after three times Command S: ${if s.news.len() > 0 && kept_beside(s.news[0]) { "a second version" } else { s.told() }}", said) }
                 if !s.saved() { return ("Command S three times and the page is not saved", said) }
             }
             .Read => {
-                if (s.moving is .Some(_) || !s.requests.is_empty()) && s.failure is .None { return ("something waits forever and nothing says so", said) }
+                if (s.moving is .Some(_) || !s.requests.is_empty()) && s.told() == "" { return ("something waits forever and nothing says so", said) }
                 for a in t.asks {
                     if a.wish != .Save || a.done(s, m) { continue }
-                    if s.failure is .None { return ("Command S ended quietly", said) }
-                    if s.aside && !s.names_second() { return ("Command S is not done, and the line only says: ${s.told()}", said) }
+                    if s.told() == "" { return ("Command S ended quietly", said) }
+                    if s.failure is .None { return ("Command S is not done, and the line only says: ${s.told()}", said) }
                 }
             }
             .Close => {
@@ -87,7 +87,7 @@ priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str,
                 for _ in 0u32..40 {
                     if s.ready_to_close(w, now) { ready = true; break }
                     // The app stops there and shows the message.
-                    if s.failure is .Some(_) { return ("", "") }
+                    if s.told() != "" { return ("", "") }
                     w.written.store(s.rev(), .Release)
                     w.durable.store(s.rev(), .Release)
                     s.destination.confirmed = s.destination.sent
@@ -96,7 +96,7 @@ priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str,
                 if s.incoming is .Some(_) || s.missing || s.failed_destination() || s.failure is .Some(_) { return ("", "") }
                 if !ready { return ("the window can't close and says nothing", said) }
                 if !s.saved() || disk_text(m, s.path) != .Some(shows(s)) { return ("the window closes with a page that is not in the file", said) }
-                if !s.unread.is_empty() || s.moving is .Some(_) { return ("the window closes and a message is never read", said) }
+                if !s.news.is_empty() || s.moving is .Some(_) { return ("the window closes and a message is never read", said) }
             }
         }
         ("", "")
@@ -273,7 +273,9 @@ priv fn reader_broken(c: Case) -> (str, str) fails { store.Problem } {
         if !c.forever {
             for p in beside { if !s.told().contains(file_name(p)) { return ("a file beside the note is not named", said) } }
         }
-        if s.failure is .Some(.Conflict(p)) { if kept_beside(.Conflict(p.clone())) && !beside.contains(p) { return ("the message names a file that is not there", said) } }
+        let named = s.news.clone()
+        if s.failure is .Some(e) { named.push(e.clone()) }
+        for e in named { if e is .Conflict(p) { if kept_beside(e) && !beside.contains(p) { return ("the message names a file that is not there", said) } } }
         if c.replace { return ("", "") }
         // The disk works again.
         let _ = s.check_disk(w)
@@ -498,7 +500,7 @@ test "save reader: a recovered note without a file: what waits behind a Duplicat
                 assert s.request(w, now, Request { path: "/a/copy.md", action: .Duplicate })
                 let taken = if move_it { s.request(w, now, Request { path: "/a/moved.md", action: .Move }) } else { s.save(w, now, "") }
                 reader_turns(mut s, w, mut now, false, 6)?
-                if taken && s.failure is .None { bad.push("move $move_it: accepted, not done, and nothing said") }
+                if taken && s.told() == "" { bad.push("move $move_it: accepted, not done, and nothing said") }
                 if s.told().contains("The page changed") { bad.push("move $move_it: the page did not change, and the line says: ${s.told()}") }
             }
         }

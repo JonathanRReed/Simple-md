@@ -535,7 +535,7 @@ test "two independent sessions save concurrently, never cross-deliver receipts, 
             loop {
                 if pool.next() is .Some(r) { wc.accept(move r)?; if sc.receive(wc, false) { break } }
             }
-            assert sc.failure == .Some(.Occupied) && store.open(a_path)?.bytes == std.bytes.of_str("﻿one-alpha\r\n")
+            assert sc.problem() == .Some(.Occupied) && store.open(a_path)?.bytes == std.bytes.of_str("﻿one-alpha\r\n")
             // Dirty Move saves pending edits before moving, and keeps undo across move.
             sc.failure = .None
             let _ = sc.insert("moved-", .Other, 30)?

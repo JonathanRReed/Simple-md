@@ -328,6 +328,8 @@ struct Ask {
     /// The user's words on the page then, and those taken off it that the file still had.
     with: Vec<str>
     without: Vec<str> = []
+    /// All the user's words on the page then.
+    page: str = ""
 }
 
 struct Past { state: u64, text: str }
@@ -394,7 +396,21 @@ priv fn shows(s: Session) -> str { std.text.from_utf8_lossy(s.text().bytes(0, s.
 priv fn disk_text(m: std.sync.Shared<std.sync.Mutex<Ram>>, path: str) -> Option<str> { std.sync.Shared.with_mutex(m) { mut d => d.text(path) } }
 
 /// The status line says that the save is not done. A missing file is told there without a failure too.
-priv fn told(s: Session) -> bool { s.failure is .Some(_) || s.incoming is .Some(_) || s.missing }
+priv fn told(s: Session) -> bool { s.told() != "" || s.incoming is .Some(_) || s.missing }
+
+priv fn Session.waits_for(s: Session, path: str) -> bool {
+    for i in 0..s.requests.len() { if s.requests[i].ask.path == path { return true } }
+    false
+}
+
+/// The line names this very thing, and not just any other that went wrong too.
+priv fn told_about(s: Session, wish: Wish) -> bool {
+    match wish {
+        .Save => s.failure is .Some(_) || s.incoming is .Some(_) || s.missing
+        .As => s.failed_destination()
+        .Copy | .Move => !s.news.is_empty() || s.moved_unsynced
+    }
+}
 
 priv fn waits_to_move(s: Session) -> str { if s.moving is .Some(r) { r.path.clone() } else { "" } }
 
@@ -426,7 +442,7 @@ fn Truth.took_back(mut t: Truth, s: Session) {
     let left: Vec<Ask> = []
     for a in t.asks {
         let some = !a.with.is_empty() || !a.without.is_empty()
-        let next = Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }
+        let next = a.clone()
         next.settle_with(page)
         if a.wish != .Save || !some || !next.with.is_empty() || !next.without.is_empty() { left.push(move next) }
     }
@@ -435,7 +451,7 @@ fn Truth.took_back(mut t: Truth, s: Session) {
 
 fn Truth.forget_saves(mut t: Truth) {
     let left: Vec<Ask> = []
-    for a in t.asks { if a.wish != .Save { left.push(Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }) } }
+    for a in t.asks { if a.wish != .Save { left.push(a.clone()) } }
     t.asks = move left
     t.pages.clear()
 }
@@ -480,9 +496,13 @@ priv fn queue_up(line: std.sync.Channel<Write>, move job: Write) {
 fn Truth.collect(mut t: Truth, s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) {
     while w.jobs.try_recv() is .Ok(job) {
         // What began while autosave was on may be finished when it is off.
-        if !job.compare && job.action == .Save && job.path == "" && t.auto { t.pages.push(std.text.join(tagged(shows(s), 109), " ")) }
+        let page = tagged(std.text.from_utf8_lossy(job.shot.text().bytes(0, job.shot.text().len())), 109)
+        if !job.compare && job.action == .Save && job.path == "" && t.auto { t.pages.push(std.text.join(page, " ")) }
+        // A copy has the user's words of the moment it was asked for.
+        if !job.compare && job.action != .Move && job.path != "" {
+            for a in t.asks { if a.path == job.path && a.page != std.text.join(page, " ") { t.wrong("a copy has another page than the one it was asked for", "asked for [${a.page}], copy [${std.text.join(page, " ")}]") } }
+        }
         if !job.compare && job.action == .Save && job.path == "" && !t.auto {
-            let page = tagged(shows(s), 109)
             let asked = t.pages.contains(std.text.join(page, " "))
             if !asked {
                 let more = for p in t.pages { if has_all(page, tagged(p, 109)) && p != "" { break true } } else { false }
@@ -645,7 +665,7 @@ fn Truth.take(mut t: Truth, mut s: Session, w: Workers, line: std.sync.Channel<W
             if action == .Move && !s.saved() { t.pages.push(std.text.join(page, " ")) }
             if s.request(w, t.now, Request { path: path.clone(), action }) {
                 if s.alternate is .Some(_) { t.passed.append_move(t.out.clone()); t.passed.append_move(t.done.clone()) }
-                t.asks.push(Ask { wish: if action == .Save { .As } else if action == .Duplicate { .Copy } else { .Move }, path, with: move page })
+                t.asks.push(Ask { wish: if action == .Save { .As } else if action == .Duplicate { .Copy } else { .Move }, path, page: std.text.join(page, " "), with: move page })
             } else { t.pages = move old_pages }
         }
         .Stop => {
@@ -800,10 +820,10 @@ fn Truth.check(mut t: Truth, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>
     for a in t.asks {
         if a.done(s, m) { continue }
         let waits = if a.wish == .Save { !quiet } else { t.out.contains(a.path) || t.done.contains(a.path) || waits_to_move(s) == a.path ||
-            (for r in s.requests { if r.path == a.path { break true } } else { false }) }
-        if !waits && !told(s) {
+            s.waits_for(a.path) }
+        if !waits && !told_about(s,a.wish) {
             // A change that no look has seen yet can't be told.
-            if a.wish == .Save && !t.seen { left.push(Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }); continue }
+            if a.wish == .Save && !t.seen { left.push(a.clone()); continue }
             let what = match a.wish { .Save => "Command S", .As => "Save As", .Copy => "Duplicate", .Move => "Move" }
             let detail = "wanted [${std.text.join(a.with, " ")}] without [${std.text.join(a.without, " ")}], file [${disk_text(m, s.path) ?? "none"}], page [$page]"
             // The next request in the queue began in the same moment, and with it the message went.
@@ -814,7 +834,7 @@ fn Truth.check(mut t: Truth, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>
             else if t.reading && !quiet { t.also("$what ended quietly, because the next request wiped its message", detail) } else { t.wrong("$what ended quietly", detail) }
         }
         // A copy or a move that failed was reported once. A save stays asked for.
-        if waits || a.wish == .Save { left.push(Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }) }
+        if waits || a.wish == .Save { left.push(a.clone()) }
     }
     t.asks = move left
     t.held_move = held
@@ -912,14 +932,17 @@ fn Truth.picture(t: Truth, s: Session, w: Workers, m: std.sync.Shared<std.sync.M
     for a in t.asks { p.push("a${a.wish == .Save}${a.wish == .As}${a.wish == .Copy}${a.path}${std.text.join(a.with, ",")}!${std.text.join(a.without, ",")}") }
     p.push("|${std.text.join(t.mine, ",")}|${std.text.join(t.theirs, ",")}|${std.text.join(t.pages, ";")}|${std.text.join(t.waiting, "&")}|${std.text.join(t.answers, "&")}|${t.writes}${t.looks}|")
     p.push("${t.first}|${t.known.len()}|${std.text.join(t.passed, ",")}${t.held_move}|${std.text.join(t.out, ",")}|${std.text.join(t.done, ",")}|")
-    p.push("${s.path}|${s.missing}${s.held}${s.answer}${s.marked}${s.aside}${s.moved_unsynced}${s.recheck}${s.checking}${s.allowed}${s.again}|${t.mark(s.back)}|")
+    p.push("${s.path}|${s.missing}${s.held}${s.answer}${s.marked}${s.moved_unsynced}${s.recheck}${s.checking}${s.allowed}${s.again}|${t.mark(s.back)}|")
     for x in s.taken { p.push("t${t.mark(x)}") }
     for x in s.robbed { p.push("r${t.mark(x)}") }
     p.push(if s.failure is .Some(e) { if e is .Conflict(f) { if beside(f) { "beside" } else { reason(e) } } else { reason(e) } } else { "" })
-    p.push("|${if s.own is .Some(e) { reason(e) } else { "" }}|${if s.owed is .Some(x) { t.mark(x) } else { "" }}|${if s.moving is .Some(r) { "${r.path}${if r.page is .Some(x) { t.mark(x) } else { "" }}" } else { "" }}|${std.text.join([if kept_beside(e) { "beside" } else { reason(e) } for e in s.unread], "+")}${s.late}${s.auto}|${s.destination.target}${s.failed_destination()}${s.destination.ticket == s.ticket}|")
+    p.push("|${if s.owed is .Some(x) { t.mark(x) } else { "" }}|${waits_to_move(s)}|${std.text.join([if kept_beside(e) { "beside" } else { reason(e) } for e in s.news], "+")}${s.late}${s.auto}${t.now < s.news_until}|${s.destination.target}${s.failed_destination()}${s.destination.ticket == s.ticket}|")
     let stopped = std.sync.Shared.with_mutex(w.stop) { mut last => last }
     for n in t.numbers { p.push("n${n == s.ticket}${n < s.ticket}${n == s.check}${n <= stopped}") }
-    for r in s.requests { p.push("q${r.path}${r.action == .Move}${r.action == .Duplicate}${if r.page is .Some(x) { t.mark(x) } else { "" }}") }
+    for i in 0..s.requests.len() {
+        p.push("q${s.requests[i].ask.path}${s.requests[i].ask.action == .Move}${s.requests[i].ask.action == .Duplicate}")
+        if s.requests[i].shot is .Some(shot) { p.push("${t.mark(shot.state)}${std.text.from_utf8_lossy(shot.text().bytes(0, shot.text().len()))}") }
+    }
     p.push("|${s.started is .Some(_)}${s.alternate is .Some(_)}${s.state(t.now) == .Slow}${s.save_retry is .Some(_)}|")
     p.push("${told_of(s.base, m)}|${told_of(s.incoming, m)}|")
     for e in s.earlier { p.push("e${std.text.from_utf8_lossy(e.file.bytes)}${e.mine}${e.taken}${e.open is .Some(_)}${e.open == .Some(true)}") }
@@ -1296,14 +1319,14 @@ test "save table fault 12: Save does not end the message of a refused Move" {
             assert s.request(w, 1, Request { path: "$root/taken.md", action: .Move })
             let .Ok(job) = w.jobs.try_recv() else { assert false; return }
             w.write_now(move job)
-            assert s.poll(w, 2, false) && s.failure is .Some(_) && s.saved()
+            assert s.poll(w, 2, false) && s.problem() is .Some(_) && s.saved()
             // Without a word of the user it stays that long.
             assert s.check_disk(w)
             answer(mut s, w, 3)?
-            assert s.failure is .Some(_)
+            assert s.problem() is .Some(_)
             assert s.save(w, 4, "")
             answer(mut s, w, 5)?
-            assert s.failure is .None && s.saved()
+            assert s.problem() is .None && s.saved()
         }
         assert std.sys.Fs.read_text("$root/note.md")? == "words\n" && std.sys.Fs.read_text("$root/taken.md")? == "other"
     }
@@ -1332,7 +1355,7 @@ test "save table faults on real files: 1, 2, 3, 4, 6 and 7" {
                 if way == 1 {
                     assert s.request(w, 1, move copy) && s.request(w, 1, Request { path: "$root/copy.md", action: .Duplicate })
                     assert s.receive_now(w)
-                    if s.failure is .None { bad.push("1: the failed Duplicate is not told") }
+                    if s.problem() is .None { bad.push("1: the failed Duplicate is not told") }
                 } else if way == 2 {
                     assert s.check_disk(w)
                     let _ = s.save(w, 1, "")
@@ -1356,7 +1379,7 @@ test "save table faults on real files: 1, 2, 3, 4, 6 and 7" {
                     assert s.check_disk(w)
                     answer(mut s, w, 4)?
                     while s.receive_now(w) {}
-                    if s.path == path && s.failure is .None && s.incoming is .None { bad.push("3: the note did not move and nothing says so") }
+                    if s.path == path && s.problem() is .None && s.incoming is .None { bad.push("3: the note did not move and nothing says so") }
                 } else if way == 4 {
                     let _ = s.insert("one ", .Other, 1)?
                     std.sync.Shared.with_mutex(state) { mut d => d.eager = true }
@@ -1380,7 +1403,7 @@ test "save table faults on real files: 1, 2, 3, 4, 6 and 7" {
                     w.write_now(move stuck)
                     let _ = s.receive(w, false)
                     let _ = s.poll(w, 5001, false)
-                    if s.failure is .None { bad.push("7: the Duplicate that hung has failed and nothing says so") }
+                    if s.problem() is .None { bad.push("7: the Duplicate that hung has failed and nothing says so") }
                 }
                 w.finish()
                 w.drain()?
@@ -1453,9 +1476,9 @@ test "save table faults on real files: 5 and 8" {
                 answer(mut s, w, 4)?
                 if !std.text.from_utf8_lossy(s.text().bytes(0, 999)).contains("one") && !s.words_taken() { bad.push("5: a saved word was taken out and nothing says so") }
             } else {
-                let .Some(problem) = s.failure else { assert false; return }
+                let line = s.told()
                 for entry in std.sys.Fs.list("$root/here")? {
-                    if entry.name != "note.md" && !reason(problem).contains(entry.name) { bad.push("8: ${std.sys.Fs.read_text("$root/here/${entry.name}")?.replace("\n", "/")} is in a second file that no message names") }
+                    if entry.name != "note.md" && !line.contains(entry.name) { bad.push("8: ${std.sys.Fs.read_text("$root/here/${entry.name}")?.replace("\n", "/")} is in a second file that no message names") }
                 }
             }
             w.finish()
@@ -1463,5 +1486,11 @@ test "save table faults on real files: 5 and 8" {
         }
         for b in bad { std.sys.Stdio.eprintln(b) }
         assert bad.is_empty()
+    }
+}
+
+test "save table fault 13: a Save As that goes past a look that hangs takes nothing with it" {
+    provide { std.sys.Host } {
+        assert both([[.Look, .DuplicateTaken, .Minute, .SaveAs], [.Look, .Move, .Minute, .SaveAs], [.Look, .SaveAs, .Minute, .SaveAsTaken]])?
     }
 }
