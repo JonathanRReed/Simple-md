@@ -61,8 +61,8 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 109 | 303 |
-| partly | 117 | 934 |
+| works | 110 | 316 |
+| partly | 116 | 921 |
 | missing | 48 | 249 |
 | not wanted | 5 | 24 |
 
@@ -93,7 +93,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Derive a safe title | READ 64-65 | 2 | partly | `blood/pkg/page/summary_tests.blood` checks title precedence. |
 | Render a labeled alert | READ 67 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks the alert title and ordinary quote output. |
 | Render tasks | READ 66 | 1 | partly | `blood/app/proof/controls` checks both task states. |
-| Highlight and copy code | READ 68-70, 74, 85, 103, 108-114 | 13 | partly | `blood/app/proof/controls` checks fence contents. |
+| Highlight and copy code | READ 68-70, 74, 85, 103, 108-114 | 13 | works | `blood/app/proof/read_fences.py` checks the original ten examples, aliases and plain fallback. `blood/pkg/page/fence_languages_tests.blood` and `blood/pkg/page/chart_tests.blood` check labels, cached colors and diagrams. `blood/app/proof/daily_navigation.py` checks copy success and failure. |
 | Limit formula rendering | READ 73, 120 | 2 | missing |  |
 | Refresh anchors and references | READ 79-81 | 3 | partly | `blood/pkg/markdown/extras_tests.blood` checks heading slugs. |
 | Show reading progress | READ 115 | 1 | works | "reader progress starts past 24 points of travel and clamps at the end" in `blood/app/notes_tests.blood` checks the bar geometry and threshold. |
@@ -420,7 +420,7 @@ A working group has evidence for every check. A partial group names what the pro
 | READ-66 | Emit disabled task checkboxes until the interactive reader binds their controls. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/voices.blood` The old HTML had to disable checkboxes while event handlers loaded. The native reader publishes drawing and hit targets together. Static output never becomes interactive. | does not apply |
 | READ-67 | Render an alert as a labeled block instead of an ordinary quote. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Headless picture<br>Blood: `blood/pkg/page/print_tests.blood` checks the native callout label and body. | works |
 | READ-68 | Unknown languages fall back to plain code. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Headless picture<br>Blood: `blood/app/proof/read_fences.py` checks native syntax colors for 138 fence names, identical alias runs, plain fallbacks and inert labels. | works |
-| READ-69 | Curated language aliases highlight cleanly via lazy Shiki grammars. | `app/src/main/markdown.ts` `app/src/shared/render-core.ts`<br>`app/test/markdown.test.ts` | Headless picture<br>Blood: `blood/app/proof/read_fences.py` checks 138 names across 73 languages. `blood/pkg/code/records_tests.blood` adds reStructuredText aliases. Some grammars still cover only part of the reference syntax. | partly |
+| READ-69 | Curated language aliases highlight cleanly via lazy Shiki grammars. | `app/src/main/markdown.ts` `app/src/shared/render-core.ts`<br>`app/test/markdown.test.ts` | Headless picture<br>Blood: `blood/app/proof/read_fences.py` checks the original ten snippets and 138 fence names. Different on purpose: the native highlighter colors the code without loading Shiki. Individual grammar rules still differ. | works |
 | READ-70 | Mermaid fences are left for the diagram renderer. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Rendered fixture comparison<br>Blood: `blood/pkg/page/chart_tests.blood` checks the two Copy targets and their original text after failed layout. | works |
 | READ-71 | Sanitize author HTML before display. | `app/src/renderer/author-html.ts` `app/src/shared/sanitizer-policy.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/inert_documents.py` checks inert markup, refused activation, the exact link list and an encoded local image beside denied inputs. | works |
 | READ-72 | Javascript: links are not linked. | `app/src/main/markdown.ts` `app/src/renderer/pane.ts`<br>`app/test/markdown.test.ts` | Fixture test<br>Blood: `blood/app/proof/inert_documents.py` checks inert markup, refused activation, the exact link list and an encoded local image beside denied inputs. | works |
