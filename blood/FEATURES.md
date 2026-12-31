@@ -43,7 +43,7 @@ The baseline includes `README.md`, `app/README.md`, `ROADMAP.md`, `docs/PLAN.md`
 
 ## Where to continue
 
-The per-ID tables include later proofs. The coverage map preserves the baseline. The grouped table below answers each previously unmapped check once. Start with rows marked missing or partly. A partial row names its tested behavior. Compare the remaining IDs with the original descriptions before writing a test. Keep the works and not wanted groups out of the backlog unless their evidence changes.
+The per-ID tables include later proofs. The group inventory preserves the baseline. The grouped table below answers each previously unmapped check once. Start with rows marked missing or partly. A partial row names its tested behavior. Compare the remaining IDs with the original descriptions before writing a test. Keep the works and not wanted groups out of the backlog unless their evidence changes.
 
 1. Use the [per-ID evidence](#save-review-lock-and-file-watching-by-id) for SAVE-01 through SAVE-40, LOCK and WATCH. Check the open rows first. Preserve the journal until the exact revision is safe or explicitly discarded.
 2. Finish TAB, OPEN, WATCH and NAV. Check the active file near the end of a large folder, then pin restoration, sidebar navigation, split focus, external replacements and return to the same passage.
@@ -55,7 +55,7 @@ Run `python3 blood/app/proof/groups.py` and `python3 blood/tools/check-features.
 
 ## Groups for the 1,510 checks without a previous proof
 
-Each number uses the prefix in its row. Ranges include both ends. The full checks follow below. Use `blood/tools/coverage.py` with --baseline-ids to list the original group members. The --write option restores baseline evidence and overwrites later per-ID results.
+Each number uses the prefix in its row. Ranges include both ends. The full checks follow below. The original members are in `blood/app/proof/grouped-ids.txt`. The --baseline-ids option in `blood/tools/coverage.py` lists only checks that still lack a mapping.
 
 A working group has evidence for every check. A partial group names what the proof covers. Count its other promises as open. Missing means there is no mapped proof here. The counts below include all the checks in each group, including those still open.
 
