@@ -190,6 +190,8 @@ fn Office.waits(o: Office, host: u64) -> bool {
 fn Desk.show_drawn(mut d: Desk) -> u64 needs { ui.WindowHost, Mac } {
     while !d.office.unshown.is_empty() {
         let (host, latest, drawn) = d.office.unshown[0]
+        // None waits longer than its own time, also behind another one.
+        for w in d.office.unshown { latest = std.num.min(latest, w.1) }
         let now = ui.WindowHost.now_ns()
         if !drawn && now < latest { return (latest - now) / 1_000_000 + 1 }
         if (try d.office.unshown.remove(0)) is .Err(_) { assert false }
@@ -1410,8 +1412,9 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let shown = p.draw(recent, if moving { 7 } else { 6 } | off | sync)
             // An empty page or a failed frame is no first page. The latest time still holds.
             if fresh {
-                if shown && (p.ready || !p.checking || p.words.0 != "") { d.office.unshown[turn].2 = true }
-                else { p.dirty = p.dirty || !shown; wait = std.num.min(wait, 8) }
+                let drawn = shown && (p.ready || !p.checking || p.words.0 != "")
+                d.office.unshown[turn].2 = drawn
+                if !drawn { p.dirty = p.dirty || !shown; wait = std.num.min(wait, 8) }
             }
             if !d.office.headless && (p.editor.client == 0 || p.left()>0.0 || !p.voices.is_empty() || (std.os.target_os()!=1u8 && p.picker.kind!=0)) { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
@@ -1420,7 +1423,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
                     let _ = jobs.send(.Chart { pane: p.id, path: w.path.clone(), theme: p.theme.clone() })
                 } else { let _ = jobs.send(.Decode { pane: p.id, path: w.path.clone(), w: w.w, h: w.h }) }
             }
-            if !moving { busy = true }
+            if !moving && (shown || !fresh) { busy = true }
         }
         // The first frame makes the native window visible and publishes its provider.
         if !p.speech.is_empty() {
