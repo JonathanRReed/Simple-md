@@ -88,6 +88,12 @@ uint32_t smt_font(const uint8_t *name, uint64_t len, float size, uint32_t weight
             else {
                 id = font_count++;
                 CTFontRef f = (CTFontRef)CFBridgingRetain(base_font(family, size, weight, flags));
+                // Only the math typesetter requests a reflected face.
+                if ((flags & 8) && [family isEqualToString:@"math"]) {
+                    CGAffineTransform flip = CGAffineTransformMakeScale(-1, 1);
+                    CTFontRef reflected = CTFontCreateCopyWithAttributes(f, size, &flip, NULL);
+                    if (reflected) { CFRelease(f); f = reflected; }
+                }
                 fonts[id] = f;
                 UniChar zero = '0';
                 CGGlyph g = 0;

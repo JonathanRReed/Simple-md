@@ -18,7 +18,8 @@ stay distinct in a narrow window.
 
 | Capability | macOS (Apple Silicon) | Linux (x86-64) | Windows (x64, NTFS) |
 | :--- | :--- | :--- | :--- |
-| Reading, editing, Live Preview, Side by Side, Source, Vim, MDX, diagrams, maths, tables | Yes | Yes | Yes |
+| Reading, editing, Live Preview, Side by Side, Source, Vim, MDX, diagrams, tables | Yes | Yes | Yes |
+| Formulas in the reader | Yes, with STIX Two Math | Yes, with DejaVu Math TeX Gyre | Shows the TeX source |
 | Safe saving, atomic publication, private recovery journals, forced-stop recovery | Yes (`renamex_np` swap/excl, `F_FULLFSYNC`) | Yes (`renameat2` exchange/excl, `fsync`) | Yes (`step_in` + `MoveFileExW` write-through, `FlushFileBuffers`) |
 | Metadata preservation across saves | Owner, group, mode, ACL, xattrs, birth time | Owner, group, mode, POSIX ACL, `user.*` xattrs (`birth_time_lost` reported honestly) | Inherited/protected NTFS DACL, owner check, Alternate Data Streams, attributes, creation time |
 | Advisory per-folder save lock (no lock file, 500 ms bounded) | Yes (`flock`, `O_CLOEXEC`) | Yes (`flock`, `O_CLOEXEC`) | Yes (`Local\simplemd-dir-<hash>` named mutex, `WAIT_ABANDONED` recovery) |

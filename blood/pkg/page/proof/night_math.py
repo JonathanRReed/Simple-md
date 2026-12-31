@@ -45,6 +45,22 @@ with tempfile.TemporaryDirectory(dir=Path('build').resolve()) as tmp:
         formula=bounds('$1$')
         assert normal and formula and abs(normal[3]-formula[3])<=3,(normal,formula)
 
+        # The widest STIX accent alone covers only the middle letters.
+        for accent in (r'\widehat',r'\widetilde'):
+            img=Image.open(render('$'+accent+'{ABCDE}$',theme=theme)).convert('RGB')
+            bg=Image.new('RGB',img.size,img.getpixel((0,0)))
+            ink=ImageChops.difference(img,bg).convert('L').point(lambda x:255 if x>64 else 0)
+            ink=ink.crop(ink.getbbox())
+            gap=next(y for y in range(ink.height) if not ink.crop((0,y,ink.width,y+1)).getbbox())
+            def span(region):
+                left,_,right,_=region.getbbox()
+                return right-left
+            top=ink.crop((0,0,ink.width,gap))
+            mark=span(top)
+            letters=span(ink.crop((0,gap,ink.width,ink.height)))
+            assert mark>=letters*0.9,(accent,mark,letters)
+            assert sum(top.getprojection()[0])==mark,(accent,mark)
+
     body=r"""At $\qty{12}{m/s}$ and $\text{<script>}$.
 
 $$

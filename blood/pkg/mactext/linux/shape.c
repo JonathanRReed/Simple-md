@@ -410,7 +410,16 @@ void smt_draw(cairo_t *cr, unsigned id, unsigned line, double x, double y) {
                               ((g.rgba >> 8) & 255) / 255., (g.rgba & 255) / 255.);
         cairo_set_scaled_font(cr, pango_cairo_font_get_scaled_font(PANGO_CAIRO_FONT(faces[g.font].face)));
         cairo_glyph_t glyph = {g.glyph, x + g.x, y - g.y};
+        // Keep the math pen fixed and reflect just its outline.
+        if (faces[g.font].flags & 8) {
+            cairo_save(cr);
+            cairo_matrix_t matrix;
+            cairo_get_font_matrix(cr, &matrix);
+            cairo_matrix_scale(&matrix, -1, 1);
+            cairo_set_font_matrix(cr, &matrix);
+        }
         cairo_show_glyphs(cr, &glyph, 1);
+        if (faces[g.font].flags & 8) cairo_restore(cr);
     }
 }
 #include "picture.inc"

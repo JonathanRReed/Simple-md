@@ -1,0 +1,13 @@
+$\mathord{x}$
+$\mathbin{x}$
+$\mathrel{x}$
+$\mathopen{x}$
+$\mathclose{x}$
+$\mathpunct{x}$
+$\mathinner{x}$
+$\mathchoice{a}{b}{c}{d}$
+$\displaystyle{x}$
+$\textstyle{x}$
+$\scriptstyle{x}$
+$\scriptscriptstyle{x}$
+$\TextOrMath{a}{b}$
