@@ -60,13 +60,37 @@ int main() {
     s.menu_dirty=false;
     sm_state(194,1,1);
     assert(!s.menu_dirty);
+    sm_menu((const u8 *)"File",4,0,0);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(1,(const u8 *)"Open",4,nullptr,0,0);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(181,(const u8 *)"Next",4,(const u8 *)"]",1,5);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(45,(const u8 *)"Print",5,nullptr,0,32);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(119,(const u8 *)"Recreate",8,nullptr,0,0);
+    s.menu_dirty=false;
+    sm_state(181,2,0);
+    sm_state(119,2,0);
+    assert(s.menu_dirty && !menus.back().items[3].enabled);
+    menu=section_menu(menus.back());
+    assert(GetMenuItemCount(menu)==3 && GetMenuItemID(menu,0)==1 && GetMenuItemID(menu,2)==45);
+    assert(GetMenuState(menu,1,MF_BYPOSITION)&MF_SEPARATOR);
+    assert(GetMenuState(menu,45,MF_BYCOMMAND)&MF_GRAYED);
+    DestroyMenu(menu);
+    s.menu_dirty=false;
+    sm_state(181,1,0);
+    assert(s.menu_dirty && menus.back().items[3].enabled);
+    menu=section_menu(menus.back());
+    assert(GetMenuItemCount(menu)==5 && GetMenuItemID(menu,2)==181);
+    DestroyMenu(menu);
 #endif
     s.scale=2;
-    for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
+    for (int dark=0;dark<2;dark++) for (int test=0;test<9;test++) {
 #ifdef BEFORE
         if (test>=2) continue; // No Find bar, Settings used the system popup.
 #endif
-        int w=test==1?680:test==2?420:860,h=test<2?32:test==2?96:700;
+        int w=test>=7?420:test==1?680:test==2?420:860,h=test>=7?320:test<2?32:test==2?96:700;
         s.w=w*2; s.h=h*2;
         s.pixels.resize(s.w,s.h);
         s.selected=2;
@@ -87,7 +111,7 @@ int main() {
         s.find.query=L"pier";
         s.find.replacement=L"dock";
         s.settings=test>=3;
-        s.sheet.section=test>=3?test-3:0;
+        s.sheet.section=test>=7?2:test>=3?test-3:0;
         preferences[0]=1+dark;
         preferences[4]=9;
         preferences[11]=60;
@@ -95,6 +119,13 @@ int main() {
         preferences[22]=preferences[25]=4;
         preferences[23]=preferences[26]=55;
         preferences[24]=18; preferences[27]=60;
+        if (test>=7) {
+            uint32_t current[30];
+            memcpy(current,preferences,sizeof current);
+            sm_preferences(0,current,30,NULL,0,(const uint8_t *)config_problems,
+                test==7?strlen(config_problems):0,NULL,0,NULL,0,2,0);
+            assert((settings_issue[0]!=0)==(test==7));
+        }
 #endif
         HDC dc=CreateCompatibleDC(nullptr);
         BITMAPINFO info{};
@@ -115,6 +146,7 @@ int main() {
             }
         }
         if (test==3) check_panel_pixels((const uint32_t *)pixels,s.w,back,s.ink);
+        if (test==7) check_notice_pixels((const uint32_t *)pixels,s.w,back);
 #endif
         char file[80];
         snprintf(file,sizeof file,"wine-%s-%d-%dx%d.bgra",dark?"dark":"light",test,s.w,s.h);

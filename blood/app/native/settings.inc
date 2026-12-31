@@ -155,7 +155,7 @@ static BOOL holdFonts;
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
-@property NSLayoutConstraint *minimumBodyHeight;
+@property NSLayoutConstraint *minimumBodyHeight, *belowNotice, *fullHeight;
 @property NSButton *disclosure;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
@@ -241,17 +241,19 @@ static void refitGeneral(void) {
             } completionHandler:nil];
         } else [_window setFrame:frame display:NO];
     }
-    NSRect bounds=_window.contentView.bounds;
-    bounds.size.height=MAX(100,NSHeight(bounds)-warning);
-    scroll.frame=bounds;
     [_window.contentView layoutSubtreeIfNeeded];
 }
 - (void)showIssues:(NSString *)issue {
     if (_fontError.length) {
-        issue = issue.length ? [issue stringByAppendingFormat:@"\n%@",_fontError] : _fontError;
+        // Keep the font warning above the list so only config details can be truncated.
+        issue = issue.length ? [_fontError stringByAppendingFormat:@"\n%@",issue] : _fontError;
     }
+    _notice.maximumNumberOfLines = _fontError.length ? 5 : 3;
     _notice.stringValue = issue;
     _notice.hidden = !issue.length;
+    _belowNotice.active = NO;
+    _fullHeight.active = _notice.hidden;
+    _belowNotice.active = !_notice.hidden;
 }
 // Core Text can enumerate without touching AppKit controls. Complete
 // exactly once on the main thread, including when the deadline wins.
@@ -341,7 +343,7 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
     body.edgeInsets = NSEdgeInsetsMake(18,0,20,0);
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:_window.contentView.bounds];
     scroll.contentView=[SmTopClip new];
-    scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
     [_window.contentView addSubview:scroll];
@@ -373,9 +375,16 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
     [body setCustomSpacing:16 afterView:_sections];
     _notice = [NSTextField wrappingLabelWithString:@""];
     _notice.accessibilityLabel = @"Settings notice";
+    _notice.cell.truncatesLastVisibleLine = YES;
+    _belowNotice=[scroll.topAnchor constraintEqualToAnchor:_notice.bottomAnchor constant:8];
+    _fullHeight=[scroll.topAnchor constraintEqualToAnchor:_window.contentView.topAnchor];
     _notice.translatesAutoresizingMaskIntoConstraints=NO;
     [_window.contentView addSubview:_notice];
     [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:_window.contentView.bottomAnchor],
+        _fullHeight,
         [_notice.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor constant:24],
         [_notice.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-24],
         [_notice.topAnchor constraintEqualToAnchor:_window.contentView.topAnchor constant:8]

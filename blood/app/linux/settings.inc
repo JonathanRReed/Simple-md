@@ -69,6 +69,21 @@ static void panel_arrow(cairo_t *cr,int x,int y,int down,unsigned rgb) {
 static void panel_text(cairo_t *cr,int x,int y,int w,int h,const char *s,unsigned rgb,int center) {
     caption_align(cr,s,x,y+h/2,w,13,450,rgb,center?PANGO_ALIGN_CENTER:PANGO_ALIGN_LEFT);
 }
+static void panel_notice(cairo_t *cr,int x,int y,int w,int h,const char *s,unsigned ink) {
+    PangoLayout *p=caption_layout(cr,s,13,450);
+    pango_layout_set_width(p,w*PANGO_SCALE);
+    pango_layout_set_wrap(p,PANGO_WRAP_WORD_CHAR);
+    pango_layout_set_height(p,h*PANGO_SCALE);
+    cairo_save(cr);
+    cairo_rectangle(cr,x,y,w,h);
+    cairo_clip(cr);
+    pango_layout_set_ellipsize(p,PANGO_ELLIPSIZE_END);
+    color(cr,ink);
+    cairo_move_to(cr,x,y);
+    pango_cairo_show_layout(cr,p);
+    cairo_restore(cr);
+    g_object_unref(p);
+}
 static const char *panel_font(int i) { return fonts[i] && *fonts[i]?fonts[i]:NULL; }
 #include "../shared/settings.inc"
 static void settings(Controls *c,cairo_t *cr,int mx,int my) {

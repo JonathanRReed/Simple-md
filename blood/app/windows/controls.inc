@@ -153,6 +153,13 @@ static void settings_key(Surface &s,u64 host,int key,int mods) {
 static void panel_text(Canvas *c,int x,int y,int w,int h,const char *s,unsigned rgb,int center) {
     c->text(x,y,w,h,label(s),RGB(rgb>>16,rgb>>8,rgb),center);
 }
+static void panel_notice(Canvas *c,int x,int y,int w,int h,const char *s,unsigned rgb) {
+    auto r=c->rect(x,y,w,h);
+    TEXTMETRICW metrics{};
+    if (GetTextMetricsW(c->dc,&metrics)) r.bottom=std::min(r.bottom,r.top+3*metrics.tmHeight);
+    SetTextColor(c->dc,RGB(rgb>>16,rgb>>8,rgb));
+    DrawTextW(c->dc,label(s).c_str(),-1,&r,DT_WORDBREAK|DT_EDITCONTROL|DT_END_ELLIPSIS|DT_NOPREFIX);
+}
 static const char *panel_font(int i) { return font_names[i].empty()?nullptr:font_names[i].c_str(); }
 #include "../shared/settings.inc"
 static void settings(Surface &s,u64 host,Canvas *c,int mx,int my) {

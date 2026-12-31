@@ -52,13 +52,17 @@ pub fn GridRow.stop(r: GridRow, col: u64) -> u64 {
     a + if i==value.len() { i/2 } else { i }
 }
 
-pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64, format: bool = false) -> Option<Grid> {
-    let line = c.line_span(c.point_at(at).line)
+fn table_line(tree: markdown.Tree, line: text.Span) -> bool {
     let in_row = false
     tree.tokens(line.from,line.to) { token =>
         if token.kind==markdown.ROW || token.kind==markdown.TABLE_LINE { in_row=true }
     }
-    if !in_row { return .None }
+    in_row
+}
+
+pub fn grid_at(tree: markdown.Tree, c: text.Content, at: u64, format: bool = false) -> Option<Grid> {
+    let line = c.line_span(c.point_at(at).line)
+    if !table_line(tree,line) { return .None }
     let table = for node in tree.nodes_around(line.to) {
         if node.kind==markdown.TABLE && node.to>line.from { break node }
     } else { return .None }

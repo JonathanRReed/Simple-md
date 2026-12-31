@@ -1438,7 +1438,8 @@ priv layer Moment(swaps: bool): store.Disk needs { store.Disk, std.sys.Fs } {
     fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
         if operation is .Swap && !swaps { add_line(b) catch { _ => fail .Io }; fail .Unsupported }
         store.Disk.publish(a,b,operation)?
-        if swaps && operation is .Swap && b.ends_with("/note.md") {
+        // Windows has no swap. There the new version arrives with a rename.
+        if swaps && b.ends_with("/note.md") {
             let now = std.sys.Fs.read_text(b) catch { _ => fail .Io }
             std.sys.Fs.write_atomic(b,"${now}theirs\n") catch { _ => fail .Io }
         }

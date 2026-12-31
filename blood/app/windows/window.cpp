@@ -509,11 +509,13 @@ void sm_state(int tag, u32 enabled, u32 on) {
         for (auto &item : section.items) {
             if (item.tag == tag) {
                 // Win32 copied the labels when it built each window's menu.
-                if ((tag == 194 || tag == 44 || tag == 39) && item.checked != bool(on))
+                if (item.hidden != (enabled == 2) ||
+                    ((tag == 194 || tag == 44 || tag == 39) && item.checked != bool(on)))
                     for (auto &[id, s] : windows) s.menu_dirty = true;
                 if (tag == 194) item.title = on ? L"Hide Tab Sidebar" : L"Show Tab Sidebar";
                 if (tag == 44) item.title = on ? L"Unlock Tab" : L"Lock for Review";
                 if (tag == 39) item.title = on ? L"Unpin Tab" : L"Pin Tab";
+                item.hidden = enabled == 2;
                 item.enabled = enabled == 1;
                 item.checked = on;
             }
@@ -599,12 +601,17 @@ void sm_popup_show(u64 host, float x, float y) {
     DestroyMenu(menu);
     if (selected>0) post(1,selected,host);
 }
-void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *, size_t,
+void sm_preferences(u32 open, const u32 *values, size_t count, const u32 *, size_t, const u8 *issue, size_t length,
                     const u8 *names, size_t n, const u8 *, size_t, u32 section, u32 motion) {
+    set_settings_issue(issue,length);
     std::copy_n(values,std::min<size_t>(count,30),preferences);
     std::istringstream fonts(n?string((const char *)names,n):string());
     for (auto &name:font_names) { name.clear(); std::getline(fonts,name); }
     auto s=surface(active);
+    for (auto &entry:windows) {
+        auto &other=entry.second;
+        if (&other!=s && other.hwnd && other.settings) InvalidateRect(other.hwnd,nullptr,FALSE);
+    }
     if (!s || !s->hwnd) return;
     s->sheet.motion=sm_reduce_motion()?0:motion;
     if (open) {

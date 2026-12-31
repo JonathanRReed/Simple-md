@@ -18,7 +18,12 @@ for mode in [51,59,84]:
         *query("Format Table"), *query("Delete Column"), *query("Insert Table","Insert Table"),
         "menu 36", "type Bold", "choices Bold", "hints ⌘B", "key 27 0",
         "writing-select 2 2", *query("Format Table","Format Table"), *query("Delete Column","Delete Column"),
+        f"writing-select 2 {len(body)}", *query("Delete Column","Delete Column"),
         *query("Select All",*([] if mode==59 else ["Select All Occurrences"])), source(body)]))
+    long_row = body.replace("| A | B |","| "+"a"*12500+" | B |")
+    at = long_row.index(" | B |") - 1
+    cases.append((f"longrow{mode}",[long_row],[f"menu {mode}",f"writing-select {at} {at}",
+        *query("Delete Column","Delete Column")]))
 for tag, title, query, expected in [(36, "Search commands, files and headings", "Bold", "Bold"),
                                     (35, "Open Quickly", "focus35", "focus35-0.md")]:
     cases.append((f"focus{tag}", ["Keep"], ["menu 51", "writing-select 0 4", f"first-picker {tag} {title}",
