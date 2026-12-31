@@ -158,7 +158,7 @@ int main(void) {
     sm_item(119,(const uint8_t *)"Recreate",8,NULL,0,0);
     sm_state(181,2,0);
     sm_state(119,2,0);
-    assert(!sml_input(1,7,5,0,0,']',NULL,0));
+    assert(sml_input(1,7,5,0,0,']',NULL,0) && !g_async_queue_length(orders));
     open_menu(c,building,0,31);
     assert(c->rows==2 && menu_height(c)==63 && row_top(c,1)==36);
     assert(menu_item(building,0)->tag==1 && menu_item(building,1)->tag==45);

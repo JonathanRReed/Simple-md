@@ -300,7 +300,9 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 m = (m & 2) | 8;
             for (auto &section : menus)
                 for (auto &item : section.items)
-                    if (item.enabled && key && key == item.key && u32(m) == (item.mods & 15)) {
+                    if (key && key == item.key && u32(m) == (item.mods & 15)) {
+                        if (item.hidden) return 0;
+                        if (!item.enabled) continue;
                         command(host, item.tag);
                         return 0;
                     }

@@ -126,7 +126,6 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if (t==FORMAT_TABLE || (t>=ROW_ABOVE && t<=ALIGN_NONE)) && (!editing || !state.table) { continue }
-        if !state.source && (t==UNDO_SELECTION || t==REDO_SELECTION || (t>=ADD_NEXT && t<=COLUMN_BELOW)) { continue }
         if t==TASK && !editing {
             if state.can_toggle() {
                 p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t })
@@ -153,16 +152,8 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             if state.reader { p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t }) }
             continue
         }
-        if t == REGEX {
-            if state.reader { p.items.push(Choice { title: e.label.clone(), hint: "", tag: t }) }
-            continue
-        }
         if t==FOLD || t==UNFOLD || t==FOLD_ALL || t==UNFOLD_ALL {
             if state.source || state.reader { p.items.push(Choice { title:e.label.clone(),hint:e.hint(),tag:t }) }
-            continue
-        }
-        if t == CHECK_LINKS {
-            if state.links { p.items.push(Choice { title: e.label.clone(), hint: "", tag: t }) }
             continue
         }
         if t == SETTINGS { p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t }); continue }
@@ -170,9 +161,9 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if state.locked && t >= EDIT { continue }
         if t <= 0 || t == ABOUT || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
         if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }
-        if !ready && (t == SECTION || t == TASKS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
+        if !ready && (t == TASKS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }
-        if editing && (t == SECTION || t == TOP || t == BOTTOM || t == FIND_SELECTED) { continue }
+        if editing && (t == TOP || t == BOTTOM || t == FIND_SELECTED) { continue }
         p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t })
     }
     if !state.github {

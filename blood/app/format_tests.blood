@@ -277,6 +277,7 @@ fn check_menu_rows() needs { std.sys.Stdio } {
     edited.watch=false
     edited.editing=true
     edited.source=true
+    edited.previous_selection=true
     let waiting=edited
     waiting.waiting=true
     let missing=edited
@@ -351,6 +352,9 @@ fn check_menu_rows() needs { std.sys.Stdio } {
             for tag in [RELOAD,REVEAL,COPY_PATH,RELATIVE_PATH] {
                 assert visible.contains(tag)==(s.has_path && (tag!=RELOAD || !s.missing))
             }
+            assert visible.contains(ADD_NEXT)==s.source
+            assert visible.contains(UNDO_SELECTION)==s.previous_selection
+            assert visible.contains(REGEX)==s.reader
             assert visible.contains(STOP_WAIT)==s.waiting
             assert visible.contains(RECREATE)==s.missing
             assert visible.contains(COMPARE)==s.conflict

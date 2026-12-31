@@ -563,7 +563,9 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
         for (int j = 0; j < nmenus; j++)
             for (unsigned i = 0; i < menus[j].items->len; i++) {
                 Item it = g_array_index(menus[j].items, Item, i);
-                if ((it.mods & 15) == mods && it.key && it.key == key && it.enabled) {
+                if ((it.mods & 15) == mods && it.key && it.key == key) {
+                    if (it.hidden) return 1;
+                    if (!it.enabled) continue;
                     if (it.path)
                         post(2, 0, host, it.path);
                     else
