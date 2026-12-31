@@ -61,6 +61,7 @@ static void update_menu(Surface &s) {
     for (auto &section : menus) {
         HMENU popup = CreatePopupMenu();
         for (auto &item : section.items) {
+            if (shortcut_only(item.tag,item.mods,item.key)) continue;
             UINT flags = item.title.empty() ? MF_SEPARATOR : MF_STRING;
             if (!item.enabled || item.tag <= 0)
                 flags |= MF_GRAYED;

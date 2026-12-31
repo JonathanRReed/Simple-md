@@ -69,6 +69,12 @@ extern "C" void sm_association(u32 change,u64 ticket) {
     }
     post(25,0,ticket,"md=refused markdown=refused mdown=refused mkd=refused mdx=refused");
 }
+extern "C" void sm_about(const u8 *version, size_t n) {
+    if (offscreen) return;
+    auto owner = surface(active);
+    auto text = L"SimpleMD Blood " + wide(version, n) + L"\n\nJonathan Ray Reed\nMIT License";
+    MessageBoxW(owner ? owner->hwnd : nullptr, text.c_str(), L"About SimpleMD Blood", MB_OK);
+}
 static INT_PTR CALLBACK licenses_proc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_INITDIALOG) {
         HWND view = GetDlgItem(dialog, 107);

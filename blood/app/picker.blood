@@ -83,7 +83,7 @@ fn shortcut_label(key: str) -> str {
 
 fn MenuEntry.hint(e: MenuEntry) -> str {
     if e.key == "" { return "" }
-    if std.os.target_os()==2u8 && e.tag==NEXT { return "F3" }
+    if std.os.target_os()!=1u8 && e.tag==NEXT { return "F3" }
     let out = ""
     if e.keys & 8 != 0 { out.push("⌃") }
     if e.keys & 4 != 0 { out.push("⌥") }
@@ -179,7 +179,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
         if t == REVERT && !state.saved { continue }
         if state.locked && t >= EDIT { continue }
         if t == REOPEN_TAB && !state.closed { continue }
-        if t <= 0 || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
+        if t <= 0 || t == ABOUT || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
         if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }
         if !ready && (t == PIN || t == SECTION || t == TASKS || t == RELOAD || t == REVEAL || t == SIBLINGS || t == FIND || t == FIND_SELECTED || t == TOP || t == BOTTOM || t == OUTLINE || t == COPY_SOURCE || t >= EDIT) { continue }
         if !editing && t >= EDIT && t != LIVE && t != EDIT && t != SIDE && t != SOURCE { continue }

@@ -1,6 +1,8 @@
 /// SimpleMD Blood.
 namespace app
 
+const APP_VERSION: str = "0.1.0"
+
 priv fn number(s: str, otherwise: f64) -> f64 { std.num.parse_f64(s) ?? otherwise }
 
 priv fn render_job(args: [str]) -> Option<RenderJob> {
@@ -92,7 +94,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     return 0
                 }
                 if args.len()==1 && (first=="-V" || first=="--version") {
-                    std.sys.Stdio.write_out("simplemd-blood 0.1.0\n")?
+                    std.sys.Stdio.write_out("simplemd-blood $APP_VERSION\n")?
                     return 0
                 }
             }
