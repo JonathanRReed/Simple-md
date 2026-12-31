@@ -1299,7 +1299,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         "plain-source" => {
             let p: view Pane=d.panes[k]
             let s: view page.Source=p.editor.source
-            return p.editor.client!=0 && !p.editor.live && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
+            return p.editor.client!=0 && !p.editor.live && s.plain_message && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
         }
         "writing-menu" => {
             let s=d.menu_for(k)
