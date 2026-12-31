@@ -40,12 +40,23 @@ with tempfile.TemporaryDirectory() as folder:
             if (root/"private-0").exists(): break
             time.sleep(.08)
         assert (root/"private-0").exists(),(root/"weston.log").read_text()[-500:]
+        (root/"profile").mkdir()
+        (root/"profile"/"state").write_text("window = 600 450 2100 1600\n")
         note=root/"Landing.md"
         note.write_text("# Landing\n\nA small boat.")
         proc=subprocess.Popen([sys.argv[1],note],env=env)
         try:
             assert find("Landing").getRoleName()=="heading"
             assert "A small boat." in find("Markdown").queryText().getText(0,-1)
+            # GTK draws the title bar and borders inside a Wayland window.
+            frame=find("Markdown")
+            while frame.parent and frame.parent.getRoleName()!="application":
+                frame=frame.parent
+            for _ in range(40):
+                w,h=frame.queryComponent().getSize()
+                if 0<w<=1600 and 0<h<=1000: break
+                time.sleep(.05)
+            assert 0<w<=1600 and 0<h<=1000,(w,h)
             assert proc.poll() is None
         finally:
             proc.terminate()

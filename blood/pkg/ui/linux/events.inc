@@ -140,8 +140,12 @@ static gboolean place_window(GtkWidget *widget, GdkFrameClock *clock, gpointer d
     GdkRectangle area, frame;
     gdk_monitor_get_workarea(monitor, &area);
     gdk_window_get_frame_extents(client, &frame);
-    int width = MAX(1, area.width - MAX(0, frame.width - gdk_window_get_width(client)));
-    int height = MAX(1, area.height - MAX(0, frame.height - gdk_window_get_height(client)));
+    // X11 can resize the client before GTK reallocates the drawing area.
+    // On Wayland the client includes GTK's own title bar and borders.
+    int content_w = GDK_IS_X11_WINDOW(client) ? gdk_window_get_width(client) : gtk_widget_get_allocated_width(native->area);
+    int content_h = GDK_IS_X11_WINDOW(client) ? gdk_window_get_height(client) : gtk_widget_get_allocated_height(native->area);
+    int width = MAX(1, area.width - MAX(0, frame.width - content_w));
+    int height = MAX(1, area.height - MAX(0, frame.height - content_h));
     int min_w, min_h;
     gtk_widget_get_size_request(native->area, &min_w, &min_h);
     gtk_widget_set_size_request(native->area, MIN(min_w, width), MIN(min_h, height));
