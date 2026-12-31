@@ -234,7 +234,18 @@ def readonly_move_and_folder_suggestion(root):
             moved.chmod(0o600)
 
 
-for fn in (readonly_folder_and_hard_link, read_task_autosave, recovery_cleanup_and_notice, damaged_suppresses_save_as, readonly_move_and_folder_suggestion):
+def read_message_closes(root):
+    # A refused Duplicate is told. The saved note then closes after that one message, and nothing is written.
+    note, taken = root / "note.md", root / "taken.md"
+    note.write_text("words\n")
+    taken.write_text("other\n")
+    rc, log = run(root, f"open {note}\npanel {taken}\nmenu 74\nnotice-idle\nsay-status\nclose-choice retry\nmenu 7\n"
+        "close-asked Could not save \u201cnote.md\u201d: That name is taken. Choose another name.\nquit?\n")
+    assert rc == 0 and "FAILED" not in log, (rc, log)
+    assert (note.read_text(), taken.read_text()) == ("words\n", "other\n")
+
+
+for fn in (read_message_closes, readonly_folder_and_hard_link, read_task_autosave, recovery_cleanup_and_notice, damaged_suppresses_save_as, readonly_move_and_folder_suggestion):
     with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
         print(fn.__name__, flush=True)
         fn(Path(tmp).resolve())
