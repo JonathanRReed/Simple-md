@@ -64,13 +64,19 @@ class Apart(unittest.TestCase):
 
     def test_required_proof(self):
         ok = dict(outcome='ok', traced=True, picture=True, changed=[], opened_data=[])
-        for field in ok:
-            with tempfile.TemporaryDirectory() as tmp, patch.object(local.prepare, 'compile_measure'), \
+        listed = homes.RECENT+'com.microsoft.vscode.sfl4'
+        for field in ('outcome', 'traced', 'picture', 'changed'):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'home', return_value=Path(tmp)), \
+                    patch.object(local.prepare, 'compile_measure'), \
                     patch.object(local.homes, 'state', return_value={}), patch.object(local, 'unpack', side_effect=lambda *args: {'name':'app'}), patch('builtins.print'):
                 root = Path(tmp)
                 apps = {app: dict(name=app) for app in lib.APPS}
                 checks = dict.fromkeys(lib.APPS, ok)
-                checks['vscode-source'] = dict(ok, changed=['Library/Caches/Code/a'])
+                for name in ('Library/Caches/Code/a', listed):
+                    (root/name).parent.mkdir(parents=True)
+                    (root/name).touch()
+                checks['vscode-source'] = dict(ok, changed=['Library/Caches/Code/a'])  # exists, not put back
+                checks['zettlr'] = dict(ok, changed=[listed, 'Library/Preferences/com.zettlr.app.plist'])  # put back, new
                 checks['obsidian'] = {k:v for k,v in ok.items() if k != field}
                 local.save(root/'apart.json', dict(recipe=local.recipe(), commit='a', apps=apps, checks=checks))
                 local.prepare_local(root/'new', root)
@@ -78,6 +84,8 @@ class Apart(unittest.TestCase):
                 self.assertIn('error', ready['obsidian'])
                 self.assertIn('error', ready['vscode'])
                 self.assertIn('error', ready['vscode-source'])
+                self.assertIn('error', ready['release'])
+                self.assertNotIn('error', ready['zettlr'])
                 self.assertNotIn('error', ready['ours'])
 
 

@@ -92,8 +92,13 @@ class Local(unittest.TestCase):
             before = {'zed': homes.snapshot(home, 'zed')}
             new.write_text('new')
             after = {'zed': homes.snapshot(home, 'zed')}
-            homes.remove_new(home, 'zed', before, after)
+            homes.remove_new(home, 'zed', {}, after)
             self.assertTrue(new.exists())
+            homes.remove_new(home, 'zed', before, after)
+            self.assertTrue(old.exists())
+            self.assertFalse(new.exists())
+            new.write_text('new')
+            after = {'zed': homes.snapshot(home, 'zed')}
             old.write_text('later')
             late = folder/'later'
             late.write_text('late')
@@ -101,6 +106,33 @@ class Local(unittest.TestCase):
             self.assertTrue(old.exists() and late.exists())
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
+
+    def test_put_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            home, copies = Path(d).resolve()/'home', Path(d).resolve()/'copies'
+            lists = home/homes.RECENT/'md.obsidian.sfl4', home/homes.RECENT_ALL
+            for path in lists:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('mine')
+            before = {'obsidian': homes.snapshot(home, 'obsidian')}
+            kept = homes.Kept(home, copies)
+            self.assertEqual(kept.restore(0), ([], []))
+            for change in (lambda p: p.write_text('changed'), lambda p: p.unlink()):
+                change(lists[0])
+                self.assertEqual(kept.restore(0), ([homes.RECENT+'md.obsidian.sfl4'], []))
+                self.assertEqual([p.read_text() for p in lists], ['mine', 'mine'])
+                self.assertEqual(list(homes.differences(before, {'obsidian': homes.snapshot(home, 'obsidian')})), [])
+            with patch.object(subprocess, 'run'):  # Something keeps writing.
+                lists[0].write_text('changed')
+                self.assertEqual(kept.restore(0)[1], [homes.RECENT+'md.obsidian.sfl4'])
+
+    def test_private_files(self):
+        home, own = Path('/Users/a'), Path('/Users/a/.t3/run')
+        fine = ['/Users/a/.t3/run/obsidian/note.md', '/System/x', '/Users/a/Library/Caches/x', '/Users/a/.CFUserTextEncoding',
+                '/Users/a/Library/Preferences/md.obsidian.plist']
+        theirs = ['/Users/a/Documents/vault/x.md', '/Users/a/Library/Mobile Documents/x.md',
+                  '/Users/a/Library/Application Support/obsidian/obsidian.json', '/Users/a/.vscode/argv.json']
+        self.assertEqual(homes.private_files(fine+theirs, home, own), theirs)
 
     def test_artifact(self):
         with tempfile.TemporaryDirectory() as d, patch.object(prepare, 'copy_image', side_effect=AssertionError), \

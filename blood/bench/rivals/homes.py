@@ -1,8 +1,11 @@
 """Known app locations. Never follow links or read private profiles."""
 from pathlib import Path
+import hashlib
+import json
 import os
 import stat
 import subprocess
+import time
 
 from lib import SOURCE
 from prepare import verify
@@ -18,6 +21,72 @@ PRIVATE = {'.vscode', 'Library/Application Support/obsidian', 'Library/Preferenc
            '.config/simplemd', 'Library/Application Support/SimpleMD'}
 REGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
 RECENT = 'Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/'
+
+
+# The system's own list of recent documents, shared by all apps.
+RECENT_ALL = 'Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentDocuments.sfl4'
+
+
+class Kept:
+    """Copies of the files on this Mac that an app is known to change. They go back after every launch."""
+
+    def __init__(self, home, folder):
+        folder.mkdir(mode=0o700, parents=True)
+        self.home, self.folder, self.hashes = home, folder, {}
+        for name in sorted(changeable(home)):
+            copy = folder/name
+            copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            subprocess.run(['cp', '-p', home/name, copy], check=True, capture_output=True)
+            self.hashes[name] = verify(copy, verify(home/name))
+        (folder/'hashes.json').write_text(json.dumps(self.hashes, indent=2)+'\n')
+
+    def wrong(self):
+        return [n for n, digest in self.hashes.items()
+                if not (self.home/n).is_file() or verify(self.home/n) != digest]
+
+    def restore(self, wait=1.5):
+        """Put back what differs. The services that own these files may write once more, so look again later."""
+        touched = set()
+        for _ in range(4):
+            wrong = self.wrong()
+            touched.update(wrong)
+            for name in wrong:
+                subprocess.run(['cp', '-p', self.folder/name, self.home/name], check=True, capture_output=True)
+            if touched:
+                time.sleep(wait)
+            if not self.wrong():
+                break
+        return sorted(touched), self.wrong()
+
+
+def changeable(home):
+    """Files that exist here and that the hosted check saw the apps change."""
+    names = {RECENT_ALL} | {n for a, ident in IDS.items() if a != 'release'
+                            for n in (RECENT+ident.lower()+'.sfl4', f'Library/Preferences/{ident}.plist')}
+    return {n for n in names if (home/n).is_file() and not (home/n).is_symlink()}
+
+
+def tree(path):
+    """Names, sizes and times below a private folder, as one hash. Nothing in it is opened."""
+    lines = []
+    for folder, dirs, files in os.walk(path):
+        for name in dirs+files:
+            s = os.lstat(os.path.join(folder, name))
+            lines.append(f'{os.path.join(folder, name)}\0{s.st_size}\0{s.st_mtime_ns}\0{s.st_ino}')
+    return hashlib.sha256('\n'.join(sorted(lines)).encode('utf-8', 'surrogateescape')).hexdigest()
+
+
+def private_files(paths, home, own):
+    """Open files of a run that belong to the person at this Mac: anything of theirs outside Library, and other apps' profiles."""
+    found = []
+    for path in paths:
+        if not path.startswith(str(home)+'/') or path.startswith(str(own)+'/'):
+            continue
+        name = path[len(str(home))+1:]
+        if (not name.startswith(('Library/', '.')) or name.startswith('Library/Mobile Documents/')
+                or any(name == p or name.startswith(p+'/') for p in PRIVATE if not p.endswith('.plist'))):
+            found.append(path)
+    return found
 
 
 def roots(app, identifier=None):
@@ -92,6 +161,7 @@ def state(home):
         for line in plugins.splitlines():
             if ident.lower() in line.lower() or SOURCE[app].lower() in line.lower():
                 result[app]['plugin '+line.strip()] = ['plugin']
+    result['private'] = {n: tree(home/n) for n in ('.vscode', 'Library/Application Support/obsidian') if (home/n).is_dir()}
     result['defaults'] = {}
     for ext in ('md', 'markdown', 'mdx'):
         js = ('ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL('
@@ -100,23 +170,29 @@ def state(home):
     return result
 
 
+def plain(item):
+    # A file that was put back has another inode. Its size, time and hash count.
+    return item[:3]+item[4:] if item and item[0] == 'file' else item
+
+
 def differences(before, after):
     for app in before:
         old, new = before[app], after[app]
         for key in sorted(old.keys() | new.keys()):
-            if old.get(key) != new.get(key):
+            if plain(old.get(key)) != plain(new.get(key)):
                 yield ('new' if key not in old else 'missing' if key not in new else 'changed'), app, key
 
 
 def remove_new(home, app, before, after):
-    # Refuse partial, edited or stale inventories. A newly arrived child prevents rmdir.
-    if before.get(app) != {} or not after.get(app):
+    # Only what a run added and nobody edited since. A newly arrived child prevents rmdir.
+    if app not in before or not after.get(app):
         return
     current = snapshot(home, app)
-    allowed = [home/name for name in roots(app) if name not in PRIVATE]
+    # macOS protects sandbox containers. They stay and are named.
+    allowed = [home/name for name in roots(app) if name not in PRIVATE and not name.startswith('Library/Containers/')]
     for name, item in sorted(current.items(), key=lambda entry: -len(Path(entry[0]).parts)):
         path = Path(name)
-        if after[app].get(name) != item or not any(path == p or p in path.parents for p in allowed):
+        if name in before[app] or after[app].get(name) != item or not any(path == p or p in path.parents for p in allowed):
             continue
         if path.parent.resolve() != path.parent or item[0] not in ('file', 'dir'):
             continue

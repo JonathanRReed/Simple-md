@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 from statistics import median
 import signal
 import subprocess
@@ -37,7 +38,8 @@ def configure(directory):
 
 def recipe():
     digest = hashlib.sha256()
-    for name in ('lib.py', 'prepare.py', 'rounds.py', 'measure.m', 'homes.py', 'local.py', 'moving.m', 'apart.py',
+    # Everything that decides how an app is started. The hosted check must have used the same.
+    for name in ('lib.py', 'prepare.py', 'rounds.py', 'measure.m', 'moving.m',
                  'pictures.inc', 'typing.inc', 'scroll.inc'):
         digest.update((Path(lib.HERE)/name).read_bytes())
     return digest.hexdigest()
@@ -80,14 +82,18 @@ def prepare_local(directory, artifact):
         return unpack(directory, artifact, app, info)
 
     apps = prepare.prepare_all(loader)
+    # An app may add files of its own, and change the ones that go back after every launch. Nothing else.
+    home = Path.home()
+    back = homes.changeable(home)
     unsafe = {lib.VIEWS.get(a, a) for a, check in report['checks'].items()
-              if check.get('changed') or check.get('opened_data')}
+              if any((home/n).exists() and n not in back for n in check.get('changed', []))}
     for app, info in apps.items():
         proof = report['checks'].get(app, {})
-        if lib.VIEWS.get(app, app) in unsafe:
-            info.setdefault('error', 'real profile accessed')
-        if (proof.get('outcome') != 'ok' or not proof.get('traced') or not proof.get('picture')
-                or proof.get('changed') != [] or proof.get('opened_data') != []):
+        if app == 'release':
+            info['error'] = 'shares its settings with the installed app'
+        elif lib.VIEWS.get(app, app) in unsafe:
+            info.setdefault('error', 'changes files that would not be put back')
+        elif proof.get('outcome') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof:
             info.setdefault('error', 'home folder or window check did not pass')
         if app in lib.VIEWS and 'error' in apps[lib.VIEWS[app]]:
             info.setdefault('error', 'base app did not pass preparation')
@@ -173,7 +179,14 @@ def summarize(data):
     return result
 
 
-def run(directory, shipping, minutes):
+def running():
+    """Another copy of one of the apps, started by the person at this Mac."""
+    names = [f'/{lib.SOURCE[a]}/Contents/MacOS/' for a in homes.IDS if a not in ('ours', 'release')]
+    paths = subprocess.check_output(['ps', '-axo', 'comm='], text=True, errors='replace').splitlines()
+    return [n for n in names if any(n in p and not p.startswith(lib.RUN+'/') for p in paths)]
+
+
+def run(directory, shipping, minutes, copies):
     deadline = time.monotonic() + minutes*60
     ready = load(directory/'ready.json')
     if ready['recipe'] != recipe():
@@ -181,9 +194,10 @@ def run(directory, shipping, minutes):
     result = directory/'local.json'
     before = load(directory/'before.json')
     after = directory/'after.json'
-    if after.exists() and any(not key.startswith('registered '+str(directory)+'/')
-                              for _, _, key in homes.differences(before, load(after))):
+    if after.exists() and unexpected(before, load(after)):
         raise SystemExit('Review the home folder changes before resuming')
+    if running():
+        raise SystemExit('One of the apps is open')
     apps = ready['apps']
     if any('error' not in apps[a] for a in ('ours', 'ours-source')):
         path = Path(lib.bundle('ours'))
@@ -224,6 +238,10 @@ def run(directory, shipping, minutes):
         save(result, data)
         raise SystemExit('No eligible apps')
     os.environ['LOCAL_MEASURE'] = 'quiet'
+    kept = homes.Kept(Path.home(), copies/datetime.now().strftime('%b%d-%H%M%S'))
+    if 'error' not in apps['macdown']:
+        subprocess.run(['defaults', 'import', apps['macdown']['identifier'], '-'],
+                       input=plistlib.dumps(lib.MACDOWN), check=True, timeout=30)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
 
     def measure(app, kind, mode, after):
@@ -232,9 +250,25 @@ def run(directory, shipping, minutes):
             if app != 'control':
                 data['attempted'] = sorted(set(data.get('attempted', [])) | {lib.VIEWS.get(app, app)})
                 save(result, data)
-            return rounds.launch(app, kind, mode, after, 'picture', texts[kind], guard=lambda: quiet(deadline))
+            look = app != 'control' and mode == 'word' and not any(
+                r['app'] == app and r['kind'] == kind and r['mode'] == mode for r in data['runs'])
+            row = rounds.launch(app, kind, mode, after, 'picture', texts[kind],
+                                guard=lambda: quiet(deadline), audit=look)
+            private = homes.private_files(row.pop('outside', []), Path.home(), directory)
+            if private:  # Never print or store the names.
+                row = dict(outcome='dialog', why=f'opened {len(private)} files of this Mac')
+            return row
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             return dict(outcome='measurement failed', why=type(e).__name__)
+        finally:
+            touched, left = kept.restore()
+            for name in touched:
+                data.setdefault('put_back', {}).setdefault(app, {}).setdefault(name, 0)
+                data['put_back'][app][name] += 1
+            if left:
+                data['not_put_back'] = left
+                save(result, data)
+                raise SystemExit('Could not put back '+', '.join(left))
 
     try:
         quiet(deadline)
@@ -258,6 +292,12 @@ def run(directory, shipping, minutes):
         compare(directory, before)
 
 
+def unexpected(before, after):
+    """New files of the apps are removed at the end. Anything that was there before must be the same."""
+    # The installed SimpleMD isn't started here, but its owner may use it between two pieces.
+    return [c for c in homes.differences(before, after) if c[0] != 'new' and c[1] != 'release']
+
+
 def compare(directory, before):
     current = homes.state(Path.home())
     save(directory/'after.json', current)
@@ -279,6 +319,10 @@ def clean(directory):
         if (added or app in started) and path.is_dir() and path.resolve() == path:
             subprocess.run([homes.REGISTER, '-u', path], check=True)
         if app in started:
+            name = f'Library/Preferences/{homes.IDS[app]}.plist'
+            if str(Path.home()/name) not in before[app] and (Path.home()/name).exists():
+                # Otherwise the settings service writes the file again.
+                subprocess.run(['defaults', 'delete', homes.IDS[app]], capture_output=True, timeout=30)
             homes.remove_new(Path.home(), app, before, after)
     compare(directory, before)
 
@@ -294,6 +338,7 @@ def main():
         if name == 'run':
             sub.add_argument('--minutes', type=int, required=True)
             sub.add_argument('--app', type=Path, required=True)
+            sub.add_argument('--copies', type=Path, required=True)
     args = parser.parse_args()
     directory = args.path.resolve()
     configure(directory)
@@ -309,7 +354,7 @@ def main():
     elif args.command == 'clean':
         clean(directory)
     else:
-        run(directory, args.app.resolve(), args.minutes)
+        run(directory, args.app.resolve(), args.minutes, args.copies.resolve())
 
 
 if __name__ == '__main__':

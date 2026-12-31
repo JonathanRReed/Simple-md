@@ -78,20 +78,20 @@ Each frame records elapsed milliseconds, movement and whether the area looks emp
 
 Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. The app copies in it are encrypted for the holder of the key to `apart.pub`, since not every app may be passed on. `apart.unseal(folder, key)` unpacks them. Both artifacts expire after one day.
 
-The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. If either view touches a real profile, the local runner skips both views. A small note can't prove that every other operation will stay inside the test folder.
+The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. The job also puts the changed files back the way the local runner does and looks again ten seconds later. A small note can't prove that every other operation will stay inside the test folder.
 
 ## One Mac
 
-Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. Preparation downloads the VS Code ZIP directly. The run command copies the shipping SimpleMD Blood you supply and checks signatures again. Apps distributed as disk images come from the hosted Mac as tar files. A missing home check, a change to home data or an open file in an app's real profile rules that app out.
+Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. Preparation downloads the VS Code ZIP directly. The run command copies the shipping SimpleMD Blood you supply and checks signatures again. Apps distributed as disk images come from the hosted Mac as tar files. An app may add files of its own. Its recent list, its settings file and the shared recent list are copied to `--copies` at the start of each run, put back after every launch and compared by hash. If that fails, the run ends. An app that changes anything else already on this Mac, or opens a file from the documents or a real profile, is left out.
 
 ```sh
 python3 -B local.py state before.json
 python3 -B local.py prepare DIR --apart apart
-python3 -B local.py run DIR --minutes 180 --app "/path/to/SimpleMD Blood.app"
+python3 -B local.py run DIR --minutes 180 --app "/path/to/SimpleMD Blood.app" --copies COPIES
 python3 -B local.py clean DIR
 python3 -B local.py state before.json
 ```
 
 The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner skips bundles with Finder extensions and apps already running.
 
-Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a new file only when the app had no trace before the run and the file still matches the after inventory. It leaves the results and app copies in DIR.
+Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a file only when it is new and still matches the after inventory. macOS protects sandbox containers, so MarkEdit's stays and is listed. It leaves the results and app copies in DIR.

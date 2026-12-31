@@ -138,6 +138,7 @@ class Trace:
 
 
 def inspect(app, home, roots, text):
+    kept = homes.Kept(home, Path(lib.RUN, 'copies', app))
     before = inventory(home)
     with Trace(home) as trace:
         try:
@@ -146,6 +147,10 @@ def inspect(app, home, roots, text):
             row = dict(outcome=type(e).__name__)
         time.sleep(1)
     after = inventory(home)
+    # The same step as on a Mac in use, here against the real system services. Look again after a while.
+    put_back, left = kept.restore()
+    time.sleep(10)
+    late = kept.wrong()
     paths = trace.paths
     for path in row.pop('outside', []):
         if path.startswith(str(home)+'/'):
@@ -166,7 +171,7 @@ def inspect(app, home, roots, text):
     picture = Path(lib.RUN, 'pictures', app+'-small.png')
     if row.get('covered'):
         row['outcome'] = 'covered window'
-    return dict(row, traced=trace.traced, picture=picture.is_file(), opened=sorted(paths),
+    return dict(row, put_back=put_back, not_put_back=left, changed_later=late, traced=trace.traced, picture=picture.is_file(), opened=sorted(paths),
                 opened_data=sorted(x for x in paths if data(x)), home_changes=changes,
                 changed=sorted(x for x in changes if data(x)))
 
@@ -207,7 +212,8 @@ def main():
                 checks[app] = dict(outcome=type(e).__name__)
         result = checks[app]
         print(app, result['outcome'], 'trace', result.get('traced', False),
-              'profile changes', len(result.get('changed', [])), flush=True)
+              'profile changes', len(result.get('changed', [])), 'put back', len(result.get('put_back', [])),
+              'not put back', len(result.get('not_put_back', []) + result.get('changed_later', [])), flush=True)
         local.save(dest/'apart.json', output)
 
 
