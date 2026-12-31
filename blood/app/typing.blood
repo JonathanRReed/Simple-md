@@ -81,6 +81,13 @@ fn Pane.changed(mut p: Pane, s: session.Session, old: text.Content, u: session.U
     let _ = ui.MacTextHost.notify(p.host, 3)
 }
 
+priv fn Pane.fresh_row_at(p: Pane, s: session.Session) -> Option<text.Span> {
+    let .Some(r) = p.editor.fresh_row else { return .None }
+    if s.place.selection != text.Selection.caret(r.from + 2) || r.to > s.text().len() { return .None }
+    for b in s.text().bytes(r.from, r.to) { if b != 32 && b != 124 { return .None } }
+    .Some(r)
+}
+
 fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind, now: u64)
     needs { ui.MacTextHost, ui.WindowHost, page.Shaper } {
     let old = s.snapshot()
@@ -90,9 +97,9 @@ fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind,
         return
     }
     if kind==.Typing {
-        if value=="|" && p.editor.fresh_row is .Some(r) && s.place.selection==text.Selection.caret(r.from+2) &&
-            r.to<=s.text().len() && (for b in s.text().bytes(r.from,r.to) { if b!=32 && b!=124 { break false } } else { true }) {
-            let _=p.execute_plan(mut s,single_edit(r.from,r.to,"|",r.from+1,r.from+1),now)
+        if value.starts_with("|") && p.fresh_row_at(s) is .Some(r) {
+            let end=r.from+value.len()
+            let _=p.execute_plan(mut s,single_edit(r.from,r.to,value.clone(),end,end),now)
             return
         }
         let (close,skip)=p.editor.pair_input(s,value)
@@ -679,16 +686,6 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             return
         }
     }
-    // The native client has already inserted the pipe. Let commit replace
-    // the generated row in one undo step, just as it does for a raw key.
-    if single && !c.pending[0].refused && c.pending[0].value=="|" && p.editor.fresh_row.is_some() &&
-        c.pending[0].range==client_range(s.text(),s.place.selection) && c.pending[0].range.len==0 {
-        let range=c.pending[0].range
-        c.pending.clear()
-        assert c.external(ui.MacRange { at:range.at,len:1 },"",range,0)
-        ui.MacClient.put(id,move c)
-        return p.commit(mut s,"|",.Typing,now)
-    }
     let assist = s.tree().options.mdx && single
     if !p.editor.others.is_empty() && activity {
         if single && !c.pending[0].refused && p.editor.extra==(Extra {}) && c.pending[0].range==client_range(s.text(),s.place.selection) {
@@ -727,6 +724,18 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             continue
         }
         let folds=p.editor.source.fold_bytes(s.text())
+        if c.mark.at==ui.MAC_NONE && pending.len()==1 && a==b && a==s.place.selection.head && change.value.starts_with("|") && p.fresh_row_at(s) is .Some(r) {
+            let row_range=client_range(s.text(),text.Selection { anchor:r.from,head:r.to })
+            let units=ui.edit_utf16(change.value,0,change.value.len(),change.value.len()).to_u64()
+            let end=r.from+change.value.len()
+            let edit=text.Change { from:r.from,to:r.to,text:change.value.clone() }
+            let update=s.apply(.Edit { changes:[move edit],kind:.Other,after:.Some(text.Selection.caret(end)) },now) catch { _ => .None }
+            if update is .Some(u) {
+                assert c.external(ui.MacRange { at:row_range.at,len:row_range.len+units },change.value,client_range(s.text(),s.place.selection),0)
+                p.updated(s,u,folds)
+                continue
+            }
+        }
         if single && a==b && a==s.place.selection.head {
             let (close,skip)=p.editor.pair_input(s,change.value)
             if skip {
@@ -801,6 +810,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
     }
     if c.mark.at == ui.MAC_NONE && c.selection != client_range(s.text(), s.place.selection) {
         p.editor.others.clear()
+        p.editor.fresh_row=.None
         if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
         s.place.selection = text.Selection { anchor: s.text().from_utf16(c.selection.at), head: s.text().from_utf16(c.selection.at+c.selection.len) }
         s.end_step()
@@ -1355,6 +1365,7 @@ priv fn Pane.ranges(p: Pane,first: text.Selection) -> Vec<text.Selection> {
 }
 
 priv fn Pane.more_selections(mut p: Pane,mut s: session.Session,tag: i32,a: u64,b: u64) needs { ui.MacTextHost,page.Shaper } {
+    p.editor.fresh_row=.None
     let c = s.text()
     let from = a
     let last = b

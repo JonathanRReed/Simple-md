@@ -46,4 +46,15 @@ with tempfile.TemporaryDirectory() as tmp:
     run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(profile),
         SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
     assert not run.returncode,run.stderr[-400:]
+    # Drops land in the bottom 24pt strip when clear, but never behind an active status bar.
+    tall=root/"Tall.md"
+    tall.write_text("".join(f"Line {i:04d} text.\n" for i in range(400)))
+    for vim,expect_ok in [(False,True),(True,False)]:
+        p2=root/f"strip-{vim}"
+        p2.mkdir()
+        (p2/"config").write_text("autosave=false\n")
+        steps.write_text("\n".join([f"open {tall}","size 800 500","menu 51"]+(["menu 167"] if vim else [])+["to 20 490","drop-cursor 256"]))
+        r2=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,SIMPLEMD_BLOOD_HOME=str(p2),
+            SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),timeout=15,capture_output=True,text=True)
+        assert (r2.returncode==0)==expect_ok,(vim,r2.stderr[-200:])
     print("Drop, cancel, pair indentation, Control arrows and exact undo passed")

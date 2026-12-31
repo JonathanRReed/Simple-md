@@ -16,7 +16,8 @@ fn Pane.copy_reader(mut p: Pane,mut o: Office,tree: markdown.Tree,now: text.Cont
     let whole=range.0==0 && range.1>=tree.len
     if tag==COPY_SOURCE {
         let raw=if whole { source_string(now,0,tree.len) } else { p.page.touched(tree,now,range.0,range.1) }
-        return p.put_away(mut o,raw,if p.damaged { "Markdown copied. � stands for what isn't UTF-8." } else { "Markdown copied." })
+        let damaged=if p.split.routing { p.split.other_damaged } else { p.damaged }
+        return p.put_away(mut o,raw,if damaged && raw.contains("\u{FFFD}") { "Markdown copied. � stands for what isn't UTF-8." } else { "Markdown copied." })
     }
     if tag==COPY_RICH || tag==COPY_HTML {
         let text=if tag==COPY_RICH { p.page.plain(tree,now,range.0,range.1,true) } else { "" }
