@@ -168,7 +168,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         // row. Include a block on either side for vertical movement.
         if s.wrap && span.to - span.from > 8192 && c.sum().utf16() == c.len() && c.file().damaged_at is .None {
             let columns = std.num.max(1u64, (room / font.zero).to_u64())
-            let block = columns * std.num.max(capacity + 2, 1024 / columns)
+            let block = columns * std.num.max(capacity + below, 1024 / columns)
             let offset = std.num.clamp(s.top, span.from, span.to) - span.from
             let before = (offset / block).saturating_sub(1) * block
             span.from += before
