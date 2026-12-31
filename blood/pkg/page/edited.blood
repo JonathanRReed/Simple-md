@@ -182,8 +182,10 @@ fn Page.replace_part(mut p: Page, tree: markdown.Tree, now: text.Content, part: 
 fn Page.check_neighbors(mut p: Page, tree: markdown.Tree, now: text.Content) needs { Shaper } {
     let old = std.mem.take(mut p.blocks)
     for b in move old {
-        let same = b.i < p.index.count && signature(p.around(tree, now, p.index.at(b.i))) == b.knows
-        if same { p.blocks.push(b) } else { b.laid.drop() }
+        if b.i >= p.index.count { b.laid.drop(); continue }
+        // The signature describes spacing, not absolute source positions.
+        b.around = p.around(tree, now, p.index.at(b.i))
+        if signature(b.around) == b.knows { p.blocks.push(b) } else { b.laid.drop() }
     }
 }
 
@@ -351,13 +353,11 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
         if b.place>=e.at { b.place=b.place+e.added-e.gone }
         if b.i>copy { b.place=b.place+e.added-e.gone }
         if b.from>=e.at { b.from=b.from+e.added-e.gone }
-        if shift {
-            b.around.me.move_after(e)
-            if move b.around.before is .Some(side) { side.move_after(e); b.around.before=.Some(move side) }
-            else { b.around.before=.None }
-            if move b.around.after is .Some(side) { side.move_after(e); b.around.after=.Some(move side) }
-            else { b.around.after=.None }
-        }
+        b.around.me.move_after(e)
+        if move b.around.before is .Some(side) { side.move_after(e); b.around.before=.Some(move side) }
+        else { b.around.before=.None }
+        if move b.around.after is .Some(side) { side.move_after(e); b.around.after=.Some(move side) }
+        else { b.around.after=.None }
         b.laid.moved(|at: u64| if at>=e.at { at+e.added-e.gone } else { at })
         p.blocks.push(b)
     }

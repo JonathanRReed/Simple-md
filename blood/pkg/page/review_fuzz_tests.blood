@@ -1,0 +1,147 @@
+namespace page
+
+priv fn review_links(tree: markdown.Tree,now: text.Content) -> str {
+    let d=now.bytes(0,now.len())
+    let s=""
+    for h in tree.headings_in(d) { s.push("${h.from}:${h.to}:${h.level}:${h.title}:${h.anchor}\n") }
+    for f in tree.fragments(d) { s.push("${f.at}:${f.name}\n") }
+    s
+}
+
+priv fn review_side(side:Side) -> str {
+    let out="${side.leaf.kind}:${side.leaf.value}:${side.leaf.from}:${side.leaf.to}"
+    for f in side.frames { out.push("/${f.kind}:${f.value}:${f.from}:${f.number}") }
+    out
+}
+
+priv fn review_block(b:Block) -> str {
+    let s="${b.from}:${b.place} ${portrait(b)}"
+    let o:view Shown=b.laid.shown
+    s.push(" me ${review_side(b.around.me)}")
+    if b.around.before is .Some(prev) { s.push(" before ${review_side(prev)}") }
+    if b.around.after is .Some(next) { s.push(" after ${review_side(next)}") }
+    for piece in o.pieces {
+        if piece.part is .Table { cells,.. } {
+            for c in cells { s.push(" cell ${c.source}") }
+        }
+        if piece.part is .Summary { fold,open } { s.push(" summary $fold $open") }
+    }
+    for pic in b.laid.pics { s.push(" image ${pic.path} ${o.source_of(pic.at,false)}:${o.source_of(pic.at+3,true)}") }
+    s.push(o.plain(0,o.here()))
+    for l in o.links { s.push("link ${l.at}.${l.to}:${l.url}:${l.title}:${l.note}\n") }
+    for h in b.laid.hits {
+        match h.what {
+            .Copy { at } => s.push("c$at")
+            .CopyMath { at } => s.push("m$at")
+            .Wrap { at } => s.push("w$at")
+            .Sort { col } => s.push("s${col.at}")
+            .Back { at } => s.push("b$at")
+            .Fold { at } => s.push("f$at")
+        }
+    }
+    for c in b.laid.cell_boxes { s.push("x${c.source}") }
+    s
+}
+
+test "Review heading changes against independent parses" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let forms=["# Port","## [Port][dest]","## Port[^n]","Port\n===","Port\n---","> ## Port","1. ## Port\n2. Next","> [!NOTE]\n> ## Port","- # Port\n- Task","## 1. Port","### Port [see](#port-1)","## Port <kbd>K</kbd>","[^n]: ## Port","## *Port*","Port\nOther\n=====","- Item\n\n  ## Port"]
+        let heads=["","---\ntitle: Bay\n---\n","# Bay\n\n","[One](#port) [Two](#port-1)\n\n","<details open>\n<summary>More</summary>\n\n","Before[^n].\n\n"]
+        let tails=["# Port\n\n# Port\n\n[One](#port) [Two](#port-1)","See[^n].\n\n[^n]: Next","> [!TIP]\n> Text","1. [ ] a\n2. [x] b","| a | b |\n| - | - |\n| [B][dest] | x |","<details>\n<summary>X</summary>\n\nSee\n\n</details>","\u{60}\u{60}\u{60}md\nabc\n\u{60}\u{60}\u{60}","After[^n].\n\n[^n]: abc\n\n    def"]
+        let actions=["x","x","x"," ","**","\n","\n\n","[^n]","# ","---","[Port](#port)","Z"]
+        let total=0u64
+        let stale=0u64
+        let other=0u64
+        let loops=512u64
+        for start in 0u64..loops {
+            let d=Dice { x:start }
+            let nl=["\r","\n","\r\n"][d.roll(3)]
+            let first=heads[d.roll(heads.len())]
+            let form=forms[start%forms.len()]
+            let tail=tails[d.roll(tails.len())].clone()
+            if start%4==0 { tail.push("\n\n<!-- Hidden comment -->\n\n![Port](40x30.png)\n\n- [ ] Ship\n\n| A |\n|---|\n|  |") }
+            let raw="${first}${form}\n\n${tail}\n\n[dest]: intro.md \"hello\"\n\nEnd".replace("\n",nl)
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,1200.0)
+            while !p.settle(tree,doc.text()) {}
+            let aim=raw.find("Port")?+2
+            let marker=first.replace("\n",nl).len()
+            for step in 0u64..20 {
+                let len=doc.text().len()
+                let a=std.num.min(aim,len)
+                let at=if step==0 { a } else if step==3 { marker } else { std.num.min(a.saturating_sub(4)+d.roll(10),len-1) }
+                if at>0 && at<len && doc.text().bytes(at-1,at+1)==std.bytes.of_str("\r\n") { at-=1 }
+                let cut=if step==3 { 1u64 } else { d.roll(3) }
+                let stop=std.num.min(at+cut,len)
+                if stop>0 && stop<len && doc.text().bytes(stop-1,stop+1)==std.bytes.of_str("\r\n") { stop+=1 }
+                let add=actions[d.roll(actions.len())].clone()
+                let delta=if step==1 || step==4 || step==6 || step==9 { match doc.undo() { .Some(u)=>u.delta, .None=>{continue} } }
+                    else if step==2 || step==7 { match doc.redo() { .Some(u)=>u.delta, .None=>{continue} } }
+                    else if step==5 { doc.edit([text.Change { from:a,to:a,text:"P" },text.Change { from:len,to:len,text:"P" }],[text.Selection.caret(a),text.Selection.caret(len)],text.Context {})? }
+                    else if step==0 { doc.replace(at,at,"x")? }
+                    else if step==3 { doc.replace(at,stop,"")? }
+                    else if step==8 { doc.replace(0,len,raw)? }
+                    else { doc.replace(at,stop,add)? }
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                while !p.settle(tree,doc.text()) {}
+                let bytes=doc.text().bytes(0,doc.text().len())
+                let full=markdown.parse(bytes,tree.options)
+                defer full.close()
+                let fresh=new_page(full,doc.text())
+                defer fresh.forget_all()
+                fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,1200.0)
+                while !fresh.settle(full,doc.text()) {}
+                // A palette switch lays out the retained semantic runs again.
+                if step%5==0 {
+                    let dark=!p.theme.dark
+                    p.change(tree,doc.text(),Theme.make(dark,1.0).for_writing(),560.0,1200.0)
+                    while !p.settle(tree,doc.text()) {}
+                }
+                if p.theme.dark {
+                    fresh.change(full,doc.text(),Theme.make(true,1.0).for_writing(),560.0,1200.0)
+                    while !fresh.settle(full,doc.text()) {}
+                }
+                total+=1
+                let same=entries(p.index)==entries(fresh.index) && review_links(tree,doc.text())==review_links(full,doc.text()) && p.facts.order==fresh.facts.order && p.facts.marks==fresh.facts.marks && p.moved.len()==fresh.moved.len()
+                for i in 1u64..4 { if p.mention_of(i)!=fresh.mention_of(i) || p.note_at(i)!=fresh.note_at(i) { same=false } }
+                if step%4==0 {
+                    p.search()
+                    let query=Search.new("Port",true)
+                    let other_query=Search.new("Port",true)
+                    while !query.done { p.search_on(tree,doc.text(),mut query,64) }
+                    while !other_query.done { fresh.search_on(full,doc.text(),mut other_query,64) }
+                    if p.matches!=fresh.matches { same=false }
+                }
+                if same {
+                    for i in 0..p.moved.len() { if p.moved[i].place!=fresh.moved[i].place || p.moved[i].from!=fresh.moved[i].from { same=false } }
+                    for b in p.blocks {
+                        let f=fresh.lay(full,doc.text(),fresh.index.at(b.i))
+                        defer f.laid.drop()
+                        if b.around.me.leaf.from!=f.around.me.leaf.from || b.around.me.frames!=f.around.me.frames { stale+=1 }
+                        if review_block(b)!=review_block(f) || b.laid.shown.looks!=f.laid.shown.looks || b.laid.shown.map!=f.laid.shown.map {
+                            if other<4 && same { std.sys.Stdio.eprintln("block ${b.i} BEFORE ${review_block(b)}\nAFTER ${review_block(f)}") }
+                            same=false
+                        }
+                    }
+                }
+                if !same {
+                    if other<4 { std.sys.Stdio.eprintln("seed $start step $step changed $at to $stop '$add'\n$raw\n====\n${std.text.from_utf8_lossy(bytes)}\n${entries(p.index)}\n${entries(fresh.index)}") }
+                    other+=1
+                    break
+                }
+            }
+        }
+        std.sys.Stdio.eprintln("seeds $loops, edits $total, stale block context $stale, other differences $other")
+        assert other==0
+        assert stale==0
+    }
+}
