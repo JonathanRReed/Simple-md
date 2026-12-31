@@ -61,8 +61,8 @@ A working group has evidence for every check. A partial group names what the pro
 
 | Result | Groups | Old checks |
 | --- | ---: | ---: |
-| works | 125 | 425 |
-| partly | 101 | 812 |
+| works | 126 | 431 |
+| partly | 100 | 806 |
 | missing | 48 | 249 |
 | not wanted | 5 | 24 |
 
@@ -85,7 +85,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Wait for idle | READ 43 | 1 | works | "reader counts restart after 350 ms idle" in `blood/app/notes_tests.blood` checks the deadline and a second edit. |
 | Other prose counts | READ 92-98, 105 | 8 | works | `blood/pkg/page/summary_tests.blood` checks selections, references and Unicode. `blood/app/proof/reader_edits.py` recounts after editing and undo. `blood/app/proof/daily_static.py` and `blood/app/proof/daily_counts.py` check spacing and the size limit. |
 | Require a closing metadata fence | READ 87 | 1 | works | `blood/pkg/markdown/extras_tests.blood` checks a closed block and an unfinished one. |
-| Expand metadata | READ 52-53, 86, 88-89, 91 | 6 | partly | `blood/pkg/markdown/extras_tests.blood` checks the metadata parser. Clicks remain open. |
+| Expand metadata | READ 52-53, 86, 88-89, 91 | 6 | works | `blood/pkg/page/reader_layout_tests.blood` checks titles, row widths and value positions. `blood/app/proof/daily_metadata.py` opens and closes the summary with LF, CRLF and bare CR. `blood/pkg/markdown/edits_tests.blood`, `blood/app/proof/daily_boundaries.py` and `blood/app/proof/daily_commands.py` check edits, folds and shared YAML boundaries. |
 | Read shortcut | READ 56 | 1 | works | "reader shortcuts separate Read, Actual Size and Zoom Out" in `blood/app/notes_tests.blood` checks the modifiers. `blood/app/proof/reader_keys.py` switches to Read twice. |
 | Protected click targets | READ 101 | 1 | partly | "reader double click starts only in prose" in `blood/pkg/page/select_tests.blood` checks links and code. `blood/app/proof/reader_keys.py` checks a read-only file. |
 | Toggle the first selected task | READ 119 | 1 | works | "reader task selection excludes parents" in `blood/pkg/page/summary_tests.blood` checks nested lists. `blood/app/proof/reader_keys.py` checks successive toggles in Read against exact source bytes. |

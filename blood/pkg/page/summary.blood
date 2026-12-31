@@ -166,7 +166,12 @@ fn metadata_title(source: str) -> str {
     let title = ""
     let folded = false
     let seen = false
-    for line in source.lines() {
+    let bytes = std.bytes.of_str(source)
+    let at = 0u64
+    while at < source.len() {
+        let end = line_end(bytes, at)
+        let line = source[at..end]
+        at = end
         if folded && line.starts_with(" ") {
             if title != "" { title.push(" ") }
             title.push(line.trim())

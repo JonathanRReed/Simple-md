@@ -4,6 +4,11 @@ from drive_cases import prove, source
 cases = []
 for nl in ["\n", "\r\n", "\r"]:
     bom = "" if nl=="\n" else "\ufeff"
+    body = nl.join(["---", "title: Voyage", "port: Alexandria", "route: ["+"West"*90+"]", "---  ", "", "# Ferry"])
+    cases.append((f"summary{len(cases)}", [bom+body], [
+        "size 560 640", "drawn-block Voyage", "no-block Alexandria", "to 100 35", "click",
+        "drawn-block Alexandria", "drawn-block Metadata", "to 100 35", "click",
+        "no-block Alexandria", "drawn-block Voyage", "at Ferry", source(body)]))
     for header, closed in [
         ("---\ntitle: x\n- [ ] sample\n--- \n\n", True),
         ("--- \ntitle: x\n- [ ] sample\n...\n---\n\n", True),

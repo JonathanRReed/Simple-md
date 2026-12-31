@@ -867,7 +867,7 @@ priv fn push_look(mut all: Vec<Look>, to: u32, ink: u32, role: u8) {
 priv fn each_line(d: [u8], f: |[u8], u64| -> ()) {
     let i: u64 = 0
     while i < d.len() {
-        let end = std.num.min(std.bytes.find_byte(d, i, d.len(), '\n') + 1, d.len())
+        let end = line_end(d, i)
         f(d[i..end], i)
         i = end
     }
