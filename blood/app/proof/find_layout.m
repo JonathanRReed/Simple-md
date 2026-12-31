@@ -1,10 +1,11 @@
-// Exercise the production fields in a detached view. No field editor or window.
+// Exercise the production fields in a detached view. No window.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <assert.h>
 
 @interface FindHost : NSObject
 @property NSView *contentView;
+@property NSResponder *firstResponder;
 @end
 @implementation FindHost
 - (BOOL)makeFirstResponder:(id)sender { (void)sender; return NO; }
@@ -19,6 +20,50 @@ static void add(int a,int b,uint64_t c,NSString *s) { abort(); }
 static NSString *text_of(const uint8_t *s,size_t n) { abort(); }
 NSView *blood_ui_editor_view(uint64_t host) { abort(); }
 #include "../native/find.inc"
+
+// Supply only the window's focus and undo stack. Use the native text view
+// for editing and a private board for Cut and Paste.
+@interface FieldEditor : NSTextView
+@property NSUndoManager *history;
+@end
+@implementation FieldEditor
+- (NSUndoManager *)undoManager { return self.history; }
+@end
+@interface SearchField : NSTextField
+@property FieldEditor *editor;
+@end
+@implementation SearchField
+- (NSText *)currentEditor { return self.editor; }
+@end
+
+static void fieldHistory(SmSearch *bar) {
+    testBoard=[NSPasteboard pasteboardWithUniqueName];
+    for (int replacement=0;replacement<2;replacement++) {
+        SearchField *field=[SearchField new];
+        if (replacement) bar.replacement=field; else bar.query=field;
+        FieldEditor *editor=[FieldEditor new];
+        editor.history=[NSUndoManager new];
+        editor.history.groupsByEvent=NO;
+        editor.allowsUndo=YES;
+        editor.string=@"north";
+        field.editor=editor;
+        hostView.firstResponder=editor;
+        assert(sm_field_action(1,13));
+        [editor.history beginUndoGrouping];
+        assert(sm_field_action(1,57) && !editor.string.length);
+        [editor.history endUndoGrouping];
+        assert(sm_field_action(1,54) && [editor.string isEqual:@"north"]);
+        assert(sm_field_action(1,55) && !editor.string.length);
+        [editor.history beginUndoGrouping];
+        assert(sm_field_action(1,12) && [editor.string isEqual:@"north"]);
+        [editor.history endUndoGrouping];
+        assert(sm_field_action(1,62) && [editor.string isEqual:@"north"]);
+        hostView.firstResponder=nil;
+        assert(!sm_field_action(1,54) && [editor.string isEqual:@"north"]);
+        field.editor=nil;
+    }
+    [testBoard releaseGlobally];
+}
 
 // Search actual UTF-8 chunks. Emoji make the character offsets different
 // from both byte offsets and the number of displayed characters.
@@ -70,6 +115,7 @@ int main(void) {
             }
             assert(NSWidth(bar.query.frame)>=70 && NSWidth(bar.query.frame)==NSWidth(bar.replacement.frame));
         }
+        fieldHistory(bar);
         puts("Find counts, errors and options fit before and after resize");
     }
 }
