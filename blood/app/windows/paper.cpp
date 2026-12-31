@@ -272,7 +272,8 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
         string where=num(ch.left)+" "+num(job.height-ch.base);
         string ink=rgb(ch.ink)+" rg ";
         if (outline || ch.mirror) {
-            auto scale=num(ch.size/1000);
+            // The outline uses a 1000-unit em. Keep sub-point sizes after page fitting.
+            auto scale=num(ch.size/1000.,7);
             job.write("q "+ink+(ch.mirror?"-":"")+scale+" 0 0 "+scale+" "+where+" cm "+glyph.path+"Q\n");
         } else {
             char hex[3];
