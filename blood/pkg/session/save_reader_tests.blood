@@ -1,0 +1,676 @@
+/// A second reader's tests for SAVES.md: what the walk in save_table_tests.blood does not look at.
+namespace session
+
+/// The app's turns, one second apart, with a disk that answers at once.
+priv fn reader_turns(mut s: Session, w: Workers, mut now: u64, auto: bool, count: u64) needs { store.Disk } fails { store.Problem } {
+    for _ in 0..count {
+        now += 1000
+        let _ = s.poll(w, now, auto)
+        for _ in 0u64..50 {
+            let .Ok(job) = w.jobs.try_recv() else { break }
+            if job.compare {
+                let sample = inspect(move job)
+                assert w.samples.try_send(move sample) is .Ok(_)
+                let _ = try s.outside(w, now, false)
+            } else {
+                let receipt = write(move job)
+                assert w.done.try_send(move receipt) is .Ok(_)
+                let _ = s.poll(w, now, auto)
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum ReaderLater {
+    /// Autosave is on, and an hour passes.
+    Autosave
+    /// The user presses Command S three times and reads what is there.
+    Press
+    /// Nobody does anything. What does the line say?
+    Read
+    /// The window closes.
+    Close
+}
+
+/// The steps of a walk, then peace: nothing holds the file any more. What a person would find wrong then.
+priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str, str) fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, first) }
+    provide { RamDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+        defer s.close()
+        let line = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move line) { move job => job.close() }
+        let t = Truth { at: Past { state: s.doc.state(), text: first.clone() }, first: first.clone() }
+        for step in steps { let _ = t.take(mut s, w, line, m, step)?; if t.fault != "" { return ("walk: ${t.fault}", t.detail.clone()) } }
+        t.rest(mut s, w, line, m)?
+        if t.fault != "" { return ("walk: ${t.fault}", t.detail.clone()) }
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.locked = false
+            d.strikes.clear()
+            if d.find(s.path) is .Some(i) { d.nodes[i].writable = 1 }
+        }
+        let now = t.now
+        let _ = s.check_disk(w)
+        reader_turns(mut s, w, mut now, t.auto, 20)?
+        let _ = s.check_disk(w)
+        reader_turns(mut s, w, mut now, t.auto, 20)?
+        let file = disk_text(m, s.path) ?? "none"
+        let said = "page [${shows(s)}], file [$file], told [${s.told()}], aside ${s.aside}, saved ${s.saved()}, unread ${s.unread.len()}, retry ${s.save_retry is .Some(_)}, wait ${s.wait_ms(now)}"
+        if s.incoming is .Some(_) || s.missing || s.failed_destination() || s.base is .None { return ("", "") }
+        match how {
+            .Autosave => {
+                // After Stop Waiting the user decides.
+                if t.auto && s.allowed && !s.saved() && s.failure != .Some(.Cancelled) { return ("autosave is on and never saves the page: ${if s.names_second() { "a second version" } else { s.told() }}", said) }
+                if t.auto && s.wait_ms(now) == 0 { return ("the window never sleeps", said) }
+            }
+            .Press => {
+                for _ in 0u32..3 { let _ = s.save(w, now, ""); reader_turns(mut s, w, mut now, t.auto, 20)? }
+                if s.failure is .Some(_) { return ("the message stays after three times Command S: ${if s.names_second() { "a second version" } else { reason(s.failure ?? .Io) }}", said) }
+                if !s.saved() { return ("Command S three times and the page is not saved", said) }
+            }
+            .Read => {
+                if (s.moving is .Some(_) || !s.requests.is_empty()) && s.failure is .None { return ("something waits forever and nothing says so", said) }
+                for a in t.asks {
+                    if a.wish != .Save || a.done(s, m) { continue }
+                    if s.failure is .None { return ("Command S ended quietly", said) }
+                    if s.aside && !s.names_second() { return ("Command S is not done, and the line only says: ${s.told()}", said) }
+                }
+            }
+            .Close => {
+                if !t.auto && !s.saved() { return ("", "") }
+                let ready = false
+                for _ in 0u32..40 {
+                    if s.ready_to_close(w, now) { ready = true; break }
+                    // The app stops there and shows the message.
+                    if s.failure is .Some(_) { return ("", "") }
+                    w.written.store(s.rev(), .Release)
+                    w.durable.store(s.rev(), .Release)
+                    s.destination.confirmed = s.destination.sent
+                    reader_turns(mut s, w, mut now, false, 1)?
+                }
+                if s.incoming is .Some(_) || s.missing || s.failed_destination() || s.failure is .Some(_) { return ("", "") }
+                if !ready { return ("the window can't close and says nothing", said) }
+                if !s.saved() || disk_text(m, s.path) != .Some(shows(s)) { return ("the window closes with a page that is not in the file", said) }
+                if !s.unread.is_empty() || s.moving is .Some(_) { return ("the window closes and a message is never read", said) }
+            }
+        }
+        ("", "")
+    }
+}
+
+/// Take steps away as long as the same thing goes wrong.
+priv fn less_later(steps: Vec<Deed>, swaps: bool, first: str, how: ReaderLater, fault: str) -> Vec<Deed> {
+    let now = steps.clone()
+    let i = 0u64
+    while i < now.len() {
+        let less = now.clone()
+        let _ = try less.remove(i)
+        let same = match try later(less, swaps, first, how) { .Ok(e) => e.0 == fault, .Err(_) => false }
+        if same { now = move less; i = 0 } else { i += 1 }
+    }
+    now
+}
+
+priv fn stroll(seed: u64, count: u64, length: u64, first: str, how: ReaderLater) -> bool needs { std.tasks.Tasks, std.sys.Stdio } {
+    let rolls = seed
+    let all: Vec<Vec<Deed>> = []
+    for _ in 0..count {
+        let steps: Vec<Deed> = if how == .Autosave { [.Autosave] } else { [] }
+        for _ in 0..length {
+            rolls = rolls.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let k = (rolls >> 33) % (DEEDS.len()+14)
+            let one: Deed = if k < DEEDS.len() { DEEDS[k] } else if k < DEEDS.len()+8 { .Answer } else if k < DEEDS.len()+10 { .Type } else if k < DEEDS.len()+12 { .Save } else { .Look }
+            if one != .Autosave { steps.push(one) }
+        }
+        all.push(move steps)
+    }
+    let good = true
+    for swaps in [true, false] {
+        let ends = std.tasks.par_map_dynamic(all, 16) { steps => try later(steps, swaps, first, how) }
+        let seen: Vec<str> = []
+        for i in 0..all.len() {
+            let (fault, _) = match ends[i] { .Ok(e) => (e.0.clone(), e.1.clone()), .Err(p) => ("stopped: ${reason(p)}", "") }
+            if fault == "" || seen.contains(fault) { continue }
+            seen.push(fault.clone())
+            let times = 0u64
+            for e in ends { if e is .Ok(x) { if x.0 == fault { times += 1 } } }
+            let short = less_later(all[i], swaps, first, how, fault)
+            let detail = match try later(short, swaps, first, how) { .Ok(e) => e.1.clone(), .Err(_) => "" }
+            std.sys.Stdio.eprintln("swaps $swaps: $fault ($times of $count)\n    ${told_steps(short)}\n    ${detail.replace("\n", "/").replace("\r", "~")}")
+            good = false
+        }
+    }
+    good
+}
+
+@timeout(ms: 300000)
+test "save reader walk: with autosave on the page gets into the file in the end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stroll(71, 8000, 14, START, .Autosave) }
+}
+
+@timeout(ms: 300000)
+test "save reader walk: a message goes once its reason is gone and Command S was pressed" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stroll(72, 8000, 14, START, .Press) }
+}
+
+@timeout(ms: 300000)
+test "save reader walk: the line speaks of the save that is not done" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stroll(73, 20000, 16, START, .Read) }
+}
+
+@timeout(ms: 300000)
+test "save reader walk: closing leaves nothing behind" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stroll(74, 8000, 14, START, .Close) }
+}
+
+@timeout(ms: 300000)
+test "save reader walk: other notes: an empty line, CRLF, repeated lines" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let good = true
+        for first in ["\n", "top\r\n\r\nend\r\n", "- a\n- a\n- a\n"] { good = stroll(75, 3000, 14, first, .Autosave) && good }
+        assert good
+    }
+}
+
+// ---- A disk that fails in the middle of the exchange.
+
+priv struct Break { on: bool = false, at: u64 = 0, steps: u64 = 0, after: bool = false, forever: bool = false, what: store.Problem = .Io }
+
+priv fn trip(b: std.sync.Shared<std.sync.Mutex<Break>>, after: bool) fails { store.Problem } {
+    let problem: Option<store.Problem> = std.sync.Shared.with_mutex(b) { mut d =>
+        if !d.on { .None }
+        else {
+            if !after { d.steps += 1 }
+            if after == d.after && (d.steps == d.at || (d.forever && d.steps > d.at)) { .Some(d.what.clone()) } else { .None }
+        }
+    }
+    if problem is .Some(e) { fail e.clone() }
+}
+
+priv layer Broken(b: std.sync.Shared<std.sync.Mutex<Break>>): store.Disk needs { store.Disk } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(dir: str) -> bool { store.Disk.network(dir) }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } { trip(b,false)?; store.Disk.create(path)? }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } { store.Disk.encrypt(fd,like)? }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } { trip(b,false)?; store.Disk.write(fd,data)?; trip(b,true)? }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { trip(b,false)?; store.Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { store.Problem } { trip(b,false)?; store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(x: str, y: str, operation: store.Publish) fails { store.Problem } { trip(b,false)?; store.Disk.publish(x,y,operation)?; trip(b,true)? }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { trip(b,false)?; store.Disk.remove_version(path,expected)?; trip(b,true)? }
+    fn remove(path: str) fails { store.Problem } { trip(b,false)?; store.Disk.remove(path)?; trip(b,true)? }
+    fn sync(dir: str) fails { store.Problem } { trip(b,false)?; store.Disk.sync(dir)?; trip(b,true)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } { trip(b,false)?; store.Disk.read(path,follow,limit)? }
+}
+
+priv struct Case { swaps: bool, at: u64, after: bool, forever: bool, what: store.Problem, blows: Vec<Blow>, replace: bool = false }
+
+/// Command S, or with `replace` a Save As over an existing file that the user agreed to replace.
+priv fn reader_broken(c: Case) -> (str, str) fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps: c.swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    let b = std.sync.Shared.new_mutex(Break { at: c.at, after: c.after, forever: c.forever, what: c.what.clone() })
+    defer std.sync.Shared.release_mutex(move b)
+    let target = if c.replace { "/a/target.md" } else { NOTE.clone() }
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START); if c.replace { d.fresh(target, "their target\n") } }
+    provide { RamDisk(m) } { provide { Broken(b) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+        defer s.close()
+        s.place.selection = text.Selection.caret(0)
+        let _ = s.insert("m1 ", .Other, 1) catch { _ => fail .Sequence }
+        if c.replace { assert s.request(w, 2, Request { path: target.clone(), approved: .Some(store.open(target)?) }) }
+        else { assert s.save(w, 2, "") }
+        let .Ok(job) = w.jobs.try_recv() else { return ("no job", "") }
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.note = target.clone()
+            d.old = d.find(target) ?? std.u64.MAX
+            d.read = d.text(target) ?? ""
+            d.steps = 0
+            for k in c.blows { d.strikes.push(Strike { at: 0, blow: k }) }
+        }
+        std.sync.Shared.with_mutex(b) { mut d => d.on = true }
+        let receipt = write(move job)
+        std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+        std.sync.Shared.with_mutex(m) { mut d => d.note = ""; d.strikes.clear() }
+        assert w.done.try_send(move receipt) is .Ok(_)
+        let now = 3u64
+        let _ = s.poll(w, now, false)
+        let (files, beside, lost) = std.sync.Shared.with_mutex(m) { mut d =>
+            let files = ""
+            let beside: Vec<str> = []
+            for n in d.names { if n.path.starts_with("/a/") {
+                files.push("${n.path}=${std.text.from_utf8_lossy(d.nodes[n.node].bytes)};")
+                if n.path.contains("simplemd-") { beside.push(n.path.clone()) }
+            } }
+            let lost: Vec<str> = []
+            for x in d.wrote { if !d.dropped.contains(x) && !tagged(files.replace(";", " ").replace("=", " "), 116).contains(x) { lost.push(x.clone()) } }
+            (files, beside, lost)
+        }
+        let said = "files [$files] page [${shows(s)}] told [${s.told()}] saved ${s.saved()}"
+        if !lost.is_empty() { return ("another program's word is in no file", said) }
+        if !shows(s).contains("m1") { return ("the page lost a word", said) }
+        let there = (disk_text(m, target) ?? "").contains("m1")
+        if s.failure is .None && !there { return ("not saved and nothing said", said) }
+        if disk_text(m, NOTE) is .None && s.failure is .None && !s.missing { return ("the note is gone and nothing said", said) }
+        if c.replace && disk_text(m, target) is .None && !beside.is_empty() && s.failure is .None { return ("the target is gone and nothing said", said) }
+        // With a disk that is dead from then on nothing can be tidied up.
+        if !c.forever {
+            for p in beside { if !s.told().contains(file_name(p)) { return ("a file beside the note is not named", said) } }
+        }
+        if s.failure is .Some(.Conflict(p)) { if kept_beside(.Conflict(p.clone())) && !beside.contains(p) { return ("the message names a file that is not there", said) } }
+        if c.replace { return ("", "") }
+        // The disk works again.
+        let _ = s.check_disk(w)
+        reader_turns(mut s, w, mut now, false, 5)?
+        if s.incoming is .None && !s.missing { let _ = s.save(w, now, ""); reader_turns(mut s, w, mut now, false, 5)? }
+        let after = "$said, later page [${shows(s)}] file [${disk_text(m, NOTE) ?? "none"}] told [${s.told()}]"
+        if !shows(s).contains("m1") { return ("the page lost a word later", after) }
+        if s.incoming is .None && !s.missing && !(disk_text(m, NOTE) ?? "").contains("m1") { return ("the disk works again and Command S does not save", after) }
+        if s.saved() && s.incoming is .None && disk_text(m, NOTE) != .Some(shows(s)) { return ("Saved, and the file has another text", after) }
+        ("", "")
+    } }
+}
+
+priv fn break_all(replace: bool) -> bool needs { std.tasks.Tasks, std.sys.Stdio } {
+    let cases: Vec<Case> = []
+    let blows: Vec<Vec<Blow>> = [[], [.Current], [.Old], [.Fresh], [.Stale], [.Old, .Current], [.Old, .Fresh]]
+    for swaps in [true, false] { for k in blows { for at in 0u64..=40 { for after in [false, true] { for forever in [false, true] {
+        for what in [store.Problem.Io, store.Problem.Busy, store.Problem.Full] {
+            cases.push(Case { swaps, at, after, forever, what: what.clone(), blows: k.clone(), replace })
+        }
+    } } } } }
+    let ends = std.tasks.par_map_dynamic(cases, 16) { c => try reader_broken(c) }
+    let seen: Vec<str> = []
+    for i in 0..cases.len() {
+        let (fault, detail) = match ends[i] { .Ok(e) => (e.0.clone(), e.1.clone()), .Err(p) => ("stopped: ${reason(p)}", "") }
+        let c: view Case = cases[i]
+        let kind = "$fault, swaps ${c.swaps}, dead disk ${c.forever}, answer lost ${c.after}, other programs ${c.blows.len()}"
+        if fault == "" || seen.contains(kind) { continue }
+        seen.push(kind.clone())
+        let names = ""
+        for k in c.blows { names.push(match k { .Current => "into the note ", .Old => "into the old version ", .Fresh => "new file ", .Stale => "new file from the old text " }) }
+        std.sys.Stdio.eprintln("$kind: step ${c.at} ${reason(c.what)} $names\n    ${detail.replace("\n", "/")}")
+    }
+    std.sys.Stdio.eprintln("${cases.len()} saves on a failing disk, replace $replace")
+    seen.is_empty()
+}
+
+@timeout(ms: 300000)
+test "save reader: a disk that fails at any step of the exchange loses no word and is told" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert break_all(false) }
+}
+
+@timeout(ms: 300000)
+test "save reader: Save As over an existing file, on a disk that fails or with other programs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert break_all(true) }
+}
+
+// ---- Single cases.
+
+/// The first disk steps on the note after the new version has its name fail as busy, as with a virus scanner.
+priv struct Scan { on: bool = false, placed: bool = false, left: u64 = 0 }
+
+priv fn scanned(b: std.sync.Shared<std.sync.Mutex<Scan>>, path: str) fails { store.Problem } {
+    let held = std.sync.Shared.with_mutex(b) { mut d =>
+        if d.on && d.placed && d.left > 0 && path == NOTE { d.left -= 1; true } else { false }
+    }
+    if held { fail .Busy }
+}
+
+priv layer HeldFile(b: std.sync.Shared<std.sync.Mutex<Scan>>): store.Disk needs { store.Disk } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(dir: str) -> bool { store.Disk.network(dir) }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } { store.Disk.create(path)? }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } { store.Disk.encrypt(fd,like)? }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } { store.Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { store.Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(x: str, y: str, operation: store.Publish) fails { store.Problem } {
+        scanned(b,x)?
+        scanned(b,y)?
+        store.Disk.publish(x,y,operation)?
+        if y == NOTE { std.sync.Shared.with_mutex(b) { mut d => d.placed = true } }
+    }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { scanned(b,path)?; store.Disk.remove_version(path,expected)? }
+    fn remove(path: str) fails { store.Problem } { scanned(b,path)?; store.Disk.remove(path)? }
+    fn sync(dir: str) fails { store.Problem } { store.Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } { scanned(b,path)?; store.Disk.read(path,follow,limit)? }
+}
+
+test "save reader: a virus scanner holds the new version for a moment and no file stays behind unnamed" {
+    provide { std.sys.Host } {
+        let good = true
+        for swaps in [true, false] { for left in 1u64..=12 {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            let b = std.sync.Shared.new_mutex(Scan { left })
+            defer std.sync.Shared.release_mutex(move b)
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+            provide { RamDisk(m) } { provide { HeldFile(b) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                defer s.close()
+                let _ = s.insert("m1 ", .Other, 1)?
+                let now = 2u64
+                assert s.save(w, now, "")
+                std.sync.Shared.with_mutex(b) { mut d => d.on = true }
+                reader_turns(mut s, w, mut now, false, 1)?
+                let first = s.told()
+                std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+                let _ = s.check_disk(w)
+                reader_turns(mut s, w, mut now, false, 5)?
+                let files = std.sync.Shared.with_mutex(m) { mut d =>
+                    let out: Vec<str> = []
+                    for n in d.names { if n.path.starts_with("/a/simplemd-") { out.push("${n.path} [${std.text.from_utf8_lossy(d.nodes[n.node].bytes)}]") } }
+                    out
+                }
+                if !(disk_text(m, NOTE) ?? "").contains("m1") && s.failure is .None { good = false; std.sys.Stdio.eprintln("swaps $swaps, busy $left times: not saved, nothing said") }
+                for f in files { if !first.contains("simplemd-") && !s.told().contains("simplemd-") {
+                    good = false
+                    std.sys.Stdio.eprintln("swaps $swaps, busy $left times: told [$first] then [${s.told()}], saved ${s.saved()}, beside: ${f.replace("\n", "/")}")
+                } }
+            } }
+        } }
+        assert good
+    }
+}
+
+/// Runs steps in memory and gives what the window shows then.
+priv fn reader_line(steps: [Deed], swaps: bool) -> str fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+    provide { RamDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+        defer s.close()
+        let line = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move line) { move job => job.close() }
+        let t = Truth { at: Past { state: s.doc.state(), text: "$START" }, first: "$START" }
+        for step in steps { let _ = t.take(mut s, w, line, m, step)? }
+        s.told()
+    }
+}
+
+test "save reader: the message about a second version goes when the user has read it and presses Command S, and the note can close" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            assert later([.Type, .BlowBoth, .Save, .Answer, .Look, .Answer], swaps, START, .Press)?.0 == ""
+        }
+    }
+}
+
+test "save reader: a failed Duplicate does not hide that Command S is not done" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            assert later([.Type, .Elsewhere, .Save, .Answer, .DuplicateTaken, .Answer], swaps, START, .Read)?.0 == ""
+        }
+    }
+}
+
+test "save reader: a Duplicate that worked does not bring back the message of the one before" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let line = reader_line([.Type, .Lock, .Save, .Answer, .DuplicateTaken, .Answer, .Duplicate, .Answer], swaps)?
+            std.sys.Stdio.eprintln("after the second Duplicate: $line")
+            assert !line.contains("taken")
+        }
+    }
+}
+
+test "save reader: autosave goes on once the file is no longer read-only" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            assert later([.Autosave, .Type, .ReadOnly, .Save, .Answer, .ReadOnly], swaps, START, .Autosave)?.0 == ""
+        }
+    }
+}
+
+test "save reader: a copy that waited has the page of the moment it was asked for" {
+    provide { std.sys.Host } {
+        let bad: Vec<str> = []
+        for action in [FileAction.Duplicate, FileAction.Save] {
+            let m = std.sync.Shared.new_mutex(Ram {})
+            defer std.sync.Shared.release_mutex(move m)
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                defer s.close()
+                let now = 2u64
+                assert s.check_disk(w) && s.request(w, now, Request { path: "/a/copy.md", action })
+                let _ = s.insert("later ", .Other, 3)?
+                reader_turns(mut s, w, mut now, false, 6)?
+                if (disk_text(m, "/a/copy.md") ?? "").contains("later") && s.failure is .None { bad.push(if action == .Duplicate { "Duplicate" } else { "Save As" }) }
+            }
+        }
+        for b in bad { std.sys.Stdio.eprintln("$b wrote words that were typed after it") }
+        assert bad.is_empty()
+    }
+}
+
+test "save reader: a recovered note without a file: what waits behind a Duplicate is told, and truly" {
+    provide { std.sys.Host } {
+        let bad: Vec<str> = []
+        for move_it in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram {})
+            defer std.sync.Shared.release_mutex(move m)
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                defer s.close()
+                let _ = s.insert("m1 ", .Other, 1)?
+                std.sync.Shared.with_mutex(m) { mut d => d.unname(NOTE) }
+                // As after resume() of a draft whose file is gone.
+                s.base = .None
+                let now = 2u64
+                assert s.request(w, now, Request { path: "/a/copy.md", action: .Duplicate })
+                let taken = if move_it { s.request(w, now, Request { path: "/a/moved.md", action: .Move }) } else { s.save(w, now, "") }
+                reader_turns(mut s, w, mut now, false, 6)?
+                if taken && s.failure is .None { bad.push("move $move_it: accepted, not done, and nothing said") }
+                if s.told().contains("The page changed") { bad.push("move $move_it: the page did not change, and the line says: ${s.told()}") }
+            }
+        }
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.is_empty()
+    }
+}
+
+test "save reader: the window sleeps when the recovery log is broken and autosave is off" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+        provide { RamDisk(m) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+            defer s.close()
+            let _ = s.insert("m1 ", .Other, 1)?
+            s.log_error = .Some(.Full)
+            s.retry_at = 60_000
+            let zero = 0u32
+            for k in 0u64..20 { let _ = s.poll(w, 10_000+k, false); if s.wait_ms(10_000+k) == 0 { zero += 1 } }
+            std.sys.Stdio.eprintln("$zero of 20 turns ask for the next one at once")
+            assert zero < 20
+        }
+    }
+}
+
+priv fn rename_note(m: std.sync.Shared<std.sync.Mutex<Ram>>) {
+    std.sync.Shared.with_mutex(m) { mut d => for i in 0..d.names.len() { if d.names[i].path == NOTE { d.names[i].path = "/a/renamed.md" } } }
+}
+
+/// The note gets a new name in the Finder while something waits.
+test "save reader: a note renamed from outside keeps what was asked" {
+    provide { std.sys.Host } {
+        let bad: Vec<str> = []
+        for way in 0u32..5 {
+            let m = std.sync.Shared.new_mutex(Ram {})
+            defer std.sync.Shared.release_mutex(move m)
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                defer s.close()
+                let now = 2u64
+                let _ = s.insert("m1 ", .Other, 1)?
+                if way == 0 { rename_note(m); assert s.save(w, now, "") }
+                if way == 1 { rename_note(m); assert s.request(w, now, Request { path: "/a/moved.md", action: .Move }) }
+                if way == 2 { rename_note(m); assert s.check_disk(w) && s.save(w, now, "") }
+                if way == 3 { assert s.save(w, now, ""); reader_turns(mut s, w, mut now, false, 1)?; let _ = s.insert("m2 ", .Other, 3)?; rename_note(m); assert s.save(w, now, "") }
+                if way == 4 { rename_note(m); assert s.check_disk(w); reader_turns(mut s, w, mut now, false, 1)?; assert s.check_disk(w) && s.missing && s.save(w, now, NOTE) }
+                else { reader_turns(mut s, w, mut now, false, 2)? }
+                s.follow("/a/renamed.md")
+                let _ = s.check_disk(w)
+                reader_turns(mut s, w, mut now, false, 6)?
+                let file = disk_text(m, s.path) ?? "none"
+                let old = disk_text(m, NOTE) ?? "none"
+                let all = "way $way: path ${s.path} file [$file] old name [$old] moved [${disk_text(m, "/a/moved.md") ?? "none"}] page [${shows(s)}] told [${s.told()}] missing ${s.missing}"
+                std.sys.Stdio.eprintln(all.replace("\n", "/"))
+                if way != 4 && old != "none" { bad.push(all.clone()) }
+                if file != shows(s) && s.failure is .None && s.incoming is .None && !s.missing { bad.push(all.clone()) }
+            }
+        }
+        assert bad.is_empty()
+    }
+}
+
+test "save reader: a long note: older text over saved words is told, and two programs at once lose nothing" {
+    provide { std.sys.Host } {
+        let bad: Vec<str> = []
+        for size in [1000u64, 60_000, 90_000] {
+            let rows = std.bytes.Bytes.new()
+            for i in 0..size { rows.push_str("line $i of a long note with words\n") }
+            let long = rows.to_str() catch { _ => fail store.Problem.Encoding }
+            for blow in [Blow.Fresh, Blow.Stale, Blow.Current, Blow.Old] {
+                let m = std.sync.Shared.new_mutex(Ram {})
+                defer std.sync.Shared.release_mutex(move m)
+                std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, long); d.note = NOTE.clone(); d.old = d.find(NOTE) ?? 0; d.read = long.clone() }
+                provide { RamDisk(m) } {
+                    let w = Workers.new()
+                    defer w.close()?
+                    let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                    defer s.close()
+                    let now = 2u64
+                    let _ = s.insert("m1 \n", .Other, 1)?
+                    assert s.save(w, now, "")
+                    std.sync.Shared.with_mutex(m) { mut d => d.strikes = [Strike { at: 0, blow }] }
+                    reader_turns(mut s, w, mut now, false, 1)?
+                    std.sync.Shared.with_mutex(m) { mut d => d.strikes.clear(); d.note = "" }
+                    let _ = s.check_disk(w)
+                    reader_turns(mut s, w, mut now, false, 6)?
+                    let (page, file) = (shows(s), disk_text(m, NOTE) ?? "")
+                    let who = "${long.len()} bytes"
+                    if !page.contains("m1") { bad.push("$who: the page lost the word") }
+                    if s.incoming is .None && !(file.contains("m1") && file.contains("t1")) { bad.push("$who: the file lacks a word, told [${s.told()}]") }
+                    if s.incoming is .Some(_) || !s.saved() { std.sys.Stdio.eprintln("$who: question ${s.incoming is .Some(_)}, saved ${s.saved()}, told [${s.told()}]"); continue }
+                    std.sync.Shared.with_mutex(m) { mut d => d.over(NOTE, long) }
+                    let _ = s.check_disk(w)
+                    reader_turns(mut s, w, mut now, false, 3)?
+                    if !shows(s).contains("m1") && !s.words_taken() { bad.push("$who: a saved word was taken out and nothing says so") }
+                }
+            }
+        }
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.is_empty()
+    }
+}
+
+priv fn full_text(rows: Vec<str>) -> str { let out = ""; for r in rows { out.push("$r\n") }; out }
+
+priv fn times(all: Vec<str>, line: str) -> u64 { let n = 0u64; for l in all { if l == line { n += 1 } }; n }
+
+/// All small notes of up to three lines: when a met save counts as done because the file has the words,
+/// each line the user added is there.
+test "save reader: words count as saved only if the file has them, also with repeated lines" {
+    provide { std.sys.Host } {
+        let notes: Vec<Vec<str>> = [[]]
+        let from = 0u64
+        for _ in 0u32..3 {
+            let to = notes.len()
+            for i in from..to { for l in ["a", "b", ""] { let one = notes[i].clone(); one.push(l.clone()); notes.push(move one) } }
+            from = to
+        }
+        let bad = 0u64
+        for before in notes { for mine in notes {
+            if before == mine { continue }
+            for disk in notes {
+                if disk == before || disk == mine { continue }
+                let .Clean(next) = store.merge(full_text(before), full_text(mine), full_text(disk)) else { continue }
+                if next != full_text(disk) { continue }
+                for l in ["a", "b"] {
+                    let (was, want, now) = (times(before, l), times(mine, l), times(disk, l))
+                    // A line that was taken out can be there again because the other program wrote it elsewhere.
+                    if want > was && now < want && now <= was {
+                        bad += 1
+                        if bad < 6 { std.sys.Stdio.eprintln("before [${full_text(before)}] mine [${full_text(mine)}] file [${full_text(disk)}]: line $l".replace("\n", "/")) }
+                    }
+                }
+            }
+        } }
+        std.sys.Stdio.eprintln("$bad cases")
+        assert bad == 0
+    }
+}
+
+/// The app closes a note only when this is true, and asks again and again otherwise.
+test "save reader: a note whose words are all saved can close after the message about a second version was read" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START); d.note = NOTE.clone(); d.old = 0; d.strikes = [Strike { at: 0, blow: .Old }, Strike { at: 0, blow: .Current }] }
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                defer s.close()
+                let now = 2u64
+                let _ = s.insert("m1 ", .Other, 1)?
+                assert s.save(w, now, "")
+                reader_turns(mut s, w, mut now, false, 1)?
+                std.sync.Shared.with_mutex(m) { mut d => d.note = ""; d.strikes.clear() }
+                let _ = s.check_disk(w)
+                reader_turns(mut s, w, mut now, false, 5)?
+                for _ in 0u32..5 { let _ = s.save(w, now, ""); reader_turns(mut s, w, mut now, false, 20)? }
+                w.durable.store(s.rev(), .Release)
+                s.destination.confirmed = s.destination.sent
+                std.sys.Stdio.eprintln("swaps $swaps: saved ${s.saved()}, told [${s.told()}]")
+                assert s.saved() && s.ready_to_close(w, now)
+            }
+        }
+    }
+}
