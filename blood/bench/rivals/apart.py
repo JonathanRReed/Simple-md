@@ -139,7 +139,8 @@ class Trace:
 
 
 def inspect(app, home, roots, text):
-    kept = homes.Kept(home, Path(lib.RUN, 'copies', app))
+    copies = Path(lib.RUN, 'copies')
+    kept = homes.Kept(home, copies/f'{app}-{len(list(copies.glob(app+"-*")))}')  # a second look gets its own folder
     before = inventory(home)
     with Trace(home) as trace:
         try:
