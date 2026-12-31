@@ -7,8 +7,8 @@ RUN = os.environ.get('COMPARE_DIR', '')
 ID = 'org.example.markdown-measurements'
 WORD = 'Sunflower'
 SOURCE = {'ours': 'SimpleMD Blood.app', 'markedit': 'MarkEdit.app',
-          'obsidian': 'Obsidian.app', 'vscode': 'Visual Studio Code.app'}
-PROGRAM = {'ours': 'simplemd-blood', 'markedit': 'MarkEdit', 'obsidian': 'Obsidian', 'vscode': 'Code'}
+          'obsidian': 'Obsidian.app', 'vscode': 'Visual Studio Code.app', 'release': 'SimpleMD.app'}
+PROGRAM = {'ours': 'simplemd-blood', 'markedit': 'MarkEdit', 'obsidian': 'Obsidian', 'vscode': 'Code', 'release': 'SimpleMD'}
 APPS = tuple(SOURCE)
 KINDS = ('small', 'five', 'mdx')
 
@@ -94,6 +94,12 @@ def command(a,kind):
           'workbench.welcomePage.experimentalOnboarding':False,'workbench.welcomePage.walkthroughs.openOnInstall':False,
           'window.restoreWindows':'none','chat.disableAIFeatures':True,'npm.fetchOnlinePackageInfo':False})
         return [p,'--user-data-dir='+d,f'--extensions-dir={RUN}/{a}/profile/x','--use-mock-keychain','--use-inmemory-secretstorage','--skip-welcome','--skip-release-notes','--disable-telemetry','--disable-updates','--skip-add-to-recently-opened','--new-window',n]
-    if a=='markedit': write(h+'/Documents/settings.json',{'general.checksForUpdates':False})
-    if a=='markedit': return [p,n,*COCOA]
+    if a=='markedit':
+        write(h+'/Documents/settings.json',{'general.updateBehavior':'never'})
+        return [p,n,*COCOA,'-updater.completely-disabled','YES']
+    if a in ('ours', 'release'):
+        folder = 'simplemd' if a == 'release' else 'simplemd-blood'
+        write(f'{h}/.config/{folder}/config', 'auto-update = false\nmode = source\n')
+        if a == 'release':
+            return [p,'--user-data-dir='+h+'/Library/Application Support/SimpleMD','--use-mock-keychain',n]
     return [p,n]

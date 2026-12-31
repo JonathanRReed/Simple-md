@@ -38,14 +38,14 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
 class Plan(unittest.TestCase):
     def test_order(self):
         data = simulate(1)
-        self.assertEqual(len(data['runs']), 4 * 3 * 2 * 11)
+        self.assertEqual(len(data['runs']), len(APPS) * 3 * 2 * 11)
         for kind in KINDS:
             for mode in ('word', 'memory'):
                 rows = [r for r in data['runs'] if r['kind'] == kind and r['mode'] == mode]
                 order = [[r['app'] for r in rows if r['round'] == i] for i in range(11)]
                 for group in order:
                     self.assertCountEqual(group, APPS)
-                self.assertEqual(len({g[0] for g in order}), 4)
+                self.assertEqual(len({g[0] for g in order}), len(APPS))
 
     def test_dialog(self):
         a, b = simulate(1, 'obsidian'), simulate(2)
@@ -71,9 +71,9 @@ class Plan(unittest.TestCase):
             self.assertIn('vscode', result['deltas']['small'])
 
     def test_time_limit_keeps_complete_notes(self):
-        with patch.object(rounds.time, 'time', side_effect=[1]*263 + [2]):
+        with patch.object(rounds.time, 'time', side_effect=[1]*329 + [2]):
             a = simulate(1, deadline=2)
-        self.assertEqual(len(a['runs']), 263)
+        self.assertEqual(len(a['runs']), 329)
         result = report.combine([a, simulate(2)])
         self.assertEqual(report.table(result).count('time limit'), 1)
         self.assertIn('vscode', result['deltas']['small'])

@@ -9,6 +9,8 @@ import subprocess
 from lib import APPS, HERE, PROGRAM, RUN, bundle, require_runner
 
 SOURCES = {
+    'release': ('0.5.0', 'https://github.com/JonathanRReed/Simple-md/releases/download/v0.5.0/SimpleMD-0.5.0-mac-arm64.dmg',
+                '879be3601a27fc1e10abe5b250f0587067e4998899ccbd6c4aee741fdca1f8aa'),
     'markedit': ('1.38.0', 'https://github.com/MarkEdit-app/MarkEdit/releases/download/v1.38.0/MarkEdit-1.38.0-apple-silicon.dmg',
                  '9af851af07b3bd4fd99bb54533688adce69b461c776e3b13bce3168a7f447035'),
     'obsidian': ('1.16.2', 'https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.dmg',
@@ -40,6 +42,26 @@ def verify(path, expected=None):
     return digest.hexdigest()
 
 
+def copy_image(archive, path):
+    require_runner()
+    # Never answer an agreement, even if the image metadata missed it.
+    info = subprocess.run(['hdiutil', 'imageinfo', '-plist', archive], check=True, timeout=30,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    if plistlib.loads(info.stdout).get('Properties', {}).get('Software License Agreement'):
+        raise ArchiveError('image requires a licence')
+    mount = path.parent/'volume'
+    subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen',
+                    '-mountpoint', mount, archive], stdin=subprocess.DEVNULL, check=True, timeout=60,
+                   stdout=subprocess.DEVNULL)
+    try:
+        source = mount/path.name
+        if not source.is_dir() or source.is_symlink():
+            raise ArchiveError('expected app missing from image')
+        subprocess.run(['ditto', source, path], check=True, timeout=90)
+    finally:
+        subprocess.run(['hdiutil', 'detach', mount], check=True, timeout=30)
+
+
 def prepare(app):
     path = Path(bundle(app))
     dest = Path(RUN, app)
@@ -58,12 +80,7 @@ def prepare(app):
         if archive.suffix == '.zip':
             subprocess.run(['ditto', '-x', '-k', archive, dest], check=True, timeout=90)
         else:
-            # Read HFS/APFS directly. Ignore the alias to Applications.
-            subprocess.run(['7zz', 'x', '-y', '-xr!Applications', '-o'+str(dest), archive],
-                           check=True, timeout=90, stdout=subprocess.DEVNULL)
-            extracted, = dest.rglob(path.name)
-            if extracted != path:
-                extracted.rename(path)
+            copy_image(archive, path)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', path], check=True, timeout=90)
     info = plistlib.loads((path/'Contents/Info.plist').read_bytes())
     if version and info['CFBundleShortVersionString'] != version:

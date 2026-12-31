@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -26,9 +27,9 @@ class Inputs(unittest.TestCase):
                     prepare.verify(archive, expected)
 
     def test_prepare_failure(self):
-        for error in [prepare.ArchiveError("Checksum mismatch"), subprocess.CalledProcessError(1, ["7zz"]),
+        for error in [prepare.ArchiveError("Checksum mismatch"), subprocess.CalledProcessError(1, ["ditto"]),
                       subprocess.TimeoutExpired(["curl"], 180), FileNotFoundError()]:
-            with patch.object(prepare, "prepare", side_effect=[{}, error, {}, {}]) as attempt:
+            with patch.object(prepare, "prepare", side_effect=[{}, error, {}, {}, {}]) as attempt:
                 apps = prepare.prepare_all()
             self.assertEqual(attempt.call_count, len(lib.APPS))
             self.assertIn("error", apps["markedit"])
@@ -37,6 +38,38 @@ class Inputs(unittest.TestCase):
                 self.assertEqual(apps["markedit"]["error"], "Checksum mismatch")
             self.assertNotIn("sha256", apps["markedit"])
             self.assertEqual(apps["vscode"], {})
+
+    def test_release(self):
+        version, url, digest = prepare.SOURCES['release']
+        self.assertEqual(version, '0.5.0')
+        self.assertTrue(url.endswith('/v0.5.0/SimpleMD-0.5.0-mac-arm64.dmg'))
+        self.assertEqual(digest, '879be3601a27fc1e10abe5b250f0587067e4998899ccbd6c4aee741fdca1f8aa')
+
+    def test_image(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(prepare, 'require_runner'), \
+                patch.object(subprocess, 'run') as run:
+            root = Path(d)
+            archive, app = root/'test.dmg', root/'Test.app'
+            mount = root/'volume'
+            (mount/app.name).mkdir(parents=True)
+            for licensed in (True, False):
+                run.reset_mock()
+                run.return_value.stdout = plistlib.dumps({'Properties': {'Software License Agreement': licensed}})
+                if licensed:
+                    with self.assertRaisesRegex(prepare.ArchiveError, 'licence'):
+                        prepare.copy_image(archive, app)
+                    self.assertEqual(run.call_count, 1)
+                    continue
+                prepare.copy_image(archive, app)
+                commands = [c.args[0] for c in run.call_args_list]
+                self.assertEqual(commands[1][:5], ['hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen'])
+                self.assertEqual(run.call_args_list[1].kwargs['stdin'], subprocess.DEVNULL)
+                self.assertEqual(commands[2], ['ditto', mount/app.name, app])
+                self.assertEqual(commands[3], ['hdiutil', 'detach', mount])
+                run.side_effect = [run.return_value, None, OSError(), None]
+                with self.assertRaises(OSError):
+                    prepare.copy_image(archive, app)
+                self.assertEqual(run.call_args.args[0], commands[3])
 
     def test_same_notes(self):
         texts = lib.notes()
