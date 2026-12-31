@@ -11,13 +11,15 @@ typedef struct {
     GString *query, *replacement;
     struct FindJob *scan;
     GArray *hits;
-    bool searching, ready, replace, all, exact, regex, words, available, scoped;
+    bool searching, ready, replace, all, exact, regex, words, available, scoped, settings;
+    void *menu;
     int match, width, back, accent, bar, muted, ink;
     const char *issue;
 } Controls;
 static Controls window;
 static Controls *controls(uint64_t host) { return host == 1 ? &window : NULL; }
 static void sml_refresh(uint64_t host) {}
+static uint64_t sm_key(void) { return 1; }
 static void post(int kind, int tag, uint64_t host, const char *path) {}
 typedef void cairo_t;
 typedef cairo_t PanelDraw;
