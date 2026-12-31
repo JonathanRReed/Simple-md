@@ -333,6 +333,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert names(tabs)==["Pier.md, Pinned","Bay.md"],names(tabs)
         key("x")
         assert "Edited" in tabs[0].name,tabs[0].name
+        key("ctrl+alt+b")
+        key("ctrl+alt+b")
+        tabs=target("Tabs")
+        assert len(names(tabs))==2 and "Edited" in tabs[0].name,names(tabs)
         key("ctrl+z")
         assert "Edited" not in tabs[0].name
         print("AT-SPI tab order, state, switching and keyboard focus passed")

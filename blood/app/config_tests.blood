@@ -163,10 +163,15 @@ test "tab style, width and collapse survive config patches independently" {
     for (value,width) in [("1",140u32),("900",420),("250.7",251)] {
         let result=parse_config("tab-style=sidebar\nsidebar-width=$value\nsidebar-collapsed=true")
         assert result.problems==0 && result.prefs.tab_side && result.prefs.tab_collapsed
-        assert result.prefs.tab_width==width
+        assert result.prefs.tab_width==width && result.prefs.side_tabs()
         let output=patch_config("# Tabs\r\n",initial,result.prefs,false)
         assert output.starts_with("# Tabs\r\n") && parse_config(output).prefs==result.prefs
     }
+    let p=parse_config("tab-style=sidebar\nsidebar-collapsed=true\nsidebar-return-to-top=true").prefs
+    assert !p.side_tabs()
+    p.select(30,1)
+    p.tab_collapsed=true
+    assert p.side_tabs()
     let bad=parse_config("tab-style=tree\nsidebar-width=Infinity\nsidebar-collapsed=maybe")
     assert bad.problems==3 && bad.prefs==initial
 }

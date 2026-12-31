@@ -1397,6 +1397,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
         if tag==TAB_LIST {
             if !d.panes[k].ready { return }
             let hide=d.office.settings.prefs.tab_side && !d.office.settings.prefs.tab_collapsed
+            if !d.office.settings.prefs.tab_side { d.office.settings.prefs.return_tabs=true }
             d.office.settings.prefs.tab_side=true
             d.office.settings.prefs.tab_collapsed=hide
             if hide { d.panes[k].dismiss_picker() }

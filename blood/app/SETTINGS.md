@@ -34,6 +34,7 @@ On a Mac, choose "Set Default for Markdown and MDX" on the welcome screen or in 
 | tab-style | top or sidebar |
 | sidebar-width | 140 to 420 pixels, default 180 |
 | sidebar-collapsed | true or false, default false |
+| sidebar-return-to-top | The sidebar shortcut sets this to true if you started with tabs on top. Choosing Sidebar in Settings clears it. |
 | paper-size | auto, a4, letter |
 | open-in | tab or window |
 | folder-files-collapsed | Defaults to false. Collapse or expand the folder beneath sidebar tabs. |
