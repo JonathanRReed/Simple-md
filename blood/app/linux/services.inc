@@ -35,6 +35,17 @@ void sm_about(const uint8_t *version, size_t n) {
     if (!dialogs()) return;
     g_autofree char *number = g_strndup((const char *)version, n);
     GtkWidget *panel = gtk_about_dialog_new();
+    // The unpacked archive has its own icon tree, outside GTK's search path.
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (exe) {
+        g_autofree char *dir = g_path_get_dirname(exe);
+        g_autofree char *path = g_str_has_suffix(dir, "/bin")
+            ? g_build_filename(dir, "../share/icons/hicolor/scalable/apps/simplemd-blood.svg", NULL)
+            : g_build_filename(dir, "icon.svg", NULL);
+        g_autoptr(GdkPixbuf) logo = gdk_pixbuf_new_from_file_at_size(path, 96, 96, NULL);
+        if (logo) gtk_about_dialog_set_logo(GTK_ABOUT_DIALOG(panel), logo);
+        else gtk_about_dialog_set_logo_icon_name(GTK_ABOUT_DIALOG(panel), "simplemd-blood");
+    }
     gtk_about_dialog_set_program_name(GTK_ABOUT_DIALOG(panel), "SimpleMD Blood");
     gtk_about_dialog_set_version(GTK_ABOUT_DIALOG(panel), number);
     gtk_about_dialog_set_copyright(GTK_ABOUT_DIALOG(panel), "Jonathan Ray Reed\nMIT License");

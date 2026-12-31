@@ -198,7 +198,8 @@ pub fn build_menus(editable: bool,updates:bool=false) needs { Mac } {
         }
         if entry.tag == -10 { Mac.menu(entry.label, entry.position, entry.keys) }
         else if entry.tag == -11 { Mac.menu_again(entry.label) }
-        else { Mac.item(entry.tag, entry.label, entry.key, entry.keys) }
+        // New shares the palette entry for New Tab, but has its own menu row.
+        else { Mac.item(entry.tag, entry.label, entry.key, if entry.tag==NEW_DOCUMENT { CMD } else { entry.keys }) }
     }
 }
 
@@ -214,14 +215,14 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
     book.menu("File", 1, 0)
     book.item(NEW_DOCUMENT, "New", "n", CMD | HIDDEN)
-    book.item(NEW_WINDOW, "New Window", "", 0)
     book.item(NEW_TAB, "New Tab", "t", CMD)
-    book.item(REOPEN_TAB, "Reopen Closed Tab", "T", CMD | SHIFT)
+    book.item(NEW_WINDOW, "New Window", "", 0)
+    book.item(OPEN, "Open…", "o", CMD)
     book.item(QUICK, "Open Quickly…", "O", CMD | SHIFT)
+    book.item(REOPEN_TAB, "Reopen Closed Tab", "T", CMD | SHIFT)
     book.item(SIBLINGS, "Files in This Folder…", "B", CMD | SHIFT)
     book.item(NEXT_FILE, "Next File in Folder", "]", CMD | ALT)
     book.item(PREV_FILE, "Previous File in Folder", "[", CMD | ALT)
-    book.item(OPEN, "Open…", "o", CMD)
     book.menu("Open Recent", -1, 2)
     book.menu_again("File")
     book.item(0, "", "", 0)
@@ -252,16 +253,43 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(REDO, "Redo", "Z", CMD | SHIFT)
         book.item(0, "", "", 0)
         book.item(CUT, "Cut", "x", CMD)
-        book.item(COMMENT, "Toggle Comment", "/", CMD)
+    }
+    book.item(COPY, "Copy", "c", CMD)
+    book.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
+    book.item(COPY_RICH,"Copy as rich text","",0)
+    book.item(COPY_HTML,"Copy as HTML","",0)
+    book.item(PASTE, "Paste", "v", CMD)
+    if editable {
         book.item(PLAIN_PASTE, "Paste as Plain Text", "V", CMD | SHIFT)
+        book.item(PASTE_MARKDOWN, "Paste as Markdown", "v", CMD | ALT | SHIFT)
+    }
+    book.item(0, "", "", 0)
+    book.item(ALL, "Select All", "a", CMD)
+    if editable {
         book.item(UNDO_SELECTION, "Undo Selection", "u", CMD)
         book.item(REDO_SELECTION, "Redo Selection", "U", CMD | SHIFT)
         book.item(ADD_NEXT, "Select Next Occurrence", "d", CMD)
         book.item(ADD_ALL, "Select All Occurrences", "L", CMD | SHIFT)
         book.item(COLUMN_BELOW, "Add Selection Below", "", 0)
+        book.item(0, "", "", 0)
         book.item(LINE_UP, "Move Line Up", "", 0)
         book.item(LINE_DOWN, "Move Line Down", "", 0)
         book.item(DUPLICATE_LINE, "Duplicate Line", "", 0)
+        book.item(COMMENT, "Toggle Comment", "/", CMD)
+    }
+    book.item(0, "", "", 0)
+    book.item(FIND, "Find…", "f", CMD)
+    book.item(REGEX, "Use Regular Expressions", "", 0)
+    book.item(NEXT, "Find Next", if mac { "g" } else { "\u{F706}" }, if mac { CMD } else { 0 })
+    book.item(PREVIOUS, "Find Previous", "G", CMD | SHIFT)
+    book.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
+    if editable {
+        book.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
+        book.item(GOTO, "Go to Line…", "g", if mac { 8 } else { CMD })
+        book.item(0, "", "", 0)
+        book.item(VIM_KEYS, "Vim Mode", "", 0)
+        book.item(SPELL, "Check Spelling", "", 0)
+        book.item(INSERT_IMAGE, "Insert Image…", "", 0)
         book.menu("Format", -1, 1)
         book.item(BOLD, "Bold", "b", CMD)
         book.item(ITALIC, "Italic", "i", CMD)
@@ -284,8 +312,6 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(CODE, "Code Block", "", 0)
         book.item(TASK, "Toggle Task", "l", CMD)
         book.menu_again("Edit")
-        book.item(INSERT_IMAGE, "Insert Image…", "", 0)
-        book.item(PASTE_MARKDOWN, "Paste as Markdown", "v", CMD | ALT | SHIFT)
         book.menu("Table", -1, 1)
         book.item(TABLE, "Insert Table", "", 0)
         book.item(FORMAT_TABLE, "Format Table", "", 0)
@@ -293,34 +319,20 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(ROW_BELOW, "Add Row Below", "", 0)
         book.item(COLUMN_LEFT, "Add Column Left", "", 0)
         book.item(COLUMN_RIGHT, "Add Column Right", "", 0)
+        book.item(0, "", "", 0)
         book.item(DELETE_ROW, "Delete Row", "", 0)
         book.item(DELETE_COLUMN, "Delete Column", "", 0)
+        book.item(0, "", "", 0)
         book.item(ROW_UP, "Move Row Up", "", 0)
         book.item(ROW_DOWN, "Move Row Down", "", 0)
         book.item(MOVE_COLUMN_LEFT, "Move Column Left", "", 0)
         book.item(MOVE_COLUMN_RIGHT, "Move Column Right", "", 0)
+        book.item(0, "", "", 0)
         book.item(ALIGN_LEFT, "Align Left", "", 0)
         book.item(ALIGN_CENTER, "Align Center", "", 0)
         book.item(ALIGN_RIGHT, "Align Right", "", 0)
         book.item(ALIGN_NONE, "No Alignment", "", 0)
-        book.menu_again("Edit")
-        book.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
-        book.item(GOTO, "Go to Line…", "g", if mac { 8 } else { CMD })
-        book.item(VIM_KEYS, "Vim Mode", "", 0)
-        book.item(SPELL, "Check Spelling", "", 0)
     }
-    book.item(COPY, "Copy", "c", CMD)
-    book.item(COPY_SOURCE, "Copy as Markdown", "c", CMD | ALT)
-    book.item(COPY_RICH,"Copy as rich text","",0)
-    book.item(COPY_HTML,"Copy as HTML","",0)
-    book.item(PASTE, "Paste", "v", CMD)
-    book.item(ALL, "Select All", "a", CMD)
-    book.item(0, "", "", 0)
-    book.item(FIND, "Find…", "f", CMD)
-    book.item(REGEX, "Use Regular Expressions", "", 0)
-    book.item(NEXT, "Find Next", if mac { "g" } else { "\u{F706}" }, if mac { CMD } else { 0 })
-    book.item(PREVIOUS, "Find Previous", "G", CMD | SHIFT)
-    book.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
     book.menu("View", 3, 0)
     book.item(INFO, "Document Info", "I", CMD | SHIFT)
     book.item(PALETTE, "Command Palette…", "P", CMD | SHIFT)
@@ -330,7 +342,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(LIVE, "Live Preview", "1", CMD | ALT)
         book.item(SIDE, "Side by Side", "2", CMD | ALT)
         book.item(SOURCE, "Source", "3", CMD | ALT)
-        book.item(VIEW_SOURCE, "View Source", "", HIDDEN)
+        book.item(VIEW_SOURCE, "View Source", "", 0)
         book.item(LINE_NUMBERS, "Source Line Numbers", "", 0)
         book.item(FOLD, "Fold", "", 0)
         book.item(UNFOLD, "Unfold", "", 0)
@@ -424,6 +436,9 @@ pub struct MenuState {
     field_history: bool = false
     diagram: bool = false
     web: bool = false
+    picture: bool = false
+    previous_selection: bool = false
+    later_selection: bool = false
     wrap: bool = true
     numbers: bool = false
     folders: bool = false
@@ -499,19 +514,67 @@ fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s
 fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
 fn MenuState.can_save_as(s: MenuState) -> bool { s.page && !s.damaged && (!s.locked || s.missing || (std.os.target_os()!=1u8 && s.conflict)) }
 
+// These rows only make sense in a particular situation. The menu, command
+// palette and fallback keys all use the same list. The last value is the tick.
+fn MenuState.context_rows(s:MenuState) -> [(i32,bool,bool);47] {
+    let versions=s.page && s.conflict
+    let choose=versions && !s.locked
+    let folder=s.folder_menu && s.folders
+    let path=s.page && s.has_path
+    let selection=s.source && !s.panel
+    let changes=s.changed && s.reader
+    let deleted=(s.reader || s.preview || (s.editing && !s.source)) && (s.changed || s.has_removals)
+    [
+        (REOPEN_TAB,s.closed,false),
+        (NEXT_FILE,folder,false),(PREV_FILE,folder,false),
+        (STOP_WAIT,s.waiting,false),(RECREATE,s.missing,false),
+        (MOVE,s.saved && !s.locked && !s.missing && !s.conflict,false),
+        (REVERT,s.saved && !s.locked && !s.missing && !s.conflict,false),
+        (COMPARE,versions,false),(KEEP,choose,false),(ACCEPT,choose,false),
+        (RELOAD,path && !s.missing,false),(REVEAL,path,false),
+        (COPY_PATH,path,false),(RELATIVE_PATH,path,false),
+        (UNDO_SELECTION,selection && s.previous_selection,false),
+        (REDO_SELECTION,selection && s.later_selection,false),
+        (ADD_NEXT,selection,false),(ADD_ALL,selection,false),(COLUMN_BELOW,selection,false),
+        (REGEX,s.reader,s.pattern),(SECTION,s.reader,false),(CHECK_LINKS,s.links,false),
+        (VIEW_SOURCE,s.inspectable && !s.panel,s.inspecting),
+        (LOCK,s.watch && (!s.missing || s.locked),s.locked),
+        (FOLLOW,s.watch && !s.missing,s.following),
+        (NEXT_CHANGE,changes,false),(PREV_CHANGE,changes,false),
+        (MARK_SEEN,s.changed,false),(SHOW_DELETED,deleted,s.show_deleted),
+        (GIT_COMPARE,s.saved && s.reader,s.git_compare),
+        (WRAP_CODE,s.fence,s.wrapped),(COPY_CODE,s.fence,false),
+        (SORT_TABLE,s.sortable,false),(COPY_TSV,s.table && s.reader,false),
+        (FOCUS_OTHER,s.split,false),(LOAD_PICTURES,s.web,false),(PICTURE,s.picture,false),
+        (PROJECT_HEADING,path,false),
+        (PIN,s.saved,s.pinned),(CLOSE_PIN,s.pinned,false),
+        (CLOSE_OTHERS,s.tab_enabled(CLOSE_OTHERS),false),(CLOSE_RIGHT,s.tab_enabled(CLOSE_RIGHT),false),
+        (LAST_TAB,s.tab_enabled(LAST_TAB),false),(MOVE_LEFT,s.tab_enabled(MOVE_LEFT),false),(MOVE_RIGHT,s.tab_enabled(MOVE_RIGHT),false),
+        (DETACH,s.tab_enabled(DETACH),false),(MERGE,s.tab_enabled(MERGE),false)
+    ]
+}
+
+fn MenuState.visible(s:MenuState, tag:i32) -> bool {
+    if tag==SIBLINGS { return s.folder_menu && (!s.page || s.folders) }
+    for (id,shown,_) in s.context_rows() { if id==tag { return shown } }
+    true
+}
+
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
     let first = was.theme == 9
     let mac=std.os.target_os()==1u8
-    if first || was.folders!=now.folders || was.folder_menu!=now.folder_menu {
-        // 2 hides a command entirely. Without a document, keep it visible but disabled.
-        let enabled=if !now.folder_menu { 2u32 } else if now.folders { 1u32 } else { 0u32 }
-        for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
+    let previous=was.context_rows()
+    let current=now.context_rows()
+    for i in 0..current.len() {
+        let (tag,shown,on)=current[i]
+        if first || previous[i].1!=shown || previous[i].2!=on {
+            Mac.state(tag,if shown { 1 } else { 2 },if on { 1 } else { 0 })
+        }
     }
-    if first || was.page != now.page { for t in [INFO, FIND, OUTLINE, TOP, BOTTOM, READ_MODE, HEADING_LINK, PROJECT_HEADING] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    Mac.state(SIBLINGS,if !now.visible(SIBLINGS) { 2 } else if now.folders { 1 } else { 0 },0)
+    if first || was.page != now.page { for t in [INFO, FIND, OUTLINE, TOP, BOTTOM, READ_MODE, HEADING_LINK] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.page!=now.page { for t in [COPY_SOURCE,COPY_RICH,COPY_HTML] { Mac.state(t,if now.page { 1 } else { 0 },0) } }
-    let path=now.page && (mac || now.has_path || now.split)
-    for tag in [RELOAD,REVEAL] { Mac.state(tag,if path { 1 } else { 0 },0) }
     Mac.state(COPY,if now.field || now.diagram || (!now.panel && now.picked) { 1 } else { 0 },0)
     Mac.state(ALL,if now.field || (!now.panel && now.page) { 1 } else { 0 },0)
     Mac.state(FIND_SELECTED,if now.picked { 1 } else { 0 },0)
@@ -519,7 +582,6 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(UNDO,if now.field_history || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
     Mac.state(REDO,if now.field_history || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
-    Mac.state(VIEW_SOURCE,if now.inspectable && !now.panel { 1 } else { 2 },if now.inspecting { 1 } else { 0 })
     let writing=now.can_write()
     for tag in [BOLD,ITALIC,LINK,HEADING,CODE,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN] {
         Mac.state(tag,if writing { 1 } else { 0 },0)
@@ -527,61 +589,32 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(TASK,if now.can_toggle() { 1 } else { 0 },0)
     for tag in ROW_ABOVE..PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
     Mac.state(PLAIN_PASTE,if writing || now.field { 1 } else { 0 },0)
-    for tag in ADD_NEXT..=COLUMN_BELOW { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
-    for tag in [UNDO_SELECTION,REDO_SELECTION] { Mac.state(tag,if !now.panel && now.source { 1 } else { 0 },0) }
     Mac.state(COMPLETE_LINK,if writing { 1 } else { 0 },0)
     Mac.state(VIM_KEYS,if now.editing { 1 } else { 0 },0)
     Mac.state(COMMENT,if writing { 1 } else { 0 },0)
-    Mac.state(CHECK_LINKS,if now.links { 1 } else { 0 },0)
     Mac.state(WRAP,1,if now.wrap { 1 } else { 0 })
     Mac.state(LINE_NUMBERS,1,if now.numbers { 1 } else { 0 })
-    Mac.state(WRAP_CODE,if now.fence { 1 } else { 0 },if now.wrapped { 1 } else { 0 })
-    Mac.state(COPY_CODE,if now.fence { 1 } else { 0 },0)
-    Mac.state(REGEX,if now.reader { 1 } else { 0 },if now.pattern { 1 } else { 0 })
-    Mac.state(SORT_TABLE,if now.sortable { 1 } else { 0 },0)
-    Mac.state(COPY_TSV,if now.table { 1 } else { 0 },0)
     Mac.state(SPLIT_READ,if now.reader { 1 } else { 0 },if now.split && !now.stacked { 1 } else { 0 })
     Mac.state(TAB_LIST,if now.page && !now.split { 1 } else { 0 },if now.tab_list { 1 } else { 0 })
     Mac.state(STACK_READ,if now.reader { 1 } else { 0 },if now.stacked { 1 } else { 0 })
-    Mac.state(FOCUS_OTHER,if now.split { 1 } else { 0 },0)
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
     for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.can_fold() { 1 } else { 0 },0) }
-    Mac.state(LOAD_PICTURES,if now.web { 1 } else { 0 },0)
-    Mac.state(PICTURE,if now.reader || now.preview { 1 } else { 0 },0)
-    Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
-    for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.has_path { 1 } else { 0 },0) }
-    Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
-    let versions=now.page && (mac || now.conflict)
-    Mac.state(COMPARE,if versions { 1 } else { 0 },0)
-    for tag in [KEEP,ACCEPT] { Mac.state(tag,if versions && !now.locked { 1 } else { 0 },0) }
-    Mac.state(REVERT,if now.saved && !now.locked && !now.missing && (mac || !now.conflict) { 1 } else { 0 },0)
     if first || was.page != now.page || was.locked != now.locked || was.missing_reader!=now.missing_reader {
         // A reader has no edit session to resume if the original has disappeared.
         let unlocked=now.page && !now.locked
         Mac.state(DUPLICATE,if unlocked { 1 } else { 0 },0)
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,MOVE] {
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE] {
             Mac.state(tag,if unlocked && (mac || !now.missing_reader) { 1 } else { 0 },0)
         }
     }
     let can_search=now.page && !now.locked && (mac || now.editing || now.writable || now.split)
     for tag in [REPLACE,GOTO] { Mac.state(tag,if can_search { 1 } else { 0 },0) }
-    Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
     Mac.state(SAVE_AS,if now.can_save_as() { 1 } else { 0 },0)
-    Mac.state(LOCK, if now.watch && (mac || !now.missing || now.locked) { 1 } else { 0 }, if now.locked { 1 } else { 0 })
-    for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
-    Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
-    Mac.state(SHOW_DELETED, if (now.reader || now.preview || (now.editing && !now.source)) && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })
-    Mac.state(GIT_COMPARE, if now.saved && now.reader { 1 } else { 0 }, if now.git_compare { 1 } else { 0 })
-    Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
-    if !mac {
-        for t in [PREV_TAB,NEXT_TAB,DETACH,FOCUS_TABS,LAST_TAB,MERGE,CLOSE_OTHERS,CLOSE_RIGHT,MOVE_LEFT,MOVE_RIGHT] {
-            if first || was.tab_enabled(t)!=now.tab_enabled(t) { Mac.state(t,if now.tab_enabled(t) { 1 } else { 0 },0) }
-        }
+    for t in [PREV_TAB,NEXT_TAB,FOCUS_TABS] {
+        if first || was.tab_enabled(t)!=now.tab_enabled(t) { Mac.state(t,if now.tab_enabled(t) { 1 } else { 0 },0) }
     }
-    Mac.state(CLOSE_PIN,if now.pinned { 1 } else { 0 },0)
-    Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
     Mac.state(TASKS,if now.reader || now.editing { 1 } else { 0 },0)
-    for tag in [SECTION, PDF, HTML, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
+    for tag in [PDF, HTML, PRINT] { Mac.state(tag, if now.reader { 1 } else { 0 }, 0) }
     Mac.state(BACK, if now.back { 1 } else { 0 }, 0)
     Mac.state(FORWARD, if now.forward { 1 } else { 0 }, 0)
     Mac.state(GITHUB_STYLE,1,if now.github { 1 } else { 0 })

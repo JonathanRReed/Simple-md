@@ -226,7 +226,10 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
         let tag=physical_command(ev.b,ev.mods)
         if tag==0 && (ev.mods&15)==5 { tag = if ev.a==63233 { NEXT_CHANGE } else if ev.a==63232 { PREV_CHANGE } else { 0 } }
-        if tag!=0 { return d.command(papers,tag,host,jobs) }
+        if tag!=0 {
+            if !d.menu_for(k).visible(tag) { return }
+            return d.command(papers,tag,host,jobs)
+        }
     }
     if d.panes[k].picker.kind==TAB_LIST && d.drag_sidebar(k,ev) { return }
     if d.panes[k].picker.kind!=0 && d.panes[k].picker.kind!=PICTURE && (ev.kind==3 || ev.kind==6 || ev.kind==7 || ev.kind==8) {

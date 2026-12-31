@@ -153,6 +153,37 @@ int main(void) {
     assert(sm_take(&moved,message,sizeof message) && moved.tag==108);
     assert(sml_input(1,7,3,0,0,'[',NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==103);
+    // Hide a whole group and the last group. Their shortcuts and separators
+    // must disappear together, and clicking the line must not send an order.
+    sm_menu_again((const uint8_t *)"Help",4);
+    sm_item(0,NULL,0,NULL,0,0);
+    sm_item(1,(const uint8_t *)"Open",4,NULL,0,0);
+    sm_item(0,NULL,0,NULL,0,0);
+    sm_item(181,(const uint8_t *)"Next",4,(const uint8_t *)"]",1,5);
+    sm_item(0,NULL,0,NULL,0,0);
+    sm_item(45,(const uint8_t *)"Print",5,NULL,0,0);
+    sm_item(0,NULL,0,NULL,0,0);
+    sm_item(119,(const uint8_t *)"Recreate",8,NULL,0,0);
+    sm_state(181,2,0);
+    sm_state(119,2,0);
+    assert(sml_input(1,7,5,0,0,']',NULL,0) && !g_async_queue_length(orders));
+    open_menu(c,building,0,31);
+    assert(c->rows==2 && menu_height(c)==63 && row_top(c,1)==36);
+    assert(menu_item(building,0)->tag==1 && menu_item(building,1)->tag==45);
+    draw_menu(context,c);
+    assert(sml_input(1,4,0,30,66,1,NULL,0) && c->menu==building);
+    assert(!g_async_queue_length(orders));
+    assert(sml_input(1,4,0,30,75,1,NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==45);
+    sm_state(181,1,0);
+    assert(sml_input(1,7,5,0,0,']',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==181);
+    open_menu(c,building,0,31);
+    assert(c->rows==3 && menu_item(building,1)->tag==181);
+    assert(sml_input(1,7,0,0,0,0xf701,NULL,0));
+    assert(sml_input(1,7,0,0,0,0xf701,NULL,0));
+    assert(sml_input(1,7,0,0,0,13,NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==181);
     cairo_scale(context,2,2);
     menu_bar(context,c);
     cairo_identity_matrix(context);
