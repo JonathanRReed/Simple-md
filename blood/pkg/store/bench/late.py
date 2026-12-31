@@ -114,6 +114,33 @@ def never_rests():
     assert rest[-1] == b'gone' and set(rest[:-1]) <= {b'told'}, rest
     c.only(BEFORE, b'mine\n', b''.join(want))
 
+def chatter():
+    # It never rests for a second. Its words don't wait for the end.
+    c = Case(seconds=30)
+    c.save()
+    want = []
+    for i in range(50):
+        want.append(b'%d.\n' % i)
+        c.f.write(want[-1])
+        time.sleep(.25)
+    assert want[20] in c.doc.read_bytes()
+    c.f.close()
+    rest = c.end()
+    assert rest[-1] == b'gone' and 2 <= len(rest) <= 4 and set(rest[:-1]) == {b'told'}, rest
+    c.only(BEFORE, b'mine\n', b''.join(want))
+
+def shorter():
+    # It made the note shorter and keeps it open.
+    c = Case(seconds=60, mode='r+b')
+    c.save()
+    c.f.truncate(0)
+    c.f.write(b'one\nthree\n')
+    time.sleep(25)
+    c.only(BEFORE, b'mine\n')
+    assert c.line() == b'told'
+    assert c.only() == b'one\nthree\nmine\n', c.files()
+    c.end()
+
 def ten_saves():
     c = Case(body=b'+again', rounds=10)
     c.save()
@@ -192,7 +219,7 @@ def moved_by_app():
     c.end()
 
 CASES = [(pause, .3), (pause, 1), (pause, 5), (halfway, .3), (halfway, 1), (halfway, 5), (one_place,), (silent,), (lets_go, .5), (lets_go, 3),
-    (closes_at_once,), (never_rests,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (bytes_stay,), (moved_by_app,)]
+    (closes_at_once,), (never_rests,), (chatter,), (shorter,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (bytes_stay,), (moved_by_app,)]
 
 def attempt(case):
     try: case[0](*case[1:]); return True
@@ -202,7 +229,7 @@ def attempt(case):
 
 def late(rounds=1):
     # Few at once, or the saves wait for each other's disk.
-    with ThreadPoolExecutor(6) as pool: good = list(pool.map(attempt, CASES*rounds))
+    with ThreadPoolExecutor(8) as pool: good = list(pool.map(attempt, CASES*rounds))
     print(sum(good), 'of', len(good), 'cases of late words passed', flush=True)
     assert all(good)
 

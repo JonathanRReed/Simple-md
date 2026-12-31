@@ -161,7 +161,8 @@ static int64_t late_pause(const Late *e, int64_t now) {
     return now + (rest < LATE_SOON ? LATE_SOON : rest > LATE_SLOW ? LATE_SLOW : rest);
 }
 
-// 1 if there are words for the note, 0 to look again later, -1 if it can go.
+// 1 if there are words for the note, 2 if they are only half of a new version, 0 to look again later,
+// -1 if it can go.
 static int late_look(Late *e, int last) {
     // First the program, then the file. The other way round its last words could come in between.
     int open = written(e->fd);
@@ -187,7 +188,7 @@ static int late_look(Late *e, int last) {
     if (!e->now) { e->due = now + LATE_SOON; return last || (!open && e->size > (int64_t)LATE_NOTE) ? -1 : 0; }
     e->now_len = st.st_size;
     e->last = last;
-    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return open && less ? 2 : 1;
+    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return last && open && less ? 2 : 1;
     if (!open || last) return -1;
     e->fresh = 0;
     e->due = late_pause(e, now);
@@ -195,8 +196,8 @@ static int late_look(Late *e, int last) {
 }
 
 // The next old version with new words, or 0. It is the caller's until smd_late_done. `sizes`: both
-// texts, and 1 if they do not belong in the note: another document has its name, or the program is
-// still halfway through a new version.
+// texts, and 1 if they do not belong in the note: another document has its name, or the app
+// ends while the program is halfway through a new version.
 uint64_t smd_late_next(int last, char *note, size_t cap, uint64_t *sizes, size_t n) {
     if (cap < PATH_MAX || n < 3) return 0;
     for (int tries = 0;;) {

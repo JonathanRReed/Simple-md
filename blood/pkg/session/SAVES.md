@@ -95,7 +95,7 @@ The app looks after a quarter of a second, then less and less often, every 30 se
 | The old version | Nothing new in it | New words, still being written | New words, and still | The program closes it |
 | --- | --- | --- | --- | --- |
 | Longer than before, or as long | Kept, for as long as the program has it open. No file, no message, no slower saves (choice). | Wait. | Into the note, and told. Kept. The next words are compared with these. | The last words go into the note, and that is told. Without new words it goes, and nothing is told. |
-| Shorter | | Wait. The program is probably halfway through writing it anew. | Wait for the program to close it, 30 seconds at most. | Into the note, and told. |
+| Shorter | | Wait. The program is probably halfway through writing it anew. | Wait for the program to close it, 30 seconds at most. Then into the note, and told. Kept. | Into the note, and told. |
 | Empty | | Wait. | Wait. | It goes. The program wrote no words, and the note has its text (choice). |
 
 | Meanwhile | Outcome |
