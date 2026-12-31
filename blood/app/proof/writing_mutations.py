@@ -17,14 +17,14 @@ def cases():
     # name, omitted condition, input, driver commands, expected result
     yield "navigation", "if (key==9 || key==13)", "a|b\n-|-\nx|y", ["key 9 0","key 13 0","type Q"], "a|b\n-|-\nx|Qy"
     yield "row", "if tag == FORMAT_TABLE || (tag>=ROW_ABOVE && tag<=ALIGN_NONE)", "a|b\n-|-\nx|y", ["menu 131"], "a|b\n-|-\n|  |  |\nx|y"
-    yield "mixed", "if mixed_style(s.tree(),s.text(),a,b,tag) is .Some(plan)", "**a** and **b**", ["menu 13","menu 62"], "**a** **and** **b**"
+    yield "mixed", "if tag!=INLINE_CODE && mixed_style(s.tree(),s.text(),a,b,tag) is .Some(plan)", "**a** and **b**", ["menu 13","menu 62"], "**a** **and** **b**"
     yield "toggle", "if p.editor.toggle==tag && tag!=0 && p.editor.styled==sel", "# One\n## Two", ["menu 13","menu 148","menu 148"], "# One\n## Two"
     yield "cursors", "if tag==ADD_NEXT || tag==ADD_ALL || tag==COLUMN_BELOW", "x x", ["key 63235 2","menu 164","type Z"], "Z Z"
     yield "restore", "p.editor.others=std.mem.take(mut s.cursors)", "x x", ["key 63235 2","menu 164","type Z","menu 54","type Q"], "Q Q"
     yield "renumber", "if head==sel.anchor && head==span.to", "1. first\n2. next", ["key 63275 0","key 13 0"], "1. first\n2. \n3. next"
     yield "address", "if tag!=PLAIN_PASTE && a<b && paste_address(value) is .Some(url) && paste_prose(s.tree(),a,b)", "hi", ["menu 13","private-paste https://a.b/)","menu 12"], "[hi](<https://a.b/)>)"
     yield "plain", "tag!=PLAIN_PASTE && a<b", "hi", ["menu 13","private-paste https://a.b","menu 162"], "https://a.b"
-    yield "table-paste", "value=separate_table(s.text(),a,b,converted)", "aabb", ["key 63235 0","key 63235 0","private-paste A␉B␊x␉y","menu 72"], "aa\n\n| A | B |\n| --- | --- |\n| x | y |\n\nbb"
+    yield "table-paste", "let inserted=separate_table(s.text(),a,b,converted)", "aabb", ["key 63235 0","key 63235 0","private-paste A␉B␊x␉y","menu 72"], "aa\n\n| A | B |\n| --- | --- |\n| x | y |\n\nbb"
     yield "complete", "if tag==COMPLETE_LINK", "# Head\n\n[go](#he", ["key 63233 1","menu 166"], "# Head\n\n[go](#head)"
     yield "divider", "if p.editor.split && p.divider_event(s,mut o,ev,x,y)", "test", ["menu 84","drag-divider 32","divider 32"], "test"
     yield "vim", "if p.editor.vim.enabled && p.vim_event(mut s,ev,now)", "one two", ["menu 167","type dw"], "two"
@@ -48,7 +48,7 @@ with candidate(mirror) as stage:
         elif name=="plain":
             new='(tag!=PLAIN_PASTE || p.editor.omit=="plain") && a<b'
         elif name=="table-paste":
-            new='value=if p.editor.omit=="table-paste" { converted.clone() } else { separate_table(s.text(),a,b,converted) }'
+            new='let inserted=if p.editor.omit=="table-paste" { converted.clone() } else { separate_table(s.text(),a,b,converted) }'
         elif old.startswith('if '):
             condition=old[3:]
             if ' || ' in condition and ' is ' not in condition:

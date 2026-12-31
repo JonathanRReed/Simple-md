@@ -63,6 +63,8 @@ def git(cwd, *args):
         GIT_COMMITTER_EMAIL="test@example.com",
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL="NUL" if sys.platform == "win32" else "/dev/null",
+        # Git tidies up in the background after a commit. Then it changes files, and the app gets the blame.
+        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
     )
     r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", check=True)
     return r.stdout

@@ -32,7 +32,9 @@ with tempfile.TemporaryDirectory() as tmp:
         state = git_state()
         code, out = run(folder, f"open {note}\nsize 900 540\ngit-state false 0 0 0 []\nmenu 317\nreader-idle\n"
                         +steps+"\nmenu 317\ngit-state false 0 0 0 []\nmenu 7\nquit?")
-        assert note.read_text()==after and git_state()==state
+        assert note.read_text()==after, (name, note.read_text()[:300], out[-400:])
+        now = git_state()
+        assert now==state, (name, [str(p) for p in {*now, *state} if now.get(p)!=state.get(p)])
         return out[-400:] if code else ""
 
     cases["drag"] = cases["long"]
