@@ -248,6 +248,13 @@ static void refitGeneral(void) {
     scroll.frame=bounds;
     [_window.contentView layoutSubtreeIfNeeded];
 }
+- (void)showIssues:(NSString *)issue {
+    if (_fontError.length) {
+        issue = issue.length ? [issue stringByAppendingFormat:@"\n%@",_fontError] : _fontError;
+    }
+    _notice.stringValue = issue;
+    _notice.hidden = !issue.length;
+}
 // Core Text can enumerate without touching AppKit controls. Complete
 // exactly once on the main thread, including when the deadline wins.
 - (void)finishFonts:(NSArray<NSString *> *)names {
@@ -255,11 +262,8 @@ static void refitGeneral(void) {
     _fontsDone = YES;
     if (!names.count) {
         _fontError = @"Installed fonts could not be listed. System fonts are still available.";
-        if (_notice.hidden) {
-            _notice.stringValue = _fontError;
-            _notice.hidden = NO;
-            [self fitControls];
-        }
+        [self showIssues:_notice.hidden ? @"" : _notice.stringValue];
+        [self fitControls];
         return;
     }
     for (NSNumber *i in @[@10,@18,@19]) {
@@ -523,8 +527,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         for (NSNumber *i in @[@4,@10,@11,@12]) p.fields[i.unsignedIntegerValue].enabled = !v[3];
         for (NSInteger i=0;i<8;i++)
             [(NSSegmentedControl *)p.fields[1+i/4] setImage:swatch(colors+3*i) forSegment:i%4];
-        p.notice.stringValue=n ? text_of(issue,n) : (p.fontError ?: @"");
-        p.notice.hidden=!p.notice.stringValue.length;
+        [p showIssues:n ? text_of(issue,n) : @""];
         BOOL dark=v[0]==0 ? sm_dark() : v[0]==2;
         const uint32_t *theme=colors+3*(dark ? 4+v[2] : v[1]);
         p.window.appearance=[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
