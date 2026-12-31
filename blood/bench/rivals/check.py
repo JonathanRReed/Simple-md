@@ -63,7 +63,7 @@ class Inputs(unittest.TestCase):
                 for start in range(3):
                     with lib.profile('vscode', 'small', f'note {start}', typing):
                         used = Path(lib.home('vscode'), 'cache')
-                        self.assertEqual(used.exists(), start > 0)
+                        self.assertEqual(used.exists(), start > 0 and not typing)
                         used.touch()
                         self.assertEqual(Path(lib.note('vscode', 'small')).read_text(), f'note {start}')
                     self.assertFalse(Path(d, 'vscode/profile').exists())

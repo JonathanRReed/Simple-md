@@ -10,7 +10,7 @@ Download `measurements` for each pair's `table.txt` and `results.json`. The JSON
 
 Each Mac builds SimpleMD Blood at the pushed commit. The job checks the publishers' SHA-256 values before unpacking downloads, including [the Mac checksum for SimpleMD 0.5.0](https://github.com/JonathanRReed/Simple-md/releases/download/v0.5.0/SHA256SUMS-mac-arm64). It mounts disk images read-only on the hosted Mac, copies the bundles with `ditto` and detaches the images. It skips images that ask for a licence and requires strict signature verification of every app and its nested code.
 
-Each launch gets a fresh note and profile directory. If the text in `RUN` contains `kept`, each app keeps its profile from the warm-up round on, one per note and one for typing, so later starts can use what the app stored. Runs on one Mac in use always do that. File caches stay warm between launches. Where the app provides a setting, the job turns off update checks and skips welcome pages. Timing starts just before the launch request. The job records the first uncovered window at least 200 by 100 points across, then the first picture where Vision can read "Sunflower" near the top of the note.
+Each launch gets a fresh note and profile directory. If the text in `RUN` contains `kept`, each app keeps its profile from the warm-up round on, one per note, so later starts can use what the app stored. Typing leaves unsaved words that an app may open again, so it always starts with an empty profile. Runs on one Mac in use always do that. File caches stay warm between launches. Where the app provides a setting, the job turns off update checks and skips welcome pages. Timing starts just before the launch request. The job records the first uncovered window at least 200 by 100 points across, then the first picture where Vision can read "Sunflower" near the top of the note.
 
 | App | What the first word shows |
 | --- | --- |
@@ -46,7 +46,7 @@ A separate launch opens the 5 MB note for each round. Both SimpleMD versions swi
 
 The job posts 60 lowercase x keys to the app, one at a time. Each timer starts at key down and ends when the first picture arrives with a change on that line or its continuation. The job ignores a blinking caret and waits for 80 ms of quiet between letters. It checks the finished text at the same byte offset. Other changes in the same strip can affect the timing.
 
-The table gives the median and 95th percentile of the 600 counted key times on each Mac beside the same figures for the gaps between pictures. Brackets give the range of the ten individual round estimates. If the Mac can't post keys, the location or text check fails, or the 95th percentile of picture gaps exceeds 50 ms, the timing stays blank with a reason. The raw samples stay in the JSON.
+The table gives the median and 95th percentile of the 600 counted key times on each Mac beside the same figures for the gaps between pictures. Brackets give the range of the ten individual round estimates. If the Mac can't post keys, the location or text check fails, or the 95th percentile of picture gaps exceeds 50 ms, the timing stays blank with a reason. The raw samples stay in the JSON. A round that ends without a timing, for example because a notification took the focus, is tried up to twice more. The JSON keeps the failed tries.
 
 ## Reading the table
 

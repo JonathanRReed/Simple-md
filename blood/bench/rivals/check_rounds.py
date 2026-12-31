@@ -205,6 +205,21 @@ class Plan(unittest.TestCase):
             report.combine([a,b])
 
 
+    def test_typing_again(self):
+        for bad, typed in ((2, True), (3, False)):
+            seen = []
+            data = dict(runs=[], left_out={})
+            def measure(app, kind, mode, after):
+                if mode == 'typing':
+                    seen.append(1)
+                    if len(seen) <= bad:
+                        return dict(outcome='editor lost focus')
+                return dict(outcome='ok', word_ms=10)
+            rounds.collect(data, ('ours',), measure, 0)
+            self.assertEqual(data['no_typing'], {} if typed else {'ours': 'editor lost focus'})
+            self.assertEqual(len(data['failed_tries']), 2)
+            self.assertEqual(len([r for r in data['runs'] if r['mode'] == 'typing']), 11 if typed else 1)
+
     def test_groups(self):
         measured = {a for g in group.GROUPS for a in g} | {'ours', 'ours-source'}
         self.assertEqual(set(APPS) - measured, {'zed', 'marktext'})
