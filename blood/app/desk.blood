@@ -37,6 +37,8 @@ pub struct Office {
     pub copied: str
     pub cleanup_error: str = ""
     pub quitting: bool
+    /// Windows that wait for their first page before they show: host, latest time, drawn. The last one gets the keyboard.
+    unshown: Vec<(u64, u64, bool)> = []
     other_files: Vec<str> = []
     closed: Vec<str> = []
     guard: str = ""
@@ -115,7 +117,9 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
     let f = d.office.settings.frame
     let known = f[2] > 200.0 && f[3] > 150.0
     let (w, h): (f32, f32) = if known { (f[2], f[3]) } else { (INITIAL_WIDTH, INITIAL_HEIGHT) }
-    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing || background } }
+    // Linux and Windows draw only into a window that shows.
+    let late = std.os.target_os()==1u8 && beside==0 && !background && !d.office.headless
+    let mode: ui.SurfaceMode = if d.office.headless { .Headless {} } else { .Standard { min_w_pt: 420.0, min_h_pt: 320.0, start_hidden: beside != 0 || d.office.testing || background || late } }
     let id = d.office.next
     d.office.next += 1
     let theme = d.theme()
@@ -145,8 +149,35 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
     p.find.pattern = d.office.settings.find_pattern
     p.keep_info = d.office.settings.prefs.keep_info
     d.panes.push(p)
-    if beside != 0 || d.office.testing { Mac.front(d.panes[d.panes.len() - 1].host) }
+    let host = d.panes[d.panes.len() - 1].host
+    if late { d.office.unshown.push((host, ui.WindowHost.now_ns() + 200_000_000, false)) }
+    else if beside != 0 || d.office.testing { Mac.front(host) }
     id
+}
+
+/// Brings a window to the front. One that still waits for its first page goes last in line instead.
+fn Desk.front(mut d: Desk, host: u64) needs { Mac } {
+    for i in 0..d.office.unshown.len() {
+        if d.office.unshown[i].0 == host {
+            let latest = d.office.unshown[i]
+            if (try d.office.unshown.remove(i)) is .Err(_) { assert false }
+            d.office.unshown.push(latest)
+            return
+        }
+    }
+    Mac.front(host)
+}
+
+/// Shows the windows that have their first page, in order. It gives the longest wait in ms.
+fn Desk.show_drawn(mut d: Desk) -> u64 needs { ui.WindowHost, Mac } {
+    while !d.office.unshown.is_empty() {
+        let (host, latest, drawn) = d.office.unshown[0]
+        let now = ui.WindowHost.now_ns()
+        if !drawn && now < latest { return (latest - now) / 1_000_000 + 1 }
+        if (try d.office.unshown.remove(0)) is .Err(_) { assert false }
+        if d.office.testing { Mac.front(host) } else { let _ = ui.WindowHost.set_visible(host, 1) }
+    }
+    std.u64.MAX
 }
 
 fn Office.list_recent(o: Office) needs { Mac } {
@@ -839,7 +870,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
     }
     d.advance_close_queue()
     if d.panes.is_empty() && d.office.exit_on_close { d.office.quitting=true }
-    if d.office.testing && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
+    if d.office.testing && d.office.unshown.is_empty() && !d.panes.is_empty() && d.pane_of(0,Mac.key()) is .None { Mac.front(d.panes[d.panes.len()-1].host) }
     d.office.settings.save()
 }
 
@@ -1295,8 +1326,10 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             p.git_pending_stamp = ""
             p.git_polling = false
         }
-        let visible = p.selected && (d.office.headless || Mac.visible(p.host) != 0)
-        let focused = visible && if d.office.headless { !d.office.behind } else { Mac.key() == p.host }
+        let turn = for i in 0..d.office.unshown.len() { if d.office.unshown[i].0 == p.host { break i } } else { std.u64.MAX }
+        let fresh = turn != std.u64.MAX
+        let visible = p.selected && (d.office.headless || fresh || Mac.visible(p.host) != 0)
+        let focused = visible && if d.office.headless { !d.office.behind } else if fresh { turn + 1 == d.office.unshown.len() } else { Mac.key() == p.host }
         let returning = visible && p.suspended
         p.suspended = !visible
         wait = std.num.min(wait, p.look(visible || halves.contains(p.id), focused, now))
@@ -1355,6 +1388,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
             if !p.ready { p.now = Mac.seconds() }
             p.draw(recent, if moving { 7 } else { 6 } | off | sync)
+            if fresh { d.office.unshown[turn].2 = true }
             if !d.office.headless && (p.editor.client == 0 || p.left()>0.0 || !p.voices.is_empty() || (std.os.target_os()!=1u8 && p.picker.kind!=0)) { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {
@@ -1377,7 +1411,7 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
         let check = if p.checking || p.part { 0u64 } else { p.check_at }
         for t in [check, if p.selected { p.count_due } else { 0 }, if p.selected { p.note.due } else { 0 }, p.scroll_until, p.toast_until, if p.selected { p.copied_until } else { 0 }, p.picker.deadline] { if t != 0 { wait = std.num.min(wait, t.saturating_sub(now) / 1_000_000 + 1) } }
     }
-    wait
+    std.num.min(wait, d.show_drawn())
 }
 
 fn Desk.update_menus(mut d: Desk) needs { Mac } {

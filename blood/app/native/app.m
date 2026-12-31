@@ -378,6 +378,21 @@ void sm_front(uint64_t host) {
     }
 }
 
+// macOS calls a new window visible only some frames after it shows. Until then,
+// for a second at most, it counts as visible: its page is already drawn.
+static BOOL on_screen(NSWindow *w) {
+    static char ShownKey;
+    if (!w.isVisible) return NO;
+    NSNumber *since = objc_getAssociatedObject(w, &ShownKey);
+    BOOL seen = (w.occlusionState & NSWindowOcclusionStateVisible) != 0;
+    double now = NSProcessInfo.processInfo.systemUptime;
+    if (!since || (seen && since.doubleValue)) {
+        since = @(seen ? 0.0 : now);
+        objc_setAssociatedObject(w, &ShownKey, since, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return seen || (since.doubleValue && now - since.doubleValue < 1);
+}
+
 // The inactive test window is deliberately behind other applications.
 uint32_t sm_visible(uint64_t host) {
     @autoreleasepool {
@@ -389,7 +404,7 @@ uint32_t sm_visible(uint64_t host) {
         BOOL awake = !screensAsleep && !hidden && !w.isMiniaturized;
         if (awake && testBoard && w == testWindow && !w.visible) [w orderBack:nil];
         BOOL visible = awake && (testBoard ? (!testWindow || w == testWindow) :
-            (w.isVisible && (w.occlusionState & NSWindowOcclusionStateVisible)));
+            on_screen(w));
         blood_ui_suspend_document(host, !visible);
         return visible;
     }

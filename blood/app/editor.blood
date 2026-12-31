@@ -437,7 +437,7 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
     for copy in copies { d.open_file(copy.1,copy.0,jobs) }
     if attention != 0 && d.pane_of(attention,0) is .Some(k) {
         d.select_tab(k)
-        if !d.office.headless { Mac.front(d.panes[k].host) }
+        if !d.office.headless { let host = d.panes[k].host; d.front(host) }
     }
     wait
 }

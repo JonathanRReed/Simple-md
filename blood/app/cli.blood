@@ -382,7 +382,7 @@ fn Desk.reopen(mut d:Desk,new_window:bool) needs { ui.WindowHost,Mac,page.Shaper
     let latest=0u64
     let host=0u64
     for p in d.panes { if p.selected && !p.closing && p.used>=latest { host=p.host; latest=p.used } }
-    if host!=0 && !d.office.headless { Mac.front(host) }
+    if host!=0 && !d.office.headless { d.front(host) }
 }
 
 fn install_command(args:[str],here:str) -> u8 needs { Mac,std.sys.Stdio } {

@@ -192,7 +192,11 @@ fn rank(value: str, query: str) -> u64 {
         if b == q[i] {
             i += 1
             // A name that starts like the query beats letters scattered over other words.
-            if i == q.len() { return if s.byte(0)==q[0] { 3 } else { 4 } }
+            if i == q.len() {
+                for c in query.chars() {
+                    for first in s.chars() { return if first==c { 3 } else { 4 } }
+                }
+            }
         }
     }
     9
@@ -229,7 +233,7 @@ fn Picker.filter(mut p: Picker) {
             let path=x.path[from..x.path.len()].lower()
             if path.contains(q) { score=5 }
             else if p.kind==QUICK && tokens.len()>1 {
-                score=3
+                score=4
                 for token in tokens {
                     if token=="" || rank(x.title,token)<9 { continue }
                     if !path.contains(token) { score=9; break }
