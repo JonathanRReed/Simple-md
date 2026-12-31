@@ -35,3 +35,25 @@ with tempfile.TemporaryDirectory() as tmp:
         assert forward[1]-back[1]==height-2 and back==bottom
         assert down[1]-up[1]==height//2 and up==bottom
         assert note.read_text()==raw
+
+    # Near the bottom the preview fits more paragraphs than Source. It must
+    # not move the editor back to its own first paragraph on each keystroke.
+    for count in (2,30):
+        raw="Short sentence.\n\n"*count+"I kept the [packing list](Packing.md) for next year."
+        for mode in (84,51,59):
+            for pos in (len(raw),len(raw)//2):
+                profile=root/f"{count}-{mode}-{pos}"
+                note=profile.with_suffix(".md")
+                note.write_text(raw)
+                profile.mkdir()
+                (profile/"config").write_text("autosave=false\n")
+                steps.write_text("\n".join([f"open {note}","size 860 710",f"menu {mode}",
+                    f"writing-select {pos} {pos}","mode-place","key 13 0","mode-place","type z","mode-place"]))
+                run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
+                    SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),
+                    capture_output=True,text=True,timeout=15)
+                assert not run.returncode,run.stderr
+                before,after,typed=[tuple(map(int,line.split()[1:])) for line in run.stderr.splitlines()
+                                    if line.startswith("mode-place ")]
+                assert after[3]==pos+1 and typed[3]==pos+2,(mode,before,after,typed)
+                assert 0<=after[0]-before[0]<=1 and typed[0]==after[0],(mode,before,after,typed)

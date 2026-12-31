@@ -9,6 +9,7 @@ fn Pane.preview_width(p: Pane) -> f32 {
 }
 
 fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper, ui.MacTextHost } {
+    let jumping=p.editor.reveal && p.editor.layout_revision==s.rev()
     p.editor.layout_revision=s.rev()
     let cursor=s.place.selection
     p.editor.matched=if !p.editor.live && cursor.head==cursor.anchor && p.editor.marked.at==ui.MAC_NONE {
@@ -50,7 +51,6 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
             }
             p.editor.source.top = p.page.source_of(p.page.reading().0)
         }
-        let revealing=p.editor.reveal
         p.layout_source(s.text(), s.tree(), s.place.selection, mut c)
         if p.editor.live {
             s.place.top = p.page.source_of(p.page.reading().0)
@@ -77,7 +77,8 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
                 // the preceding source lines back while keeping the caret visible.
                 if !p.editor.preview_leads && p.page.offset()+1.0>=p.page.most() {
                     let anchor=p.page.source_of(p.page.reading().0)
-                    if revealing && anchor<s.place.top {
+                    // While editing, Source already moved just enough to show the caret.
+                    if jumping && anchor<s.place.top {
                         p.editor.source.top=anchor
                         p.editor.reveal=true
                         p.layout_source(s.text(),s.tree(),s.place.selection,mut c)
