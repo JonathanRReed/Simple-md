@@ -34,6 +34,7 @@ def load(path):
 def configure(directory):
     lib.RUN = prepare.RUN = rounds.RUN = str(directory)
     lib.COPIES['ours'] = directory/'ours'/lib.SOURCE['ours']
+    lib.KEEP = True
 
 
 def recipe():
@@ -93,7 +94,7 @@ def prepare_local(directory, artifact):
             info['error'] = 'shares its settings with the installed app'
         elif lib.VIEWS.get(app, app) in unsafe:
             info.setdefault('error', 'changes files that would not be put back')
-        elif proof.get('outcome') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof:
+        elif proof.get('outcome') != 'ok' or proof.get('second_start') != 'ok' or not proof.get('traced') or not proof.get('picture') or 'changed' not in proof:
             info.setdefault('error', 'home folder or window check did not pass')
         if app in lib.VIEWS and 'error' in apps[lib.VIEWS[app]]:
             info.setdefault('error', 'base app did not pass preparation')
@@ -234,7 +235,7 @@ def run(directory, shipping, minutes, copies, only=(), previews=False):
     texts = lib.notes()
     machine = rounds.machine()
     data = load(result) if result.exists() else dict(
-        apps=apps, machine=machine, commit=ready['commit'], reader='picture', runs=[], left_out={},
+        apps=apps, machine=machine, commit=ready['commit'], reader='picture', kept_profiles=lib.KEEP, runs=[], left_out={},
         missing={k: {} for k in KINDS}, skipped={'typing': {}, 'scroll': {}}, scroll=True,
         calibrations=[], complete_through=-1, started=datetime.now(timezone.utc).isoformat(),
         notes={k: hashlib.sha256(texts[k].encode()).hexdigest() for k in KINDS})

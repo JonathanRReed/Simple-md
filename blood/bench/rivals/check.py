@@ -57,6 +57,19 @@ class Inputs(unittest.TestCase):
         self.assertTrue(url.endswith('/v0.5.0/SimpleMD-0.5.0-mac-arm64.dmg'))
         self.assertEqual(digest, '879be3601a27fc1e10abe5b250f0587067e4998899ccbd6c4aee741fdca1f8aa')
 
+    def test_kept_profile(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(lib, 'RUN', d), patch.object(lib, 'KEEP', True):
+            for typing in (False, True):
+                for start in range(3):
+                    with lib.profile('vscode', 'small', f'note {start}', typing):
+                        used = Path(lib.home('vscode'), 'cache')
+                        self.assertEqual(used.exists(), start > 0)
+                        used.touch()
+                        self.assertEqual(Path(lib.note('vscode', 'small')).read_text(), f'note {start}')
+                    self.assertFalse(Path(d, 'vscode/profile').exists())
+            with lib.profile('vscode', 'five', 'x'):
+                self.assertFalse(Path(lib.home('vscode'), 'cache').exists())
+
     def test_left_out(self):
         with patch.object(subprocess, 'run', side_effect=AssertionError):
             for app in ('zed', 'marktext'):

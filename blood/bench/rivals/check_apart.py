@@ -63,9 +63,9 @@ class Apart(unittest.TestCase):
             self.assertTrue(launch.call_args.kwargs['audit'])
 
     def test_required_proof(self):
-        ok = dict(outcome='ok', traced=True, picture=True, changed=[], opened_data=[])
+        ok = dict(outcome='ok', second_start='ok', traced=True, picture=True, changed=[], opened_data=[])
         listed = homes.RECENT+'com.microsoft.vscode.sfl4'
-        for field in ('outcome', 'traced', 'picture', 'changed'):
+        for field in ('outcome', 'second_start', 'traced', 'picture', 'changed'):
             with tempfile.TemporaryDirectory() as tmp, patch.object(Path, 'home', return_value=Path(tmp)), \
                     patch.object(local.prepare, 'compile_measure'), \
                     patch.object(local.homes, 'state', return_value={}), patch.object(local, 'unpack', side_effect=lambda *args: {'name':'app'}), patch('builtins.print'):

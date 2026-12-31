@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+import lib
 from lib import APPS, KINDS, NO_RECENTS, PROGRAM, RUN, STAND, WORD, command, env, notes, profile, require_runner
 
 ROUNDS = 10
@@ -107,7 +108,7 @@ def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
         args += ['--front']
     if app in NO_RECENTS:
         args.append('--no-recents')
-    with profile(app, kind, body):
+    with profile(app, kind, body, mode == 'typing'):
         for k, v in env(app).items():
             args += ['--env', f'{k}={v}']
         target = [RUN+'/moving'] if mode == 'calibrate' else command(app, kind, typing=mode == 'typing')
@@ -171,7 +172,7 @@ def main():
         parser.error('Expected stand-ins for a trial')
     reader = subprocess.check_output([RUN+'/measure', '--reader'], text=True).strip()
     texts = notes()
-    data = dict(commit=os.environ['GITHUB_SHA'], machine=machine(), reader=reader,
+    data = dict(commit=os.environ['GITHUB_SHA'], machine=machine(), reader=reader, kept_profiles=lib.KEEP,
                 notes={k: dict(bytes=len(v), sha256=hashlib.sha256(v.encode()).hexdigest()) for k,v in texts.items()},
                 runs=[], left_out={})
     if not args.standins:

@@ -38,7 +38,7 @@ jobs:
     needs: request
     if: needs.request.outputs.requested == 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       MAC_SLOT_HELD: ci
       BLOOD_NO_VERDICT_CACHE: '1'
