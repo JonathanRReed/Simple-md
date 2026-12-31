@@ -28,6 +28,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update, folds: [text
         waiting.place=moved_images(waiting.place,u.delta)
         p.editor.images=.Some(waiting)
     }
+    p.editor.fresh_row=.None
     p.editor.remap_pairs(u.delta,s.text())
     p.editor.vim.changed(u.delta)
     if p.editor.vim.enabled {
@@ -89,6 +90,11 @@ fn Pane.commit(mut p: Pane, mut s: session.Session, value: str, kind: text.Kind,
         return
     }
     if kind==.Typing {
+        if value=="|" && p.editor.fresh_row is .Some(r) && s.place.selection==text.Selection.caret(r.from+2) &&
+            r.to<=s.text().len() && (for b in s.text().bytes(r.from,r.to) { if b!=32 && b!=124 { break false } } else { true }) {
+            let _=p.execute_plan(mut s,single_edit(r.from,r.to,"|",r.from+1,r.from+1),now)
+            return
+        }
         let (close,skip)=p.editor.pair_input(s,value)
         let at=s.place.selection.head
         if skip { return p.select(mut s,at+1,false) }
@@ -117,6 +123,7 @@ fn Pane.select(mut p: Pane, mut s: session.Session, at: u64, extend: bool) needs
     p.editor.correction=.None
     p.editor.others.clear()
     if p.preview_pick { p.page.picked=.None; p.preview_pick=false }
+    p.editor.fresh_row=.None
     s.end_step()
     s.place.selection = text.Selection { head: at, anchor: if extend { s.place.selection.anchor } else { at } }
     let c = ui.MacClient.take(p.editor.client)
@@ -540,7 +547,25 @@ fn Pane.press_key(mut p: Pane, mut s: session.Session, key: i32, mods: u32, now:
         if page.grid_at(s.tree(),s.text(),std.num.min(sel.anchor,head)) is .Some(g) {
             if key==13 && shift { p.commit(mut s,"<br>",.Other,now); return }
             let tag = if key==13 { CELL_DOWN } else if shift { CELL_BACK } else { CELL_NEXT }
+            let last=g.row+1==g.rows.len()
+            if key==13 && sel.anchor==head {
+                let row:view page.GridRow=g.rows[g.row]
+                if last && g.row>1 && !row.cells.is_empty() && (for cell in row.cells { if cell.trim()!="" { break false } } else { true }) {
+                    let blank="${s.text().file().ending().text()}${row.prefix}"
+                    let at=row.start+blank.len()
+                    let _=p.execute_plan(mut s,single_edit(row.start,span.to,move blank,at,at),now)
+                    return
+                }
+                if head==span.to { g.col=0 }
+            }
+            let append=last || g.rows.len()==2
+            let fresh=append && ((tag==CELL_DOWN && g.col==0) || (tag==CELL_NEXT && (g.row==1 || g.col+1==g.width)))
+            let rev=s.rev()
             let _ = p.execute_plan(mut s,grid_plan(s.text(),move g,tag),now)
+            if fresh && rev!=s.rev() {
+                let pos=s.place.selection.head
+                p.editor.fresh_row=.Some(text.Span { from:pos-2,to:s.text().line_span(s.text().point_at(pos).line).to })
+            }
             return
         }
     }
@@ -653,6 +678,16 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             p.play_keys(mut s,keys,now)
             return
         }
+    }
+    // The native client has already inserted the pipe. Let commit replace
+    // the generated row in one undo step, just as it does for a raw key.
+    if single && !c.pending[0].refused && c.pending[0].value=="|" && p.editor.fresh_row.is_some() &&
+        c.pending[0].range==client_range(s.text(),s.place.selection) && c.pending[0].range.len==0 {
+        let range=c.pending[0].range
+        c.pending.clear()
+        assert c.external(ui.MacRange { at:range.at,len:1 },"",range,0)
+        ui.MacClient.put(id,move c)
+        return p.commit(mut s,"|",.Typing,now)
     }
     let assist = s.tree().options.mdx && single
     if !p.editor.others.is_empty() && activity {

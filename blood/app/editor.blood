@@ -25,6 +25,7 @@ struct Editor {
     images:Option<WaitingImages>=.None
     sharing:Option<Sharing>=.None
     pairs:Vec<AutoPair>=[]
+    fresh_row:Option<text.Span>=.None
     selection_ink:u32=0
     matched:Option<text.Span>=.None
     bad_preview_probe:bool=false
