@@ -606,3 +606,69 @@ test "save reader: a long note: older text over saved words is told, and two pro
         assert bad.is_empty()
     }
 }
+
+priv fn full_text(rows: Vec<str>) -> str { let out = ""; for r in rows { out.push("$r\n") }; out }
+
+priv fn times(all: Vec<str>, line: str) -> u64 { let n = 0u64; for l in all { if l == line { n += 1 } }; n }
+
+/// All small notes of up to three lines: when a met save counts as done because the file has the words,
+/// each line the user added is there.
+test "save reader: words count as saved only if the file has them, also with repeated lines" {
+    provide { std.sys.Host } {
+        let notes: Vec<Vec<str>> = [[]]
+        let from = 0u64
+        for _ in 0u32..3 {
+            let to = notes.len()
+            for i in from..to { for l in ["a", "b", ""] { let one = notes[i].clone(); one.push(l.clone()); notes.push(move one) } }
+            from = to
+        }
+        let bad = 0u64
+        for before in notes { for mine in notes {
+            if before == mine { continue }
+            for disk in notes {
+                if disk == before || disk == mine { continue }
+                let .Clean(next) = store.merge(full_text(before), full_text(mine), full_text(disk)) else { continue }
+                if next != full_text(disk) { continue }
+                for l in ["a", "b"] {
+                    let (was, want, now) = (times(before, l), times(mine, l), times(disk, l))
+                    // A line that was taken out can be there again because the other program wrote it elsewhere.
+                    if want > was && now < want && now <= was {
+                        bad += 1
+                        if bad < 6 { std.sys.Stdio.eprintln("before [${full_text(before)}] mine [${full_text(mine)}] file [${full_text(disk)}]: line $l".replace("\n", "/")) }
+                    }
+                }
+            }
+        } }
+        std.sys.Stdio.eprintln("$bad cases")
+        assert bad == 0
+    }
+}
+
+/// The app closes a note only when this is true, and asks again and again otherwise.
+test "save reader: a note whose words are all saved can close after the message about a second version was read" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START); d.note = NOTE.clone(); d.old = 0; d.strikes = [Strike { at: 0, blow: .Old }, Strike { at: 0, blow: .Current }] }
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+                defer s.close()
+                let now = 2u64
+                let _ = s.insert("m1 ", .Other, 1)?
+                assert s.save(w, now, "")
+                reader_turns(mut s, w, mut now, false, 1)?
+                std.sync.Shared.with_mutex(m) { mut d => d.note = ""; d.strikes.clear() }
+                let _ = s.check_disk(w)
+                reader_turns(mut s, w, mut now, false, 5)?
+                for _ in 0u32..5 { let _ = s.save(w, now, ""); reader_turns(mut s, w, mut now, false, 20)? }
+                w.durable.store(s.rev(), .Release)
+                s.destination.confirmed = s.destination.sent
+                std.sys.Stdio.eprintln("swaps $swaps: saved ${s.saved()}, told [${s.told()}]")
+                assert s.saved() && s.ready_to_close(w, now)
+            }
+        }
+    }
+}
