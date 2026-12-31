@@ -1,7 +1,7 @@
 // Compile as C on Linux or C++ with MinGW for the DirectWrite check.
 #ifdef _WIN32
 #include "../windows/text.cpp"
-void pdf_glyphs(const DWRITE_GLYPH_RUN &, float, float, float, u32) {}
+void pdf_glyphs(const DWRITE_GLYPH_RUN &, float, float, float, u32, bool) {}
 #else
 #include "../../pkg/mactext/linux/shape.c"
 #endif

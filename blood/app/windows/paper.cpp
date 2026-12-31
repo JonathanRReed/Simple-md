@@ -196,8 +196,8 @@ BITMAPINFO bitmap(int w,int h) {
     return info;
 }
 }
-void pdf_glyphs(const DWRITE_GLYPH_RUN &run,float x,float y,float scale,u32 ink) {
-    if (!job.failed && !job.alphabet.add(run,x,y,scale,ink)) job.failed=true;
+void pdf_glyphs(const DWRITE_GLYPH_RUN &run,float x,float y,float scale,u32 ink,bool mirror) {
+    if (!job.failed && !job.alphabet.add(run,x,y,scale,ink,mirror)) job.failed=true;
 }
 extern "C" {
 u32 sm_begin_pdf(float width,float height,const u8 *title,size_t n) {
@@ -271,9 +271,9 @@ void sm_line(u32 text,u32 line,float x,float base,u32 decoration) {
         if (outline && glyph.path.empty()) return;
         string where=num(ch.left)+" "+num(job.height-ch.base);
         string ink=rgb(ch.ink)+" rg ";
-        if (outline) {
+        if (outline || ch.mirror) {
             auto scale=num(ch.size/1000);
-            job.write("q "+ink+scale+" 0 0 "+scale+" "+where+" cm "+glyph.path+"Q\n");
+            job.write("q "+ink+(ch.mirror?"-":"")+scale+" 0 0 "+scale+" "+where+" cm "+glyph.path+"Q\n");
         } else {
             char hex[3];
             snprintf(hex,3,"%02X",unsigned(index%254+2));

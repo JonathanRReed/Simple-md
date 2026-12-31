@@ -2,6 +2,7 @@
 #include "common.h"
 #include "frame.h"
 #include <dwrite.h>
+#include <wrl/client.h>
 #include <cmath>
 #include <memory>
 #include <atomic>
@@ -76,6 +77,15 @@ struct Face {
     DWRITE_FONT_STYLE style;
     IDWriteTextFormat *format;
     Font metrics;
+    bool mirror;
+};
+struct Glyph {
+    u32 font, glyph, rgba;
+    float x, y;
+};
+struct Formula {
+    vector<Glyph> glyphs;
+    float left = 0, right = 0, top = 0, bottom = 0;
 };
 struct Text {
     IDWriteTextLayout *layout = nullptr;
@@ -83,6 +93,7 @@ struct Text {
     vector<Line> lines;
     vector<float> bases, top, advances;
     vector<float> slices;
+    std::unique_ptr<Formula> formula;
     Edges edges{};
     ~Text() {
         free(edges.at);
@@ -100,6 +111,16 @@ static Text *lookup(u32 id) {
     auto it = texts.find(id);
     return it == texts.end() ? nullptr : it->second.get();
 }
+static u32 keep(std::unique_ptr<Text> t) {
+    static u32 serial;
+    do {
+        serial++;
+    } while (!serial || lookup(serial));
+    texts.emplace(serial, std::move(t));
+    return serial;
+}
+
+#include "math.inc"
 
 extern "C" void smt_connect() {
     if (factory)
@@ -155,11 +176,14 @@ extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags
     smt_connect();
     if (!factory)
         return 0;
-    auto family = resolve(wide(name, n));
+    bool math = n == 4 && !memcmp(name, "math", 4);
+    bool mirror = math && (flags & 8);
+    auto family = math ? math_face().name : resolve(wide(name, n));
+    if (family.empty()) return 0;
     auto style = flags & 1 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
     auto bold = DWRITE_FONT_WEIGHT(weight);
     for (auto &f : faces)
-        if (f.format && f.name == family && f.size == size && f.weight == bold && f.style == style) {
+        if (f.format && f.name == family && f.size == size && f.weight == bold && f.style == style && f.mirror == mirror) {
             *out = f.metrics;
             return out->id;
         }
@@ -182,8 +206,30 @@ extern "C" u32 smt_font(const u8 *name, u64 n, float size, u32 weight, u32 flags
         }
         sample->Release();
     }
-    faces.push_back({family, size, bold, style, format, *out});
+    faces.push_back({family, size, bold, style, format, *out, mirror});
     return out->id;
+}
+extern "C" u32 smt_math(float size) {
+    Font font;
+    return smt_font((const u8 *)"math", 4, size, 400, 0, &font);
+}
+extern "C" u32 smt_glyphs(const Glyph *list, u64 count) {
+    if (!count) return 0;
+    auto t = std::make_unique<Text>();
+    t->formula = std::make_unique<Formula>();
+    auto &f = *t->formula;
+    f.glyphs.assign(list, list + count);
+    // Limit the scratch copy to the formula, even in a clipped split pane.
+    for (const auto &g : f.glyphs) {
+        float box[4];
+        if (!smt_glyph_boxes(g.font, g.glyph, 1, box, 4)) continue;
+        auto &font = faces[g.font];
+        f.left = std::min(f.left, g.x + font.size * (font.mirror ? -box[2] : box[0]));
+        f.right = std::max(f.right, g.x + font.size * (font.mirror ? -box[0] : box[2]));
+        f.top = std::min(f.top, -g.y - font.size * box[3]);
+        f.bottom = std::max(f.bottom, -g.y - font.size * box[1]);
+    }
+    return keep(std::move(t));
 }
 extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float width, float tab, u32 how,
                          Line *out, u64 cap) {
@@ -331,13 +377,8 @@ extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float w
         y += m.height;
         pos += m.length;
     }
-    static u32 serial;
-    do {
-        serial++;
-    } while (!serial || lookup(serial));
-    u64 result = (u64(serial) << 32) | t->lines.size();
-    texts.emplace(serial, std::move(t));
-    return result;
+    auto rows = t->lines.size();
+    return (u64(keep(std::move(t))) << 32) | rows;
 }
 extern "C" void smt_drop(u32 id) { texts.erase(id); }
 extern "C" u64 smt_live() { return texts.size(); }
@@ -413,7 +454,7 @@ extern "C" u64 smt_spans(u32 id, u32 i, u32 from, u32 to, float *out, u64 cap) {
 
 // The page positions each prepared line separately. Only draw glyphs
 // whose baseline belongs to that line, into the CPU bitmap.
-extern void pdf_glyphs(const DWRITE_GLYPH_RUN &,float,float,float,u32);
+extern void pdf_glyphs(const DWRITE_GLYPH_RUN &,float,float,float,u32,bool mirror=false);
 struct Renderer final : IDWriteTextRenderer {
     IDWriteBitmapRenderTarget *bitmap = nullptr;
     Text *text = nullptr;
@@ -421,6 +462,28 @@ struct Renderer final : IDWriteTextRenderer {
     float base = 0, scale = 1;
     // Where the target starts on the page, in pixels.
     LONG left = 0, up = 0;
+    void formula(const vector<Glyph> &glyphs, float x, float y) {
+        auto face = math_face().face.Get();
+        if (!face) return;
+        for (const auto &g : glyphs) {
+            if (!g.font || g.font >= faces.size() || !(g.rgba & 255)) continue;
+            const auto &font = faces[g.font];
+            UINT16 id = g.glyph;
+            float advance = 0;
+            DWRITE_GLYPH_OFFSET offset{};
+            DWRITE_GLYPH_RUN run{face, font.size, 1, &id, &advance, &offset, FALSE, 0};
+            float a = x + g.x, b = y - g.y;
+            if (paper) pdf_glyphs(run, a, b, scale / 2, g.rgba, font.mirror);
+            run.fontEmSize *= scale;
+            float pen = a * scale - left;
+            // Reflect around this pen. Blood already reversed the positions.
+            DWRITE_MATRIX flip{-1, 0, 0, 1, 2 * pen, 0};
+            if (font.mirror) bitmap->SetCurrentTransform(&flip);
+            bitmap->DrawGlyphRun(pen, b * scale - up, DWRITE_MEASURING_MODE_NATURAL, &run, params,
+                                 RGB(g.rgba >> 24, g.rgba >> 16, g.rgba >> 8), nullptr);
+            if (font.mirror) bitmap->SetCurrentTransform(nullptr);
+        }
+    }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         *out = nullptr;
         if (id != IID_IUnknown && id != __uuidof(IDWriteTextRenderer) && id != __uuidof(IDWritePixelSnapping))
@@ -553,9 +616,8 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
                           float h) {
     auto r = static_cast<Renderer *>(context);
     auto t = lookup(id);
-    if (!r || !t || line >= t->bases.size())
+    if (!r || !t || (t->layout ? line >= t->bases.size() : line != 0))
         return;
-    const Line &row = t->lines[line];
     SIZE size{};
     r->bitmap->GetSize(&size);
     auto across = [&](float v) { return LONG(std::clamp(v * r->scale, 0.f, float(size.cx))); };
@@ -563,13 +625,21 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
     RECT box{across(l), down(top), across(l + w), down(top + h)};
     // Slanted and stacked glyphs may reach past the line's own box.
     // `row.up` and `row.down` only measure boxes in the line, not its letters.
-    float reach = 2 * std::max({t->bases[line] - t->top[line], row.up, row.down});
-    RECT ink{across(x + std::min(0.f, row.x) - reach), down(y - reach),
-             across(x + std::max(0.f, row.x) + row.width + reach), down(y + reach)};
+    RECT ink;
+    if (t->formula) {
+        auto &f = *t->formula;
+        ink = {across(x + f.left - 2), down(y + f.top - 2),
+               across(x + f.right + 2), down(y + f.bottom + 2)};
+    } else {
+        const Line &row = t->lines[line];
+        float reach = 2 * std::max({t->bases[line] - t->top[line], row.up, row.down});
+        ink = {across(x + std::min(0.f, row.x) - reach), down(y - reach),
+               across(x + std::max(0.f, row.x) + row.width + reach), down(y + reach)};
+    }
     bool cut = ink.left < box.left || ink.top < box.top || ink.right > box.right || ink.bottom > box.bottom;
-    if (t->slices[line] >= 0) {
+    if (t->layout && t->slices[line] >= 0) {
         box.left = std::max(box.left, across(x));
-        box.right = std::min(box.right, across(x + row.width));
+        box.right = std::min(box.right, across(x + t->lines[line].width));
         x -= t->slices[line];
         cut = true;
     }
@@ -602,7 +672,8 @@ extern "C" void draw_text(void *context, u32 id, u32 line, float x, float y, flo
         r->left = box.left;
         r->up = box.top;
     }
-    t->layout->Draw(nullptr, r, x, y - t->bases[line]);
+    if (t->layout) t->layout->Draw(nullptr, r, x, y - t->bases[line]);
+    else r->formula(t->formula->glyphs, x, y);
     if (cut) {
         r->bitmap = page;
         r->left = r->up = 0;

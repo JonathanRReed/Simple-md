@@ -24,10 +24,6 @@ uint64_t smt_crossings(unsigned id, unsigned i, unsigned from, unsigned to, floa
                        float *out, uint64_t cap) {
     return 0;
 }
-unsigned smt_glyphs(const void *list, uint64_t count) { return 0; }
-unsigned smt_math(float size) { return 0; }
-uint64_t smt_font_file(unsigned font, uint8_t *out, uint64_t cap) { return 0; }
-uint64_t smt_glyph_boxes(unsigned font, unsigned from, unsigned count, float *out, uint64_t cap) { return 0; }
 uint32_t sm_login_launch(void) { return 0; }
 void sm_background(uint32_t hidden) {}
 // The CPU desk shapes via smt_shape and has no asynchronous GPU submissions.
