@@ -40,12 +40,25 @@ priv fn as_text(bytes: Vec<u8>) -> Option<str> {
     .Some(value.clone())
 }
 
+/// Open the resolved note itself, never following a symlink that replaced it.
+priv fn open_direct(path: str) -> File needs { Disk } fails { Problem } {
+    for _ in 0u64..3 {
+        let result = try Disk.read(path, false, LIMIT)
+        if result is .Err(.Busy) { continue }
+        return result?
+    }
+    fail .Busy
+}
+
 /// `old` is what the other program had opened, `now` what it made of it. The note can have newer words
 /// of the user, and where both changed the same place both stay. None if it has all of it already.
 priv fn taken_in(note: str, old: Vec<u8>, now: Vec<u8>, belongs: bool) -> Option<Late> needs { Disk } fails { Problem } {
     for _ in 0..3 {
         if !belongs { break }
-        let file = open(note) catch { Problem.Missing => break, e => fail e }
+        let file = open_direct(note) catch {
+            Problem.Missing | Problem.ReadOnly | Problem.NotRegular | Problem.TooLarge | Problem.InvalidPath | Problem.Encoding => break
+            e => fail e
+        }
         let (.Some(was), .Some(theirs), .Some(ours)) = (as_text(old), as_text(now), as_text(file.bytes)) else { break }
         if file.id.links != 1 || file.id.writable == 0 { break }
         let next = std.bytes.of_str(merge_both(was, ours, theirs))

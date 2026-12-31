@@ -2,7 +2,7 @@
 Each case has its own folder and its own app, so they run side by side."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import sys, subprocess, tempfile, time
+import os, sys, subprocess, tempfile, time
 
 exe = Path(sys.argv[1]).resolve()
 BEFORE = b'one\ntwo\nthree\n'
@@ -180,20 +180,40 @@ def quits(half):
     assert c.end() == [b'gone']
 
 def beside(what):
-    c = Case()
+    c = Case(after='quit' if what in ('unreadable', 'dir', 'huge') else '')
     c.save()
     mine = c.doc.read_bytes()
     kept = {}
     if what == 'gone': c.doc.unlink()
+    elif what == 'symlink':
+        c.doc.unlink()
+        other = c.root/'unrelated.md'
+        other.write_bytes(b'unrelated\n')
+        c.doc.symlink_to(other)
+        kept = {'unrelated.md': b'unrelated\n', 'note.md': b'unrelated\n'}
+    elif what == 'unreadable':
+        os.chmod(c.doc, 0)
+        kept = {'note.md': mine}
+    elif what == 'dir':
+        c.doc.unlink()
+        c.doc.mkdir()
+    elif what == 'huge':
+        with c.doc.open('r+b') as nf: os.ftruncate(nf.fileno(), 68*1024*1024)
     else:
         c.doc.rename(c.root/'moved.md')
         kept = {'moved.md': mine}
         if what == 'another': c.doc.write_bytes(b'another document\n'); kept['note.md'] = b'another document\n'
     c.f.write(b'theirs\n')
     c.f.close()
+    if what in ('unreadable', 'dir', 'huge'): c.go()
     said = c.line()
+    if what == 'unreadable': os.chmod(c.doc, 0o600)
     assert said.startswith(b'beside '), said
-    assert c.files() == kept | {Path(said[7:].decode()).name: BEFORE+b'theirs\n'}, c.files()
+    name = Path(said[7:].decode()).name
+    if what in ('dir', 'huge'):
+        assert (c.root/name).read_bytes() == BEFORE+b'theirs\n'
+    else:
+        assert c.files() == kept | {name: BEFORE+b'theirs\n'}, c.files()
     assert c.end() == [b'gone']
 
 def bytes_stay():
@@ -219,7 +239,7 @@ def moved_by_app():
     c.end()
 
 CASES = [(pause, .3), (pause, 1), (pause, 5), (halfway, .3), (halfway, 1), (halfway, 5), (one_place,), (silent,), (lets_go, .5), (lets_go, 3),
-    (closes_at_once,), (never_rests,), (chatter,), (shorter,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (bytes_stay,), (moved_by_app,)]
+    (closes_at_once,), (never_rests,), (chatter,), (shorter,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (beside, 'symlink'), (beside, 'unreadable'), (beside, 'dir'), (beside, 'huge'), (bytes_stay,), (moved_by_app,)]
 
 def attempt(case):
     try: case[0](*case[1:]); return True
