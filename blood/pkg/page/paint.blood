@@ -89,11 +89,15 @@ fn Page.aside(p: Page, a: Area) -> f32 {
 
 /// Fills `out` with what is in the view. `settle` comes before it.
 pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
+    p.paint_text([],mut out)
+}
+
+fn Page.paint_text(p: Page, spelling: [text.Span], mut out: Picture) needs { Shaper } {
     out.clear()
     let view_ = Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
     if p.pinned_header() is .Some(header) {
         let strip = Rect { h:header.height, ..view_ }
-        p.paint_block(p.blocks[header.slot],header.top,strip,mut out)
+        p.paint_block(p.blocks[header.slot],header.top,strip,spelling,mut out)
         view_.y = header.height
         view_.h -= header.height
     }
@@ -101,7 +105,7 @@ pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
     let k = p.slot(p.first)
     while k < p.blocks.len() && y < p.height {
         let b: view Block = p.blocks[k]
-        if y + b.laid.height > 0.0 { p.paint_block(b, p.snap(y), view_, mut out) }
+        if y + b.laid.height > 0.0 { p.paint_block(b, p.snap(y), view_, spelling, mut out) }
         y += b.laid.height
         k += 1
     }
@@ -120,7 +124,7 @@ pub fn Page.paint(p: Page, mut out: Picture) needs { Shaper } {
     p.paint_bar(mut out)
 }
 
-fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) needs { Shaper } {
+fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, spelling: [text.Span], mut out: Picture) needs { Shaper } {
     let x = p.left
     let l: view Laid = b.laid
     let hovered = if p.mouse is .Some(m) { m.1 >= y + l.top && m.1 < y + l.height && m.0 >= x && m.0 < x + p.room.width } else { false }
@@ -174,6 +178,13 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, mut out: Picture) ne
         }
     }
     p.paint_picked(b, y, clips, shifts, mut out)
+    for miss in spelling {
+        if miss.to<=b.from { continue }
+        if miss.from>=b.from+p.block_len(b) { break }
+        let a=b.place+miss.from.saturating_sub(b.from)
+        let z=b.place+(miss.to-b.from)
+        p.paint_underline(b,y,clips,shifts,a,z,SPELL_INK,mut out)
+    }
     for q in l.pics {
         let i = q.area.to_u64()
         let r = Rect { x: p.snap(shifts[i] + q.x), y: p.snap(y + q.y), w: q.w, h: q.h }
@@ -344,7 +355,8 @@ fn Page.paint_underline(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32],
                 }
                 if x1 > x0 {
                     let at = Rect { x: x0, y: under_y, w: x1 - x0, h: 1.5 }
-                    out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [0.75,0.75,0.75,0.75] })
+                    if color==SPELL_INK { out.spell_dots(at,clips[i]) }
+                    else { out.over.push(Quad { at, clip: clips[i], fill: color, edge: 0, line: 0.0, radii: [0.75,0.75,0.75,0.75] }) }
                 }
             }
         }

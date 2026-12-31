@@ -271,7 +271,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
     }
     if p.source_view.is_some() { p.draw_source_view() }
     else if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
-        p.page.paint_live(p.editor.preview, p.editor.visible && p.editor.last.head == p.editor.last.anchor, mut p.stage.seen)
+        let blink=p.editor.visible && p.editor.last.head==p.editor.last.anchor
+        if p.editor.spelling && p.editor.spell_rev==p.editor.layout_revision {
+            p.page.paint_editor(p.editor.preview,blink,p.editor.errors,mut p.stage.seen)
+        } else { p.page.paint_live(p.editor.preview,blink,mut p.stage.seen) }
         p.hold_image()
         if p.left()>0.0 { p.stage.shift(p.left()) }
         p.stage.page(mut p.photos, p.scale, down)
