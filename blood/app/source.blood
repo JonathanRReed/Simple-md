@@ -174,12 +174,41 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
     let hi = std.num.max(sel.anchor, sel.head)
     let caret = p.editor.source.row(sel.head)
     let matches: [text.Span] = if p.editor.near.is_empty() { p.editor.matches } else { p.editor.near }
+    let mark=0u64
     let match_index = 0u64
     for i in 0..p.editor.source.rows.len() {
         let r = p.editor.source.rows[i]
         let y = down + r.y
         if y + pitch < down || y > p.h { continue }
         let base = y + pitch * 0.74
+        if p.git_compare && p.editor.marked.at==ui.MAC_NONE {
+            while mark<p.page.marks.len() && p.page.marks[mark].to<r.from { mark+=1 }
+            for j in mark..p.page.marks.len() {
+                let m=p.page.marks[j]
+                if m.from>r.to { break }
+                if m.to==m.from {
+                    if p.page.removals.is_empty() && p.editor.source.row(m.from)==.Some(i) {
+                        p.stage.quad(plain(box(left+10.0,y,18.0,2.0),clip,page.solid(p.theme.deleted_ink(),195),0,1.0),true)
+                    }
+                    continue
+                }
+                if m.to<=r.from || m.from>=r.to { continue }
+                let x=std.num.max(left+2.0,left+r.x+p.editor.source.horizontal-10.0)
+                p.stage.quad(plain(box(x,y,3.0,pitch),clip,page.solid(p.theme.link,255),0,1.5),false)
+                if r.id!=0 && page.has_word_mark_overlap(p.page.word_marks,m.from,m.to) {
+                    let spans:Vec<f32>=[]
+                    page.Shaper.spans(r.id,r.line,(std.num.max(m.from,r.from)-r.origin).to_u32(),
+                        (std.num.min(m.to,r.to)-r.origin).to_u32(),mut spans)
+                    for k in 0..spans.len()/2 {
+                        let u=spans[2*k]
+                        p.stage.quad(plain(box(left+r.x+u,base+3.0,spans[2*k+1]-u,1.5),clip,page.solid(p.theme.link,210),0,0.75),true)
+                    }
+                } else {
+                    let right=left+std.num.max(r.caret(r.from),r.caret(r.to))
+                    p.stage.quad(plain(box(x+8.0,y,std.num.max(3.0,right-x-6.0),pitch),clip,page.solid(p.theme.select,255),0,2.0),false)
+                }
+            }
+        }
         if r.line == 0 && p.editor.source.folded(r.number) {
             p.stage.symbol("chevron.right",left+3.0,y+6.0,11.0,page.solid(p.theme.link,255),clip,5,false)
         }
@@ -255,4 +284,23 @@ fn Pane.drop_cursor(mut p:Pane,x:f32,y:f32) needs { page.Shaper } {
         at=.Some(p.editor.source.hit(local,offset))
     }
     if p.editor.drop_at!=at { p.editor.drop_at=at; p.dirty=true }
+}
+
+// Source and the left half of Side by side use the editor's wrapped rows.
+fn Pane.source_removals(mut p:Pane,mut visible:Vec<page.VisibleRemoval>) needs { page.Shaper } {
+    let pitch=p.editor.source.pitch
+    for i in 0..p.page.removals.len() {
+        let rem:view page.Removal=p.page.removals[i]
+        let index=p.editor.source.row(rem.at) ?? { continue }
+        let r=p.editor.source.rows[index]
+        let x=r.caret(rem.at)
+        let y=if rem.block { r.y+1.0 } else { r.y+pitch*0.74+3.0 }
+        if x<0.0 || x>=p.source_width() || y<0.0 || y>=p.room()-24.0 { continue }
+        let mark=if rem.block { box(x,y,18.0,2.0) } else { box(x-1.75,y,3.5,3.5) }
+        let hit=box(mark.x-4.0,mark.y-3.0,mark.w+8.0,mark.h+6.0)
+        let clip=box(p.left(),p.down(),p.source_width(),p.room()-24.0)
+        p.stage.quad(plain(page.Rect { x:p.left()+mark.x,y:p.down()+mark.y,..mark },clip,
+            page.solid(p.theme.deleted_ink(),if rem.block { 195 } else { 220 }),0,1.5),true)
+        visible.push(page.VisibleRemoval { index:i,mark,hit,anchor:hit,block:rem.block })
+    }
 }

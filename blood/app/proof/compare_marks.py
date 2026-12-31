@@ -50,6 +50,9 @@ menu 54
 source-bytes At␠the␠new␠pier␠today.
 menu 187
 in-read
+stay 500
+git-state true 1 1 1 []
+menu 317
 git-state false 0 0 0 []
 menu 317
 reader-idle

@@ -45,7 +45,7 @@ def fixture(size, place, edit):
     return suffix, body, len(prefix), key
 
 
-def measure(mode, place, size, edit):
+def measure(mode, place, size, edit, compare=None):
     suffix, body, pos, key = fixture(size, place, edit)
     with tempfile.TemporaryDirectory(dir="build/tmp") as folder:
         perf.home = Path(folder).resolve()/"session-proof"
@@ -59,6 +59,17 @@ def measure(mode, place, size, edit):
         note.write_text(body)
         tag = MODES[mode]
         steps = ["size 900 640", f"menu {tag}", f"active-mode {tag}", f"writing-select {pos} {pos}"]
+        if compare is not None:
+            from watch_words_git_parity import git
+            git(perf.home, "init", "-b", "main")
+            note.write_text(body.replace("The ferry","The boat",1))
+            git(perf.home, "add", note.name)
+            git(perf.home, "commit", "-m", "Baseline")
+            note.write_text(body)
+            state="git-drawn" if compare else "git-state false 0 0 0 []"
+            if compare:
+                steps.append("menu 317")
+            steps += ["stay 350", state]
         for i in range(30):
             steps += ["type "+key, f"carets {pos+1},{pos+1}"]
             if i == 29:
@@ -66,6 +77,8 @@ def measure(mode, place, size, edit):
                 steps += ["source-bytes "+expected.replace(" ", "␠").replace("\n", "␊")]
             steps += ["menu 54", f"carets {pos},{pos}"]
         steps += ["source-bytes "+body.replace(" ", "␠").replace("\n", "␊"), f"active-mode {tag}"]
+        if compare is not None:
+            steps += ["stay 350", state]
         _, _, frames, actions, _ = perf.run(steps, [note], env)
         samples = perf.durations(frames, actions, "type")
         assert len(samples)==30 and all(f[2]==1 and f[3]==size+1 for _,f in samples), samples[:2]
@@ -87,4 +100,11 @@ if __name__=="__main__":
         for place in PLACES:
             for mode in MODES:
                 for edit in EDITS:
-                    print(json.dumps(measure(mode, place, size, edit)), flush=True)
+                    if "--git" in sys.argv:
+                        # Alternate which member of the pair gets the first run.
+                        flip=(list(MODES).index(mode)+PLACES.index(place)+list(EDITS).index(edit))%2==0
+                        for enabled in (flip,not flip):
+                            result=measure(mode,place,size,edit,enabled)
+                            print(json.dumps(dict(result,compare=enabled)),flush=True)
+                    else:
+                        print(json.dumps(measure(mode, place, size, edit)), flush=True)

@@ -522,7 +522,7 @@ fn MenuState.context_rows(s:MenuState) -> [(i32,bool,bool);47] {
     let folder=s.folder_menu && s.folders
     let path=s.page && s.has_path
     let selection=s.source && !s.panel
-    let changes=s.changed && s.reader
+    let changes=s.changed && (s.reader || s.git_compare)
     let deleted=(s.reader || s.preview || (s.editing && !s.source)) && (s.changed || s.has_removals)
     [
         (REOPEN_TAB,s.closed,false),
@@ -542,7 +542,7 @@ fn MenuState.context_rows(s:MenuState) -> [(i32,bool,bool);47] {
         (FOLLOW,s.watch && !s.missing,s.following),
         (NEXT_CHANGE,changes,false),(PREV_CHANGE,changes,false),
         (MARK_SEEN,s.changed,false),(SHOW_DELETED,deleted,s.show_deleted),
-        (GIT_COMPARE,s.saved && s.reader,s.git_compare),
+        (GIT_COMPARE,s.saved,s.git_compare),
         (WRAP_CODE,s.fence,s.wrapped),(COPY_CODE,s.fence,false),
         (SORT_TABLE,s.sortable,false),(COPY_TSV,s.table && s.reader,false),
         (FOCUS_OTHER,s.split,false),(LOAD_PICTURES,s.web,false),(PICTURE,s.picture,false),

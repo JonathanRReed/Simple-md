@@ -619,7 +619,7 @@ fn Pane.focus_removal(mut p: Pane, back: bool) -> bool {
 fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
     if !p.ready || p.source_view.is_some() || (p.picker.kind!=0 && !p.picker.docked) ||
         p.editor.search || p.editor.marked.at!=ui.MAC_NONE ||
-        (p.editor.client!=0 && !p.editor.live && !p.editor.split) { return false }
+        (p.editor.client!=0 && !p.editor.live && !p.editor.split && !p.git_compare) { return false }
     if ev.kind==6 {
         if p.removal_popup.is_some() && p.removed.limit>0.0 && p.removal_bounds.holds(p.mouse.0,p.mouse.1) {
             p.removed.offset=std.num.clamp(p.removed.offset-ev.b.to_f32()/16.0,0.0,p.removed.limit)
@@ -1756,7 +1756,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         return
     }
     if tag == NEXT_CHANGE || tag == PREV_CHANGE {
-        if !p.ready || p.editor.client != 0 { return }
+        if !p.ready || (p.editor.client!=0 && !p.git_compare) { return }
         let n = p.page.marks.len()
         if n == 0 { p.tell("No changes"); return }
         let i = paper_of(papers,p.id) ?? { return }
@@ -1764,14 +1764,15 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         let k = if p.page.mark_index is .Some(last) {
             if next { (last+1)%n } else { (last+n-1)%n }
         } else {
-            let place = p.page.reading().0
+            let place = if p.editor.client!=0 { p.editor.last.head } else { p.page.reading().0 }
             let j: u64 = 0
             while j < n && p.page.marks[j].from < place { j += 1 }
             if next { j%n } else { (j+n-1)%n }
         }
         p.following = false
         p.page.mark_index = .Some(k)
-        p.page.go(papers[i].syntax(),papers[i].content(),p.page.display_place(p.page.marks[k].from),36.0)
+        if p.editor.client!=0 { p.editor.jump=.Some((p.page.marks[k].from,p.revision)) }
+        else { p.page.go(papers[i].syntax(),papers[i].content(),p.page.display_place(p.page.marks[k].from),36.0) }
         p.tell("Change ${k+1} of $n")
         return
     }
@@ -1788,30 +1789,23 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         return
     }
     if tag == GIT_COMPARE {
-        if !p.ready || p.editor.client != 0 { return }
-        if p.git_compare {
-            // Return to watch mode with current changes seen (WATCH-23).
-            p.git_compare = false
-            p.git_reason = ""
-            p.git_last_good = .None
-            p.git_watch = .None
-            p.changes = page.ChangesOnDisk {}
-            p.page.clear_changes()
-            p.dismiss_removal()
-            p.dirty = true
-            return
-        }
+        if !p.ready || p.part { return }
+        if p.git_compare { return p.end_comparison() }
         if p.path == "" {
             p.git_reason = "Save the file in a Git repository first."
             p.tell(p.git_reason)
             return
         }
-        p.git_compare = true
-        p.git_reason = ""
-        let _ = jobs.send(.GitHead { pane: p.id, turn: p.turn, path: p.path.clone() })
+        p.end_comparison()
+        p.git_compare=true
+        p.git_generation+=1
+        p.git_revision=p.revision
+        p.git_polling=true
+        let _=jobs.send(.GitHead { pane:p.id,turn:p.git_generation,path:p.path.clone() })
         return
     }
     if tag == MARK_SEEN {
+        if p.git_compare { return p.end_comparison() }
         p.changes = page.ChangesOnDisk {}
         p.page.clear_changes()
         p.dismiss_removal()
@@ -1984,4 +1978,21 @@ fn Pane.preview_anchor(mut p:Pane,place:u64) {
         p.editor.source.top=p.page.source_of(place)
         p.editor.mode_place=.None
     }
+}
+
+fn Pane.end_comparison(mut p:Pane) needs { page.Shaper } {
+    p.git_compare=false
+    p.git_reason=""
+    p.git_last_good=.None
+    p.git_head_stamp=""
+    p.git_pending_stamp=""
+    p.git_pending_at=0
+    p.git_poll_at=0
+    p.git_polling=false
+    p.git_due=0
+    p.git_notice=false
+    p.changes=page.ChangesOnDisk {}
+    p.page.clear_changes()
+    p.dismiss_removal()
+    p.dirty=true
 }
