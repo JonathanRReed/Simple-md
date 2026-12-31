@@ -1,6 +1,6 @@
 namespace app
 
-fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page.Shaper } {
+fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update, folds: [text.Span]) needs { page.Shaper } {
     // These byte offsets describe the previous revision only.
     if p.page.changed.is_some() || !p.page.removals.is_empty() || !p.page.marks.is_empty() {
         p.dismiss_removal()
@@ -35,7 +35,7 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
         p.editor.modal.changed(u.delta)
     }
     p.divider_focus=false
-    p.editor.source.folds.clear()
+    p.editor.source.remap_folds(folds,u.delta,s.text())
     // Rebuild once typing pauses, never on the key-to-frame path.
     if p.outline.open { p.outline.reload_at = 1 }
     p.revision += 1
@@ -54,7 +54,8 @@ fn Pane.updated(mut p: Pane, s: session.Session, u: session.Update) needs { page
 /// Mirror replacements backwards, so all UTF-16 ranges refer to the same snapshot.
 fn Pane.changed(mut p: Pane, s: session.Session, old: text.Content, u: session.Update)
     needs { page.Shaper, ui.MacTextHost } {
-    p.updated(s, u)
+    let folds=p.editor.source.fold_bytes(old)
+    p.updated(s,u,folds)
     let id = if p.editor.client != 0 { p.editor.client } else { p.editor.paused }
     if id == 0 { return }
     let c = ui.MacClient.take(id)
@@ -692,6 +693,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             p.editor.recovery.push(change.value.clone())
             continue
         }
+        let folds=p.editor.source.fold_bytes(s.text())
         if single && a==b && a==s.place.selection.head {
             let (close,skip)=p.editor.pair_input(s,change.value)
             if skip {
@@ -707,7 +709,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 if update is .Some(u) {
                     let next=client_range(s.text(),s.place.selection)
                     assert c.external(ui.MacRange { at:change.range.at,len:1 },"${change.value}$close",next,0)
-                    p.updated(s,u)
+                    p.updated(s,u,folds)
                     p.editor.remember_pair(a,close)
                     continue
                 }
@@ -728,7 +730,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                         let last = u.delta.splice(1)
                         assert c.external(ui.MacRange { at:s.text().utf16_at(last.now),len:last.gone },plan.changes[1].text,sel,0)
                     }
-                    p.updated(s,u)
+                    p.updated(s,u,folds)
                     continue
                 }
             }
@@ -742,7 +744,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
                 if update is .Some(u) {
                     assert ui.MacTextHost.splice(c.host, change.range.at, 1, value) == 1
                     c.selection = client_range(s.text(), s.place.selection)
-                    p.updated(s,u)
+                    p.updated(s,u,folds)
                     continue
                 }
             }
@@ -757,7 +759,7 @@ fn Pane.input_turn(mut p: Pane, mut s: session.Session, mut o: Office, now: u64)
             p.editor.recovery.push(change.value.clone())
             continue
         } }
-        if update is .Some(u) { p.updated(s, u) }
+        if update is .Some(u) { p.updated(s,u,folds) }
     }
     if failed && c.mark.at == ui.MAC_NONE {
         // Give the client the document's text again, so the next words land where the caret is.

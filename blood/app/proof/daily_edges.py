@@ -5,7 +5,14 @@ gap = "Before.\n\n"*80
 headings = "# Harbor\n\n"+gap+"## Eastgate\n\nLast"
 front = "---\ntitle: North\n---\n\nHello"
 para = "walking around the lake "*45
+chapter = "# One\n\nBody.\n\n# Two\n\nSecond.\n\n# Three\n\nEnd."
 cases = [
+    ("fold-before-mdx", [chapter, "Peer"], ["menu 51", "writing-select 21 21", "menu 95",
+         "fold-lines 5 8", "writing-select 0 0", "private-paste <New />␊␊", "menu 162",
+         "open {1}", "menu 188", source("<New />\n\n"+chapter), "mdx-range 0 7",
+         "fold-lines 7 10", "menu 54", source(chapter), "fold-lines 5 8",
+         "writing-select 2 2", "type x", "fold-lines 5 8", "menu 54", source(chapter),
+         "writing-select 17 17", "type x", "folded 0"]),
     ("range-mdx", ["# Title\n\n<Card />", "Peer"], ["menu 51", "key 63235 1", "type X", "mdx-range 10 18",
          "menu 95", "folded 1", "open {1}", "menu 188", "folded 1", "mdx-range 10 18", "menu 54", "mdx-range 9 17"]),
     ("jump", [headings], ["menu 36", "type Eastgate", "choices Eastgate", "key 13 0", "at Last",
