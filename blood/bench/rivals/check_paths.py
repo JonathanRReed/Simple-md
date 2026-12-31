@@ -61,3 +61,40 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(['bash', '-e', '-c', script], env=env, cwd=tmp, check=True)
         assert (out.read_text().strip() == 'requested=true') == want
 print('Only a small run file changed on its own starts the Mac jobs.')
+
+# Exercise the workflow with both layouts of the unpacker's bottle.
+steps = yaml.load((workflows/'blood-compare.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['measure']['steps']
+setup, = [s['run'] for s in steps if s.get('name') == 'Prepare the unpacker']
+check, = [s['run'] for s in steps if s.get('name') == 'Check the unpacker']
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    tools = root/'tools'
+    tools.mkdir()
+    for name in ('tar', 'dirname', 'gzip'):
+        (tools/name).symlink_to('/usr/bin/'+name)
+    brew = tools/'brew'
+    brew.write_text('#!/bin/sh\nif [ "$1" = --cache ]; then echo bottle.tar.gz; fi\n')
+    brew.chmod(0o755)
+    env = dict(os.environ, PATH=str(tools), GITHUB_PATH=str(root/'path'))
+    for layout in ('wrapped', 'plain', 'broken'):
+        for folder in ('bin', 'libexec'):
+            path = root/'sevenzip/26'/folder/'7zz'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if layout != 'wrapped' and folder == 'libexec':
+                path.unlink(missing_ok=True)
+                continue
+            works = folder == ('libexec' if layout == 'wrapped' else 'bin') and layout != 'broken'
+            path.write_text('#!/bin/sh\n' + ('test "$1" = i || exit 1\necho "Dmg HFS APFS"\n' if works else 'exit 126\n'))
+            path.chmod(0o755)
+        subprocess.run(['tar', '-czf', 'bottle.tar.gz', 'sevenzip'], cwd=root, check=True)
+        env['COMPARE_DIR'] = str(root/layout)
+        Path(env['COMPARE_DIR']).mkdir()
+        Path(env['GITHUB_PATH']).write_text('')
+        subprocess.run(['/bin/bash', '-e', '-c', setup], env=env, cwd=root, check=True)
+        selected = Path(env['GITHUB_PATH']).read_text().strip()
+        result = subprocess.run(['bash', '-e', '-c', check], env=dict(env, PATH=selected+':/usr/bin:/bin'),
+                                cwd=root, capture_output=True, text=True)
+        assert (result.returncode == 0) == (layout != 'broken'), (layout, result.stderr)
+        if layout == 'broken':
+            assert '7zz' in result.stderr
+print('Both bottle layouts work. A broken unpacker stops the job.')
