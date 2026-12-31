@@ -399,6 +399,7 @@ test "text saved after words were taken is in the next draft only once" {
 priv layer Scanner(held: std.sync.Shared<std.sync.Mutex<bool>>, apart: bool): store.Disk needs { store.Disk } {
     fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
     fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
     fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }

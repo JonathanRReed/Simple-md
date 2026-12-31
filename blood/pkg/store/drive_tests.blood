@@ -6,6 +6,7 @@ namespace store
 priv layer Share(looks: std.sync.Shared<std.sync.Mutex<u64>>, long: u64, meddle: str): Disk needs { Disk, std.sys.Fs } {
     fn track(file: File) -> i32 fails { Problem } { Disk.track(file)? }
     fn locate(fd: i32) -> str fails { Problem } { Disk.locate(fd)? }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: File) -> bool { Disk.elsewhere(file) }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem } { Disk.reserve(dir,bytes,replacing)? }
     fn secure(dir: str) fails { Problem } { Disk.secure(dir)? }
@@ -65,10 +66,11 @@ test "a share that reports two times for one note takes a save, and never over o
 /// The drive does the work and its answer gets lost, for one kind of step: the swap, or without one
 /// the first or the second rename. Another program can have replaced the note just before, or in step 3
 /// written into it just after. In step 4 the second rename isn't done. `refused`: how often the drive
-/// then has no time to give the note its name back.
-priv layer LostAnswer(step: u32, other: str, refused: std.sync.Shared<std.sync.Mutex<u64>>): Disk needs { Disk, std.sys.Fs } {
+/// then doesn't give the note its name back, and `how` it says so.
+priv layer LostAnswer(step: u32, other: str, refused: std.sync.Shared<std.sync.Mutex<u64>>, how: Problem): Disk needs { Disk, std.sys.Fs } {
     fn track(file: File) -> i32 fails { Problem } { Disk.track(file)? }
     fn locate(fd: i32) -> str fails { Problem } { Disk.locate(fd)? }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: File) -> bool { Disk.elsewhere(file) }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem } { Disk.reserve(dir,bytes,replacing)? }
     fn secure(dir: str) fails { Problem } { Disk.secure(dir)? }
@@ -84,7 +86,7 @@ priv layer LostAnswer(step: u32, other: str, refused: std.sync.Shared<std.sync.M
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
         let swap = operation is .Swap
         if swap && step != 0 { fail .Unsupported }
-        if a.contains("simplemd-old-") && b.ends_with("note.md") && (std.sync.Shared.with_mutex(refused) { mut n => let more = n > 0; if more { n -= 1 }; more }) { fail .Busy }
+        if a.contains("simplemd-old-") && b.ends_with("note.md") && (std.sync.Shared.with_mutex(refused) { mut n => let more = n > 0; if more { n -= 1 }; more }) { fail how.clone() }
         if step == 4 && a.contains("simplemd-conflict-") && b.ends_with("note.md") { fail .Io }
         let now = if step == 0 { swap } else if step == 4 { false } else if step == 2 { b.ends_with("note.md") } else { a.ends_with("note.md") }
         if now && other != "" && step != 3 { std.sys.write_text(if swap { b } else { a },other) catch { _ => fail .Io } }
@@ -103,7 +105,7 @@ priv layer LostAnswer(step: u32, other: str, refused: std.sync.Shared<std.sync.M
 test "a drive that does the work and loses its answer loses no words" {
     if std.os.target_os() == 2u8 { return }
     provide { std.sys.Host, Native, Mac } {
-        for (step, other, times) in [(0u32,"",0u64),(0,"their words",0),(1,"",0),(1,"",2),(1,"their words",0),(1,"their words",2),(2,"",0),(3,"their words",0),(3,"their words",2),(4,"",0),(4,"",2)] {
+        for (step, other, times, how) in [(0u32,"",0u64,Problem.Busy),(0,"their words",0,.Busy),(1,"",0,.Busy),(1,"",2,.Busy),(1,"their words",0,.Busy),(1,"their words",2,.Busy),(2,"",0,.Busy),(3,"their words",0,.Busy),(3,"their words",2,.Busy),(4,"",0,.Busy),(4,"",2,.Busy),(4,"",2,.ReadOnly),(3,"their words",2,.ReadOnly)] {
             let td = std.r#test.TempDir.with_prefix("answer")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
@@ -115,7 +117,7 @@ test "a drive that does the work and loses its answer loses no words" {
             defer shot.close()
             let refused = std.sync.Shared.new_mutex(times)
             defer std.sync.Shared.release_mutex(move refused)
-            provide { LostAnswer(step,other,refused) } {
+            provide { LostAnswer(step,other,refused,how) } {
                 let base = open(path)?
                 let done = try save(base,shot)
                 assert (done is .Ok(_)) == ((step == 0 || step == 2) && other == "")

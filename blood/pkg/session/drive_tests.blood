@@ -7,11 +7,14 @@ priv struct Drive {
     settling: u64 = 0
     /// The drive gives no answer about the note.
     silent: bool = false
+    /// The folder is on a network drive.
+    network: bool = false
 }
 
 priv layer Far(state: std.sync.Shared<std.sync.Mutex<Drive>>): store.Disk needs { store.Disk, std.sys.Fs } {
     fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
     fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(dir: str) -> bool { !dir.ends_with("/here") && std.sync.Shared.with_mutex(state) { mut d => d.network } }
     fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
     fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
@@ -41,7 +44,9 @@ priv layer Far(state: std.sync.Shared<std.sync.Mutex<Drive>>): store.Disk needs 
     fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
         let silent = std.sync.Shared.with_mutex(state) { mut d => d.silent }
         if silent && path.ends_with("note.md") { fail .Silent }
-        store.Disk.read(path,follow,limit)?
+        let file = store.Disk.read(path,follow,limit)?
+        if (std.sync.Shared.with_mutex(state) { mut d => d.network }) { file.id.mode |= 0x40000; file.id.writable = 0 }
+        file
     }
 }
 
@@ -104,8 +109,8 @@ test "a save that met another computer's words goes on once they are in the page
         assert s.failure is .Some(.Conflict(_)) && std.sys.Fs.read_text(path)? == "top\n\nend\ntheirs\n"
         assert s.check_disk(w)
         answer(mut s,w,3)?
-        assert s.state(3) == .Editing && s.due(9_000)
-        assert s.save(w,4,"") && s.receive_now(w) && s.saved()
+        // Nobody has to ask for the save a second time, also without autosave.
+        assert s.failure is .None && !s.saved() && s.receive_now(w) && s.saved()
         assert std.sys.Fs.read_text(path)? == "mine\ntop\n\nend\ntheirs\n"
         w.finish()
         w.drain()?
@@ -148,6 +153,113 @@ test "a saved note closes while its drive is away and keeps its draft" {
             assert back.doc.text().bytes(0,99) == std.bytes.of_str("mine base")
             back.clear_saved()?
             assert std.sys.Fs.read_text(path)? == "mine base"
+        }
+    }
+}
+
+/// The file changes during every save. The app tries three more times and then says that the words are
+/// not in the file. Autosave tries again later, and so does the user.
+test "a save that keeps meeting changes ends with a message" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for changes in 1u64..6 {
+            let td = std.r#test.TempDir.with_prefix("keeps")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let theirs = "top\n\nend\n"
+            std.sys.write_text(path,theirs)?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine\n",.Typing,1)?
+            assert s.save(w,2,"")
+            for n in 0u64..changes {
+                if n == 4 { break }
+                theirs = "${theirs}theirs $n\n"
+                std.sys.write_text(path,theirs)?
+                assert s.receive_now(w) && s.failure is .Some(.Conflict(_))
+                assert std.sys.Fs.read_text(path)? == theirs
+                assert s.check_disk(w)
+                answer(mut s,w,3)?
+                assert !s.saved() && s.text().bytes(0,999) == std.bytes.of_str("mine\n$theirs")
+            }
+            if changes < 4 { assert s.failure is .None && s.receive_now(w) && s.saved() }
+            else {
+                assert s.failure is .Some(.Conflict(_)) && s.state(3) == .Failed && s.incoming is .None
+                assert !s.receive_now(w) && s.due(60_000)
+                assert s.save(w,4,"") && s.receive_now(w) && s.saved()
+            }
+            assert std.sys.Fs.read_text(path)? == "mine\n$theirs"
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+test "a save repeats itself only for the person who still wants it" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for way in 0u32..3 {
+            let td = std.r#test.TempDir.with_prefix("wants")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            std.sys.write_text(path,"top\n\nend\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            // 0: Stop Waiting. 1: both changed the same line, so there is a question first. 2: nobody asked for a save.
+            let theirs = if way == 1 { "yours\n\nend\n" } else { "top\n\nend\ntheirs\n" }
+            std.sys.write_text(path,theirs)?
+            if way < 2 { assert s.save(w,2,"") && s.receive_now(w) && s.failure is .Some(.Conflict(_)) }
+            assert s.check_disk(w)
+            if way == 0 { assert s.stop_waiting(w) }
+            answer(mut s,w,3)?
+            assert !s.receive_now(w) && !s.saved()
+            assert (s.incoming is .Some(_)) == (way == 1)
+            assert std.sys.Fs.read_text(path)? == theirs
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+/// Saving there is not possible yet. The app says so before a file is touched, and every typed word stays.
+test "a save on a network drive is refused and keeps every word" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("network")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/drive/note.md"
+        std.sys.Fs.make_dir_all("$root/drive")?
+        std.sys.Fs.make_dir_all("$root/here")?
+        std.sys.write_text(path,"base")?
+        let state = std.sync.Shared.new_mutex(Drive {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Far(state) } {
+            // The folder became a network drive while the note was open.
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            std.sync.Shared.with_mutex(state) { mut d => d.network = true }
+            match try open("$root/other",.Some(store.open(path)?),false,w) {
+                .Ok(other) => { other.close(); assert false }
+                .Err(e) => assert e == .Network
+            }
+            assert s.save(w,2,"") && s.receive_now(w) && !s.saved()
+            assert s.failure == .Some(.Network) && s.state(3) == .Failed && !s.ready_to_close(w,3)
+            // A new name there is no way out either. One on this computer is.
+            assert s.save(w,4,"$root/drive/new.md") && s.receive_now(w) && s.failure == .Some(.Network) && !s.saved()
+            assert s.text().bytes(0,99) == std.bytes.of_str("mine base")
+            assert std.sys.Fs.read_text(path)? == "base" && std.sys.Fs.list("$root/drive")?.len() == 1
+            assert s.save(w,5,"$root/here/note.md") && s.receive_now(w)
+            assert std.sys.Fs.read_text("$root/here/note.md")? == "mine base" && std.sys.Fs.read_text(path)? == "base"
+            w.finish()
+            w.drain()?
         }
     }
 }

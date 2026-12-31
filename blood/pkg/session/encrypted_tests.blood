@@ -37,6 +37,7 @@ priv fn inode(path: str) -> u64 needs { store.Disk } {
 priv layer EncryptingDisk(state: std.sync.Shared<std.sync.Mutex<Safe>>): store.Disk needs { store.Disk } {
     fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(bare_file(file))? }
     fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(bare_file(file)) }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
     fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }

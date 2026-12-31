@@ -81,6 +81,11 @@ priv const ENCRYPTED: u64 = 0x10000
 
 pub fn Identity.encrypted(id: Identity) -> bool { (id.mode & ENCRYPTED) != 0 }
 
+/// The note is on a network drive. Set by smd_reader in files.c and linux.c. The app opens it to read.
+priv const NETWORK: u64 = 0x40000
+
+pub fn Identity.network(id: Identity) -> bool { (id.mode & NETWORK) != 0 }
+
 /// The name of a note that Windows encrypts, else "". Every file with its words is made `like` it.
 pub fn secret(file: File) -> str { if file.id.encrypted() { file.resolved.clone() } else { "" } }
 
@@ -120,6 +125,7 @@ pub fn create_bytes(path: str, data: [u8], like: str = "") needs { Disk } fails 
 /// then, unless its caller allows a plain copy. See "Encrypted notes on Windows" in PLATFORMS.md.
 pub fn create_unless_stopped(path: str, data: [u8], stop: Option<view Stop>, mut placed: bool, like: str = "") needs { Disk } fails { Problem } {
     let dir = folder(path)
+    if Disk.network(dir) { fail .Network }
     let tmp = child_path(dir, ".simplemd-${Disk.nonce()}")
     let _ = stage(tmp, data, .None, like)?
     let staged = Disk.read(tmp,false,data.len())?
@@ -157,7 +163,8 @@ priv fn back(old: str, target: str) -> bool needs { Disk } {
             .Ok(_) => return true
             // It never left, or it is back already and only the answer got lost.
             .Err(.Missing) => if (try Disk.read(target, false, LIMIT)) is .Ok(_) { return true }
-            .Err(.Io) | .Err(.Busy) => ()
+            // Windows calls it a refusal while a scanner has the file.
+            .Err(.Io) | .Err(.Busy) | .Err(.ReadOnly) => ()
             .Err(_) => return false
         }
     }
@@ -284,6 +291,7 @@ pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view St
 
 /// `placed` tells that the name has the text, also when it could not be read back.
 pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool, like: str = "") -> Notice needs { Disk } fails { Problem } {
+    if base.id.network() || Disk.network(folder(base.resolved)) { fail .Network }
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     let dir = folder(base.resolved)
@@ -340,6 +348,7 @@ pub fn relocate(base: File, target: str) -> File needs { Disk } fails { Problem 
 }
 
 pub fn move_unless_stopped(base: File, target: str, stop: Option<view Stop>) -> File needs { Disk } fails { Problem } {
+    if base.id.network() || Disk.network(folder(target)) { fail .Network }
     if base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
     if !unchanged(open(base.path)?, base) { fail .Conflict(base.path.clone()) }

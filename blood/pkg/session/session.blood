@@ -69,6 +69,9 @@ pub linear struct Session {
     priv dirty_since: Option<u64> = .None
     priv save_retry: Option<u64> = .None
     priv backoff: u64 = 2000
+    // A save was asked for and did not reach the file yet, and how often it was repeated by itself.
+    priv owed: bool = false
+    priv again: u32 = 0
     pub missing: bool = false
     pub moved_unsynced: bool = false
     priv started: Option<u64> = .None
@@ -95,6 +98,7 @@ pub fn open(dir: str, move base: Option<store.File>, reading: bool, io: Workers)
     needs { store.Disk } fails { store.Problem } {
     let bytes: Vec<u8> = []
     if base is .Some(f) {
+        if f.id.network() { fail .Network }
         if f.id.writable == 0 { fail .ReadOnly }
         if f.bytes.contains(0) || !std.bytes.is_valid_utf8(f.bytes) { fail .Encoding }
         bytes = f.bytes.clone()

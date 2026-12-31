@@ -82,7 +82,7 @@ After a crash, you may see two versions of a note. Read both before you choose. 
 
 If the app says it can't keep a recovery copy, save the note before you close it. That happens when the disk is full or when Windows refuses to encrypt the copy. If a Windows PC loses power in the middle of a save, the note can seem to be gone. Open SimpleMD Blood again and save once to bring it back.
 
-On a Mac and on Linux you can keep notes on a Windows file share (SMB). If another computer changes a note there, both texts come together, or the app asks which one to keep. On an NFS drive you can read your notes, but the app refuses to save over them and tells you so. The Windows app doesn't open notes from network drives. If a drive stops answering, the window keeps working and what you typed stays in a recovery copy.
+On a Mac and on Linux you can read notes that are on a network drive, and a change from another computer shows up on the page. The app can't save there yet. It says so when you open the note, and Save As puts a copy on your own computer. The Windows app doesn't open notes from network drives. If a drive stops answering, the window keeps working and what you typed stays in a recovery copy.
 
 If the drive goes away in the middle of a save, you can find a file next to your note with a name that starts with `simplemd-conflict-` or `simplemd-old-`. It holds one version of the note. Compare the two before you delete it.
 

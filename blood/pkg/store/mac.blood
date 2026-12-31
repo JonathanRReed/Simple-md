@@ -5,6 +5,7 @@ pub shareable extern service Native {
     fn window() = "smd_window"
     fn locate(fd: i32, mut target: [u8]) -> i32 = "smd_locate"
     fn elsewhere(path: [u8], id: Identity) -> i32 = "smd_elsewhere"
+    fn network(dir: [u8]) -> i32 = "smd_network"
     fn reserve(dir: [u8], bytes: u64, replacing: i32) -> i32 = "smd_reserve"
     fn secure(dir: [u8]) -> i32 = "smd_private"
     fn verify_name(fd: i32, path: [u8]) -> i32 = "smd_verify_name"
@@ -70,6 +71,7 @@ pub layer Mac: Disk needs { Native } {
         std.text.from_utf8_slice(target[0..n]) catch { _ => fail .InvalidPath }
     }
     fn elsewhere(file: File) -> bool { Native.elsewhere(std.bytes.of_str(file.resolved), file.id) != 0 }
+    fn network(dir: str) -> bool { Native.network(std.bytes.of_str(dir)) != 0 }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { Problem } {
         checked(Native.reserve(std.bytes.of_str(dir),bytes,replacing))?
     }
@@ -111,7 +113,7 @@ pub layer Mac: Disk needs { Native } {
         let done = try checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))
         // A note that waits for its name gets it back as soon as the drive or a virus scanner lets go.
         let rest: u32 = if op == 0 && a.contains("/$ASIDE") { 10 } else { 0 }
-        while rest > 0 && (done is .Err(.Io) || done is .Err(.Busy) || done is .Err(.Missing)) {
+        while rest > 0 && (done is .Err(.Io) || done is .Err(.Busy) || done is .Err(.ReadOnly) || done is .Err(.Missing)) {
             if done is .Err(.Missing) && (stat_stamp(b) ?? "") != "" { break }
             Native.pause(100)
             done = try checked(Native.publish(std.bytes.of_str(a), std.bytes.of_str(b), op))

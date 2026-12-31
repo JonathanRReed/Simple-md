@@ -19,6 +19,7 @@ priv fn MemoryDisk.add(mut d: MemoryDisk, path: str) -> u64 {
 priv layer ModelDisk(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>): store.Disk {
     fn track(_file: store.File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: store.File) -> bool {
         std.sync.Shared.with_mutex(m) { mut d =>
             let found = false

@@ -644,6 +644,8 @@ int smd_answers(const char *s, size_t n, int whole) {
 
 // Notes on shares are refused, and every other drive tells what happens on it.
 int smd_silent(const char *s, size_t n) { (void)s; (void)n; return 0; }
+// Paths on a network drive are refused before this.
+int smd_network(const char *s, size_t n) { (void)s; (void)n; return 0; }
 
 // The note as the disk has it now, all zeros if it is not there. 0 if the disk does not say.
 // Its attributes alone, so nothing is fetched from the cloud.

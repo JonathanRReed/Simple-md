@@ -637,6 +637,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                         p.editor.said_kind=.Clear
                         p.set_status(if part { "Read only while loading" }
                             else if p.damaged { "Read only. This file is not UTF-8." }
+                            else if id.network() { session.reason(.Network) }
                             else if id.writable == 0 || id.links != 1 { "Read only. Check write access and links." }
                             else if !p.editor.authorized { "Read only. Use Open to edit this file." }
                             else { "" },if part { .Quiet } else { .Routine })

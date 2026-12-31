@@ -27,6 +27,7 @@ priv fn alive(state: std.sync.Shared<std.sync.Mutex<Health>>) fails { store.Prob
 priv layer Ailing(state: std.sync.Shared<std.sync.Mutex<Health>>): store.Disk needs { store.Disk } {
     fn track(file: store.File) -> i32 fails { store.Problem } { alive(state)?; store.Disk.track(file)? }
     fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { alive(state)?; store.Disk.reserve(dir,bytes,replacing)? }
     fn secure(dir: str) fails { store.Problem } { alive(state)?; store.Disk.secure(dir)? }

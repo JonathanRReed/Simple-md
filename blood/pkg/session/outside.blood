@@ -390,6 +390,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
         s.ask(move file)
+        s.owed = false
         queued(mut s, w, now)
         return .None
     }
@@ -428,9 +429,22 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
     let busy_resolved = (s.failure == .Some(.Busy) || met) && changed_on_disk
     if !s.failed_destination() && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
-        s.failure = .None
-        s.moved_unsynced = false
-        s.save_retry = .None
+        let owed = s.owed && !s.saved()
+        if owed && s.again == 3 {
+            // The file keeps changing. Now the user has to know that their words are not in it.
+            s.failure = .Some(.Conflict(s.path.clone()))
+            s.retry_later(now)
+        } else {
+            s.failure = .None
+            s.moved_unsynced = false
+            s.save_retry = .None
+            s.owed = false
+            // The page has both texts, but the file still lacks the words this save was for.
+            if owed {
+                s.again += 1
+                if s.requests.is_empty() { s.requests.push(Request { path: "" }) }
+            }
+        }
     }
     queued(mut s, w, now)
     s.look_again(w)

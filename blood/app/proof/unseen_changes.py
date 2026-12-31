@@ -129,8 +129,11 @@ def silent(n, act):
         # A tab behind another one can wait until it comes to the front.
         assert shown(reads)[1:] == [[], ["one\n"]], said
     elif act == "edit":
-        reads, timers, said = n.play(f"open {n.note}", "menu 51", "type A", "stay 500", lambda: n.write("base\ntheirs\n"), "stay 4500", "menu 52", "reader-idle", "say-status", "menu 7", "quit?")
-        assert n.note.read_text() == "Abase\ntheirs\n", (n.note.read_text(), said)
+        reads, timers, said = n.play(f"open {n.note}", "menu 51", "type A", "stay 500", lambda: n.write("base\ntheirs\n"), "stay 4500", "menu 52", "notice-idle", "say-status",
+                                     "source-bytes Abase␊theirs␊", f"panel {n.folder.parent/'copy.md'}", "menu 53", "reader-idle", "menu 7", "quit?")
+        # The app doesn't save there yet. The page has both texts, and so has a copy on this computer.
+        assert "can only be read for now" in str(said), said
+        assert n.note.read_text() == "base\ntheirs\n" and (n.folder.parent/"copy.md").read_text() == "Abase\ntheirs\n", said
     elif act == "gone":
         reads, timers, said = n.play(f"open {n.note}", "stay 500", "say-reads", lambda: n.note.unlink(), "stay 4500", lambda: n.write("back\n"), "stay 4500", "say-reads", "menu 7", "quit?")
         assert shown(reads)[1] == ["back\n"], said

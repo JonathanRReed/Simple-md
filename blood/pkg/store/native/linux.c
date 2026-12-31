@@ -211,6 +211,17 @@ static int silent_type(struct statfs fs, dev_t device) {
     }
     return share_type(fs);
 }
+// A note on a network drive is only read for now. store.save has the other half. NFS, Coda, AFS, Ceph, SMB.
+#define NETWORK 0x40000
+static int network_type(struct statfs fs) {
+    switch ((uint32_t)fs.f_type) { case 0x6969: case 0x73757245: case 0x5346414F: case 0x00C36400: return 1; }
+    return share_type(fs);
+}
+int smd_network(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct statfs fs;
+    return path(p, s, n) && !statfs(p, &fs) && network_type(fs);
+}
 int smd_silent(const char *s, size_t n) {
     char p[PATH_MAX];
     struct statfs fs;
@@ -281,6 +292,8 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
             if (stat(parent, &pst) || !(pst.st_mode & 0222)) id->writable = 0;
         }
     }
+    struct statfs fs;
+    if (!fstatfs(fd, &fs) && network_type(fs)) { id->mode |= NETWORK; id->writable = 0; }
     // The window keeps this one for as long as the note is open, only to ask for its name. A real
     // open file on a share would make every later read answer from memory.
     if (follow == FOLLOW_NAME && on_share(fd)) {

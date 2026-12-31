@@ -31,6 +31,7 @@ test "a literal leading U+FEFF keeps replay offsets distinct from a BOM" {
 priv layer Interleave(which: u64): Disk needs { Native, std.sys.Process } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
@@ -196,6 +197,7 @@ priv struct ReadRace {
 priv layer BusyRead(state: Shared<std.sync.Mutex<ReadRace>>): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
@@ -296,6 +298,7 @@ test "occupied replacement staging file is never reused or deleted" {
 priv layer PreSwapRace(fail_cleanup: bool): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
@@ -399,6 +402,7 @@ test "a pre-swap conflict removes the temporary file and a post-swap conflict si
 priv layer RefusedLock(err: Problem, modify_before_swap: bool): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
@@ -680,6 +684,7 @@ priv fn strike(state: Shared<std.sync.Mutex<Gaps>>) needs { std.sys.Fs } {
 priv layer InGaps(state: Shared<std.sync.Mutex<Gaps>>): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
@@ -762,6 +767,7 @@ priv enum Other { Finishes, Hangs, HangsLater, Deletes }
 priv layer FreeName(other: Other): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}
@@ -835,6 +841,7 @@ test "a name that is free only during another save is a newer version or busy, a
 priv layer HeldNew(held: Shared<std.sync.Mutex<bool>>, writes: bool): Disk needs { Native, std.sys.Fs } {
     fn track(_file: File) -> i32 { 0 }
     fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
     fn secure(_dir: str) {}

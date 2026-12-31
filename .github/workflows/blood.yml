@@ -363,7 +363,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: blood
         run: python3 -B app/proof/unseen_changes.py "$APP"
-      - name: Save on a file share
+      - name: Read notes on a file share and refuse to save there
         if: ${{ !cancelled() }}
         working-directory: blood
         run: |
@@ -385,7 +385,8 @@ jobs:
           sudo systemctl restart smbd
           sudo mount -t cifs //127.0.0.1/notes "$guard/drive" -o "username=$USER,password=notes-only,uid=$(id -u),gid=$(id -g)"
           python3 -B app/proof/share_answers.py
-          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" smbd
+          python3 -B app/proof/network_notes.py "$APP" "$guard/drive"
+          SHARE_CASE="read, " python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server"
 
   windows-build:
     if: github.ref == 'refs/heads/blood'
@@ -1054,7 +1055,7 @@ jobs:
           codesign --force --deep --sign - "$RUNNER_TEMP/plain.app"
           python3 -B app/proof/cloud_notes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood"
           python3 -B app/proof/unseen_changes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood"
-      - name: Save on a file share
+      - name: Read notes on a file share and refuse to save there
         if: ${{ !cancelled() }}
         working-directory: blood
         run: |
@@ -1130,13 +1131,8 @@ jobs:
           fi
           [ -n "$ready" ] || exit 1
           python3 -B app/proof/share_answers.py
-          # A case that fails shows what the app asked the share. That takes a copy with a plain signature.
-          clang -dynamiclib -O1 -Wall -Werror app/proof/share_calls.c -o "$RUNNER_TEMP/layer.dylib"
-          rm -rf "$RUNNER_TEMP/plain.app"
-          cp -R "build/SimpleMD Blood.app" "$RUNNER_TEMP/plain.app"
-          codesign --force --deep --sign - "$RUNNER_TEMP/plain.app"
-          export SHARE_LAYER="$RUNNER_TEMP/layer.dylib"
-          SHARE_TIMES=3 SHARE_ROUNDS=24 python3 -B app/proof/share_notes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood" "$guard/drive" "$root/server" "$server" || { sudo tail -40 "$root/s/log"; exit 1; }
+          python3 -B app/proof/network_notes.py "$APP" "$guard/drive"
+          SHARE_CASE="read, " python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server"
 
   macos-install:
     name: Mac installation beside SimpleMD

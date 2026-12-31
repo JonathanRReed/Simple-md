@@ -150,10 +150,12 @@ pub fn Session.stop_waiting(mut s: Session,w: Workers) -> bool {
     if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None && !s.checking) { return false }
     std.sync.Shared.with_mutex(w.stop) { mut last => last = s.issued }
     s.requests.clear()
+    s.owed = false
     true
 }
 
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
+    s.again = 0
     s.request(w,now,Request { path: path.clone() })
 }
 
@@ -391,13 +393,16 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     }
     let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, prior, .. } = move r
     // The file has this text now, but nobody could read it back. No text counts as saved until then.
-    if error is .Some(_) && replaced is .Some(_) { s.doc.mark_saved(std.u64.MAX) }
+    let reached = replaced is .Some(_)
+    if error is .Some(_) && reached { s.doc.mark_saved(std.u64.MAX) }
     if move replaced is .Some(f) { s.remember(move f, true); s.answer = false }
     // The file was gone and is saved again under its name. Its old text can still come back.
     if move prior is .Some(f) { if f.path == target { s.remember(move f, true) } }
     s.base = move base
     s.started = .None
     s.failure = move error
+    if s.failure is .None || s.failure == .Some(.Cancelled) || reached { s.owed = false }
+    else if !named { s.owed = true }
     if moved_unsynced {
         s.path = if s.base is .Some(f) { f.path.clone() } else { target }
         s.missing = false
@@ -460,6 +465,7 @@ pub fn reason(p: store.Problem) -> str {
         .Encoding => "This file is not UTF-8 text. Open a UTF-8 copy."
         .Busy => "The file is busy. Try again."
         .Silent => "The disk is not answering. Try again in a moment."
+        .Network => "Notes on a network drive can only be read for now. Use Save As to keep a copy on this computer."
         .NotEncrypted => "Windows could not encrypt the new version, so it was not saved and your note stays as it was."
         _ => "Could not save. Try again or use Save As."
     }

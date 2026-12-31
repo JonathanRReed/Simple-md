@@ -121,7 +121,10 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
         if !p.missing || !p.editor.authorized { return true }
     } else {
         if tag == MOVE && (p.missing || !p.editor.authorized) { return true }
-        let (name, ex) = choose_save_name(mut o, save_folder(path, o.last_folder, o.home, o.guard), suggestion(path, tag))
+        // A copy of a note on a network drive goes to this computer.
+        let far = if p.identity is .Some(id) { id.network() } else { false }
+        let near = if far { save_folder("", "", o.home, o.guard) } else { save_folder(path, o.last_folder, o.home, o.guard) }
+        let (name, ex) = choose_save_name(mut o, near, suggestion(path, tag))
         if name == "" { return true }
         path = name
         existing = ex

@@ -67,7 +67,7 @@ static Identity identity(struct stat s) {
 static int same(Identity a, Identity b) {
     // An empty file has no stable inode on exFAT and FAT.
     return a.device == b.device && (a.inode == b.inode || !a.size) && a.size == b.size &&
-        a.modified == b.modified && a.changed == b.changed && a.links == b.links && a.mode == b.mode;
+        a.modified == b.modified && a.changed == b.changed && a.links == b.links && (a.mode & 07777) == (b.mode & 07777);
 }
 #include "answers.h"
 #include "leftovers.h"
@@ -177,6 +177,13 @@ static int look_at(const char *p, Identity *now) {
 }
 #include "looks.h"
 
+// A note on a network drive is only read for now. store.save has the other half.
+#define NETWORK 0x40000
+int smd_network(const char *s, size_t n) {
+    char p[PATH_MAX];
+    struct statfs fs;
+    return path(p,s,n) && !statfs(p,&fs) && !(fs.f_flags & MNT_LOCAL);
+}
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     char p[PATH_MAX];
     struct stat st;
@@ -200,6 +207,8 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
         last[last == parent] = 0;
         if (refused(parent,W_OK|X_OK)) id->writable = 0;
     }
+    struct statfs fs;
+    if (!fstatfs(fd,&fs) && !(fs.f_flags & MNT_LOCAL)) { id->mode |= NETWORK; id->writable = 0; }
     if (follow == FOLLOW_NAME && on_share(fd)) {
         close(fd);
         fd = follow_name(target, id->inode);

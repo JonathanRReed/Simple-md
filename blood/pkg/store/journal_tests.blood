@@ -535,6 +535,7 @@ priv struct RetireRace {
 priv layer RaceDisk(state: std.sync.Shared<std.sync.Mutex<RetireRace>>): Disk {
     fn track(_file: File) -> i32 { 1 }
     fn locate(_fd: i32) -> str { "/logs/draft-race.smd" }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(_file: File) -> bool { false }
     fn nonce() -> u64 { 1 }
     fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }

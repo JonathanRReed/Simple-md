@@ -77,6 +77,7 @@ priv fn note(state: std.sync.Shared<std.sync.Mutex<Trace>>, step: str, problem: 
 priv layer Traced(state: std.sync.Shared<std.sync.Mutex<Trace>>): store.Disk needs { store.Native, Proof } {
     fn track(file: store.File) -> i32 fails { store.Problem } { provide { store.Mac } { store.Disk.track(file)? } }
     fn locate(fd: i32) -> str fails { store.Problem } { provide { store.Mac } { store.Disk.locate(fd)? } }
+    fn network(_dir: str) -> bool { false }
     fn elsewhere(file: store.File) -> bool { provide { store.Mac } { store.Disk.elsewhere(file) } }
     fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { provide { store.Mac } { store.Disk.reserve(dir, bytes, replacing)? } }
     fn secure(dir: str) fails { store.Problem } { provide { store.Mac } { store.Disk.secure(dir)? } }

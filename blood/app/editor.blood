@@ -300,6 +300,8 @@ fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,Noti
         return ("Draft: $draft    Disk: $disk    File > Compare Versions",.Conflict)
     }
     if s.moved_unsynced { return ("Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify.",.SaveFailed) }
+    // Another try can't help on a network drive.
+    if s.failure == .Some(.Network) { return (session.reason(.Network),.SaveFailed) }
     if s.failure is .Some(e) { return ("${session.reason(e)}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
     if s.read_only() { return (session.reason(.ReadOnly),.Routine) }
     if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
@@ -671,6 +673,8 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         defer old.close()
         let place = p.page.reading()
         let update = s.outside(io, now, false) catch { e => { p.tell(session.reason(e),if e is .Conflict(_) { .Conflict } else { .Routine }); .None } }
+        // The save goes on by itself. If it meets one more change, that one is read too.
+        if s.failure is .None { p.editor.busy_checked = false }
         if update is .Some(u) {
             p.changed(s, old.text(), u)
             if s.words_taken() { p.tell_action(WORDS_TAKEN,.WordsTaken) }
