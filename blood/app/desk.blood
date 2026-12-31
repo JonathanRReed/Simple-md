@@ -1453,6 +1453,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
+        out.conflict = d.panes[k].editor.conflict
         out.damaged = d.panes[k].damaged
         out.inspectable=d.panes[k].can_inspect()
         out.inspecting=d.panes[k].source_view.is_some()

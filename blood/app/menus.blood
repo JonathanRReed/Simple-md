@@ -433,6 +433,7 @@ pub struct MenuState {
     watch: bool = false
     waiting: bool = false
     missing: bool = false
+    conflict: bool = false
     damaged: bool = false
     locked: bool = false
     following: bool = false
@@ -473,7 +474,7 @@ pub struct MenuState {
 fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
 fn MenuState.can_toggle(s: MenuState) -> bool { s.can_write() || (!s.panel && !s.locked && s.reader && s.writable) }
 fn MenuState.can_fold(s: MenuState) -> bool { s.source || s.reader }
-fn MenuState.can_save_as(s: MenuState) -> bool { s.page && !s.damaged && (!s.locked || s.missing) }
+fn MenuState.can_save_as(s: MenuState) -> bool { s.page && !s.damaged && (!s.locked || s.missing || (std.os.target_os()!=1u8 && s.conflict)) }
 
 pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     if was == now { return }
@@ -483,7 +484,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
         let enabled=if !now.folder_menu { 2u32 } else if now.folders { 1u32 } else { 0u32 }
         for t in [SIBLINGS,NEXT_FILE,PREV_FILE] { Mac.state(t,enabled,0) }
     }
-    if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, FIND, OUTLINE, TOP, BOTTOM, READ_MODE, COMPARE, HEADING_LINK, PROJECT_HEADING] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
+    if first || was.page != now.page { for t in [INFO, RELOAD, REVEAL, FIND, OUTLINE, TOP, BOTTOM, READ_MODE, HEADING_LINK, PROJECT_HEADING] { Mac.state(t, if now.page { 1 } else { 0 }, 0) } }
     if first || was.page!=now.page { for t in [COPY_SOURCE,COPY_RICH,COPY_HTML] { Mac.state(t,if now.page { 1 } else { 0 },0) } }
     Mac.state(COPY,if now.field || now.diagram || (!now.panel && now.picked) { 1 } else { 0 },0)
     Mac.state(ALL,if now.field || (!now.panel && now.page) { 1 } else { 0 },0)
@@ -524,9 +525,13 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(REOPEN_TAB, if now.closed { 1 } else { 0 }, 0)
     for tag in [COPY_PATH,RELATIVE_PATH] { Mac.state(tag,if now.has_path { 1 } else { 0 },0) }
     Mac.state(RECREATE,if now.missing { 1 } else { 0 },0)
-    Mac.state(REVERT,if now.saved && !now.locked && !now.missing { 1 } else { 0 },0)
+    let mac=std.os.target_os()==1u8
+    let versions=now.page && (mac || now.conflict)
+    Mac.state(COMPARE,if versions { 1 } else { 0 },0)
+    for tag in [KEEP,ACCEPT] { Mac.state(tag,if versions && !now.locked { 1 } else { 0 },0) }
+    Mac.state(REVERT,if now.saved && !now.locked && !now.missing && (mac || !now.conflict) { 1 } else { 0 },0)
     if first || was.page != now.page || was.locked != now.locked {
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,KEEP,ACCEPT,REPLACE,GOTO] {
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE,REPLACE,GOTO] {
             Mac.state(tag,if now.page && !now.locked { 1 } else { 0 },0)
         }
     }

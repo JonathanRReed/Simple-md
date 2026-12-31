@@ -245,3 +245,22 @@ test "format.desktop shortcuts are reachable and unique after key translation" {
         }
     }
 }
+
+test "format.desktop version commands follow the pending choice" {
+    if std.os.target_os()!=1u8 {
+        for conflict in [false,true] {
+            for locked in [false,true] {
+                let s=MenuState { page:true,editing:true,saved:true,conflict,locked }
+                assert s.can_save_as()==(!locked || conflict)
+                let picker=Picker { kind:PALETTE }
+                picker.commands(true,s)
+                let tags: Set<i32>=Set.new()
+                for item in picker.items { let _=tags.insert(item.tag) }
+                assert tags.contains(COMPARE)==conflict
+                assert tags.contains(KEEP)==(conflict && !locked)
+                assert tags.contains(ACCEPT)==(conflict && !locked)
+                assert tags.contains(REVERT)==(!conflict && !locked)
+            }
+        }
+    }
+}
