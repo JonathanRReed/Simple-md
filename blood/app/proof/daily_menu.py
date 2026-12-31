@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
             appearance.append(f"menu-check {other} 1 0 {int(other==tag)} {label}")
     steps = root/"steps"
     steps.write_text("\n".join([f"open {note}", *appearance, "cmd ,", "section General", "settings-key 53", *check(0,1,1), "menu-check 98 1 0 0 Check Local Links",
+        "menu-check 331 1 0 0 Get the Latest Version", "menu-check 332 1 0 0 Licenses",
         "invoke 39", "menu-check 39 1 0 1 Unpin Tab", "invoke 39", "menu-check 39 1 0 0 Pin Tab",
         "menu 59", *check(1,1,0), "menu 84", *check(1,1,1), "menu 51", *check(1,1,1),
         "menu 50", "menu 44", "menu-check 44 1 0 1 Unlock Tab", *check(0,0,1),

@@ -127,7 +127,16 @@ test "format.each host has one visible command per ID and no ambiguous key" {
             for tag in FIRST_GUESS..=LAST_GUESS { assert ids.insert(tag) }
             for tag in 76i32..=81 { assert ids.insert(tag) }
             let book=platform_menu(editable,os)
+            let help=false
+            let rows=0u64
             for entry in book.entries {
+                if entry.tag==-10 || entry.tag==-11 { help=entry.label=="Help"; continue }
+                if help {
+                    assert entry.tag==if rows==0 { LATEST_VERSION } else { LICENSES }
+                    assert entry.label==if rows==0 { "Get the Latest Version" } else { "Licenses" }
+                    assert entry.keys==0 && entry.key==""
+                    rows+=1
+                }
                 if entry.tag<=0 { continue }
                 if entry.tag==TAB_LIST {
                     assert entry.key==if os==0 { "b" } else { "s" }
@@ -140,6 +149,7 @@ test "format.each host has one visible command per ID and no ambiguous key" {
                 } else { assert ids.insert(entry.tag) }
                 if entry.key!="" { assert keys.insert("${entry.keys & 15}:${entry.key.lower()}") }
             }
+            assert rows==2
             assert ids.contains(LARGER) && ids.contains(TAB_LIST) && ids.contains(BOLD)==editable
         }
     }

@@ -43,13 +43,18 @@ if "#define SM_UPDATE_ROOT " in Path("app/shared/update_config.h").read_text():
 assert imports and all(name.lower() in {lib+".dll" for lib in system} for name in imports), imports
 name = "SimpleMD Blood"
 output = Path("build/SimpleMD-Blood-Windows-x64.zip")
+notices = Path("THIRD-PARTY.txt")
+curl_license = Path(os.getenv("MINGW_CURL","build/curl"))/"share/COPYING"
+assert notices.read_bytes() in image
+assert curl_license.read_text().strip() in notices.read_text(encoding="utf-8")
 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
     for source, dest in [(exe,name+".exe"), ("windows/note.md","Ferry.md"),
                          ("windows/CHECKLIST.md","CHECKLIST.txt"), ("../LICENSE","LICENSE.txt"),
-                         (Path(os.getenv("MINGW_CURL","build/curl"))/"share/COPYING","curl-license.txt"),
+                         (notices,notices.name), (curl_license,"curl-license.txt"),
                          ("pkg/ui/LICENSE","Blood-License.txt"), ("pkg/ui/UNICODE-LICENSE.txt","Unicode-License.txt")]:
         archive.write(source, name+"/"+dest)
 with zipfile.ZipFile(output) as archive:
+    assert archive.read(name+"/"+notices.name) == notices.read_bytes()
     assert archive.testzip() is None and archive.read(name+"/"+name+".exe") == image
 print("Imports",", ".join(imports))
 for file in [exe,output]:

@@ -39,3 +39,13 @@ BEGIN
 END
 
 #include "versions.rc"
+
+// The command can be a hard link in a folder outside the installation.
+106 RCDATA "THIRD-PARTY.txt"
+106 DIALOGEX 0, 0, 390, 272
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Licenses"
+FONT 9, "Consolas"
+BEGIN
+ EDITTEXT 107, 6, 6, 378, 260, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP
+END

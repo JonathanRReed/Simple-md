@@ -17,7 +17,8 @@ entry = data/"applications"/desktop
 icon = data/"icons/hicolor/scalable/apps/simplemd-blood.svg"
 links = {command: target/name, icon: target/"icon.svg", entry: target/desktop}
 files = {name: source/"bin"/name, "icon.svg": source/"share/icons/hicolor/scalable/apps/simplemd-blood.svg",
-         "uninstall": source/"install", "LICENSE": source/"LICENSE"}
+         "uninstall": source/"install", "LICENSE": source/"LICENSE",
+         "THIRD-PARTY.txt": source/"THIRD-PARTY.txt"}
 remove = source == target and Path(__file__).name == "uninstall"
 if not data.is_absolute() or target.is_symlink():
     sys.exit("Choose a local installation folder.")
