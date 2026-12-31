@@ -40,13 +40,15 @@ The maximum unsigned offset means an unbounded leaf end or an absent cell source
 
 ## MDX
 
-A plain Live edit can shift a later component through the old and new paragraph ends. Lookups convert between stored and current positions. A structural edit rebuilds the index, including an edit at the start of a tag. Returning to Read restores compact components.
+A plain Live edit can shift a later component through the old and new paragraph ends. Lookups convert between stored and current positions. A structural edit rebuilds the index, including an edit at the start of a tag. Returning to Read restores compact components. A single-line expression still has an end when there are no component frames. An ordinary code fence outside a component contributes no MDX boundary.
 
 - Source keys cover cuts, declaration and markup ends, diagnostics, frame start, body, end, closing boundary and summary, panel positions, caption title, icon and description spans.
 - The same scan supplies multiline token bounds, silent regions, directive ends, heading steps, card grid parts, tables, captions, replacements, template and include positions, lengths and closing tags.
 - Frame parents, groups, panel numbers, selected tab and focus are indices. Module names, files, constants, picture and import names, URLs, literal data and tab triggers use text keys. Rebuilding checks the import binding before reusing a preview.
 
 The test in `position_tests.blood` lists the retained fields. When a field changes, record its rule here and compare its effect with an independently read page. The test compares visible results for caches whose contents depend on which blocks the reader has visited.
+
+The tests in `retained_tests.blood` check what stays on screen when a held image goes away, the reader is partway through the second endnote or a sorted table splits back into rows. They also check which heading owns a fold. The generator in `retained_fuzz_tests.blood` compares click results and accessibility targets after changing views, typing twice before drawing and editing several places at once. Half the documents omit endnotes and HTML regions so those features cannot force a full layout.
 
 ## Verification
 

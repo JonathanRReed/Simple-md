@@ -238,7 +238,8 @@ priv fn needs_components(c: Components,tree: markdown.Tree,now: text.Content,cha
     if !c.frames.is_empty() || !c.includes.is_empty() || c.multiline.len()>0 || c.problem!="" { return true }
     let found = false
     for part in changes.parts {
-        if part.old.from<c.declarations_end { return true }
+        // A single-line expression has an end even without a frame.
+        if part.old.from<c.declarations_end || part.old.from<c.markup_end { return true }
         now.read(part.now.from,part.now.to) { bytes =>
             if std.bytes.find_byte(bytes,0,bytes.len(),':')<bytes.len() || std.bytes.find_byte(bytes,0,bytes.len(),'@')<bytes.len() { found=true }
         }

@@ -1,0 +1,145 @@
+namespace page
+
+priv fn compare_reader_targets(p:Page,f:Page) needs { Shaper } {
+    let voices=p.voices()
+    let expected=f.voices()
+    assert voices.len()==expected.len()
+    for i in 0..voices.len() {
+        let a:view Voice=voices[i]
+        let b:view Voice=expected[i]
+        assert a.id==b.id && a.parent==b.parent && a.role==b.role
+        assert a.label==b.label && a.task==b.task && a.pressed==b.pressed && a.level==b.level
+        assert a.at.x==b.at.x && a.at.y==b.at.y && a.at.w==b.at.w && a.at.h==b.at.h
+    }
+    assert p.blocks.len()==f.blocks.len()
+    for i in 0..p.blocks.len() {
+        let a:view Block=p.blocks[i]
+        let b:view Block=f.blocks[i]
+        assert review_block(a)==review_block(b)
+        assert a.laid.shown.map==b.laid.shown.map && a.laid.shown.looks==b.laid.shown.looks
+        assert a.laid.targets.len()==b.laid.targets.len()
+        for j in 0..a.laid.targets.len() {
+            let u:view Target=a.laid.targets[j]
+            let v:view Target=b.laid.targets[j]
+            assert u.detail==v.detail && u.url==v.url
+            assert u.rect.x==v.rect.x && u.rect.y==v.rect.y && u.rect.w==v.rect.w && u.rect.h==v.rect.h
+        }
+    }
+}
+
+test "Retained pages match fresh views across repeated edits and view changes" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,Even(state) } {
+        let samples=[
+            "# Lemon 🍋",
+            "## نعناع",
+            "| Price | Qty |\n| --- | --- |\n|  | 十 |\n| 1 | 2 |",
+            "- [ ] Eat\n  - [x] Cook\n  - [ ] Clean\n- [ ] Finish",
+            "1. First\n   1. Inside\n   2. Here\n2. Last",
+            "<ol start='4'><li>Salt</li></ol>",
+            "<div align='right'>\n\nRight\n\n</div>",
+            "```mermaid\ngraph TD\nA --> B\n```",
+            "$$\ny^3 + x^2\n$$",
+            "![Plum](50x20.png)",
+            "[Tea][leaf] and [^abc]",
+            "1. [x] Wash\n2. [ ] Slice",
+            "Tart\n----",
+            "> # Zest\n> Peel\n>\n> - Yellow",
+            "## The recipe",
+            "Mix [^abc] into the bowl."
+        ]
+        let inserts=["a","ל","🍐","\n","\n\n"," ","# ","*","海","q"]
+        for seed in 0..256u64 {
+            // In the second half no endnote or HTML region can force a full layout.
+            let details=seed<128
+            let marker=if details { "<details>" } else { "Serving" }
+            let rng=Dice { x:19027019+seed*517 }
+            let nl=if seed%3==0 { "\r\n" } else { "\n" }
+            let raw=if seed%2==0 { "---\ntitle: Sauce\ntags: fruit\n---\n\n" } else { "" }
+            raw.push("# Lime\n\nA list of ingredients.\n\n")
+            for _ in 0..8u64 { raw.push(samples[rng.roll(samples.len())]); raw.push("\n\n") }
+            let mdx=seed%4==1
+            if mdx { raw.push("<Tabs>\n<Tab title='Spice'>\n\nGinger\n\n</Tab>\n<Tab title='Sugar'>\n\nSweet\n\n</Tab>\n</Tabs>\n\n<Note>\n\nA spoonful.\n\n</Note>\n\n") }
+            if details {
+                raw.push("<details>\n<summary>Serving</summary>\n\nHot [^abc] or cold [^abc].\n\n</details>\n\n[leaf]: tea.md\n\n[^abc]: Try it with mint.\n\n    Second paragraph.")
+            } else {
+                raw=raw.replace("[^abc]","mint").replace("<div align='right'>","").replace("</div>","")
+                raw.push("Serving with mint.\n\n[leaf]: tea.md\n\nSecond paragraph.")
+            }
+            raw=raw.replace("\n",nl)
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,if mdx { markdown.Options.for_path("lime.mdx") } else { markdown.Options.github() })
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            if mdx { p.expand_components() }
+            p.change(tree,doc.text(),Theme.make(false,1.0).for_writing(),520.0,3600.0)
+            if details { p.fold(tree,doc.text(),raw.find(marker)?) }
+            while !p.settle(tree,doc.text()) {}
+            for step in 0..17u64 {
+                let was=std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))
+                let end=was.find(marker)?
+                let at=rng.roll(end-1)
+                while at>0 && (was.byte(at)>=128 || was.byte(at)==10 || was.byte(at)==13) { at-=1 }
+                if step==0 { at=was.find("Lime")?+2 }
+                if step==1 { at=was.find("ingredients")?+2 }
+                if step==4 { at=0 }
+                if step==5 { at=was.len() }
+                if step==9 { at=was.find("with mint")?+1 }
+                let remove=if step>9 && at+1<end && was.byte(at)<128 { rng.roll(2) } else { 0u64 }
+                let add=if step<2 { "z" } else { inserts[rng.roll(inserts.len())].clone() }
+                let delta=if step==2 || step==7 { (doc.undo() ?? { assert false; return }).delta }
+                    else if step==3 || step==8 { (doc.redo() ?? { assert false; return }).delta }
+                    else if step==6 { doc.edit([text.Change { from:at,to:at,text:"C" },text.Change { from:was.len(),to:was.len(),text:"." }],[text.Selection.caret(at),text.Selection.caret(was.len())],text.Context {})? }
+                    else { doc.replace(at,at+remove,add)? }
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,next).close()
+                if step==11 { p.edited_in_source(tree,doc.text(),delta,changes) }
+                else { p.edited(tree,doc.text(),delta,changes) }
+                if step==0 || step==12 { continue }
+                let live=step<7 || step>=10
+                let dark=step>=3 && step<13
+                if step==7 && mdx { p.restore_components(tree,doc.text()) }
+                if step==10 && mdx { p.expand_components() }
+                let theme=Theme.make(dark,1.0)
+                if step==3 || step==7 || step==10 || step==13 {
+                    p.change(tree,doc.text(),if live { theme.for_writing() } else { theme },520.0,3600.0)
+                }
+                while !p.settle(tree,doc.text()) {}
+                let edited=std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))
+                let full=markdown.parse(edited,tree.options)
+                defer full.close()
+                let f=new_page(full,doc.text())
+                defer f.forget_all()
+                if mdx && live { f.expand_components() }
+                let target=Theme.make(dark,1.0)
+                f.change(full,doc.text(),if live { target.for_writing() } else { target },520.0,3600.0)
+                if details { f.fold(full,doc.text(),edited.find(marker)?) }
+                while !f.settle(full,doc.text()) {}
+                std.sys.Stdio.eprintln("orchard $seed $step $at")
+                assert p.reading()==f.reading()
+                assert p.visible_source_span()==f.visible_source_span()
+                assert p.facts.flipped==f.facts.flipped && p.facts.marks==f.facts.marks
+                assert p.index.count==f.index.count && p.index.bytes==f.index.bytes
+                for i in 0..p.index.count {
+                    let a=p.index.at(i)
+                    let b=f.index.at(i)
+                    assert a.from==b.from && a.entry.len==b.entry.len && a.entry.kind==b.entry.kind && (a.entry.flags|MEASURED)==(b.entry.flags|MEASURED)
+                }
+                assert page_positions(p)==page_positions(f)
+                compare_reader_targets(p,f)
+                for _ in 0..16u64 {
+                    let x=rng.roll(520).to_f32()
+                    let y=rng.roll(1800).to_f32()
+                    assert p.place_at(x,y)==f.place_at(x,y)
+                    assert p.task_at(tree,doc.text(),x,y)==f.task_at(full,doc.text(),x,y)
+                    assert p.disclosure_at(x,y)==f.disclosure_at(x,y)
+                    assert p.cell_hit(x,y)==f.cell_hit(x,y)
+                    assert p.object_hit(x,y)==f.object_hit(x,y)
+                }
+            }
+        }
+    }
+}

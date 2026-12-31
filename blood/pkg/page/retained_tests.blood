@@ -163,3 +163,32 @@ test "Retained sorted table returns to source order and separate slices on edit"
         assert p.table_tsv(next,doc.text())==fresh.table_tsv(full,doc.text())
     }
 }
+
+test "Retained MDX ranges follow edits without a component frame" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for raw in ["# Herbs\n\n{price}", "Note:\n\n```js\nHerbs\n```", "Tea\n\n```js\nHerbs\n```"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("mint.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            let at=raw.find("Herbs")?+2
+            let delta=doc.replace(at,at,"x")?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            defer next.close()
+            p.edited(next,doc.text(),delta,changes)
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+            defer full.close()
+            let f=new_page(full,doc.text())
+            defer f.forget_all()
+            assert p.facts.components.frames.is_empty() && f.facts.components.frames.is_empty()
+            assert p.facts.components.markup_end==f.facts.components.markup_end
+            p.restore_components(next,doc.text())
+            assert p.facts.components.markup_end==f.facts.components.markup_end
+        }
+    }
+}
