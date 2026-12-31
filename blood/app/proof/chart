@@ -6,6 +6,16 @@ if command -v cygpath >/dev/null; then dir=$(cygpath -m "$dir"); fi
 trap 'rm -rf "$dir"' EXIT
 export SIMPLEMD_BLOOD_HOME="$dir/home" SIMPLEMD_BLOOD_EDIT_ONLY="$dir"
 cp spikes/page/moon.png "$dir/"
+cat >"$dir/invalid.md" <<'MD'
+```math
+\missing{abc
+```
+
+```mermaid
+unknown diagram
+second line
+```
+MD
 cat >"$dir/chart.md" <<'MD'
 ```mermaid
 ---
@@ -57,6 +67,14 @@ key 63235 0
 picture moon.png
 key 27 0
 picture closed
+open $dir/invalid.md
+reader-idle
+control Copy Source
+click
+clipboard-is \missing{abc
+control Copy Code
+click
+clipboard-lines unknown diagram␊second line
 STEPS
 "$1" --headless-drive "$dir/steps" 2>"$dir/log" || { cat "$dir/log"; exit 1; }
 grep -q 'copied \[<svg xmlns="http://www.w3.org/2000/svg".*viewBox="0 0 ' "$dir/log"
