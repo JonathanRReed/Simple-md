@@ -100,6 +100,8 @@ priv fn Page.move_state(mut p:Page,delta:text.Delta) needs { Shaper } {
     if p.room.editing is .Some(image) {
         let keep=delta.len()==1 && delta.splice(0).at>image.start &&
             delta.splice(0).at+delta.splice(0).gone<image.stop
+        // A layout can still be showing the old picture for an unfinished URL.
+        if !keep { p.drop_block_at(image.start) }
         p.room.editing=if keep { .Some(HeldImage { stop:delta.map(image.stop,.After),..image }) } else { .None }
     }
 }
@@ -109,13 +111,13 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     let source=p.source_of(place)
     let noted=place>=p.len && !p.moved.is_empty()
     p.move_state(delta)
-    if !p.collapsed.is_empty() {
-        p.move_sections(tree,now,delta)
-        p.forget_all()
-    }
     if p.rename_note(tree,now,delta,changes) || p.grow_prose(tree,now,delta,changes) {
         if visible { p.go(tree,now,if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place,.After) },down) }
         return
+    }
+    if !p.collapsed.is_empty() {
+        p.move_sections(tree,now,delta)
+        p.forget_all()
     }
     // A closing tag can change the grouping of earlier paragraphs.
     if tree.options.mdx && needs_components(p.facts.components,tree,now,changes) {
@@ -310,10 +312,16 @@ priv fn Page.rename_note(mut p:Page,tree:markdown.Tree,now:text.Content,delta:te
 // still go through replace_part.
 fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text.Delta,changes: markdown.Changes) -> bool needs { Shaper } {
     if delta.len()!=1 || changes.parts.len()!=1 || !changes.labels.is_empty() || !changes.lists.is_empty() ||
-        p.facts.marks.len()>64 || !p.collapsed.is_empty() || p.index.count==0 ||
+        p.facts.marks.len()>64 || p.index.count==0 ||
         p.facts.notes.len()>64 || p.facts.refs.len()>64 || p.moved.len()>64 { return false }
     let e=delta.splice(0)
     if !changes.prose || e.at==0 || e.at+e.gone>=p.len { return false }
+    // With folds, only take the shortcut when no line boundary can move
+    // between the heading and its body. The parser checked the markers.
+    if !p.collapsed.is_empty() {
+        if e.gone!=0 || e.added>4 { return false }
+        for b in now.bytes(e.at,e.at+e.added) { if b==10 || b==13 { return false } }
+    }
     let part=changes.parts[0]
     if part.old_blocks!=1 || part.blocks!=1 || part.old_block!=part.block { return false }
     let here=p.index.holding(e.at)
@@ -372,6 +380,10 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
     }
     for r in mut p.facts.refs { if r.at>=e.at { r.at=r.at+e.added-e.gone } }
     for n in mut p.facts.notes { if n.from>=e.at { n.from=n.from+e.added-e.gone }; if n.to>=e.at { n.to=n.to+e.added-e.gone } }
+    for span in mut p.collapsed {
+        if span.from>e.at { span.from+=e.added }
+        if span.to>e.at { span.to+=e.added }
+    }
     let first_copy=p.index.count-p.moved.len()
     for i in 0..p.moved.len() {
         let m=p.moved[i]
