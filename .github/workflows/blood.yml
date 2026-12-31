@@ -384,6 +384,7 @@ jobs:
           printf 'notes-only\nnotes-only\n' | sudo smbpasswd -s -a "$USER"
           sudo systemctl restart smbd
           sudo mount -t cifs //127.0.0.1/notes "$guard/drive" -o "username=$USER,password=notes-only,uid=$(id -u),gid=$(id -g)"
+          python3 -B app/proof/share_answers.py
           python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" smbd
 
   windows-build:
@@ -1128,6 +1129,7 @@ jobs:
             server=/usr/sbin/smbd
           fi
           [ -n "$ready" ] || exit 1
+          python3 -B app/proof/share_answers.py
           SHARE_TIMES=3 python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$server" || { sudo tail -40 "$root/s/log"; exit 1; }
 
   macos-install:

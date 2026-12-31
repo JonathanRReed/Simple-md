@@ -175,7 +175,7 @@ pub extern service Mac {
     fn config_target(path: [u8], mut out: [u8]) -> u64 = "sm_config_target"
     fn close_choice(name: [u8], kind: u32) -> u32 = "sm_close_choice"
     fn config_watch(path: [u8]) -> i32 = "sm_config_watch"
-    fn moved(id: i32, old: [u8], device: u64, inode: u64, mut out: [u8]) -> u64 = "sm_moved"
+    fn moved(id: i32, old: [u8], device: u64, inode: u64, created: i64, mut out: [u8]) -> u64 = "sm_moved"
     /// 0 when every change is told. 1: the drive may not tell of one. 2: a watcher could not start.
     fn watch(id: i32, path: [u8]) -> i32 = "sm_watch"
     /// Asks the drive on another thread whether the note is still this one. If not, that comes as

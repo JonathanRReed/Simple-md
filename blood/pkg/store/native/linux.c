@@ -480,42 +480,61 @@ static int ours(const char *p) {
     return !strncmp(name, "simplemd-old-", 13) || !strncmp(name, "simplemd-conflict-", 18) || !strncmp(name, ".simplemd-", 10);
 }
 
+// Whether the server says that this name has the same file now. `now` is what it has.
+static int is_there(const char *p, const struct stat *file, struct stat *now) {
+    int fd = open_on_server(p, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int same = !fstat(fd, now) && now->st_dev == file->st_dev && now->st_ino == file->st_ino;
+    close_now(fd);
+    return same;
+}
+
 // On a share RENAME_NOREPLACE looks only into this computer's memory, and the server then replaces
 // a file that somebody else has just put there. A link never replaces one.
+// The server can also do the work while its answer gets lost. So after an error it is asked what is there.
 static int publish_on_share(const char *x, const char *y) {
+    struct stat note, mine, now;
+    if (lstat(x, &note)) return error();
     if (ours(y)) return rename(x, y) ? error() : 0;
     if (ours(x)) {
-        if (!linkat(AT_FDCWD, x, AT_FDCWD, y, 0)) return unlink(x) && unlink(x) ? error() : 0;
-        if (errno != ENOTSUP && errno != ENOSYS && errno != EPERM && errno != EINVAL) return error();
+        int failed = linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? errno : 0, rc = failed ? error() : 0;
+        if (failed && is_there(y, &note, &now)) failed = 0;
+        if (!failed) return unlink(x) && unlink(x) ? error() : 0;
+        if (failed != ENOTSUP && failed != ENOSYS && failed != EPERM && failed != EINVAL) return rc;
     }
     // A share without links, or a move: the server keeps the old name of a linked note for as long as
     // it is open here. An empty file of our own takes the new name first, and only that is replaced.
     int fd = open(y, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     int new = fd >= 0;
     if (new) {
+        if (fstat(fd, &mine)) mine.st_ino = 0;
         close(fd);
     } else {
         if (errno != EEXIST) return error();
         // The same note under a name with other capitals.
-        struct stat old, there;
-        fd = open_on_server(y, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        int self = fd >= 0 && !fstat(fd, &there) && !lstat(x, &old) && there.st_dev == old.st_dev && there.st_ino == old.st_ino && old.st_nlink == 1;
-        if (fd >= 0) close(fd);
-        if (!self) return -4;
+        if (!is_there(y, &note, &now) || note.st_nlink != 1) return -4;
     }
     if (!rename(x, y)) return 0;
     int rc = error();
-    if (new) unlink(y);
+    if (!new) return rc;
+    if (is_there(y, &note, &now)) return 0;
+    // Only our own empty file goes away again, and only while the note is surely still under its old name.
+    if (mine.st_ino && is_there(x, &note, &now) && is_there(y, &mine, &now) && !now.st_size) unlink(y);
     return rc;
 }
 
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     char x[PATH_MAX], y[PATH_MAX];
     if (!path(x, a, an) || !path(y, b, bn)) return -8;
-    if (!op && share_at(x)) {
-        int rc = publish_on_share(x, y);
-        if (!rc) staged_drop(x);
-        return rc;
+    if (!op) {
+        // A share that doesn't say so now is no ordinary disk: there the rename below could replace a file.
+        struct statfs fs;
+        if (statfs(x, &fs)) return error();
+        if (share_type(fs)) {
+            int rc = publish_on_share(x, y);
+            if (!rc) staged_drop(x);
+            return rc;
+        }
     }
     if (op == 2) return linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? error() : 0;
     unsigned flags = op ? RENAME_EXCHANGE : RENAME_NOREPLACE;
@@ -597,20 +616,18 @@ int smd_locate(int fd, char *out, size_t cap) {
 // just like a Mac volume without fsgetpath: the editor asks instead of merging.
 int smd_elsewhere(const char *s, size_t n, const Identity *id) {
     (void)s; (void)n;
-    int result = 1;
+    int fd = -1;
     pthread_mutex_lock(&track_lock);
-    for (size_t i = 0; i < tracked_count; i++) {
-        if (tracked_fds[i].device == id->device && tracked_fds[i].inode == id->inode) {
-            struct stat st;
-            if (fstat(tracked_fds[i].fd, &st) == 0 &&
-                (uint64_t)st.st_dev == id->device && (uint64_t)st.st_ino == id->inode) {
-                result = st.st_nlink > 0 ? 1 : 0;
-                break;
-            }
-        }
-    }
+    for (size_t i = 0; i < tracked_count && fd < 0; i++)
+        if (tracked_fds[i].device == id->device && tracked_fds[i].inode == id->inode)
+            fd = fcntl(tracked_fds[i].fd, F_DUPFD_CLOEXEC, 0);
     pthread_mutex_unlock(&track_lock);
-    return result;
+    if (fd < 0) return 1;
+    // Its drive may be silent, and whoever closes another note must not wait for that.
+    struct stat st;
+    int known = !fstat(fd, &st) && (uint64_t)st.st_dev == id->device && (uint64_t)st.st_ino == id->inode;
+    close(fd);
+    return !known || st.st_nlink > 0;
 }
 
 int smd_verify_name(int fd, const char *s, size_t n) {

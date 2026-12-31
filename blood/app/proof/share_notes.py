@@ -146,6 +146,10 @@ def move(s):
     assert code == 0 and s.left() == ["moved.md"] and real.read_text() == "Abase\n", (code, said, s.left())
     real.unlink()
     s.real.write_text("base\n")
+    code, said = s.play(f"open {s.note}", "reader-idle", f"panel {there}", "menu 75", "reader-idle", "say", "menu 7", "quit?")
+    assert code == 0 and s.left() == ["moved.md"] and real.read_text() == "base\n", (code, said, s.left())
+    real.unlink()
+    s.real.write_text("base\n")
     there, real = s.at/"taken.md", s.back/"taken.md"
 
     def taken():
@@ -157,6 +161,9 @@ def move(s):
 
 def capitals(s):
     """Only the capitals of the name change. Most file servers see one name there."""
+    # Linux keeps a file that a program here just wrote open for a second, and then a hidden rest would stay. The app itself may not leave one.
+    s.real.unlink()
+    s.real.write_text("base\n")
     code, said = s.play(f"open {s.note}", "menu 51", f"panel {s.at/'Note.md'}", "menu 75", "reader-idle", "type A", "menu 52", "reader-idle", "say", "menu 7", "quit?")
     assert s.left() == ["Note.md"] and (s.back/"Note.md").read_text() == "Abase\n", (code, said, s.left())
 

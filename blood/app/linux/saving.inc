@@ -290,7 +290,8 @@ int32_t sm_watch(int32_t id, const uint8_t *path, size_t n) {
 
 // The old name must be gone and both the descriptor and new name must
 // refer to the exact inode the reader opened. Never follow a backup to Trash.
-uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
+uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, int64_t created, uint8_t *out, size_t cap) {
+    (void)created;
     if (!n || n >= PATH_MAX || memchr(old, 0, n)) return 0;
     uint64_t result = 0;
     g_mutex_lock(&watch_lock);

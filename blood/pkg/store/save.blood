@@ -160,14 +160,15 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut place
     let dir = folder(base.resolved)
     let old = child_path(dir, "simplemd-old-${Disk.nonce()}")
     Disk.publish(base.resolved, old, .Exclusive) catch { e => {
-        // Done, but the answer got lost. The note gets its name back.
-        if matches(old, base.bytes, base.id) { let _ = try Disk.publish(old, base.resolved, .Exclusive) }
+        // It can be done all the same, with only the answer lost. Then the note gets its name back,
+        // whatever is in it by now. `old` is a name that nobody else uses.
+        for _ in 0..3 { if !((try Disk.publish(old, base.resolved, .Exclusive)) is .Err(.Io)) { break } }
         Disk.remove(tmp)?
         fail e
     } }
     if !matches(old, base.bytes, base.id) { put_back(old, base.resolved, tmp)? }
     // Fails if someone took the name or the disk is failing.
-    Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => put_back(old, base.resolved, tmp)? }
+    Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => if !matches(base.resolved, data, staged) { put_back(old, base.resolved, tmp)? } }
     if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged) || !matches(old, base.bytes, base.id) {
         // A virus scanner can hold the new file. That is no change by another program,
         // unless the old one also has something new.

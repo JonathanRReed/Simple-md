@@ -109,29 +109,41 @@ static int follow_name(const char *target, uint64_t inode) {
     return fd;
 }
 
-static int find_name(const char *folder, uint64_t inode, char *out) {
+static int64_t mono_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
+// `created` is 0 if it isn't known. `until` is when to give up, 0 for never.
+static int find_name(const char *folder, uint64_t inode, int64_t created, int64_t until, char *out) {
     DIR *dir = opendir(folder);
     if (!dir) return error();
     int rc = -1;
     struct dirent *entry;
     struct stat st;
     while (rc && (entry = readdir(dir))) {
+        if (until && mono_ns() > until) break;
         if (entry->d_ino != inode || snprintf(out, PATH_MAX, "%s/%s", folder, entry->d_name) >= PATH_MAX) continue;
-        if (!lstat(out, &st) && S_ISREG(st.st_mode) && st.st_ino == inode) rc = 0;
+        if (!lstat(out, &st) && S_ISREG(st.st_mode) && st.st_ino == inode &&
+            (!created || ns(st.st_birthtimespec) == created)) rc = 0;
     }
     closedir(dir);
     return rc;
 }
 
 // The new name of a note on a share, in the folder where it was. 0 if there is one.
-int smd_renamed(const char *old, uint64_t inode, char *out) {
+// A server can give the number of a deleted note to the next new file, so the time it was made has
+// to be the same too. The window waits for this: not for a silent server, and half a second at most.
+int smd_renamed(const char *old, uint64_t inode, int64_t created, char *out) {
     char folder[PATH_MAX];
     if (strlen(old) >= sizeof folder) return -8;
     strcpy(folder, old);
     char *last = strrchr(folder, '/');
     if (!last) return -8;
     last[last == folder] = 0;
-    return !smd_share(folder) ? -5 : find_name(folder, inode, out);
+    if (!created || !smd_answers(old, strlen(old), 0) || !smd_share(folder)) return -5;
+    return find_name(folder, inode, created, mono_ns() + 500000000, out);
 }
 
 // Whether this drive belongs to another computer and may tell nobody here what happens on it.
@@ -271,7 +283,7 @@ int smd_write(int fd, const char *data, size_t len) {
 // Many file servers don't offer the full flush. There the plain one is all this Mac can ask for.
 int smd_flush(int fd) {
     if (!fcntl(fd,F_FULLFSYNC)) return 0;
-    return errno == ENOTSUP && !fsync(fd) ? 0 : error();
+    return errno == ENOTSUP && on_share(fd) && !fsync(fd) ? 0 : error();
 }
 enum { OWNER=1, GROUP=2, MODE=4, ACL=8, BIRTH=16, ATTR_LIST=32 };
 
@@ -383,12 +395,6 @@ int smd_sync(const char *s, size_t n) {
     return rc;
 }
 
-static int64_t mono_ns(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
-}
-
 // Advisory per-folder lock on the directory descriptor itself. No lock file on disk.
 int smd_lock_dir(const char *s, size_t n) {
     char p[PATH_MAX];
@@ -476,7 +482,7 @@ int smd_locate(int fd, char *out, size_t cap) {
     if (cap < PATH_MAX || fstat(fd,&st)) return -9;
     if (fd < (int)(sizeof followed / sizeof *followed) && followed[fd]) {
         char folder[PATH_MAX];
-        return fcntl(fd,F_GETPATH,folder) ? error() : find_name(folder, followed[fd], out);
+        return fcntl(fd,F_GETPATH,folder) ? error() : find_name(folder, followed[fd], 0, 0, out);
     }
     if (!st.st_nlink) return -1;
     return fcntl(fd,F_GETPATH,out) ? error() : 0;

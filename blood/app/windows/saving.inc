@@ -413,7 +413,7 @@ extern "C" int32_t sm_watch(int32_t id, const u8 *path, size_t n) {
     return doubt;
 }
 
-extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, u8 *out, size_t cap) {
+extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, int64_t, u8 *out, size_t cap) {
     auto full = to_win_abs(old, n);
     if (full.empty()) return 0;
     std::lock_guard<std::mutex> guard(watch_lock);

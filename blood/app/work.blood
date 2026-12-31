@@ -176,7 +176,7 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
 
 priv fn move_reader_file(from: str, to: str, expected: store.Identity) -> store.File needs { store.Disk } fails { store.Problem } {
     let base = store.open(from)?
-    if base.id != expected { fail .Conflict(from.clone()) }
+    if !store.same_version(base.id, expected) { fail .Conflict(from.clone()) }
     store.relocate(base, to)?
 }
 

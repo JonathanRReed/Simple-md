@@ -688,11 +688,11 @@ void sm_leave_after(uint32_t seconds) {
 }
 
 int smd_share(const char *path);
-int smd_renamed(const char *old, uint64_t inode, char *out);
+int smd_renamed(const char *old, uint64_t inode, int64_t created, char *out);
 
 // The old name must be gone and both the descriptor and new name must
 // refer to the exact inode the reader opened. Never follow a backup to Trash.
-uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
+uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, int64_t created, uint8_t *out, size_t cap) {
     @autoreleasepool {
         dispatch_source_t file = watches[@(id)].firstObject;
         struct stat st;
@@ -702,7 +702,7 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
         if (file && [objc_getAssociatedObject(file,&DirectName) isEqual:name]) {
             int fd = (int)dispatch_source_get_handle(file);
             if (fstat(fd,&st) || (uint64_t)st.st_dev != dev || st.st_ino != ino || fcntl(fd,F_GETPATH,path)) return 0;
-        } else if (smd_renamed(name.fileSystemRepresentation,ino,path)) return 0;
+        } else if (smd_renamed(name.fileSystemRepresentation,ino,created,path)) return 0;
         if (lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || (uint64_t)st.st_dev != dev || st.st_ino != ino) return 0;
         size_t size = strlen(path);
         if (size > cap || strstr(path,"/.Trash") || strstr(path,"/.Trashes") || strrchr(path,'/')[1] == '.') return 0;

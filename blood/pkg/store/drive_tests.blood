@@ -62,8 +62,9 @@ test "a share that reports two times for one note takes a save, and never over o
     }
 }
 
-/// The drive does the work and its answer gets lost, for one kind of step. Another program can have
-/// replaced the note just before.
+/// The drive does the work and its answer gets lost, for one kind of step: the swap, or without one
+/// the first or the second rename. Another program can have replaced the note just before, or in step 3
+/// written into it just after.
 priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
     fn track(file: File) -> i32 fails { Problem } { Disk.track(file)? }
     fn locate(fd: i32) -> str fails { Problem } { Disk.locate(fd)? }
@@ -81,10 +82,11 @@ priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
     fn close(fd: i32) fails { Problem } { Disk.close(fd)? }
     fn publish(a: str, b: str, operation: Publish) fails { Problem } {
         let swap = operation is .Swap
-        if swap && step == 1 { fail .Unsupported }
-        let now = if step == 0 { swap } else { a.ends_with("note.md") }
-        if now && other != "" { std.sys.write_text(if swap { b } else { a },other) catch { _ => fail .Io } }
+        if swap && step != 0 { fail .Unsupported }
+        let now = if step == 0 { swap } else if step == 2 { b.ends_with("note.md") } else { a.ends_with("note.md") }
+        if now && other != "" && step != 3 { std.sys.write_text(if swap { b } else { a },other) catch { _ => fail .Io } }
         Disk.publish(a,b,operation)?
+        if now && step == 3 { std.sys.write_text(b,other) catch { _ => fail .Io } }
         if now { fail .Io }
     }
     fn remove_version(path: str, expected: Identity) fails { Problem } { Disk.remove_version(path,expected)? }
@@ -98,7 +100,7 @@ priv layer LostAnswer(step: u32, other: str): Disk needs { Disk, std.sys.Fs } {
 test "a drive that does the work and loses its answer loses no words" {
     if std.os.target_os() == 2u8 { return }
     provide { std.sys.Host, Native, Mac } {
-        for (step, other) in [(0u32,""),(0,"their words"),(1,""),(1,"their words")] {
+        for (step, other) in [(0u32,""),(0,"their words"),(1,""),(1,"their words"),(2,""),(3,"their words")] {
             let td = std.r#test.TempDir.with_prefix("answer")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
@@ -111,14 +113,16 @@ test "a drive that does the work and loses its answer loses no words" {
             provide { LostAnswer(step,other) } {
                 let base = open(path)?
                 let done = try save(base,shot)
-                assert (done is .Ok(_)) == (step == 0 && other == "")
+                assert (done is .Ok(_)) == ((step == 0 || step == 2) && other == "")
             }
             let all = ""
             for entry in std.sys.Fs.list(root)? { all.push("${std.sys.Fs.read_text("$root/${entry.name}")?}|") }
-            if step == 0 && other == "" { assert all == "my words|" }
+            if (step == 0 || step == 2) && other == "" { assert all == "my words|" }
             // Nobody else wrote, so the note has its name and its words again.
             else if other == "" { assert std.sys.Fs.read_text(path)? == "note words" && all == "note words|" }
             else { assert all.contains(other) }
+            // Without a swap the name is free for a moment. It never stays that way.
+            if step == 1 || step == 3 { assert std.sys.Fs.read_text(path)? == if other == "" { "note words" } else { other } }
         }
     }
 }

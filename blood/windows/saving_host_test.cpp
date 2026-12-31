@@ -70,7 +70,7 @@ int main() {
         printf("PASS sm_watch notifies on parent dir rename\n");
     }
     u8 moved_buf[4096] = {0};
-    u64 mlen = sm_moved(1, (const u8 *)utfA.data(), utfA.size(), dev, ino, moved_buf, sizeof moved_buf);
+    u64 mlen = sm_moved(1, (const u8 *)utfA.data(), utfA.size(), dev, ino, 0, moved_buf, sizeof moved_buf);
     sm_unwatch(1);
     string expectedB = utf8(drive_name(noteB).data(), drive_name(noteB).size());
     if (mlen == 0 || string((const char *)moved_buf, mlen) != expectedB) {
@@ -129,7 +129,7 @@ int main() {
         sm_watch(2, (const u8 *)utf_src.data(), utf_src.size());
         if (MoveFileW(rb_src.c_str(), rb_dst.c_str())) {
             u8 tbuf[4096] = {0};
-            u64 tlen = sm_moved(2, (const u8 *)utf_src.data(), utf_src.size(), tdev, tino, tbuf, sizeof tbuf);
+            u64 tlen = sm_moved(2, (const u8 *)utf_src.data(), utf_src.size(), tdev, tino, 0, tbuf, sizeof tbuf);
             if (tlen != 0) {
                 fprintf(stderr, "FAIL sm_moved followed uppercase $RECYCLE.BIN: '%.*s'\n", (int)tlen, (const char *)tbuf);
                 failed++;

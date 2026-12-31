@@ -169,7 +169,8 @@ def paused_rewrite(root):
                 b.write(part)
                 gaps.append(time.monotonic() - begin)
                 begin = time.monotonic()
-                time.sleep(.05)
+                while time.monotonic() - begin < .05:  # A Mac may stretch a sleep to 0.2 s.
+                    pass
 
     def start():
         thread = threading.Thread(target=write)
