@@ -50,13 +50,13 @@ struct Glyph {
     string path;
     int advance;
 };
-struct Letter { float left,base,size; u32 ink; size_t index; };
+struct Letter { float left,base,size; u32 ink; size_t index; bool mirror; };
 struct Alphabet {
     std::map<std::pair<IDWriteFontFace *,UINT16>,size_t> ids;
     vector<Glyph> glyphs;
     vector<Letter> letters;
     size_t used=0;
-    bool add(const DWRITE_GLYPH_RUN &run,float x,float y,float scale,u32 ink) {
+    bool add(const DWRITE_GLYPH_RUN &run,float x,float y,float scale,u32 ink,bool mirror) {
         for (UINT i=0;i<run.glyphCount;++i) {
             auto key=std::make_pair(run.fontFace,run.glyphIndices[i]);
             auto added=ids.emplace(key,glyphs.size());
@@ -79,7 +79,7 @@ struct Alphabet {
             float step=run.glyphAdvances?run.glyphAdvances[i]:0;
             if (sign<0) dx+=step;
             if (letters.size()>=262144) return false;
-            letters.push_back({(x+sign*dx)*scale,(y-dy)*scale,run.fontEmSize*scale,ink,added.first->second});
+            letters.push_back({(x+sign*dx)*scale,(y-dy)*scale,run.fontEmSize*scale,ink,added.first->second,mirror});
             x+=sign*step;
         }
         return true;
