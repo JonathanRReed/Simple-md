@@ -203,6 +203,37 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             std.hot.box_put<Desk>(id, move d)
             continue
         }
+        if what=="pending-pattern" {
+            // Let a real pattern search run for one slice, then leave a gap
+            // between frames without charging that time to the regex engine.
+            let d=std.hot.box_take<Desk>(id)
+            let k=d.driver_pane()
+            let ok=d.office.headless && d.panes[k].find.pattern && d.play(mut at,mut papers,"type",rest,jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            for pass in 0..2 {
+                let _=round(id,mut papers,jobs,news,io,0)
+                let after=std.hot.box_take<Desk>(id)
+                let pane:view Pane=after.panes[k]
+                let visible=false
+                for label in pane.stage.said {
+                    if label.text!="Searching…" { continue }
+                    for run in pane.stage.runs { if run.byte_off==label.id { visible=true } }
+                }
+                let pending=pane.find.open && !pane.find.search.done && pane.find.problem==""
+                std.hot.box_put<Desk>(id,move after)
+                if !pending || visible!=(pass==1) {
+                    std.sys.Stdio.eprintln("FAILED $line frame $pass pending $pending visible $visible")
+                    return 1
+                }
+                if pass==0 {
+                    let end=ui.WindowHost.now_ns()+160_000_000
+                    while ui.WindowHost.now_ns()<end { Mac.pump(0.005) }
+                }
+            }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what=="cancel-search" {
             let d = std.hot.box_take<Desk>(id)
             let k = d.driver_pane()
@@ -536,6 +567,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless || d.office.guard=="" { return false }
             d.event(mut papers,host,event(4,(1<<16)|(1<<18),at.x,at.y),jobs)
             return (Mac.context_item(LOOK_UP)!=0)==(n!=0.0) && (Mac.context_item(SHARE_FILE)!=0)==(m!=0.0)
+        }
+        "tab-action" => {
+            // The detached strip checks the native item up to this order.
+            // Feed its tab ID into the same dispatcher as a right click.
+            if !d.office.headless || d.office.guard=="" { return false }
+            let group=d.tab_indices(host)
+            let slot=std.num.parse_u64(a) ?? { return false }
+            if slot>=group.len() || group[slot]==k { return false }
+            let id=d.panes[group[slot]].id
+            d.take_orders(mut papers,jobs,Order { kind:14, tag:m.to_i32(), host:id })
         }
         "right-tab" => {
             if !d.office.headless || d.panes[k].picker.kind!=TAB_LIST { return false }

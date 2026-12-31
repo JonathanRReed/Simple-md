@@ -952,10 +952,12 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
 }
 
 /// Orders from the menus and the system.
-fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, first: Order = Order {}) needs { ui.WindowHost, Mac, page.Shaper } {
     let text = Vec.filled<u8>(8192, 0)
-    let o = Order {}
-    while Mac.take(mut o, mut text) != 0 {
+    let o = first
+    let supplied = first.kind!=0
+    while supplied || Mac.take(mut o, mut text) != 0 {
+        supplied=false
         let path = std.text.from_utf8_lossy(text.view_of()[0..std.num.min(o.len, 8192)])
         match o.kind {
             14 => if d.pane_of(o.host,0) is .Some(k) {
