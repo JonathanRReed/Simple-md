@@ -6,6 +6,10 @@ enum Handler { Unknown, Other, ThisApp }
 @derive(Copy,Eq)
 enum Offer { Hidden, Available, Pending }
 
+fn default_action_label() -> str {
+    if std.os.target_os()==2u8 { "Choose Default Apps…" } else { "Set Default for Markdown and MDX" }
+}
+
 struct Associations {
     native:bool=false
     welcome:bool=false

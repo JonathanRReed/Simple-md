@@ -249,6 +249,7 @@ int main(void) {
 
         sm_default_button(2); // Available
         assert(!defaultButton.hidden && defaultButton.enabled);
+        assert([defaultButton.title isEqual:@"Set Default for Markdown and MDX"]);
         int beforeDef = eventCount;
         [defaultButton performClick:nil];
         assert(eventCount == beforeDef + 1 && events[beforeDef].kind == 23 && events[beforeDef].tag == 1);

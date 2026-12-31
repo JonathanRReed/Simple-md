@@ -22,6 +22,10 @@ with tempfile.TemporaryDirectory() as tmp:
     steps.write_text("\n".join([
         "welcome a.md|c.MDX|d.markdown|e.mkd|f.mdown",
         *[f"info-has Folder{i}" for i in [0, 2, 3, 4, 5]], "info-lacks Folder1", "info-lacks Folder6",
+        "size 420 320", "welcome a.md|c.MDX", "welcome-action quick",
+        "handler 1 other", "welcome a.md|c.MDX", "click", "picker-row a.md",
+        "key 63275 0", "picker-row g.md", "key 27 0",
+        "offer hide", "click", "size 860 700", "welcome a.md|c.MDX|d.markdown|e.mkd|f.mdown",
         "menu 35", "picker-row a.md", "picker-row g.md", "key 27 0", "menu 6", "welcome",
         "menu 35", "choices", "key 27 0", "info-has Drop a Markdown file",
     ]))

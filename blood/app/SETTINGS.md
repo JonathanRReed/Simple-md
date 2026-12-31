@@ -4,7 +4,7 @@ Command+comma opens Settings. For tests set SIMPLEMD_BLOOD_HOME to a private abs
 
 If the welcome screen offers to import SimpleMD settings, choose Import or Skip. Blood reads the old config and up to twelve recent paths from the old profile. It keeps any preferences and recents already in Blood. You still need to turn on Launch at Login and remote pictures yourself.
 
-Choose Open .md files with SimpleMD Blood on the welcome screen or in Settings to ask macOS to change the default app. Hide dismisses the welcome offer. You can still make the request in Settings.
+On a Mac, choose "Set Default for Markdown and MDX" on the welcome screen or in Settings. If you choose Hide, you can still change the default in Settings.
 
 | Key | Values |
 | --- | --- |
