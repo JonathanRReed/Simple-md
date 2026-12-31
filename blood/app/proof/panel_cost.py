@@ -37,7 +37,7 @@ for index, exe in enumerate(bins):
         draw += "\n" + pane[chip:pane.index("\n}",chip)+2]
         draw = draw.replace(".draw_chip(", ".bench_chip(")
         if index and "p.panel_motion()" not in draw:
-            location = "    let _ = p.stage.show(p.host, flags)"
+            location = "    let shown = p.stage.show(p.host, flags) != 0"
             assert draw.count(location)==1
             draw = draw.replace(location,"    p.panel_motion()\n"+location)
         main = stage/"app/main.blood"

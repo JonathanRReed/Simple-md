@@ -43,7 +43,7 @@ with candidate(mirror) as stage:
     patch("editor.blood","    let commands =", "    p.editor.profile[0] = std.perf.now_ns()\n    let commands =")
     patch("source.blood","    p.editor.reveal = false", "    p.editor.profile[1] = std.perf.now_ns()\n    p.editor.reveal = false")
     patch("source.blood","    ui.MacClient.put(id, move c)\n    let _", "    p.editor.profile[2] = std.perf.now_ns()\n    ui.MacClient.put(id, move c)\n    let _")
-    patch("pane.blood","    let _ = p.stage.show(p.host, flags)", "    p.editor.profile[3] = std.perf.now_ns()\n    let _ = p.stage.show(p.host, flags)")
+    patch("pane.blood","    let shown = p.stage.show(p.host, flags) != 0", "    p.editor.profile[3] = std.perf.now_ns()\n    let shown = p.stage.show(p.host, flags) != 0")
     patch("native.blood","fn start(", 'fn waited() -> u64 = "sm_waited"\n    fn start(')
     metal = stage/"pkg/ui/mac/metal_mac.m"
     text = metal.read_text()
