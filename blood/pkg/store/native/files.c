@@ -9,6 +9,8 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <dirent.h>
 
 static pthread_mutex_t smd_nf_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t smd_nf_bits[8192];
@@ -73,6 +75,55 @@ static int same(Identity a, Identity b) {
 // Whether the disk itself refuses writing. A drive that is away gives another error.
 static int refused(const char *p, int how) { return access(p, how) && (errno == EACCES || errno == EPERM || errno == EROFS || errno == ETXTBSY); }
 
+static int share_type(const struct statfs *fs) { return !strcmp(fs->f_fstypename, "smbfs"); }
+static int on_share(int fd) { struct statfs fs; return !fstatfs(fd, &fs) && share_type(&fs); }
+
+// A share answers from memory for as long as a file is open here, and keeps one open for a while
+// after its last close. A handle that doesn't cache is really closed, and the next open asks the server.
+static int open_fresh(const char *p, int flags) {
+    int fd = open_note(p, flags);
+    if (fd < 0 || !on_share(fd)) return fd;
+    fcntl(fd, F_NOCACHE, 1);
+    close(fd);
+    fd = open_note(p, flags);
+    if (fd >= 0) fcntl(fd, F_NOCACHE, 1);
+    return fd;
+}
+
+// The window follows its note for as long as that is open. On a share it holds the folder and the
+// number of the file, because an open note would make every later read answer from memory.
+enum { FOLLOW_NAME = 2 };
+static _Atomic uint64_t followed[8192];
+
+static int follow_name(const char *target, uint64_t inode) {
+    char folder[PATH_MAX];
+    strcpy(folder, target);
+    char *last = strrchr(folder, '/');
+    if (!last) return -8;
+    last[last == folder] = 0;
+    int fd = open(folder, O_DIRECTORY|O_RDONLY|O_CLOEXEC);
+    if (fd < 0) return error();
+    if (fd >= (int)(sizeof followed / sizeof *followed)) { close(fd); return -9; }
+    followed[fd] = inode;
+    return fd;
+}
+
+static int find_name(int fd, uint64_t inode, char *out) {
+    char folder[PATH_MAX];
+    if (fcntl(fd, F_GETPATH, folder)) return error();
+    DIR *dir = opendir(folder);
+    if (!dir) return error();
+    int rc = -1;
+    struct dirent *entry;
+    struct stat st;
+    while (rc && (entry = readdir(dir))) {
+        if (entry->d_ino != inode || snprintf(out, PATH_MAX, "%s/%s", folder, entry->d_name) >= PATH_MAX) continue;
+        if (!lstat(out, &st) && S_ISREG(st.st_mode) && st.st_ino == inode) rc = 0;
+    }
+    closedir(dir);
+    return rc;
+}
+
 // Whether this drive belongs to another computer and may tell nobody here what happens on it.
 int smd_silent(const char *s, size_t n) {
     char p[PATH_MAX];
@@ -92,7 +143,7 @@ static int look_at(const char *p, Identity *now) {
     struct stat st;
     int failed = stat(p,&st);
     if (!failed && !(st.st_flags & SF_DATALESS) && !statfs(p,&fs) && !(fs.f_flags & MNT_LOCAL)) {
-        int fd = open_note(p, O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY);
+        int fd = open_fresh(p, O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY);
         failed = fd < 0 || fstat(fd,&st);
         int e = errno;
         if (fd >= 0) close(fd);
@@ -111,7 +162,8 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     if (window_thread() && !smd_answers(s, n, 1)) return -13;
     if ((follow ? stat(p,&st) : lstat(p,&st))) return error();
     if (!S_ISREG(st.st_mode)) return -7;
-    int fd = open(p, O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY|(follow ? 0 : O_NOFOLLOW));
+    int flags = O_RDONLY|O_CLOEXEC|O_NONBLOCK|O_NOCTTY|(follow ? 0 : O_NOFOLLOW);
+    int fd = open_fresh(p, flags);
     if (fd < 0) return error();
     if (fstat(fd,&st) || fcntl(fd,F_GETPATH,target)) {
         int e = error(); close(fd); return e;
@@ -125,6 +177,11 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     if (last) {
         last[last == parent] = 0;
         if (refused(parent,W_OK|X_OK)) id->writable = 0;
+    }
+    if (follow == FOLLOW_NAME && on_share(fd)) {
+        close(fd);
+        fd = follow_name(target, id->inode);
+        if (fd < 0) return fd;
     }
     smd_nf_set(fd, !follow);
     only_read(fd);
@@ -148,6 +205,7 @@ int smd_load(int fd, const char *s, size_t n, const Identity *id, char *out, siz
 }
 int smd_close(int fd) {
     smd_nf_set(fd, 0);
+    if (fd >= 0 && fd < (int)(sizeof followed / sizeof *followed)) followed[fd] = 0;
     staged_fd(NULL, fd, -1);
     return close_apart(fd);
 }
@@ -269,10 +327,28 @@ static int renames(const char *p, uint32_t flag) {
     if (statfs(p,&fs) || getattrlist(fs.f_mntonname,&ask,&out,sizeof out,0)) return 1;
     return (out.caps.valid[VOL_CAPABILITIES_INTERFACES] & out.caps.capabilities[VOL_CAPABILITIES_INTERFACES] & flag) != 0;
 }
+// A share has no rename that keeps an existing file. Its server refuses a name that is taken, but
+// this Mac first removes a file it already knows there. So look, and rename only to a free name or
+// to the same note with other capitals.
+static int move_new(int share, int from, const char *x, int to, const char *y) {
+    if (!share) return renameatx_np(from,x,to,y,RENAME_EXCL);
+    struct stat old, there;
+    if (!fstatat(to,y,&there,AT_SYMLINK_NOFOLLOW)) {
+        if (fstatat(from,x,&old,AT_SYMLINK_NOFOLLOW)) return -1;
+        if (old.st_dev != there.st_dev || old.st_ino != there.st_ino) { errno = EEXIST; return -1; }
+    } else if (errno != ENOENT) return -1;
+    return renameat(from,x,to,y);
+}
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     char x[PATH_MAX], y[PATH_MAX];
     if (!path(x,a,an) || !path(y,b,bn)) return -8;
     if (op == 2) return link(x,y) ? error() : 0;
+    struct statfs fs;
+    if (!op && !statfs(x,&fs) && share_type(&fs)) {
+        if (move_new(1,AT_FDCWD,x,AT_FDCWD,y)) return error();
+        staged_drop(x);
+        return 0;
+    }
     if (!renames(x,op ? VOL_CAP_INT_RENAME_SWAP : VOL_CAP_INT_RENAME_EXCL)) return -5;
     if (!renamex_np(x,y,op ? RENAME_SWAP : RENAME_EXCL)) { if (!op) staged_drop(x); return 0; }
     return errno == EINVAL ? -5 : error();
@@ -383,6 +459,7 @@ int smd_claim(const char *s, size_t n) {
 int smd_locate(int fd, char *out, size_t cap) {
     struct stat st;
     if (cap < PATH_MAX || fstat(fd,&st)) return -9;
+    if (fd < (int)(sizeof followed / sizeof *followed) && followed[fd]) return find_name(fd, followed[fd], out);
     if (!st.st_nlink) return -1;
     return fcntl(fd,F_GETPATH,out) ? error() : 0;
 }
@@ -467,7 +544,8 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
     int dir = open(tmp,O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     int rc = 0;
     struct stat st;
-    int moved = dir < 0 ? -1 : renameatx_np(AT_FDCWD,p,dir,"old",RENAME_EXCL);
+    int share = dir >= 0 && on_share(dir);
+    int moved = dir < 0 ? -1 : move_new(share,AT_FDCWD,p,dir,"old");
     if (!moved) wait_for_writer(dir,"old");
     if (moved) rc = error();
     else if (fstatat(dir,"old",&st,AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
@@ -475,7 +553,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
              st.st_size != expected->size || ns(st.st_mtimespec) != expected->modified ||
              (st.st_mode & 07777) != expected->mode || st.st_nlink != expected->links ||
              unlinkat(dir,"old",0)) {
-        renameatx_np(dir,"old",AT_FDCWD,p,RENAME_EXCL);
+        move_new(share,dir,"old",AT_FDCWD,p);
         rc = -6;
     }
     if (dir >= 0) close(dir);

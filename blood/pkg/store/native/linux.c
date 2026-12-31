@@ -182,6 +182,14 @@ static void ask_server(int fd) {
     if (on_share(fd)) statx(fd, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &now);
 }
 
+// A share keeps a file open for a while after its last close, and then it can't really be removed.
+// Giving back a lock that nobody holds makes the kernel close it at once.
+static int close_now(int fd) {
+    struct flock none = {.l_type = F_UNLCK};
+    if (on_share(fd)) fcntl(fd, F_SETLK, &none);
+    return close(fd);
+}
+
 static int open_on_server(const char *p, int flags) {
     int fd = open_note(p, flags | O_DIRECT);
     if (fd < 0 && errno == EINVAL) fd = open_note(p, flags);
@@ -248,8 +256,7 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
     if ((follow ? stat(p, &st) : lstat(p, &st))) return error();
     if (!S_ISREG(st.st_mode)) return -7;
     int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (follow ? 0 : O_NOFOLLOW);
-    int fd = open_note(p, flags);
-    if (fd >= 0 && on_share(fd)) { close(fd); fd = open_on_server(p, flags); }
+    int fd = share_at(p) ? open_on_server(p, flags) : open_note(p, flags);
     if (fd < 0) return error();
     if (fstat(fd, &st)) {
         int e = error(); close(fd); return e;
@@ -462,7 +469,7 @@ int smd_metadata(int fd, const char *s, size_t n, const Identity *expected, char
     if (dest.st_mode & 07777 & ~mode) { rc = -2; goto done; }
     if ((dest.st_mode & 07777) != (st.st_mode & 07777)) rc |= MODE;
 done:
-    if (close(src) && rc >= 0) return error();
+    if (close_now(src) && rc >= 0) return error();
     return rc;
 }
 
@@ -642,7 +649,7 @@ static void wait_for_writer(int dir, const char *name) {
         if (errno != EAGAIN) break;
         nanosleep(&(struct timespec){.tv_nsec = 5000000}, NULL);
     }
-    close(fd);
+    close_now(fd);
 }
 
 // Detach the public name before checking it. Unlink only inside a private

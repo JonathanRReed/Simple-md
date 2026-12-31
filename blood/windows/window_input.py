@@ -2,12 +2,13 @@
 import ctypes
 from ctypes.wintypes import DWORD, HWND, RECT
 import time
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 import win32api as api
 import win32clipboard as board
 import win32con as con
 import win32gui as gui
 import win32process as processes
+import win32ui as ui
 
 ctypes.windll.user32.SetProcessDPIAware()
 
@@ -150,6 +151,24 @@ def shot(win):
     assert x>=0 and y>=0 and x+w<=api.GetSystemMetrics(0) and y+h<=api.GetSystemMetrics(1),(x,y,w,h)
     assert uncovered(win,(1,1,w-1,h-1)), "another window overlaps the reader"
     return ImageGrab.grab((x,y,x+w,y+h)).convert("RGB")
+
+
+def glance(win,part):
+    """A small part of the window as the screen shows it now. Much quicker than a whole picture."""
+    left,top,right,bottom=part
+    x,y=gui.ClientToScreen(win,(left,top))
+    screen=gui.GetDC(0)
+    source=ui.CreateDCFromHandle(screen)
+    copy=source.CreateCompatibleDC()
+    bitmap=ui.CreateBitmap()
+    bitmap.CreateCompatibleBitmap(source,right-left,bottom-top)
+    copy.SelectObject(bitmap)
+    copy.BitBlt((0,0),(right-left,bottom-top),source,(x,y),con.SRCCOPY)
+    picture=Image.frombuffer("RGB",(right-left,bottom-top),bitmap.GetBitmapBits(True),"raw","BGRX",0,1).copy()
+    copy.DeleteDC()
+    gui.DeleteObject(bitmap.GetHandle())
+    gui.ReleaseDC(0,screen)
+    return picture
 
 
 def click(win,x,y):

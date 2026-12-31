@@ -108,7 +108,7 @@ fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
         if !allowed(o,p.path) { fail .ReadOnly }
         let f = store.open(p.path)?
         if !allowed(o,f.resolved) || f.id.links != 1 { fail .ReadOnly }
-        if p.identity != .Some(f.id.clone()) { fail .Busy }
+        if !(p.identity is .Some(id) && store.same_version(f.id,id)) { fail .Busy }
         base = .Some(move f)
     }
     let old = paper_of(papers, p.id)

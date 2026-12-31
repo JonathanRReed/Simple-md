@@ -97,20 +97,20 @@ def steady(part):
         while asking:
             ui.gui.InvalidateRect(window,None,False)
             time.sleep(.001)
-    first=ui.shot(window).crop(part)
+    first=ui.glance(window,part)
     looks=missing=0
     thread=threading.Thread(target=ask)
     thread.start()
     try:
-        end=time.monotonic()+5
+        end=time.monotonic()+12
         while time.monotonic()<end:
             looks+=1
-            missing+=sum(ImageChops.difference(first,ui.shot(window).crop(part)).convert("L").histogram()[22:])>200
+            missing+=sum(ImageChops.difference(first,ui.glance(window,part)).convert("L").histogram()[22:])>200
     finally:
         asking=False
         thread.join()
     print("Controls missing in",missing,"of",looks,"looks",flush=True)
-    assert looks>=30 and not missing, (stage,missing,looks)
+    assert looks>=200 and not missing, (stage,missing,looks)
 
 
 def edit_text(expected,busy=False):

@@ -192,7 +192,7 @@ priv fn same_path(a: str, b: str) -> bool {
 /// smd_reader in linux.c. All its words are compared anyway.
 priv const SHARE: u64 = 0x20000
 
-priv fn same_version(now: Identity, base: Identity) -> bool {
+pub fn same_version(now: Identity, base: Identity) -> bool {
     if now == base { return true }
     if (now.mode & SHARE) == 0 { return false }
     let settled = now.clone()
