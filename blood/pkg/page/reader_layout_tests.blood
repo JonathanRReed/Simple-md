@@ -167,3 +167,18 @@ test "Closed metadata shows the folded title instead of the YAML marker" {
         assert closed_title(raw)?=="Ferry Times"
     }
 }
+
+test "Closed metadata shows the entire title across a slice boundary" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        // The first slice ends after "Fer" in the CR example and before "title:" in the mixed one.
+        let summaries: Vec<str>=[]
+        for pad in ["#${"a".repeat(16368)}\r","# This line is a metadata comment.\r\n".repeat(65)] {
+            let raw="---\r${pad}title: Ferry Times\r---\r# Heading"
+            assert summarize(raw).title_of("note.md")=="Ferry Times"
+            summaries.push(closed_title(raw)?)
+        }
+        assert summaries==["Ferry Times","Ferry Times"]
+    }
+}
