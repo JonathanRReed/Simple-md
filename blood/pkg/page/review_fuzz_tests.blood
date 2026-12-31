@@ -21,11 +21,16 @@ priv fn review_block(b:Block) -> str {
     if b.around.before is .Some(prev) { s.push(" before ${review_side(prev)}") }
     if b.around.after is .Some(next) { s.push(" after ${review_side(next)}") }
     for piece in o.pieces {
+        s.push(" piece ${piece.from}:${piece.to} key ${piece.key} card ${piece.card} list ${piece.list_start} diagram ${piece.diagram_open}")
         if piece.part is .Table { cells,.. } {
-            for c in cells { s.push(" cell ${c.source}") }
+            for c in cells { s.push(" cell ${c.from}:${c.to}/${c.source}") }
         }
         if piece.part is .Summary { fold,open } { s.push(" summary $fold $open") }
     }
+    for r in b.laid.rows { s.push(" row ${r.origin}:${r.from}:${r.to}") }
+    for i in o.items { s.push(" item ${i.at}") }
+    for d in o.details { s.push(" detail ${d.at} ${d.source}") }
+    for e in o.expressions { s.push(" expr ${e.at}:${e.to} ${e.source}") }
     for pic in b.laid.pics { s.push(" image ${pic.path} ${o.source_of(pic.at,false)}:${o.source_of(pic.at+3,true)}") }
     s.push(o.plain(0,o.here()))
     for l in o.links { s.push("link ${l.at}.${l.to}:${l.url}:${l.title}:${l.note}\n") }
