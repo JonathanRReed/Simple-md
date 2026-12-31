@@ -1,8 +1,5 @@
 // The chooser runs on the session bus. Only local file URIs are sent
 // to the Blood desk and they take the same route as ordinary Open.
-#include <gio/gio.h>
-#define PORTAL "org.freedesktop.portal.Desktop"
-#define OBJECT "/org/freedesktop/portal/desktop"
 #define REQUEST "org.freedesktop.portal.Request"
 extern uint64_t sml_xid(uint64_t host);
 static gint chooser_open;

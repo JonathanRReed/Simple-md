@@ -1334,7 +1334,7 @@ jobs:
           export SIMPLEMD_XVFB=1
           exe="$PWD/build/simplemd-blood/bin/simplemd-blood"
           status=0
-          for proof in app/proof/close_dialogs.py app/proof/keyboard_desktop.py linux/app-access.py linux/check-find linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py app/proof/every_key.py app/proof/composed_text.py; do
+          for proof in app/proof/close_dialogs.py app/proof/keyboard_desktop.py linux/app-access.py linux/check-find linux/app-ibus.py linux/app-drop.py app/proof/by_type.py linux/app-background.py linux/app-dark.py app/proof/every_key.py app/proof/composed_text.py; do
             echo "=== $proof ==="
             timeout 120 xvfb-run -a -s '-screen 0 2200x1900x24' dbus-run-session -- bash -ec '
               if [[ "$1" == app/proof/* ]]; then
