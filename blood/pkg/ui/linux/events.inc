@@ -443,6 +443,7 @@ uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait, HostEvent *out, uint64
         atk_object_set_role(obj, role);
         atk_object_set_name(obj, role == ATK_ROLE_TEXT ? "Editor" : "Markdown");
     }
+    if (((NoteAccessible *)obj)->menu_open) read_menus((NoteAccessible *)obj, x);
     if (e && e->box && !x->picking) {
         if (e->notify && g_getenv("DBUS_SESSION_BUS_ADDRESS")) {
             if (e->notify & 1)

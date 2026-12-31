@@ -192,6 +192,16 @@ int main(void) {
     sm_state(181,2,0);
     assert(sml_input(1,7,0,0,0,13,NULL,0));
     assert(!c->menu && !g_async_queue_length(orders));
+    // Another window can rebuild the same number of rows with a different command.
+    open_menu(c,building,0,31);
+    sm_state(1,2,0);
+    sm_state(181,1,0);
+    sm_attach(2);
+    open_menu(controls(2),building,0,31);
+    assert(menu_rows(building)==2 && menu_item(building,0)->tag==181);
+    assert(!sml_menu_press(1,5,0));
+    assert(sml_input(1,7,0,0,0,13,NULL,0) && !c->menu && !g_async_queue_length(orders));
+    sml_closed(2);
     cairo_scale(context,2,2);
     menu_bar(context,c);
     cairo_identity_matrix(context);
