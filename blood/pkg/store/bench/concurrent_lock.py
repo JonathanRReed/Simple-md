@@ -196,42 +196,49 @@ def run_held(exe):
 
 
 def run_kill_while_locked(exe, rounds=25):
+    """A killed holder frees the folder at once. The waiting program times its own wait, so a slow
+    start or a slow disk on a busy machine does not count. A whole save must still succeed."""
     with tempfile.TemporaryDirectory(prefix="store-kill-lock-") as tmp:
         d = Path(tmp)
         note = d / "note.md"
-        max_ms = 0.0
+        worst = {"wait-lock": 0.0, "save-once": 0.0}
         for i in range(rounds):
-            note.write_text(f"before-{i}")
-            holder = subprocess.Popen(
-                [str(exe), "hold-lock", str(d)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            )
-            try:
-                assert holder.stdout.read(1) == b".", f"holder did not lock at {i}"
-                # No lock file may exist on disk while held.
-                assert [p.name for p in d.iterdir()] == ["note.md"]
-                saver = subprocess.Popen(
-                    [str(exe), "save-once", str(note), f"after-{i}"],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                )
-                time.sleep(0.04)
-                t_kill = time.monotonic()
-                holder.kill()
-                holder.wait(timeout=5)
-                out, err = saver.communicate(timeout=5)
-                elapsed_ms = (time.monotonic() - t_kill) * 1000.0
-                if elapsed_ms > max_ms:
-                    max_ms = elapsed_ms
-                assert saver.returncode == 0 and out.strip() == "saved", (i, saver.returncode, out, err)
-                # Must acquire well before the 500 ms lock timeout once SIGKILL drops the kernel flock.
-                assert elapsed_ms < 350.0, f"round {i}: waited {elapsed_ms:.1f} ms after SIGKILL"
-                assert note.read_text() == f"after-{i}"
-                assert [p.name for p in d.iterdir()] == ["note.md"]
-            finally:
-                if holder.poll() is None:
+            for what in worst:
+                note.write_text(f"before-{i}")
+                pipes = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                holder = subprocess.Popen([str(exe), "hold-lock", str(d)], **pipes)
+                other = None
+                try:
+                    assert holder.stdout.read(1) == b".", f"holder did not lock at {i}"
+                    # No lock file may exist on disk while held.
+                    assert [p.name for p in d.iterdir()] == ["note.md"]
+                    args = [str(d)] if what == "wait-lock" else [str(note), f"after-{i}"]
+                    other = subprocess.Popen([str(exe), what, *args], **pipes)
+                    if what == "wait-lock":
+                        assert other.stdout.read(1) == b".", f"waiter did not start at {i}"
+                    time.sleep(0.04)
+                    t_kill = time.monotonic()
                     holder.kill()
-                    holder.wait()
-        print(f"kill_while_locked {rounds} ok max_ms={max_ms:.1f}", flush=True)
+                    holder.wait(timeout=5)
+                    out, err = other.communicate(timeout=5)
+                    ms = (time.monotonic() - t_kill) * 1000.0
+                    assert other.returncode == 0, (what, i, other.returncode, out, err)
+                    if what == "wait-lock":
+                        ms = int(out) / 1000.0
+                        # Well before the 500 ms lock timeout once the kernel drops the dead holder's lock.
+                        assert ms < 350.0, f"round {i}: waited {ms:.1f} ms for the folder of a killed program"
+                        assert note.read_text() == f"before-{i}"
+                    else:
+                        assert out.strip() == b"saved", (i, out, err)
+                        assert note.read_text() == f"after-{i}"
+                    worst[what] = max(worst[what], ms)
+                    assert [p.name for p in d.iterdir()] == ["note.md"]
+                finally:
+                    for p in (holder, other):
+                        if p and p.poll() is None:
+                            p.kill()
+                            p.wait()
+        print(f"kill_while_locked {rounds} ok wait max_ms={worst['wait-lock']:.1f} whole save max_ms={worst['save-once']:.1f}", flush=True)
 
 
 def main():

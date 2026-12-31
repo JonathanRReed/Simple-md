@@ -219,6 +219,15 @@ priv fn hold_lock(dir: str) needs { store.Disk, Proof } fails { store.Problem } 
     Proof.done()
 }
 
+/// Says how many microseconds this program waited for the folder. Its own start and the disk are not in it.
+priv fn wait_lock(dir: str) needs { store.Disk, Proof, std.sys.Stdio, std.sys.Clock } fails { store.Problem, std.sys.IoError } {
+    Proof.signal()
+    let start = std.perf.now_ns()
+    let lock = store.Disk.lock_dir(dir)?
+    defer store.Disk.unlock_dir(lock)
+    std.sys.Stdio.write_out("${(std.perf.now_ns() - start) / 1_000}\n")?
+}
+
 priv fn save_once(path: str, body: str) needs { store.Disk, store.Native, Proof, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
     let said = outcome(store.open(path)?, body, "")
     if !is_word(said, "ok") { std.sys.Stdio.eprintln(said); fail .Corrupt }
