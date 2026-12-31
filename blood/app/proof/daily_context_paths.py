@@ -38,15 +38,16 @@ with tempfile.TemporaryDirectory() as tmp:
     print("Context grant, folder alias, blocked URLs and recorded reveal actions passed")
 
     # Opening an existing note must keep its unsaved text and its editor.
-    for i,action in enumerate(["context-target open sibling.md","at Here\nclick","context-target tab sibling.md",
-                               "menu 35\ntype sibling\nkey 13 0","menu 37\npicker-row sibling.md\nclick",
-                               "menu 194\nfolder-choice sibling.md\nclick"]):
+    routes=[(folder,"context-target open sibling.md"),(folder,"at Here\nclick"),(folder,"context-target tab sibling.md"),
+            (folder,"menu 35\ntype sibling\nkey 13 0"),(folder,"menu 37\npicker-row sibling.md\nclick"),
+            (folder,"menu 194\nfolder-choice sibling.md\nclick"),(alias,"at Here\nclick")]
+    for i,(opened,action) in enumerate(routes):
         profile=root/f"route-{i}"
         profile.mkdir()
         (profile/"config").write_text("autosave=false\nui-motion=off\n")
-        steps.write_text("\n".join([f"open {folder}/sibling.md","menu 51","writing-select 7 7","type Z","menu 50",
+        steps.write_text("\n".join([f"open {opened}/sibling.md","menu 51","writing-select 7 7","type Z","menu 50",
             f"open {note}",action,"pane-id 1","source-bytes SiblingZ","tab-count 2","menu 51","menu 54","source-bytes Sibling"]))
         run=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
             SIMPLEMD_BLOOD_HOME=str(profile),SIMPLEMD_BLOOD_EDIT_ONLY=str(root)),capture_output=True,text=True,timeout=15)
-        assert not run.returncode,(action,run.stderr[-500:])
+        assert not run.returncode,(opened,action,run.stderr[-500:])
         assert (folder/"sibling.md").read_text()=="Sibling"
