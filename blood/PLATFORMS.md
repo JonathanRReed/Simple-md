@@ -189,8 +189,11 @@ skips hidden directories and links.
 
 A command without a window, such as `export`, waits for the drive as long
 as it takes. A note named on the command line does too, before the window
-opens. A reading page on a network drive doesn't notice what another
-computer writes until the note is opened, edited or saved again.
+opens. No drive of another computer tells the app what is written there,
+so the app looks itself at the notes on the screen: every 4 s, at once when
+the window comes to the front, and up to 30 s apart when the drive doesn't
+answer. The look never downloads a note that is still in the cloud. On an
+ordinary disk nothing is asked. Windows can't open notes on a share yet.
 
 During a save these names exist beside a note: `simplemd-conflict-*` (the
 new text, for a few milliseconds), `simplemd-old-*` (the old text, only
