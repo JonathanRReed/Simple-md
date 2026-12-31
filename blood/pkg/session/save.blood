@@ -16,6 +16,8 @@ struct Destination {
     blocked: Option<store.Problem> = .None
     /// The number of the Save As that failed.
     refused: u64 = 0
+    /// `failure` only repeats `blocked`. The note itself has no trouble.
+    alone: bool = false
     sent: u64 = 0
     confirmed: u64 = 0
 }
@@ -98,7 +100,13 @@ pub fn Session.allow_autosave(mut s: Session) {
 }
 
 @derive(Copy, Eq)
-pub enum FileAction { Save, Duplicate, Move }
+pub enum FileAction {
+    Save
+    Duplicate
+    Move
+    /// A Save As that a later one went past. Its file is made, and the window stays with the later one.
+    Older
+}
 
 pub struct Request {
     pub path: str
@@ -232,8 +240,12 @@ priv fn Session.leave_behind(mut s: Session, target: str) {
         let moves = r.ask.action == .Move
         if r.passed && (moves || s.for_note(r.ask) || (r.ask.action == .Save && r.ask.path == target)) {
             r.close()
-            if moves { s.hear(.NotMoved) }
-        } else { s.requests.push_linear(move r) }
+            if moves { s.hear(.Move,.NotMoved) }
+        } else {
+            // The window has the place that was chosen last. The older one still gets its file.
+            if r.passed && r.ask.action == .Save { r.ask.action = .Older }
+            s.requests.push_linear(move r)
+        }
     }
 }
 
@@ -241,7 +253,9 @@ priv fn Session.leave_behind(mut s: Session, target: str) {
 fn queued(mut s: Session, w: Workers, now: u64) {
     if s.busy() { return }
     while move s.next_waiting() is .Some(next) {
-        let Waiting { ask, shot } = move next
+        let Waiting { ask, shot, passed } = move next
+        // The later Save As failed, so the note gets the place of this one. That failure is still told.
+        if passed && ask.action == .Save && s.destination.blocked is .Some(e) { s.hear(.Save,e) }
         if s.take_up(w, now, move ask, move shot) { return }
     }
     if s.saved() { s.owed = .None }
@@ -263,7 +277,7 @@ priv fn Session.take_up(mut s: Session, w: Workers, now: u64, move ask: Request,
             }
         }
         if s.owed is .None && s.start(w,now,move ask,.None) { return true }
-        s.hear(.NotMoved)
+        s.hear(.Move,.NotMoved)
         return false
     }
     if !s.for_note(ask) {
@@ -293,11 +307,47 @@ priv fn Session.take_up(mut s: Session, w: Workers, now: u64, move ask: Request,
 // ---- Messages. `failure` is what keeps the page out of its file. `news` is about copies, moves and second
 // ---- files: it stays until the user has read it, and nothing else waits for it.
 
+/// What became of a copy, a move or another place. With `made` it is there, and the user should know of it.
+@derive(Eq)
+struct News { action: FileAction, why: store.Problem, made: str = "" }
+
+/// The name of a second file stays until the next command.
+fn News.stays(n: News) -> bool { n.made != "" || kept_beside(n.why) }
+
+fn News.told(n: News) -> str { if n.made != "" { "An earlier Save As also made a file: ${file_name(n.made)}" } else { failed(n.action,n.why) } }
+
+/// Says by itself what did not happen, and why.
+priv fn failed(action: FileAction, e: store.Problem) -> str {
+    if kept_beside(e) || e == .NotMoved || (action == .Save && e == .Cancelled) { return reason(e) }
+    if action == .Duplicate {
+        if e == .Cancelled { return "Stopped waiting. Check whether the copy is there." }
+        if e is .Conflict(p) { return "The copy was made, but it could not be checked: ${file_name(p)}" }
+    }
+    let what = match action {
+        .Save => "Save As did not work"
+        .Older => "An earlier Save As did not work"
+        .Duplicate => "The copy was not made"
+        .Move => "The note was not moved"
+    }
+    let why = match e {
+        .Missing => "the file or folder is not there"
+        .Conflict(_) => "the file changed in the meantime"
+        .Cancelled => "you stopped waiting"
+        .CrossDevice => "that only works on the same disk"
+        .InvalidPath => "the name is too long or the folder cannot be used"
+        .NotEncrypted => "Windows could not encrypt it"
+        .Io | .Sequence | .Corrupt | .DraftLimit | .NotSaved | .NotMoved => "the disk reported an error"
+        _ => { let all = reason(e); let end = all.find(". ") ?? all.len()-1; "${all[0..1].lower()}${all[1..end]}" }
+    }
+    "$what: $why."
+}
+
 /// The name of a second file comes first.
-fn Session.hear(mut s: Session, e: store.Problem) {
+fn Session.hear(mut s: Session, action: FileAction, e: store.Problem, made: str = "") {
     s.unread = true
-    if s.news.contains(e) { return }
-    if kept_beside(e) { let _ = try s.news.insert(0,e.clone()) } else { s.news.push(e.clone()) }
+    let n = News { action, why: e.clone(), made: made.clone() }
+    if s.news.contains(n) { return }
+    if n.stays() { let _ = try s.news.insert(0,move n) } else { s.news.push(move n) }
 }
 
 /// A new message stays for eight seconds at least.
@@ -311,8 +361,8 @@ priv fn Session.date_news(mut s: Session, now: u64) {
 fn Session.read_news(mut s: Session, now: u64) {
     s.date_news(now)
     if now < s.news_until { return }
-    let left: Vec<store.Problem> = []
-    for e in s.news { if kept_beside(e) { left.push(e.clone()) } }
+    let left: Vec<News> = []
+    for n in s.news { if n.stays() { left.push(n.clone()) } }
     s.news = move left
 }
 
@@ -322,7 +372,7 @@ pub fn Session.heard(mut s: Session) { s.news.clear() }
 /// The first thing that needs the user, if any.
 pub fn Session.problem(s: Session) -> Option<store.Problem> {
     if s.failure is .Some(e) { return .Some(e.clone()) }
-    if s.news.is_empty() { .None } else { .Some(s.news[0].clone()) }
+    if s.news.is_empty() { .None } else { .Some(s.news[0].why.clone()) }
 }
 
 /// Everything that is open, in one line.
@@ -334,33 +384,50 @@ pub fn Session.told(s: Session) -> str {
 /// Only what keeps the page out of its file.
 pub fn Session.own_told(s: Session) -> str {
     let all: Vec<str> = []
-    if s.failure is .Some(e) { all.push(reason(e)) }
-    if s.destination.blocked is .Some(e) { if !all.contains(reason(e)) { all.push(reason(e)) } }
+    // Without a place of its own the note waits for its first one, and that is simply not saved.
+    let place = if s.destination.blocked is .Some(e) { if s.path == "" { reason(e) } else { failed(.Save,e) } } else { "" }
+    if s.failure is .Some(e) { if place == "" || !(s.destination.alone && s.destination.blocked == .Some(e.clone())) { all.push(reason(e)) } }
+    if place != "" && !all.contains(place) { all.push(place) }
     std.text.join(all," ")
 }
 
 /// Only about copies, moves and second files.
-pub fn Session.news_told(s: Session) -> str { std.text.join([reason(e) for e in s.news]," ") }
+pub fn Session.news_told(s: Session) -> str { std.text.join([n.told() for n in s.news]," ") }
 
 /// What was in the way of the note is over. A Save As that failed still is not done.
 fn Session.clear_failure(mut s: Session) {
     s.failure = s.destination.blocked.clone()
+    s.destination.alone = s.failure is .Some(_)
     s.save_retry = .None
+}
+
+/// Something keeps the page out of the note's own file.
+fn Session.trouble(mut s: Session, move e: store.Problem) {
+    s.failure = .Some(move e)
+    s.destination.alone = false
+}
+
+/// Save As failed for its own place. What was in the way of the note still is.
+priv fn Session.place_failed(mut s: Session, e: store.Problem) {
+    if s.failure is .Some(_) && !s.destination.alone { return }
+    s.failure = .Some(e.clone())
+    s.destination.alone = true
 }
 
 /// A page that was asked for will not get into the file by itself any more.
 fn Session.not_saved(mut s: Session, why: store.Problem, now: u64) {
     if s.owed is .None { s.owed = .Some(std.u64.MAX) }
     s.drop_move()
-    if s.failure is .None { s.failure = .Some(why.clone()); s.retry_later(now) }
+    if s.failure is .None { s.trouble(why.clone()); s.retry_later(now) }
 }
 
 /// The save that a move waited for did not come. That message is about the save, so the move gets its own.
-fn Session.drop_move(mut s: Session) { if std.mem.replace(mut s.moving,.None) is .Some(_) { s.hear(.NotMoved) } }
+fn Session.drop_move(mut s: Session) { if std.mem.replace(mut s.moving,.None) is .Some(_) { s.hear(.Move,.NotMoved) } }
 
-/// The note is in its file, or the user decided. The move that waited for that comes next.
+/// The note is in its file, or the user decided. The move that waited for that comes next. A Save As that
+/// went past a hung job and still runs was chosen after it.
 priv fn Session.go_on(mut s: Session) {
-    if std.mem.replace(mut s.moving,.None) is .Some(ask) { s.requests.push_linear(Waiting { ask }) }
+    if std.mem.replace(mut s.moving,.None) is .Some(ask) { s.requests.push_linear(Waiting { ask, passed: s.alternate is .Some(_) }); s.last_first() }
 }
 
 /// The user's decision was the last thing that a move waited for.
@@ -382,6 +449,11 @@ fn Session.keep_word(mut s: Session, now: u64, was: Option<store.Problem>) {
     }
     s.again += 1
     s.requests.push_linear(Waiting { ask: Request { path: "" }, shot: .Some(s.doc.snapshot()) })
+    s.last_first()
+}
+
+/// It was asked for before the others that wait.
+priv fn Session.last_first(mut s: Session) {
     for i in 1..s.requests.len() { s.requests.swap(s.requests.len()-1-i, s.requests.len()-i) }
 }
 
@@ -498,7 +570,7 @@ fn enqueue(mut s: Session, w: Workers, move job: Write) -> bool {
             shot.close()
             s.base = move base
             if !earlier.is_empty() { s.earlier = move earlier }
-            s.failure = .Some(.Io)
+            s.trouble(.Io)
             false
         }
     }
@@ -556,8 +628,10 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
     let replaced: Option<store.File> = .None
     let error: Option<store.Problem> = .None
     let moved_unsynced = false
+    // Another program wrote the same text just before. Then the file has this page, and the save is done.
+    let same = false
     match move result {
-        .Ok(file) => if action == .Duplicate { duplicate = file.path.clone() } else {
+        .Ok(file) => if action == .Duplicate || action == .Older { duplicate = file.path.clone() } else {
             let old = std.mem.replace(mut base,.Some(move file))
             if named && action == .Save { prior = move old } else if action == .Save { replaced = move old }
         }
@@ -590,10 +664,12 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
                 replaced = .Some(old.clone())
                 // It is this file from now on, also while the old one still lies beside it.
                 let id = old.id.clone()
-                if e is .Conflict(_) { if (try store.open(old.path)) is .Ok(now) { if now.resolved == old.resolved { id = now.id.clone() } } }
+                if e is .Conflict(p) { if (try store.open(old.path)) is .Ok(now) { if now.resolved == old.resolved { id = now.id.clone(); same = p == old.path && now.bytes == text } } }
                 base = .Some(store.File { path: old.path.clone(), resolved: old.resolved.clone(), id: move id, bytes: move text, same_name: old.same_name })
             }
-            error = .Some(move e)
+            // Only the answer got lost, or a last check failed. The copy is there.
+            if action == .Duplicate && e != .Occupied { if (try store.open(target)) is .Ok(f) { if holds(f, shot) { e = .Conflict(target.clone()) } } }
+            if !same { error = .Some(move e) }
         }
     }
     Receipt { ticket, named, action, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, replaced: move replaced, notice: move notice, error: move error, moved_unsynced, target }
@@ -641,22 +717,24 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     if w.key() != s.doc.source() || (idle && (wait || s.late == 0)) { return false }
     let started = s.started ?? 0
     let r = if wait {
-        w.done.recv() catch { std.sync.ChannelClosed => { s.failure = .Some(.Io); s.started = .None; return false } }
+        w.done.recv() catch { std.sync.ChannelClosed => { s.trouble(.Io); s.started = .None; return false } }
     } else {
         let .Ok(item) = w.done.try_recv() else { return false }
         move item
     }
-    if r.source != s.doc.source() { s.failure = .Some(.Sequence); return false }
+    if r.source != s.doc.source() { s.trouble(.Sequence); return false }
     if r.ticket < s.ticket {
         // A Save As went past this one. The note has nothing to do with it any more, but a copy or a
         // move that failed is told, and so is a second file.
         s.late = s.late.saturating_sub(1)
-        if r.error is .Some(e) { if kept_beside(e) || r.action != .Save { s.hear(e) } }
+        let place = r.named && r.action == .Save
+        if r.error is .Some(e) { if kept_beside(e) || r.action != .Save || (place && e != .Cancelled) { s.hear(if place { .Older } else { r.action },e) } }
+        else if place && r.target != s.path { s.hear(.Older,.Conflict(r.target.clone()),r.target) }
         return true
     }
     let stopped = std.sync.Shared.with_mutex(w.stop) { mut last => r.ticket <= last }
     // After Stop Waiting the app shows what the disk had done by then: the new name, or the second file.
-    let there = if r.error is .Some(e) { kept_beside(e) } else { r.action == .Move }
+    let there = if r.error is .Some(e) { kept_beside(e) } else { r.action == .Move || r.action == .Older }
     if stopped && !there {
         if r.error is .None {
             // The disk already has this text. Under a new name it is not this document's
@@ -672,7 +750,7 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     if r.ticket > s.ticket {
         s.alternate = .None
         if r.error is .Some(e) {
-            if s.failure is .None { s.failure = .Some(e.clone()) }
+            s.place_failed(e)
             if s.started is .None { queued(mut s,w,started) }
             return true
         }
@@ -699,27 +777,27 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
             s.missing = false
             s.incoming = .None
             s.moved_unsynced = true
-            s.failure = .Some(move e)
+            s.trouble(move e)
         } else if action != .Save {
             // The note may have changed or gone. A look tells more than this message.
             if action == .Move { s.recheck = true }
-            s.hear(e)
+            s.hear(action,e)
         } else if named && target == s.path && s.base is .Some(_) {
             // Recreate, and a file is there again. The look at it goes on from here.
-            s.failure = .Some(move e)
+            s.trouble(move e)
             s.recheck = true
         } else if named {
-            // It failed for its own place. What was in the way of the note still is.
-            if s.failure is .None { s.failure = .Some(move e) }
+            s.place_failed(e)
         } else {
             if reached { s.owed = .None }
             if e == .Missing { s.missing = true }
             if e != .Busy && !(e is .Conflict(_)) { s.drop_move() }
             // What the note has now is for the next look to find out.
-            s.failure = .Some(if kept_beside(e) { .Conflict(s.path.clone()) } else { e.clone() })
-            if kept_beside(e) { s.hear(e) }
+            s.trouble(if kept_beside(e) { .Conflict(s.path.clone()) } else { e.clone() })
+            if kept_beside(e) { s.hear(.Save,e) }
         }
     } else if action == .Duplicate { s.duplicate = duplicate }
+    else if action == .Older { s.hear(.Older,.Conflict(target.clone()),target) }
     else {
         // A move takes no words along. The page can have newer ones by now.
         if action == .Save { s.doc.mark_saved(state); s.owed = .None }
@@ -734,13 +812,20 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         if s.rescued { s.rescued = false; s.behind = .None; s.record_path() }
         if s.base is .Some(f) { s.path = f.path.clone() }
         // Recreate ends the message of an older Save As, as any save under a chosen name does.
-        if named && action == .Save && s.destination.ticket == 0 && ticket > s.destination.refused { s.destination.blocked = .None; s.destination.target = "" }
+        // If it failed after this one was chosen, the note has this place now, and the failure is still told.
+        if named && action == .Save && s.destination.ticket == 0 {
+            if s.destination.blocked is .Some(e) { if ticket < s.destination.refused { s.hear(.Save,e) } }
+            s.destination.blocked = .None
+            s.destination.target = ""
+        }
         s.clear_failure()
         if named && action == .Save {
             s.settled()
             // A move was to take the old file along. That one was left behind.
             if s.path != old_path { s.drop_move() }
         }
+        // An older move that still waits would take the note away from the place that was chosen last.
+        if action == .Move { s.drop_move() }
         if s.owed is .None { s.go_on() }
     }
     s.offer()

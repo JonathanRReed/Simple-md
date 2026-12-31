@@ -65,12 +65,12 @@ priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str,
         match how {
             .Autosave => {
                 // After Stop Waiting the user decides.
-                if t.auto && s.allowed && !s.saved() && s.failure != .Some(.Cancelled) { return ("autosave is on and never saves the page: ${if s.news.len() > 0 && kept_beside(s.news[0]) { "a second version" } else { s.told() }}", said) }
+                if t.auto && s.allowed && !s.saved() && s.failure != .Some(.Cancelled) { return ("autosave is on and never saves the page: ${if s.news.len() > 0 && s.news[0].stays() { "a second version" } else { s.told() }}", said) }
                 if t.auto && s.wait_ms(now) == 0 { return ("the window never sleeps", said) }
             }
             .Press => {
                 for _ in 0u32..3 { let _ = s.save(w, now, ""); reader_turns(mut s, w, mut now, t.auto, 20)? }
-                if s.told() != "" { return ("the message stays after three times Command S: ${if s.news.len() > 0 && kept_beside(s.news[0]) { "a second version" } else { s.told() }}", said) }
+                if s.told() != "" { return ("the message stays after three times Command S: ${if s.news.len() > 0 && s.news[0].stays() { "a second version" } else { s.told() }}", said) }
                 if !s.saved() { return ("Command S three times and the page is not saved", said) }
             }
             .Read => {
@@ -273,7 +273,7 @@ priv fn reader_broken(c: Case) -> (str, str) fails { store.Problem } {
         if !c.forever {
             for p in beside { if !s.told().contains(file_name(p)) { return ("a file beside the note is not named", said) } }
         }
-        let named = s.news.clone()
+        let named = [n.why.clone() for n in s.news]
         if s.failure is .Some(e) { named.push(e.clone()) }
         for e in named { if e is .Conflict(p) { if kept_beside(e) && !beside.contains(p) { return ("the message names a file that is not there", said) } } }
         if c.replace { return ("", "") }
@@ -673,6 +673,14 @@ test "save reader: a note whose words are all saved can close after the message 
                 std.sys.Stdio.eprintln("swaps $swaps: saved ${s.saved()}, told [${s.told()}]")
                 assert s.saved() && s.ready_to_close(w, now)
             }
+        }
+    }
+}
+
+test "save reader: a save that finds its own text already in the file is done, and autosave goes on" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            assert later([.Autosave, .Type, .Move, .Undo, .Save, .Answer, .OldText, .Type], swaps, "$START", .Autosave)?.0 == ""
         }
     }
 }

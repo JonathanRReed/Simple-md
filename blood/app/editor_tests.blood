@@ -79,7 +79,7 @@ test "Command S to retry stands behind the note's own trouble, and a refused cop
         w.finish()
         w.save_files()
         let _ = s.poll(w,2,false)
-        let copy = session.reason(.Occupied)
+        let copy = "The copy was not made: that name is taken."
         assert status(s,w,3) == copy
         s.failure = .Some(.Full)
         assert status(s,w,3) == "${session.reason(.Full)}  ${shortcut_label("⌘S")} to retry.  $copy"

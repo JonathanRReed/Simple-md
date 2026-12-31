@@ -342,6 +342,10 @@ struct Truth {
     mine: Vec<str> = []
     theirs: Vec<str> = []
     asks: Vec<Ask> = []
+    /// Every file the user chose for the note, in that order.
+    choices: Vec<str> = []
+    /// Which of them the window has.
+    at_choice: u64 = 0
     /// Pages the user asked to save, by their own words.
     pages: Vec<str> = []
     auto: bool = false
@@ -407,8 +411,9 @@ priv fn Session.waits_for(s: Session, path: str) -> bool {
 priv fn told_about(s: Session, wish: Wish) -> bool {
     match wish {
         .Save => s.failure is .Some(_) || s.incoming is .Some(_) || s.missing
-        .As => s.failed_destination()
-        .Copy | .Move => !s.news.is_empty() || s.moved_unsynced
+        // One that was chosen before another can fail later. Then the news tell it.
+        .As => { for n in s.news { if n.action == .Save || n.action == .Older { return true } }; s.failed_destination() }
+        .Copy | .Move => { for n in s.news { if n.action == if wish == .Move { FileAction.Move } else { FileAction.Duplicate } { return true } }; s.moved_unsynced }
     }
 }
 
@@ -584,6 +589,9 @@ fn Truth.read(mut t: Truth, mut s: Session, w: Workers) {
         s.record_path()
         let moved = for a in t.asks { if a.wish == .Move && a.path == s.path { break true } } else { false }
         if !moved { t.new_file(s, old_path) }
+        let choice = t.choice(s.path)
+        if choice < t.at_choice { t.wrong("the window went back to a file that was chosen earlier", "from $old_path to ${s.path}") }
+        t.at_choice = choice
     }
     let took = false
     while t.looks > 0 && s.checking {
@@ -605,6 +613,14 @@ fn Truth.read(mut t: Truth, mut s: Session, w: Workers) {
         }
         t.took_back(s)
     }
+}
+
+/// Which choice brought the window here, by Save As, Move or Recreate. A file can be chosen twice, then it is
+/// the next one in line. The file the note was opened from comes first.
+priv fn Truth.choice(t: Truth, path: str) -> u64 {
+    let at = 0u64
+    for i in 0..t.choices.len() { if t.choices[i] == path { at = i+1; if at > t.at_choice { break } } }
+    at
 }
 
 priv fn Session.earlier_of(s: Session) -> str {
@@ -651,7 +667,8 @@ fn Truth.take(mut t: Truth, mut s: Session, w: Workers, line: std.sync.Channel<W
             if !s.missing { return false }
             t.files += 1
             t.ask_save(s, m)
-            if !s.save(w, t.now, s.path.clone()) { t.forget_saves() }
+            let path = s.path.clone()
+            if s.save(w, t.now, path) { t.choices.push(move path) } else { t.forget_saves() }
         }
         .SaveAs | .SaveAsTaken | .Duplicate | .DuplicateTaken | .Move | .MoveTaken => {
             t.files += 1
@@ -664,6 +681,7 @@ fn Truth.take(mut t: Truth, mut s: Session, w: Workers, line: std.sync.Channel<W
             let old_pages = t.pages.clone()
             if action == .Move && !s.saved() { t.pages.push(std.text.join(page, " ")) }
             if s.request(w, t.now, Request { path: path.clone(), action }) {
+                if action != .Duplicate { t.choices.push(path.clone()) }
                 if s.alternate is .Some(_) { t.passed.append_move(t.out.clone()); t.passed.append_move(t.done.clone()) }
                 t.asks.push(Ask { wish: if action == .Save { .As } else if action == .Duplicate { .Copy } else { .Move }, path, page: std.text.join(page, " "), with: move page })
             } else { t.pages = move old_pages }
@@ -938,7 +956,7 @@ fn Truth.picture(t: Truth, s: Session, w: Workers, m: std.sync.Shared<std.sync.M
     for x in s.taken { p.push("t${t.mark(x)}") }
     for x in s.robbed { p.push("r${t.mark(x)}") }
     p.push(if s.failure is .Some(e) { if e is .Conflict(f) { if beside(f) { "beside" } else { reason(e) } } else { reason(e) } } else { "" })
-    p.push("|${if s.owed is .Some(x) { t.mark(x) } else { "" }}|${waits_to_move(s)}|${std.text.join([if kept_beside(e) { "beside" } else { reason(e) } for e in s.news], "+")}${s.late}${s.auto}${t.now < s.news_until}|${s.destination.target}${s.failed_destination()}${s.destination.ticket == s.ticket}|")
+    p.push("|${if s.owed is .Some(x) { t.mark(x) } else { "" }}|${waits_to_move(s)}|${std.text.join([if kept_beside(n.why) { "beside" } else { n.told() } for n in s.news], "+")}${s.late}${s.auto}${t.now < s.news_until}|${s.destination.target}${s.failed_destination()}${s.destination.ticket == s.ticket}|")
     let stopped = std.sync.Shared.with_mutex(w.stop) { mut last => last }
     for n in t.numbers { p.push("n${n == s.ticket}${n < s.ticket}${n == s.check}${n <= stopped}") }
     for i in 0..s.requests.len() {
@@ -1516,5 +1534,12 @@ test "save table fault 15: Undo past another program's text and Redo forget the 
 test "save table fault 16: Undo of a Revert takes another program's words out of a file that came back" {
     provide { std.sys.Host } {
         assert both([[.SamePlace, .Look, .Answer, .Undo, .Remove, .Theirs, .Type, .Back, .Revert, .Undo]])?
+    }
+}
+
+test "save table: of two moves the note keeps the place that was chosen last" {
+    provide { std.sys.Host } {
+        assert both([[.Type, .Move, .Undo, .Save, .Move, .Lock], [.Type, .Elsewhere, .Move, .Answer, .Revert, .Move],
+            [.Type, .SaveAs, .Type, .Move, .Undo, .Move, .Save, .BlowOld], [.Look, .SaveAs, .Remove, .Answer, .Recreate]])?
     }
 }

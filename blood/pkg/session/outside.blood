@@ -385,7 +385,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         .Err(e) => {
             if e == .Missing { s.missing = true }
             if !s.failed_destination() {
-                s.failure = .Some(e.clone())
+                s.trouble(e.clone())
                 s.save_retry = .None
                 if e == .Busy || e == .Io { s.retry_later(now) }
                 if e != .Busy { s.drop_move() }
@@ -508,7 +508,7 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
                 // Saved again under its name, the file can still get this text back.
                 if std.mem.replace(mut s.incoming, .None) is .Some(gone) { s.remember(move gone, true) }
                 s.missing = true
-                s.failure = .Some(.Missing)
+                s.trouble(.Missing)
             }
             fail e
         } }

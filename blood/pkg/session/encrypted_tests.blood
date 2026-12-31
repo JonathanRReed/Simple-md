@@ -355,7 +355,7 @@ test "Save As and Duplicate make no plain file from an encrypted note" {
             refuse(state,true)
             assert s.request(w,20,Request { path: "$root/stick.md", action: .Duplicate })
             turns(mut s,w,21)?
-            assert s.news == [store.Problem.NotEncrypted] && s.failure is .None && (try store.open("$root/stick.md")) is .Err(.Missing)
+            assert s.news == [News { action: .Duplicate, why: .NotEncrypted }] && s.failure is .None && (try store.open("$root/stick.md")) is .Err(.Missing)
             assert s.request(w,30,Request { path: other.clone(), approved: .Some(store.open(other)?) })
             turns(mut s,w,31)?
             assert s.failure == .Some(.NotEncrypted) && std.sys.Fs.read_text(other)? == "theirs"

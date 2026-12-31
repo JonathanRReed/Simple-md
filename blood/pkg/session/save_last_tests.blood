@@ -137,7 +137,7 @@ test "save last: with autosave on the message of a failed Duplicate goes while t
             defer s.close()
             std.sync.Shared.with_mutex(m) { mut d => d.fresh("/a/taken.md", "other\n") }
             assert s.request(w, 1, Request { path: "/a/taken.md", action: .Duplicate }) && last_answer(mut s, w, 2, true)
-            assert s.told() == reason(.Occupied)
+            assert s.told() == "The copy was not made: that name is taken."
             let until = 0u64
             let now = 2u64
             let key = 100u64
@@ -193,7 +193,7 @@ test "save last: that a note was not moved stays long enough to be read, also wh
 test "save last: another program's change does not end a message that nobody has read" {
     provide { std.sys.Host } {
         for swaps in [true, false] {
-            assert last_line([(.DuplicateTaken, 0), (.Answer, 0), (.Elsewhere, 20_000), (.Look, 0), (.Answer, 0)], swaps)? == reason(.Occupied)
+            assert last_line([(.DuplicateTaken, 0), (.Answer, 0), (.Elsewhere, 20_000), (.Look, 0), (.Answer, 0)], swaps)? == "The copy was not made: that name is taken."
         }
     }
 }
@@ -403,6 +403,122 @@ test "save last: a save under the old name that waited behind a Move never write
                 assert !all.contains("m2") && s.failure == .Some(.NotSaved)
             }
         }
+    }
+}
+
+/// Two Save As, X and then Y, which goes past what hangs. The window keeps the later one that works.
+priv fn last_two(swaps: bool, x_hangs: bool, x_first: bool, x_taken: bool, y_taken: bool) -> (str, str) fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    provide { RamDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = last_note(m, w)?
+        defer s.close()
+        std.sync.Shared.with_mutex(m) { mut d => if x_taken { d.fresh("/a/x.md", "other\n") }; if y_taken { d.fresh("/a/y.md", "other\n") } }
+        // Either X hangs itself, or it waits behind a copy that hangs.
+        if !x_hangs { assert s.request(w, 1, Request { path: "/a/copy.md", action: .Duplicate }) }
+        last_type(mut s, "m1", 2)?
+        assert s.request(w, 3, Request { path: "/a/x.md" })
+        last_type(mut s, "m2", 4)?
+        assert s.request(w, 5000, Request { path: "/a/y.md" }) && s.alternate is .Some(_)
+        if !x_first {
+            let line = std.sync.Channel.new<Write>(0)
+            defer std.sync.Channel.close_drain(move line) { move job => job.close() }
+            while w.jobs.try_recv() is .Ok(job) { queue_up(line, move job) }
+            window_work(w, line, m, true)
+            let _ = s.poll(w, 5001, false)
+            for _ in 0u32..4 { window_work(w, line, m, false); let _ = s.poll(w, 5002, false) }
+        }
+        for _ in 0u32..9 { let _ = last_answer(mut s, w, 5003, false) }
+        let right = disk_text(m, "/a/x.md") == .Some(if x_taken { "other\n" } else { "m1 $START" }) && disk_text(m, "/a/y.md") == .Some(if y_taken { "other\n" } else { "m2 m1 $START" })
+        if !right || s.saved() == y_taken { return ("${s.path} saved ${s.saved()} files ${folder(m)} page [${shows(s)}]".replace("\n", "/"), s.told()) }
+        assert disk_text(m, NOTE) == .Some("$START")
+        assert x_hangs || disk_text(m, "/a/copy.md") == .Some("$START")
+        let line = s.told()
+        // It is told once: it stays while the user types on, and the next command ends it.
+        last_type(mut s, "m3", 90_000)?
+        if line.contains("also made") { assert s.told().contains("also made"); assert s.save(w, 90_001, "") && s.told() == "" }
+        (s.path.clone(), line)
+    }
+}
+
+test "save last: of two Save As the window keeps the later one that works, and the other one is told" {
+    provide { std.sys.Host } {
+        let bad = 0u64
+        for swaps in [true, false] { for x_hangs in [true, false] { for x_first in [true, false] {
+            // Whoever hangs can still answer first.
+            for (x_taken, y_taken) in [(false, false), (false, true), (true, false)] {
+                let (path, line) = last_two(swaps, x_hangs, x_first, x_taken, y_taken)?
+                let place = if y_taken { "/a/x.md" } else { "/a/y.md" }
+                // Did X answer before Y, it was the note's place for a moment, as with any two in a row.
+                let in_order = x_hangs && x_first
+                let want = if y_taken { "Save As did not work: that name is taken." }
+                    else if x_taken { if in_order { "" } else { "An earlier Save As did not work: that name is taken." } }
+                    else if in_order { "" } else { "An earlier Save As also made a file: x.md" }
+                if path != place || line != want { bad += 1; std.sys.Stdio.eprintln("hangs $x_hangs first $x_first taken $x_taken $y_taken: $path [$line] and not $place [$want]") }
+            }
+        } } }
+        assert bad == 0
+    }
+}
+
+test "save last: what is told about a copy, a move or another place makes sense by itself" {
+    let all: [store.Problem; 16] = [.Missing, .ReadOnly, .Full, .Occupied, .Unsupported, .CrossDevice, .Cancelled, .Busy, .NotRegular,
+        .TooLarge, .InvalidPath, .Encoding, .NotEncrypted, .Network, .Silent, .Io]
+    for action in [FileAction.Save, .Duplicate, .Move, .Older] {
+        for e in all {
+            let line = failed(action, e)
+            assert line.ends_with(".") && !line.contains("Use Save As") && !line.contains("..") && line.len() < 110
+            if e != .Cancelled { assert line.contains(": ") }
+        }
+    }
+    assert failed(.Duplicate, .Occupied) == "The copy was not made: that name is taken."
+    assert failed(.Move, .Full) == "The note was not moved: the disk is full."
+    assert failed(.Save, .ReadOnly) == "Save As did not work: the file or folder is read-only."
+    assert failed(.Move, .NotMoved) == "The note was not moved."
+}
+
+test "save last: a failed Save As never pushes the note's own trouble off the line, and stands there once" {
+    provide { std.sys.Host } {
+        let place = failed(.Save, .Occupied)
+        for swaps in [true, false] {
+            // The first Command S works, so that there was peace before the trouble.
+            let own = last_line([(.Type, 0), (.Save, 0), (.Answer, 0), (.ReadOnly, 0), (.Type, 0), (.Save, 0), (.Answer, 0), (.SaveAsTaken, 0), (.Answer, 0)], swaps)?
+            assert own == "${reason(.ReadOnly)} $place"
+            assert last_line([(.Type, 0), (.SaveAsTaken, 0), (.Answer, 0), (.SaveAsTaken, 0), (.Answer, 0)], swaps)? == place
+        }
+    }
+}
+
+test "save last: a copy that is there is never told as not made" {
+    provide { std.sys.Host } {
+        let checked = 0u32
+        for swaps in [true, false] { for after in [true, false] { for forever in [true, false] { for at in 1u64..=16 {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            let b = std.sync.Shared.new_mutex(Break { at, after, forever })
+            defer std.sync.Shared.release_mutex(move b)
+            provide { RamDisk(m) } { provide { Broken(b) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                assert s.request(w, 1, Request { path: "/a/copy.md", action: .Duplicate })
+                let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+                std.sync.Shared.with_mutex(b) { mut d => d.on = true }
+                let receipt = write(move job)
+                std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+                assert w.done.try_send(move receipt) is .Ok(_)
+                let _ = s.poll(w, 2, false)
+                let there = disk_text(m, "/a/copy.md") == .Some("$START")
+                if there && s.told() != "" { checked += 1 }
+                // A disk that is dead from then on can't tell what is there.
+                if there && !forever && s.told().contains("not made") { std.sys.Stdio.eprintln("step $at after $after: ${s.told()}"); assert false }
+                if !there { assert s.told().contains("not made") }
+            } }
+        } } } }
+        assert checked > 0
     }
 }
 

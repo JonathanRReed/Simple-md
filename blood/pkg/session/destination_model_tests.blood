@@ -101,12 +101,23 @@ priv struct Expected {
     blocked: bool = false
     /// The last save of the note itself did not come.
     own: bool = false
-    /// The last copy failed.
+    /// The last copy failed, and the message about it is still there.
     copy: bool = false
+    /// Since when the message stands there. The window shows it at its next turn, or at the next key.
+    shown: Option<u64> = .None
     conflict: bool = false
 }
 
 priv fn Expected.failed(e: Expected) -> bool { e.blocked || e.own || e.copy }
+
+/// The user types. A message that stood there for eight seconds has been read, a newer one stays.
+priv fn Expected.typed(mut e: Expected, now: u64) -> bool {
+    if !e.copy { return false }
+    let since = e.shown ?? now
+    e.shown = .Some(since)
+    e.copy = now-since < 8000
+    !e.copy
+}
 
 priv fn Expected.put(mut e: Expected, path: str, value: str) {
     for i in 0..e.files.len() {
@@ -141,7 +152,7 @@ priv fn checkpoint(mut s: Session, w: Workers) needs { store.Disk } fails { stor
     let _ = s.journal(w,0)
 }
 
-priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, mut counts: Vec<u64>)
+priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, mut counts: Vec<u64>, mut news: Vec<u64>)
     needs { store.Disk } fails { store.Problem, text.Refused } {
     let e = Expected { files:[("/0","initial")] }
     std.sync.Shared.with_mutex(m) { mut d =>
@@ -153,25 +164,29 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
     let s = open("/log",.Some(store.open(e.path)?),false,w)?
     defer s.close()
     let pending: Option<ExpectedWrite> = .None
+    let now = 0u64
+    // Shorter and longer than the eight seconds a message stays, and right at their edges.
+    let waits: [u64; 8] = [1, 1, 50, 3000, 4999, 7999, 8000, 9000]
     for i in 1u64..=50 {
         rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
         let op = (rng >> 32) % 17
+        now += waits[(rng >> 40) % 8]
         if op == 11 { continue }
         if i == 50 { op = 8 }
         if pending is .Some(_) && op >= 3 && op != 7 { op = 8 }
         if op <= 2 {
             e.value = "v$i"
             s.place.selection = text.Selection { anchor:0,head:s.text().len() }
-            let _ = s.insert(e.value,.Other,i)?
-            // Typing on ends the message about a copy once its time is over. Here that time is nothing.
-            e.copy = false
+            let _ = s.insert(e.value,.Other,now)?
+            let had = e.copy
+            if e.typed(now) { news[0] += 1 } else if had { news[1] += 1 }
         } else if op <= 5 {
             let copy = op == 5
             let named = op != 3
             let path = if named { "/$i" } else { e.path.clone() }
             if !named && (e.blocked || e.conflict || e.value == e.saved) { continue }
             let failed = (rng & 3) == 1
-            assert s.request(w,i,Request { action:if copy { .Duplicate } else { .Save }, path:if named { path.clone() } else { "" } })
+            assert s.request(w,now,Request { action:if copy { .Duplicate } else { .Save }, path:if named { path.clone() } else { "" } })
             let .Ok(job) = w.jobs.try_recv() else { assert false; return }
             std.sync.Shared.with_mutex(m) { mut d => d.full = failed }
             assert w.done.send(write(move job)) is .Ok(_)
@@ -183,7 +198,7 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             pending = .Some(ExpectedWrite { name:path, value:e.value.clone(), failed, copy })
             if failed { counts[11] += 1 }
         } else if op == 6 {
-            if e.conflict { let _ = s.choose(true,i)? } else { let _ = s.revert(i)? }
+            if e.conflict { let _ = s.choose(true,now)? } else { let _ = s.revert(now)? }
             for f in e.files { if f.0 == e.path { e.value = f.1.clone() } }
             e.saved = e.value.clone()
             e.conflict = false
@@ -191,14 +206,14 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             e.copy = false
             e.blocked = false
         } else if op == 7 {
-            if pending is .Some(_) || e.failed() || e.conflict { assert !s.ready_to_close(w,i) }
-            else if e.saved == e.value { assert s.ready_to_close(w,i) }
+            if pending is .Some(_) || e.failed() || e.conflict { assert !s.ready_to_close(w,now) }
+            else if e.saved == e.value { assert s.ready_to_close(w,now) }
             else { continue }
         } else if op == 8 {
             let .Some(job) = std.mem.take(mut pending) else { continue }
             assert s.receive(w,true)
             if job.failed {
-                if job.copy { e.copy = true } else if job.name != e.path { e.blocked = true } else { e.own = true }
+                if job.copy { e.copy = true; e.shown = .None } else if job.name != e.path { e.blocked = true } else { e.own = true }
             } else if !job.copy {
                 if e.path != job.name { s.record_path() }
                 e.path = job.name.clone()
@@ -206,6 +221,11 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 e.own = false
                 e.blocked = false
                 e.conflict = false
+            }
+            // Mostly the window has its turn at once. Without one the message stands there from the next key on.
+            if (rng >> 44) % 4 != 0 {
+                let _ = s.poll(w,now,false)
+                if e.copy { e.shown = .Some(now) }
             }
         } else if op == 9 {
             let value = "outside$i"
@@ -216,14 +236,15 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             assert s.check_disk(w)
             let .Ok(job) = w.jobs.try_recv() else { assert false; return }
             assert w.samples.send(inspect(move job)) is .Ok(_)
-            let _ = s.outside(w,i,true)?
+            let _ = s.outside(w,now,true)?
             e.conflict = e.value != e.saved
             if !e.conflict {
                 e.saved = value.clone()
                 e.value = value.clone()
                 e.own = false
-                e.copy = false
             }
+            // A look is no command. The message about a copy stays, also when it brought new text.
+            if e.copy { news[2] += 1 }
         } else if op >= 12 {
             if e.failed() || e.conflict { continue }
             if op == 12 {
@@ -239,34 +260,34 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 assert s.check_disk(w)
                 let .Ok(check) = w.jobs.try_recv() else { assert false; return }
                 assert w.samples.send(inspect(move check)) is .Ok(_)
-                assert (try s.outside(w,i,true)) is .Err(.Missing)
-                assert !s.saved() && !s.ready_to_close(w,i)
-                assert s.save(w,i,e.path)
+                assert (try s.outside(w,now,true)) is .Err(.Missing)
+                assert !s.saved() && !s.ready_to_close(w,now)
+                assert s.save(w,now,e.path)
                 let .Ok(job) = w.jobs.try_recv() else { assert false; return }
                 assert w.done.send(write(move job)) is .Ok(_) && s.receive(w,true)
                 e.put(e.path.clone(),e.value)
                 e.saved = e.value.clone()
             } else if op == 14 {
                 if e.saved == e.value { continue }
-                assert s.save(w,i,"")
+                assert s.save(w,now,"")
                 let .Ok(job) = w.jobs.try_recv() else { assert false; return }
-                let slow = s.state(i+1100) == .Slow && !s.ready_to_close(w,i+1100)
+                let slow = s.state(now+1100) == .Slow && !s.ready_to_close(w,now+1100)
                 let stopped = s.stop_waiting(w)
                 assert w.done.send(write(move job)) is .Ok(_)
                 assert slow && stopped && s.receive(w,true) && s.failure == .Some(.Cancelled)
                 e.own = true
             } else if op == 15 {
                 s.place.selection = text.Selection.caret(s.text().len())
-                let _ = s.insert("a",.Other,i)?
+                let _ = s.insert("a",.Other,now)?
                 std.sync.Shared.with_mutex(m) { mut d => d.limit = true }
                 checkpoint(mut s,w)?
-                let _ = s.insert("b",.Other,i)?
-                assert s.log_error == .Some(.DraftLimit) && !s.ready_to_close(w,i)
+                let _ = s.insert("b",.Other,now)?
+                assert s.log_error == .Some(.DraftLimit) && !s.ready_to_close(w,now)
                 let old = store.recover(s.log)?
                 defer old.close()?
                 assert old.doc.text().bytes(0,999) == std.bytes.of_str(e.value)
                 std.sync.Shared.with_mutex(m) { mut d => d.limit = false }
-                let _ = s.journal(w,100000)
+                let _ = s.journal(w,now+100000)
                 e.value.push("ab")
             } else {
                 if e.saved != e.value { continue }
@@ -275,9 +296,9 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 let tab = open("/log",.Some(store.open(e.path)?),false,other)?
                 defer tab.close()
                 tab.place.selection = text.Selection { anchor:0,head:tab.text().len() }
-                let _ = tab.insert("tab$i",.Other,i)?
+                let _ = tab.insert("tab$i",.Other,now)?
                 checkpoint(mut tab,other)?
-                assert tab.save(other,i,"")
+                assert tab.save(other,now,"")
                 let .Ok(job) = other.jobs.try_recv() else { assert false; return }
                 assert other.done.send(write(move job)) is .Ok(_) && tab.receive(other,true)
                 e.value = "tab$i"
@@ -287,7 +308,7 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 assert s.check_disk(w)
                 let .Ok(check) = w.jobs.try_recv() else { assert false; return }
                 assert w.samples.send(inspect(move check)) is .Ok(_)
-                let _ = s.outside(w,i,true)?
+                let _ = s.outside(w,now,true)?
             }
         } else {
             if i < 30 || e.conflict || e.failed() { continue }
@@ -307,15 +328,18 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
 test "destination model compares files, draft, failure and editor after a million transitions" {
     let seed = 45618933u64
     let counts = Vec.filled<u64>(17,0)
+    // Messages that a key ended, that stayed after a key, and that stayed after a look.
+    let news = Vec.filled<u64>(3,0)
     let total = 0u64
     while total < 1000000 {
         let m = std.sync.Shared.new_mutex(MemoryDisk {})
         defer std.sync.Shared.release_mutex(move m)
-        provide { ModelDisk(m) } { sequence(m,mut seed,mut counts)? }
+        provide { ModelDisk(m) } { sequence(m,mut seed,mut counts,mut news)? }
         total = 0
         for i in 0u64..17 { if i != 11 { total += counts[i] } }
     }
     for n in counts { assert n > 100 }
+    for n in news { assert n > 100 }
 }
 
 priv fn MemoryDisk.logs(d: MemoryDisk) -> u64 {

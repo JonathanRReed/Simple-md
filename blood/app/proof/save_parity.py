@@ -240,7 +240,7 @@ def read_message_closes(root):
     note.write_text("words\n")
     taken.write_text("other\n")
     rc, log = run(root, f"open {note}\npanel {taken}\nmenu 74\nnotice-idle\nsay-status\nclose-choice close\nmenu 7\n"
-        "close-asked Close \u201cnote.md\u201d? That name is taken. Choose another name.\nquit?\n")
+        "close-asked Close \u201cnote.md\u201d? The copy was not made: that name is taken.\nquit?\n")
     assert rc == 0 and "FAILED" not in log, (rc, log)
     assert (note.read_text(), taken.read_text()) == ("words\n", "other\n")
 

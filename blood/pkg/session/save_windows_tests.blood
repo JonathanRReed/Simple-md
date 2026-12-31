@@ -9,6 +9,10 @@ priv struct Window {
     typed: Vec<str> = []
     /// The words that were on the page at the last save by hand.
     owed: Vec<str> = []
+    /// The places chosen with Save As, Move or Recreate, in that order.
+    places: Vec<str> = []
+    /// How many of them the window has reached.
+    at: u64 = 0
     auto: bool = false
     /// Messages about copies and moves, and when each was first there.
     heard: Vec<(str, u64)> = []
@@ -16,7 +20,7 @@ priv struct Window {
 
 /// A command ends messages. Those that are still there keep their time.
 fn Window.has_read(mut one: Window, s: Session) {
-    let now = [reason(e) for e in s.news]
+    let now = [n.told() for n in s.news]
     one.heard = [h.clone() for h in one.heard if now.contains(h.0)]
 }
 
@@ -58,9 +62,9 @@ priv fn folder(m: std.sync.Shared<std.sync.Mutex<Ram>>) -> str {
 /// What holds after every step, whatever the disk does.
 fn Room.look(mut r: Room, m: std.sync.Shared<std.sync.Mutex<Ram>>, mut one: Window, s: Session) {
     // Without a command a message stays for eight seconds at least, and the name of a second file stays.
-    let now = [reason(e) for e in s.news]
+    let now = [n.told() for n in s.news]
     for (value, at) in one.heard {
-        if !now.contains(value) && (r.now < at+8000 || value.contains("simplemd-")) { r.wrong("a message went before anybody could read it", "$value, after ${r.now-at} ms") }
+        if !now.contains(value) && (r.now < at+8000 || value.contains("simplemd-") || value.contains("also made")) { r.wrong("a message went before anybody could read it", "$value, after ${r.now-at} ms") }
     }
     let next: Vec<(str, u64)> = []
     for value in now {
@@ -78,7 +82,7 @@ fn Room.look(mut r: Room, m: std.sync.Shared<std.sync.Mutex<Ram>>, mut one: Wind
     for x in r.written { if !there.contains(x) && !r.dropped.contains(x) { r.wrong("a word that was saved is in no file", "$x, $all") } }
     let page = both_words(shows(s))
     for x in one.typed { if !page.contains(x) && !r.dropped.contains(x) && !(r.split && there.contains(x)) { r.wrong("a typed word left the page", "$x, page [${shows(s)}] told [${window_told(s)}]") } }
-    for e in s.news { if e is .Conflict(p) { if beside(p) { r.named.push(p.clone()) } } }
+    for n in s.news { if n.why is .Conflict(p) { if beside(p) { r.named.push(p.clone()) } } }
     if s.failure is .Some(.Conflict(p)) { if beside(p) { r.named.push(p.clone()) } }
 }
 
@@ -95,21 +99,29 @@ priv fn window_work(w: Workers, line: std.sync.Channel<Write>, m: std.sync.Share
     else { assert w.done.try_send(write(move job)) is .Ok(_) }
 }
 
-priv fn window_read(mut r: Room, one: Window, mut s: Session, w: Workers) {
+priv fn window_read(mut r: Room, mut one: Window, mut s: Session, w: Workers) {
     let old = s.path.clone()
     if one.auto { r.ask(s) }
     let _ = s.poll(w, r.now, one.auto)
     if s.checking { let _ = try s.outside(w, r.now, false) }
     let _ = s.poll(w, r.now, one.auto)
     // The app notes the new name in the recovery log.
-    if s.path != old { s.record_path() }
+    if s.path != old {
+        s.record_path()
+        let to = 0u64
+        for i in 0..one.places.len() { if one.places[i] == s.path && to <= one.at { to = i+1 } }
+        if to != 0 && to <= one.at { r.wrong("the window went back to a file that was chosen earlier", "from $old to ${s.path}") }
+        one.at = std.num.max(one.at, to)
+    }
 }
 
 priv fn window_save(mut r: Room, mut one: Window, mut s: Session, w: Workers) {
     if s.failed_destination() || s.incoming is .Some(_) { return }
     r.ask(s)
     one.owed = both_words(shows(s))
-    let sent = s.save(w, r.now, if s.missing { s.path.clone() } else { "" })
+    let again = if s.missing { s.path.clone() } else { "" }
+    let sent = s.save(w, r.now, again)
+    if sent && again != "" { one.places.push(again) }
     one.has_read(s)
     if !sent {
         one.owed.clear()
@@ -147,11 +159,11 @@ priv fn window_step(mut r: Room, mut one: Window, mut s: Session, w: Workers, li
         one.typed.push(word)
         if one.auto { r.ask(s) }
     } else if k < 26 { what = "Command S"; window_save(mut r, mut one, mut s, w) }
-    else if k < 46 { what = "answer"; window_work(w, line, m, false); window_read(mut r, one, mut s, w) }
+    else if k < 46 { what = "answer"; window_work(w, line, m, false); window_read(mut r, mut one, mut s, w) }
     else if k < 54 { what = "disk"; window_work(w, line, m, dice % 4 == 0) }
-    else if k < 60 { what = "read"; window_read(mut r, one, mut s, w) }
+    else if k < 60 { what = "read"; window_read(mut r, mut one, mut s, w) }
     else if k < 66 { what = "look"; let _ = s.check_disk(w) }
-    else if k < 69 { what = "waits"; r.now += [900u64, 5000, 60_000][dice % 3]; window_read(mut r, one, mut s, w) }
+    else if k < 69 { what = "waits"; r.now += [900u64, 5000, 60_000][dice % 3]; window_read(mut r, mut one, mut s, w) }
     else if k < 78 {
         r.files += 1
         let action: FileAction = if k < 72 { .Save } else if k < 75 { .Duplicate } else { .Move }
@@ -172,8 +184,10 @@ priv fn window_step(mut r: Room, mut one: Window, mut s: Session, w: Workers, li
         }
         if action == .Move { r.split = true }
         let before = r.asked.clone()
+        let kept = path.clone()
         r.ask(s)
         if !s.request(w, r.now, Request { path, action, approved: move approved }) { r.asked = move before }
+        else if action != .Duplicate { one.places.push(kept) }
         one.has_read(s)
     } else if k < 80 {
         what = "Stop Waiting"
@@ -220,7 +234,7 @@ priv fn window_rest(mut r: Room, mut one: Window, mut s: Session, w: Workers, li
     for _ in 0u32..12 {
         r.now += 1000
         window_work(w, line, m, false)
-        window_read(mut r, one, mut s, w)
+        window_read(mut r, mut one, mut s, w)
         if r.loud { r.log.push("\n  rest ${one.letter}: page [${shows(s)}] told [${window_told(s)}] saved ${s.saved()} started ${s.started is .Some(_)} alt ${s.alternate is .Some(_)} waiting ${s.requests.len()} path ${s.path} files ${folder(m)}".replace("end\n","end").replace("\n\n","/")) }
         r.look(m, mut one, s)
     }
@@ -316,12 +330,15 @@ priv fn window_walk(seed: u64, length: u64, swaps: bool, crash: bool, loud: bool
 /// The disk is well again. First nobody does anything, then the user goes on until everything is saved and closes.
 priv fn window_peace(mut r: Room, mut p: Window, mut a: Session, wa: Workers, la: std.sync.Channel<Write>,
     mut q: Window, mut z: Session, w2: Workers, l2: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) needs { store.Disk } fails { store.Problem } {
-    for _ in 0u32..3 {
+    // An autosave can come late. Then the other window looks once more, as it does when a file changes.
+    for i in 0u32..12 {
         if r.fault != "" { break }
+        let before = folder(m)
         let _ = a.check_disk(wa)
         window_rest(mut r, mut p, mut a, wa, la, m)?
         let _ = z.check_disk(w2)
         window_rest(mut r, mut q, mut z, w2, l2, m)?
+        if i >= 2 && folder(m) == before { break }
     }
     window_right(mut r, p, a, m)
     window_right(mut r, q, z, m)
@@ -401,6 +418,13 @@ test "save windows: a crash in the middle of a save, and a new start" {
         let good = window_walks(50_000, 3000, 8, true)
         good = window_walks(60_000, 2000, 25, true) && good
         assert good
+    }
+}
+
+/// The hung save answers while a Save As that went past it still runs. The Move that waited for that save is older.
+test "save windows: an old Move does not take the note away from a Save As that went past it" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] { assert window_walk(6400000981, 40, swaps, true)?.0 == "" }
     }
 }
 
