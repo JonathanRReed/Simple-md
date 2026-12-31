@@ -51,7 +51,9 @@ pgrep -fl "Contents/MacOS/simplemd-blood" || echo none
 within 15 osascript -e 'tell application "System Events" to click button "Open" of window 1 of process "CoreServicesUIAgent"' || true
 sleep 5
 within 10 screencapture -x "$pictures/$want-after.png"
-judge Running pgrep -fl "Contents/MacOS/simplemd-blood"
+# The Mac holds a refused app back before its first line, so it has a process but no window.
+note_shown() { [[ $(within 15 osascript -e 'tell application "System Events" to get name of every window of process "simplemd-blood"') == *Ferry* ]]; }
+judge "Note on the screen" note_shown
 within 60 log show --last 2m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null | grep -i "simplemd\|notar\|GK evaluate" | cut -c1-240 | tail -20
 within 15 osascript -e 'quit app "SimpleMD Blood"' >/dev/null 2>&1 || true
 exit "$bad"
