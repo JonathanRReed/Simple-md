@@ -255,3 +255,17 @@ test "picker history checks cannot disturb a newer search or selection" {
     p.filter()
     assert p.rows.len()==1 && p.items[p.rows[0]].hint=="Unavailable"
 }
+
+test "picker desktop shortcuts name physical keys" {
+    if std.os.target_os()!=1u8 {
+        for e in menu_book(true).entries {
+            let hint=shortcut_label(e.hint())
+            if e.tag==FOCUS_TABS { assert hint=="Ctrl+F6" }
+            if e.tag==LAST_TAB { assert hint=="Ctrl+Shift+F6" }
+            if e.tag==FOCUS_OTHER { assert hint=="Ctrl+Alt+→" }
+            if e.tag==PREV_TAB { assert hint=="Ctrl+Shift+[" }
+            if e.tag==NEXT_TAB { assert hint=="Ctrl+Shift+]" }
+            if e.tag==STACK_READ { assert hint=="Ctrl+Shift+\\" }
+        }
+    }
+}

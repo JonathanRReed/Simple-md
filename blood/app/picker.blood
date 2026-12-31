@@ -89,6 +89,13 @@ fn MenuEntry.hint(e: MenuEntry) -> str {
     if e.keys & 4 != 0 { out.push("⌥") }
     if e.keys & 2 != 0 { out.push("⇧") }
     if e.keys & 1 != 0 { out.push("⌘") }
+    if std.os.target_os()!=1u8 {
+        if e.tag==LAST_TAB || e.tag==FOCUS_TABS { return "${out}F6" }
+        if e.tag==FOCUS_OTHER { return "${out}→" }
+        if e.tag==PREV_TAB { return "${out}[" }
+        if e.tag==NEXT_TAB { return "${out}]" }
+        if e.tag==STACK_READ { return "${out}\\" }
+    }
     out.push(if e.tag == TOP || e.tag == PREV_CHANGE { "↑" } else if e.tag == BOTTOM || e.tag == NEXT_CHANGE { "↓" } else { e.key.upper() })
     out
 }
