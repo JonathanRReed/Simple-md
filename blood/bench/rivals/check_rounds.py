@@ -59,6 +59,12 @@ class Plan(unittest.TestCase):
             self.assertNotIn('500', Path(folder, 'table.txt').read_text())
             self.assertEqual(len(list(Path(folder).iterdir())), 2)
 
+    def test_no_paired_results(self):
+        with tempfile.TemporaryDirectory() as dest:
+            self.assertFalse(report.save([simulate(1, 'ours'), simulate(2)], Path(dest)))
+            self.assertIn('sign-in', Path(dest, 'table.txt').read_text())
+            self.assertTrue(report.save([simulate(1), simulate(2)], Path(dest)))
+
     def test_incomplete_or_mismatched(self):
         a, b = simulate(1), simulate(2)
         with self.assertRaises(ValueError):

@@ -115,6 +115,7 @@ jobs:
       - name: Write the table and raw data
         run: python3 -B blood/bench/rivals/report.py inputs/mac-1.json inputs/mac-2.json
       - name: Save results
+        if: ${{ !cancelled() && hashFiles('results/results.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: measurements

@@ -94,7 +94,9 @@ def save(pair, dest):
     dest.mkdir(exist_ok=True)
     (dest/'results.json').write_text(json.dumps(result, indent=2)+'\n')
     (dest/'table.txt').write_text(table(result))
+    return any(all(a not in data['left_out'] for a in ('ours', other) for data in pair) for other in APPS[1:])
 
 
 if __name__ == '__main__':
-    save([json.loads(Path(p).read_text()) for p in sys.argv[1:]], Path('results'))
+    if not save([json.loads(Path(p).read_text()) for p in sys.argv[1:]], Path('results')):
+        sys.exit('No complete pair of measurements on both Macs')

@@ -24,7 +24,7 @@ bad=0
 def say(name,ok,r):
     global bad; bad+=not ok; r.pop('program',None); print('ok  ' if ok else 'BAD ',name,r,flush=True)
 def start(a,*o,tool='measure'):
-    c=[RUN+'/'+tool,'--word',WORD,'--limit','5','--pids',RUN+'/pids',*o]+(['--no-recents'] if a in NO_RECENTS else [])
+    c=[RUN+'/'+tool,'--check-files','--word',WORD,'--limit','5','--pids',RUN+'/pids',*o]+(['--no-recents'] if a in NO_RECENTS else [])
     if reader == 'picture' and '--memory' not in o: c.append('--picture')
     for k,v in env(a).items(): c+=['--env',f'{k}={v}']
     return subprocess.Popen(c+['--']+command(a,'small'),stdout=subprocess.PIPE,text=True)

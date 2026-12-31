@@ -250,10 +250,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         else puts("unavailable");
         return 0;
     }
-    BOOL screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60; const char *log = "/dev/null", *pids = NULL;
+    BOOL checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60; const char *log = "/dev/null", *pids = NULL;
     char *env[64]; int envs = 0, i = 1;
     for (; i < argc && strcmp(argv[i], "--"); i++) {
         if (!strcmp(argv[i], "--memory")) memory = YES;
+        else if (!strcmp(argv[i], "--check-files")) checkFiles = YES;
         else if (!strcmp(argv[i], "--picture")) screen = YES;
         else if (!strcmp(argv[i], "--front")) front = YES;
         else if (!strcmp(argv[i], "--no-recents")) recents = NO;
@@ -348,7 +349,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         }
         int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
         NSString *ours = [[[out[@"program"] componentsSeparatedByString:@"/Contents/"][0] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
-        if ([out[@"program"] hasSuffix:@"/standin"]) out[@"outside"] = outside(ours);
+        if (checkFiles) out[@"outside"] = outside(ours);
         out[@"programs"] = names(family());
         if (!n) finish(@"no window", nil);
         if (n > 1) finish(@"dialog", @"more than one window");
