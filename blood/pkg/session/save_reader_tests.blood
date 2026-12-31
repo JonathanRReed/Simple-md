@@ -73,6 +73,7 @@ priv fn later(steps: [Deed], swaps: bool, first: str, how: ReaderLater) -> (str,
                 if !s.saved() { return ("Command S three times and the page is not saved", said) }
             }
             .Read => {
+                if (s.moving is .Some(_) || !s.requests.is_empty()) && s.failure is .None { return ("something waits forever and nothing says so", said) }
                 for a in t.asks {
                     if a.wish != .Save || a.done(s, m) { continue }
                     if s.failure is .None { return ("Command S ended quietly", said) }
@@ -158,7 +159,7 @@ test "save reader walk: a message goes once its reason is gone and Command S was
 
 @timeout(ms: 300000)
 test "save reader walk: the line speaks of the save that is not done" {
-    provide { std.sys.Host, std.tasks.PoolTasks } { assert stroll(73, 8000, 14, START, .Read) }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert stroll(73, 20000, 16, START, .Read) }
 }
 
 @timeout(ms: 300000)
