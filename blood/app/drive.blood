@@ -515,7 +515,7 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
                 to=(x,to.1)
             }
             if drag { d.event(mut papers, host, event(4, 1 << 18, at.x, at.y), jobs) }
-            at.x = to.0+if preview { d.panes[k].source_width() } else { 0.0 }
+            at.x = to.0+if preview { d.panes[k].source_width() } else if d.panes[k].split.id!=0 { d.panes[k].left() } else { 0.0 }
             at.y = to.1
             d.event(mut papers, host, event(3, 0, at.x, at.y), jobs)
             if drag { d.event(mut papers, host, event(5, 0, at.x, at.y), jobs) }

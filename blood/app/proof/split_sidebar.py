@@ -37,7 +37,8 @@ with tempfile.TemporaryDirectory() as tmp:
             continue
         run(*start,"menu 194",f"menu {tag}","sidebar 180",f"{axis} 50","at Crossing","at-right Journal",
             f"sidebar-pane Crossing.md, {first} pane", "to 45 96","click","focused-reader "+str(a),
-            f"sidebar-pane Journal.md, {second} pane","menu 194","sidebar 0",f"{axis} 50",
+            f"sidebar-pane Journal.md, {second} pane","at Crossing","click","focused-reader "+str(b),
+            "at-right Journal","click","focused-reader "+str(a),"menu 194","sidebar 0",f"{axis} 50",
             "menu 194","sidebar 180","resize-tabs 255","sidebar 255","menu 189","key 9 0",
             "key 63235 2","sidebar 265",f"{axis} 50",f"move-{'split' if tag==92 else 'stack'} 60",f"{axis} 60",
             "size 420 400","sidebar 184",f"{axis} 60","size 1100 650","sidebar 265",
