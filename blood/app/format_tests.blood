@@ -139,8 +139,8 @@ test "format.each host has one visible command per ID and no ambiguous key" {
                 }
                 if entry.tag<=0 { continue }
                 if entry.tag==TAB_LIST {
-                    assert entry.key==if os==0 { "b" } else { "s" }
-                    assert entry.keys==if os==0 { 5u32 } else { 9u32 }
+                    assert entry.key==if os!=1 { "b" } else { "s" }
+                    assert entry.keys==if os!=1 { 5u32 } else { 9u32 }
                 }
                 if entry.keys & HIDDEN==0 {
                     assert ids.insert(entry.tag)
