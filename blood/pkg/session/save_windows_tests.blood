@@ -14,6 +14,12 @@ priv struct Window {
     heard: Vec<(str, u64)> = []
 }
 
+/// A command ends messages. Those that are still there keep their time.
+fn Window.has_read(mut one: Window, s: Session) {
+    let now = [reason(e) for e in s.news]
+    one.heard = [h.clone() for h in one.heard if now.contains(h.0)]
+}
+
 priv struct Room {
     now: u64 = 10
     files: u64 = 0
@@ -102,9 +108,9 @@ priv fn window_read(mut r: Room, one: Window, mut s: Session, w: Workers) {
 priv fn window_save(mut r: Room, mut one: Window, mut s: Session, w: Workers) {
     if s.failed_destination() || s.incoming is .Some(_) { return }
     r.ask(s)
-    one.heard.clear()
     one.owed = both_words(shows(s))
     let sent = s.save(w, r.now, if s.missing { s.path.clone() } else { "" })
+    one.has_read(s)
     if !sent {
         one.owed.clear()
         if !s.saved() && window_told(s) == "" && s.state(r.now) != .Slow { r.wrong("Command S does nothing and says nothing", "page [${shows(s)}]") }
@@ -117,8 +123,9 @@ priv fn window_mine(mut r: Room, mut one: Window, mut s: Session, w: Workers) ne
     if s.checking { return }
     let page = both_words(shows(s))
     for x in both_words(std.text.from_utf8_lossy(f.bytes)) { if !page.contains(x) { r.dropped.push(x.clone()) } }
-    one.heard.clear()
-    if (try s.choose(false, r.now)) is .Ok(_) { if s.incoming is .None { window_save(mut r, mut one, mut s, w) } }
+    let chosen = (try s.choose(false, r.now)) is .Ok(_)
+    one.has_read(s)
+    if chosen { if s.incoming is .None { window_save(mut r, mut one, mut s, w) } }
 }
 
 /// One thing happens in one window, or to its file.
@@ -164,13 +171,16 @@ priv fn window_step(mut r: Room, mut one: Window, mut s: Session, w: Workers, li
             for x in both_words(std.text.from_utf8_lossy(f.bytes)) { if !page.contains(x) { r.dropped.push(x.clone()) } }
         }
         if action == .Move { r.split = true }
-        one.heard.clear()
         let before = r.asked.clone()
         r.ask(s)
         if !s.request(w, r.now, Request { path, action, approved: move approved }) { r.asked = move before }
+        one.has_read(s)
     } else if k < 80 {
         what = "Stop Waiting"
-        if s.stop_waiting(w) { one.owed.clear(); one.heard.clear() }
+        if s.stop_waiting(w) {
+            one.owed.clear()
+            one.has_read(s)
+        }
     } else if k < 84 { what = "keep mine"; window_mine(mut r, mut one, mut s, w) }
     else if k < 86 { one.auto = !one.auto; what = "autosave ${one.auto}"; if one.auto { r.ask(s) } }
     else if k < 90 {
@@ -211,6 +221,7 @@ priv fn window_rest(mut r: Room, mut one: Window, mut s: Session, w: Workers, li
         r.now += 1000
         window_work(w, line, m, false)
         window_read(mut r, one, mut s, w)
+        if r.loud { r.log.push("\n  rest ${one.letter}: page [${shows(s)}] told [${window_told(s)}] saved ${s.saved()} started ${s.started is .Some(_)} alt ${s.alternate is .Some(_)} waiting ${s.requests.len()} path ${s.path} files ${folder(m)}".replace("end\n","end").replace("\n\n","/")) }
         r.look(m, mut one, s)
     }
 }
@@ -233,8 +244,8 @@ priv fn window_finish(mut r: Room, mut one: Window, mut s: Session, w: Workers) 
     if s.failed_destination() || s.path == "" || s.base is .None {
         r.files += 1
         r.ask(s)
-        one.heard.clear()
         let _ = s.request(w, r.now, Request { path: "/a/last${r.files}.md" })
+        one.has_read(s)
         return
     }
     window_save(mut r, mut one, mut s, w)
@@ -360,7 +371,7 @@ priv fn window_walks(first: u64, count: u64, length: u64, crash: bool) -> bool n
     let good = true
     for swaps in [true, false] {
         let seeds: Vec<u64> = [first+i for i in 0..count]
-        let ends = std.tasks.par_map_dynamic(seeds, 16) { x => try window_walk(x, length, swaps, crash) }
+        let ends = std.tasks.par_map_dynamic(seeds, 16) { x => try window_walk(x, length, swaps, crash, count == 1) }
         let seen: Vec<str> = []
         for i in 0..count {
             let (fault, detail) = match ends[i] { .Ok(e) => (e.0.clone(), e.1.clone()), .Err(p) => ("stopped: ${reason(p)}", "") }
@@ -393,7 +404,7 @@ test "save windows: a crash in the middle of a save, and a new start" {
     }
 }
 
-/// For a long run: SAVE_SEED and SAVE_WALKS. Without them it does nothing.
+/// For a long run: SAVE_SEED and SAVE_WALKS. Without them it does nothing. One walk alone tells every step.
 @timeout(ms: 3000000)
 test "save windows seeds: more of them" {
     provide { std.sys.Host, std.tasks.PoolTasks } {

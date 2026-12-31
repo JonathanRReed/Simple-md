@@ -225,11 +225,12 @@ fn Session.carry(mut s: Session, from: u64) {
 
 /// A Save As went past a job that hung, and the note has the new file. What waited for the old file before
 /// that is over: an older page may not replace the new one, and the new file stays where the user put it.
-priv fn Session.leave_behind(mut s: Session) {
+/// The same goes for an older Save As under the name of this one.
+priv fn Session.leave_behind(mut s: Session, target: str) {
     for _ in 0..s.requests.len() {
         let .Some(r) = s.next_waiting() else { return }
         let moves = r.ask.action == .Move
-        if r.passed && (moves || s.for_note(r.ask)) {
+        if r.passed && (moves || s.for_note(r.ask) || (r.ask.action == .Save && r.ask.path == target)) {
             r.close()
             if moves { s.hear(.NotMoved) }
         } else { s.requests.push_linear(move r) }
@@ -265,7 +266,13 @@ priv fn Session.take_up(mut s: Session, w: Workers, now: u64, move ask: Request,
         s.hear(.NotMoved)
         return false
     }
-    if !s.for_note(ask) { return s.start(w,now,move ask,move shot) }
+    if !s.for_note(ask) {
+        // It was for the note's own name and lost its page to another program's text. Then the note moved.
+        if move shot is .Some(page) { return s.start(w,now,move ask,.Some(move page)) }
+        if ask.action != .Save { return s.start(w,now,move ask,.None) }
+        s.not_saved(.NotSaved,now)
+        return false
+    }
     // After a Save As that was chosen twice this is an ordinary save.
     if !s.missing { ask.path = ""; ask.approved = .None }
     // The question says that nothing was saved.
@@ -671,7 +678,7 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         }
         if s.started is .Some(_) { s.late += 1 }
         s.ticket = r.ticket
-        s.leave_behind()
+        s.leave_behind(r.target)
         // A check still waiting on the old disk no longer speaks for this document.
         s.checking = false
         s.check = 0
