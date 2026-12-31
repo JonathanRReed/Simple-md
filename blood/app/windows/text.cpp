@@ -467,8 +467,11 @@ struct Renderer final : IDWriteTextRenderer {
     void formula(const vector<Glyph> &glyphs, float x, float y) {
         auto face = math_face().face.Get();
         if (!face) return;
+        Microsoft::WRL::ComPtr<IDWriteBitmapRenderTarget> layer;
+        SIZE capacity{};
         for (const auto &g : glyphs) {
-            if (!g.font || g.font >= faces.size() || !(g.rgba & 255)) continue;
+            BYTE alpha = g.rgba & 255;
+            if (!alpha) continue;
             const auto &font = faces[g.font];
             UINT16 id = g.glyph;
             float advance = 0;
@@ -477,13 +480,43 @@ struct Renderer final : IDWriteTextRenderer {
             float a = x + g.x, b = y - g.y;
             if (paper) pdf_glyphs(run, a, b, scale / 2, g.rgba, font.mirror);
             run.fontEmSize *= scale;
-            float pen = a * scale - left;
+            float pen = a * scale - left, baseline = b * scale - up;
+            auto target = bitmap;
+            LONG l = 0, t = 0, w = 0, h = 0;
+            if (alpha < 255) {
+                // DirectWrite takes RGB. Draw over a copy of the pixels under
+                // this glyph, then blend the result back at the requested alpha.
+                float box[4];
+                SIZE size{};
+                if (!smt_glyph_boxes(g.font, g.glyph, 1, box, 4) || FAILED(bitmap->GetSize(&size))) continue;
+                auto em = run.fontEmSize;
+                l = std::max(0L, LONG(std::floor(pen + em * (font.mirror ? -box[2] : box[0]))) - 2);
+                t = std::max(0L, LONG(std::floor(baseline - em * box[3])) - 2);
+                w = std::min(size.cx, LONG(std::ceil(pen + em * (font.mirror ? -box[0] : box[2]))) + 2) - l;
+                h = std::min(size.cy, LONG(std::ceil(baseline - em * box[1])) + 2) - t;
+                if (w <= 0 || h <= 0) continue;
+                if (!layer || capacity.cx < w || capacity.cy < h) {
+                    if (FAILED(interop->CreateBitmapRenderTarget(nullptr, w, h, &layer))) continue;
+                    layer->SetPixelsPerDip(1);
+                    capacity = {w, h};
+                }
+                target = layer.Get();
+                if (!BitBlt(target->GetMemoryDC(), 0, 0, w, h, bitmap->GetMemoryDC(), l, t, SRCCOPY)) continue;
+                GdiFlush();
+                pen -= l;
+                baseline -= t;
+            }
             // Reflect around this pen. Blood already reversed the positions.
             DWRITE_MATRIX flip{-1, 0, 0, 1, 2 * pen, 0};
-            if (font.mirror) bitmap->SetCurrentTransform(&flip);
-            bitmap->DrawGlyphRun(pen, b * scale - up, DWRITE_MEASURING_MODE_NATURAL, &run, params,
+            if (font.mirror) target->SetCurrentTransform(&flip);
+            target->DrawGlyphRun(pen, baseline, DWRITE_MEASURING_MODE_NATURAL, &run, params,
                                  RGB(g.rgba >> 24, g.rgba >> 16, g.rgba >> 8), nullptr);
-            if (font.mirror) bitmap->SetCurrentTransform(nullptr);
+            if (font.mirror) target->SetCurrentTransform(nullptr);
+            if (alpha < 255) {
+                GdiAlphaBlend(bitmap->GetMemoryDC(), l, t, w, h, target->GetMemoryDC(), 0, 0, w, h,
+                              {AC_SRC_OVER, 0, alpha, 0});
+                GdiFlush();
+            }
         }
     }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {

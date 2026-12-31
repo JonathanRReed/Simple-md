@@ -59,4 +59,11 @@ with tempfile.TemporaryDirectory() as tmp:
             mark = ink.crop(ink.getbbox())
             middle = mark.crop((0, mark.height//3, mark.width, 2*mark.height//3)).getbbox()
             assert middle and middle[0]+middle[2] > mark.width, (block, mark.size, middle)
+
+    # Half black over the light page. The Mac CPU painter blends in linear light.
+    with Image.open(render(display(r"\textcolor{#00000080}{M}"), "alpha", 240)) as image:
+        gray = image.convert("L")
+        contrast = gray.getpixel((0, 0)) - gray.getextrema()[0]
+        expected = 66 if sys.platform == "darwin" else 123
+        assert abs(contrast - expected) < 20, contrast
 print("Inline and display formulas have ink. The reflected sign points right.")
