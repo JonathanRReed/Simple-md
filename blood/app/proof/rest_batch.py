@@ -91,8 +91,8 @@ with tempfile.TemporaryDirectory() as tmp:
     good_git = repo_dir / "docs/Good.md"
     good_git.write_text("# Good\n")
     fail_git = repo_dir / "docs/Broken.md"
-    # NUL byte triggers a read failure (.Binary) while keeping p.path == fail_git!
-    fail_git.write_bytes(b"bad\x00binary")
+    # Binary data triggers a read failure (.Binary) while keeping p.path == fail_git!
+    fail_git.write_bytes(b"bad\x00\x01\xffbinary")
     outside_git = root / "Outside.md"
     outside_git.write_text("# Outside\n")
     drive([
