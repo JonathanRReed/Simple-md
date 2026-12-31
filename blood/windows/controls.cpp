@@ -65,6 +65,8 @@ int main() {
         s.back=back;
         s.ink=dark?0xeeeeec:0x272726;
         s.tabs[0].title=L"North · Plan.md";
+        s.tabs[0].flags=1;
+        s.tabs[1].flags=2;
         s.tabs[1].title=L"South · Plan.md";
         sm_toolbar(1,0,1,1);
         if (test==0) assert(!strip(s).compact);
@@ -91,6 +93,15 @@ int main() {
         paint(s,dc);
         GdiFlush();
 #ifndef BEFORE
+        if (test==0) {
+            // Missing Segoe UI glyphs used to leave two hollow boxes.
+            int width=strip(s).width;
+            for (int i=1;i<=2;i++) {
+                int center=2*(i*width-17);
+                auto expected=dark?0xa1a5abu:0x676867u;
+                assert((((uint32_t *)pixels)[32*s.w+center]&0xffffff)==expected);
+            }
+        }
         if (test==3) check_panel_pixels((const uint32_t *)pixels,s.w,back,s.ink);
 #endif
         char file[80];
