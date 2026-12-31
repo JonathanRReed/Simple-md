@@ -252,7 +252,7 @@ priv fn plain(at: page.Rect, clip: page.Rect, fill: u32, edge: u32, r: f32) -> p
 }
 
 /// Draws the window. The page was settled before. `flags` are those of `present_frame`.
-pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHost, page.Shaper } {
+pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) -> bool needs { ui.WindowHost, page.Shaper } {
     let all = box(0.0, 0.0, p.w, p.h)
     let ink = page.solid(p.theme.ink, 255)
     let muted = page.solid(p.theme.muted, 255)
@@ -268,10 +268,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.picker.picture(mut p.stage,mut p.photos,p.theme,all,p.top,p.scale)
         let notice=p.toast.clone()
         let _ = p.draw_chip(notice,muted,all)
-        let _ = p.stage.show(p.host,flags)
+        let shown = p.stage.show(p.host,flags) != 0
         p.stage.tidy()
         p.dirty = false
-        return
+        return shown
     }
     if p.source_view.is_some() { p.draw_source_view() }
     else if p.editor.client != 0 && p.editor.live && p.editor.marked.at == ui.MAC_NONE {
@@ -497,9 +497,10 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         p.stage.quad(plain(box(8.0,drag.edge-1.0,p.left()-16.0,2.0),all,page.solid(p.theme.link,255),0,1.0),true)
     }
     p.panel_motion()
-    let _ = p.stage.show(p.host, flags)
+    let shown = p.stage.show(p.host, flags) != 0
     p.stage.tidy()
     p.dirty = false
+    shown
 }
 
 fn markdown_path(path: str) -> bool {

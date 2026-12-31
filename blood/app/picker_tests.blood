@@ -66,12 +66,22 @@ test "picker finds Outline before the heading link that only an open outline can
 }
 
 test "picker puts names that start with the first typed letter first, in any script and with several words" {
-    for (query,names) in [("кт",["кот.md","закат.md"]),("alpha beta",["alphas beta.md","myalpha-beta.md"])] {
+    for (query,names) in [("кт",["кот.md","закат.md"]),("alpha beta",["alphas beta.md","myalpha-beta.md"]),("alpha beta",["alpha-beta.md","myalpha-beta.md"])] {
         let p=Picker { kind:QUICK,query:query.clone() }
         for i in 0..names.len() { p.file("/notes/${names[names.len()-1-i]}",0) }
         p.filter()
         assert p.rows.len()==names.len() && p.items[p.rows[0]].title==names[0]
     }
+}
+
+test "picker compares whole characters, not their bytes" {
+    let p=Picker { kind:QUICK,query:"あ" }
+    p.file("/notes/いア.md",0)
+    p.filter()
+    assert p.rows.is_empty()
+    p.query="いア"
+    p.filter()
+    assert p.rows.len()==1
 }
 
 test "picker ranks commands, files and headings together and restores recent files" {

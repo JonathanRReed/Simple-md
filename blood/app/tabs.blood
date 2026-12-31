@@ -58,7 +58,7 @@ fn Desk.choose_tab(mut d:Desk,k:u64) needs { Mac,ui.WindowHost,page.Shaper } {
         let peer=d.panes[i].split.id
         if k==i || id==peer {
             d.panes[i].focus_reader(id==peer)
-            if !d.office.headless && Mac.key()!=host { d.front(host) }
+            if !d.office.headless { d.front_tab(host) }
             return
         }
     }
@@ -104,7 +104,7 @@ fn Desk.select_tab(mut d: Desk, k: u64) needs { Mac, ui.WindowHost, page.Shaper 
             }
         }
     }
-    if !d.office.headless && Mac.key() != host { d.front(host) }
+    if !d.office.headless { d.front_tab(host) }
 }
 
 fn Desk.update_tabs(mut d: Desk, papers: Vec<Paper>) needs { Mac, page.Shaper } {

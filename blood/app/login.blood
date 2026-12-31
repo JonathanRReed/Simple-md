@@ -66,6 +66,6 @@ fn Desk.background_notice(mut d:Desk,words:str) needs { Mac,ui.WindowHost } {
     let i=d.pane_of(0,host) ?? { return }
     if d.office.headless {
         if d.office.hidden_host==host { return }
-    } else if !d.office.testing && Mac.visible(host)==0 { return }
+    } else if !d.office.testing && !d.office.waits(host) && Mac.visible(host)==0 { return }
     d.panes[i].tell(words)
 }

@@ -39,6 +39,8 @@ pub struct Office {
     pub quitting: bool
     /// Windows that wait for their first page before they show: host, latest time, drawn. The last one gets the keyboard.
     unshown: Vec<(u64, u64, bool)> = []
+    /// A window that shows already and was asked for after them. It keeps the keyboard.
+    ahead: u64 = 0
     other_files: Vec<str> = []
     closed: Vec<str> = []
     guard: str = ""
@@ -88,7 +90,7 @@ pub fn live(host: u64, ev: ui.engine.HostEvent, box_id: u64) -> u64 needs { ui.W
             if p.ready { p.page.stretch(w, room) }
             let second=(p.w-p.second_x(),p.second_height())
             for r in mut p.split.right { r.stretch(second.0,second.1) }
-            p.draw(d.office.settings.recent, ui.PRESENT_SYNC_TX | 6)
+            let _ = p.draw(d.office.settings.recent, ui.PRESENT_SYNC_TX | 6)
             p.dirty = true
             done = 1
         }
@@ -150,7 +152,10 @@ pub fn Desk.open_window(mut d: Desk, beside: u64, background: bool = false) -> u
     p.keep_info = d.office.settings.prefs.keep_info
     d.panes.push(p)
     let host = d.panes[d.panes.len() - 1].host
-    if late { d.office.unshown.push((host, ui.WindowHost.now_ns() + 200_000_000, false)) }
+    if late {
+        d.office.unshown.push((host, ui.WindowHost.now_ns() + 200_000_000, false))
+        d.office.ahead = 0
+    }
     else if beside != 0 || d.office.testing { Mac.front(host) }
     id
 }
@@ -162,10 +167,23 @@ fn Desk.front(mut d: Desk, host: u64) needs { Mac } {
             let latest = d.office.unshown[i]
             if (try d.office.unshown.remove(i)) is .Err(_) { assert false }
             d.office.unshown.push(latest)
+            d.office.ahead = 0
             return
         }
     }
+    if !d.office.unshown.is_empty() { d.office.ahead = host }
     Mac.front(host)
+}
+
+/// The same for a tab, which leaves a window that has the keyboard alone.
+fn Desk.front_tab(mut d: Desk, host: u64) needs { Mac } {
+    if Mac.key() != host || !d.office.unshown.is_empty() { d.front(host) }
+}
+
+/// Whether a window still waits for its first page.
+fn Office.waits(o: Office, host: u64) -> bool {
+    for w in o.unshown { if w.0 == host { return true } }
+    false
 }
 
 /// Shows the windows that have their first page, in order. It gives the longest wait in ms.
@@ -176,7 +194,9 @@ fn Desk.show_drawn(mut d: Desk) -> u64 needs { ui.WindowHost, Mac } {
         if !drawn && now < latest { return (latest - now) / 1_000_000 + 1 }
         if (try d.office.unshown.remove(0)) is .Err(_) { assert false }
         if d.office.testing { Mac.front(host) } else { let _ = ui.WindowHost.set_visible(host, 1) }
+        if d.office.ahead != 0 { Mac.front(d.office.ahead) }
     }
+    d.office.ahead = 0
     std.u64.MAX
 }
 
@@ -1387,8 +1407,12 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
             let moving = p.pulls()
             let sync = if returning { ui.PRESENT_SYNC_TX } else { 0u64 }
             if !p.ready { p.now = Mac.seconds() }
-            p.draw(recent, if moving { 7 } else { 6 } | off | sync)
-            if fresh { d.office.unshown[turn].2 = true }
+            let shown = p.draw(recent, if moving { 7 } else { 6 } | off | sync)
+            // An empty page or a failed frame is no first page. The latest time still holds.
+            if fresh {
+                if shown && (p.ready || !p.checking || p.words.0 != "") { d.office.unshown[turn].2 = true }
+                else { p.dirty = p.dirty || !shown; wait = std.num.min(wait, 8) }
+            }
             if !d.office.headless && (p.editor.client == 0 || p.left()>0.0 || !p.voices.is_empty() || (std.os.target_os()!=1u8 && p.picker.kind!=0)) { p.publish_voices() }
             let wanted = std.mem.take(mut p.photos.wanted)
             for w in wanted {

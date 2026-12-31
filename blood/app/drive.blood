@@ -2046,7 +2046,7 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
                 d.event(mut papers,host,e,jobs)
             }
             if !d.panes[k].picker.loading { return false }
-            d.panes[k].draw(d.office.settings.recent,ui.PRESENT_OFFSCREEN | 6)
+            let _ = d.panes[k].draw(d.office.settings.recent,ui.PRESENT_OFFSCREEN | 6)
             for line in d.panes[k].stage.said { if line.text=="Searching…" { return true } }
             return false
         }
@@ -2213,7 +2213,7 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "shot" => {
             Mac.capture(host)
-            d.panes[k].draw(d.office.settings.recent, ui.PRESENT_OFFSCREEN | 6)
+            let _ = d.panes[k].draw(d.office.settings.recent, ui.PRESENT_OFFSCREEN | 6)
             return d.panes[k].sh.screenshot(input_path(rest))
         }
         "say" => ()
