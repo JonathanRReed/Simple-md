@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
+from drive_cases import wait_marker, finish_drive
 
 assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
@@ -21,18 +21,17 @@ with tempfile.TemporaryDirectory() as tmp:
                SIMPLEMD_BLOOD_DRAW="cpu")
     command = [sys.argv[1], "--headless-drive", steps, note]
     (home/"state").write_text("section = 2\n")
-    retry = "reader-idle\n"*6
     steps.write_text(f"""typography 21 1
 config-watch healthy
 shot {root}/ready.png
 wait-for-writer 1
-reader-idle
+await config-watch retry
 typography 19 1
 notice-is Config missing. Using defaults.
 config-watch retry
 shot {root}/missing.png
 wait-for-writer 2
-{retry}config-watch healthy
+await config-watch healthy
 typography 23.5 1
 menu 20
 menu 9
@@ -40,21 +39,15 @@ menu 7
 quit?
 """)
     with subprocess.Popen(command, env=env, stderr=subprocess.PIPE, text=True) as proc:
-        def wait(name):
-            until = time.monotonic()+8
-            while not (root/name).exists():
-                assert proc.poll() is None and time.monotonic()<until, (name, proc.stderr.read()[-500:])
-                time.sleep(.01)
-        wait("ready.png")
+        wait_marker(proc, root/"ready.png")
         shutil.rmtree(home)
         (root/".writer-done1").touch()
-        wait("missing.png")
+        wait_marker(proc, root/"missing.png")
         home.mkdir(exist_ok=True)
         restored = b"# keep\r\nreading-font-size=23.5\r\n"
         config.write_bytes(restored)
         (root/".writer-done2").touch()
-        log = proc.communicate(timeout=12)[1]
-        assert proc.returncode==0, log[-500:]
+        finish_drive(proc)
     assert config.read_bytes()==restored.replace(b"23.5", b"25.5"), config.read_bytes()
     steps.write_text("config-watch healthy\ntypography 25.5 1.2\nsource-bytes North\nmenu 7\nquit?\n")
     subprocess.run(command, env=env, check=True, timeout=10)

@@ -4,6 +4,26 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
+
+
+def wait_marker(proc, marker):
+    until = time.monotonic()+15
+    while not marker.exists():
+        if proc.poll() is not None or time.monotonic() >= until:
+            proc.kill()
+            raise AssertionError((marker.name, proc.communicate()[1][-500:]))
+        time.sleep(.01)
+
+
+def finish_drive(proc):
+    try:
+        log = proc.communicate(timeout=25)[1]
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+        raise
+    assert not proc.returncode, log[-500:]
 
 
 def source(text):

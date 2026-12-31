@@ -4,8 +4,7 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
-from drive_cases import source
+from drive_cases import source, wait_marker, finish_drive
 
 assert os.environ["MAC_SLOT_HELD"]
 with tempfile.TemporaryDirectory() as tmp:
@@ -29,15 +28,11 @@ with tempfile.TemporaryDirectory() as tmp:
                    SIMPLEMD_BLOOD_DRAW="cpu")
         with subprocess.Popen([sys.argv[1], "--headless-drive", steps, path], env=env,
                               stderr=subprocess.PIPE, text=True) as proc:
-            until = time.monotonic()+10
-            while not marker.exists():
-                assert proc.poll() is None and time.monotonic()<until, (name, proc.stderr.read()[-400:])
-                time.sleep(.01)
+            wait_marker(proc, marker)
             assert (path.read_text() if path.exists() else None)==initial
             path.write_bytes(replacement)
             (root/".writer-done").touch()
-            log = proc.communicate(timeout=25)[1]
-            assert not proc.returncode, (name, log[-500:])
+            finish_drive(proc)
         assert path.read_bytes()==replacement and peer.read_text()=="Peer"
 
     drive("draft", None, ["writing-select 0 0", "type Draft", source("Draft")], b"On disk",
@@ -49,5 +44,5 @@ with tempfile.TemporaryDirectory() as tmp:
     # Each invalid byte expands to a three-byte replacement character.
     # The file fits the editor until decoded. Check the new heading as well as the mode.
     drive("large", "# Small\n", ["at Small"], b"# Rewritten\n\n"+b"\xff"*7_000_000,
-          ["reader-idle", "reader-idle", "at Rewritten", "menu 51", "in-read", "menu 101"])
+          ["await at Rewritten", "menu 51", "in-read", "menu 101"])
     print("Draft, discarded edit and oversized rewrite stayed separate")
