@@ -13,6 +13,9 @@ end=$(( $(date +%s) + ${MINUTES:-115}*60 ))
 say() { echo "$(date '+%b %d %H:%M:%S') $*"; }
 left() { echo $(( (end - $(date +%s)) / 60 )); }
 load() { sysctl -n vm.loadavg | awk -v most="${LOAD:-4}" '{exit !($2 < most)}'; }
+# Under 15 GB free nothing new starts, and a piece that runs is stopped the same way as when somebody comes back.
+free() { df -g /System/Volumes/Data | awk 'NR==2{print $4}'; }
+room() { [ "$(free)" -ge "${ROOM:-15}" ] || { say "STOPPED: only $(free) GB free on this Mac"; return 1; }; }
 caffeinate -d -w $$ &  # the screen stays on as long as this runs, no setting is changed
 trap 'rm -f "$H/MEASURING"' EXIT
 
@@ -22,12 +25,15 @@ measure() { # NAME, options for local.py
     [ -f "$D/steps/$name" ] && return 0
     [ -f "$D/$name.json" ] && [ ! -f "$D/local.json" ] && cp "$D/$name.json" "$D/local.json"
     while [ "$(left)" -gt 3 ]; do
+        room || return 1
         "$H/compare-3/quiet" >/dev/null || { sleep 20; continue; }
         touch "$H/MEASURING"
         for _ in $(seq 40); do load && break; sleep 15; done
         load || { say "still busy: $(sysctl -n vm.loadavg)"; rm -f "$H/MEASURING"; sleep 60; continue; }
         say "$name: a piece starts"
+        (while sleep "${LOOK:-20}"; do room || { pkill -TERM -f "local.py run $D "; exit; }; done) & watch=$!
         (cd "$here" && python3 -B local.py run "$D" --minutes "$(left)" --app "$APP" --copies "$H/before-rivals" --previews --rounds "${ROUNDS:-10}" "$@"); rc=$?
+        kill $watch 2>/dev/null; wait $watch 2>/dev/null
         rm -f "$H/MEASURING"
         through=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(d['complete_through'])" "$D/local.json" 2>/dev/null)
         say "$name: the piece ended with $rc, complete through round $through"
@@ -78,6 +84,7 @@ windows() {
     while read -r d p <&3; do
         grep -qx "$d $p" "$done" && continue
         [ "$(left)" -gt 3 ] || return 2
+        room || return 1
         for _ in 1 2 3; do
             out=$(WAIT=3600 SIMPLEMD_BLOOD_DRAW=$d lockf -k -t 600 "$H/timed.lock" "$HOME/.local/bin/mac-slot" run --project Simple-md-Blood --gb 6 --limit 280 -- tools/proofs "$N" "$p" 2>&1 </dev/null); rc=$?
             # Not run, or another program came to the front in the middle: that says nothing about the app.
