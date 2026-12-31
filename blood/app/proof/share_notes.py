@@ -21,6 +21,8 @@ assert os.environ.get("MAC_SLOT_HELD") and sys.platform in ("darwin", "linux")
 exe, mounted, server = (Path(x).resolve() for x in sys.argv[1:4])
 guard = mounted.parent
 program = sys.argv[4] if len(sys.argv) > 4 else None
+# share_calls.c, built. Then a case that fails shows what the app asked the share. APP needs a plain signature for it.
+layer, calls = os.environ.get("SHARE_LAYER"), guard/"calls"
 
 
 class Share:
@@ -57,6 +59,9 @@ class Share:
         steps = self.home/"steps"
         steps.write_text("\n".join(lines)+"\n")
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(self.home), SIMPLEMD_BLOOD_EDIT_ONLY=str(guard), SIMPLEMD_BLOOD_DRAW="cpu")
+        if layer:
+            calls.unlink(missing_ok=True)
+            env |= {"DYLD_INSERT_LIBRARIES": layer, "SHARE_CALLS": str(calls)}
         done, times = 0, []
         with subprocess.Popen([exe, "--headless-drive", steps], env=env, stderr=subprocess.PIPE, text=True) as child:
             for line in child.stderr:
@@ -146,7 +151,11 @@ def move(s):
     assert code == 0 and s.left() == ["moved.md"] and real.read_text() == "Abase\n", (code, said, s.left())
     real.unlink()
     s.real.write_text("base\n")
-    code, said = s.play(f"open {s.note}", "reader-idle", f"panel {there}", "menu 75", "reader-idle", "say", "menu 7", "quit?")
+    # This computer remembers for a moment that the name was in use, and the app rightly refuses that long.
+    end = time.monotonic()+40
+    while there.exists() and time.monotonic() < end:
+        time.sleep(.1)
+    code, said = s.play(f"open {s.note}", "reader-idle", f"panel {there}", "menu 75", "reader-idle", "say-status", "menu 7", "quit?")
     assert code == 0 and s.left() == ["moved.md"] and real.read_text() == "base\n", (code, said, s.left())
     real.unlink()
     s.real.write_text("base\n")
@@ -162,15 +171,17 @@ def move(s):
 def capitals(s):
     """Only the capitals of the name change. Most file servers see one name there."""
     # Linux keeps a file that a program here just wrote open for a second, and then a hidden rest would stay. The app itself may not leave one.
-    s.real.unlink()
-    s.real.write_text("base\n")
-    code, said = s.play(f"open {s.note}", "menu 51", f"panel {s.at/'Note.md'}", "menu 75", "reader-idle", "type A", "menu 52", "reader-idle", "say", "menu 7", "quit?")
+    if sys.platform == "linux":
+        s.real.unlink()
+        s.real.write_text("base\n")
+    code, said = s.play(f"open {s.note}", "menu 51", f"panel {s.at/'Note.md'}", "menu 75", "reader-idle", "type A", "menu 52", "reader-idle", "say-status", "menu 7", "quit?")
     assert s.left() == ["Note.md"] and (s.back/"Note.md").read_text() == "Abase\n", (code, said, s.left())
 
 
 def during(s):
     """Somebody on the server writes or replaces the note at any moment of our save. Their words are in the note or in a file beside it, and ours are there too, or the app asks and has them in a draft."""
-    rng = random.Random(os.environ.get("SHARE_SEED", "1"))
+    # Every repeat of this case has moments of its own.
+    rng = random.Random(os.environ.get("SHARE_SEED", "1")+s.at.name.split("-")[0])
     for i in range(int(os.environ.get("SHARE_ROUNDS", "12"))):
         s.real.write_text("base\n")
         wait, replace = rng.random()*.12, i % 2
@@ -234,6 +245,10 @@ for i, (name, run) in enumerate(cases):
         except Exception as e:
             failed = 1
             print("FAIL", name, repr(e)[:1500], flush=True)
+            for draft in (guard/".drafts").glob("*.smd"):
+                print("draft", draft.read_bytes()[-300:], flush=True)
+            if calls.exists():
+                print(*calls.read_text(errors="replace").splitlines()[-260:], sep="\n", flush=True)
         shutil.rmtree(server/folder, ignore_errors=True)
         shutil.rmtree(guard/".drafts", ignore_errors=True)
 sys.exit(failed)

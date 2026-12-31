@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory() as folder:
         (root/"profile"/"state").unlink(missing_ok=True)
         proc=subprocess.Popen([sys.argv[1],"--new-window"],env=env)
         try:
-            assert find("New").queryAction().doAction(0)
+            assert find("New File").queryAction().doAction(0)
             editor=find("Editor").queryText()
             assert editor.characterCount==0
             if nested:
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as folder:
         finally:
             proc.terminate()
             proc.wait(4)
-        print("Wayland without X, heading and body text, New and empty editor passed")
+        print("Wayland without X, heading and body text, New File and empty editor passed")
     finally:
         display.terminate()
         display.wait(5)

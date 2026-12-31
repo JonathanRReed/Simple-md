@@ -1130,7 +1130,13 @@ jobs:
           fi
           [ -n "$ready" ] || exit 1
           python3 -B app/proof/share_answers.py
-          SHARE_TIMES=3 python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$server" || { sudo tail -40 "$root/s/log"; exit 1; }
+          # A case that fails shows what the app asked the share. That takes a copy with a plain signature.
+          clang -dynamiclib -O1 -Wall -Werror app/proof/share_calls.c -o "$RUNNER_TEMP/layer.dylib"
+          rm -rf "$RUNNER_TEMP/plain.app"
+          cp -R "build/SimpleMD Blood.app" "$RUNNER_TEMP/plain.app"
+          codesign --force --deep --sign - "$RUNNER_TEMP/plain.app"
+          export SHARE_LAYER="$RUNNER_TEMP/layer.dylib"
+          SHARE_TIMES=3 SHARE_ROUNDS=24 python3 -B app/proof/share_notes.py "$RUNNER_TEMP/plain.app/Contents/MacOS/simplemd-blood" "$guard/drive" "$root/server" "$server" || { sudo tail -40 "$root/s/log"; exit 1; }
 
   macos-install:
     name: Mac installation beside SimpleMD

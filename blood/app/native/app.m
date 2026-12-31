@@ -862,7 +862,9 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 
 uint64_t sm_licenses(uint32_t show) {
     @autoreleasepool {
-        NSURL *url = [NSBundle.mainBundle URLForResource:@"THIRD-PARTY" withExtension:@"txt"];
+        // The command in the terminal is a link to the program, and a link has no bundle around it.
+        NSURL *program = NSBundle.mainBundle.executableURL.URLByResolvingSymlinksInPath;
+        NSURL *url = [NSURL URLWithString:@"../Resources/THIRD-PARTY.txt" relativeToURL:program];
         if (!url) return 0;
         NSString *words = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:NULL];
         if (!words.length) return 0;
