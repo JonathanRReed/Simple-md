@@ -164,7 +164,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Application and window menus | TAB 54-58, 60-62, 87-89 | 11 | missing |  |
 | Open developer tools | TAB 59 | 1 | not wanted | There is no Electron renderer. |
 | Bind command line batches to tabs | TAB 69-73 | 5 | partly | `blood/app/proof/daily_streams.py` A standalone wait batch closes duplicate arguments once. Draft binding remains open. |
-| Reload and protect the config | CFG 13-14, 68-69, 71, 92, 95 | 7 | partly | `blood/app/proof/settings.py` checks atomic replacement. |
+| Reload and protect the config | CFG 13-14, 68-69, 71, 92, 95 | 7 | works | `blood/app/proof/watch_profile.py`, `blood/app/proof/rest_partly.py`, `blood/app/proof/daily_config.py`, `blood/app/proof/profile_return.py` Check startup replacement, watch failure and recovery, defaults on deletion, a refused write and a fractional size saved just before quit. |
 | Edit a linked config | CFG 70, 74 | 2 | works | `blood/app/proof/preferences.py` verifies the link and target bytes. |
 | Reject oversized files and FIFOs | CFG 80-81 | 2 | works | `blood/app/proof/config-files.py` checks startup and unchanged file identity. |
 | Writing and code preferences | CFG 18, 36-39, 42-45, 127 | 10 | works | "config separates writing and code metrics" in `blood/app/config_tests.blood` checks Georgia, Menlo and independent metrics. `blood/app/proof/type_roles.py` switches modes. "Source uses writing metrics" in `blood/pkg/page/source_tests.blood` checks the 1.4 width ratio and gutter. |
