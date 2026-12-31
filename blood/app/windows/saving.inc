@@ -288,7 +288,8 @@ extern "C" int32_t sm_watch(int32_t id, const u8 *path, size_t n) {
         auto it = watches.find(id);
         if (!fino && id > 0 && it != watches.end() &&
             it->second->ino != 0 && !_wcsicmp(it->second->path.c_str(), full.c_str())) {
-            if (!it->second->over) return 0;
+            // One that never started, because the folder was gone too, watches nothing.
+            if (it->second->thread && !it->second->over) return 0;
             fdev = it->second->dev; fino = it->second->ino; fcreated = it->second->created;
         }
         if (it != watches.end()) {

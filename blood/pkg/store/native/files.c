@@ -342,15 +342,17 @@ static int renames(const char *p, uint32_t flag) {
     return (out.caps.valid[VOL_CAPABILITIES_INTERFACES] & out.caps.capabilities[VOL_CAPABILITIES_INTERFACES] & flag) != 0;
 }
 // A share has no rename that keeps an existing file. Its server refuses a name that is taken, but
-// this Mac first removes a file it already knows there. So look, and rename only to a free name or
-// to the same note with other capitals.
+// this Mac first removes a file it finds there. Asked for the strict rename it only looks, and
+// asks the server, while a plain look can answer from memory that the name is free.
 static int move_new(int share, int from, const char *x, int to, const char *y) {
-    if (!share) return renameatx_np(from,x,to,y,RENAME_EXCL);
-    struct stat old, there;
-    if (!fstatat(to,y,&there,AT_SYMLINK_NOFOLLOW)) {
-        if (fstatat(from,x,&old,AT_SYMLINK_NOFOLLOW)) return -1;
+    if (!renameatx_np(from,x,to,y,RENAME_EXCL)) return 0;
+    if (!share) return -1;
+    if (errno == EEXIST) {
+        // The same note with other capitals is not in the way.
+        struct stat old, there;
+        if (fstatat(from,x,&old,AT_SYMLINK_NOFOLLOW) || fstatat(to,y,&there,AT_SYMLINK_NOFOLLOW)) return -1;
         if (old.st_dev != there.st_dev || old.st_ino != there.st_ino) { errno = EEXIST; return -1; }
-    } else if (errno != ENOENT) return -1;
+    } else if (errno != ENOTSUP && errno != EINVAL) return -1;
     return renameat(from,x,to,y);
 }
 int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
