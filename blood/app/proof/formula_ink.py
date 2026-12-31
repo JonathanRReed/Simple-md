@@ -26,8 +26,11 @@ def display(source):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     note, steps = root/"Formulas.md", root/"steps"
-    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"),
-               SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
+    profile = root
+    if os.getenv("SIMPLEMD_WINE_CLI"):
+        profile = Path(subprocess.check_output(["winepath", "-w", root], text=True).strip().replace("\\", "/"))
+    env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(profile/"home"),
+               SIMPLEMD_BLOOD_EDIT_ONLY=str(profile), SIMPLEMD_BLOOD_DRAW="cpu")
 
     def run(*args):
         subprocess.run([exe, *args], env=env, check=True, timeout=20)
