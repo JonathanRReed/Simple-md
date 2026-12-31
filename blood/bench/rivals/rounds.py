@@ -1,0 +1,115 @@
+"""Run each app on the same three notes, one app at a time."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import signal
+import subprocess
+import sys
+
+from lib import APPS, KINDS, NO_RECENTS, PROGRAM, RUN, STAND, WORD, command, env, notes, profile, require_runner
+
+ROUNDS = 10
+
+
+def collect(data, apps, measure, offset, trial=False):
+    rows = data['runs']
+    excluded = data['left_out']
+    missing = data.setdefault('missing', {k: {} for k in KINDS})
+    for i in range(1 if trial else ROUNDS+1):
+        for j, kind in enumerate(KINDS):
+            start = (offset + i + j) % len(apps)
+            for app in apps[start:] + apps[:start]:
+                for mode in ('word',) if trial else ('word', 'memory'):
+                    if app in excluded or app in missing[kind]:
+                        break
+                    prior = [r for r in rows if r['app'] == app and r['kind'] == kind]
+                    if any(r['round'] == i and r['mode'] == mode for r in prior):
+                        continue
+                    after = max((r['word_ms'] for r in prior if r['mode'] == 'word'), default=0)
+                    row = measure(app, kind, mode, after)
+                    row.update(app=app, kind=kind, mode=mode, round=i)
+                    rows.append(row)
+                    if row['outcome'] in ('no word', 'no window'):
+                        missing[kind][app] = row['outcome']
+                    elif row['outcome'] != 'ok':
+                        excluded[app] = row.get('why', row['outcome'])
+                    elif row.get('covered'):
+                        excluded[app] = 'covered window'
+
+
+def launch(app, kind, mode, after, reader, body):
+    args = [RUN+'/measure', '--word', WORD]
+    if reader == 'unavailable':
+        return dict(outcome='window text unavailable')
+    if reader == 'picture':
+        args.append('--picture')
+    if mode == 'memory':
+        args += ['--memory', '--after', str(after)]
+    if app.startswith('standin-'):
+        args += ['--limit', '6']
+    else:
+        args += ['--front']
+    if app in NO_RECENTS:
+        args.append('--no-recents')
+    with profile(app, kind, body):
+        for k, v in env(app).items():
+            args += ['--env', f'{k}={v}']
+        p = subprocess.Popen(args + ['--'] + command(app, kind), stdout=subprocess.PIPE, text=True)
+        try:
+            output = p.communicate(timeout=130)[0]
+        except BaseException:
+            p.terminate()
+            p.wait(10)
+            raise
+        if p.returncode:
+            raise SystemExit(p.returncode)
+        row = json.loads(output)
+        row.pop('program', None)
+        row.pop('outside', None)
+        row['load'] = round(os.getloadavg()[0], 2)
+        return row
+
+
+def machine():
+    def sysctl(key):
+        return subprocess.check_output(['sysctl', '-n', key], text=True).strip()
+    return dict(boot=hashlib.sha256(sysctl('kern.bootsessionuuid').encode()).hexdigest()[:16],
+                model=sysctl('hw.model'), cpu=sysctl('machdep.cpu.brand_string'),
+                cores=int(sysctl('hw.logicalcpu')), ram_bytes=int(sysctl('hw.memsize')),
+                macos=platform.mac_ver()[0], arch=platform.machine(), image=os.getenv('ImageVersion'))
+
+
+def main():
+    require_runner()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--try', dest='trial', action='store_true')
+    parser.add_argument('standins', nargs='*')
+    args = parser.parse_args()
+    if args.standins and (not args.trial or any(a[8:] not in STAND or not a.startswith('standin-') for a in args.standins)):
+        parser.error('Expected stand-ins for a trial')
+    reader = subprocess.check_output([RUN+'/measure', '--reader'], text=True).strip()
+    texts = notes()
+    data = dict(commit=os.environ['GITHUB_SHA'], machine=machine(), reader=reader,
+                notes={k: dict(bytes=len(v), sha256=hashlib.sha256(v.encode()).hexdigest()) for k,v in texts.items()},
+                runs=[], left_out={})
+    if not args.standins:
+        data['apps'] = json.loads(Path(RUN, 'apps.json').read_text())
+        for app, info in data['apps'].items():
+            PROGRAM[app] = info['executable']
+    elif args.out.exists():
+        data = json.loads(args.out.read_text())
+
+    def measure(app, kind, mode, after):
+        return launch(app, kind, mode, after, reader, texts[kind])
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial)
+    args.out.write_text(json.dumps(data, indent=2))
+
+
+if __name__ == '__main__':
+    main()

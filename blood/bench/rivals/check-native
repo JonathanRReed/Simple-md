@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+clang -fsyntax-only -fobjc-arc standin.m
+clang -fobjc-arc -mmacosx-version-min=15.0 -framework Cocoa -framework IOKit -framework Vision -framework ScreenCaptureKit check.m -o "$tmp/check"
+python3 -B - "$tmp" <<'PYTHON'
+from pathlib import Path
+from lib import notes
+import sys
+for name, body in notes().items():
+    Path(sys.argv[1],name).write_text(body)
+PYTHON
+"$tmp/check" "$tmp/small" "$tmp/five" "$tmp/mdx"
