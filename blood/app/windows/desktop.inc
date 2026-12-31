@@ -140,7 +140,34 @@ static void paint(Surface &s, HDC dc) {
     int width=s.pixels.width,height=s.pixels.height;
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
-    int rows = SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, s.pixels.data(), &info, DIB_RGB_COLORS);
+    auto page = [&](HDC to) {
+        return SetDIBitsToDevice(to, 0, 0, width, height, 0, 0, 0, height, s.pixels.data(), &info, DIB_RGB_COLORS);
+    };
+    // The toolbar, Find and settings lie over the page. Join them out of sight, or every repaint
+    // shows the bare page for a moment.
+    int points = (s.zen ? 0 : 32) + (s.find.open ? 64 : 0);
+    int cover = s.settings ? std::max(height, s.h) : int(points * s.scale), rows = 0;
+    int saved = SaveDC(dc);
+    if (cover) {
+        int across = std::max(width, s.w);
+        HDC joined = CreateCompatibleDC(dc);
+        HBITMAP bitmap = CreateCompatibleBitmap(dc, across, cover);
+        auto before = SelectObject(joined, bitmap);
+        rows = page(joined);
+        {
+            Canvas canvas(s, joined);
+            if (!s.zen) toolbar(s,0,&canvas,0);
+            if (s.find.open) search_bar(s,0,&canvas,0,0);
+            if (s.settings) settings(s,0,&canvas,0,0);
+        }
+        BitBlt(dc, 0, 0, across, cover, joined, 0, 0, SRCCOPY);
+        SelectObject(joined, before);
+        DeleteObject(bitmap);
+        DeleteDC(joined);
+        ExcludeClipRect(dc, 0, 0, across, cover);
+    }
+    if (cover < height) rows = page(dc);
+    RestoreDC(dc, saved);
     if (timing && rows == s.h && s.submitted) {
         if (!s.painted) fprintf(stderr, "first frame\n");
         if (s.input && s.submitted >= s.input) {
@@ -155,12 +182,6 @@ static void paint(Surface &s, HDC dc) {
         for (size_t i = 0; i < s.pixels.size(); i += 4)
             hash = hash * 31 + s.pixels[i];
         fprintf(stderr, "paint %d %d %.2f %llu\n", s.w, s.h, s.scale, hash);
-    }
-    if (!s.zen || s.settings || s.find.open) {
-        Canvas canvas(s,dc);
-        if (!s.zen) toolbar(s,0,&canvas,0);
-        if (s.find.open) search_bar(s,0,&canvas,0,0);
-        if (s.settings) settings(s,0,&canvas,0,0);
     }
 }
 static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
