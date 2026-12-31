@@ -116,29 +116,38 @@ uint64_t sm_replacement(uint64_t host, uint64_t index, uint8_t *out, size_t cap)
     return c->replacement->len;
 }
 #include "../shared/find_bar.h"
+// Mouse and accessibility actions share the field and option order in read_find.
+static void find_action(Controls *c, int action) {
+    if (action < 2) {
+        c->replace = action == 1;
+        c->all = true;
+    } else if (action >= 3 && action <= 6) {
+        if (action == 3 && !c->available) return;
+        bool *options[] = {&c->scoped, &c->words, &c->exact, &c->regex};
+        bool *option = options[action-3];
+        *option = !*option;
+        find_changed(c);
+    } else post(1, action, c->host, NULL);
+}
+int sml_find_press(uint64_t host, int index) {
+    Controls *c = controls(host);
+    if (!c || !c->searching || c->menu || c->settings || host != sm_key()) return 0;
+    static const int actions[] = {0,1,-1,3,4,5,6,81,80,77,78,79};
+    if (index < 0 || index >= (int)G_N_ELEMENTS(actions) || actions[index] < 0) return 0;
+    find_action(c, actions[index]);
+    sml_refresh(host);
+    return 1;
+}
 static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
     int top = bar(c), w = c->width - FIND_TOOLS;
     if (!cr) {
-        if (x < w - option_space(w)) {
-            c->replace = y >= top + 32;
-            c->all = true;
-        } else if (x < w) {
-            if (y >= top + 32) c->words = !c->words;
-            else if (c->available) c->scoped = !c->scoped;
-            else return;
-            find_changed(c);
-        } else if (y >= top + 32) {
-            if (x < w + 45) {
-                c->exact = !c->exact;
-                find_changed(c);
-            } else if (x < w + 86) {
-                c->regex = !c->regex;
-                find_changed(c);
-            } else
-                post(1, x < w + 174 ? 77 : 78, c->host, NULL);
-        } else {
-            int tag=find_navigation(x-w);
-            if (tag) post(1,tag,c->host,NULL);
+        bool below = y >= top + 32;
+        if (x < w - option_space(w)) find_action(c, below ? 1 : 0);
+        else if (x < w) find_action(c, below ? 4 : 3);
+        else if (below) find_action(c, x < w+45 ? 5 : x < w+86 ? 6 : x < w+174 ? 77 : 78);
+        else {
+            int tag = find_navigation(x-w);
+            if (tag) find_action(c, tag);
         }
         return;
     }

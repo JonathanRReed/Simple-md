@@ -9,7 +9,7 @@ typedef struct {
     GtkWidgetAccessible parent;
     GPtrArray *items;
     GString *words;
-    AtkObject *bar, *menu_focus;
+    AtkObject *controls, *control_focus;
     bool menu_open;
 } NoteAccessible;
 typedef GtkWidgetAccessibleClass NoteAccessibleClass;
@@ -94,11 +94,11 @@ static int char_count(AtkText *a) {
     return g_utf8_strlen(text, -1);
 }
 static gunichar char_at(AtkText *a, int index) {
-    g_autofree char *text = get_text(a, index, index + 1);
+    g_autofree char *text = atk_text_get_text(a, index, index + 1);
     return text && *text ? g_utf8_get_char(text) : 0;
 }
 static char *string_at(AtkText *a, int at, AtkTextGranularity grain, int *start, int *end) {
-    g_autofree char *s = get_text(a, 0, -1);
+    g_autofree char *s = atk_text_get_text(a, 0, -1);
     int n = g_utf8_strlen(s, -1);
     if (at < 0 || at >= n) {
         *start = *end = -1;
@@ -229,7 +229,8 @@ static const char *binding(AtkAction *a, int i) {
 }
 static int action_count(AtkAction *a) {
     AtkRole role = atk_object_get_role(ATK_OBJECT(a));
-    return menu_role(role) || role == ATK_ROLE_PUSH_BUTTON || role == ATK_ROLE_LINK || role == ATK_ROLE_TOGGLE_BUTTON ||
+    return role == ATK_ROLE_PAGE_TAB || (role == ATK_ROLE_ENTRY && ATK_IS_TEXT(a)) || menu_role(role) ||
+           role == ATK_ROLE_PUSH_BUTTON || role == ATK_ROLE_LINK || role == ATK_ROLE_TOGGLE_BUTTON ||
            role == ATK_ROLE_CHECK_BOX || role == ATK_ROLE_LIST_ITEM;
 }
 static const char *action_name(AtkAction *a, int i) {
@@ -241,6 +242,9 @@ static gboolean press(AtkAction *a, int i) {
     if (i || !s || !action_count(a) || (item->flags & UI_A11Y_FLAG_DISABLED))
         return FALSE;
     AtkRole role = atk_object_get_role(ATK_OBJECT(a));
+    if (role == ATK_ROLE_PAGE_TAB) return sml_tab_press(item->host, item->id);
+    if (atk_object_get_role(atk_object_get_parent(ATK_OBJECT(a))) == ATK_ROLE_TOOL_BAR)
+        return sml_find_press(item->host, item->index);
     if (menu_role(role)) {
         if (role == ATK_ROLE_MENU) return sml_menu_press(item->host, item->index, -1);
         AtkObject *menu = atk_object_get_parent(ATK_OBJECT(a));
@@ -270,10 +274,16 @@ static AtkStateSet *states(AtkObject *obj) {
     if (!(item->flags & UI_A11Y_FLAG_DISABLED))
         atk_state_set_add_state(set, ATK_STATE_ENABLED);
     AtkRole role = atk_object_get_role(obj);
-    if (menu_role(role)) {
+    if (role == ATK_ROLE_PAGE_TAB) atk_state_set_add_state(set, ATK_STATE_SELECTABLE);
+    if (role == ATK_ROLE_ENTRY && ATK_IS_TEXT(obj)) {
+        atk_state_set_add_state(set, ATK_STATE_EDITABLE);
+        atk_state_set_add_state(set, ATK_STATE_SINGLE_LINE);
+    }
+    if (menu_role(role) || role == ATK_ROLE_PAGE_TAB ||
+        (atk_object_get_parent(obj) && atk_object_get_role(atk_object_get_parent(obj)) == ATK_ROLE_TOOL_BAR)) {
         atk_state_set_add_state(set, ATK_STATE_FOCUSABLE);
         if (!(item->flags & UI_A11Y_FLAG_DISABLED)) atk_state_set_add_state(set, ATK_STATE_SENSITIVE);
-        if (role == ATK_ROLE_CHECK_MENU_ITEM) atk_state_set_add_state(set, ATK_STATE_CHECKABLE);
+        if (role == ATK_ROLE_CHECK_MENU_ITEM || role == ATK_ROLE_TOGGLE_BUTTON) atk_state_set_add_state(set, ATK_STATE_CHECKABLE);
         if (item->flags & UI_A11Y_FLAG_EXPANDED) atk_state_set_add_state(set, ATK_STATE_EXPANDED);
     }
     if (item->flags & UI_A11Y_FLAG_SELECTED)
@@ -308,22 +318,23 @@ static void free_item(void *ptr) {
 #include "menus.inc"
 static int child_count(AtkObject *obj) {
     NoteAccessible *note = (NoteAccessible *)obj;
-    if (!note->bar && sml_menu_info) {
+    if (!note->controls && sml_menu_info) {
         Native *x = native_for(ATK_TEXT(obj));
-        if (x) read_menus(note, x);
+        if (x) read_controls(note, x);
     }
-    return note->items->len + !!note->bar;
+    return note->items->len + !!note->controls;
 }
 static AtkObject *child(AtkObject *obj, int i) {
     NoteAccessible *note = (NoteAccessible *)obj;
     if (i < 0 || i >= child_count(obj)) return NULL;
-    return g_object_ref((unsigned)i == note->items->len ? note->bar : note->items->pdata[i]);
+    return g_object_ref((unsigned)i == note->items->len ? note->controls : note->items->pdata[i]);
 }
 static void unset_note(GtkAccessible *obj) {
     // ATK children hold a reference to their parent.
     NoteAccessible *note = (NoteAccessible *)obj;
-    note->menu_focus = NULL;
-    g_clear_pointer(&note->bar, free_item);
+    g_clear_object(&note->control_focus);
+    g_ptr_array_set_size(note->items, 0);
+    g_clear_pointer(&note->controls, free_item);
     GTK_ACCESSIBLE_CLASS(note_accessible_parent_class)->widget_unset(obj);
 }
 static void finish_accessible(GObject *obj) {
@@ -405,8 +416,8 @@ uint64_t blood_ui_a11y_update(uint64_t host, const A11yNode *nodes, uint64_t cou
         g_signal_emit_by_name(parent, "children-changed::remove", i, items->pdata[i], NULL);
         g_ptr_array_remove_index(items, i);
     }
-    ItemAccessible *bar = (ItemAccessible *)((NoteAccessible *)parent)->bar;
-    if (bar) bar->index = count;
+    ItemAccessible *controls = (ItemAccessible *)((NoteAccessible *)parent)->controls;
+    if (controls) controls->index = count;
     return 1;
 }
 void sm_announce(uint64_t host, const uint8_t *words, size_t n, uint32_t urgent) {

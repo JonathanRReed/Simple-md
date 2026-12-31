@@ -9,11 +9,6 @@ extern uint64_t blood_ui_clipboard_write(uint64_t, const uint8_t *, uint64_t);
 extern uint64_t blood_ui_clipboard_read(uint64_t, uint8_t *, uint64_t);
 
 typedef struct {
-    uint64_t id;
-    char *name;
-    unsigned flags;
-} Tab;
-typedef struct {
     int tag, key, mods;
     char *label, *path;
     bool enabled, on, hidden;
@@ -141,6 +136,7 @@ void sm_tabs(uint64_t host, uint64_t count, uint64_t selected, uint32_t back, ui
     c->back = back;
     c->ink = ink;
     c->side = sidebar & 1;
+    if (c->selected != selected) c->focused = 0;
     c->selected = selected;
     g_array_set_size(c->tabs, 0);
     sml_refresh(host);
@@ -153,6 +149,16 @@ void sm_tab(uint64_t host, uint64_t id, const uint8_t *path, size_t n, uint32_t 
     Tab t = {id, len ? g_strndup((char *)name, len) : g_path_get_basename(p), flags};
     g_array_append_val(c->tabs, t);
 }
+int sml_tab_press(uint64_t host, uint64_t id) {
+    Controls *c = controls(host);
+    if (!c || c->side || c->zen || c->settings || c->menu || host != sm_key()) return 0;
+    for (unsigned i=0; i<c->tabs->len; i++) if (g_array_index(c->tabs, Tab, i).id == id) {
+        post(1, 0, host, "pointer");
+        post(10, id, host, NULL);
+        return 1;
+    }
+    return 0;
+}
 void sm_tab_focus(uint64_t host, uint64_t id) {
     Controls *c = controls(host);
     if (c) {
@@ -163,6 +169,7 @@ void sm_tab_focus(uint64_t host, uint64_t id) {
 void sm_select_tab(uint64_t host, uint64_t id) {
     Controls *c = controls(host);
     if (c) {
+        if (c->selected != id) c->focused = 0;
         c->selected = id;
         sml_refresh(host);
     }
@@ -406,6 +413,25 @@ void sml_menu_info(uint64_t host, MenuInfo *info) {
     Controls *c = controls(host);
     *info = (MenuInfo){.open = -1, .focus = -1};
     if (!c) return;
+    if (!c->zen && !c->side) {
+        info->tabs = c->tabs;
+        info->selected = c->selected;
+        info->focused = c->focused;
+    }
+    if (c->searching) {
+        info->fields[0] = c->query->str;
+        info->fields[1] = c->replacement->str;
+        info->replace = c->replace;
+        info->available = c->available;
+        info->options[0] = c->scoped;
+        info->options[1] = c->words;
+        info->options[2] = c->exact;
+        info->options[3] = c->regex;
+        const char *status = c->issue ? c->issue : !c->query->len ? "" :
+                             !c->ready ? "Searching" : !c->hits->len ? "No matches" : NULL;
+        if (status) g_strlcpy(info->result, status, sizeof info->result);
+        else snprintf(info->result, sizeof info->result, "%d of %u", c->match, c->hits->len/2);
+    }
     if (!c->zen) for (int i=0;i<nmenus;i++) info->titles[info->count++] = menu_title(i);
     if (!current_menu(c)) return;
     if (c->menu == &popup) {

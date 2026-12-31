@@ -11,7 +11,7 @@ typedef struct {
     unsigned cursor;
     unsigned button, clicks, last;
     int last_x, last_y;
-    bool picking, marked, composing;
+    bool picking, marked, composing, controls_dirty;
 } Native;
 static float forced_scale;
 static _Atomic int awake;
