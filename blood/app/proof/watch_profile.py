@@ -94,7 +94,10 @@ notice-is
         finish_drive(proc)
     print("Partial write, persistent error, deletion and return passed")
 
-    if sys.platform=="darwin" or (sys.platform=="linux" and not os.environ.get("WINEPREFIX")):
+    # A Wine launcher is a script, so LD_PRELOAD would instrument the launcher.
+    with Path(sys.argv[1]).open("rb") as executable:
+        native_linux = sys.platform=="linux" and executable.read(4)==b"\x7fELF"
+    if sys.platform=="darwin" or native_linux:
         mac=sys.platform=="darwin"
         layer=root/"reads.so"
         subprocess.run(["cc",*(["-dynamiclib"] if mac else ["-shared","-fPIC"]),
