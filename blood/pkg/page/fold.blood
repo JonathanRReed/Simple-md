@@ -1,6 +1,31 @@
-/// Folded ranges contain logical line numbers, not bytes. Editing or
-/// starting composition expands them before the next layout.
+/// Folded ranges contain logical line numbers, not bytes. Use byte offsets
+/// while an edit can move lines above a folded section.
 namespace page
+
+// Include the heading so edits to it open the section as well.
+pub fn Source.fold_bytes(s: Source, c: text.Content) -> Vec<text.Span> {
+    let ranges: Vec<text.Span> = []
+    for r in s.folds {
+        ranges.push(text.Span { from:c.line_start(r.from-1), to:c.line_span(r.to-1).to })
+    }
+    ranges
+}
+
+pub fn Source.remap_folds(mut s: Source, before: [text.Span], d: text.Delta, c: text.Content) {
+    if before.is_empty() || d.is_empty() { return }
+    s.folds.clear()
+    let first=d.splice(0)
+    let last=d.splice(d.len()-1)
+    for r in before {
+        // Expand anything in the edited region. Never hide newly typed words.
+        if r.to>=first.at && r.from<last.at+last.gone { continue }
+        let start=d.map(r.from,.After)
+        let line=c.point_at(start).line
+        if c.line_start(line)!=start { continue }
+        let end=c.point_at(d.map(r.to,.Before)).line
+        if end>line { s.folds.push(text.Span { from:line+1,to:end+1 }) }
+    }
+}
 
 pub fn Source.fold_heading(mut s: Source, tree: markdown.Tree, c: text.Content, head: u64) -> Option<u64> {
     for node in tree.nodes_around(head) {
