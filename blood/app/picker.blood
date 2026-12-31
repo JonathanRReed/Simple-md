@@ -166,6 +166,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if t == SETTINGS { p.items.push(Choice { title: e.label.clone(), hint: e.hint(), tag: t }); continue }
+        if std.os.target_os()!=1u8 && state.missing_reader && (t==EDIT || t==LIVE || t==SIDE || t==SOURCE || t==SAVE) { continue }
         if state.locked && t >= EDIT { continue }
         if t <= 0 || t == ABOUT || t == QUIT || t == PALETTE || t == COPY || t == PASTE || t == ALL || t == CUT || e.keys & HIDDEN != 0 { continue }
         if (t == BACK && !state.back) || (t == FORWARD && !state.forward) || ((t == NEXT || t == PREVIOUS) && !state.found) { continue }

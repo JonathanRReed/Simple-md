@@ -433,6 +433,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
 pub struct MenuState {
     panel: bool = false
     field: bool = false
+    field_history: bool = false
     diagram: bool = false
     web: bool = false
     picture: bool = false
@@ -446,6 +447,7 @@ pub struct MenuState {
     watch: bool = false
     waiting: bool = false
     missing: bool = false
+    missing_reader: bool = false
     conflict: bool = false
     damaged: bool = false
     locked: bool = false
@@ -570,8 +572,8 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(ALL,if now.field || (!now.panel && now.page) { 1 } else { 0 },0)
     Mac.state(FIND_SELECTED,if now.picked { 1 } else { 0 },0)
     for tag in [CUT,PASTE] { Mac.state(tag,if now.field || (now.page && !now.panel && !now.locked && (mac || now.editing)) { 1 } else { 0 },0) }
-    Mac.state(UNDO,if now.field || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
-    Mac.state(REDO,if now.field || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
+    Mac.state(UNDO,if now.field_history || (now.page && !now.panel && !now.locked && (!now.reader || now.words_taken)) { 1 } else { 0 },0)
+    Mac.state(REDO,if now.field_history || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     let writing=now.can_write()
     for tag in [BOLD,ITALIC,LINK,HEADING,CODE,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN] {
@@ -594,9 +596,12 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(STACK_READ,if now.reader { 1 } else { 0 },if now.stacked { 1 } else { 0 })
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
     for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.can_fold() { 1 } else { 0 },0) }
-    if first || was.page != now.page || was.locked != now.locked {
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE] {
-            Mac.state(tag,if now.page && !now.locked { 1 } else { 0 },0)
+    if first || was.page != now.page || was.locked != now.locked || was.missing_reader!=now.missing_reader {
+        // A reader has no edit session to resume if the original has disappeared.
+        let unlocked=now.page && !now.locked
+        Mac.state(DUPLICATE,if unlocked { 1 } else { 0 },0)
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE] {
+            Mac.state(tag,if unlocked && (mac || !now.missing_reader) { 1 } else { 0 },0)
         }
     }
     let can_search=now.page && !now.locked && (mac || now.editing || now.writable || now.split)
