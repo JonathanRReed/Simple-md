@@ -78,6 +78,8 @@ Each frame records elapsed milliseconds, movement and whether the area looks emp
 
 Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. The app copies in it are encrypted for the holder of the key to `apart.pub`, since not every app may be passed on. `apart.unseal(folder, key)` unpacks them. Both artifacts expire after one day.
 
+MarkEdit, Obsidian and MacDown 3000 bring their own Finder preview, which macOS registers on the first start. If the text in `APART` contains `previews`, the job runs `extensions.py` instead. It installs SimpleMD 0.5.0, starts the three apps, takes their previews out again and compares the registered previews and the default app for Markdown files with the state before, also after the copies are deleted. `local.py run` starts such an app only with `--previews`, and takes its preview out at the end of each run. `--only` names the apps of a run.
+
 The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. The job also puts the changed files back the way the local runner does and looks again ten seconds later. A small note can't prove that every other operation will stay inside the test folder.
 
 ## One Mac
@@ -92,6 +94,6 @@ python3 -B local.py clean DIR
 python3 -B local.py state before.json
 ```
 
-The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner skips bundles with Finder extensions and apps already running.
+The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner doesn't start while one of the apps is already open.
 
 Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a file only when it is new and still matches the after inventory. macOS protects sandbox containers, so MarkEdit's stays and is listed. It leaves the results and app copies in DIR.

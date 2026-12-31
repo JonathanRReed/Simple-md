@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import subprocess
+import tempfile
 import time
 
 from lib import SOURCE
@@ -163,11 +164,25 @@ def state(home):
                 result[app]['plugin '+line.strip()] = ['plugin']
     result['private'] = {n: tree(home/n) for n in ('.vscode', 'Library/Application Support/obsidian') if (home/n).is_dir()}
     result['defaults'] = {}
-    for ext in ('md', 'markdown', 'mdx'):
-        js = ('ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL('
-              f'$.NSURL.fileURLWithPath("example.{ext}")).path)')
-        result['defaults'][ext] = subprocess.check_output(['osascript', '-l', 'JavaScript', '-e', js], text=True).strip()
+    with tempfile.TemporaryDirectory() as folder:
+        for ext in ('md', 'markdown', 'mdx'):
+            # The system only answers for a file that exists.
+            path = Path(folder, 'example.'+ext)
+            path.touch()
+            js = ('ObjC.import("AppKit"); const url = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL('
+                  f'$.NSURL.fileURLWithPath({json.dumps(str(path))})); url.isNil() ? "none" : ObjC.unwrap(url.path)')
+            app = subprocess.check_output(['osascript', '-l', 'JavaScript', '-e', js], text=True).strip()
+            if not app:
+                raise OSError('no answer about the default app')
+            result['defaults'][ext] = app
     return result
+
+
+def withdraw(app):
+    """Take an app's Finder previews and its registration out again. The app itself stays where it is."""
+    for extension in sorted((app/'Contents/PlugIns').glob('*.appex')):
+        subprocess.run(['pluginkit', '-r', extension], check=True, capture_output=True, timeout=30)
+    subprocess.run([REGISTER, '-u', app], check=True, capture_output=True, timeout=60)
 
 
 def plain(item):

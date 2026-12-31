@@ -81,7 +81,8 @@ jobs:
           python3 -B check_apart.py
       - name: Open the small note and check the home folder
         working-directory: blood/bench/rivals
-        run: python3 -B apart.py
+        run: |
+          if grep -q previews APART; then python3 -B extensions.py; else python3 -B apart.py; fi
       - name: Save app copies and home folder checks
         if: ${{ !cancelled() && env.COMPARE_DIR != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

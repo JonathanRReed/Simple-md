@@ -186,7 +186,7 @@ def running():
     return [n for n in names if any(n in p and not p.startswith(lib.RUN+'/') for p in paths)]
 
 
-def run(directory, shipping, minutes, copies):
+def run(directory, shipping, minutes, copies, only=(), previews=False):
     deadline = time.monotonic() + minutes*60
     ready = load(directory/'ready.json')
     if ready['recipe'] != recipe():
@@ -222,8 +222,15 @@ def run(directory, shipping, minutes, copies):
         checked = prepare.check_bundle(lib.VIEWS.get(app, app), path, info['version'])
         if checked['identifier'] != info['identifier'] or info['executable'] != checked['executable']:
             raise SystemExit('App changed since preparation')
-        if list((path/'Contents/PlugIns').glob('*.appex')):
-            info['error'] = 'contains a Finder extension'
+        if app in lib.VIEWS or app == 'ours':
+            continue
+        if only and app not in only:
+            info['error'] = 'measured in another group'
+        elif not previews and list((path/'Contents/PlugIns').glob('*.appex')):
+            info['error'] = 'brings its own Finder preview'
+    for app, base in lib.VIEWS.items():
+        if 'error' in apps[base]:
+            apps[app].setdefault('error', apps[base]['error'])
     texts = lib.notes()
     machine = rounds.machine()
     data = load(result) if result.exists() else dict(
@@ -289,6 +296,8 @@ def run(directory, shipping, minutes, copies):
         print('Paused,', e)
     finally:
         save(result, data)
+        for app in data.get('attempted', []):
+            homes.withdraw(Path(lib.bundle(app)))
         compare(directory, before)
 
 
@@ -317,7 +326,7 @@ def clean(directory):
         registered = 'registered '+str(path)
         added = registered in after[app] and registered not in before[app]
         if (added or app in started) and path.is_dir() and path.resolve() == path:
-            subprocess.run([homes.REGISTER, '-u', path], check=True)
+            homes.withdraw(path)
         if app in started:
             name = f'Library/Preferences/{homes.IDS[app]}.plist'
             if str(Path.home()/name) not in before[app] and (Path.home()/name).exists():
@@ -339,6 +348,8 @@ def main():
             sub.add_argument('--minutes', type=int, required=True)
             sub.add_argument('--app', type=Path, required=True)
             sub.add_argument('--copies', type=Path, required=True)
+            sub.add_argument('--only', nargs='+', default=[], choices=list(homes.IDS))
+            sub.add_argument('--previews', action='store_true', help='also start apps that bring a Finder preview')
     args = parser.parse_args()
     directory = args.path.resolve()
     configure(directory)
@@ -354,7 +365,7 @@ def main():
     elif args.command == 'clean':
         clean(directory)
     else:
-        run(directory, args.app.resolve(), args.minutes, args.copies.resolve())
+        run(directory, args.app.resolve(), args.minutes, args.copies.resolve(), args.only, args.previews)
 
 
 if __name__ == '__main__':

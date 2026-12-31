@@ -107,6 +107,15 @@ class Local(unittest.TestCase):
             self.assertFalse(new.exists())
             self.assertTrue(folder.exists())
 
+    def test_withdraw(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(subprocess, 'run') as run:
+            app = Path(d, 'A.app')
+            part = app/'Contents/PlugIns/P.appex'
+            part.mkdir(parents=True)
+            homes.withdraw(app)
+            self.assertEqual([c.args[0] for c in run.call_args_list],
+                             [['pluginkit', '-r', part], [homes.REGISTER, '-u', app]])
+
     def test_put_back(self):
         with tempfile.TemporaryDirectory() as d:
             home, copies = Path(d).resolve()/'home', Path(d).resolve()/'copies'
