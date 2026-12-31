@@ -152,3 +152,213 @@ test "math.inline automatic limits sit beside their operator" {
     assert mathml("\\sum_{i=1}^n",false).contains("<msubsup>")
     assert mathml("\\sum\\limits_{i=1}^n",false).contains("<munderover>")
 }
+
+test "math.definitions expand within one formula and leave copies and voices alone" {
+    let formula="\\def\\sq#1{#1^2}\\sq{x}"
+    let html=mathml(formula,false)
+    assert html.contains("<msup>") && html.contains(formula)
+    assert mathml("\\sq{x}",false)==""
+    assert mathml("\\def\\sumtwo#1#2{#1+#2}\\sumtwo12",true).contains("<mn>2</mn>")
+    assert mathml("\\gdef \\foo {\\beta}\\foo",true).contains("β")
+    assert mathml("\\def\\foo{x}\\def\\foo{y}\\foo",true).contains("𝑦")
+    assert mathml("\\def\\foo{a}\\providecommand{\\foo}{b}\\foo",true).contains("𝑎")
+    for bad in ["\\def\\x{\\x}\\x","\\def\\x#1{\\x{#1#1}}\\x{a}","\\def\\x#2{x}\\x{a}","\\def\\x#1{#2}\\x{a}",
+                "\\def\\x{\\href{bad}{x}}\\x","\\url{x}","\\includegraphics{x}","\\htmlClass{x}{y}","\\htmlStyle{x}{y}","\\htmlData{x=y}{z}","\\htmlId{x}{z}"] {
+        assert formula_document(bad,19.0,0.43) is .None
+        assert mathml(bad,false)==""
+    }
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let raw="See $$$formula$$ here."
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        assert p.formula_source(4)==formula
+        let found=false
+        for voice in p.voices() { if voice.label==raw { found=true } }
+        assert found
+    }
+}
+
+test "math.equations, aligned pairs and ruled arrays preserve columns in the export" {
+    for (raw,mark) in [("\\begin{equation*}a=b\\end{equation*}","𝑎"),
+        ("\\begin{alignedat}{2}x&=a&y&=b\\\\z&=c&&\\end{alignedat}","<mtable>"),
+        ("\\begin{array}{r|l}a&b\\\\\\hline c&d\\end{array}","border-left:"),
+        ("\\begin{dcases}x&x>0\\\\0&x=0\\end{dcases}","displaystyle"),
+        ("\\begin{rcases}a&b\\\\c&d\\end{rcases}","}</mo>")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        assert mathml(raw,true).contains(mark)
+    }
+    for bad in ["\\begin{alignat}{0}a\\end{alignat}","\\begin{equation}x\\end{equation*}","\\begin{darray}{c}x\\end{array}"] {
+        assert mathml(bad,true)==""
+    }
+}
+
+test "math.text styles, operators, bras and sets retain the words and spacing" {
+    for (raw,mark) in [("\\textsf{speed (m/s)}","𝗌"),("\\text{go \\emph{left!} now}","𝑙"),
+        ("\\textbf{rate: 50\\%}","%"),("\\text{sm\\o r \\ae \\ss}","ø"),
+        ("\\text{\\v{s} \\H{o} \\r{a}}","š ő å"),("\\mathscr{L}","ℒ"),("\\bm{\\alpha}","𝜶"),
+        ("\\argmax_x x","<munder>"),("\\operatornamewithlimits{arg\\,min}_x","<munder>"),
+        ("\\Braket{a|b}","⟩"),("\\ket{0}","⟩"),("\\Set{x|x>0}","<mo stretchy"),
+        ("a\\kern-2pt b","<mspace"),("a\\mkern3mu b","<mspace"),("a\\newline b","<mtable>")] {
+        let html=mathml(raw,true)
+        assert html.contains(mark) && html.contains(raw.replace(">","&gt;"))
+    }
+    for bad in ["\\textsf{\\url{foo}}","\\text{a \\unknown b}","\\text{a \\ocean}","\\kern-2000em x","\\mkern1abc"] {
+        assert mathml(bad,true)==""
+    }
+}
+
+test "math.symbol classes, arrows and colors survive nested scripts" {
+    for (raw,mark) in [("x\\coloneqq y","<mo>≔</mo>"),("A\\twoheadrightarrow B","<mo>↠</mo>"),
+        ("a\\boxplus b","<mo>⊞</mo>"),("\\mathrel{R}","<mo"),("\\Z","ℤ"),
+        ("\\red{a+\\blue{b}}","color:rgb"),("\\varGamma","𝛤"),("\\lparen x\\rparen","<mo>(</mo>")] {
+        assert mathml(raw,false).contains(mark)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+}
+
+test "math.extra arrow heads carry labels, accents and sizing stay scoped" {
+    for (raw,mark) in [("a\\xRightarrow[k]{n}b","⇒"),("a\\xleftrightarrow{ab}b","↔"),
+        ("\\overrightarrow{AB}","→"),("\\underleftarrow{x}","<munder>"),
+        ("\\dddot{x}","⃛"),("{\\Large x}y","mathsize"),("\\fbox{abc}","border:"),
+        ("\\genfrac{(}{)}{0pt}{}{a}{b}","linethickness")] {
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+        assert mathml(raw,true).contains(mark)
+    }
+}
+
+test "math.stacked fractions, scoped choices and literal labels" {
+    for (raw,mark) in [("{a\\atop b}","linethickness=\"0"),("{n\\brace k}","{</mo>"),
+        ("{n\\brack k}","]</mo>"),("{a\\above 1pt b}","linethickness="),
+        ("\\genfrac{[}{]}{0pt}{0}{n}{k}","<mfrac"),("\\mathchoice{a}{b}{c}{d}","𝑎"),
+        ("\\TextOrMath{abc}{x}","𝑥"),("\\verb|a_b|","𝚊"),("\\text{\\textcircled{a}}","ⓐ"),
+        ("\\bgroup x\\egroup","𝑥"),("\\char65","A"),("a\\tmspace{+}{3mu}{.1em}b","<mspace")] {
+        assert mathml(raw,true).contains(mark)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert mathml("\\mathchoice{a}{b}{c}{d}",false).contains("𝑏")
+    for bad in ["\\verb|oops","\\genfrac{(}{)}{999em}{}{a}{b}","\\char99999999999999999","\\char55296",
+                "\\mathchoice{a}{b}","\\text{\\textcircled{ab}}","\\bgroup x"] {
+        assert mathml(bad,true)==""
+    }
+}
+
+test "math.annotations occupy their own space and keep the content" {
+    for (raw,mark) in [("a\\mathclap{x}b","width=\"0"),("\\sout{old}","horizontalstrike"),
+        ("\\smash{x}","height=\"0"),("a\\vcenter{x}","vertical-align"),("a\\raisebox{2pt}{x}","voffset"),
+        ("\\colorbox{blue}{test}","background-color:"),("\\fcolorbox{red}{blue}{test}","border:"),
+        ("a\\rule{1em}{2pt}b","mathbackground"),("\\angl{x}","actuarial"),("\\phase{x}","phasorangle")] {
+        assert mathml(raw,true).contains(mark)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert mathml("\\colorbox{url(foo)}{x}",true)==""
+    assert mathml("\\raisebox{500in}{x}",true)==""
+}
+
+test "math.diagram arrows and dashed arrays retain their rows" {
+    let cd="\\begin{CD}A @>f>> B\\\\ @VgVV @VVhV\\\\ C @>>k> D\\end{CD}"
+    let html=mathml(cd,true)
+    assert html.contains("<mtable>") && html.contains("→") && html.contains("↓")
+    assert html.split("<mtr>").len()==4
+    assert mathml("\\begin{CD}A @>f> B\\end{CD}",true)==""
+    let table="\\begin{array}{c|c}a&b\\\\\\hdashline c&d\\end{array}"
+    assert mathml(table,true).contains("dashed")
+    assert mathml("\\hdashline",false)==""
+}
+
+test "math.literal macro bodies and lookahead stay bounded" {
+    for raw in ["\\edef\\sq#1{#1^2}\\sq{x}","\\xdef\\sq#1{#1^2}\\sq{x}"] {
+        assert mathml(raw,true).contains("<msup>")
+    }
+    assert mathml("\\futurelet\\look ab\\look",true).split("𝑏").len()==3
+    assert mathml("\\expandafter x\\alpha",true).contains("α")
+    assert mathml("\\noexpand x",true).contains("𝑥")
+    assert mathml("\\edef\\x{\\x}\\x",true)==""
+    let calls="\\square x".repeat(1001)
+    assert mathml("\\def\\square#1{#1^2}$calls",true)==""
+}
+
+// One example per public command name or environment in the installed
+// KaTeX 0.19.0 tables. The 13 display-only examples use double dollars.
+// Even doesn't have a math font, so measure native drawing separately.
+test "math.command notes reach the typesetter and only trust commands show source" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let folder=if std.sys.Fs.exists("pkg/page/proof/math")? { "pkg/page/proof/math" } else { "proof/math" }
+        let inline=0u64
+        let display=0u64
+        let inert=0u64
+        for name in ["accents","annotations","arrows","colour","delimiters","environments","extensible","fractions",
+                     "letters","macros","operators","relations","sizing","spacing","style","trust"] {
+            let bytes=std.sys.Fs.read("$folder/$name.md")?
+            let tree=markdown.parse(bytes,markdown.Options.github())
+            defer tree.close()
+            let doc=text.Document.open(move bytes,text.Options {})?
+            defer doc.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.height=100000.0
+            while !p.settle(tree,doc.text()) {}
+            for block in p.blocks {
+                for item in block.laid.shown.items {
+                    let .Formula { source,display:only }=item.thing else { continue }
+                    if name=="trust" {
+                        assert formula_document(source,19.0,0.43) is .None
+                        assert mathml(source,true)==""
+                        inert+=1
+                        continue
+                    }
+                    assert mathml(source,true)!=""
+                    display+=1
+                    if !only {
+                        assert formula_document(source,19.0,0.43) is .Some(_)
+                        inline+=1
+                    }
+                }
+            }
+        }
+        assert inert==7
+        assert inline==1038 && display==1051
+    }
+}
+
+test "math.tags stay on their rows, script choices shrink and inner fences stretch" {
+    let rows="\\begin{align}x&=1\\tag{A}\\\\y&=2\\tag*{last}\\end{align}"
+    let html=mathml(rows,true)
+    assert html.contains("(A)") && html.contains(">last<")
+    assert mathml("\\begin{align}a&=2\\tag{a}\\tag{b}\\end{align}",true)==""
+    assert mathml("\\Braket{a|\\frac{b}{c}}",false).contains("stretchy=\"true\">|")
+    assert mathml("\\Set{x|x>0}",false).contains("stretchy=\"true\">|")
+    assert mathml("x_{\\mathchoice{a}{b}{c}{d}}",true).contains("𝑐")
+    assert mathml("x^{y_{\\mathchoice{a}{b}{c}{d}}}",false).contains("𝑑")
+    assert mathml("\\scriptstyle\\mathchoice{a}{b}{c}{d}",false).contains("𝑐")
+    assert mathml("a\\over b\\over c",false)==""
+}
+
+test "math.mirrored formulas retain structure and original characters" {
+    for raw in ["\\reflectbox{Abc}","\\mathreflectbox{\\frac{x}{y}}","\\mathreflectbox{\\mathreflectbox{A}}"] {
+        let html=mathml(raw,true)
+        assert html.contains("scaleX(-1)") && html.contains(raw)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert mathml("\\mathreflectbox{\\href{a}{b}}",true)==""
+    assert mathml("\\reflectbox{\\includegraphics{x}}",true)==""
+}
+
+test "math.delimited arguments, literal symbols and mixed array rules" {
+    let pair="\\def\\pair#1,#2;{#1+#2}\\pair a,b;"
+    assert mathml(pair,true).contains("<mo>+</mo>")
+    assert mathml("\\def\\pair#1,#2;{#1+#2}\\pair {a,b},c;",true).contains("𝑐")
+    assert mathml("\\def\\pair#1,#2;{#1+#2}\\pair a,b",true)==""
+    assert mathml("\\edef\\turn{\\alpha}\\turn",true).contains("α")
+    let mixed="\\begin{array}{c}\\hline a\\\\\\hdashline b\\end{array}"
+    let html=mathml(mixed,true)
+    assert html.contains("border-top:1px solid") && html.contains("border-top:1px dashed")
+}

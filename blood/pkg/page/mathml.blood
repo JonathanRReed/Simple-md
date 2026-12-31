@@ -19,15 +19,47 @@ priv fn fence_math(left:str,body:str,right:str) -> str {
     "<mrow>$a$body$b</mrow>"
 }
 
-priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.NodeRange,cols:u32,depth:u64) -> Option<str> {
+priv fn rule_style(side:str,count:u32,dashed:bool=false) -> str {
+    if count==0 { return "" }
+    let line=if count>1 { "3px double" } else if dashed { "1px dashed" } else { "1px solid" }
+    ";border-$side:$line currentColor"
+}
+
+priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.NodeRange,cols:u32,table:Option<u32>,depth:u64,rules:str="") -> Option<str> {
     if cols==0 { return .None }
     let out="<mtable>"
+    let spec=if table is .Some(i) { doc.tables[i.to_u64()] } else { math.tex.MathDoc.TableLayout {} }
+    let vertical:Vec<u32>=Vec.filled(cols.to_u64()+1,0)
+    let alignments:Vec<math.tex.Node.Alignment>=[]
+    for j in 0..spec.columns.len {
+        match doc.columns[(spec.columns.start+j).to_u64()] {
+            .Rule=>vertical[alignments.len()]+=1
+            .Column { align }=>alignments.push(align)
+        }
+    }
+    let dashed:Vec<bool>=[]
+    let at=0u64
+    for j in 0..spec.row_rules.len {
+        dashed.push(at<rules.len() && rules.byte(at)==100)
+        at+=doc.row_rules[(spec.row_rules.start+j).to_u64()].to_u64()
+    }
     for j in 0..cells.len {
         let col=j%cols
+        let row=j/cols
         if col==0 { out.push("<mtr>") }
-        let align=if kind==.Aligned && col%2==0 { "right" } else if kind==.Aligned || kind==.Cases { "left" } else { "center" }
+        let how=if col.to_u64()<alignments.len() { alignments[col.to_u64()] } else { spec.align }
+        let align=if kind==.Aligned && col%2==0 { "right" } else if kind==.Aligned || kind==.Cases { "left" }
+            else { match how { .Left=>"left", .Right=>"right", .Center=>"center" } }
+        let style="text-align:$align"
+        style.push(rule_style("left",vertical[col.to_u64()]))
+        if col+1==cols { style.push(rule_style("right",vertical[cols.to_u64()])) }
+        if row<spec.row_rules.len {
+            let i=(spec.row_rules.start+row).to_u64()
+            style.push(rule_style("top",doc.row_rules[i],dashed[row.to_u64()]))
+            if row+2==spec.row_rules.len { style.push(rule_style("bottom",doc.row_rules[i+1],dashed[row.to_u64()+1])) }
+        }
         let cell=math_node(doc,doc.children[(cells.start+j).to_u64()],depth,kind==.Aligned || kind==.Gathered) ?? { return .None }
-        out.push("<mtd style=\"text-align:$align\">$cell</mtd>")
+        out.push("<mtd style=\"$style\">$cell</mtd>")
         if col+1==cols { out.push("</mtr>") }
     }
     out.push("</mtable>")
@@ -41,6 +73,17 @@ priv fn math_table(doc:math.tex.MathDoc,kind:math.tex.MatrixKind,cells:math.tex.
         _ => ("","")
     }
     .Some(fence_math(a,out,b))
+}
+
+priv fn math_arrow(doc:math.tex.MathDoc,above:math.tex.NodeId,below:Option<math.tex.NodeId>,mark:str,next:u64) -> Option<str> {
+    let out=""
+    let arrow="<mo stretchy=\"true\" minsize=\"1.75em\">$mark</mo>"
+    let top=math_node(doc,above,next) ?? { return .None }
+    if below is .Some(id) {
+        let bottom=math_node(doc,id,next) ?? { return .None }
+        out.push("<munderover>$arrow$bottom$top</munderover>")
+    } else { out.push("<mover>$arrow$top</mover>") }
+    .Some(move out)
 }
 
 priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool=false) -> Option<str> {
@@ -119,10 +162,54 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
             out.push("<mrow style=\"border:1px solid currentColor;padding:0.2em\">$a</mrow>")
         }
         .Stack { base,annotation,position,.. } => {
+            let mark=marked(doc,annotation)
+            if mark>=ARROW_MARK && doc.nodes[base.raw.to_u64()] is .ExtensibleArrow { above,below,.. } {
+                return math_arrow(doc,above,below,math_char(mark-ARROW_MARK),next)
+            }
+            if mark==DASHED {
+                let (matrix,rules)=array_rules(doc,base) ?? { return .None }
+                let .Matrix { kind,cells,cols,table,.. }=doc.nodes[matrix.raw.to_u64()] else { return .None }
+                return math_table(doc,kind,cells,cols,table,next,rules)
+            }
+            if mark==BACKGROUND || mark==FRAME {
+                let panel=formula_panel(doc,base,mark==FRAME) ?? { return .None }
+                let inner=math_node(doc,panel.body,next,display) ?? { return .None }
+                let c=panel.fill
+                let edge=if panel.edge is .Some(b) { ";border:1px solid rgb(${b.r},${b.g},${b.b})" } else { "" }
+                return .Some("<mrow style=\"padding:0.3em;background-color:rgb(${c.r},${c.g},${c.b})$edge\">$inner</mrow>")
+            }
             let a=math_node(doc,base,next,display) ?? { return .None }
-            let b=math_node(doc,annotation,next) ?? { return .None }
             let tag=if position==.Over { "mover" } else { "munder" }
-            out.push("<$tag>$a$b</$tag>")
+            if mark>=RULE_MARK {
+                let h=measure_em(mark-RULE_MARK)
+                out="<mpadded height=\"${h}em\" mathbackground=\"currentColor\">$a</mpadded>"
+            } else if mark>=LIFT_MARK {
+                out="<mpadded voffset=\"${lift_by(mark)}em\">$a</mpadded>"
+            } else if mark>=FRAC_MARK {
+                let h=measure_em(mark-FRAC_MARK)
+                if !a.starts_with("<mfrac>") { return .None }
+                out="<mfrac linethickness=\"${h}em\">${a[7..a.len()]}"
+            } else if mark==LAP_LEFT || mark==LAP_RIGHT || mark==LAP_CENTER {
+                let offset=if mark==LAP_LEFT { "-1width" } else if mark==LAP_CENTER { "-0.5width" } else { "0" }
+                out="<mpadded width=\"0\" lspace=\"$offset\">$a</mpadded>"
+            } else if mark==MIRROR_BOX {
+                out="<mrow style=\"display:inline-block;transform:scaleX(-1)\">$a</mrow>"
+            } else if mark==SMASH {
+                out="<mpadded height=\"0\" depth=\"0\">$a</mpadded>"
+            } else if mark==CENTERED {
+                out="<mrow style=\"vertical-align:middle\">$a</mrow>"
+            } else if mark==ANGLE || mark==PHASE || mark==MATH_STRIKE {
+                let name=if mark==ANGLE { "actuarial" } else if mark==PHASE { "phasorangle" } else { "horizontalstrike" }
+                out="<menclose notation=\"$name\">$a</menclose>"
+            } else if mark>=SIZE_MARK && mark<SIZE_MARK+11 {
+                let factor=SIZES[(mark-SIZE_MARK).to_u64()]
+                out.push("<mstyle mathsize=\"${factor}em\">$a</mstyle>")
+            } else if mark!=0 {
+                out.push("<$tag>$a<mo stretchy=\"true\">${math_char(mark)}</mo></$tag>")
+            } else {
+                let b=math_node(doc,annotation,next) ?? { return .None }
+                out.push("<$tag>$a$b</$tag>")
+            }
         }
         .Sqrt { degree,body } => {
             let a=math_node(doc,body,next,display) ?? { return .None }
@@ -141,12 +228,7 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
         }
         .ExtensibleArrow { direction,above,below } => {
             let mark=if direction==.Left { "←" } else { "→" }
-            let arrow="<mo stretchy=\"true\" minsize=\"1.75em\">$mark</mo>"
-            let top=math_node(doc,above,next) ?? { return .None }
-            if below is .Some(id) {
-                let bottom=math_node(doc,id,next) ?? { return .None }
-                out.push("<munderover>$arrow$bottom$top</munderover>")
-            } else { out.push("<mover>$arrow$top</mover>") }
+            return math_arrow(doc,above,below,mark,next)
         }
         .Middle { codepoint:c } => out.push("<mo stretchy=\"true\">${math_char(c)}</mo>")
         .Accent { body,kind } => {
@@ -178,14 +260,14 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
             let lines=match kind { .Up=>"updiagonalstrike",.Down=>"downdiagonalstrike",.Cross=>"updiagonalstrike downdiagonalstrike" }
             out.push("<menclose notation=\"$lines\">$a</menclose>")
         }
-        .Matrix { kind,cells,cols,.. } => return math_table(doc,kind,cells,cols,next)
+        .Matrix { kind,cells,cols,table,.. } => return math_table(doc,kind,cells,cols,table,next)
         _ => return .None
     }
     .Some(move out)
 }
 
 pub fn mathml(source:str,display:bool) -> str {
-    let doc=formula_document(source,19.0,0.43,true) ?? { return "" }
+    let doc=formula_document(source,19.0,0.43,true,display) ?? { return "" }
     let body=math_node(doc,doc.root,0,display) ?? { return "" }
     if body=="" { return "" }
     if doc.tag is .Some(tag) {

@@ -1,0 +1,90 @@
+namespace page
+
+// The parser already knows argument boundaries and script binding for
+// \overset. Use a private annotation for extensions with that same shape.
+// Authored glyphs cannot introduce one, even through a macro expansion.
+const FORMULA_MARK:u32=0xF0000
+const ARROW_MARK:u32=0x8000
+const SIZE_MARK:u32=32
+const SIZES:[f32;11]=[0.5,0.6,0.7,0.8,0.9,1.0,1.2,1.44,1.728,2.074,2.488]
+
+fn formula_marker(code:u32,under:bool=false) -> str {
+    let s=if under { "\\underset{" } else { "\\overset{" }
+    s.push_char(std.text.Char(FORMULA_MARK+code))
+    s.push("}")
+    move s
+}
+
+fn marked(doc:math.tex.MathDoc,annotation:math.tex.NodeId) -> u32 {
+    if doc.nodes[annotation.raw.to_u64()] is .Glyph { codepoint:c,.. } && c>=FORMULA_MARK && c<FORMULA_MARK+65534 {
+        return c-FORMULA_MARK
+    }
+    0
+}
+
+fn formula_size(cmd:str) -> Option<u32> {
+    match cmd {
+        "\\tiny"=>.Some(0), "\\sixptsize"=>.Some(1), "\\scriptsize"=>.Some(2)
+        "\\footnotesize"=>.Some(3), "\\small"=>.Some(4), "\\normalsize"=>.Some(5)
+        "\\large"=>.Some(6), "\\Large"=>.Some(7), "\\LARGE"=>.Some(8)
+        "\\huge"=>.Some(9), "\\Huge"=>.Some(10)
+        _=>.None
+    }
+}
+
+fn arrow_code(cmd:str) -> u32 {
+    match cmd {
+        "\\xLeftarrow"=>0x21D0, "\\xRightarrow"=>0x21D2, "\\xleftrightarrow"=>0x2194, "\\xLeftrightarrow"=>0x21D4
+        "\\xhookleftarrow"=>0x21A9, "\\xhookrightarrow"=>0x21AA, "\\xmapsto"=>0x21A6
+        "\\xrightharpoondown"=>0x21C1, "\\xrightharpoonup"=>0x21C0, "\\xleftharpoondown"=>0x21BD, "\\xleftharpoonup"=>0x21BC
+        "\\xrightleftharpoons" | "\\xrightequilibrium"=>0x21CC, "\\xleftrightharpoons" | "\\xleftequilibrium"=>0x21CB
+        "\\xlongequal"=>61, "\\xtwoheadrightarrow"=>0x21A0, "\\xtwoheadleftarrow"=>0x219E
+        "\\xtofrom" | "\\xrightleftarrows"=>0x21C4
+        _=>0
+    }
+}
+
+fn accent_code(cmd:str) -> u32 {
+    match cmd {
+        "\\overrightarrow" | "\\underrightarrow"=>0x2192, "\\overleftarrow" | "\\underleftarrow"=>0x2190
+        "\\Overrightarrow"=>0x21D2, "\\overleftrightarrow" | "\\underleftrightarrow"=>0x2194
+        "\\overgroup"=>0x23E0, "\\undergroup"=>0x23E1, "\\overlinesegment"=>0x23B4, "\\underlinesegment"=>0x23B5
+        "\\overbracket"=>0x23B4, "\\underbracket"=>0x23B5
+        "\\overleftharpoon"=>0x21BC, "\\overrightharpoon"=>0x21C0, "\\utilde"=>0x223C
+        "\\widecheck"=>0x30C, "\\dddot"=>0x20DB, "\\ddddot"=>0x20DC
+        _=>0
+    }
+}
+
+fn formula_class(cmd:str) -> u32 {
+    match cmd {
+        "\\mathord"=>1, "\\mathbin"=>2, "\\mathrel"=>3, "\\mathopen"=>4
+        "\\mathclose"=>5, "\\mathpunct"=>6, "\\mathinner"=>7
+        _=>0
+    }
+}
+
+fn formula_classes(mut doc:math.tex.MathDoc) -> bool {
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i] is .Stack { annotation,base,.. } {
+            let kind:math.tex.AtomKind=match marked(doc,annotation) {
+                1=>math.tex.AtomKind.Ord, 2=>.Bin, 3=>.Rel, 4=>.Open, 5=>.Close, 6=>.Punct, 7=>.Inner
+                _=>continue
+            }
+            if doc.nodes[base.raw.to_u64()] is .Glyph { codepoint,is_big_op,limits,.. } {
+                doc.nodes[i]=.Glyph { codepoint,kind,is_big_op,limits }
+            } else {
+                if doc.children.len()>=math.tex.MAX_LIST_CHILDREN { return false }
+                let items=math.tex.NodeRange { start:doc.children.len().to_u32(),len:1 }
+                doc.children.push(base)
+                doc.nodes[i]=.Group { items,kind }
+            }
+        }
+    }
+    true
+}
+
+// Explicit lengths are quantized to 1/128 em after the normal 20 em check.
+const FRAC_MARK:u32=0x4000
+fn units(em:f32) -> u32 { std.f32.round(em*128.0).to_u32() }
+fn measure_em(n:u32) -> f32 { n.to_f32()/128.0 }
