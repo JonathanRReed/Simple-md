@@ -1,5 +1,6 @@
 // C unit & sanitizer tests for late.h. Build with:
 //   xcrun clang -O1 -g -fsanitize=thread blood/pkg/store/native/late_tests.c -o blood/build/tmp/late_tests
+#define _GNU_SOURCE
 #include <assert.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -32,6 +33,7 @@ static int hooked_fstat(int fd, struct stat *st) {
 #include "files.c"
 #else
 #include "linux.c"
+#define identity(st) identity(st, 0)
 #endif
 #undef fstat
 

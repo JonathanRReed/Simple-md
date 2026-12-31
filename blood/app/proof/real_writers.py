@@ -68,9 +68,11 @@ def play(writer, seed):
         note.write_text(TEXT)
         ours = [f"ours{i}x" for i in range(24)]
         steps = [f"open {note}", "menu 51", f"writing-select {len(TEXT)-5} {len(TEXT)-5}", "say"]
-        for word in ours: steps += [f"type {word} ", "menu 52", f"stay {rng.choice([50, 200, 500, 700])}", "say"]
-        # The last words, and one more look at the note.
-        steps += ["wait-for-writer", "stay 3500", "menu 52", "stay 500", "say", "menu 7", "quit?"]
+        rests = [rng.choice([50, 200, 500, 700]) for _ in ours]
+        for word, rest in zip(ours, rests): steps += [f"type {word} ", "menu 52", f"stay {rest}", "say"]
+        # The app stays until the other program is done: `wait-for-writer` itself gives up after 3 seconds.
+        # Then the last words, and one more look at the note.
+        steps += [f"stay {18000-sum(rests)}", "wait-for-writer", "stay 3500", "menu 52", "stay 500", "say", "menu 7", "quit?"]
         script.write_text("\n".join(steps)+"\n")
         env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(root/"home"), SIMPLEMD_BLOOD_EDIT_ONLY=str(root), SIMPLEMD_BLOOD_DRAW="cpu")
         log = root/"log"

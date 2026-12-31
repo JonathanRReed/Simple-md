@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not run.returncode,run.stderr[-400:]
     # Drops land in the bottom 24pt strip when clear, but never behind an active status bar.
     tall=root/"Tall.md"
-    tall.write_text("".join(f"Line {i:04d} text.\n" for i in range(400)))
+    tall.write_bytes("".join(f"Line {i:04d} text.\n" for i in range(400)).encode())
     for vim,expect_ok in [(False,True),(True,False)]:
         p2=root/f"strip-{vim}"
         p2.mkdir()
