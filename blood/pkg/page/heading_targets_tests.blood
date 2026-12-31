@@ -107,3 +107,39 @@ test "Retained HTML list starts follow a heading edit" {
         assert p.blocks[1].laid.shown.pieces[0].list_start==expected
     }
 }
+
+test "Retained diagram details stay open on returning to Read after a heading edit" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let code="graph TD\nA -->"
+        let raw="# Port\n\n```mermaid\n$code\n```"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.received("L:$code",Chart { w:0.0,h:0.0,error:"Line 2: no endpoint" })
+        while !p.settle(tree,doc.text()) {}
+        assert p.reader_control(tree,doc.text(),9,false)
+        assert p.reader_control(tree,doc.text(),13,false)
+        while !p.settle(tree,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        let delta=doc.replace(4,4,"x")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        while !p.settle(next,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        p.change(next,doc.text(),Theme.make(false,1.0),560.0,700.0)
+        while !p.settle(next,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        assert p.reader_control(next,doc.text(),13,false)
+        while !p.settle(next,doc.text()) {}
+        assert !p.blocks[1].laid.shown.pieces[0].diagram_open
+    }
+}
