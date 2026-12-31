@@ -30,24 +30,33 @@ def read(p):
     try: return p.read_bytes()
     except FileNotFoundError: return b''
 def held(root):
-    """A program that opened the note earlier is halfway through writing it when the app saves."""
-    halfway=0
-    for _ in range(40):
+    """A program that opened the note earlier is halfway through writing it when the app saves.
+    The app waits a quarter of a second for it. A round in which this machine stalled for longer
+    than that says nothing, so it is done again."""
+    halfway=done=stalled=0
+    while done<40:
         doc=root/'doc'
         with doc.open('wb',buffering=0) as f, subprocess.Popen([exe,'race',doc,'1'],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p:
             f.write(b'first half')
             p.stdin.write(b'.')
             p.stdin.flush()
+            start=time.monotonic()
             time.sleep(rng.uniform(.02,.1))
             f.write(b', second half')
             f.close()
+            pause=time.monotonic()-start
             line=p.stdout.readline()
         files=[x.read_bytes() for x in root.iterdir()]
-        # What the app had read, it may replace.
-        assert b'second half' in line or any(b'second half' in b for b in files),(line,files)
-        halfway+=b'second half' not in line
         for x in root.iterdir(): x.unlink()
-    print('40 saves while another program was writing,',halfway,'of them halfway',flush=True)
+        if pause>=.2:
+            stalled+=1
+            assert stalled<20,'this machine is too slow for the check'
+            continue
+        # What the app had read, it may replace.
+        assert b'second half' in line or any(b'second half' in b for b in files),(line,files,pause)
+        halfway+=b'second half' not in line
+        done+=1
+    print('40 saves while another program was writing,',halfway,'of them halfway,',stalled,'rounds repeated',flush=True)
     assert halfway>=10,halfway
 def race(root,rounds,allowed=()):
     doc=root/'doc'
