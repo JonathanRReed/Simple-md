@@ -251,6 +251,8 @@ fn run(launch: Launch, steps: Option<str>, window: bool) -> u8 needs { ui.Window
         if std.tasks.Task.join_ok(move journal) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move second_log) is .Err(_) { code = 1 }
         if std.tasks.Task.join_ok(move copies) is .Err(_) { code = 1 }
+        // Every save is done. One last look at what other programs still wrote.
+        let _ = jobs.send(.Late { last: true })
         std.sync.Channel.close(jobs)
         std.tasks.Task.join_ok(move one)
         std.tasks.Task.join_ok(move two)

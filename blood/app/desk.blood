@@ -879,6 +879,7 @@ pub fn round(box_id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, n
     let next = std.num.min(picture_wait,std.num.min(editing, d.serve(mut papers, jobs)))
     if d.office.logs != "" { next = std.num.min(next, d.keep_copies(mut papers, io)) }
     if quit_requested && d.panes.is_empty() { d.office.quitting=true }
+    if store.late_due() is .Some(ms) { if ms == 0 { let _ = jobs.send(.Late { last: false }) } else { next = std.num.min(next, ms) } }
     d.update_menus()
     let update_wait=d.updates(papers,jobs)
     std.hot.box_put<Desk>(box_id, move d)
@@ -889,6 +890,11 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
     loop {
         match move news.try_recv() {
             .Ok(n) => {
+                if n.late is .Some(all) {
+                    for l in all { d.wrote_late(mut papers, l) }
+                    n.close()
+                    continue
+                }
                 if d.pane_of(n.pane, 0) is .Some(k) {
                     if d.panes[k].closing { n.close(); continue }
                     if n.id.inode!=0 && n.turn==1 && d.panes[k].turn==1 && (!d.panes[k].ready || d.panes[k].part) &&
@@ -912,6 +918,25 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
             .Err(_) => break
         }
     }
+}
+
+/// The last words of a program that was still writing the note when it was saved. They are in the file now,
+/// so an open page takes them in like any change by another program.
+priv fn Desk.wrote_late(mut d: Desk, mut papers: Vec<Paper>, l: store.Late) needs { ui.WindowHost } {
+    let shown = false
+    for p in mut d.panes {
+        if p.closing || (p.path != l.note && p.resolved != l.note) { continue }
+        shown = true
+        p.written(p.selected && !p.suspended, ui.WindowHost.now_ns())
+        if l.beside == "" { p.tell("Another program was still writing this note when you saved. Its last words are in it now too."); continue }
+        // The message with the name of a second file stays until the next command.
+        if p.editor.active && paper_of(papers, p.id) is .Some(i) { papers[i].writing[0].second_file(l.beside) }
+        p.tell(session.reason(.Conflict(l.beside.clone())), .Conflict)
+    }
+    if shown { return }
+    let name = name_of(l.note)
+    d.office.pending_notice = if l.beside == "" { "Another program was still writing \u{201c}$name\u{201d} when you saved. Its last words are in it now too." }
+        else { "Two programs changed \u{201c}$name\u{201d} at once. A second version is beside it: ${name_of(l.beside)}" }
 }
 
 /// Orders from the menus and the system.
