@@ -83,7 +83,7 @@ fn shortcut_label(key: str) -> str {
 
 fn MenuEntry.hint(e: MenuEntry) -> str {
     if e.key == "" { return "" }
-    if std.os.target_os()==2u8 && e.tag==NEXT { return "F3" }
+    if std.os.target_os()!=1u8 && e.tag==NEXT { return "F3" }
     let out = ""
     if e.keys & 8 != 0 { out.push("⌃") }
     if e.keys & 4 != 0 { out.push("⌥") }

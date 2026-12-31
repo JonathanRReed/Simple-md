@@ -162,7 +162,7 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     GString *v = c->replace ? c->replacement : c->query;
     if (key == 27)
         post(1, 79, c->host, NULL);
-    else if (key == 13 || ((mods & 1) && key == 'g'))
+    else if (key == 13 || (key == 0xf706 && !mods) || ((mods & 1) && key == 'g'))
         post(1, mods & 2 ? 81 : 80, c->host, NULL);
     else if (key == 9) {
         c->replace = !c->replace;

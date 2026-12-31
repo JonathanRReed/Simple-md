@@ -95,6 +95,17 @@ int main(void) {
     assert(c->menu==&menus[7]);
     c->menu=NULL;
     sml_closed(2);
+    c->searching=true;
+    assert(sml_input(1,7,0,0,0,0xf706,NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==80);
+    c->searching=false;
+    sm_menu_again((const uint8_t *)"Edit",4);
+    sm_item(15,(const uint8_t *)"Find Next",9,(const uint8_t *)"g",1,1);
+    sm_item(70,(const uint8_t *)"Go to Line",10,(const uint8_t *)"g",1,8);
+    assert(sml_input(1,7,0,0,0,0xf706,NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==15);
+    assert(sml_input(1,7,1,0,0,'g',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==70);
     // Shortcut aliases stay reachable but take up no menu rows.
     sm_menu_again((const uint8_t *)"View",4);
     sm_item(20,(const uint8_t *)"Zoom In",7,(const uint8_t *)"+",1,1);

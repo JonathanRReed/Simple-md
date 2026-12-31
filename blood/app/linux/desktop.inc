@@ -162,6 +162,11 @@ void sm_menu_again(const uint8_t *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     if (!building || !n) return;
     int code = m ? g_unichar_tolower(g_utf8_get_char((char *)key)) : 0;
+    // Outside the Find field Ctrl+G belongs to Go to Line.
+    if (tag == 15) {
+        code = 0xf706; // F3
+        keys = 0;
+    }
     if (tag == 101) {
         code = 'w';
         keys = 1;
@@ -345,7 +350,9 @@ static void draw_menu(cairo_t *cr, Controls *c) {
         if (c->hover == i) panel_box(cr,x+4,row,302,27,5,tint(c->back,c->accent,14));
         if (it.on) caption(cr, "✓", x + 7, row + 13, 16, 13, 600, c->accent);
         caption(cr, it.label, x + 25, row + 13, 180, 13, 450, it.enabled ? c->ink : c->muted);
-        if (it.key && it.key < 127 && (it.mods&9)!=9) {
+        if (it.key == 0xf706)
+            caption_align(cr,"F3",x+202,row+13,94,12,400,c->muted,PANGO_ALIGN_RIGHT);
+        else if (it.key && it.key < 127 && (it.mods&9)!=9) {
             char text[40];
             snprintf(text, sizeof text, "%s%s%s%c", it.mods & 9 ? "Ctrl+" : "", it.mods & 4 ? "Alt+" : "",
                      it.mods & 2 ? "Shift+" : "", g_ascii_toupper(it.key));
@@ -517,7 +524,7 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
         }
         if (kind == 7) return search_key(c, key, mods, text, n);
     }
-    if (kind == 7 && (mods & 1)) {
+    if (kind == 7 && ((mods & 1) || (key == 0xf706 && !mods))) {
         if (key == 'w') {
             command(c, 101);
             return 1;
