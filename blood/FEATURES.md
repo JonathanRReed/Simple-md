@@ -141,22 +141,22 @@ A working group has evidence for every check. A partial group names what the pro
 | Recent files | TAB 108 | 1 | works | "tab recent names include the first differing ancestor" in `blood/app/tabs_tests.blood` compares three paths. |
 | More tab titles and controls | TAB 5-9, 39, 63, 102-104, 107 | 11 | missing |  |
 | Resize and hide the tab sidebar | TAB 10-12, 114, 116-117, 134 | 7 | missing |  |
-| Reveal Zen controls | TAB 13, 131 | 2 | partly | `blood/app/proof/zen` toggles chrome. |
+| Reveal Zen controls | TAB 13, 131 | 2 | works | `blood/app/proof/tab_layout.py` Checks both six-point edges, the 80 ms delay, the four-second hint, keyboard focus and Escape with a panel open. |
 | Reorder tabs by dragging | TAB 14 | 1 | works | `blood/app/proof/tabs.py` drags the first tab and reads its new position through accessibility. |
 | Drag tabs | TAB 15, 140 | 2 | missing |  |
 | Focus the same file without changing tab order | TAB 109 | 1 | works | `blood/app/proof/routes.py` reopens Creek, checks the count and closes only tabs to its right. |
 | Reuse documents on open | TAB 16-17, 66-68, 79, 90, 92 | 8 | partly | `blood/app/proof/picker` refocuses an existing file. |
 | Protect pins during bulk close | TAB 19 | 1 | works | `blood/app/proof/routes.py` closes other tabs and checks the surviving pin after restart. |
-| Restore and protect pins | TAB 18, 77, 93-98, 100 | 9 | partly | `blood/app/proof/daily_launch_tabs.py` Checks lazy opening, missing files, order and launch focus. A stalled volume remains unchecked. |
+| Restore and protect pins | TAB 18, 77, 93-98, 100 | 9 | works | `blood/app/proof/daily_launch_tabs.py`, `blood/app/proof/night_launch.py`, `blood/app/proof/daily_tabs.py`, `blood/app/proof/daily_navigation.py`, `blood/app/proof/tab_rounds.py` Hold the first pin while the requested file and later pins open. Check missing paths, lazy reads, ordering, focus and pin commands. |
 | Close other tabs or tabs to the right | TAB 20-21, 128 | 3 | works | `blood/app/proof/routes.py` invokes both native menu items and checks the resulting tab counts and paths. |
 | Close and reopen tabs | TAB 65, 83, 111, 129, 132 | 5 | partly | `blood/app/proof/picker` reopens a closed file. |
 | Detach a tab | TAB 24 | 1 | works | `blood/app/proof/tabs.py` detaches and merges windows and checks the active document. |
 | Keep tab state during moves and reloads | TAB 23, 74-75, 84, 112, 130 | 6 | partly | `blood/app/proof/daily_reopen.py` A line or heading overrides the remembered position. File moves and reloads remain open. |
-| Split the window | TAB 26, 110, 119, 133, 139 | 5 | partly | `blood/app/proof/split` checks focus in two panes. |
+| Split the window | TAB 26, 110, 119, 133, 139 | 5 | works | `blood/app/proof/tab_panes.py`, `blood/app/proof/tab_rounds.py`, `blood/app/proof/night_tabs.py`, `blood/app/proof/night_toolbar.m`, `blood/app/proof/real_windows.py`, `blood/app/proof/native_controls.py` Check pane identity, both ratios after restart, shortcuts and the Layout menu. Escape and outside clicks require the window test. |
 | Search commands and tabs | TAB 125-127, 138 | 4 | partly | `blood/app/proof/picker` invokes a filtered command. |
 | Switch by bracket and number shortcuts | TAB 44-45, 123 | 3 | works | `blood/app/proof/tabs.py` checks both shifted brackets, the first eight tabs and the last of twelve. |
 | Last active tab | TAB 113 | 1 | partly | `blood/app/proof/tab_keys.py` toggles twice in one window. Split panes and replacement need checks. |
-| Tab keyboard navigation | TAB 115, 136 | 2 | partly | `blood/app/proof/tab_keys.py` checks wrapping, Home and End, Escape, Enter and Space on top tabs. "tab arrow keys wrap" in `blood/app/tabs_tests.blood` checks boundaries. The sidebar is still open. |
+| Tab keyboard navigation | TAB 115, 136 | 2 | works | `blood/app/proof/tab_keys.py`, `blood/app/proof/tab_layout.py` Check wrapping, Home, End, Enter and Space along both axes. Escape keeps the current note. |
 | Accessible tab state and close | TAB 135 | 1 | partly | `blood/app/proof/tab_strip.py` checks selection and the pin description. `blood/app/proof/tab_keys.py` requests close with Delete. Edited state and split positions need tests. |
 | Keyboard layout and composition | TAB 124 | 1 | missing |  |
 | Copy and quit by keyboard | TAB 49, 51 | 2 | works | `blood/app/proof/window` checks clipboard text and quit. |
