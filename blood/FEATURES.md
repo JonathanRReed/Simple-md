@@ -1301,7 +1301,7 @@ A working group has evidence for every check. A partial group names what the pro
 
 These results cover individual promises. The original inventory below keeps its historical labels. Proven means a named automatic check covers the promise. Open includes partial implementations and missing tests.
 
-SAVE has 39 proven and 1 open.
+SAVE has 40 proven and 0 open.
 
 | ID | Result | Evidence or gap |
 | --- | --- | --- |
@@ -1368,7 +1368,7 @@ LOCK has 17 proven and 0 open.
 | `LOCK-16` | Proven | `blood/app/proof/picture_new_note.py` checks `Finish inserting the image first.` `blood/app/proof/watch_lock_parity.py` checks the other messages for untitled, unsaved, missing and blocked notes. |
 | `LOCK-17` | Proven | `blood/app/proof/locked.py` checks disabled native menu entries and the unlock title. |
 
-WATCH has 33 proven and 67 open.
+WATCH has 36 proven and 64 open.
 
 | ID | Result | Evidence or gap |
 | --- | --- | --- |

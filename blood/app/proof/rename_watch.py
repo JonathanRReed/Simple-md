@@ -16,7 +16,7 @@ for case in ("rename", "move", "backup", "hidden", "replace", "reader"):
         env=dict(os.environ,SIMPLEMD_BLOOD_HOME=tmp+"/home",SIMPLEMD_BLOOD_EDIT_ONLY=tmp)
         steps=root/"steps"
         edit = "menu 44\n" if case=="reader" else "menu 51\ntype x\n"
-        steps.write_text(f"open {old}\n"+edit+"say\nwait-for-writer\nmenu 117\nsay\nmenu 52\nsay\n"+("menu 7\nquit?\n" if case=="reader" else ""))
+        steps.write_text(f"open {old}\n"+edit+"say\nwait-for-writer\nreader-idle\nmenu 117\nsay\nmenu 52\nsay\n"+("menu 7\nquit?\n" if case=="reader" else ""))
         with subprocess.Popen([exe,"--headless-drive",steps],env=env,stderr=subprocess.PIPE,text=True) as child:
             try:
                 for line in child.stderr:

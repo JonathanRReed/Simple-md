@@ -687,6 +687,9 @@ void sm_leave_after(uint32_t seconds) {
         dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ _exit(0); });
 }
 
+int smd_share(const char *path);
+int smd_renamed(const char *old, uint64_t inode, char *out);
+
 // The old name must be gone and both the descriptor and new name must
 // refer to the exact inode the reader opened. Never follow a backup to Trash.
 uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64_t ino, uint8_t *out, size_t cap) {
@@ -695,12 +698,12 @@ uint64_t sm_moved(int32_t id, const uint8_t *old, size_t n, uint64_t dev, uint64
         struct stat st;
         char path[PATH_MAX];
         NSString *name = text_of(old,n);
-        if (!file || ![objc_getAssociatedObject(file,&DirectName) isEqual:name]) return 0;
         if (!lstat(name.fileSystemRepresentation,&st) || errno != ENOENT) return 0;
-        int fd = (int)dispatch_source_get_handle(file);
-        if (fstat(fd,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-            (uint64_t)st.st_dev != dev || st.st_ino != ino || fcntl(fd,F_GETPATH,path) ||
-            lstat(path,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_dev != dev || st.st_ino != ino) return 0;
+        if (file && [objc_getAssociatedObject(file,&DirectName) isEqual:name]) {
+            int fd = (int)dispatch_source_get_handle(file);
+            if (fstat(fd,&st) || (uint64_t)st.st_dev != dev || st.st_ino != ino || fcntl(fd,F_GETPATH,path)) return 0;
+        } else if (smd_renamed(name.fileSystemRepresentation,ino,path)) return 0;
+        if (lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || (uint64_t)st.st_dev != dev || st.st_ino != ino) return 0;
         size_t size = strlen(path);
         if (size > cap || strstr(path,"/.Trash") || strstr(path,"/.Trashes") || strrchr(path,'/')[1] == '.') return 0;
         memcpy(out,path,size);
@@ -725,13 +728,16 @@ int32_t sm_watch(int32_t id, const uint8_t *path, size_t n) {
         int32_t doubt = smd_silent((const char *)path, n);
         if (!watches) watches = [NSMutableDictionary new];
         NSString *p = text_of(path, n);
-        dispatch_source_t file = source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, nil);
+        // A watched note counts as open, and then a file share answers every read from memory. There
+        // the folder and the app's own looks have to do.
+        BOOL share = smd_share(p.fileSystemRepresentation);
+        dispatch_source_t file = share ? nil : source_of(p.fileSystemRepresentation, id, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, nil);
         // A read can finish after a rename. Keep the old descriptor until
         // we can either follow that inode or watch a replacement at its name.
         dispatch_source_t previous = watches[@(id)].firstObject;
         struct stat named;
         BOOL follow = !file && id > 0 && previous && [objc_getAssociatedObject(previous,&DirectName) isEqual:p];
-        if (!file && !stat(p.fileSystemRepresentation,&named)) doubt |= 2;
+        if (!file && !share && !stat(p.fileSystemRepresentation,&named)) doubt |= 2;
         if (file && !lstat(p.fileSystemRepresentation,&named) && S_ISREG(named.st_mode))
             objc_setAssociatedObject(file,&DirectName,p,OBJC_ASSOCIATION_COPY_NONATOMIC);
         NSString *dir = p.stringByDeletingLastPathComponent;

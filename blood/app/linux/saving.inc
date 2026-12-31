@@ -201,7 +201,8 @@ int32_t sm_watch(int32_t id, const uint8_t *path, size_t n) {
     struct stat named;
     int fd = -1;
     if (!lstat(p, &named) && S_ISREG(named.st_mode))
-        fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | O_NOFOLLOW);
+        // Only for its name. A file share takes a real open one for a sign to answer from memory.
+        fd = open(p, O_PATH | O_CLOEXEC | O_NOFOLLOW);
     WatchEntry *prev = g_hash_table_lookup(watches, GINT_TO_POINTER(id));
     // A read can finish after a rename. Keep the old descriptor until we can
     // either follow that inode or watch a replacement at its name.

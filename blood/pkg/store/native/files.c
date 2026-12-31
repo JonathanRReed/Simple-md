@@ -76,6 +76,7 @@ static int same(Identity a, Identity b) {
 static int refused(const char *p, int how) { return access(p, how) && (errno == EACCES || errno == EPERM || errno == EROFS || errno == ETXTBSY); }
 
 static int share_type(const struct statfs *fs) { return !strcmp(fs->f_fstypename, "smbfs"); }
+int smd_share(const char *p) { struct statfs fs; return !statfs(p, &fs) && share_type(&fs); }
 static int on_share(int fd) { struct statfs fs; return !fstatfs(fd, &fs) && share_type(&fs); }
 
 // A share answers from memory for as long as a file is open here, and keeps one open for a while
@@ -108,9 +109,7 @@ static int follow_name(const char *target, uint64_t inode) {
     return fd;
 }
 
-static int find_name(int fd, uint64_t inode, char *out) {
-    char folder[PATH_MAX];
-    if (fcntl(fd, F_GETPATH, folder)) return error();
+static int find_name(const char *folder, uint64_t inode, char *out) {
     DIR *dir = opendir(folder);
     if (!dir) return error();
     int rc = -1;
@@ -122,6 +121,17 @@ static int find_name(int fd, uint64_t inode, char *out) {
     }
     closedir(dir);
     return rc;
+}
+
+// The new name of a note on a share, in the folder where it was. 0 if there is one.
+int smd_renamed(const char *old, uint64_t inode, char *out) {
+    char folder[PATH_MAX];
+    if (strlen(old) >= sizeof folder) return -8;
+    strcpy(folder, old);
+    char *last = strrchr(folder, '/');
+    if (!last) return -8;
+    last[last == folder] = 0;
+    return !smd_share(folder) ? -5 : find_name(folder, inode, out);
 }
 
 // Whether this drive belongs to another computer and may tell nobody here what happens on it.
@@ -258,7 +268,11 @@ int smd_write(int fd, const char *data, size_t len) {
     }
     return 0;
 }
-int smd_flush(int fd) { return fcntl(fd,F_FULLFSYNC) ? error() : 0; }
+// Many file servers don't offer the full flush. There the plain one is all this Mac can ask for.
+int smd_flush(int fd) {
+    if (!fcntl(fd,F_FULLFSYNC)) return 0;
+    return errno == ENOTSUP && !fsync(fd) ? 0 : error();
+}
 enum { OWNER=1, GROUP=2, MODE=4, ACL=8, BIRTH=16, ATTR_LIST=32 };
 
 // Compact failed names into the front of the list, keeping the trailing NULs.
@@ -343,8 +357,7 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
     char x[PATH_MAX], y[PATH_MAX];
     if (!path(x,a,an) || !path(y,b,bn)) return -8;
     if (op == 2) return link(x,y) ? error() : 0;
-    struct statfs fs;
-    if (!op && !statfs(x,&fs) && share_type(&fs)) {
+    if (!op && smd_share(x)) {
         if (move_new(1,AT_FDCWD,x,AT_FDCWD,y)) return error();
         staged_drop(x);
         return 0;
@@ -459,7 +472,10 @@ int smd_claim(const char *s, size_t n) {
 int smd_locate(int fd, char *out, size_t cap) {
     struct stat st;
     if (cap < PATH_MAX || fstat(fd,&st)) return -9;
-    if (fd < (int)(sizeof followed / sizeof *followed) && followed[fd]) return find_name(fd, followed[fd], out);
+    if (fd < (int)(sizeof followed / sizeof *followed) && followed[fd]) {
+        char folder[PATH_MAX];
+        return fcntl(fd,F_GETPATH,folder) ? error() : find_name(folder, followed[fd], out);
+    }
     if (!st.st_nlink) return -1;
     return fcntl(fd,F_GETPATH,out) ? error() : 0;
 }

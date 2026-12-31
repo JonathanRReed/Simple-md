@@ -132,6 +132,13 @@ def reading(s, replace):
     assert code == 0 and shown[1:] == [["base\ntheirs\n"], ["base\ntheirs\ntheirs\n"], []], (code, shown, said)
 
 
+def renamed(s):
+    """Another program on this computer renames a note that is being read. The app goes along."""
+    new = s.at/"new.md"
+    code, said = s.play(f"open {s.note}", "reader-idle", lambda: s.note.rename(new), "stay 4500", "reader-idle", "menu 117", "say", "menu 7", "quit?")
+    assert code == 0 and f"copied [{new}]" in "".join(said) and s.left() == ["new.md"], (code, said, s.left())
+
+
 def move(s):
     """A move takes the note along. A file that somebody has just put there stays, though this computer still thinks the name is free."""
     there, real = s.at/"moved.md", s.back/"moved.md"
@@ -206,7 +213,7 @@ def silent(s):
 
 cases = [("saves", saves), ("written into with the same length", same_length), ("written into by another", lambda s: other(s, False)), ("replaced by another", lambda s: other(s, True)),
          ("written into before our first save", lambda s: other(s, False, False)), ("replaced before our first save", lambda s: other(s, True, False)),
-         ("written into while both have it open", lambda s: other(s, False, False, True)), ("read, written into", lambda s: reading(s, False)), ("read, replaced", lambda s: reading(s, True)), ("moved", move), ("other capitals", capitals), ("changed at any moment of a save", during)]
+         ("written into while both have it open", lambda s: other(s, False, False, True)), ("read, written into", lambda s: reading(s, False)), ("read, replaced", lambda s: reading(s, True)), ("read, renamed", renamed), ("moved", move), ("other capitals", capitals), ("changed at any moment of a save", during)]
 if program:
     cases.append(("a silent server", silent))
 cases = [c for c in cases if os.environ.get("SHARE_CASE", "") in c[0]]*int(os.environ.get("SHARE_TIMES", "1"))

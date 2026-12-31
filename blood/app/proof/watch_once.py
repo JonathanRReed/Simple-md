@@ -137,8 +137,7 @@ def streaming(root, lines=150):
         time.sleep(.05)
         writers.append(thread)
         return thread
-    ends = [lambda: writers[0].join()] if told_late else []
-    reads = run(root, f"open {hidden}\nopen {front}\nsay-reads\n" + "GO\n" * len(ends) + "GO\nreader-idle\nsay-reads\n", [start] + ends)[1]
+    reads = run(root, f"open {hidden}\nopen {front}\nsay-reads\nGO\nGO\nreader-idle\nsay-reads\n", [start, lambda: writers[0].join()])[1]
     whole = front.read_bytes()
 
     def check():

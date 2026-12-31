@@ -4,7 +4,9 @@
 #include "../app/windows/editor.cpp"
 #include <cassert>
 #include <shlobj.h>
-// This provider test has no painter.
+// This provider test has no painter and no drive.
+extern "C" u64 smd_look(int32_t, const char *, size_t, const void *, void (*)(int32_t)) { return 4000; }
+extern "C" void smd_look_away(int32_t) {}
 u8 *open_pixels(int,int) { return nullptr; }
 void close_pixels(u8 *) {}
 static u64 start = 1, length = 2;
