@@ -159,7 +159,8 @@ static wstring choose(std::initializer_list<const wchar_t *> names) {
 }
 static wstring resolve(const wstring &name) {
     if (name == L"mono" || name == L"ui-monospace" || name == L"SF Mono" || name == L"Menlo" || name == L"Monaco") {
-        static auto mono = choose({L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New"});
+        static auto mono = choose({L"Cascadia Mono", L"Consolas", L"DejaVu Sans Mono", L"Courier New",
+                                   L"Arial", L"Segoe UI", L"DejaVu Sans"});
         return mono;
     }
     if (name == L"serif" || name == L"ui-serif" || name == L"Charter" || name == L"New York" || name == L"Iowan Old Style") {
