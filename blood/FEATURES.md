@@ -1436,7 +1436,7 @@ WATCH has 36 proven and 64 open.
 | `WATCH-62` | Open | Git HEAD comparison is deferred. |
 | `WATCH-63` | Proven | `blood/app/proof/watch_settle_parity.py` proves `sm_watch` detects writes via case and NFC/NFD variants. |
 | `WATCH-64` | Proven | `blood/app/proof/watch_once.py` (`unavailable_then_renamed`) hides the file, adds a sibling and checks again. The tab keeps its text and takes no other file. After a rename to another name it follows and hears the next change. The app follows the open file itself, so there is no folder to scan. |
-| `WATCH-65` | Proven | `blood/app/proof/share_notes.py` changes and replaces a note on a Samba share on Linux while a page shows it. The look starts once the page is there. A Mac with a real share waits for the job `macos-drives`. |
+| `WATCH-65` | Proven | `blood/app/proof/share_notes.py` changes and replaces a note on a Samba share on Linux and on a Mac while a page shows it. The look starts once the page is there. |
 | `WATCH-66` | Proven | `blood/app/desk.blood` and `blood/app/proof/watch_settle_parity.py` settle newly empty files across 80 ms. |
 | `WATCH-67` | Proven | `blood/app/proof/watch_once.py` (`each_write_once`) lists every text the page showed and looks again after each write: one write, one report. The same text written again leaves the page, its selection and its marks alone. |
 | `WATCH-68` | Open | `store.Watch` is tested in `blood/pkg/store/watch_tests.blood`, not the app's `sm_watch` watcher. |

@@ -180,12 +180,12 @@ skips hidden directories and links.
 | Drive | What happens | Proof |
 | --- | --- | --- |
 | SMB share, Linux | Saves in steps, because the share can't swap two files. Its file times aren't compared, only the words, size and file number. Linux itself goes on showing an open note as it was, so the app reads it from the server again before and during each save. A finished save takes its name through a hard link, because a rename there can replace a file that another computer has just made. | `app/proof/share_notes.py` on Samba |
-| SMB share, Mac | Not run yet. | job `macos-drives` |
+| SMB share, Mac | Saves in steps too. A Mac answers from memory while a note is open, so the app closes it and opens it again to ask the server, and doesn't watch the note itself. Before a move it asks the server whether the name is free. While another program on the same Mac holds the note open, a change can show up to 30 s late. In the thousandth of a second between that question and the move, a file somebody puts there is replaced. | `app/proof/share_notes.py` on Samba, job `macos-drives` |
 | NFS, Linux | A new note is saved. A save over an existing note is refused: the drive has no rename that leaves an existing file alone. | by hand, versions 3 and 4.2 |
 | FAT and exFAT, Linux | Saves in steps. | by hand |
 | A drive that fails, hangs or goes away at any step of a save | No words are lost. The window waits 0.8 s at most, then says "The disk is not answering." | `linux/drives.py` |
 | Text still in the cloud, Mac | Lists, Open Quickly and saving beside such notes download nothing. | `app/proof/cloud_notes.py`, with a file layer of our own in place of iCloud |
-| Text still in the cloud, Windows | Not run yet. The proof is written, with real placeholder files and a cloud drive of our own. | `windows/cloud_drive.c`, job `windows-cloud-files` |
+| Text still in the cloud, Windows | Lists, Open Quickly and saving beside such notes download nothing. Checked with real placeholder files and a cloud drive of our own, not with OneDrive. | `windows/cloud_drive.c`, job `windows-cloud-files` |
 
 A command without a window, such as `export`, waits for the drive as long
 as it takes. A note named on the command line does too, before the window
