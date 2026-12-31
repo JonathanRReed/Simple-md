@@ -1508,6 +1508,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.previous_selection = !active.previous_ranges.is_empty()
         out.later_selection = !active.later_ranges.is_empty()
         out.words_taken = d.panes[k].editor.words_taken
+        if active.editor.client!=0 { out.table=active.editor.source.in_table }
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
         let reader: view page.Page = if d.panes[k].split.focused { d.panes[k].split.right[0] } else { d.panes[k].page }
         if out.reader && reader.fence() is .Some(at) {

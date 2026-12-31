@@ -13,8 +13,10 @@ writing = {62:"Bold",63:"Italic",64:"Link",65:"Heading 1",66:"Code Block",68:"In
            158:"Insert Footnote"}
 
 
-def check(active, tasks, fold):
-    return [*[f"menu-check {tag} {active} 0 0 {label}" for tag,label in writing.items()],
+def check(active, tasks, fold, in_table=False):
+    def enabled(tag):
+        return active if in_table or tag not in (69,130,135) else 0
+    return [*[f"menu-check {tag} {enabled(tag)} 0 0 {label}" for tag,label in writing.items()],
             f"menu-check 67 {tasks} 0 0 Toggle Task", f"menu-check 95 {fold} 0 0 Fold"]
 
 
@@ -36,6 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "menu-check 331 1 0 0 Get the Latest Version", "menu-check 332 1 0 0 Licenses",
         "invoke 39", "menu-check 39 1 0 1 Unpin Tab", "invoke 39", "menu-check 39 1 0 0 Pin Tab",
         "menu 59", *check(1,1,0), "menu 84", *check(1,1,1), "menu 51", *check(1,1,1),
+        "invoke 68", *check(1,1,1,True), "invoke 54", *check(1,1,1),
         "menu 50", "menu 44", "menu-check 44 1 0 1 Unlock Tab", *check(0,0,1),
         "menu-check 312 1 0 0 View Source", "invoke 312", "menu-check 312 1 0 1 View Source",
         *check(0,0,1), "invoke 95", "folded 1", "invoke 96", "folded 0",
