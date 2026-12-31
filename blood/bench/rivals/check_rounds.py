@@ -9,12 +9,14 @@ import report
 import rounds
 
 
-def simulate(machine, dialog=None):
+def simulate(machine, dialog=None, missing=None):
     data = dict(commit='abc', machine={'boot': machine}, reader='picture', notes={'small': '123'},
                 apps={a: dict(name=a, version='1', sha256=a, download_bytes=10, installed_bytes=20) for a in APPS},
                 runs=[], left_out={})
 
     def measure(app, kind, mode, after):
+        if (app, kind) == missing:
+            return dict(outcome='no word')
         if app == dialog:
             return dict(outcome='dialog', why='sign-in, licence or question')
         if mode == 'word':
@@ -42,6 +44,13 @@ class Plan(unittest.TestCase):
         self.assertIn('sign-in', a['left_out']['obsidian'])
         self.assertEqual(len([r for r in a['runs'] if r['app'] == 'obsidian']), 1)
         self.assertNotIn('obsidian', report.combine([a,b])['deltas']['small'])
+
+    def test_missing_note(self):
+        a, b = simulate(1, missing=('markedit', 'mdx')), simulate(2)
+        data = report.combine([a,b])
+        self.assertIn('markedit', data['deltas']['small'])
+        self.assertNotIn('markedit', data['deltas']['mdx'])
+        self.assertEqual(report.table(data).count('no word'), 1)
 
     def test_only_matching_directions(self):
         a, b = simulate(1), simulate(2)

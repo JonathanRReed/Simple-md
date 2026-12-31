@@ -17,12 +17,13 @@ ROUNDS = 10
 def collect(data, apps, measure, offset, trial=False):
     rows = data['runs']
     excluded = data['left_out']
+    missing = data.setdefault('missing', {k: {} for k in KINDS})
     for i in range(1 if trial else ROUNDS+1):
         for j, kind in enumerate(KINDS):
             start = (offset + i + j) % len(apps)
             for app in apps[start:] + apps[:start]:
                 for mode in ('word',) if trial else ('word', 'memory'):
-                    if app in excluded:
+                    if app in excluded or app in missing[kind]:
                         break
                     prior = [r for r in rows if r['app'] == app and r['kind'] == kind]
                     if any(r['round'] == i and r['mode'] == mode for r in prior):
@@ -31,7 +32,9 @@ def collect(data, apps, measure, offset, trial=False):
                     row = measure(app, kind, mode, after)
                     row.update(app=app, kind=kind, mode=mode, round=i)
                     rows.append(row)
-                    if row['outcome'] != 'ok':
+                    if row['outcome'] in ('no word', 'no window'):
+                        missing[kind][app] = row['outcome']
+                    elif row['outcome'] != 'ok':
                         excluded[app] = row.get('why', row['outcome'])
                     elif row.get('covered'):
                         excluded[app] = 'covered window'

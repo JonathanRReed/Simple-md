@@ -20,8 +20,12 @@ PUBLISHED = dict(name='Typora', version='1.14.18', download_bytes=15711799,
                  source='https://downloads.typora.io/mac/Typora-1.14.18.dmg')
 
 
+def excluded(data, kind, app):
+    return data['left_out'].get(app) or data['missing'][kind].get(app, '')
+
+
 def summary(data, kind, app):
-    if app in data['left_out']:
+    if excluded(data, kind, app):
         return {}
     rows = [r for r in data['runs'] if r['kind'] == kind and r['app'] == app]
     stats = {}
@@ -51,7 +55,7 @@ def combine(pair):
     for kind in KINDS:
         deltas[kind] = {}
         for app in APPS[1:]:
-            if any(a in data['left_out'] for data in pair for a in (app, 'ours')):
+            if any(excluded(data, kind, a) for data in pair for a in (app, 'ours')):
                 continue
             for key in (*METRICS, *SIZES):
                 diff = []
@@ -76,7 +80,7 @@ def table(result):
                 row = [n, kind, info['name'], info['version'], *(info[k] for k in SIZES)]
                 for k in METRICS:
                     row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if stats else '-')
-                row.append(data['left_out'].get(app, ''))
+                row.append(excluded(data, kind, app))
                 lines.append('\t'.join(map(str, row)))
     lines.extend(['', f'{ROUNDS} rounds per Mac, median [minimum, maximum].', *STARTUP.values(),
                   'Obsidian and VS Code read the MDX text with a .md extension.',
@@ -94,7 +98,8 @@ def save(pair, dest):
     dest.mkdir(exist_ok=True)
     (dest/'results.json').write_text(json.dumps(result, indent=2)+'\n')
     (dest/'table.txt').write_text(table(result))
-    return any(all(a not in data['left_out'] for a in ('ours', other) for data in pair) for other in APPS[1:])
+    return any(all(not excluded(data, kind, a) for a in ('ours', other) for data in pair)
+               for other in APPS[1:] for kind in KINDS)
 
 
 if __name__ == '__main__':
