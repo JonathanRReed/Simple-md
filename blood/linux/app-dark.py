@@ -80,3 +80,24 @@ with tempfile.TemporaryDirectory() as tmp:
             portal.SettingChanged(*LOOK, dbus.UInt32(portal.look, variant_level=1))
             follows(portal.look == 1, "changed to "+("dark" if portal.look == 1 else "light"))
     finally: stop(app)
+
+    # Keep the GNOME settings in the disposable profile. The portal can
+    # decline to choose, or send an unusable value.
+    gnome = dict(GSETTINGS_BACKEND="keyfile", XDG_CONFIG_HOME=tmp)
+    def prefer(value):
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", value],
+                       env={**os.environ, **gnome}, check=True)
+
+    if "org.gnome.desktop.interface" in subprocess.check_output(["gsettings", "list-schemas"], text=True).splitlines():
+        prefer("prefer-light")
+        portal.look = 0
+        app = start(**gnome)
+        try:
+            follows(False, "GNOME light")
+            prefer("prefer-dark")
+            follows(True, "GNOME changed while the portal has no preference")
+            for value, want in [(2, False), (0, True), (2, False), (99, False), (1, True)]:
+                portal.SettingChanged(*LOOK, dbus.UInt32(value, variant_level=1))
+                time.sleep(.2)
+                follows(want, f"portal value {value} on dark GNOME")
+        finally: stop(app)

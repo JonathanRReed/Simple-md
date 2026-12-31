@@ -1,11 +1,10 @@
 // The desktop's own answer: 1 is dark, 2 is light, 0 has no preference.
-// The portal knows it on every desktop but answers later. Until then GNOME's
-// setting and the GTK theme decide, so a dark desktop never starts light.
+// Until the portal chooses, follow GNOME's preference and then the GTK theme.
 #include <gio/gio.h>
 #define PORTAL "org.freedesktop.portal.Desktop"
 #define OBJECT "/org/freedesktop/portal/desktop"
 #define APPEARANCE "org.freedesktop.appearance"
-static gint wanted_look;
+static gint wanted_look, desktop_look;
 static GSettings *gnome_look(void) {
     GSettingsSchemaSource *all = g_settings_schema_source_get_default();
     g_autoptr(GSettingsSchema) schema =
@@ -26,6 +25,7 @@ static gboolean dark_theme(void) {
 uint32_t sm_dark(void) {
     if (offscreen) return 0;
     gint look = g_atomic_int_get(&wanted_look);
+    if (!look) look = g_atomic_int_get(&desktop_look);
     return look ? look == 1 : dark_theme();
 }
 static void look_changed(void) { post(3, 0, 0, NULL); }
@@ -38,7 +38,7 @@ static void take_look(GVariant *value) {
     }
     if (!g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32)) return;
     gint look = (gint)g_variant_get_uint32(v);
-    if (look < 0 || look > 2) look = 0;
+    if (look < 0 || look > 2) return;
     if (look == g_atomic_int_get(&wanted_look)) return;
     g_atomic_int_set(&wanted_look, look);
     look_changed();
@@ -67,11 +67,19 @@ static void look_bus(GObject *source, GAsyncResult *result, gpointer data) {
                            g_variant_new("(ss)", APPEARANCE, "color-scheme"), G_VARIANT_TYPE("(v)"),
                            G_DBUS_CALL_FLAGS_NONE, -1, NULL, look_answer, NULL);
 }
+static void read_gnome(GSettings *gnome, const char *key, gpointer data) {
+    g_autofree char *look = g_settings_get_string(gnome, "color-scheme");
+    gint value = !strcmp(look, "prefer-dark") ? 1 : !strcmp(look, "prefer-light") ? 2 : 0;
+    g_atomic_int_set(&desktop_look, value);
+    if (key && !g_atomic_int_get(&wanted_look)) look_changed();
+}
 static void follow_dark(void) {
-    g_autoptr(GSettings) gnome = gnome_look();
+    // One subscription for the application, shared by all its windows.
+    static GSettings *gnome;
+    gnome = gnome_look();
     if (gnome) {
-        g_autofree char *look = g_settings_get_string(gnome, "color-scheme");
-        wanted_look = !strcmp(look, "prefer-dark") ? 1 : !strcmp(look, "prefer-light") ? 2 : 0;
+        g_signal_connect(gnome, "changed::color-scheme", G_CALLBACK(read_gnome), NULL);
+        read_gnome(gnome, NULL, NULL);
     }
     if (getenv("DBUS_SESSION_BUS_ADDRESS")) g_bus_get(G_BUS_TYPE_SESSION, NULL, look_bus, NULL);
     GtkSettings *settings = gtk_init_check(NULL, NULL) ? gtk_settings_get_default() : NULL;
