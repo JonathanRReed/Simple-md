@@ -7,6 +7,7 @@ typedef struct {
     GtkWidget *win, *area, *field;
     GtkIMContext *im;
     GQueue events;
+    GdkRectangle restore;
     uint64_t host;
     unsigned cursor;
     unsigned button, clicks, last;

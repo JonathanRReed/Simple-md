@@ -129,10 +129,36 @@ void sm_frame(uint64_t host, float *out, size_t n) {
     out[2] = s->w / s->z;
     out[3] = s->h / s->z;
 }
+static gboolean place_window(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+    Native *native = data;
+    GdkRectangle saved = native->restore;
+    GtkWindow *window = GTK_WINDOW(widget);
+    GdkWindow *client = gtk_widget_get_window(widget);
+    GdkMonitor *monitor = gdk_display_get_monitor_at_point(gtk_widget_get_display(widget), saved.x, saved.y);
+    if (!monitor)
+        return G_SOURCE_REMOVE;
+    GdkRectangle area, frame;
+    gdk_monitor_get_workarea(monitor, &area);
+    gdk_window_get_frame_extents(client, &frame);
+    int width = MAX(1, area.width - MAX(0, frame.width - gdk_window_get_width(client)));
+    int height = MAX(1, area.height - MAX(0, frame.height - gdk_window_get_height(client)));
+    int min_w, min_h;
+    gtk_widget_get_size_request(native->area, &min_w, &min_h);
+    gtk_widget_set_size_request(native->area, MIN(min_w, width), MIN(min_h, height));
+    int w = MIN(saved.width, width), h = MIN(saved.height, height);
+    gtk_window_resize(window, w, h);
+    gtk_window_move(window, CLAMP(saved.x, area.x, area.x + width - w),
+                    CLAMP(saved.y, area.y, area.y + height - h));
+    return G_SOURCE_REMOVE;
+}
 void sm_place(uint64_t host, const float *f, size_t n) {
     Surface *s = surface(host);
-    if (s && s->x.win && n >= 4)
-        gtk_window_move(GTK_WINDOW(s->x.win), f[0] * zoom(s), f[1] * zoom(s));
+    if (!s || !s->x.win || n < 4)
+        return;
+    // The window manager adds the title bar after mapping the window.
+    double z = zoom(s);
+    s->x.restore = (GdkRectangle){f[0] * z, f[1] * z, f[2] * z, f[3] * z};
+    gtk_widget_add_tick_callback(s->x.win, place_window, &s->x, NULL);
 }
 void sm_title(uint64_t host, const uint8_t *title, size_t n, const uint8_t *path, size_t len) {
     Surface *s = surface(host);

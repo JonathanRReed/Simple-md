@@ -162,6 +162,14 @@ def exercise(path,second,config,log):
     ui.focus(window)
     wait(lambda: ui.active(window))
     mw,mh=ui.available()
+    if not win and scale==2:
+        # Openbox puts the decorations in the parent of the client window.
+        def fits():
+            frame=window.query_tree().parent.get_geometry()
+            screen=ui.server.screen()
+            return (0<=frame.x<=screen.width_in_pixels-frame.width and
+                    0<=frame.y<=screen.height_in_pixels-frame.height)
+        wait(fits)
     width=min(860,int(mw/scale)//2*2)
     height=min(700,int(mh/scale)//2*2)
     assert width>=420 and height>=320,(width,height)
@@ -323,6 +331,8 @@ for scale in (1,1.5,2):
         home.mkdir()
         config=home/"config"
         config.write_text("appearance = light\ntab-style = top\nautosave = false\n")
+        if not win and scale==2:
+            (home/"state").write_text("window = 600 450 1400 1080\n")
         path,second=root/"Night ferry.md",root/"Island map.md"
         path.write_bytes(note.encode())
         second.write_bytes(b"# Island map\n\nSouth landing.")
