@@ -269,3 +269,19 @@ test "picker desktop shortcuts name physical keys" {
         }
     }
 }
+
+test "picker keeps one copy of each action already offered for this file" {
+    if std.os.target_os()!=1u8 {
+        for missing in [false,true] {
+            let picker=Picker { kind:PALETTE }
+            let actions: Vec<i32>=if missing { [RECREATE,SAVE_AS] } else { [COMPARE,KEEP,ACCEPT] }
+            for tag in actions { picker.items.push(Choice { tag,title:"Action",hint:"This file" }) }
+            picker.commands(true,MenuState { page:true,editing:true,saved:true,missing,conflict:!missing })
+            for tag in actions {
+                let count=0u64
+                for item in picker.items { if item.tag==tag { count+=1 } }
+                assert count==1
+            }
+        }
+    }
+}

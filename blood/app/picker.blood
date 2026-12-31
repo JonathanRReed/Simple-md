@@ -105,6 +105,9 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
+        if std.os.target_os()!=1u8 && (t==RECREATE || t==SAVE_AS || t==KEEP || t==ACCEPT || t==COMPARE) {
+            if for item in p.items { if item.tag==t { break true } } else { false } { continue }
+        }
         if (t==FORMAT_TABLE || (t>=ROW_ABOVE && t<=ALIGN_NONE)) && (!editing || !state.table) { continue }
         if !state.source && (t==UNDO_SELECTION || t==REDO_SELECTION || (t>=ADD_NEXT && t<=COLUMN_BELOW)) { continue }
         if t==CLOSE_PIN || (t==TASK && !editing) {
@@ -343,8 +346,10 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
         }
         if d.panes[k].editor.conflict {
             picker.items.push(Choice { title:"Compare Versions",hint:"This file",tag:COMPARE })
-            picker.items.push(Choice { title:"Keep My Edits",hint:"This file",tag:KEEP })
-            picker.items.push(Choice { title:"Use Disk Version",hint:"This file",tag:ACCEPT })
+            if std.os.target_os()==1u8 || !d.panes[k].locked {
+                picker.items.push(Choice { title:"Keep My Edits",hint:"This file",tag:KEEP })
+                picker.items.push(Choice { title:"Use Disk Version",hint:"This file",tag:ACCEPT })
+            }
         }
         if d.panes[k].missing {
             picker.items.push(Choice { title:"Recreate File",hint:"This file",tag:RECREATE })
