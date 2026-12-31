@@ -16,6 +16,8 @@ pub struct RetiredDraft {
     pub h2: u64
 }
 
+const CONFIG_QUIET_MS: u64 = 250
+
 pub struct Settings {
     update:Update=Update {}
     old:Option<OldProfile> = .None
@@ -30,7 +32,7 @@ pub struct Settings {
     details: str = ""
     reported: str = ""
     priv exists: bool = false
-    reload: bool = false
+    reload_at: u64 = 0
     retry: u64 = 0
     find_pattern: bool = false
     pub zoom: f32
@@ -79,10 +81,12 @@ fn export_preferences() -> Preferences needs { std.sys.Env, std.sys.Fs, Mac } {
 }
 
 /// Reads the settings. Without files, or with strange ones, everything has its usual value.
-pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac, store.Disk } {
+pub fn read_settings() -> Settings needs { std.sys.Env, std.sys.Fs, Mac, store.Disk, ui.WindowHost } {
     let dir = profile_path()
     let s = Settings { dir, zoom: 1.0, frame: [0.0, 0.0, 0.0, 0.0], recent: [], state_was: "" }
     s.refresh(true)
+    // The app may have started between a truncate and the last write.
+    if s.issue!="" && s.retry==0 { s.reload_at=ui.WindowHost.now_ns()/1_000_000+CONFIG_QUIET_MS }
     s.state_was = file_text("${s.dir}/state")
     let pending: Option<Recent> = .None
     for l in s.state_was.clone().lines() {
@@ -378,7 +382,7 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
     let entry = "${s.dir}/config"
     let path = config_path(entry)
     let status = if path == "" { -1 } else { Mac.config_watch(path) }
-    s.reload = false
+    s.reload_at = 0
     s.retry = if path != entry || status < 0 || status >= 2 { 1 } else { 0 }
     s.issue = "Cannot read the config. Check its size, type and permissions."
     s.details = ""
@@ -457,12 +461,25 @@ fn Desk.apply_settings(mut d: Desk, papers: Vec<Paper>) needs { std.sys.Fs, Mac,
     let now = ui.WindowHost.now_ns()/1_000_000
     let retry = d.office.settings.retry
     let before = d.office.settings.applied
-    if before != d.office.settings.prefs || d.office.settings.reload || (retry > 0 && retry <= now) {
+    let reload_at = d.office.settings.reload_at
+    // A change made in Settings still flushes immediately, even during a quit.
+    if before != d.office.settings.prefs || (reload_at != 0 && reload_at <= now) ||
+        (reload_at == 0 && retry > 1 && retry <= now) {
         d.office.settings.refresh(false)
         d.office.settings.show(false)
     }
     if d.office.settings.retry == 1 { d.office.settings.retry = now+2000 }
-    if !d.panes.is_empty() && d.office.settings.reported != d.office.settings.issue {
+    if d.office.settings.reload_at==0 && !d.panes.is_empty() && d.office.settings.reported != d.office.settings.issue {
+        // Remove only the old config message. Another action may have replaced it.
+        if d.office.settings.reported!="" {
+            for pane in mut d.panes {
+                if pane.toast==d.office.settings.reported {
+                    pane.toast=""
+                    pane.toast_until=0
+                    pane.dirty=true
+                }
+            }
+        }
         d.office.settings.reported = d.office.settings.issue.clone()
         if d.office.settings.issue!="" {
             let host=if d.office.headless { d.panes[d.panes.len()-1].host } else { Mac.key() }
@@ -503,7 +520,7 @@ priv fn toggle(on: bool) -> u32 { if on { 1 } else { 0 } }
 fn Settings.show(s: Settings, open: bool) needs { Mac } {
     let p = s.prefs
     let names="${p.reading_font.name()}\n${p.writing_font.name()}\n${p.code_font.name()}"
-    let shown_issue = if s.details != "" { s.details.clone() } else { s.issue.clone() }
+    let shown_issue = if s.reload_at!=0 && s.reported=="" { "" } else if s.details != "" { s.details.clone() } else { s.issue.clone() }
     Mac.preferences(toggle(open),[p.theme,p.light,p.dark,toggle(p.github),p.step_value(0,p.reading_size-10),
         toggle(p.wrap),toggle(p.numbers),toggle(p.spelling),p.mode,p.paper,
         p.face,p.height-100,p.step_value(1,p.width-40),toggle(p.window),toggle(p.folders),toggle(p.autosave),toggle(p.everywhere),toggle(p.keep_info),p.writing_face,p.code_face,toggle(p.remote),toggle(p.menu_bar),

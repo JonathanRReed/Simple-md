@@ -24,7 +24,9 @@ struct WinWatch {
     HANDLE target_dir_h = INVALID_HANDLE_VALUE;
     HANDLE stop_ev = nullptr;
     HANDLE thread = nullptr;
+    HANDLE config_ready = nullptr;
     ~WinWatch() {
+        if (config_ready) CloseHandle(config_ready);
         if (stop_ev) CloseHandle(stop_ev);
         if (dir_h != INVALID_HANDLE_VALUE) CloseHandle(dir_h);
         if (parent_h != INVALID_HANDLE_VALUE) CloseHandle(parent_h);
@@ -134,6 +136,7 @@ static DWORD WINAPI watch_worker(void *param) {
             if (!ReadDirectoryChangesW(w->dir_h, buf.data(), (DWORD)buf.size(), FALSE, dir_filter, nullptr, &ov, nullptr))
                 break;
             dir_armed = true;
+            if (w->config_ready) SetEvent(w->config_ready);
         }
         if (pov_ev && !parent_armed) {
             ResetEvent(pov_ev);
@@ -206,6 +209,8 @@ static DWORD WINAPI watch_worker(void *param) {
         }
     }
     drain();
+    if (w->config_ready && WaitForSingleObject(w->config_ready,0)==WAIT_OBJECT_0 &&
+        WaitForSingleObject(w->stop_ev,0)==WAIT_TIMEOUT) post(5,-1,0);
     if (w->id > 0 && WaitForSingleObject(w->stop_ev, 0) == WAIT_TIMEOUT) {
         w->over = true;
         post(5, w->id, 1);
@@ -396,6 +401,7 @@ extern "C" int32_t sm_watch(int32_t id, const u8 *path, size_t n) {
     if (w->dir_h != INVALID_HANDLE_VALUE) {
         w->stop_ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (w->stop_ev) {
+            if (id==-1) w->config_ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);
             auto *arg = new std::shared_ptr<WinWatch>(w);
             w->thread = CreateThread(nullptr, 0, watch_worker, arg, 0, nullptr);
             if (!w->thread) delete arg;
@@ -474,8 +480,7 @@ extern "C" u64 sm_moved(int32_t id, const u8 *old, size_t n, u64 dev, u64 ino, i
     return copy_bytes(real_utf8, out, cap);
 }
 
-extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
-    sm_unwatch(-1);
+extern "C" int32_t sm_config_status(const u8 *path, size_t n) {
     auto full = to_win_abs(path, n);
     if (full.empty()) return -1;
     auto sep = full.rfind(L'\\');
@@ -499,11 +504,28 @@ extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
         if (!ok) return -1;
         found = 1;
     }
-    sm_watch(-1, path, n);
-    std::lock_guard<std::mutex> guard(watch_lock);
-    auto it = watches.find(-1);
-    bool ok = it != watches.end() && it->second->dir_h != INVALID_HANDLE_VALUE && it->second->thread != nullptr;
-    return found | (ok ? 0 : 2);
+    return found;
+}
+
+extern "C" int32_t sm_config_watch(const u8 *path, size_t n) {
+    sm_unwatch(-1);
+    if (sm_config_status(path,n)<0) return -1;
+    sm_watch(-1,path,n);
+    // Creating the thread doesn't arm ReadDirectoryChangesW. Read the
+    // current name only after the worker has submitted its request.
+    std::shared_ptr<WinWatch> config;
+    {
+        std::lock_guard<std::mutex> guard(watch_lock);
+        auto it=watches.find(-1);
+        if (it!=watches.end()) config=it->second;
+    }
+    bool armed=false;
+    if (config && config->thread && config->config_ready) {
+        HANDLE ready[]={config->config_ready,config->thread};
+        armed=WaitForMultipleObjects(2,ready,FALSE,250)==WAIT_OBJECT_0;
+    }
+    int found=sm_config_status(path,n);
+    return found<0 ? -1 : found | (armed ? 0 : 2);
 }
 
 static DWORD WINAPI leave_worker(void *arg) {

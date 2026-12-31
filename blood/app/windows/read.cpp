@@ -1,6 +1,6 @@
 #include "common.h"
 
-extern "C" int32_t sm_config_watch(const u8 *path, size_t n);
+extern "C" int32_t sm_config_status(const u8 *path, size_t n);
 
 extern "C" u64 sm_cwd(u8 *out, size_t cap) {
     wchar_t path[32768];
@@ -38,5 +38,5 @@ extern "C" u64 sm_config_target(const u8 *path, size_t n, u8 *out, size_t cap) {
         if (!home.empty() && !_wcsnicmp(real.c_str(),legacy.c_str(),legacy.size())) return 0;
         return copy_bytes(utf8(real.data(),real.size()),out,cap);
     }
-    return sm_config_watch(path,n) < 0 ? 0 : copy_bytes(string((const char *)path,n),out,cap);
+    return sm_config_status(path,n) < 0 ? 0 : copy_bytes(string((const char *)path,n),out,cap);
 }
