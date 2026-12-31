@@ -25,6 +25,9 @@ const MOVE_LEFT: i32 = 106
 const MOVE_RIGHT: i32 = 107
 const NUMBER_TAB: i32 = 108
 const NEW_DOCUMENT:i32 = 309
+const LATEST_VERSION: i32 = 331
+const LICENSES: i32 = 332
+const RELEASES: str = "https://github.com/JonathanRReed/Simple-md/releases"
 pub const NEW_TAB: i32 = 3
 pub const RELOAD: i32 = 4
 pub const REVEAL: i32 = 5
@@ -398,6 +401,9 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(DETACH,"Move Tab to New Window","",0)
     book.item(MERGE,"Merge All Windows","",0)
     for i in 0..9 { book.item(NUMBER_TAB+i.to_i32(),"Select Tab","${i+1}",CMD | HIDDEN) }
+    book.menu("Help", -1, 0)
+    book.item(LATEST_VERSION, "Get the Latest Version", "", 0)
+    book.item(LICENSES, "Licenses", "", 0)
     book
 }
 

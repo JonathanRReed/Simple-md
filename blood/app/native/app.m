@@ -145,7 +145,7 @@ static void installCommandDialog(void);
 - (void)pick:(NSMenuItem *)sender {
     NSWindow *w=current();
     if (NSApp.modalWindow || w.attachedSheet) return;
-    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7,@311] containsObject:@(sender.tag)]) return;
+    if ([w isKindOfClass:NSClassFromString(@"SmSettingsWindow")] && ![@[@309,@3,@97,@7,@311,@331,@332] containsObject:@(sender.tag)]) return;
     if (host_of(w) && [(id<NSTextInputClient>)blood_ui_editor_view(host_of(w)) hasMarkedText]) return;
     if (sender.tag == -6) {
         if (!privateFind) installCommandDialog();
@@ -859,6 +859,33 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "picker.inc"
 #include "sheet.inc"
 #include "settings.inc"
+
+uint64_t sm_licenses(uint32_t show) {
+    @autoreleasepool {
+        NSURL *url = [NSBundle.mainBundle URLForResource:@"THIRD-PARTY" withExtension:@"txt"];
+        if (!url) return 0;
+        NSString *words = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:NULL];
+        if (!words.length) return 0;
+        if (show && !privateFind) {
+            NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,580,380)];
+            scroll.hasVerticalScroller = YES;
+            NSTextView *text = [[NSTextView alloc] initWithFrame:scroll.bounds];
+            text.editable = NO;
+            text.richText = NO;
+            text.automaticLinkDetectionEnabled = NO;
+            text.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+            text.textContainerInset = NSMakeSize(8,8);
+            text.string = words;
+            scroll.documentView = text;
+            NSAlert *panel = [NSAlert new];
+            panel.messageText = @"Licenses";
+            panel.accessoryView = scroll;
+            [panel addButtonWithTitle:@"OK"];
+            showSheet(panel, current(), nil);
+        }
+        return [words lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    }
+}
 
 static BOOL checkLease(void);
 uint32_t sm_test_step(uint64_t host, const uint8_t *a, size_t n, const uint8_t *b, size_t m, float x, float y) {

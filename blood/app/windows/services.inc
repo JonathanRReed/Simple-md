@@ -69,6 +69,42 @@ extern "C" void sm_association(u32 change,u64 ticket) {
     }
     post(25,0,ticket,"md=refused markdown=refused mdown=refused mkd=refused mdx=refused");
 }
+static INT_PTR CALLBACK licenses_proc(HWND dialog, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_INITDIALOG) {
+        HWND view = GetDlgItem(dialog, 107);
+        SendMessageW(view, EM_SETLIMITTEXT, 0x7ffffffe, 0);
+        SetWindowTextW(view, reinterpret_cast<const wchar_t *>(lp));
+        SetFocus(view);
+        SendMessageW(view, EM_SETSEL, 0, 0);
+        return FALSE;
+    }
+    if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD(wp) == IDCANCEL)) {
+        EndDialog(dialog, IDCANCEL);
+        return TRUE;
+    }
+    return FALSE;
+}
+extern "C" u64 sm_licenses(u32 show) {
+    HMODULE module = GetModuleHandleW(nullptr);
+    HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(106), RT_RCDATA);
+    if (!resource) return 0;
+    DWORD n = SizeofResource(module, resource);
+    auto data = LoadResource(module, resource);
+    if (!data) return 0;
+    auto text = wide(LockResource(data), n);
+    if (text.empty()) return 0;
+    if (show && !offscreen) {
+        wstring lines;
+        for (auto c : text) {
+            if (c == L'\n' && !lines.empty() && lines.back() != L'\r') lines += L'\r';
+            lines += c;
+        }
+        auto owner = surface(active);
+        DialogBoxParamW(module, MAKEINTRESOURCEW(106), owner ? owner->hwnd : nullptr,
+                        licenses_proc, (LPARAM)lines.c_str());
+    }
+    return n;
+}
 static bool safe_external_uri(const u8 *url, size_t n) {
     if (!url || !n || n > 8192) return false;
     for (size_t i = 0; i < n; i++) {

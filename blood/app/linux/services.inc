@@ -31,6 +31,39 @@ void sm_background(uint32_t hidden) {
     if (hidden && !offscreen)
         register_desktop();
 }
+uint64_t sm_licenses(uint32_t show) {
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (!exe) return 0;
+    // The archive keeps bin/ under its root. The per-user install puts
+    // the executable beside the notices and the command links to it.
+    g_autofree char *dir = g_path_get_dirname(exe);
+    g_autofree char *file = !strcmp(exe, "/usr/bin/simplemd-blood")
+        ? g_strdup("/usr/share/doc/simplemd-blood/copyright")
+        : g_build_filename(dir, g_str_has_suffix(dir, "/bin") ? ".." : ".", "THIRD-PARTY.txt", NULL);
+    g_autofree char *text = NULL;
+    gsize n;
+    if (!g_file_get_contents(file, &text, &n, NULL) || !n || n > G_MAXINT || !g_utf8_validate(text, n, NULL))
+        return 0;
+    if (show && dialogs()) {
+        GtkWidget *panel = gtk_dialog_new();
+        gtk_window_set_title(GTK_WINDOW(panel), "Licenses");
+        gtk_window_set_default_size(GTK_WINDOW(panel), 680, 480);
+        GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+        GtkTextView *view = GTK_TEXT_VIEW(gtk_text_view_new());
+        gtk_text_view_set_editable(view, FALSE);
+        gtk_text_view_set_monospace(view, TRUE);
+        gtk_text_view_set_wrap_mode(view, GTK_WRAP_WORD_CHAR);
+        gtk_text_buffer_set_text(gtk_text_view_get_buffer(view), text, n);
+        gtk_container_set_border_width(GTK_CONTAINER(scroll), 8);
+        gtk_container_add(GTK_CONTAINER(scroll), GTK_WIDGET(view));
+        gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(panel))), scroll, TRUE, TRUE, 0);
+        gtk_widget_show_all(panel);
+        gtk_dialog_run(GTK_DIALOG(panel));
+        gtk_widget_destroy(panel);
+    }
+    return n;
+}
+
 static bool safe_external_uri(const uint8_t *url, size_t n) {
     if (!url || !n || n > 8192) return false;
     for (size_t i = 0; i < n; i++) {

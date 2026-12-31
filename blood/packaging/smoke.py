@@ -28,6 +28,7 @@ def check(command, archive, paths, notices):
     expected = Path("THIRD-PARTY.txt").read_text(encoding="utf-8")
     assert expected and notices.read_text(encoding="utf-8") == expected, notices
     print(archive.name, "download", archive.stat().st_size, "installed", size(paths), flush=True)
+    steps.write_text(f"wait-source\nmenu 332\nclipboard-is licenses {notices.stat().st_size}\nsource-bytes Ferry\nmenu 7\nquit?\n")
     assert b"simplemd-blood " in subprocess.check_output([command, "--version"], timeout=10)
     run(command, "--window-drive", steps, "--wait", note)
     kept()
@@ -171,7 +172,6 @@ with tempfile.TemporaryDirectory() as tmp:
     note = root/"My note.md"
     note.write_bytes(b"Ferry")
     steps = root/"steps"
-    steps.write_text("wait-source\nsource-bytes Ferry\nmenu 7\nquit?\n")
     old_settings = [root/".config/simplemd/config",root/"Library/Application Support/SimpleMD/Preferences",
                     root/"AppData/Roaming/SimpleMD/Preferences"]
     for file in old_settings:

@@ -28,6 +28,15 @@ with tempfile.TemporaryDirectory() as tmp:
     state="".join(f"recent = 0 0 {root}/{sub}/draft/Plan.md\n" for sub in ("one","two"))
     win=sys.platform=="win32" or bool(os.getenv("SIMPLEMD_WINE_CLI"))
     linux=sys.platform=="linux" and not win
+    # The headless host records the browser request without launching it.
+    help_steps=["in-read","menu 331","clipboard-is open https://github.com/JonathanRReed/Simple-md/releases"]
+    # A loose development binary on Mac or Linux has no package resources.
+    if win or Path(sys.argv[1]).parent.name in ("MacOS","bin"):
+        notices=Path(__file__).resolve().parents[2]/"THIRD-PARTY.txt"
+        # Windows packages are built on Linux, even on a CRLF test checkout.
+        size=len(notices.read_text(encoding="utf-8").encode("utf-8"))
+        help_steps.extend(["menu 332",f"clipboard-is licenses {size}"])
+    drive("help",[note],[*help_steps,"host-count 1","source-bytes North␠coast"])
     if sys.platform=="linux" or win:
         # Keep the Cocoa rows below. Check the menu actually offered by each port.
         tray=[

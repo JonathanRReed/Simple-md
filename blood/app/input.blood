@@ -1094,12 +1094,16 @@ fn Pane.stop(p: Pane) -> Option<Stop> {
     .Some(Stop { authorized: p.editor.authorized, path: p.path.clone(), place, down })
 }
 
+fn Office.open_external(mut o: Office, url: str) needs { Mac } {
+    o.copied = "open $url"
+    if !o.headless && !o.testing { let _ = Mac.open_link(url) }
+}
+
 fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     p.note=NotePopup {}
     let low = url.lower()
     if note == 0 && (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")) {
-        o.copied = "open $url"
-        if !o.headless && !o.testing { let _ = Mac.open_link(url) }
+        o.open_external(url)
         return
     }
     let i = paper_of(papers, p.reader_id()) ?? { return }
@@ -1302,6 +1306,13 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+    if tag == LATEST_VERSION { return d.office.open_external(RELEASES) }
+    if tag == LICENSES {
+        let proof = d.office.headless || d.office.testing
+        let bytes = Mac.licenses(if proof { 0 } else { 1 })
+        if proof { d.office.copied = "licenses $bytes" }
+        return
+    }
     if d.pane_of(0, host) is .Some(k) {
         if !persistent_files() && !d.panes[k].locked && (tag==SAVE || tag==SAVE_AS || tag==DUPLICATE || tag==MOVE || tag==RECREATE || tag==KEEP) {
             d.panes[k].tell("This version can't save yet. Copy your changes before closing.")
