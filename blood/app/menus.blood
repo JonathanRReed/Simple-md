@@ -433,6 +433,7 @@ pub struct MenuState {
     watch: bool = false
     waiting: bool = false
     missing: bool = false
+    missing_reader: bool = false
     conflict: bool = false
     damaged: bool = false
     locked: bool = false
@@ -553,16 +554,19 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(COMPARE,if versions { 1 } else { 0 },0)
     for tag in [KEEP,ACCEPT] { Mac.state(tag,if versions && !now.locked { 1 } else { 0 },0) }
     Mac.state(REVERT,if now.saved && !now.locked && !now.missing && (mac || !now.conflict) { 1 } else { 0 },0)
-    if first || was.page != now.page || was.locked != now.locked {
-        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,DUPLICATE,MOVE] {
-            Mac.state(tag,if now.page && !now.locked { 1 } else { 0 },0)
+    if first || was.page != now.page || was.locked != now.locked || was.missing_reader!=now.missing_reader {
+        // A reader has no edit session to resume if the original has disappeared.
+        let unlocked=now.page && !now.locked
+        Mac.state(DUPLICATE,if unlocked { 1 } else { 0 },0)
+        for tag in [EDIT,SOURCE,LIVE,SIDE,SAVE,MOVE] {
+            Mac.state(tag,if unlocked && (mac || !now.missing_reader) { 1 } else { 0 },0)
         }
     }
     let can_search=now.page && !now.locked && (mac || now.editing || now.writable || now.split)
     for tag in [REPLACE,GOTO] { Mac.state(tag,if can_search { 1 } else { 0 },0) }
     Mac.state(STOP_WAIT,if now.waiting { 1 } else { 0 },0)
     Mac.state(SAVE_AS,if now.can_save_as() { 1 } else { 0 },0)
-    Mac.state(LOCK, if now.watch { 1 } else { 0 }, if now.locked { 1 } else { 0 })
+    Mac.state(LOCK, if now.watch && (mac || !now.missing || now.locked) { 1 } else { 0 }, if now.locked { 1 } else { 0 })
     for t in [NEXT_CHANGE,PREV_CHANGE] { Mac.state(t,if now.changed && now.reader { 1 } else { 0 },0) }
     Mac.state(MARK_SEEN, if now.changed { 1 } else { 0 }, 0)
     Mac.state(SHOW_DELETED, if (now.reader || now.preview || (now.editing && !now.source)) && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })

@@ -188,6 +188,8 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
             continue
         }
         if std.os.target_os()!=1u8 {
+            if t==LOCK && state.missing && !state.locked { continue }
+            if state.missing_reader && (t==EDIT || t==LIVE || t==SIDE || t==SOURCE || t==MOVE || t==SAVE) { continue }
             if t==COMPARE || t==KEEP || t==ACCEPT {
                 if state.conflict && (!state.locked || t==COMPARE) { p.items.push(Choice { title:e.label.clone(),hint:"",tag:t }) }
                 continue
