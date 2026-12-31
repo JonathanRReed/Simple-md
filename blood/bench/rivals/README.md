@@ -1,38 +1,27 @@
-# Four other Markdown apps beside ours
+# Markdown measurements on two Macs
 
-Typora 1.14.18, MarkEdit 1.38.0, Obsidian 1.16.2 and VS Code 1.151.1, as changed copies in `~/.t3/projects/simple-md-blood/rivals/run/`. Same care as [old-app](../old-app/README.md).
+Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
 
-```sh
-cd blood/bench/rivals; P=~/.t3/projects/simple-md-blood/rivals
-python3 state.py $P/before.json      # first, before any start
-python3 make.py --keep-types         # 20 s, starts nothing. For our newest app: build it, or change OURS in lib.py
-python3 rounds.py --try              # 15 uncounted first starts, 2 to 5 minutes. Look at the lines before going on
-python3 rounds.py                    # about 35 minutes, stops after 45. The same command goes on after a stop
-sh clean.sh                          # closes, removes, compares with before.json, lists what is left
-```
+Allow about an hour if all four apps open the notes. The Macs run in parallel. Each has 132 memory runs with 18 seconds of waiting apiece, or about 40 minutes before launch times, the separate reading runs and the build. Each job stops after 150 minutes.
 
-Not through `tools/when-free`: that holds the front, and a covered window draws late or never. Nothing else of ours should run then: another helper's test windows and builds disturb the times. `measure` itself starts nothing until the Mac has been left alone for 15 minutes with the screen on and unlocked, and the first touch closes the app and ends the rounds with code 3. The program it runs from needs the accessibility permission (T3 Code has it).
+Download the `measurements` artifact for `table.txt` and `results.json`. The JSON includes the source commit, machine details, versions, archive checksums, note checksums, start order, load and individual samples. Each Mac's input to the table stays available for one day.
 
-Results are in `$P/results.json`; `rounds.py` prints the table with medians and ranges.
+## What runs
 
-## `--keep-types`
+Each Mac builds SimpleMD Blood at the pushed commit. It checks the publishers' SHA-256 values before unpacking MarkEdit 1.38.0, Obsidian 1.16.2 and VS Code 1.151.1. It verifies the app signatures and runs the original executables. The size columns count archive bytes and the total bytes in regular files inside each bundle. For SimpleMD Blood the archive is a ZIP of that job's build. For Typora we list only the size the publisher reports for its [1.14.18 Mac download](https://downloads.typora.io/mac/Typora-1.14.18.dmg).
 
-Typora and MarkEdit are AppKit document apps. Without document types AppKit opens no file in them: the stand-in without types never got a window. With their own types at `LSHandlerRank` None the stand-in opened the note, and macOS did not offer it for `.md`. `make.py` without the option removes the types as the brief says; both apps are then left out.
+Every launch gets a new home and profile. SimpleMD Blood opens a local note. MarkEdit opens the source. Obsidian opens a vault and restores its workspace in reading view. VS Code starts its workbench and Markdown preview extension with updates, telemetry, AI and welcome pages off. Obsidian and VS Code get the MDX text under a `.md` name. The note bytes match across apps.
 
-## What to know when reading the numbers
+## What counts
 
-- "Window" is the first window of at least 200 by 100 points on the screen, even if empty. "Readable" is when accessibility can read the word "Quillwort" in the third line. `word_step_ms` says how much earlier it can have been there.
-- Asking by accessibility costs Electron and WebKit apps extra time. So "Readable" is an upper limit for them. Memory runs never ask.
-- Memory and CPU count the app, its child processes and the helpers macOS charges to it, WebKit's for example (`programs` lists them). macOS gives our app a Safari autofill helper of its own; it is counted, and it opens a Safari file listed under `outside`.
-- VS Code and Obsidian show the reading view, MarkEdit the source, Typora its own editor. VS Code runs without telemetry, updates, AI features and welcome page, which makes it lighter than a fresh install.
-- The MDX text has the name `.mdx`, for Obsidian and VS Code `.md`: Obsidian lists no `.mdx`, VS Code's preview is for Markdown.
-- `covered: true` means another window lay over the app. If the first lines say so, those times are not usable.
-- Typora's welcome window contains its licence agreement and "Start 15 Days Trial". Nothing accepts it. It will most likely be left out at its first start.
+Each Mac rotates the start order and runs a warm-up and ten rounds for each note and measurement. The notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX.
 
-## Traces outside our folder
+Window time starts at process launch and ends at the first visible window at least 200 by 100 points across. For reading time, Vision looks for the first word, "Sunflower", in pictures of that app's window. The timer uses the capture time. The pictures stay in memory. If screen capture is unavailable, the whole job uses accessibility for reading. Both Macs must use the same method. The sampling interval appears as `word_step_ms`.
 
-macOS writes app settings to the real `~/Library/Preferences`, whatever home an app gets. They carry our own ids (`com.jonathanrreed.simplemd-compare-NAME`), and `clean.sh` removes them. It leaves `com.jonathanrreed.simplemd-compare.sfl4` from December 26. Launch Services notes every app that ran; those entries stay and are listed. AppKit puts every opened note in macOS's list of recent documents, even with a limit of 0. Typora and MarkEdit therefore start through `sandbox-exec` without access to that list (about 5 ms), VS Code with its own flag. Two of the stand-in's notes got into the list on December 30, before that. If Jonathan used the Mac between `before.json` and the end, the lists of recent documents and apps differ too.
+Memory runs never ask for accessibility. They wait eight seconds after recognizing the word or, without pictures, after the later of window appearance and the longest reading time observed so far for that app and note. The measurement adds up the physical footprint in MiB of the app, its children and helpers macOS assigns to it. Over the next ten seconds it samples their processor time every half second. Short-lived helpers can exit between samples.
 
-## Trying the tools
+The tool clicks nothing. A detected question, sign-in or licence prompt excludes the app. If a note never opens or the word stays unreadable, the table gives the reason for that note. Each Mac reports its median and range separately. The last rows subtract SimpleMD Blood's numbers on each Mac and show a difference only when both have the same sign.
 
-`IDLE_ONLY=1 WAIT=600 ../../tools/when-free python3 test.py`: stand-ins in small windows, about a minute. `standin.m` has the kinds.
+## Local checks
+
+From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` checks the stand-in text without a window. The app launches and downloads require a GitHub-hosted Mac.
