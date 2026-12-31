@@ -238,6 +238,8 @@ static int look_at(const char *p, Identity *now) {
 }
 #include "looks.h"
 
+#define FOLLOW_NAME 2
+
 int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, size_t cap) {
     char p[PATH_MAX];
     struct stat st;
@@ -271,6 +273,16 @@ int smd_reader(const char *s, size_t n, int follow, Identity *id, char *target, 
             struct stat pst;
             if (stat(parent, &pst) || !(pst.st_mode & 0222)) id->writable = 0;
         }
+    }
+    // The window keeps this one for as long as the note is open, only to ask for its name. A real
+    // open file on a share would make every later read answer from memory.
+    if (follow == FOLLOW_NAME && on_share(fd)) {
+        char link[64];
+        snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+        int name = open(link, O_PATH | O_CLOEXEC), failed = name < 0 ? error() : 0;
+        close(fd);
+        if (failed) return failed;
+        fd = name;
     }
     track_add(fd, id->device, id->inode, follow);
     only_read(fd);
