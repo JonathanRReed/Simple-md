@@ -302,7 +302,7 @@ fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,Noti
     if s.moved_unsynced { return ("Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify.",.SaveFailed) }
     // Another try can't help on a network drive.
     if s.failure == .Some(.Network) { return (session.reason(.Network),.SaveFailed) }
-    if s.failure is .Some(e) { return ("${session.reason(e)}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
+    if s.failure is .Some(_) { return ("${s.told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
     if s.read_only() { return (session.reason(.ReadOnly),.Routine) }
     if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
     match s.state(now) {
@@ -762,10 +762,10 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             if s.incoming is .Some(_) {
                 p.editor.commands.push(COMPARE)
             } else if s.failure is .Some(e) {
-                p.tell(session.reason(e),.SaveFailed)
+                p.tell(s.told(),.SaveFailed)
                 let rev = s.rev()
                 let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
-                let choice = o.save_problem(dialog_path,session.reason(e),s.missing)
+                let choice = o.save_problem(dialog_path,s.told(),s.missing)
                 if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
                     io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
                     p.closing = true
