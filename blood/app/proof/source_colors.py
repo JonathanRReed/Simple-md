@@ -32,9 +32,11 @@ with tempfile.TemporaryDirectory() as tmp:
                SIMPLEMD_BLOOD_DRAW="cpu")
     steps = root/"steps"
     failures = []
-    for start in range(0, len(cases), 16):
-        batch = cases[start:start+16]
-        note = root/f"Languages-{start}.md"
+    batches = [(f"Languages-{i}.md", cases[i:i+16]) for i in range(0, len(cases), 16)]
+    for name in ("COMMIT_EDITMSG", "MERGE_MSG", "SQUASH_MSG", "TAG_EDITMSG", "NOTES_EDITMSG"):
+        batches.append((name, [("js", "const x = 42")]))
+    for name, batch in batches:
+        note = root/name
         body = "Start\n\n"+"".join(f"```{alias}\n{sample}\n```\n" for alias, sample in batch)
         note.write_text(body)
         (home/"config").write_text("writing-font-size=20\nwriting-line-height=1.5\nappearance=light\n"
@@ -54,8 +56,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 row = view.crop((0, round((y+1)*scale), view.width, round((y+24)*scale)))
                 pixels = {color for count, color in row.getcolors(65536) if count >= 2}
                 colors = {i for i, rgb in enumerate(palette.split()) if tuple(bytes.fromhex(rgb)) in pixels}
+                if not name.endswith(".md"):
+                    ink = "1d1b18" if mode=="light" else "ede7dc"
+                    assert not colors and tuple(bytes.fromhex(ink)) in pixels, (mode, name, colors)
+                    continue
                 keyword_number = sample in ("const x = 42", "return 42", "SELECT 42", "return True")
                 if not colors or (keyword_number and not {0, 2} <= colors):
                     failures.append((mode, alias, colors))
     assert not failures, failures
-    print(len(cases), "Source fence aliases in light and dark passed")
+    print(len(cases), "Source fences and five plain Git messages in light and dark passed")

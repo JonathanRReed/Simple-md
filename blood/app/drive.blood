@@ -1135,6 +1135,27 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             }
             return false
         }
+        "read-layout" => {
+            let p:view Pane=d.panes[k]
+            if !d.office.headless || p.editor.client!=0 || !p.ready { return false }
+            std.sys.Stdio.eprintln("frame $rest ${p.page.reads}")
+            for block in p.page.blocks {
+                for row in block.laid.rows {
+                    for word in p.stage.seen.words {
+                        if word.text!=row.text || word.line!=row.line { continue }
+                        let y=word.base+row.top-row.base
+                        std.sys.Stdio.eprintln("line ${block.i} ${word.x} $y ${row.height}")
+                        break
+                    }
+                }
+            }
+            for q in p.stage.seen.quads {
+                if q.fill==page.solid(p.theme.rule,255) || q.fill==page.solid(p.theme.table_back,255) {
+                    std.sys.Stdio.eprintln("box ${q.at.x} ${q.at.y} ${q.at.w} ${q.at.h} ${q.fill}")
+                }
+            }
+            return true
+        }
         "info-has" | "info-lacks" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return what=="info-has" } }
             return what=="info-lacks"
