@@ -51,6 +51,8 @@ attack.exe = Path(sys.argv[1]).resolve()
 attack.kills()
 with tempfile.TemporaryDirectory() as td:
     attack.held(Path(td))
+import late
+late.late()
 with tempfile.TemporaryDirectory() as td:
     attack.race(Path(td), 3200)
 ' "$bench"
@@ -62,7 +64,7 @@ if [ -d /dev/shm ] && [ -w /dev/shm ]; then
 fi
 
 if [ -n "$app_exe" ]; then
-    for proof in cli_stdin_drafts stream_draft missing_reader only_copy written_back picture_flush typed_while_naming picture_new_note ways_out compare_answers share_first unwritten_draft watch_once recovered_keep outside_cursor unsaved_close shared_note watch_save recovered recovered_gone rename_watch draft_limit follow_save other_note_undo mixed_kills watch_profile watch_lock_parity watch_settle_parity watch_words_git_parity compare_marks edit_while_saved; do
+    for proof in cli_stdin_drafts stream_draft missing_reader only_copy written_back picture_flush typed_while_naming picture_new_note ways_out compare_answers share_first unwritten_draft watch_once recovered_keep outside_cursor unsaved_close shared_note watch_save recovered recovered_gone rename_watch draft_limit follow_save other_note_undo mixed_kills watch_profile watch_lock_parity watch_settle_parity watch_words_git_parity compare_marks edit_while_saved late_words; do
         echo "=== Linux app saving proof: $proof ==="
         python3 -B "app/proof/$proof.py" "$app_exe"
     done

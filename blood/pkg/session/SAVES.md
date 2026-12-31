@@ -103,7 +103,7 @@ The app looks after a quarter of a second, then less and less often, every 30 se
 | More saves | The program is still in the version it opened first, so there is one old version and not one for each save. Only a program that opens every new version and closes none leaves more. |
 | The page has unsaved words | They stay on the page and unsaved. Only the other program's words are written. |
 | The note is saved, or another program writes, at the same moment | One of the two meets a change and tries again. |
-| The tab closes | The words still go into the note, as long as the app runs. |
+| The tab closes | The words still go into the note, as long as the app runs, and the window in front says it. Without a window nobody is told. |
 | The app moves the note | The words go into it under its new name. |
 | The note is gone, moved by another program, another document, read-only, or not UTF-8 | The words go into a second file beside the place of the note, and the message names it. |
 | The disk is full or the note is busy | The app keeps the old version and tries again. |
@@ -111,4 +111,5 @@ The app looks after a quarter of a second, then less and less often, every 30 se
 | Crash | The note is whole and nothing is left behind. What the program had written into the old version, and the app had not taken yet, is lost. |
 | Large notes | The app keeps the old text in memory to compare with. At most 16 old versions and 256 MB. Above that the oldest one without new words goes. |
 | Network drive | Nothing. The app only reads notes there. |
+| The program belongs to another user of the computer | Mac does not tell the app about it, so the save does not wait and nothing is kept. Linux tells it for every file of the user. |
 | Windows | Nothing yet. A program that opened a note without sharing it for deletion makes the save fail as busy, so no words are lost. One that did share it can still lose its last words. |

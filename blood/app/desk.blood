@@ -934,9 +934,12 @@ priv fn Desk.wrote_late(mut d: Desk, mut papers: Vec<Paper>, l: store.Late) need
         p.tell(session.reason(.Conflict(l.beside.clone())), .Conflict)
     }
     if shown { return }
+    // Its tab is closed. The window in front says it.
+    let k = d.pane_of(0,d.office.last_host) ?? { for i in 0..d.panes.len() { if d.panes[i].selected { break i } } else { return } }
     let name = name_of(l.note)
-    d.office.pending_notice = if l.beside == "" { "Another program was still writing \u{201c}$name\u{201d} when you saved. Its last words are in it now too." }
+    let words = if l.beside == "" { "Another program was still writing \u{201c}$name\u{201d} when you saved. Its last words are in it now too." }
         else { "Two programs changed \u{201c}$name\u{201d} at once. A second version is beside it: ${name_of(l.beside)}" }
+    d.panes[k].tell(words)
 }
 
 /// Orders from the menus and the system.
