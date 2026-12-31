@@ -9,11 +9,10 @@ priv struct Window {
     typed: Vec<str> = []
     /// The words that were on the page at the last save by hand.
     owed: Vec<str> = []
-    /// The places chosen with Save As, in that order.
+    /// The places chosen with Save As, Move or Recreate, in that order.
     places: Vec<str> = []
     /// How many of them the window has reached.
     at: u64 = 0
-    moves: Vec<str> = []
     auto: bool = false
     /// Messages about copies and moves, and when each was first there.
     heard: Vec<(str, u64)> = []
@@ -111,7 +110,7 @@ priv fn window_read(mut r: Room, mut one: Window, mut s: Session, w: Workers) {
         s.record_path()
         let to = 0u64
         for i in 0..one.places.len() { if one.places[i] == s.path && to <= one.at { to = i+1 } }
-        if to != 0 && to <= one.at && !one.moves.contains(s.path) { r.wrong("the window went back to a file that was chosen earlier", "from $old to ${s.path}") }
+        if to != 0 && to <= one.at { r.wrong("the window went back to a file that was chosen earlier", "from $old to ${s.path}") }
         one.at = std.num.max(one.at, to)
     }
 }
@@ -120,7 +119,9 @@ priv fn window_save(mut r: Room, mut one: Window, mut s: Session, w: Workers) {
     if s.failed_destination() || s.incoming is .Some(_) { return }
     r.ask(s)
     one.owed = both_words(shows(s))
-    let sent = s.save(w, r.now, if s.missing { s.path.clone() } else { "" })
+    let again = if s.missing { s.path.clone() } else { "" }
+    let sent = s.save(w, r.now, again)
+    if sent && again != "" { one.places.push(again) }
     one.has_read(s)
     if !sent {
         one.owed.clear()
@@ -186,8 +187,7 @@ priv fn window_step(mut r: Room, mut one: Window, mut s: Session, w: Workers, li
         let kept = path.clone()
         r.ask(s)
         if !s.request(w, r.now, Request { path, action, approved: move approved }) { r.asked = move before }
-        else if k < 72 { one.places.push(kept) }
-        else if k >= 75 { one.moves.push(kept) }
+        else if action != .Duplicate { one.places.push(kept) }
         one.has_read(s)
     } else if k < 80 {
         what = "Stop Waiting"
@@ -330,12 +330,15 @@ priv fn window_walk(seed: u64, length: u64, swaps: bool, crash: bool, loud: bool
 /// The disk is well again. First nobody does anything, then the user goes on until everything is saved and closes.
 priv fn window_peace(mut r: Room, mut p: Window, mut a: Session, wa: Workers, la: std.sync.Channel<Write>,
     mut q: Window, mut z: Session, w2: Workers, l2: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) needs { store.Disk } fails { store.Problem } {
-    for _ in 0u32..3 {
+    // An autosave can come late. Then the other window looks once more, as it does when a file changes.
+    for i in 0u32..12 {
         if r.fault != "" { break }
+        let before = folder(m)
         let _ = a.check_disk(wa)
         window_rest(mut r, mut p, mut a, wa, la, m)?
         let _ = z.check_disk(w2)
         window_rest(mut r, mut q, mut z, w2, l2, m)?
+        if i >= 2 && folder(m) == before { break }
     }
     window_right(mut r, p, a, m)
     window_right(mut r, q, z, m)

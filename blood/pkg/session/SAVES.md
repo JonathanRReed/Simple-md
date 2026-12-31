@@ -45,7 +45,7 @@ Whatever has to wait keeps the page of the moment it was chosen, and that page i
 
 | Answer | Outcome |
 | --- | --- |
-| Saved | "Saved" for exactly the page that was written. Later text stays unsaved. |
+| Saved | "Saved" for exactly the page that was written. Later text stays unsaved. If another program had just written the very same page, that counts as saved too. |
 | Met another version | A look. Different places: both texts are on the page and the untouched page is saved again, three times at most, then it is told. |
 | Met it, and the user touched the page | Nothing is written. Told. |
 | Met it, and the file now has the page already | Done. A Move behind it still happens. |

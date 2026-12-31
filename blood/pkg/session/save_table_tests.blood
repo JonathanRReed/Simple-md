@@ -615,11 +615,12 @@ fn Truth.read(mut t: Truth, mut s: Session, w: Workers) {
     }
 }
 
-/// When the user last chose this file, by Save As, Move or Recreate. The file the note was opened from comes first.
+/// Which choice brought the window here, by Save As, Move or Recreate. A file can be chosen twice, then it is
+/// the next one in line. The file the note was opened from comes first.
 priv fn Truth.choice(t: Truth, path: str) -> u64 {
-    let last = 0u64
-    for i in 0..t.choices.len() { if t.choices[i] == path { last = i+1 } }
-    last
+    let at = 0u64
+    for i in 0..t.choices.len() { if t.choices[i] == path { at = i+1; if at > t.at_choice { break } } }
+    at
 }
 
 priv fn Session.earlier_of(s: Session) -> str {

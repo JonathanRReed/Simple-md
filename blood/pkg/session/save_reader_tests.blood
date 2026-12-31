@@ -676,3 +676,11 @@ test "save reader: a note whose words are all saved can close after the message 
         }
     }
 }
+
+test "save reader: a save that finds its own text already in the file is done, and autosave goes on" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            assert later([.Autosave, .Type, .Move, .Undo, .Save, .Answer, .OldText, .Type], swaps, "$START", .Autosave)?.0 == ""
+        }
+    }
+}

@@ -627,6 +627,8 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
     let replaced: Option<store.File> = .None
     let error: Option<store.Problem> = .None
     let moved_unsynced = false
+    // Another program wrote the same text just before. Then the file has this page, and the save is done.
+    let same = false
     match move result {
         .Ok(file) => if action == .Duplicate || action == .Older { duplicate = file.path.clone() } else {
             let old = std.mem.replace(mut base,.Some(move file))
@@ -661,12 +663,12 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
                 replaced = .Some(old.clone())
                 // It is this file from now on, also while the old one still lies beside it.
                 let id = old.id.clone()
-                if e is .Conflict(_) { if (try store.open(old.path)) is .Ok(now) { if now.resolved == old.resolved { id = now.id.clone() } } }
+                if e is .Conflict(p) { if (try store.open(old.path)) is .Ok(now) { if now.resolved == old.resolved { id = now.id.clone(); same = p == old.path && now.bytes == text } } }
                 base = .Some(store.File { path: old.path.clone(), resolved: old.resolved.clone(), id: move id, bytes: move text, same_name: old.same_name })
             }
             // Only the answer got lost, or a last check failed. The copy is there.
             if action == .Duplicate && e != .Occupied { if (try store.open(target)) is .Ok(f) { if holds(f, shot) { e = .Conflict(target.clone()) } } }
-            error = .Some(move e)
+            if !same { error = .Some(move e) }
         }
     }
     Receipt { ticket, named, action, duplicate, source: shot.source, state: shot.state, base: move base, prior: move prior, replaced: move replaced, notice: move notice, error: move error, moved_unsynced, target }
