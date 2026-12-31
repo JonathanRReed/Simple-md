@@ -49,6 +49,18 @@ int main() {
     }
 #endif
     Surface &s=windows[1];
+#ifndef BEFORE
+    sm_menu((const u8 *)"View",4,0,0);
+    sm_item(194,(const u8 *)"Show Tab Sidebar",16,(const u8 *)"b",1,5);
+    sm_item(185,(const u8 *)"Close Tabs to the Right",23,nullptr,0,0);
+    s.menu_dirty=false;
+    sm_state(194,1,1);
+    assert(s.menu_dirty && menus.back().items[0].title==L"Hide Tab Sidebar" &&
+           menus.back().items[1].title==L"Close Tabs Below");
+    s.menu_dirty=false;
+    sm_state(194,1,1);
+    assert(!s.menu_dirty);
+#endif
     s.scale=2;
     for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
 #ifdef BEFORE
