@@ -1,25 +1,41 @@
-// Both hosts supply panel_box, panel_text and panel_font. All dimensions
+// Both hosts supply panel_box, panel_text, panel_notice and panel_font. All dimensions
 // below are logical pixels, including the rectangles used for clicks.
+// Keep only a small prefix for drawing. A config can contain thousands of
+// errors. Collapse line breaks so both text engines wrap a single paragraph.
+static char settings_issue[1028];
+static int notice_height;
+static void set_settings_issue(const uint8_t *text,size_t n) {
+    size_t end=n>1024?1024:n;
+    while (end && end<n && (text[end]&0xc0)==0x80) end--;
+    notice_height=end?46:0;
+    for (size_t i=0;i<end;i++) {
+        if (text[i]=='\n') notice_height=66;
+        settings_issue[i]=text[i]=='\n'?' ':(char)text[i];
+    }
+    strcpy(settings_issue+end,end<n?"…":"");
+}
 typedef struct {
-    int x,y,w,h,step,first,visible,pages;
+    int x,y,w,h,step,first,visible,pages,notice;
 } SettingsLayout;
 static SettingsLayout settings_layout(SettingsPanel *p,int width,int height,int count,uint64_t now) {
     int w=width<464?width-24:440;
-    int step=(height-62)/12;
+    int notice=notice_height;
+    int available=height-notice;
+    int step=(available-62)/12;
     if (step>35) step=35;
     if (step<32) step=32;
-    int y=(height-48-12*step)/2;
+    int y=(available-48-12*step)/2;
     if (y<6) y=6;
-    int capacity=(height-2*y-48)/step;
+    int capacity=(available-2*y-48)/step;
     int pages=count>capacity;
-    if (pages) capacity=(height-2*y-84)/step;
+    if (pages) capacity=(available-2*y-84)/step;
     if (capacity<1) capacity=1;
     int first=pages && p->cursor ? (p->cursor-1)/capacity*capacity : 0;
     if (first>=count) first=0;
     int visible=pages?capacity:count;
-    int h=panel_height(p,48+visible*step+36*pages,now);
+    int h=panel_height(p,notice+48+visible*step+36*pages,now);
     if (h>height-2*y) h=height-2*y;
-    SettingsLayout l={(width-w)/2,y,w,h,step,first,visible,pages};
+    SettingsLayout l={(width-w)/2,y,w,h,step,first,visible,pages,notice};
     return l;
 }
 static int font_index(int field) { return field==10?0:field==18?1:field==19?2:-1; }
@@ -47,13 +63,15 @@ static int panel_hit(SettingsPanel *p,SettingsLayout l,const Setting **rows,int 
         *action=(x-8)*4/(l.w-52);
         return PANEL_SECTION;
     }
+    if (y<40+l.notice) return PANEL_NONE;
+    y-=l.notice;
     int i=(y-40)/l.step;
     if (i>=l.visible) {
         if (l.pages && y<40+l.visible*l.step+36 && x>=l.w/2-76 && x<l.w/2+76)
             page_settings(p,l,count,x<l.w/2?-1:1,values,handler);
         return PANEL_NONE;
     }
-    if (40+(i+1)*l.step>l.h || i+l.first>=count) return PANEL_NONE;
+    if (40+l.notice+(i+1)*l.step>l.h || i+l.first>=count) return PANEL_NONE;
     i+=l.first;
     const Setting *o=rows[i];
     if (setting_disabled(o->field,values,handler) || x<12 || x>=l.w-12) return PANEL_NONE;
@@ -84,6 +102,11 @@ static void paint_settings(PanelDraw *d,SettingsPanel *p,SettingsLayout l,const 
         panel_text(d,left,y+7,right-left,28,sections[i],i==p->section?back:ink,1);
     }
     panel_text(d,x+w-40,y+5,36,32,"×",muted,1);
+    if (l.notice) {
+        panel_notice(d,x+18,y+42,w-36,l.notice-6,settings_issue,ink);
+        y+=l.notice;
+        h-=l.notice;
+    }
     for (int j=0;j<l.visible && j+l.first<count;j++) {
         int row=y+40+j*l.step,top=row+(l.step-28)/2,i=j+l.first;
         if (row+l.step>y+h) break;

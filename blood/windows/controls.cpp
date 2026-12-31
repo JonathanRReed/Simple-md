@@ -47,11 +47,11 @@ int main() {
 #endif
     Surface &s=windows[1];
     s.scale=2;
-    for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
+    for (int dark=0;dark<2;dark++) for (int test=0;test<9;test++) {
 #ifdef BEFORE
         if (test>=2) continue; // No Find bar, Settings used the system popup.
 #endif
-        int w=test==1?680:test==2?420:860,h=test<2?32:test==2?96:700;
+        int w=test>=7?420:test==1?680:test==2?420:860,h=test>=7?320:test<2?32:test==2?96:700;
         s.w=w*2; s.h=h*2;
         s.pixels.resize(s.w,s.h);
         s.selected=2;
@@ -70,7 +70,7 @@ int main() {
         s.find.query=L"pier";
         s.find.replacement=L"dock";
         s.settings=test>=3;
-        s.sheet.section=test>=3?test-3:0;
+        s.sheet.section=test>=7?2:test>=3?test-3:0;
         preferences[0]=1+dark;
         preferences[4]=9;
         preferences[11]=60;
@@ -78,6 +78,13 @@ int main() {
         preferences[22]=preferences[25]=4;
         preferences[23]=preferences[26]=55;
         preferences[24]=18; preferences[27]=60;
+        if (test>=7) {
+            uint32_t current[30];
+            memcpy(current,preferences,sizeof current);
+            sm_preferences(0,current,30,NULL,0,(const uint8_t *)config_problems,
+                test==7?strlen(config_problems):0,NULL,0,NULL,0,2,0);
+            assert((settings_issue[0]!=0)==(test==7));
+        }
 #endif
         HDC dc=CreateCompatibleDC(nullptr);
         BITMAPINFO info{};
@@ -89,6 +96,7 @@ int main() {
         GdiFlush();
 #ifndef BEFORE
         if (test==3) check_panel_pixels((const uint32_t *)pixels,s.w,back,s.ink);
+        if (test==7) check_notice_pixels((const uint32_t *)pixels,s.w,back);
 #endif
         char file[80];
         snprintf(file,sizeof file,"wine-%s-%d-%dx%d.bgra",dark?"dark":"light",test,s.w,s.h);

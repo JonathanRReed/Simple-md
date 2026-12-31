@@ -227,19 +227,23 @@ void sm_popup_show(uint64_t host, float x, float y) {
     Controls *c = controls(host);
     if (c) open_menu(c, &popup, x, y);
 }
+static void set_settings_issue(const uint8_t *text,size_t n);
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
                     const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config,
                     size_t pathLen, uint32_t section, uint32_t motion_ms) {
 
+    set_settings_issue(issue,n);
     memcpy(prefs, v, MIN(count, G_N_ELEMENTS(prefs)) * sizeof(uint32_t));
     Controls *c = controls(sm_key());
-    if (!c) return;
+    for (size_t i=0;i<G_N_ELEMENTS(windows);i++)
+        if (windows[i] && windows[i]!=c && windows[i]->settings) sml_refresh(windows[i]->host);
     g_autofree char *text=sizeNames?g_strndup((const char *)names,sizeNames):g_strdup("");
     g_auto(GStrv) parts=g_strsplit(text,"\n",3);
     for (unsigned i=0;i<3;i++) {
         g_free(fonts[i]);
         fonts[i]=i<g_strv_length(parts)?g_strdup(parts[i]):NULL;
     }
+    if (!c) return;
     c->sheet.motion=sm_reduce_motion()?0:motion_ms;
     if (open) {
         c->settings=true;
