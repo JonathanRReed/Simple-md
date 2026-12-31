@@ -13,6 +13,8 @@ struct Editor {
     entering_source: bool = false
     allow_autosave: bool = false
     waiting: bool = false
+    /// Edit was chosen while the file changed. Until then it waits for the new text. 0 when that did not happen.
+    enter_until: u64 = 0
     busy_checked: bool = false
     conflict_read: bool = false
     /// The file changed just before closing. Until then, closing waits for the read. 0 when that did not happen.
@@ -96,6 +98,13 @@ fn source_string(c: text.Content, a: u64, b: u64) -> str { std.text.from_utf8_lo
 fn client_range(c: text.Content, sel: text.Selection) -> ui.MacRange {
     let start = c.utf16_at(std.num.min(sel.anchor, sel.head))
     ui.MacRange { at: start, len: c.utf16_at(std.num.max(sel.anchor, sel.head)) - start }
+}
+
+/// Nothing more was asked for than an editor, so it can as well open on a newer text.
+priv fn Pane.only_enters(p: Pane) -> bool {
+    if p.path == "" || p.pending_restore is .Some(_) { return false }
+    for tag in p.editor.commands { if tag != EDIT && tag != SOURCE && tag != LIVE && tag != SIDE { return false } }
+    true
 }
 
 fn Pane.begin_edit(mut p: Pane, o: Office, mut papers: Vec<Paper>)
@@ -383,7 +392,24 @@ fn Desk.editors(mut d: Desk, mut papers: Vec<Paper>, pool: session.Pool, jobs: s
         }
         if !p.selected && !p.editor.active { continue }
         if !p.editor.active && (!p.editor.commands.is_empty() || p.pending_restore is .Some(_)) {
-            p.begin_edit(d.office, mut papers) catch { e => { p.tell(session.reason(e)); p.editor.commands.clear(); p.editor.allow_autosave = false; p.pending_restore = .None; continue } }
+            if p.editor.enter_until > now && (p.checking || p.check_at != 0) { wait = std.num.min(wait,10); continue }
+            p.begin_edit(d.office, mut papers) catch { e => {
+                // Another program saved the note just now. The new text is read first, then the editor opens on it.
+                if e == .Busy && p.only_enters() && (p.editor.enter_until == 0 || p.editor.enter_until > now) {
+                    if p.editor.enter_until == 0 { p.editor.enter_until = now + 2000 }
+                    p.editor.at = .None
+                    p.check_at = 1
+                    wait = 0
+                    continue
+                }
+                p.editor.enter_until = 0
+                p.tell(session.reason(e))
+                p.editor.commands.clear()
+                p.editor.allow_autosave = false
+                p.pending_restore = .None
+                continue
+            } }
+            p.editor.enter_until = 0
         }
         if !p.editor.active { continue }
         if p.editor.client != 0 { p.paused_tail = false }

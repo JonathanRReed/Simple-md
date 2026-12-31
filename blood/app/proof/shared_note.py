@@ -102,7 +102,7 @@ def attempt(seed):
         note.write_bytes(b"title\r\n\r\nmiddle\r\n\r\nend\r\n")
         # Editing has to begin first. While another program writes, the app can answer "The file is busy" and stay in reading view.
         ready = root/"home/ready.png"
-        steps, mine, other = [f"open {note}", "menu 51", f"shot {ready}"], [], []
+        steps, mine, other = [f"open {note}", "menu 51", "in-editor", f"shot {ready}"], [], []
         for i in range(30):
             word = f"mine{i:02}x"
             mine.append(word.encode())
@@ -170,7 +170,7 @@ def pair(seed):
             home = root/f"home{side}"
             home.mkdir()
             (home/"config").write_text("autosave = true\n")
-            steps = [f"open {note}", "menu 51"]+(["key 63233 1"] if side else [])
+            steps = [f"open {note}", "menu 51", "in-editor"]+(["key 63233 1"] if side else [])
             run = []
             for i in range(24):
                 word = f"side{side}n{i:02}x"

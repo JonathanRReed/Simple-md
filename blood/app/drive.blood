@@ -173,7 +173,8 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             std.sys.Stdio.eprintln("stayed, $rang timers")
             continue
         }
-        if what == "wait-for-writer" {
+        // `hold-for-writer` lets the app see nothing in between: the next step meets the file as it is now.
+        if what == "wait-for-writer" || what == "hold-for-writer" {
             let d = std.hot.box_take<Desk>(id)
             let guard = d.office.guard.clone()
             let enabled = d.office.headless && guard != ""
@@ -183,9 +184,9 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             // A script with more than one stop names each: `wait-for-writer 2` waits for `.writer-done2`.
             while (try store.open("$guard/.writer-done$rest")) is .Err(_) {
                 if ui.WindowHost.now_ns() >= end { return 1 }
-                Mac.pump(0.002)
+                if what == "wait-for-writer" { Mac.pump(0.002) }
             }
-            settle(id,mut papers,jobs,news,io)
+            if what == "wait-for-writer" { settle(id,mut papers,jobs,news,io) }
             continue
         }
         if what == "benchmark-picker" {
@@ -1308,6 +1309,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "tail-on" => return d.panes[k].following
         "in-read" => return d.panes[k].editor.client==0 && d.panes[k].ready
+        "in-editor" => return d.panes[k].editor.client!=0
         "note-exact" => return d.panes[k].note.body==rest
         "select-note" => {
             let bounds=d.panes[k].note.bounds

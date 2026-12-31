@@ -259,6 +259,7 @@ fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
     p.missing = false
     p.locked = false
     p.editor.commands.clear()
+    p.editor.enter_until = 0
     p.editor.at = .None
     p.editor.allow_autosave = false
     p.launch_line = 0
