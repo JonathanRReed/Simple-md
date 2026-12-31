@@ -206,6 +206,7 @@ fn menu_book(editable: bool) -> MenuBook { platform_menu(editable,std.os.target_
 
 fn platform_menu(editable: bool,os: u8) -> MenuBook {
     let book = MenuBook {}
+    let mac=os==1
     book.menu_again("SimpleMD Blood")
     book.item(if os==1 { -1 } else { ABOUT }, "About SimpleMD Blood", "", 0)
     book.item(SETTINGS, "Settings…", ",", CMD)
@@ -268,9 +269,12 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(INLINE_CODE, "Inline Code", "", 0)
         book.item(LINK, "Link", "k", CMD)
         book.item(COMPLETE_LINK, "Complete Link", "", 0)
-        book.item(HEADING, "Heading 1", "1", CMD | 8)
-        for level in 2..=6 { book.item(BODY+level.to_i32(), "Heading $level", "$level", CMD | 8) }
-        book.item(BODY, "Body", "0", CMD | 8)
+        // Ctrl+Alt+0 through 3 already switch views on Linux and Windows.
+        for level in 1..=6 {
+            let tag=if level==1 { HEADING } else { BODY+level.to_i32() }
+            book.item(tag,"Heading $level",if mac { "$level" } else { "" },if mac { CMD | 8 } else { 0 })
+        }
+        book.item(BODY,"Body",if mac { "0" } else { "" },if mac { CMD | 8 } else { 0 })
         book.item(BULLETS, "Bulleted List", "", 0)
         book.item(NUMBERS, "Numbered List", "", 0)
         book.item(TASK_LIST, "Task List", "", 0)
@@ -301,7 +305,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
         book.item(ALIGN_NONE, "No Alignment", "", 0)
         book.menu_again("Edit")
         book.item(REPLACE, "Find and Replace…", "f", CMD | ALT)
-        book.item(GOTO, "Go to Line…", "g", 8)
+        book.item(GOTO, "Go to Line…", "g", if mac { 8 } else { CMD })
         book.item(VIM_KEYS, "Vim Mode", "", 0)
         book.item(SPELL, "Check Spelling", "", 0)
     }
@@ -314,7 +318,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(0, "", "", 0)
     book.item(FIND, "Find…", "f", CMD)
     book.item(REGEX, "Use Regular Expressions", "", 0)
-    book.item(NEXT, "Find Next", "g", CMD)
+    book.item(NEXT, "Find Next", if mac { "g" } else { "\u{F706}" }, if mac { CMD } else { 0 })
     book.item(PREVIOUS, "Find Previous", "G", CMD | SHIFT)
     book.item(FIND_SELECTED, "Use Selection for Find", "e", CMD | ALT)
     book.menu("View", 3, 0)
@@ -361,7 +365,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(HEADING_LINK, "Copy Heading Link", "C", CMD | SHIFT)
     book.item(OUTLINE, "Outline", "O", CMD | ALT | SHIFT)
     book.item(0, "", "", 0)
-    book.item(LARGER, "Zoom In", "+", CMD)
+    book.item(LARGER, "Zoom In", if mac { "+" } else { "=" }, if mac { CMD } else { CMD | SHIFT })
     book.item(LARGER, "Zoom In", "=", CMD | HIDDEN)
     book.item(SMALLER, "Zoom Out", "-", CMD)
     book.item(ACTUAL, "Actual Size", "0", CMD)
@@ -400,7 +404,7 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(PREV_TAB, "Show Previous Tab", "{", CMD | SHIFT)
     book.item(NEXT_TAB, "Show Next Tab", "}", CMD | SHIFT)
     book.item(LAST_TAB,"Switch to Last Active Tab","\u{F709}",CMD | SHIFT)
-    book.item(FOCUS_TABS,"Focus Tab Bar","\u{F709}",8)
+    book.item(FOCUS_TABS,"Focus Tab Bar","\u{F709}",if mac { 8 } else { CMD })
     book.item(MOVE_LEFT,"Move Tab Left","",0)
     book.item(MOVE_RIGHT,"Move Tab Right","",0)
     book.item(DETACH,"Move Tab to New Window","",0)

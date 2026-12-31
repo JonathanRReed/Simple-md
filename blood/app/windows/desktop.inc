@@ -291,9 +291,6 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 command(host, 52);
                 return 0;
             }
-            // Find owns Ctrl+G while its field is open. Elsewhere map
-            // Control to the command book's Mac Control modifier.
-            if (key == 'g' && m == 1) m = 8;
             if (key == 9)
                 m = (m & 2) | 8;
             for (auto &section : menus)

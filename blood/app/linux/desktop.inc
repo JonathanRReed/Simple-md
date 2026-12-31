@@ -162,11 +162,6 @@ void sm_menu_again(const uint8_t *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
     if (!building || !n) return;
     int code = m ? g_unichar_tolower(g_utf8_get_char((char *)key)) : 0;
-    // Outside the Find field Ctrl+G belongs to Go to Line.
-    if (tag == 15) {
-        code = 0xf706; // F3
-        keys = 0;
-    }
     if (tag == 101) {
         code = 'w';
         keys = 1;
@@ -525,7 +520,7 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
         if (kind == 7 && search_key(c, key, mods, text, n)) return 1;
     }
     if (kind == 7 && ((mods & 1) || (key == 0xf706 && !mods))) {
-        if (key == 'w') {
+        if (key == 'w' && mods == 1) {
             command(c, 101);
             return 1;
         }
@@ -533,8 +528,6 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             command(c, 53);
             return 1;
         }
-        // Find has had its turn. The menu keeps Go to Line under the Mac's Control key.
-        if (key == 'g' && mods == 1) mods = 8;
         for (int j = 0; j < nmenus; j++)
             for (unsigned i = 0; i < menus[j].items->len; i++) {
                 Item it = g_array_index(menus[j].items, Item, i);

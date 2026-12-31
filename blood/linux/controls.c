@@ -108,21 +108,23 @@ int main(void) {
     assert(!search_key(c,'x',3,NULL,0));
     c->searching=false;
     sm_menu_again((const uint8_t *)"Edit",4);
-    sm_item(15,(const uint8_t *)"Find Next",9,(const uint8_t *)"g",1,1);
-    sm_item(70,(const uint8_t *)"Go to Line",10,(const uint8_t *)"g",1,8);
+    sm_item(15,(const uint8_t *)"Find Next",9,(const uint8_t *)"\xef\x9c\x86",3,0);
+    sm_item(70,(const uint8_t *)"Go to Line",10,(const uint8_t *)"g",1,1);
     assert(sml_input(1,7,0,0,0,0xf706,NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==15);
     assert(sml_input(1,7,1,0,0,'g',NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==70);
     // Shortcut aliases stay reachable but take up no menu rows.
     sm_menu_again((const uint8_t *)"View",4);
-    sm_item(20,(const uint8_t *)"Zoom In",7,(const uint8_t *)"+",1,1);
+    sm_item(20,(const uint8_t *)"Zoom In",7,(const uint8_t *)"=",1,3);
     sm_item(20,(const uint8_t *)"Zoom In",7,(const uint8_t *)"=",1,17);
     sm_item(21,(const uint8_t *)"Zoom Out",8,(const uint8_t *)"-",1,1);
     open_menu(c,building,0,31);
     assert(c->rows==2);
     assert(sml_input(1,4,0,30,75,1,NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==21);
+    assert(sml_input(1,7,3,0,0,'=',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==20);
     assert(sml_input(1,7,1,0,0,'=',NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==20);
     sm_menu_again((const uint8_t *)"Window",6);
