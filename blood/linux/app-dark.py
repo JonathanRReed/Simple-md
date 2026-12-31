@@ -113,7 +113,13 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         follows(True, "new choice before the initial answer")
         time.sleep(.3)
-        assert dark_page(), "late read replaced the new choice"
+        # A replaced choice stays light. One light reading can be a window between two frames.
+        seen = [dark_page()]
+        while not seen[-1] and len(seen) < 10:
+            time.sleep(.1)
+            seen.append(dark_page())
+        if len(seen) > 1: print("light readings before the dark page:", len(seen)-1, flush=True)
+        assert seen[-1], "late read replaced the new choice"
     finally: stop(app)
 
     # This portal only offers Settings. A session bus alone is not a file chooser.
