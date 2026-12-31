@@ -23,6 +23,8 @@ pub shareable extern service Native {
     fn sync(dir: [u8]) -> i32 = "smd_sync"
     fn lock_dir(dir: [u8]) -> i32 = "smd_lock_dir"
     fn unlock_dir(fd: i32) -> i32 = "smd_unlock_dir"
+    /// `follow`: 0 for the link itself, 1 for what it points to, 2 for a file that stays open only to
+    /// ask for its name. On Linux that last one can't be read on a share.
     fn reader(path: [u8], follow: i32, mut id: Identity, mut target: [u8]) -> i32 = "smd_reader"
     fn load(fd: i32, path: [u8], id: Identity, mut out: [u8]) -> i32 = "smd_load"
     fn finish(fd: i32) -> i32 = "smd_close"
@@ -54,7 +56,7 @@ pub layer Mac: Disk needs { Native } {
     fn track(file: File) -> i32 fails { Problem } {
         let id = Identity {}
         let target = Vec.filled<u8>(4096, 0)
-        let fd = checked(Native.reader(std.bytes.of_str(file.path), 1, mut id, mut target))?
+        let fd = checked(Native.reader(std.bytes.of_str(file.path), 2, mut id, mut target))?
         if id != file.id { let _ = Native.finish(fd); fail .Busy }
         fd
     }
