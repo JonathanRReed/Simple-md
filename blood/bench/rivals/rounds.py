@@ -53,12 +53,18 @@ def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=
                         else:
                             missing[kind][app] = 'time limit'
                         break
-                    try:
-                        row = measure(app, kind, mode, after)
-                    except subprocess.TimeoutExpired:
-                        row = dict(outcome='measurement timed out')
-                    except (OSError, subprocess.CalledProcessError, ValueError) as e:
-                        row = dict(outcome='measurement failed', why=type(e).__name__)
+                    # A notification can take the focus for a moment. Try the letters twice more, and keep what failed.
+                    for tries in range(3 if mode == 'typing' else 1):
+                        if tries:
+                            data.setdefault('failed_tries', []).append(dict(row, round=i, app=app))
+                        try:
+                            row = measure(app, kind, mode, after)
+                        except subprocess.TimeoutExpired:
+                            row = dict(outcome='measurement timed out')
+                        except (OSError, subprocess.CalledProcessError, ValueError) as e:
+                            row = dict(outcome='measurement failed', why=type(e).__name__)
+                        if row['outcome'] in ('ok', 'dialog'):
+                            break
                     row.update(app=app, kind=kind, mode=mode, round=i)
                     rows.append(row)
                     if mode == 'typing' and row['outcome'] not in ('ok', 'dialog'):

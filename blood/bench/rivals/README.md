@@ -46,7 +46,7 @@ A separate launch opens the 5 MB note for each round. Both SimpleMD versions swi
 
 The job posts 60 lowercase x keys to the app, one at a time. Each timer starts at key down and ends when the first picture arrives with a change on that line or its continuation. The job ignores a blinking caret and waits for 80 ms of quiet between letters. It checks the finished text at the same byte offset. Other changes in the same strip can affect the timing.
 
-The table gives the median and 95th percentile of the 600 counted key times on each Mac beside the same figures for the gaps between pictures. Brackets give the range of the ten individual round estimates. If the Mac can't post keys, the location or text check fails, or the 95th percentile of picture gaps exceeds 50 ms, the timing stays blank with a reason. The raw samples stay in the JSON.
+The table gives the median and 95th percentile of the 600 counted key times on each Mac beside the same figures for the gaps between pictures. Brackets give the range of the ten individual round estimates. If the Mac can't post keys, the location or text check fails, or the 95th percentile of picture gaps exceeds 50 ms, the timing stays blank with a reason. The raw samples stay in the JSON. A round that ends without a timing, for example because a notification took the focus, is tried up to twice more. The JSON keeps the failed tries.
 
 ## Reading the table
 
