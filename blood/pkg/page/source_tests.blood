@@ -273,6 +273,22 @@ test "a jump to the end of Source fills the page with the lines above" {
                 if margin == 0.0 { assert s.top == top }
             }
         }
+        // Folded lines above the end do not count.
+        {
+            let raw = "${"A line.\n".repeat(400)}\n## Folded\n${"Hidden.\n".repeat(200)}\n## The end\n"
+            let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(raw, markdown.Options.github())
+            defer tree.close()
+            let s = Source.new()
+            defer s.clear()
+            let theme = Theme.make(false, 1.0)
+            s.layout(tree, doc.text(), theme, 300.0, 500.0, 0, true)
+            let from = doc.text().point_at(raw.find("## Folded")?).line
+            s.folds = [text.Span { from: from+1, to: doc.text().point_at(raw.find("## The end")?).line }]
+            s.layout(tree, doc.text(), theme, 300.0, 500.0, raw.len(), true)
+            assert s.rows[0].y <= 8.0 && s.rows[s.row(raw.len()) ?? { assert false; return }].y > 400.0
+        }
         // A jump into the middle still starts at the wanted line.
         let raw = "A line.\n".repeat(400)
         let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?

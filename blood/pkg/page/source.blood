@@ -154,7 +154,8 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     let at = s.before_fold(c.point_at(s.top).line)
     let extra=std.num.min((capacity-1)/2,std.f32.ceil(reveal_margin/s.pitch).to_u64())
     // A jump near the end needs a page of rows above it to fill the window.
-    let line = s.before_fold(at.saturating_sub(if fill { capacity } else { 1+extra }))
+    let line = at
+    for _ in 0..if fill { capacity } else { 1+extra } { line = s.before_fold(line.saturating_sub(1)) }
     let start = 0u64
     while line < c.line_count() {
         let span = c.line_span(line)
