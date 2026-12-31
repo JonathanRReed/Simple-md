@@ -82,9 +82,13 @@ def picture(label, ready=None):
     return frame
 
 
-def changed(before,after,minimum):
+def difference(before,after):
     assert before.size==after.size
-    count=sum(ImageChops.difference(before,after).convert("L").histogram()[22:])
+    return sum(ImageChops.difference(before,after).convert("L").histogram()[22:])
+
+
+def changed(before,after,minimum):
+    count=difference(before,after)
     assert count>minimum, (stage,"changed",count)
 
 
@@ -133,7 +137,7 @@ def edit_text(expected,busy=False):
     key("ctrl","Home")
 
 
-def mode(index,label):
+def mode(index,label,before=None):
     # Pick the actual toolbar button. A compact window uses the same
     # command's keyboard shortcut instead of the collapsed menu.
     if width>=680:
@@ -142,7 +146,8 @@ def mode(index,label):
         key("ctrl","alt",str(index))
     def selected(frame):
         if width<680:
-            return True
+            # No button shows the choice here. Wait for the page itself; a view that never comes still fails.
+            return before is None or difference(before,frame)>2500
         y=(7 if win else 39)*scale
         values=[sum(frame.getpixel((round((width-320+x)*scale),round(y)))) for x in (4,54,154,254)]
         others=[v for i,v in enumerate(values) if i!=index]
@@ -184,7 +189,7 @@ def exercise(path,second,config,log):
     time.sleep(.35)
     read=picture("01-light")
     assert read.getpixel((round(24*scale),round(height*.65*scale)))[0]>160
-    source=mode(3,"02-source")
+    source=mode(3,"02-source",read)
     changed(read,source,3000)
     if win and scale in (1,1.5):
         key("ctrl","f")
@@ -199,17 +204,17 @@ def exercise(path,second,config,log):
     key("ctrl","Home")
     ui.type_text("draft")
     time.sleep(.24)
-    edited=picture("03-typed",lambda frame: sum(ImageChops.difference(source,frame).convert("L").histogram()[22:])>90)
+    edited=picture("03-typed",lambda frame: difference(source,frame)>90)
     changed(source,edited,90)
     edit_text("draft"+note)
     key("ctrl","z")
     picture("04-undo")
     edit_text(note)
-    live=mode(1,"05-live")
+    live=mode(1,"05-live",source)
     changed(source,live,2500)
-    side=mode(2,"06-side")
+    side=mode(2,"06-side",live)
     changed(live,side,2500)
-    changed(side,mode(0,"07-read"),2500)
+    changed(side,mode(0,"07-read",side),2500)
 
     stage="Open dialog"
     ui.key("ctrl","o")
