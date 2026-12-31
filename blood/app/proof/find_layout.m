@@ -20,6 +20,23 @@ static NSString *text_of(const uint8_t *s,size_t n) { abort(); }
 NSView *blood_ui_editor_view(uint64_t host) { abort(); }
 #include "../native/find.inc"
 
+// Search actual UTF-8 chunks. Emoji make the character offsets different
+// from both byte offsets and the number of displayed characters.
+static void counts(SmSearch *bar, NSUInteger n) {
+    NSString *raw=[@"" stringByPaddingToLength:n*4 withString:@"😀ab" startingAtIndex:0];
+    bar.query.stringValue=@"ab";
+    assert(sm_begin_search(1,0,0));
+    [bar.scan.chunks addObject:[[raw dataUsingEncoding:NSUTF8StringEncoding] mutableCopy]];
+    scanText(bar.scan);
+    bar.scan.ready=YES;
+    assert(!bar.scan.problem && bar.scan.hits.count==n);
+    NSString *total=n>1000 ? @"1000+" : @(n).stringValue;
+    sm_find_count(1,2,1);
+    assert([bar.count.stringValue isEqual:[total stringByAppendingString:@" matches"]]);
+    sm_find_count(1,4*n-2,2);
+    assert(([bar.count.stringValue isEqual:[NSString stringWithFormat:@"%lu of %@",n,total]]));
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -29,9 +46,20 @@ int main(void) {
         sm_search(1,2);
         SmSearch *bar=barFor(1);
         assert(!bar.window && bar.selection.enabled && bar.subviews.count==12);
-        for (NSNumber *n in @[@420,@480,@520,@620,@860,@1440,@420]) {
+        counts(bar,1000);
+        counts(bar,1001);
+        counts(bar,10000);
+        for (NSNumber *n in @[@420,@445,@465,@466,@480,@520,@620,@860,@1440,@420]) {
             [bar setFrameSize:NSMakeSize(n.doubleValue,64)];
             [bar layoutSubtreeIfNeeded];
+            for (NSString *message in @[@"100000 of 1000+",@"1000+ matches",@"Search timed out",@"Pattern too long",@"Invalid pattern",@"Too many matches"]) {
+                bar.count.stringValue=message;
+                NSSize need=bar.count.intrinsicContentSize;
+                if (need.width>NSWidth(bar.count.frame) || need.height>NSHeight(bar.count.frame))
+                    fprintf(stderr,"%s needs %s in %s\n",message.UTF8String,NSStringFromSize(need).UTF8String,
+                        NSStringFromSize(bar.count.frame.size).UTF8String);
+                assert(need.width<=NSWidth(bar.count.frame) && need.height<=NSHeight(bar.count.frame));
+            }
             for (NSButton *button in @[bar.words,bar.selection,bar.pattern,bar.exact]) {
                 CGFloat wanted=button.intrinsicContentSize.width;
                 if (wanted>NSWidth(button.frame)) fprintf(stderr,"%s needs %.1f got %.1f\n",
@@ -42,6 +70,6 @@ int main(void) {
             }
             assert(NSWidth(bar.query.frame)>=70 && NSWidth(bar.query.frame)==NSWidth(bar.replacement.frame));
         }
-        puts("Find and Replace fields and options fit");
+        puts("Find counts, errors and options fit before and after resize");
     }
 }

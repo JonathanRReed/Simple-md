@@ -87,13 +87,18 @@ static void scanText(SmScan *scan) {
     CGFloat w = self.bounds.size.width;
     // Keep both rows aligned as the field editor grows. The same controls
     // fit the minimum window without changing size during a resize.
-    CGFloat options=w-330;
+    // Leave the query at least 70 points. At the narrowest widths the
+    // count or error can take both lines of the top row.
+    CGFloat countWidth=MIN(126,MAX(78,w-340));
+    CGFloat options=w-252-countWidth;
     CGFloat field=MAX(40,options-18);
     self.query.frame = NSMakeRect(12,4,field,24);
     self.replacement.frame = NSMakeRect(12,34,field,24);
     self.words.frame = NSMakeRect(options,36,96,22);
     self.selection.frame = NSMakeRect(options,6,96,22);
-    self.count.frame = NSMakeRect(options+100,8,78,20);
+    self.count.preferredMaxLayoutWidth=countWidth;
+    self.count.frame = countWidth<126 ? NSMakeRect(options+100,1,countWidth,32)
+                                     : NSMakeRect(options+100,8,countWidth,20);
     self.pattern.frame = NSMakeRect(options+100,36,60,22);
     self.exact.frame = NSMakeRect(options+162,36,41,22);
     for (NSView *v in self.subviews) {
@@ -227,7 +232,7 @@ void sm_search(uint64_t host, uint32_t open) {
                 field.action = @selector(request:);
                 [bar addSubview:field];
             }
-            bar.count = [NSTextField labelWithString:@""];
+            bar.count = [NSTextField wrappingLabelWithString:@""];
             bar.count.font = [NSFont systemFontOfSize:12];
             [bar addSubview:bar.count];
             bar.pattern = [NSButton checkboxWithTitle:@"Regex" target:bar action:@selector(request:)];
