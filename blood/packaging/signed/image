@@ -6,4 +6,4 @@ tmp=$(mktemp -d "$RUNNER_TEMP/image.XXXXXXXX")
 mkdir "$tmp/image"
 ditto "$1" "$tmp/image/SimpleMD Blood.app"
 ln -s /Applications "$tmp/image/Applications"
-hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$2"
+hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format ULMO "$2"

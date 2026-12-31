@@ -40,7 +40,7 @@ ditto -c -k --keepParent "$app" "$zip"
 mkdir "$tmp/image"
 ditto "$app" "$tmp/image/$app"
 ln -s /Applications "$tmp/image/Applications"
-hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format UDZO -imagekey zlib-level=9 "$dmg"
+hdiutil create -srcfolder "$tmp/image" -volname "SimpleMD Blood" -fs HFS+ -format ULMO "$dmg"
 if [[ -n ${BLOOD_SIGN_IDENTITY:-} ]]; then
     codesign --timestamp --keychain "$chain" --sign "$BLOOD_SIGN_IDENTITY" "$dmg"
     notarize "$dmg" "$dmg"
