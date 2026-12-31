@@ -58,7 +58,7 @@ test = test.replace("        sm_default_button(2);", """
         testBoard=YES;
         assert([desktop.opened.path isEqual:preferences.config.stringValue]);
         assert([desktop.revealed isEqual:desktop.opened]);
-        NSDate *until=[NSDate dateWithTimeIntervalSinceNow:1];
+        NSDate *until=[NSDate dateWithTimeIntervalSinceNow:5];
         while (preferences.notice.hidden && until.timeIntervalSinceNow>0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
         assert(!preferences.notice.hidden && [preferences.notice.stringValue isEqual:@"Could not open the config file."]);
@@ -67,6 +67,16 @@ test = test.replace("        sm_default_button(2);", """
 # loading moves to the main thread or a reply waits for it, the test times out.
 receiver += """
 static dispatch_semaphore_t started, resume;
+static dispatch_block_t timeout;
+static dispatch_time_t fontDeadline(dispatch_time_t start, int64_t delay) {
+    assert(start==DISPATCH_TIME_NOW && delay==15*NSEC_PER_SEC);
+    return dispatch_time(start,delay);
+}
+static void captureTimeout(dispatch_time_t when, dispatch_queue_t queue, dispatch_block_t action) {
+    assert(when!=DISPATCH_TIME_FOREVER && queue==dispatch_get_main_queue());
+    timeout=action;
+}
+
 static CFArrayRef blockedFonts(void) {
     assert(!NSThread.isMainThread);
     dispatch_semaphore_signal(started);
@@ -74,16 +84,39 @@ static CFArrayRef blockedFonts(void) {
     return CFBridgingRetain(@[@"Delayed Font"]);
 }
 """
+target = target.replace("dispatch_after(", "captureTimeout(").replace("dispatch_time(", "fontDeadline(")
 target = target.replace("CTFontManagerCopyAvailableFontFamilyNames()", "blockedFonts()")
 test = test.replace("holdFonts = YES;", """started=dispatch_semaphore_create(0);
         resume=dispatch_semaphore_create(0);""")
-test = test.replace("        NSWindow *firstWindow", """        assert(!dispatch_semaphore_wait(started,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC)));
+test = test.replace("        NSWindow *firstWindow", """        assert(!dispatch_semaphore_wait(started,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC)));
         holdFonts=YES;
         NSWindow *firstWindow""")
-test = test.replace("        puts(", "        dispatch_semaphore_signal(resume);\n        puts(")
+# Trigger the actual timeout while the worker is blocked. The next panel
+# must also accept a successful worker reply before its timeout.
+test = test.replace("        [second finishFonts:nil];", """
+        timeout=nil;
+        [second loadFonts];
+        assert(timeout && !second.fontsDone);
+        timeout();
+        timeout=nil;""")
+test = test.replace("        puts(", """
+        SmPreferences *loaded=[SmPreferences new];
+        [loaded loadFonts];
+        for (int i=0;i<3;i++) dispatch_semaphore_signal(resume);
+        NSDate *due=[NSDate dateWithTimeIntervalSinceNow:5];
+        while (!loaded.fontsDone && due.timeIntervalSinceNow>0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        assert(loaded.fontsDone && !loaded.fontError);
+        for (NSNumber *field in @[@10,@18,@19])
+            assert([(NSPopUpButton *)loaded.fields[field.integerValue] itemWithTitle:@"Delayed Font"]);
+        assert(![(NSPopUpButton *)second.fields[10] itemWithTitle:@"Delayed Font"]);
+        assert(timeout);
+        timeout();
+        assert(!loaded.fontError);
+        puts(""")
 # Many config issues must scroll inside the initial window, even when
 # the measured document and notice together need more than 720 points.
-test = test.replace("        dispatch_semaphore_signal(resume);", """
+test = test.replace("        puts(", """
         preferences=nil;
         NSString *lines=[@"Line 1: Unknown setting.\\n" stringByPaddingToLength:550
             withString:@"Line 2: Unknown setting.\\n" startingAtIndex:0];
@@ -93,7 +126,8 @@ test = test.replace("        dispatch_semaphore_signal(resume);", """
         fprintf(stderr,"Long notice frame %s, notice %s\\n",NSStringFromRect(initial).UTF8String,
             NSStringFromRect(preferences.notice.frame).UTF8String);
         assert(NSWidth(initial)==540 && NSHeight(initial)==MIN(720,NSHeight(NSScreen.mainScreen.visibleFrame)));
-        dispatch_semaphore_signal(resume);""")
+        puts(""")
+assert "desktop.opened.path" in test and "[second loadFonts]" in test and "[loaded loadFonts]" in test
 source = test.replace('#include "../native/settings.inc"', receiver+target)
 assert "[[NSWindow alloc]" not in source and "@interface SmSettingsWindow : TestWindow" in source
 with tempfile.TemporaryDirectory() as tmp:
@@ -102,7 +136,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     "-framework", "CoreText", "-", "-o", exe], input=source.encode(), check=True)
     config = Path(tmp).resolve()/"Config file"
     config.touch()
-    run = subprocess.run([exe], env=dict(os.environ, TEST_CONFIG_PATH=str(config)), timeout=12, stderr=subprocess.PIPE, text=True)
+    run = subprocess.run([exe], env=dict(os.environ, TEST_CONFIG_PATH=str(config)), timeout=30, stderr=subprocess.PIPE, text=True)
     assert not run.returncode, run.stderr
     print(run.stderr.strip())
     requests = [line for line in run.stderr.splitlines() if line.startswith("config action ")]
