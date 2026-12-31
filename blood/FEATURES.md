@@ -136,7 +136,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Move between panes and adjust the split | TAB 27-30, 118, 120 | 6 | works | `blood/app/proof/tab_daily.py` sends both shortcuts. `blood/app/proof/tab_panes.py` checks arrow steps, Home, double-click and both limits. |
 | Keep pins still while ordinary tabs scroll | TAB 35 | 1 | works | `blood/app/proof/tab_daily.py` checks the pin frame and hit target before and after a wheel event. |
 | Top tabs, paths and sizes | TAB 1-2, 4, 36-37, 101 | 6 | works | `blood/app/proof/tab_strip.py` checks the native strip, path tooltip, maximum width, pin width, gap and selected tab after a resize and a keyboard jump. |
-| Wheel scrolling | TAB 34 | 1 | partly | `blood/app/proof/tab_strip.py` scrolls the ordinary tabs with the first pin fixed. The other wheel modes need tests. |
+| Wheel scrolling | TAB 34 | 1 | works | `blood/app/proof/tab_input.m` Checks the dominant axis, 28 points per line, precise deltas, both limits, fixed pins and Control. Different on purpose: AppKit sends lines or points. A delta the width of the visible strip scrolls one page. |
 | Duplicate names and visible endings | TAB 3, 105-106 | 3 | works | `blood/app/proof/tab_strip.py` checks two matching ancestors, the differing folder and the last seven units in the labels drawn at 740 points. |
 | Recent files | TAB 108 | 1 | works | "tab recent names include the first differing ancestor" in `blood/app/tabs_tests.blood` compares three paths. |
 | More tab titles and controls | TAB 5-9, 39, 63, 102-104, 107 | 11 | missing |  |
@@ -169,7 +169,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Reject oversized files and FIFOs | CFG 80-81 | 2 | works | `blood/app/proof/config-files.py` checks startup and unchanged file identity. |
 | Writing and code preferences | CFG 18, 36-39, 42-45, 127 | 10 | works | "config separates writing and code metrics" in `blood/app/config_tests.blood` checks Georgia, Menlo and independent metrics. `blood/app/proof/type_roles.py` switches modes. "Source uses writing metrics" in `blood/pkg/page/source_tests.blood` checks the 1.4 width ratio and gutter. |
 | Code font fallback | CFG 126 | 1 | missing |  |
-| Rendered and inline code | CFG 128-129 | 2 | partly | `blood/app/config_tests.blood` checks rendered code metrics. Ligature and Live Preview glyph checks remain open. |
+| Rendered and inline code | CFG 128-129 | 2 | works | `blood/app/proof/type_roles.py` Checks the face and character spacing in inline, indented and fenced code, plus block width and line height in Read and Live Preview. |
 | Wrapped Source and horizontal scrolling | CFG 145 | 1 | partly | `blood/pkg/page/source_tests.blood` checks wrapping, the centered column, gutter and horizontal caret reveal. The number size needs a drawing check. |
 | Theme spacing, color and zoom | CFG 19-20, 109-110, 114, 123, 140-144 | 11 | partly | `blood/pkg/page/theme_tests.blood` checks GitHub metrics. |
 | Navigate Settings and diagnose errors | CFG 23, 65, 105-106, 132-133, 137, 139, 149-151 | 11 | partly | `blood/app/proof/settings.py` checks the line number. |
@@ -177,7 +177,7 @@ A working group has evidence for every check. A partial group names what the pro
 | Change reading typography | CFG 29, 31-32 | 3 | works | `blood/app/proof/preferences.py` checks defaults, both readers and restart. |
 | Set reading presets in the palette | CFG 116-117 | 2 | works | `blood/app/proof/preferences.py` checks both faces and all three widths. |
 | Installed text and system fonts | CFG 87, 130 | 2 | works | `blood/app/proof/installed_fonts.py` opens the native font lists and checks exclusions, generic choices, an installed font and a missing configured family. "config retains selected font names" in `blood/app/config_tests.blood` checks all three roles. |
-| Font list order and failures | CFG 131 | 1 | partly | `blood/app/proof/installed_fonts.py` checks the local catalog and system entries. Sorting and error notices still need coverage. |
+| Font list order and failures | CFG 131 | 1 | works | `blood/app/proof/font_list.m`, `blood/app/proof/settings_panel.m`, `blood/app/proof/settings_receiver.py` Check locale order, system choices, late results and the 16 MiB cutoff. A failed listing stays visible beside config errors. |
 | Reading options and missing font fallbacks | CFG 119, 124-125 | 3 | missing |  |
 | Choose outline depth | CFG 33-34 | 2 | works | `blood/app/proof/outline_levels.py` clicks a level four marker with three configurations. `blood/app/outline_tests.blood` checks the defaults. |
 | Set search scope and folder collapse | CFG 48, 54 | 2 | works | `blood/app/proof/daily_scope.py` Project and Everywhere use a window override. `blood/app/proof/daily_folder_section.py` checks collapse. |
