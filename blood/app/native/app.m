@@ -861,6 +861,7 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "settings.inc"
 
 void sm_about(const uint8_t *version, size_t n) {
+    (void)version; (void)n; // AppKit reads the version from the bundle.
     if (!privateFind) [NSApp orderFrontStandardAboutPanelWithOptions:aboutText()];
 }
 uint64_t sm_licenses(uint32_t show) {
