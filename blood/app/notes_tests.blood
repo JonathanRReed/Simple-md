@@ -86,7 +86,7 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     for i in 0..orig.len() {
         if orig[i..orig.len()].starts_with("Block-45 unique") { at45 = i; break }
     }
-    let hit1 = moved_place(d_old.text(), d_e1.text(), at45 + 5)
+    let hit1 = moved_place(d_old.text(), d_e1.text(), at45 + 5,[])
     assert hit1 is .Some(_)
     let m1 = hit1 ?? 0
     assert source_string(d_e1.text(), m1, m1 + 10) == "-45 unique"
@@ -97,7 +97,7 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     let edited2 = join_blocks(edited2_list)
     let d_e2 = text.Document.open(std.bytes.of_str(edited2), text.Options {})?
     defer d_e2.close()
-    let hit2 = moved_place(d_old.text(), d_e2.text(), at45)
+    let hit2 = moved_place(d_old.text(), d_e2.text(), at45,[])
     assert hit2 is .Some(_)
     let m2 = hit2 ?? 0
     assert source_string(d_e2.text(), m2, m2 + 8) == "Block-46"
@@ -108,7 +108,7 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     let edited3 = join_blocks(edited3_list)
     let d_e3 = text.Document.open(std.bytes.of_str(edited3), text.Options {})?
     defer d_e3.close()
-    let hit3 = moved_place(d_old.text(), d_e3.text(), at45)
+    let hit3 = moved_place(d_old.text(), d_e3.text(), at45,[])
     assert hit3 is .Some(_)
     let m3 = hit3 ?? 0
     assert source_string(d_e3.text(), m3, m3 + 8) == "Block-44"
@@ -119,8 +119,18 @@ test "reading anchor looks up to 40 blocks in either direction and prefers the l
     let edited4 = join_blocks(edited4_list)
     let d_e4 = text.Document.open(std.bytes.of_str(edited4), text.Options {})?
     defer d_e4.close()
-    let m4 = moved_place(d_old.text(), d_e4.text(), at45)
+    let m4 = moved_place(d_old.text(), d_e4.text(), at45,[])
     assert m4 is .None
+
+    // Only the two passages at distance 40 survive uniquely. A duplicate
+    // and a substring of a longer paragraph must not win over either.
+    let changed="New.\n\n".repeat(90_000)
+    changed.push("Block-5 unique passage.\n\nNot Block-45 unique passage.\n\nBlock-46 unique passage.\n\nBlock-46 unique passage.\n\nBlock-85 unique passage.\n\nNew ending.")
+    let index=text.passage_index(std.bytes.of_str(changed))
+    let large=text.Document.open(std.bytes.of_str(changed),text.Options {})?
+    defer large.close()
+    let later=changed.find("Block-85")?
+    assert later>524_288 && moved_place(d_old.text(),large.text(),at45,index)==.Some(later)
 }
 
 test "image import summary distinguishes partial failures, total failures and unlinked files" {

@@ -8,7 +8,7 @@ pub enum Job {
     GitPoll { pane: u64, turn: u64, path: str, stamp: str, pending_stamp: str, pending_at: u64, now_ms: u64 }
     Links { pane: u64, turn: u64, folder: str, source: str }
     /// Reads a document for a window. `know` is what the file was like if it is shown already.
-    Read { pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity> }
+    Read { pane: u64, turn: u64, path: str, measures: page.Measures, reload: bool, know: Option<store.Identity> }
     ChartCopy { pane:u64, turn:u64, path:str, theme:page.Theme, vector:bool }
     Chart { pane: u64, path: str, theme: page.Theme }
     Decode { pane: u64, path: str, w: u32, h: u32 }
@@ -16,6 +16,7 @@ pub enum Job {
 
 /// A document, or a part of one, as it comes from a worker.
 pub linear struct News {
+    passages: Vec<u64> = []
     compared: Vec<u8> = []
     damaged: bool = false
     copied: bool = false
@@ -152,7 +153,7 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                 n.report = .Some(check_links(source,folder))
                 tell(move n,out)
             }
-            .Read { pane, turn, path, measures, know } => read_file(pane, turn, path, measures, know, out)
+            .Read { pane, turn, path, measures, reload, know } => read_file(pane, turn, path, measures, reload, know, out)
             .ChartCopy { pane,turn,path,theme,vector } => {
                 let n = news(pane,turn,path)
                 let x = chart_output(path,theme,vector)
@@ -228,8 +229,8 @@ fn words_around_zeros(d: [u8]) -> Option<Vec<u8>> {
     if words && std.bytes.is_valid_utf8(out) { .Some(move out) } else { .None }
 }
 
-priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know: Option<store.Identity>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, Bell, std.tasks.Tasks } {
-    if know is .None { preview(pane, turn, path, measures, out) }
+priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, reload: bool, know: Option<store.Identity>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, Bell, std.tasks.Tasks } {
+    if !reload && know is .None { preview(pane, turn, path, measures, out) }
     let file = match try store.open(path) {
         .Ok(f) => f
         .Err(e) => return failed(pane, turn, path, trouble_of(e), out)
@@ -250,6 +251,8 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
     }
     let damaged = zeros || !std.bytes.is_valid_utf8(bytes)
     if damaged && !zeros { bytes = std.bytes.of_str(std.text.from_utf8_lossy(bytes)) }
+    let skip=if std.bytes.starts_with(bytes,b"\xEF\xBB\xBF") { 3u64 } else { 0u64 }
+    let passages=if reload { text.passage_index(bytes[skip..bytes.len()]) } else { [] }
     let doc = match try text.Document.open(move bytes, text.Options {}) {
         .Ok(d) => move d
         .Err(_) => return failed(pane, turn, path, .Huge, out)
@@ -268,7 +271,7 @@ priv fn read_file(pane: u64, turn: u64, path: str, measures: page.Measures, know
         if t.len <= 65536 { summary.step(t, shot.text()) }
     }
     let includes=if read is .Some(r) { r.facts.includes() } else { [] }
-    tell(News { pane, turn, path: path.clone(), resolved, doc: .Some(move doc), tree: move tree, read, summary, damaged, part: false, id: id.clone(), problem: .None, photo: .None }, out)
+    tell(News { pane, turn, path: path.clone(), resolved, doc: .Some(move doc), tree: move tree, read, summary, passages:move passages, damaged, part: false, id: id.clone(), problem: .None, photo: .None }, out)
     if !includes.is_empty() {
         let budget=ImportBudget { leaf:name_of(path) }
         fill_imports(mut includes,folder_of(path),mut budget)

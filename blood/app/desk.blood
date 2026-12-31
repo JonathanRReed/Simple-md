@@ -200,7 +200,7 @@ fn Desk.open_in(mut d: Desk, path: str, host: u64, jobs: std.sync.Channel<Job>, 
         let theme = d.theme()
         let m = theme.measures(std.num.max(w - theme.side * 2.0, 80.0))
         let unsure = Mac.watch(id.to_i32(), path)
-        let _ = jobs.send(.Read { pane: id, turn: 1, path: path.clone(), measures: m, know: .None })
+        let _ = jobs.send(.Read { pane: id, turn: 1, path: path.clone(), measures: m, reload:false, know: .None })
         if d.open_window(0) == 0 {
             Mac.unwatch(id.to_i32())
             return
@@ -329,7 +329,7 @@ fn only_grew(old: text.Content, new: text.Content) -> bool {
 
 priv fn ask(p: Pane, jobs: std.sync.Channel<Job>) {
     let m = p.theme.measures(std.num.max(p.w - p.theme.side * 2.0, 80.0))
-    let _ = jobs.send(.Read { pane: p.id, turn: p.turn, path: p.path.clone(), measures: m, know: if p.missing || p.reread { .None } else { p.identity.clone() } })
+    let _ = jobs.send(.Read { pane: p.id, turn: p.turn, path: p.path.clone(), measures: m, reload:p.ready && p.identity.is_some(), know: if p.missing || p.reread { .None } else { p.identity.clone() } })
 }
 
 fn content_hash(c: text.Content) -> u64 {
@@ -532,7 +532,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                 p.dirty = true
             }
         } else {
-            let News { doc, tree, read, summary, part, id, damaged, resolved, .. } = move n
+            let News { doc, tree, read, summary, passages, part, id, damaged, resolved, .. } = move n
             let at = paper_of(papers, p.id)
             if p.ready && !p.part && !part && at is .Some(i) {
                 if doc is .Some(candidate) {
@@ -603,7 +603,7 @@ pub fn Pane.take(mut p: Pane, mut o: Office, mut papers: Vec<Paper>, move n: New
                         }
                         if p.ready && !p.part {
                             if kept is .Some(r) {
-                                if moved_place(papers[i].doc.text(),new.text(),r.0) is .Some(place) {
+                                if moved_place(papers[i].doc.text(),new.text(),r.0,passages) is .Some(place) {
                                     kept=.Some((place,r.1))
                                 } else {
                                     kept=.None
@@ -698,29 +698,6 @@ pub fn Paper.close(move p: Paper) needs { store.Disk } fails { store.Problem } {
     tree.close()
 }
 
-priv fn block_bounds(data: [u8], origin: u64) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
-    let i: u64 = 0
-    let n = data.len()
-    while i < n {
-        while i < n && (data[i] == 10 || data[i] == 13 || data[i] == 32 || data[i] == 9) { i += 1 }
-        if i >= n { break }
-        let start = i
-        while i < n {
-            if data[i] == 10 {
-                let j = i + 1
-                while j < n && (data[j] == 32 || data[j] == 9 || data[j] == 13) { j += 1 }
-                if j < n && data[j] == 10 { break }
-            }
-            i += 1
-        }
-        let end = i
-        while end > start && (data[end - 1] == 10 || data[end - 1] == 13 || data[end - 1] == 32 || data[end - 1] == 9) { end -= 1 }
-        if end > start { out.push((origin + start, origin + end)) }
-    }
-    out
-}
-
 priv fn unique_match(haystack: [u8], needle: [u8]) -> Option<u64> {
     let n = needle.len()
     if n == 0 || n > haystack.len() { return .None }
@@ -742,10 +719,11 @@ priv fn unique_match(haystack: [u8], needle: [u8]) -> Option<u64> {
 
 /// Where a place of the old text is in the new one: exact prefix/suffix first, then up to
 /// 40 blocks in either direction (preferring the later neighbor in a tie).
-fn moved_place(old: text.Content, new: text.Content, at: u64) -> Option<u64> {
+fn moved_place(old: text.Content, new: text.Content, at: u64, passages: [u64]) -> Option<u64> {
+    let large=new.len()>text.PASSAGE_INDEX_LIMIT
     let least = std.num.min(old.len(), new.len())
     let head: u64 = 0
-    while head < least {
+    while head < least && (!large || head<131_072) {
         let n = std.num.min(least - head, 4096)
         let (a, b) = (old.bytes(head, head + n), new.bytes(head, head + n))
         let i: u64 = 0
@@ -755,7 +733,7 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> Option<u64> {
     }
     if at < head || at==0 { return .Some(at) }
     let tail: u64 = 0
-    while tail < least - head {
+    while tail < least - head && (!large || tail<131_072) {
         let n = std.num.min(least - head - tail, 4096)
         let (a, b) = (old.bytes(old.len() - tail - n, old.len() - tail), new.bytes(new.len() - tail - n, new.len() - tail))
         let i: u64 = 0
@@ -768,17 +746,17 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> Option<u64> {
     let win_from = at.saturating_sub(131_072)
     let win_to = std.num.min(old.len(), at + 131_072)
     let old_slice = old.bytes(win_from, win_to)
-    let blocks = block_bounds(old_slice, win_from)
+    let blocks:Vec<(u64,u64)>=[]
+    text.each_passage(old_slice) { a,b => blocks.push((a+win_from,b+win_from)) }
     if blocks.is_empty() { return .None }
     let lo: u64 = 0
     for i in 0..blocks.len() {
         lo = i
         if blocks[i].1 >= at { break }
     }
-    let search_from = head.saturating_sub(4096)
+    let search_from = if large { 0u64 } else { head.saturating_sub(4096) }
     let search_to = std.num.min(new.len(), new.len().saturating_sub(tail) + 4096)
-    if search_to.saturating_sub(search_from) > 524_288 { return .None }
-    let new_slice = new.bytes(search_from, search_to)
+    let new_slice=if large { [] } else { new.bytes(search_from,search_to) }
     for d in 0..=40u64 {
         let candidates: Vec<u64> = if d == 0 { [lo] } else {
             let list: Vec<u64> = []
@@ -789,7 +767,8 @@ fn moved_place(old: text.Content, new: text.Content, at: u64) -> Option<u64> {
         for idx in candidates {
             let (bf, bt) = blocks[idx]
             let needle = old_slice[bf - win_from..bt - win_from]
-            if unique_match(new_slice, needle) is .Some(pos) {
+            let found=if large { text.find_passage(passages,new,needle) } else { unique_match(new_slice,needle) }
+            if found is .Some(pos) {
                 let inside = if d == 0 { std.num.min(at.saturating_sub(bf), bt - bf) } else { 0 }
                 return .Some(search_from + pos + inside)
             }

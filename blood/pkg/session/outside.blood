@@ -9,6 +9,7 @@ struct Sample {
 }
 
 struct Comparison {
+    passages: Vec<u64> = []
     file: store.File
     conflict: bool = false
     saved: bool = false
@@ -336,7 +337,8 @@ fn compare_disk(shot: text.Snapshot, base: store.File, mut earlier: Vec<Earlier>
     let changes = store.changes(local[old..local.len()], next[start..next.len()])
     look_back(mut earlier, base)
     let whole = complete(mut earlier, base)
-    Comparison { whole, robbed: robs(earlier, before, disk), file: move file, saved, changes, bom: .Some(bom) }
+    let passages=if next.len()-start>text.PASSAGE_INDEX_LIMIT { text.passage_index(std.bytes.of_str(next[start..next.len()])) } else { [] }
+    Comparison { passages:move passages, whole, robbed: robs(earlier, before, disk), file: move file, saved, changes, bom: .Some(bom) }
 }
 
 /// Where a cursor goes when another program's text comes in. In an unchanged place it stays.
@@ -391,7 +393,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         }
     }
     let before = s.doc.state()
-    let Comparison { file, saved, changes, conflict, bom, robbed, whole } = move comparison
+    let Comparison { file, saved, changes, conflict, bom, robbed, whole, passages } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
@@ -442,7 +444,11 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     s.keep_word(now)
     queued(mut s, w, now)
     s.look_again(w)
-    move update
+    if move update is .Some(u) {
+        u.passages=move passages
+        return .Some(move u)
+    }
+    .None
 }
 
 fn Session.looks_again(s: Session) -> bool {

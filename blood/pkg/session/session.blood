@@ -8,6 +8,7 @@ pub struct Place {
 }
 
 pub struct Update {
+    pub passages: Vec<u64> = []
     pub delta: text.Delta
     pub changes: markdown.Changes
 }
