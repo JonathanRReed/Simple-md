@@ -105,6 +105,7 @@ fn Picker.commands(mut p: Picker, editable: bool, state: MenuState) {
     let editing = state.editing
     for e in menu_book(editable).entries {
         let t = e.tag
+        if std.os.target_os()!=1u8 && !state.tab_enabled(t) { continue }
         if std.os.target_os()!=1u8 && (t==RECREATE || t==SAVE_AS || t==KEEP || t==ACCEPT || t==COMPARE) {
             if for item in p.items { if item.tag==t { break true } } else { false } { continue }
         }
