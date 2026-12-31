@@ -1,6 +1,7 @@
 """Enter Edit from Read with an empty profile or an explicit mode."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,4 +28,13 @@ with tempfile.TemporaryDirectory() as tmp:
                                 capture_output=True, text=True, timeout=15)
         assert result.returncode == 0, (mode, result.stderr)
         assert note.read_text()==raw
-print("Default, Source, Live and split modes passed")
+        # A new note opens the same way, from the start page and from the menu.
+        words = "A **long** paragraph. "*20
+        for new in ("welcome-action new\nclick", "menu 309", "menu 2"):
+            steps.write_text(f"{new}\nsize 720 500\ntype {words}\n{expected}\nsource-bytes {words}".replace(" \n", "\n"))
+            result = subprocess.run([sys.argv[1], "--headless-drive", steps], env=env,
+                                    capture_output=True, text=True, timeout=15)
+            assert result.returncode == 0, (mode, new, result.stderr)
+            # Nobody saved it, so the next start would bring it back.
+            shutil.rmtree(root/".drafts")
+print("Default, Source, Live and split modes passed, new notes too")
