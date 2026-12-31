@@ -1,0 +1,76 @@
+"""Check the publishers' archives before unpacking them on the runner."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import plistlib
+import subprocess
+
+from lib import APPS, HERE, PROGRAM, RUN, bundle, require_runner
+
+SOURCES = {
+    'markedit': ('1.38.0', 'https://github.com/MarkEdit-app/MarkEdit/releases/download/v1.38.0/MarkEdit-1.38.0-apple-silicon.dmg',
+                 '9af851af07b3bd4fd99bb54533688adce69b461c776e3b13bce3168a7f447035'),
+    'obsidian': ('1.16.2', 'https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.dmg',
+                 'fbe15c03e21526a54c8a770de4abbb3fa8b9771bdb8db5a6084c6b0ec50ec81c'),
+    'vscode': ('1.151.1', 'https://update.code.visualstudio.com/1.151.1/darwin-arm64/stable',
+               'c802ae7f615d363eb5c1b7e69618b8abf5d7423be6cf513966054431a018e643'),
+}
+
+
+def compile_measure(idle=None):
+    flags = [f'-DIDLE_FILE="{idle}"'] if idle else []
+    subprocess.run(['clang', '-O2', '-fobjc-arc', *flags, '-framework', 'Cocoa', '-framework', 'IOKit',
+                    '-framework', 'Vision', '-framework', 'ScreenCaptureKit', HERE+'/measure.m',
+                    '-o', RUN+('/measure-test' if idle else '/measure')], check=True)
+
+
+def verify(path, expected=None):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024*1024), b''):
+            digest.update(chunk)
+    if expected and digest.hexdigest() != expected:
+        raise ValueError(f'Checksum mismatch for {path.name}')
+    return digest.hexdigest()
+
+
+def prepare(app):
+    path = Path(bundle(app))
+    dest = Path(RUN, app)
+    dest.mkdir()
+    if app == 'ours':
+        version, source = None, os.environ['GITHUB_SHA']
+        archive = Path(RUN, 'SimpleMD Blood.zip')
+        subprocess.run(['ditto', '-c', '-k', '--keepParent', path, archive], check=True)
+        digest = verify(archive)
+    else:
+        version, source, expected = SOURCES[app]
+        archive = Path(RUN, app + ('.zip' if app == 'vscode' else '.dmg'))
+        subprocess.run(['curl', '-fsSL', '--retry', '3', '--proto', '=https', source, '-o', archive], check=True)
+        digest = verify(archive, expected)
+        if archive.suffix == '.zip':
+            subprocess.run(['ditto', '-x', '-k', archive, dest], check=True)
+        else:
+            # Read HFS/APFS directly. Ignore the alias to Applications.
+            subprocess.run(['7zz', 'x', '-y', '-xr!Applications', '-o'+str(dest), archive],
+                           check=True, stdout=subprocess.DEVNULL)
+            extracted, = dest.rglob(path.name)
+            if extracted != path:
+                extracted.rename(path)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', path], check=True)
+    info = plistlib.loads((path/'Contents/Info.plist').read_bytes())
+    if version and info['CFBundleShortVersionString'] != version:
+        raise ValueError(f'Unexpected {app} version')
+    PROGRAM[app] = info['CFBundleExecutable']
+    if not os.access(path/'Contents/MacOS'/PROGRAM[app], os.X_OK):
+        raise ValueError(f'Missing executable for {app}')
+    return dict(name=path.stem, version=info['CFBundleShortVersionString'], executable=PROGRAM[app],
+                source=source, archive=archive.name, sha256=digest, download_bytes=archive.stat().st_size,
+                installed_bytes=sum(p.stat().st_size for p in path.rglob('*') if not p.is_symlink() and p.is_file()))
+
+
+if __name__ == '__main__':
+    require_runner()
+    compile_measure()
+    Path(RUN, 'apps.json').write_text(json.dumps({a: prepare(a) for a in APPS}))
