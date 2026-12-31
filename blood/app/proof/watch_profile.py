@@ -94,6 +94,24 @@ notice-is
         finish_drive(proc)
     print("Partial write, persistent error, deletion and return passed")
 
+    # Replacing the directory leaves the old watch on a different folder.
+    steps.write_text(f"""open {note}
+typography 22 1
+shot {root}/folder.png
+wait-for-writer 5
+stay 850
+typography 27 1
+config-watch healthy
+""")
+    with subprocess.Popen([sys.argv[1],"--headless-drive",steps],env=env,stderr=subprocess.PIPE,text=True) as proc:
+        wait_marker(proc,root/"folder.png")
+        home.rename(root/"old-profile")
+        home.mkdir()
+        config.write_text("reading-font-size=27\n")
+        (root/".writer-done5").touch()
+        finish_drive(proc)
+    print("Replacement of the whole profile passed")
+
     # A Wine launcher is a script, so LD_PRELOAD would instrument the launcher.
     with Path(sys.argv[1]).open("rb") as executable:
         native_linux = sys.platform=="linux" and executable.read(4)==b"\x7fELF"
