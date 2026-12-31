@@ -88,7 +88,7 @@ def check_bundle(app, path, version):
     exe = path/'Contents/MacOS'/PROGRAM[app]
     if not os.access(exe, os.X_OK):
         raise ArchiveError(f'Missing executable for {app}')
-    subprocess.run(['lipo', '-verify_arch', 'arm64', exe], check=True, timeout=30)
+    subprocess.run(['lipo', exe, '-verify_arch', 'arm64'], check=True, timeout=30)
     return dict(name=path.stem, version=info['CFBundleShortVersionString'], executable=PROGRAM[app],
                 identifier=info['CFBundleIdentifier'],
                 installed_bytes=sum(p.stat().st_size for p in path.rglob('*') if not p.is_symlink() and p.is_file()))
