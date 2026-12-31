@@ -388,6 +388,8 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
         Mac.pump(if short { 0.001 } else { 0.01 })
         let d = std.hot.box_take<Desk>(id)
         if d.office.testing { rounds = 2 }
+        // A comparison looks at Git every 150 ms. On a slow computer twelve rounds don't fit in between.
+        else if !short { rounds = if d.comparing() { 3 } else { 12 } }
         let waits = d.waits()
         std.hot.box_put<Desk>(id, move d)
         quiet = if wait < 20 || waits { 0 } else { quiet + 1 }
@@ -399,6 +401,11 @@ fn settle(id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, news: st
 fn Pane.waits(p: Pane) -> bool {
     p.checking || p.copying || p.git_polling || (p.git_compare && p.git_last_good is .None) || p.picker.loading || !p.photos.pending.is_empty() ||
         p.check_at != 0 || p.part || p.closing || p.editor.closing || (p.path != "" && !p.ready && p.words.0 == "")
+}
+
+fn Desk.comparing(d: Desk) -> bool {
+    for p in d.panes { if p.git_compare { return true } }
+    false
 }
 
 fn Desk.waits(d: Desk) -> bool {

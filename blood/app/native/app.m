@@ -827,7 +827,7 @@ int32_t sm_config_watch(const uint8_t *path, size_t n) {
 // Waits for something to happen while no window is open.
 void sm_pump(double seconds) {
     // A headless run has no events to wait for. A short rest leaves the processor to others.
-    if (!NSApp) { if (seconds > 0) [NSThread sleepForTimeInterval:MIN(seconds, .001)]; return; }
+    if (!NSApp) { if (seconds > 0) [NSThread sleepForTimeInterval:MIN(seconds, .0002)]; return; }
     @autoreleasepool {
         NSDate *until = seconds > 0 ? [NSDate dateWithTimeIntervalSinceNow:seconds] : NSDate.distantPast;
         NSMutableArray<NSEvent *> *keys = [NSMutableArray new];
