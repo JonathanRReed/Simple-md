@@ -1,0 +1,27 @@
+#!/bin/bash
+# rehearse: night.sh on a hosted Mac, one round per app. The first calls are short, so going on after a stop is rehearsed too.
+set -euo pipefail
+[ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "Only on a hosted Mac" >&2; exit 1; }
+here=$(cd "$(dirname "$0")" && pwd); blood=$(cd "$here/../.." && pwd)
+H=$HOME/.t3/projects/simple-md-blood; mkdir -p "$H/compare-3" "$H/before-rivals" "$HOME/.local/bin"
+clang -fobjc-arc -framework CoreGraphics -framework Foundation -framework IOKit "$here/quiet.m" -o "$H/compare-3/quiet"
+# This Mac has no queue: run what comes after the two dashes.
+cat > "$HOME/.local/bin/mac-slot" <<'Q'
+#!/bin/bash
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; MAC_SLOT_HELD=ci exec "$@"
+Q
+chmod +x "$HOME/.local/bin/mac-slot"
+git config --global --add safe.directory '*'
+D=/tmp/night
+unset COMPARE_DIR
+(cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps")
+export PERSON=1 ROUNDS=1 LOAD=12 CHECKS="window picker routes.py"
+for _ in $(seq 40); do "$H/compare-3/quiet" && break; sleep 30; done
+for minutes in 9 14 25 60 60; do
+    MINUTES=$minutes ./night.sh "$D" "$blood/build/SimpleMD Blood.app" "$blood" 2>&1 | tee -a "$D/night.log" || true  # 2 asks for another call
+    grep -q 'NIGHT DONE' "$D/night.log" && break
+    if grep -q STOPPED "$D/night.log"; then exit 1; fi
+done
+grep -q 'NIGHT DONE' "$D/night.log"
+for step in open-1 open-2 windows; do [ -f "$D/steps/$step" ]; done
+if grep FAIL "$D/night.log"; then exit 1; fi

@@ -37,6 +37,21 @@ class Local(unittest.TestCase):
         self.assertEqual([row[2] for row in keys[::18]][:3], apps)
         self.assertFalse(any(k[-1] == 'scroll' for k in local.plan(apps, False)))
 
+    def test_parts(self):
+        apps = ['ours', 'markedit']
+        for part, count, modes in (('open', 11*4*2, {'word', 'memory'}), ('scroll', 12*2, {'word', 'scroll'})):
+            data = dict(apps=apps, runs=[], left_out={}, missing={'small': {}, 'five': {}}, part=part, scroll=part == 'scroll',
+                        skipped={m: {} if part == m else dict.fromkeys(apps, 'x') for m in ('typing', 'scroll')})
+            local.collect(data, lambda *a: dict(outcome='ok', window_ms=1, word_ms=10, word_step_ms=1, first_picture_ms=1, memory_mb=1, cpu_ms_in_10s=1,
+                                                still_share=.1, standstill_ms=5, empty_share=0), lambda: None)
+            self.assertEqual((len(data['runs']), {r['mode'] for r in data['runs']}), (count, modes))
+            result = local.summarize(data)
+            for app in apps:
+                self.assertEqual('memory_mb' in result['five'][app], part == 'open')
+                self.assertEqual('still_share' in result['five'][app], part == 'scroll')
+            data['left_out']['markedit'] = 'dialog'
+            self.assertEqual(local.summarize(data)['five']['markedit'], {})
+
     def test_typing_again(self):
         def data():
             return dict(apps=['ours'], runs=[], left_out={}, missing={'small': {}, 'five': {}},
