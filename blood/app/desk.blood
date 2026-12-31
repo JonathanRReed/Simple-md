@@ -1507,7 +1507,7 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
             out.table = true
             out.sortable = !table.labels.is_empty()
         }
-        out.picked = d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus || d.panes[k].note.anchor!=d.panes[k].note.head
+        out.picked = d.panes[k].removal_pinned || d.panes[k].page.chosen() is .Some(_) || d.panes[k].find.focus || d.panes[k].note.anchor!=d.panes[k].note.head
         if d.panes[k].split.focused { out.picked = d.panes[k].split.right[0].chosen() is .Some(_) || d.panes[k].find.focus }
         out.found = d.panes[k].find.query != ""
     }

@@ -70,7 +70,7 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
         let after = doc.text().bytes(0,doc.text().len())
         // The large-document comparison uses byte ranges only. Match the
         // reader and avoid parsing a second tree that the diff will discard.
-        let diff = if before.len()+after.len()>page.MAX_WORD_DIFF_DOC_BYTES {
+        let diff = if std.num.max(before.len(),after.len())>page.MAX_WORD_DIFF_DOC_BYTES {
             page.diff_document_changes(before.view_of(),after.view_of(),.None,.None)
         } else {
             let skip: u64 = if before.len() >= 3 && before[0] == 239 && before[1] == 187 && before[2] == 191 { 3 } else { 0 }
@@ -163,7 +163,8 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
             let vr = visible_rems[0]
             let rem = p.removals[vr.index].clone()
             let anchor = box(page_left + vr.anchor.x, vr.anchor.y, vr.anchor.w, vr.anchor.h)
-            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor, page_left, width, 0.0, job.height, (-1.0, -1.0), 0.0, all, mut dummy)
+            let removed=RemovalBody {}
+            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor, page_left, width, 0.0, job.height, (-1.0, -1.0), 0.0, all, mut dummy, mut removed)
         }
     }
     if job.picker != 0 {

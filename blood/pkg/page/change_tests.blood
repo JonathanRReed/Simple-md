@@ -379,3 +379,21 @@ test "restoring deleted trailing blocks preserves exact separators across LF, CR
         assert restored == before
     }
 }
+
+test "removed excerpts share the exact UTF16 limit including ellipses" {
+    let old=""
+    let now=""
+    let raw="a".repeat(4095)
+    for i in 0u64..12 {
+        old.push("$raw🌙long\n\n# Keep $i\n\n")
+        now.push("# Keep $i\n\n")
+    }
+    let diff=diff_document_changes(std.bytes.of_str(old),std.bytes.of_str(now),.None,.None)
+    let used=0u64
+    for r in diff.removals {
+        assert r.text.ends_with("…") && !r.can_restore
+        assert utf16_len(r.text)==4096 && std.bytes.is_valid_utf8(std.bytes.of_str(r.text))
+        used+=utf16_len(r.text)
+    }
+    assert diff.removals.len()==8 && used==32768
+}

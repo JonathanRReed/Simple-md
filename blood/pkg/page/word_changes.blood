@@ -9,7 +9,7 @@ pub const MAX_REMOVAL_TOTAL_UNITS: u64 = 32_768
 pub const MAX_REMOVAL_ITEM_UNITS: u64 = 4_096
 pub const MAX_WORD_MARKS: u64 = 512
 pub const WORD_WORK_BUDGET: u64 = 512_000
-pub const MAX_WORD_DIFF_DOC_BYTES: u64 = 2_000_000
+pub const MAX_WORD_DIFF_DOC_BYTES: u64 = 2 * 1024 * 1024
 priv const MAX_DOC_BLOCKS: u64 = 4_096
 priv const ANCHOR_TOKENS: u64 = 5
 
@@ -633,6 +633,7 @@ priv fn split_doc_blocks(d: [u8]) -> Vec<DocBlock> {
     let block_start = std.u64.MAX
     while i < d.len() {
         let next = line_end(d, i)
+        if out.len()>MAX_DOC_BLOCKS { return out }
         let blank = is_blank_line(d, i, next)
         if in_fence {
             if is_fence_or_rule(d, i, next) {
@@ -864,7 +865,7 @@ pub fn diff_document_changes(before: [u8], after: [u8], old_tree: Option<view ma
     let out = DocumentChanges {}
     if before == after { return out }
     // Keep very large documents strictly bounded so change computation never stalls the UI thread.
-    if before.len() + after.len() > MAX_WORD_DIFF_DOC_BYTES {
+    if std.num.max(before.len(),after.len()) > MAX_WORD_DIFF_DOC_BYTES {
         out.marks = change_marks(before, after)
         out.span = changed_span(before, after)
         return out

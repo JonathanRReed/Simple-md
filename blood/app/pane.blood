@@ -138,6 +138,7 @@ pub struct Pane {
     removal_popup: Option<page.Removal> = .None
     removal_bounds: page.Rect = page.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     removal_pinned: bool = false
+    removed: RemovalBody = RemovalBody {}
     removal_anchor: Option<page.Rect> = .None
     pending_restore: Option<page.Removal> = .None
     changes_hash: u64 = 0
@@ -391,7 +392,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.removal_popup is .Some(rem) && anchor is .Some(at) {
             let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&
                 (if p.identity is .Some(id) { id.writable != 0 && id.links == 1 } else { false })
-            let drawn = draw_removal_popup(mut p.stage, p.theme, rem, can_r, at, page_left, page_w, down, down+p.room(), p.mouse, p.left(), all, mut p.buttons)
+            let drawn = draw_removal_popup(mut p.stage, p.theme, rem, can_r, at, page_left, page_w, down, down+p.room(), p.mouse, p.left(), all, mut p.buttons, mut p.removed)
             p.removal_bounds = box(drawn.x - p.left(), drawn.y, drawn.w, drawn.h)
         } else if p.removal_popup.is_some() { p.dismiss_removal() }
     }
@@ -612,7 +613,7 @@ fn draw_offscreen_pills(mut stage: Stage, pg: page.Page, theme: page.Theme, area
     }
 }
 
-/// Computes the compact single-line removal popup frame directly under `anchor` (or directly above near the bottom edge).
+/// Place the popup below the deletion, or above it near the bottom edge.
 pub fn removal_popup_frame(anchor: page.Rect, width: f32, height: f32, col_left: f32, col_w: f32, top_y: f32, win_h: f32) -> page.Rect {
     let min_x = col_left + 8.0
     let max_x = std.num.max(min_x, col_left + col_w - width - 8.0)
@@ -623,11 +624,19 @@ pub fn removal_popup_frame(anchor: page.Rect, width: f32, height: f32, col_left:
     box(std.f32.round(x), std.f32.round(y), width, height)
 }
 
-fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, can_restore: bool, anchor: page.Rect, col_left: f32, col_w: f32, top_y: f32, win_h: f32, mouse: (f32, f32), pane_left: f32, all: page.Rect, mut buttons: Vec<Press>) -> page.Rect needs { page.Shaper } {
+struct RemovalBody {
+    offset:f32=0.0
+    limit:f32=0.0
+    anchor:u32=0
+    head:u32=0
+    dragging:bool=false
+}
+
+fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, can_restore: bool, anchor: page.Rect, col_left: f32, col_w: f32, top_y: f32, win_h: f32, mouse: (f32, f32), pane_left: f32, all: page.Rect, mut buttons: Vec<Press>, mut removed: RemovalBody) -> page.Rect needs { page.Shaper } {
     let ink = page.solid(theme.ink, 255)
     let muted = page.solid(theme.muted, 255)
     let link = page.solid(theme.link, 255)
-    let body_raw = if rem.inline != "" { rem.inline.clone() } else { rem.text.replace("\n", " ") }
+    let body=rem.text.clone()
     let restore_w = if can_restore { stage.measure("Restore", 12.5, 500, link) + 12.0 } else { 0.0 }
     let copy_w = stage.measure("Copy", 12.5, 500, muted) + 12.0
     let actions_w = restore_w + (if can_restore { 4.0 } else { 0.0 }) + copy_w
@@ -636,21 +645,49 @@ fn draw_removal_popup(mut stage: Stage, theme: page.Theme, rem: page.Removal, ca
     let pad_r = 6.0f32
     let chrome_w = pad_l + sep_gap + 1.0 + sep_gap + actions_w + pad_r
     let max_text_w = std.num.clamp(col_w - chrome_w - 18.0, 16.0, 260.0)
-    let label = stage.fitted(body_raw, max_text_w, 12.5, 400, ink)
-    let text_w = stage.measure(label, 12.5, 400, ink)
-    let width = std.f32.ceil(chrome_w + text_w)
-    let height = 30.0f32
+    let font=page.Shaper.font("sans",12.5,400,0)
+    let lines:Vec<page.Line>=[]
+    let id=page.Shaper.shape(std.bytes.of_str(body),[page.Run { to:body.len().to_u32(),font:font.id,rgba:ink }],max_text_w,0.0,0,mut lines)
+    if lines.is_empty() { page.Shaper.drop(id); return box(0.0,0.0,0.0,0.0) }
+    let count=std.num.min(lines.len(),std.num.max(1.0,(win_h-top_y)*0.36/18.0).to_u64())
+    let text_w=if lines.len()==1 { std.num.min(max_text_w,lines[0].width) } else { max_text_w }
+    let width=std.f32.ceil(chrome_w+text_w)
+    let height=12.0+count.to_f32()*18.0
+    removed.limit=(lines.len()-count).to_f32()*18.0
+    removed.offset=std.num.clamp(removed.offset,0.0,removed.limit)
+    let first=(removed.offset/18.0).to_u64()
     // A very narrow preview can borrow the edge of the source pane.
     let room = std.num.max(col_w,width+16.0)
     let panel = removal_popup_frame(anchor, width, height, std.num.max(0.0,col_left+col_w-room), room, top_y, win_h)
     stage.quad(plain(panel, all, page.solid(theme.code_back, 255), page.solid(theme.rule, 255), 7.0), true)
     let base_y = panel.y + 19.5
-    let _ = stage.say(label, panel.x + pad_l, base_y, 12.5, 400, ink, panel, true)
+    let shown=body[lines[first].from.to_u64()..lines[first+count-1].to.to_u64()]
+    stage.said.push(Said { query:"removal",text:shown.clone(),size:12.5,weight:400,rgba:ink,id,width:text_w,used:true })
+    for j in 0..count {
+        let row=lines[first+j]
+        let a=std.num.max(row.from,std.num.min(removed.anchor,removed.head))
+        let b=std.num.min(row.to,std.num.max(removed.anchor,removed.head))
+        if a<b {
+            let spans:Vec<f32>=[]
+            page.Shaper.spans(id,(first+j).to_u32(),a,b,mut spans)
+            for i in 0..spans.len()/2 {
+                let x=spans[i*2]
+                let r=box(panel.x+pad_l+x,panel.y+6.0+j.to_f32()*18.0,spans[i*2+1]-x,18.0)
+                stage.quad(plain(r,panel,page.solid(theme.select,255),0,0.0),true)
+            }
+        }
+        stage.words(page.Words { text:id,line:(first+j).to_u32(),x:panel.x+pad_l,base:base_y+j.to_f32()*18.0,clip:panel },true)
+    }
+    if removed.limit>0.0 {
+        let thumb=(height-8.0)*count.to_f32()/lines.len().to_f32()
+        let y=panel.y+4.0+(height-8.0-thumb)*removed.offset/removed.limit
+        stage.quad(plain(box(panel.x+pad_l+text_w+2.0,y,3.0,thumb),panel,muted,0,1.5),true)
+    }
     let sep_x = panel.x + pad_l + text_w + sep_gap
     stage.quad(plain(box(sep_x, panel.y + 8.0, 1.0, height - 16.0), panel, page.solid(theme.rule, 190), 0, 0.0), true)
     let ax = sep_x + 1.0 + sep_gap
     let btn_y = panel.y + 4.0
-    let btn_h = height - 8.0
+    let btn_h = 22.0f32
     if can_restore {
         let rr = box(ax, btn_y, restore_w, btn_h)
         let local_rr = box(rr.x - pane_left, rr.y, rr.w, rr.h)

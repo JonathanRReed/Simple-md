@@ -582,6 +582,7 @@ fn Pane.dismiss_removal(mut p: Pane) {
     p.removal_focus=.None
     p.removal_popup = .None
     p.removal_pinned = false
+    p.removed=RemovalBody {}
     p.removal_anchor = .None
     p.removal_bounds = box(0.0,0.0,0.0,0.0)
 }
@@ -615,11 +616,19 @@ fn Pane.focus_removal(mut p: Pane, back: bool) -> bool {
 
 // The popup is painted over the note. Handle it before the preview, editor or Zen
 // takes the same click or key. It never takes the native text client's focus.
-fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Mac } {
+fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost, Mac, page.Shaper } {
     if !p.ready || p.source_view.is_some() || (p.picker.kind!=0 && !p.picker.docked) ||
         p.editor.search || p.editor.marked.at!=ui.MAC_NONE ||
         (p.editor.client!=0 && !p.editor.live && !p.editor.split) { return false }
-    if ev.kind==6 { p.dismiss_removal(); return false }
+    if ev.kind==6 {
+        if p.removal_popup.is_some() && p.removed.limit>0.0 && p.removal_bounds.holds(p.mouse.0,p.mouse.1) {
+            p.removed.offset=std.num.clamp(p.removed.offset-ev.b.to_f32()/16.0,0.0,p.removed.limit)
+            p.dirty=true
+            return true
+        }
+        p.dismiss_removal()
+        return false
+    }
     if ev.kind==4 && p.removal_focus.is_some() { p.removal_focus=.None; p.dirty=true }
     if ev.kind==7 && p.removal_focus is .Some(i) && p.removal_popup.is_none() {
         if ev.a==27 { p.dismiss_removal(); return true }
@@ -633,17 +642,33 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
     }
     if ev.kind==7 && p.removal_popup is .Some(_) {
         if ev.a==27 { p.dismiss_removal(); return true }
+        if !p.removal_pinned && p.removal_anchor.is_some() { p.dismiss_removal(); return false }
         if ev.a==13 && ev.mods&15==0 {
             if p.restore_removal(o) { p.dismiss_removal() }
             return true
         }
     }
-    if (ev.kind!=3 && ev.kind!=4) || !(p.drag is .Nothing) || p.editor.drag || p.editor.resizing { return false }
+    if (ev.kind!=3 && ev.kind!=4 && ev.kind!=5) || !(p.drag is .Nothing) || p.editor.drag || p.editor.resizing { return false }
     let x=ev.a.to_f32()/16.0-p.left()
     let y=ev.b.to_f32()/16.0
     let click=ev.kind==4
     let panel=p.removal_bounds
     let inside=p.removal_popup.is_some() && panel.holds(x,y)
+    if p.removed.dragging || (inside && click && ((ev.mods>>16)&3)==0) {
+        for line in p.stage.said {
+            if line.query!="removal" || (!p.removed.dragging && x>panel.x+line.width+12.0) { continue }
+            let j=std.num.clamp((y-panel.y-6.0)/18.0,0.0,(panel.h-12.0)/18.0-1.0)
+            let row=(p.removed.offset/18.0).to_u32()+j.to_u32()
+            let at=page.Shaper.at(line.id,row,x-panel.x-10.0)
+            if click { p.removed.anchor=at }
+            p.removed.head=at
+            p.removed.dragging=ev.kind!=5
+            p.removal_pinned=true
+            p.dirty=true
+            return true
+        }
+    }
+    if ev.kind==5 { return false }
     let act:Option<Act> = .None
     let anchor=box(0.0,0.0,0.0,0.0)
     for b in p.buttons {
@@ -662,6 +687,7 @@ fn Pane.removal_event(mut p: Pane, mut o: Office, ev: ui.engine.HostEvent) -> bo
         if act is .Some(a) && a is .OpenRemoval { index } {
             if (click || (!p.removal_pinned && p.removal_focus.is_none())) && index<p.page.removals.len() &&
                 (click || p.removal_anchor is .None || !(p.removal_anchor ?? anchor).holds(x,y)) {
+                p.removed=RemovalBody {}
                 p.removal_popup=.Some(p.page.removals[index].clone())
                 p.removal_anchor=.Some(anchor)
                 p.removal_pinned=click
@@ -1398,6 +1424,15 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             d.panes[k].editor.commands.push(SOURCE)
             d.panes[k].editor.commands.push(tag)
             return
+        }
+        if tag==COPY && d.panes[k].removal_pinned && d.panes[k].removal_popup.is_some() {
+            let state=d.panes[k].removed
+            if state.anchor!=state.head && d.panes[k].removal_popup is .Some(rem) {
+                let a=std.num.min(state.anchor,state.head).to_u64()
+                let b=std.num.max(state.anchor,state.head).to_u64()
+                if b<=rem.text.len() { return d.panes[k].put_away(mut d.office,rem.text[a..b].clone(),"Copied removed text.") }
+            }
+            return d.panes[k].copy_removal(mut d.office)
         }
         if d.panes[k].inspect_source(papers,tag) { return }
         if tag==READ_MODE {

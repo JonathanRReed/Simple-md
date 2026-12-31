@@ -1436,6 +1436,16 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             at.y=r.y+r.h*0.5
             d.event(mut papers,host,event(3,0,at.x,at.y),jobs)
         }
+        "drag-removal" => {
+            if !d.office.headless || !d.panes[k].removal_pinned { return false }
+            let panel=d.panes[k].removal_bounds
+            let x=d.panes[k].left()+panel.x+10.0
+            let y=panel.y+15.0
+            let dx=d.panes[k].stage.measure(rest,12.5,400,page.solid(d.panes[k].theme.ink,255))
+            d.event(mut papers,host,event(4,1<<18,x,y),jobs)
+            d.event(mut papers,host,event(3,0,x+dx,y),jobs)
+            d.event(mut papers,host,event(5,0,x+dx,y),jobs)
+        }
         "open-removal" => {
             let idx = std.num.parse_u64(rest) ?? 0
             if idx >= d.panes[k].page.removals.len() { return false }
