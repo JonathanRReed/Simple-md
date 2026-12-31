@@ -16,6 +16,7 @@ import tempfile
 assert os.environ.get("MAC_SLOT_HELD") and sys.platform in ("darwin", "linux")
 exe = Path(sys.argv[1]).resolve()
 SAID = "Notes on a network drive can only be read for now. Use Save As to keep a copy on this computer."
+NOT_MOVED = "The note was not moved: notes on a network drive can only be read for now."
 BODY = "base\n"
 
 
@@ -62,7 +63,7 @@ def cases():
                       "panel @H/both.md", "menu 53", "reader-idle", "menu 7", "quit?")
     assert SAID in said and here == {"mine.md": "words\n", "both.md": "Mine-words\n"}, (here, said)
     here, said = play("move", "open @H/mine.md", "reader-idle", "panel @D/moved.md", "menu 75", "notice-idle", "say-status", "menu 52", "reader-idle", "menu 7", "quit?")
-    assert SAID in said and here == {"mine.md": "words\n"}, (here, said)
+    assert NOT_MOVED in said and here == {"mine.md": "words\n"}, (here, said)
     # A quit after a refused save asks, and the next start has the words.
     here, said = play("quit", "menu 3", "reader-idle", "menu 51", "type Mine-and-more", "panel @D/new.md", "menu 53", "notice-idle", "menu 7", "quit?", code=1)
     kept = subprocess.run([exe, "--journal-read"], capture_output=True, text=True, timeout=60, env=dict(

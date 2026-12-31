@@ -1,7 +1,7 @@
 """Inspect a generated Git comparison through the actual page and menu commands."""
 from pathlib import Path
 import tempfile
-from watch_words_git_parity import git, run
+from watch_words_git_parity import git, run, write_lf
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
@@ -20,10 +20,10 @@ with tempfile.TemporaryDirectory() as tmp:
         git(repo, "init", "-b", "main")
         note = repo/"Changes.md"
         before, after = cases.get(name, cases["short"])
-        note.write_text(before)
+        write_lf(note, before)
         git(repo, "add", ".")
         git(repo, "commit", "-m", "Baseline")
-        note.write_text(after)
+        write_lf(note, after)
 
         def git_state():
             return {path: (path.stat().st_size, path.stat().st_mtime_ns)
@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         state = git_state()
         code, out = run(folder, f"open {note}\nsize 900 540\ngit-state false 0 0 0 []\nmenu 317\nreader-idle\n"
                         +steps+"\nmenu 317\ngit-state false 0 0 0 []\nmenu 7\nquit?")
-        assert note.read_text()==after, (name, note.read_text()[:300], out[-400:])
+        assert note.read_bytes()==after.encode(), (name, note.read_text()[:300], out[-400:])
         now = git_state()
         assert now==state, (name, [str(p) for p in {*now, *state} if now.get(p)!=state.get(p)])
         return out[-400:] if code else ""
