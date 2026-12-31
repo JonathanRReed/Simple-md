@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [1, 2]
+        mac: [1, 2, 3, 4]
     runs-on: macos-26
     timeout-minutes: 180
     env:
@@ -85,6 +85,9 @@ jobs:
       - name: Check and unpack app downloads
         working-directory: blood/bench/rivals
         run: python3 -B prepare.py
+      - name: Choose the apps of this Mac
+        working-directory: blood/bench/rivals
+        run: python3 -B group.py "$COMPARE_DIR/apps.json" "$MAC_NUMBER"
       - name: Measure the apps
         working-directory: blood/bench/rivals
         run: python3 -B rounds.py --out "$RUNNER_TEMP/mac-$MAC_NUMBER.json"
@@ -120,11 +123,15 @@ jobs:
           merge-multiple: true
           path: inputs
       - name: Write the table and raw data
-        run: python3 -B blood/bench/rivals/report.py inputs/mac-1.json inputs/mac-2.json
+        run: |
+          mkdir -p measurements/a measurements/b
+          (cd measurements/a && python3 -B ../../blood/bench/rivals/report.py ../../inputs/mac-1.json ../../inputs/mac-2.json) || failed=1
+          (cd measurements/b && python3 -B ../../blood/bench/rivals/report.py ../../inputs/mac-3.json ../../inputs/mac-4.json) || failed=1
+          [ -z "${failed:-}" ]
       - name: Save results
-        if: ${{ !cancelled() && hashFiles('results/results.json') != '' }}
+        if: ${{ !cancelled() && hashFiles('measurements/*/results/results.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: measurements
-          path: results/
+          path: measurements/
           if-no-files-found: error

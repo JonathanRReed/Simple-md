@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from lib import APPS, KINDS
+import group
 import report
 import rounds
 
@@ -202,6 +203,18 @@ class Plan(unittest.TestCase):
         b['runs'].pop()
         with self.assertRaises(ValueError):
             report.combine([a,b])
+
+
+    def test_groups(self):
+        measured = {a for g in group.GROUPS for a in g} | {'ours', 'ours-source'}
+        self.assertEqual(set(APPS) - measured, {'zed', 'marktext'})
+        for macs in ((1, 2), (3, 4)):
+            chosen = [group.choose({a: dict(name=a) for a in APPS}, mac) for mac in macs]
+            self.assertEqual(*chosen)
+            self.assertNotIn('error', chosen[0]['ours'])
+            self.assertEqual('error' in chosen[0]['vscode'], macs == (3, 4))
+        kept = group.choose({'vscode': dict(error='download failed')}, 3)
+        self.assertEqual(kept['vscode']['error'], 'download failed')
 
 
 if __name__ == '__main__':

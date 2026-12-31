@@ -1,10 +1,10 @@
-# Markdown measurements on two Macs
+# Markdown measurements on GitHub's Macs
 
 Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
 
-The two GitHub Macs run in parallel. Each Mac rotates the start order and makes one warm-up and ten counted rounds. A view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. The job saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
+Four GitHub Macs run in parallel, because one can't finish every app in three hours. `group.py` gives two of them VS Code and Obsidian, the other two MarkEdit, Zettlr, MacDown 3000 and SimpleMD 0.5.0. SimpleMD Blood runs on all four, and each pair gets its own table. Each Mac rotates the start order and makes one warm-up and ten counted rounds. A view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. The job saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
 
-Download `measurements` for `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` or `pictures-2` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
+Download `measurements` for each pair's `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` to `pictures-4` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
 
 ## What opens
 
