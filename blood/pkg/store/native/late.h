@@ -52,21 +52,20 @@ static int late_elsewhere(const Late *e) {
 }
 
 static void late_published(const char *from, const char *to, int swap) {
-    int away = !swap && spare(to);
-    if (away || spare(from)) {
+    int away = !swap && spare(to), stepping = !away && spare(from);
+    if (away || stepping) {
         const char *aside = away ? to : from, *note = away ? from : to;
         if (strcmp(exchanged[0].aside, aside)) exchanged[1] = exchanged[0];
         strcpy(exchanged[0].aside, aside);
         strcpy(exchanged[0].note, note);
         // The note only steps aside for a moment.
         if (away) return;
-        from = to;
     }
     // Saved again, or moved. Its old versions go along.
     pthread_mutex_lock(&late_lock);
     for (Late *e = late; e; e = e->next) {
-        if (strcmp(e->note, from)) continue;
-        strcpy(e->note, to);
+        if (strcmp(e->note, from) && (!stepping || strcmp(e->note, to))) continue;
+        if (strcmp(e->note, to)) strcpy(e->note, to);
         late_at(e);
     }
     pthread_mutex_unlock(&late_lock);
@@ -148,8 +147,9 @@ int64_t smd_late_due(void) {
     int64_t due = -1, now = mono_ns();
     pthread_mutex_lock(&late_lock);
     for (Late *e = late; e && !late_asked; e = e->next) {
+        if (e->busy) continue;
         int64_t left = e->due > now ? (e->due - now + 999999) / 1000000 : 0;
-        if (!e->busy && (due < 0 || left < due)) due = left;
+        if (due < 0 || left < due) due = left;
     }
     if (!due) late_asked = 1;
     pthread_mutex_unlock(&late_lock);
@@ -188,7 +188,7 @@ static int late_look(Late *e, int last) {
     if (!e->now) { e->due = now + LATE_SOON; return last || (!open && e->size > (int64_t)LATE_NOTE) ? -1 : 0; }
     e->now_len = st.st_size;
     e->last = last;
-    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return last && open && less ? 2 : 1;
+    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return last && open && e->now_len < e->old_len ? 2 : 1;
     if (!open || last) return -1;
     e->fresh = 0;
     e->due = late_pause(e, now);

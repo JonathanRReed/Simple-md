@@ -20,7 +20,8 @@ def shows(text): return "source-bytes "+text.replace("\n", "␊")
 
 def play(name, steps, rest, theirs="theirs\n", autosave=True, last="say", first=(), whole=False):
     """The other program opens the note first, waits for the app's first `say`, rests, writes and closes."""
-    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    base = exe.parents[3] if len(exe.parents) > 3 and exe.parent.name == "MacOS" and exe.parents[2].suffix == ".app" else exe.parent
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
         root = Path(tmp).resolve()/"session-proof"
         (root/"home").mkdir(parents=True, mode=0o700)
         (root/"home/config").write_text(f"autosave = {str(autosave).lower()}\n")
