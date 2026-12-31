@@ -834,7 +834,7 @@ pub fn Desk.sweep(mut d: Desk, mut papers: Vec<Paper>) needs { ui.WindowHost, Ma
             d.panes.push(p)
             continue
         }
-        if p.wait_ticket>0 { Mac.wait_closed(p.wait_ticket) }
+        if p.wait_ticket!=0 { Mac.wait_closed(p.wait_ticket) }
         if p.ready && !p.part {
             // Forget a pin only after the tab has actually closed. A cancelled
             // close never reaches this point and quitting keeps every pin.

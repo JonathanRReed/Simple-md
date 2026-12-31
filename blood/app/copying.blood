@@ -120,12 +120,44 @@ priv fn paste_prose_lines(value: str) -> str {
     out
 }
 
+priv fn pasted_target(raw: str) -> str {
+    let url=raw.trim()
+    for b in std.bytes.of_str(url) { if b<32 || b==127 { return "" } }
+    if url.starts_with("//") || url.contains("\\") || (!external_link(url) && url.contains(":")) { return "" }
+    url.replace(" ","%20").replace(")","%29").replace("(","%28").replace("<","%3C").replace(">","%3E")
+}
+
+priv fn pasted_picture(address:str,alt:str) -> str {
+    let url=pasted_target(address)
+    let label=alt.replace("\\","\\\\").replace("[","\\[").replace("]","\\]").replace("<","&lt;").replace("\n"," ").replace("\r"," ")
+    if url=="" { label } else { "![$label]($url)" }
+}
+
 priv fn pasted_inline(s: page.Shown,from: u32,to: u32,cell: bool = false) -> str {
     let out=""
     let a=from
+    let item=0u64
+    let end=s.items.len()
+    while item<end {
+        let mid=(end+item)/2
+        if s.items[mid].at<from { item=mid+1 } else { end=mid }
+    }
     while a<to {
         let look=s.look_at(a)
         let b=std.num.min(to,look.to)
+        if item<s.items.len() && s.items[item].at<b {
+            b=s.items[item].at
+            if b==a {
+                match s.items[item].thing {
+                    .Check { done } => out.push(if done { "[x] " } else { "[ ] " })
+                    .Picture { address,alt,.. } => out.push(pasted_picture(address,alt))
+                    _ => ()
+                }
+                item+=1
+                a+=3
+                continue
+            }
+        }
         if b<=a { break }
         let raw=std.text.from_utf8_lossy(s.text.view_of()[a.to_u64()..b.to_u64()])
         let core=raw.trim()
@@ -156,11 +188,8 @@ priv fn pasted_inline(s: page.Shown,from: u32,to: u32,cell: bool = false) -> str
             if look.bits & page.STRIKE!=0 { words=if tags { "<s>$words</s>" } else { "~~$words~~" } }
         }
         if look.link>0 && look.link.to_u64()<=s.links.len() {
-            let link=s.links[look.link.to_u64()-1].url.clone()
-            if external_link(link) && !link.contains("\n") && !link.contains("\r") {
-                let safe=link.replace(" ","%20").replace(")","%29").replace("(","%28").replace("\\","%5C")
-                words="[$words]($safe)"
-            }
+            let safe=pasted_target(s.links[look.link.to_u64()-1].url)
+            if safe!="" { words="[$words]($safe)" }
         }
         out.push(words)
         out.push(raw[start+core.len()..raw.len()])
@@ -175,8 +204,16 @@ fn paste_as_markdown(html: str,plain: str) -> str {
     let shown=page.clipboard_html(html)
     let out=""
     let list=false
+    let previous_quote=""
     for piece in shown.pieces {
-        if out!="" { out.push(if list && piece.mark!="" { "\n" } else { "\n\n" }) }
+        let quote=if piece.list_start==0 { "> ".repeat(piece.indent.to_u64()) } else { "" }
+        if out!="" {
+            if list && piece.mark!="" { out.push("\n") }
+            else if quote!="" && quote==previous_quote { out.push("\n${quote.trim()}\n") }
+            else { out.push("\n\n") }
+        }
+        previous_quote=quote.clone()
+        out.push(quote)
         list=piece.mark!=""
         if list {
             for _ in 1..piece.indent { out.push("  ") }
@@ -184,11 +221,12 @@ fn paste_as_markdown(html: str,plain: str) -> str {
         }
         match piece.part {
             .Heading { level } => { for _ in 0..level { out.push("#") }; out.push(" ") }
-            .Code { .. } => {
-                let body=shown.plain(piece.from,piece.to)
+            .Code { language,.. } => {
+                let raw=shown.plain(piece.from,piece.to).replace("\r\n","\n").replace("\r","\n")
+                let body=if raw.ends_with("\n") { raw[0..raw.len()-1].clone() } else { raw.clone() }
                 let fence="```"
                 while body.contains(fence) && fence.len()<32 { fence.push("`") }
-                out.push("$fence\n$body\n$fence")
+                out.push("$fence$language\n$body\n$fence".replace("\n","\n$quote"))
                 continue
             }
             .Rule => { out.push("---"); continue }
@@ -201,10 +239,17 @@ fn paste_as_markdown(html: str,plain: str) -> str {
                 }
                 if columns==0 { return "" }
                 for i in 0..cells.len() {
-                    if i%n==0 { if i>0 { out.push("\n") }; out.push("|") }
+                    if i%n==0 { if i>0 { out.push("\n$quote") }; out.push("|") }
                     let cell=pasted_inline(shown,cells[i].from,cells[i].to,true).trim().replace("|","\\|").replace("\n","<br>")
                     out.push(" $cell |")
-                    if i+1==n { out.push("\n|"); for _ in 0..n { out.push(" --- |") } }
+                    if i+1==n {
+                        out.push("\n$quote|")
+                        for j in 0..n {
+                            out.push(match cells[j].align {
+                                page.LEFT => " :--- |", page.CENTER => " :---: |", page.RIGHT => " ---: |", _ => " --- |"
+                            })
+                        }
+                    }
                 }
                 continue
             }
@@ -212,15 +257,17 @@ fn paste_as_markdown(html: str,plain: str) -> str {
         }
         let body=pasted_inline(shown,piece.from,piece.to)
         if piece.part is .Heading { .. } { out.push(body.replace("\n"," ")) }
-        else { out.push(paste_prose_lines(body)) }
+        else { out.push(paste_prose_lines(body).replace("\n","\n$quote")) }
     }
     if out.contains(page.OBJECT) { return "" }
     out
 }
 
 /// Keep an unmatched parenthesis from ending a Markdown destination early.
-fn paste_address(value: str) -> Option<str> {
-    if !value.starts_with("https://") && !value.starts_with("http://") { return .None }
+fn paste_address(raw: str) -> Option<str> {
+    let value=raw.trim()
+    if !(value.starts_with("https://") && value.len()>8) && !(value.starts_with("http://") && value.len()>7) { return .None }
+    for ch in value.chars() { if std.text.is_whitespace(ch) || ch.to_u64()==0xfeff { return .None } }
     let balance = 0i32
     let uneven = false
     for ch in std.bytes.of_str(value) {
@@ -253,7 +300,8 @@ fn paste_address(value: str) -> Option<str> {
 
 /// Do not let a converted table absorb its neighbors as extra rows.
 fn separate_table(c: text.Content,a: u64,b: u64,value: str) -> str {
-    if !value.starts_with("|") || !value.contains("\n| --- |") { return value.clone() }
+    if !value.starts_with("|") || (!value.contains("\n| --- |") && !value.contains("\n| ---: |") &&
+        !value.contains("\n| :--- |") && !value.contains("\n| :---: |")) { return value.clone() }
     let before = source_string(c,c.line_span(c.point_at(a).line).from,a)
     let after = source_string(c,b,c.line_span(c.point_at(b).line).to)
     let left = if before!="" { "\n\n" } else if a>0 { "\n" } else { "" }

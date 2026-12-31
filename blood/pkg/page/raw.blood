@@ -11,6 +11,8 @@ priv struct Raw {
     indent: u32
     lists: Vec<(u64,u64)>
     mark: str
+    language: str = ""
+    div_languages: Vec<str> = []
     base_align: u8
     cells: Vec<Cell>
     columns: u32
@@ -139,7 +141,7 @@ priv fn end_piece(mut w: Raw) {
     while to > from && is_gap(d[to.to_u64() - 1]) && w.part != RAW_CODE { to -= 1 }
     while from < to && d[from.to_u64()] == '\n' && w.part != RAW_CODE { from += 1 }
     if to > from {
-        let part = if w.part == RAW_TEXT { Part.Text } else if w.part <= 6 { Part.Heading { level: w.part } } else if w.part == RAW_SUMMARY { Part.Summary { fold: w.fold, open: w.fold_open } } else { Part.Code { language: "", filename:"", first: true, last: true } }
+        let part = if w.part == RAW_TEXT { Part.Text } else if w.part <= 6 { Part.Heading { level: w.part } } else if w.part == RAW_SUMMARY { Part.Summary { fold: w.fold, open: w.fold_open } } else { Part.Code { language: w.language.clone(), filename:"", first: true, last: true } }
         let align = if to-from==3 && w.r.image_align!=0 { w.r.image_align } else { align_here(w) }
         let list_start=if w.lists.is_empty() { 0u64 } else { w.lists[w.lists.len()-1].0 }
         w.pieces.push(Piece { part, from, to, align, indent: w.indent, list_start, mark: std.mem.take(mut w.mark) })
@@ -227,8 +229,29 @@ priv fn drop_align(mut w: Raw, name: str) {
     }
 }
 
+// Copied code can put its language on code, pre or the surrounding GitHub div.
+priv fn pasted_language(tag: Tag) -> str {
+    for word in tag.get("class").split_whitespace() {
+        for prefix in ["language-","lang-","highlight-source-","highlight-text-"] {
+            if !word.starts_with(prefix) { continue }
+            let end=prefix.len()
+            while end<word.len() {
+                let b=word.byte(end)
+                if !((b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) || b==43 || b==45 || b==95) { break }
+                end+=1
+            }
+            if end>prefix.len() { return word[prefix.len()..end].clone() }
+        }
+    }
+    ""
+}
+
 priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
     let name = t.name.clone()
+    if w.r.clipboard && name=="input" && !t.close && t.get("type").lower()=="checkbox" {
+        put_item(mut w.r,.Check { done:t.has("checked") },at,len)
+        return
+    }
     if w.in_table > 0 {
         if name == "table" {
             if t.close {
@@ -248,6 +271,15 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
                 w.in_cell = true
                 w.cell_head = name == "th"
                 w.cell_align = align_of(t)
+                if w.r.clipboard && w.cell_align==0 {
+                    for rule in t.get("style").lower().split(";") {
+                        let colon=rule.find(":") ?? { continue }
+                        if rule[0..colon].trim()!="text-align" { continue }
+                        w.cell_align=match rule[colon+1..rule.len()].trim() {
+                            "left" => LEFT, "center" => CENTER, "right" => RIGHT, _ => 0
+                        }
+                    }
+                }
                 let depth = t.get("rowspan")
                 w.cell_depth = if depth.trim()=="0" { 100_000 } else { number_in(depth).to_u32() }
                 w.cell_span = std.num.clamp(number_in(t.get("colspan")).to_u32(), 1, 50)
@@ -269,6 +301,10 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
     let level = if name.len() == 2 && name.byte(0) == 'h' && name.byte(1) >= '1' && name.byte(1) <= '6' { (name.byte(1) - '0').to_u32() } else { 0 }
     if level > 0 || name == "p" || name == "div" || name == "center" || name == "section" || name == "article" || name == "header" || name == "footer" || name == "main" || name == "figure" || name == "figcaption" || name == "dl" || name == "dt" {
         end_piece(mut w)
+        if w.r.clipboard && name=="div" {
+            if t.close { let _=w.div_languages.pop() catch { NotFound => "" } }
+            else { w.div_languages.push(pasted_language(t)) }
+        }
         w.part = if level > 0 && !t.close { level } else { RAW_TEXT }
         if t.close { drop_align(mut w, name) } else if w.align.len() < 64 { w.align.push((name, align_of(t))) }
         return
@@ -296,14 +332,21 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
             let n = w.lists.len()
             w.mark = "•"
             if n > 0 && w.lists[n - 1].1 > 0 {
+                if w.r.clipboard && t.has("value") {
+                    w.lists[n-1].1=std.num.parse_u64(t.get("value")) ?? w.lists[n-1].1
+                }
                 w.mark = "${w.lists[n - 1].1}."
-                w.lists[n - 1].1 += 1
+                w.lists[n - 1].1 = std.u64.saturating_add(w.lists[n - 1].1,1)
             }
         } else { w.mark = "" }
         return
     }
     if name == "pre" {
         end_piece(mut w)
+        if w.r.clipboard && !t.close {
+            w.language=pasted_language(t)
+            if w.language=="" && !w.div_languages.is_empty() { w.language=w.div_languages[w.div_languages.len()-1].clone() }
+        }
         w.r.keep = !t.close
         w.part = if t.close { RAW_TEXT } else { RAW_CODE }
         return
@@ -332,6 +375,12 @@ priv fn block_tag(mut w: Raw, t: Tag, at: u64, len: u64, facts: Facts) {
         w.part = if t.close { RAW_TEXT } else { RAW_SUMMARY }
         return
     }
-    if w.part == RAW_CODE && name == "code" { return }
+    if w.part == RAW_CODE && name == "code" {
+        if w.r.clipboard && !t.close {
+            let language=pasted_language(t)
+            if language!="" { w.language=language }
+        }
+        return
+    }
     let _ = inline_tag(mut w.r, t, at, len)
 }

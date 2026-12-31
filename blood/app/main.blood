@@ -118,6 +118,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 let client=begin_caller(mut launch)
                 if client!=2 { return client }
             }
+            if launch.stdin_name!="" && !launch.stream {
+                let status=read_stdin(mut launch)
+                if status!=0 { return status }
+            }
             let result = run(launch,steps,window)
             return if launch.failed { 1 } else { result }
         }

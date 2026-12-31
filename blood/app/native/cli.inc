@@ -259,6 +259,7 @@ static void answer(uint8_t status) {
 }
 
 void sm_wait_closed(int32_t ticket) {
+    if (ticket == -1) { answer(0); return; } // --wait on stdin has no file lock.
     if (ticket<=0) return;
     close(ticket-1);
     if (!--waitingTabs) answer(0);
@@ -290,7 +291,7 @@ uint32_t sm_cli_client(uint32_t stream, uint32_t partial) {
         int yes=1;
         setsockopt(replyFD,SOL_SOCKET,SO_NOSIGPIPE,&yes,sizeof yes);
         fcntl(replyFD,F_SETFD,FD_CLOEXEC);
-        if (stream) {
+        if (stream == 1) {
             for (int i=0;i<4;i++) {
                 int fd=lease([NSString stringWithFormat:@"stdin-%d",i]);
                 if (fd<0) { answer(1); return 1; }

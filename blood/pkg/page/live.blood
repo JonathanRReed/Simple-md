@@ -402,14 +402,47 @@ pub fn Live.replaces_row(l: Live, y: f32) -> bool {
 }
 
 pub fn Page.paint_live(p: Page, l: Live, blink: bool, mut out: Picture) needs { Shaper } {
-    p.paint(mut out)
+    p.paint_editor(l,blink,[],mut out)
+}
+
+const SPELL_INK:u32=0xd34b43dc
+
+fn Picture.spell_dots(mut out: Picture, at: Rect, clip: Rect) {
+    let x=std.num.max(at.x,clip.x)
+    let end=std.num.min(at.x+at.w,clip.x+clip.w)
+    while x<end {
+        out.over.push(Quad { at:Rect { x,w:2.0,..at },clip,fill:SPELL_INK,edge:0,line:0.0,radii:[0.0,0.0,0.0,0.0] })
+        x+=4.0
+    }
+}
+
+// Revealing Markdown changes the character positions. Map the original
+// source bytes into the replacement line before asking the shaper for spans.
+priv fn spell_line(s: Shown, w: Words, spelling: [text.Span], mut out: Picture) needs { Shaper } {
+    for miss in spelling {
+        let a=s.place_of(miss.from)
+        let b=s.end_of(miss.to)
+        if b<=a { continue }
+        let spans:Vec<f32>=[]
+        Shaper.spans(w.text,w.line,a,b,mut spans)
+        let i=0u64
+        while i+1<spans.len() {
+            let at=Rect { x:w.x+spans[i],y:w.base+3.0,w:spans[i+1]-spans[i],h:1.5 }
+            out.spell_dots(at,w.clip)
+            i+=2
+        }
+    }
+}
+
+pub fn Page.paint_editor(p: Page, l: Live, blink: bool, spelling: [text.Span], mut out: Picture) needs { Shaper } {
+    p.paint_text(spelling,mut out)
     if !l.found { return }
     let clip = Rect { x: 0.0, y: 0.0, w: p.width, h: p.height }
     if l.id != 0 {
-        if !p.removals.is_empty() || !p.word_marks.is_empty() {
+        if !p.removals.is_empty() || !p.word_marks.is_empty() || !spelling.is_empty() {
             let overlays = std.mem.take(mut out.over)
             for q in overlays {
-                let change = q.fill == solid(p.theme.link,210) || q.fill >> 8 == p.theme.deleted_ink()
+                let change = q.fill==SPELL_INK || q.fill == solid(p.theme.link,210) || q.fill >> 8 == p.theme.deleted_ink()
                 if change && l.replaces_row(q.at.y+q.at.h*0.5) { continue }
                 out.over.push(q)
             }
@@ -438,7 +471,16 @@ pub fn Page.paint_live(p: Page, l: Live, blink: bool, mut out: Picture) needs { 
         }
         out.words.append_copy(l.extra)
         let row_clip = if l.width > p.width-24.0 { Rect { x: 10.0, w: p.width-20.0, ..clip } } else { clip }
-        out.words.push(Words { text: l.id, line: l.line, x: l.x, base: l.base, clip: row_clip })
+        let active=Words { text:l.id,line:l.line,x:l.x,base:l.base,clip:row_clip }
+        out.words.push(active)
+        if !spelling.is_empty() && !l.prefix && !l.hidden.is_empty() {
+            spell_line(l.shown,active,spelling,mut out)
+            for i in 0..l.extra.len() {
+                let w=l.extra[i]
+                if w.text==l.id { spell_line(l.shown,w,spelling,mut out) }
+                else { spell_line(l.maps[i],w,spelling,mut out) }
+            }
+        }
     }
     if blink {
         let at = Rect { x: p.snap(l.caret), y: p.snap(l.y), w: 2.0 / p.scale, h: l.height }

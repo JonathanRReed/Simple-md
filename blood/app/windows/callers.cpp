@@ -125,6 +125,7 @@ extern "C" int32_t sm_wait_ticket(const u8 *raw,size_t n) {
     return tickets.size();
 }
 extern "C" void sm_wait_closed(int32_t ticket) {
+    if (ticket == -1) { answer(0); return; } // --wait on stdin has no file lock.
     if (ticket<=0 || size_t(ticket)>tickets.size()) return;
     auto &h=tickets[ticket-1];
     if (!h) return;
@@ -141,7 +142,7 @@ extern "C" void sm_stream_done(u32 failed) {
 }
 extern "C" u32 sm_cli_client(u32 stream,u32 partial) {
     if (child()) {
-        if (stream) {
+        if (stream == 1) {
             for (int i=0;i<4;++i) {
                 auto name=L"Local\\SimpleMDBlood-Stream-"+std::to_wstring(i);
                 slot=CreateMutexW(nullptr,TRUE,name.c_str());
