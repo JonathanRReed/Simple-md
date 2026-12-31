@@ -14,6 +14,8 @@ chmod +x "$HOME/.local/bin/mac-slot"
 git config --global --add safe.directory '*'
 D=/tmp/night
 unset COMPARE_DIR
+# The first start of our build registers it. Nothing else here opens .mdx, so it would become the default in the middle of a set.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$blood/build/SimpleMD Blood.app"
 (cd "$here" && python3 -B local.py prepare "$D" --apart "$RUNNER_TEMP/apps")
 export PERSON=1 ROUNDS=1 LOAD=12 CHECKS="window picker routes.py"
 for _ in $(seq 40); do "$H/compare-3/quiet" && break; sleep 30; done
