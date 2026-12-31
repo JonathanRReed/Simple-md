@@ -16,17 +16,14 @@ pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content
     p.forget_all()
     // A word edit keeps all other slices intact. Recut if repeated
     // typing or deletion would leave this slice too large or empty.
-    if delta.len() == 1 && p.index.count > 0 && p.index.bytes == p.len && !tree.options.mdx {
+    if delta.len() == 1 && p.index.count > 0 && p.index.bytes == p.len && !tree.options.mdx && p.room.order.is_none() && p.collapsed.is_empty() {
         let e = delta.splice(0)
         let here = p.index.holding(e.at)
         let size = (here.entry.len + e.added).saturating_sub(e.gone)
         if size > 0 && size <= SLICE + SLICE / 8 && (changes.word || p.same_rows(tree, now, e, here, changes)) {
-            p.move_controls(delta)
+            p.move_state(delta)
             p.index.resize(here.i, size)
             p.len = now.len()
-            for a in mut p.sideways { a.key = delta.map(a.key, .After) }
-            for x in mut p.room.wrapped { x = delta.map(x, .After) }
-            p.tables.forget()
             return
         }
     }
@@ -57,30 +54,67 @@ priv fn Page.same_rows(p: Page, tree: markdown.Tree, now: text.Content, e: text.
 
 priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 
-// Focus, copy feedback and folded ranges follow their source, even when
-// a later layout is rebuilt for a different width or palette.
-priv fn Page.move_controls(mut p:Page,delta:text.Delta) {
-    if p.control_at is .Some(at) { p.control_at=.Some(delta.map(at,.After)) }
-    if p.table_focus is .Some(f) { p.table_focus=.Some(TableFocus { at:delta.map(f.at,.After),..f }) }
-    if p.room.copied>0 { p.room.copied=delta.map(p.room.copied-1,.After)+1 }
-    for span in mut p.collapsed {
-        span.from=delta.map(span.from,.After)
-        span.to=delta.map(span.to,.After)
-    }
+// These keys follow the original first byte, including an insertion just
+// before it. A deletion must not pass the control to the following block.
+priv fn target_after(delta:text.Delta,at:u64) -> Option<u64> {
+    let mapped=delta.map(at,.After)
+    if delta.map(at+1,.Before)<=mapped { .None } else { .Some(mapped) }
 }
 
-priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
+priv fn move_keys(mut keys:Vec<u64>,delta:text.Delta) {
+    let count=0u64
+    for i in 0..keys.len() {
+        if target_after(delta,keys[i]) is .Some(at) { keys[count]=at; count+=1 }
+    }
+    keys.truncate(count)
+}
+
+// All edit paths, including an invisible reader in Source, pass here once.
+// The old table order is restored before its source key changes.
+priv fn Page.move_state(mut p:Page,delta:text.Delta) needs { Shaper } {
+    p.clear_link()
+    if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
+    p.tables.forget()
+    p.numbers=Numbers.new()
+    p.search()
+    p.picked=.None
+    p.clear_changes()
+    move_keys(mut p.facts.flipped,delta)
+    move_keys(mut p.room.wrapped,delta)
+    let count=0u64
+    for i in 0..p.sideways.len() {
+        let old=p.sideways[i]
+        if target_after(delta,old.key) is .Some(at) {
+            p.sideways[count]=Sideways { key:at,..old }
+            count+=1
+        }
+    }
+    p.sideways.truncate(count)
+    if p.control_at is .Some(at) { p.control_at=target_after(delta,at) }
+    if p.table_focus is .Some(f) {
+        p.table_focus=if target_after(delta,f.at) is .Some(at) { .Some(TableFocus { at,..f }) } else { .None }
+    }
+    if p.room.copied>0 {
+        p.room.copied=if target_after(delta,p.room.copied-1) is .Some(at) { at+1 } else { 0 }
+    }
     if p.room.editing is .Some(image) {
         let keep=delta.len()==1 && delta.splice(0).at>image.start &&
             delta.splice(0).at+delta.splice(0).gone<image.stop
         p.room.editing=if keep { .Some(HeldImage { stop:delta.map(image.stop,.After),..image }) } else { .None }
     }
+}
+
+priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
-    p.clear_link()
-    p.move_controls(delta)
-    if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
+    let source=p.source_of(place)
+    let noted=place>=p.len && !p.moved.is_empty()
+    p.move_state(delta)
+    if !p.collapsed.is_empty() {
+        p.move_sections(tree,now,delta)
+        p.forget_all()
+    }
     if p.rename_note(tree,now,delta,changes) || p.grow_prose(tree,now,delta,changes) {
-        if visible { p.go(tree,now,delta.map(place,.After),down) }
+        if visible { p.go(tree,now,if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place,.After) },down) }
         return
     }
     // A closing tag can change the grouping of earlier paragraphs.
@@ -97,16 +131,15 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
             for item in mut items { item.at=delta.map(item.at,.After) }
             reading.facts.fill(items)
         }
+        reading.facts.flipped=std.mem.take(mut p.facts.flipped)
+        reading.facts.regions=regions_of(reading.facts.marks,now.len(),reading.facts.flipped)
+        reading.facts.components.expand=p.facts.components.expand
         p.facts = reading.facts
         p.moved = reading.moved
         p.len = now.len()
-        p.facts.components.expand = true
-        p.tables.forget()
-        p.numbers = Numbers.new()
-        if visible && p.index.count>0 { p.go(tree,now,delta.map(place,.After),down) }
+        if visible && p.index.count>0 { p.go(tree,now,if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place,.After) },down) }
         return
     }
-    let noted = place >= p.len && !p.moved.is_empty()
     let body = p.index.count - p.moved.len()
     let had = has_far(p.facts)
     if !p.moved.is_empty() {
@@ -118,11 +151,6 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     let far = had
     for part in changes.parts { far = p.replace_part(tree, now, part, m) || far }
     p.len = now.len()
-    for a in mut p.sideways { a.key = delta.map(a.key, .After) }
-    for x in mut p.room.wrapped { x = delta.map(x, .After) }
-    for x in mut p.facts.flipped { x = delta.map(x, .After) }
-    p.tables.forget()
-    p.numbers = Numbers.new()
     if !changes.labels.is_empty() {
         let previous=std.mem.take(mut p.facts.links)
         read_links(mut p.facts,tree,now)
@@ -154,7 +182,7 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     }
     if far { p.forget_all() } else { p.check_neighbors(tree, now) }
     if !visible || p.index.count == 0 { return }
-    p.go(tree, now, if noted { p.len } else { delta.map(place, .After) }, down)
+    p.go(tree, now, if noted { p.display_place(delta.map(source,.After)) } else { delta.map(place, .After) }, down)
 }
 
 priv fn has_far(f: Facts) -> bool { !f.refs.is_empty() || !f.notes.is_empty() || !f.marks.is_empty() }
@@ -271,14 +299,9 @@ priv fn Page.rename_note(mut p:Page,tree:markdown.Tree,now:text.Content,delta:te
     for r in mut p.facts.refs { r.at=delta.map(r.at,.After) }
     for n in mut p.facts.notes { n.from=delta.map(n.from,.After); n.to=delta.map(n.to,.After) }
     for mark in mut p.facts.marks { mark.at=delta.map(mark.at,.After); mark.to=delta.map(mark.to,.After) }
-    for x in mut p.facts.flipped { x=delta.map(x,.After) }
     p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
     order_notes(mut p.facts)
     add_notes(mut p.index,mut p.moved,p.facts,p.len,tree,now,p.theme.measures(p.room.width))
-    for a in mut p.sideways { a.key=delta.map(a.key,.After) }
-    for x in mut p.room.wrapped { x=delta.map(x,.After) }
-    p.tables.forget()
-    p.numbers=Numbers.new()
     true
 }
 
@@ -345,7 +368,6 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
         for mark in mut p.facts.marks {
             if mark.at>=e.at { mark.at=mark.at+e.added-e.gone; mark.to=mark.to+e.added-e.gone }
         }
-        for at in mut p.facts.flipped { if at>=e.at { at=at+e.added-e.gone } }
         p.facts.regions=regions_of(p.facts.marks,p.len,p.facts.flipped)
     }
     for r in mut p.facts.refs { if r.at>=e.at { r.at=r.at+e.added-e.gone } }
@@ -357,10 +379,6 @@ fn Page.grow_prose(mut p: Page,tree: markdown.Tree,now: text.Content,delta: text
         if first_copy+i>copy { place=place+e.added-e.gone }
         p.moved[i]=Moved { place,from:delta.map(m.from,.After) }
     }
-    for a in mut p.sideways { a.key=delta.map(a.key,.After) }
-    for x in mut p.room.wrapped { x=delta.map(x,.After) }
-    p.tables.forget()
-    p.numbers=Numbers.new()
     let blocks=std.mem.take(mut p.blocks)
     for b in move blocks {
         if b.i==here.i || b.i==copy { b.laid.drop(); continue }
