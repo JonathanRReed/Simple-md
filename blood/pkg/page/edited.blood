@@ -21,6 +21,7 @@ pub fn Page.edited_in_source(mut p: Page, tree: markdown.Tree, now: text.Content
         let here = p.index.holding(e.at)
         let size = (here.entry.len + e.added).saturating_sub(e.gone)
         if size > 0 && size <= SLICE + SLICE / 8 && (changes.word || p.same_rows(tree, now, e, here, changes)) {
+            p.move_controls(delta)
             p.index.resize(here.i, size)
             p.len = now.len()
             for a in mut p.sideways { a.key = delta.map(a.key, .After) }
@@ -56,6 +57,18 @@ priv fn Page.same_rows(p: Page, tree: markdown.Tree, now: text.Content, e: text.
 
 priv fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
 
+// Focus, copy feedback and folded ranges follow their source, even when
+// a later layout is rebuilt for a different width or palette.
+priv fn Page.move_controls(mut p:Page,delta:text.Delta) {
+    if p.control_at is .Some(at) { p.control_at=.Some(delta.map(at,.After)) }
+    if p.table_focus is .Some(f) { p.table_focus=.Some(TableFocus { at:delta.map(f.at,.After),..f }) }
+    if p.room.copied>0 { p.room.copied=delta.map(p.room.copied-1,.After)+1 }
+    for span in mut p.collapsed {
+        span.from=delta.map(span.from,.After)
+        span.to=delta.map(span.to,.After)
+    }
+}
+
 priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta: text.Delta, changes: markdown.Changes, visible: bool) needs { Shaper } {
     if p.room.editing is .Some(image) {
         let keep=delta.len()==1 && delta.splice(0).at>image.start &&
@@ -64,6 +77,7 @@ priv fn Page.refresh(mut p: Page, tree: markdown.Tree, now: text.Content, delta:
     }
     let (place, down) = if visible { p.reading() } else { (0u64, 0.0f32) }
     p.clear_link()
+    p.move_controls(delta)
     if p.room.order is .Some(_) { p.restore_table(); p.room.order = .None; p.forget_all() }
     if p.rename_note(tree,now,delta,changes) || p.grow_prose(tree,now,delta,changes) {
         if visible { p.go(tree,now,delta.map(place,.After),down) }
