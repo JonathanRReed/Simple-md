@@ -1,0 +1,445 @@
+/// A third reader's tests for SAVES.md. Each one names what a person would have seen.
+namespace session
+
+/// A note in memory, its session, and the jobs that a slow disk still has.
+priv fn last_note(m: std.sync.Shared<std.sync.Mutex<Ram>>, w: Workers) -> Session needs { store.Disk } fails { store.Problem } {
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+    let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+    // The window's first turn, with autosave off.
+    let _ = s.poll(w, 0, false)
+    move s
+}
+
+priv fn last_type(mut s: Session, word: str, now: u64) fails { store.Problem } {
+    s.place.selection = text.Selection.caret(0)
+    let _ = s.insert("$word ", .Other, now) catch { _ => fail .Sequence }
+}
+
+/// The disk does the oldest job, and the app reads the answer.
+priv fn last_answer(mut s: Session, w: Workers, now: u64, auto: bool) -> bool needs { store.Disk } {
+    let .Ok(job) = w.jobs.try_recv() else { return false }
+    if job.compare {
+        assert w.samples.try_send(inspect(move job)) is .Ok(_)
+        let _ = try s.outside(w, now, false)
+    } else {
+        assert w.done.try_send(write(move job)) is .Ok(_)
+        let _ = s.poll(w, now, auto)
+    }
+    true
+}
+
+test "save last: words typed on while Command S waits behind a look do not keep its page out of the file" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                last_type(mut s, "m1", 1)?
+                assert s.check_disk(w) && s.save(w, 2, "")
+                last_type(mut s, "m2", 3)?
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 4, false) }
+                std.sys.Stdio.eprintln("file [${disk_text(m, NOTE) ?? ""}] told [${s.told()}]".replace("\n", "/"))
+                assert disk_text(m, NOTE) == .Some("m1 $START") && s.told() == "" && !s.saved()
+            }
+        }
+    }
+}
+
+test "save last: Undo while a second Command S waits does not forget it, and Redo shows what is in the file" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                last_type(mut s, "m1", 1)?
+                assert s.save(w, 2, "")
+                s.end_step()
+                last_type(mut s, "m2", 3)?
+                assert s.save(w, 4, "")
+                let _ = s.apply(.Undo, 5)?
+                assert shows(s) == "m1 $START"
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 6, false) }
+                let _ = s.apply(.Redo, 7)?
+                std.sys.Stdio.eprintln("file [${disk_text(m, NOTE) ?? ""}] page [${shows(s)}] told [${s.told()}] saved ${s.saved()}".replace("\n", "/"))
+                assert disk_text(m, NOTE) == .Some(shows(s)) && s.saved()
+            }
+        }
+    }
+}
+
+test "save last: a Save As that goes past a hanging save is not written over by what waited before it" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] { for later in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                last_type(mut s, "m1", 1)?
+                assert s.save(w, 2, "")
+                let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+                defer stuck.close()
+                last_type(mut s, "m2", 3)?
+                assert s.save(w, 4, "")
+                last_type(mut s, "m3", 5)?
+                assert s.save(w, 2000, "/a/new.md")
+                if later { last_type(mut s, "m4", 2001)? }
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 2002, false) }
+                std.sys.Stdio.eprintln("${s.path} [${disk_text(m, "/a/new.md") ?? ""}] page [${shows(s)}] told [${s.told()}]".replace("\n", "/"))
+                assert s.path == "/a/new.md" && disk_text(m, "/a/new.md") == .Some("m3 m2 m1 $START")
+            }
+        } }
+    }
+}
+
+test "save last: a Move that waited before a Save As does not take its new file away" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                last_type(mut s, "m1", 1)?
+                assert s.save(w, 2, "")
+                let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+                defer stuck.close()
+                assert s.request(w, 3, Request { path: "/a/moved.md", action: .Move })
+                assert s.save(w, 2000, "/a/new.md")
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 2002, false) }
+                std.sys.Stdio.eprintln("${s.path} new.md ${disk_text(m, "/a/new.md") is .Some(_)} told [${s.told()}]")
+                assert s.path == "/a/new.md" && disk_text(m, "/a/new.md") is .Some(_) && s.told() == reason(.NotMoved)
+            }
+        }
+    }
+}
+
+test "save last: with autosave on the message of a failed Duplicate goes while the user types on" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        provide { RamDisk(m) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = last_note(m, w)?
+            defer s.close()
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh("/a/taken.md", "other\n") }
+            assert s.request(w, 1, Request { path: "/a/taken.md", action: .Duplicate }) && last_answer(mut s, w, 2, true)
+            assert s.told() == reason(.Occupied)
+            let until = 0u64
+            let now = 2u64
+            let key = 100u64
+            // The window wakes for a key, for the disk, and when `wait_ms` says so. The disk needs 30 ms.
+            let disk: Option<u64> = .None
+            while now < 60_000 {
+                let next = std.num.min(key, now + std.num.max(1, s.wait_ms(now)))
+                if disk is .Some(at) { next = std.num.min(next, at) }
+                now = next
+                let _ = s.poll(w, now, true)
+                if disk is .Some(at) { if now >= at { let _ = last_answer(mut s, w, now, true); disk = .None } }
+                if now >= key { last_type(mut s, "m", now)?; key += 250 }
+                let _ = s.poll(w, now, true)
+                if disk is .None && s.started is .Some(_) { disk = .Some(now + 30) }
+                if s.told() != "" { until = now }
+            }
+            std.sys.Stdio.eprintln("the message stood for $until ms")
+            assert until >= 8000 && until < 9000
+        }
+    }
+}
+
+/// Steps with the milliseconds before each, and what the window shows after the last one.
+priv fn last_line(steps: [(Deed, u64)], swaps: bool) -> str fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    provide { RamDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = last_note(m, w)?
+        defer s.close()
+        let line = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move line) { move job => job.close() }
+        let t = Truth { at: Past { state: s.doc.state(), text: "$START" }, first: "$START" }
+        for step in steps { t.now += step.1; let _ = t.take(mut s, w, line, m, step.0)? }
+        s.told()
+    }
+}
+
+test "save last: that a note was not moved stays long enough to be read, also when a look found out" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let steps: Vec<(Deed, u64)> = [(.Type, 0), (.SamePlace, 0), (.Move, 0), (.Answer, 0), (.Look, 9000), (.Answer, 0)]
+            assert last_line(steps, swaps)?.contains(reason(.NotMoved))
+            steps.push((.Type, 100))
+            assert last_line(steps, swaps)?.contains(reason(.NotMoved))
+            steps.push((.Type, 9000))
+            assert !last_line(steps, swaps)?.contains(reason(.NotMoved))
+        }
+    }
+}
+
+test "save last: another program's change does not end a message that nobody has read" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            assert last_line([(.DuplicateTaken, 0), (.Answer, 0), (.Elsewhere, 20_000), (.Look, 0), (.Answer, 0)], swaps)? == reason(.Occupied)
+        }
+    }
+}
+
+test "save last: a folder that stays read-only is told as read-only, also after many looks" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        let b = std.sync.Shared.new_mutex(Break { at: 0, forever: true, what: .ReadOnly })
+        defer std.sync.Shared.release_mutex(move b)
+        provide { RamDisk(m) } { provide { Broken(b) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = last_note(m, w)?
+            defer s.close()
+            last_type(mut s, "m1", 1)?
+            assert s.save(w, 2, "")
+            for k in 0u64..12 {
+                while w.jobs.try_recv() is .Ok(job) {
+                    if job.compare { assert w.samples.try_send(inspect(move job)) is .Ok(_); let _ = try s.outside(w, 3+k, false); continue }
+                    std.sync.Shared.with_mutex(b) { mut d => d.on = true }
+                    assert w.done.try_send(write(move job)) is .Ok(_)
+                    std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+                    let _ = s.poll(w, 3+k, false)
+                    assert s.told() == reason(.ReadOnly)
+                }
+                let _ = s.check_disk(w)
+            }
+            std.sys.Stdio.eprintln("told [${s.told()}]")
+            assert s.told() == reason(.ReadOnly)
+        } }
+    }
+}
+
+test "save last: Recreate when the file is back leaves a note that can still be saved" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] { for changed in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                last_type(mut s, "m1", 1)?
+                std.sync.Shared.with_mutex(m) { mut d => d.unname(NOTE) }
+                assert s.check_disk(w) && last_answer(mut s, w, 2, false) && s.missing
+                let back = if changed { "${START}theirs\n" } else { START.clone() }
+                std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, back) }
+                let whole = "m1 $back"
+                assert s.save(w, 3, NOTE) && last_answer(mut s, w, 4, false)
+                std.sys.Stdio.eprintln("told [${s.told()}] missing ${s.missing}")
+                assert disk_text(m, NOTE) == .Some(back.clone())
+                for _ in 0u32..9 { let _ = s.poll(w, 5, false); let _ = last_answer(mut s, w, 5, false) }
+                let _ = s.check_disk(w)
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 6, false) }
+                assert !s.missing
+                if !s.saved() { assert !s.failed_destination() && s.save(w, 7, "") }
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 8, false) }
+                std.sys.Stdio.eprintln("file [${disk_text(m, NOTE) ?? ""}] told [${s.told()}]".replace("\n", "/"))
+                assert disk_text(m, NOTE) == .Some(whole) && s.saved() && s.told() == ""
+            }
+        } }
+    }
+}
+
+test "save last: Save As twice over the same file writes the page of the second one" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                std.sync.Shared.with_mutex(m) { mut d => d.fresh("/a/old.md", "old\n") }
+                last_type(mut s, "m1", 1)?
+                assert s.request(w, 2, Request { path: "/a/old.md", approved: .Some(store.open("/a/old.md")?) })
+                last_type(mut s, "m2", 3)?
+                assert s.request(w, 4, Request { path: "/a/old.md", approved: .Some(store.open("/a/old.md")?) })
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 5, false) }
+                std.sys.Stdio.eprintln("file [${disk_text(m, "/a/old.md") ?? ""}] told [${s.told()}]".replace("\n", "/"))
+                assert disk_text(m, "/a/old.md") == .Some("m2 m1 $START") && s.saved() && s.told() == ""
+            }
+        }
+    }
+}
+
+test "save last: autosave goes on after a look that the disk could not answer" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        let b = std.sync.Shared.new_mutex(Break { at: 1 })
+        defer std.sync.Shared.release_mutex(move b)
+        provide { RamDisk(m) } { provide { Broken(b) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = last_note(m, w)?
+            defer s.close()
+            last_type(mut s, "m1", 1)?
+            assert s.check_disk(w)
+            std.sync.Shared.with_mutex(b) { mut d => d.on = true }
+            assert last_answer(mut s, w, 2, true) && s.failure == .Some(.Io)
+            std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+            for k in 1u64..120 { let _ = s.poll(w, k*1000, true); let _ = last_answer(mut s, w, k*1000, true) }
+            std.sys.Stdio.eprintln("saved ${s.saved()} told [${s.told()}]")
+            assert s.saved() && s.told() == ""
+        } }
+    }
+}
+
+test "save last: a note does not close while a Move still waits for the user's answer to take effect" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        provide { RamDisk(m) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = last_note(m, w)?
+            defer s.close()
+            last_type(mut s, "m1", 1)?
+            std.sync.Shared.with_mutex(m) { mut d => d.over(NOTE, "${START}theirs\n") }
+            assert s.request(w, 2, Request { path: "/a/moved.md", action: .Move }) && last_answer(mut s, w, 3, false)
+            assert s.moving is .Some(_) && s.failure is .Some(_)
+            let _ = s.revert(4)?
+            w.durable.store(s.rev(), .Release)
+            assert s.moving is .Some(_) && s.saved() && !s.ready_to_close(w, 5)
+            for k in 0u64..9 { let _ = s.poll(w, 6+k, false); let _ = last_answer(mut s, w, 6+k, false) }
+            assert s.path == "/a/moved.md" && s.moving is .None
+        }
+    }
+}
+
+test "save last: a Command S that waits behind looks that begin again with every key is told after a second" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        provide { RamDisk(m) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = last_note(m, w)?
+            defer s.close()
+            last_type(mut s, "m1", 1)?
+            assert s.check_disk(w) && s.save(w, 2, "")
+            let shown = false
+            // Each look needs longer than the time between two keys.
+            for k in 1u64..=20 {
+                last_type(mut s, "x$k", k*200)?
+                let _ = s.poll(w, k*200, false)
+                if s.state(k*200) == .Slow { shown = true }
+                let _ = last_answer(mut s, w, k*200+150, false)
+            }
+            std.sys.Stdio.eprintln("told as slow: $shown, file has m1: ${(disk_text(m, NOTE) ?? "").contains("m1")}")
+            assert shown || (disk_text(m, NOTE) ?? "").contains("m1")
+        }
+    }
+}
+
+test "save last: of two Save As under one name the older page does not come after the newer one" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                std.sync.Shared.with_mutex(m) { mut d => d.fresh("/a/new.md", "other\n") }
+                let target = store.open("/a/new.md")?
+                // A copy hangs. The first Save As waits behind it, the second goes past it.
+                assert s.request(w, 1, Request { path: "/a/copy.md", action: .Duplicate })
+                last_type(mut s, "m1", 2)?
+                assert s.request(w, 3, Request { path: "/a/new.md", approved: .Some(target.clone()) })
+                last_type(mut s, "m2", 4)?
+                assert s.request(w, 5000, Request { path: "/a/new.md", approved: .Some(move target) })
+                assert s.alternate is .Some(_)
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 5001, false) }
+                let file = disk_text(m, "/a/new.md") ?? "none"
+                std.sys.Stdio.eprintln("${s.path} [$file] page [${shows(s)}] told [${s.told()}] saved ${s.saved()}".replace("\n", "/"))
+                assert s.path == "/a/new.md" && file == shows(s) && s.saved() && s.told() == ""
+                assert disk_text(m, "/a/copy.md") == .Some("$START")
+            }
+        }
+    }
+}
+
+test "save last: a save under the old name that waited behind a Move never writes words that were typed later" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let m = std.sync.Shared.new_mutex(Ram { swaps })
+            defer std.sync.Shared.release_mutex(move m)
+            provide { RamDisk(m) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = last_note(m, w)?
+                defer s.close()
+                std.sync.Shared.with_mutex(m) { mut d => d.over(NOTE, "top\n\nmiddle\n\nend\nt1\n") }
+                assert s.check_disk(w) && s.request(w, 1, Request { path: "/a/new.md", action: .Move })
+                last_type(mut s, "m1", 2)?
+                assert s.save(w, 3, NOTE)
+                last_type(mut s, "m2", 4)?
+                for _ in 0u32..9 { let _ = last_answer(mut s, w, 5, false) }
+                let all = "${s.path} note [${disk_text(m, NOTE) ?? "none"}] new [${disk_text(m, "/a/new.md") ?? "none"}] told [${s.told()}]".replace("\n", "/")
+                std.sys.Stdio.eprintln(all)
+                assert !all.contains("m2") && s.failure == .Some(.NotSaved)
+            }
+        }
+    }
+}
+
+/// Kilobytes of memory in use, or nothing where the system does not say.
+priv fn last_memory() -> u64 needs { std.sys.Fs } {
+    let all = std.sys.Fs.read_text("/proc/self/status") catch { _ => return 0 }
+    for line in all.split("\n") {
+        if line.starts_with("VmRSS:") { return std.num.parse_u64(line.replace("VmRSS:", "").replace("kB", "").trim()) ?? 0 }
+    }
+    0
+}
+
+@timeout(ms: 120000)
+test "save last: Command S held down on a large note while the disk hangs keeps one page waiting, not thousands" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        let large = "a line of a large note\n".repeat(450_000)
+        provide { RamDisk(m) } {
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, large) }
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+            defer s.close()
+            let _ = s.poll(w, 0, false)
+            last_type(mut s, "m0", 1)?
+            assert s.save(w, 2, "")
+            let before = last_memory()
+            for i in 1u64..=3000 {
+                if i % 10 == 0 { last_type(mut s, "m$i", 2+i)? }
+                assert s.save(w, 2+i, "") && s.requests.len() == 1
+            }
+            let more = last_memory().saturating_sub(before)
+            std.sys.Stdio.eprintln("3000 times Command S on ${large.len()} bytes: $more kB more")
+            assert more < 100_000
+            for _ in 0u32..4 { let _ = last_answer(mut s, w, 9000, false) }
+            assert s.saved() && s.told() == "" && s.requests.is_empty() && (disk_text(m, NOTE) ?? "").starts_with("m3000 ")
+        }
+    }
+}

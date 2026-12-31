@@ -14,6 +14,8 @@ struct Destination {
     revision: u64 = 0
     ticket: u64 = 0
     blocked: Option<store.Problem> = .None
+    /// The number of the Save As that failed.
+    refused: u64 = 0
     sent: u64 = 0
     confirmed: u64 = 0
 }
@@ -35,6 +37,7 @@ fn Destination.resolve(mut d: Destination, ticket: u64, error: Option<store.Prob
     if ticket == d.ticket && d.target != "" {
         d.ticket = 0
         d.blocked = error.clone()
+        d.refused = ticket
         if error is .None { d.target = "" }
     }
 }
@@ -57,7 +60,7 @@ pub fn Session.due(s: Session, now: u64) -> bool {
 
 priv fn Session.deadline(s: Session, now: u64) -> u64 {
     // The text is in its file. Only a look at a busy file can still be open.
-    if s.saved() { return if s.failure == .Some(.Busy) || s.failure == .Some(.NotSaved) || s.failure is .Some(.Conflict(_)) { s.save_retry ?? std.u64.MAX } else { std.u64.MAX } }
+    if s.saved() { return if s.failure == .Some(.Busy) || s.failure == .Some(.Io) || s.failure == .Some(.NotSaved) || s.failure is .Some(.Conflict(_)) { s.save_retry ?? std.u64.MAX } else { std.u64.MAX } }
     if s.base is .None || !s.allowed || s.missing || s.held || s.incoming is .Some(_) || s.busy() { return std.u64.MAX }
     let at = if s.failure is .Some(_) { s.save_retry ?? std.u64.MAX } else { std.num.min(s.last + 900, (s.dirty_since ?? s.last) + 5000) }
     // A message about a copy or a move stays long enough to be read.
@@ -106,7 +109,12 @@ pub struct Request {
 
 /// A request that has to wait keeps the page it was asked for. A move has none, it takes no words along.
 /// Neither has a save of the note whose page lacks text that another program wrote.
-linear struct Waiting { ask: Request, shot: Option<text.Snapshot> = .None }
+linear struct Waiting {
+    ask: Request
+    shot: Option<text.Snapshot> = .None
+    /// It was there before a Save As that went past a job that hung.
+    passed: bool = false
+}
 
 fn Waiting.turn_to(mut w: Waiting, move shot: Option<text.Snapshot>) {
     let old = std.mem.replace(mut w.shot, move shot)
@@ -215,6 +223,20 @@ fn Session.carry(mut s: Session, from: u64) {
     }
 }
 
+/// A Save As went past a job that hung, and the note has the new file. What waited for the old file before
+/// that is over: an older page may not replace the new one, and the new file stays where the user put it.
+/// The same goes for an older Save As under the name of this one.
+priv fn Session.leave_behind(mut s: Session, target: str) {
+    for _ in 0..s.requests.len() {
+        let .Some(r) = s.next_waiting() else { return }
+        let moves = r.ask.action == .Move
+        if r.passed && (moves || s.for_note(r.ask) || (r.ask.action == .Save && r.ask.path == target)) {
+            r.close()
+            if moves { s.hear(.NotMoved) }
+        } else { s.requests.push_linear(move r) }
+    }
+}
+
 /// The next request that waited, for the page it was asked for. See SAVES.md.
 fn queued(mut s: Session, w: Workers, now: u64) {
     if s.busy() { return }
@@ -244,9 +266,15 @@ priv fn Session.take_up(mut s: Session, w: Workers, now: u64, move ask: Request,
         s.hear(.NotMoved)
         return false
     }
-    if !s.for_note(ask) { return s.start(w,now,move ask,move shot) }
+    if !s.for_note(ask) {
+        // It was for the note's own name and lost its page to another program's text. Then the note moved.
+        if move shot is .Some(page) { return s.start(w,now,move ask,.Some(move page)) }
+        if ask.action != .Save { return s.start(w,now,move ask,.None) }
+        s.not_saved(.NotSaved,now)
+        return false
+    }
     // After a Save As that was chosen twice this is an ordinary save.
-    if !s.missing { ask.path = "" }
+    if !s.missing { ask.path = ""; ask.approved = .None }
     // The question says that nothing was saved.
     let answer = s.incoming is .Some(_)
     let filed = if shot is .Some(page) { !s.missing && page.state == s.doc.saved_state() && (s.failure is .None || !s.saved()) } else { false }
@@ -267,13 +295,21 @@ priv fn Session.take_up(mut s: Session, w: Workers, now: u64, move ask: Request,
 
 /// The name of a second file comes first.
 fn Session.hear(mut s: Session, e: store.Problem) {
+    s.unread = true
     if s.news.contains(e) { return }
     if kept_beside(e) { let _ = try s.news.insert(0,e.clone()) } else { s.news.push(e.clone()) }
+}
+
+/// A new message stays for eight seconds at least.
+priv fn Session.date_news(mut s: Session, now: u64) {
+    if s.unread && !s.news.is_empty() { s.news_until = now + 8000 }
+    s.unread = false
 }
 
 /// The user goes on. A message about a copy or a move that was there long enough has been read. The name
 /// of a second file stays until the next command.
 fn Session.read_news(mut s: Session, now: u64) {
+    s.date_news(now)
     if now < s.news_until { return }
     let left: Vec<store.Problem> = []
     for e in s.news { if kept_beside(e) { left.push(e.clone()) } }
@@ -291,10 +327,15 @@ pub fn Session.problem(s: Session) -> Option<store.Problem> {
 
 /// Everything that is open, in one line.
 pub fn Session.told(s: Session) -> str {
+    let own = s.own_told()
+    if s.news.is_empty() { own } else if own == "" { s.news_told() } else { "$own ${s.news_told()}" }
+}
+
+/// Only what keeps the page out of its file.
+pub fn Session.own_told(s: Session) -> str {
     let all: Vec<str> = []
     if s.failure is .Some(e) { all.push(reason(e)) }
     if s.destination.blocked is .Some(e) { if !all.contains(reason(e)) { all.push(reason(e)) } }
-    if !s.news.is_empty() { all.push(s.news_told()) }
     std.text.join(all," ")
 }
 
@@ -328,12 +369,17 @@ priv fn Session.moves_on(s: Session) -> bool {
 }
 
 /// Every look at the file ends here. A save by hand whose words are still not in the file starts
-/// again for the same page, or the app says so. It never stays quiet.
-fn Session.keep_word(mut s: Session, now: u64) {
+/// again for the same page, or the app says so. It never stays quiet. `was` kept it out of a file that has not changed.
+fn Session.keep_word(mut s: Session, now: u64, was: Option<store.Problem>) {
     if s.saved() { s.owed = .None }
     if s.failure is .Some(_) || s.incoming is .Some(_) || s.save_waits() { return }
     if s.owed is .None { s.go_on(); return }
-    if s.owed != .Some(s.doc.state()) || s.again >= 3 { s.not_saved(.Conflict(s.path.clone()),now); return }
+    let same = s.owed == .Some(s.doc.state())
+    if !same || s.again >= 3 {
+        let met = if was is .Some(e) { e is .Conflict(_) } else { true }
+        s.not_saved(if met { .Conflict(s.path.clone()) } else if same { was ?? .NotSaved } else { .NotSaved },now)
+        return
+    }
     s.again += 1
     s.requests.push_linear(Waiting { ask: Request { path: "" }, shot: .Some(s.doc.snapshot()) })
     for i in 1..s.requests.len() { s.requests.swap(s.requests.len()-1-i, s.requests.len()-i) }
@@ -374,6 +420,7 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
     else if s.for_note(request) { s.start_save(w,now,move request,.None) }
     else { s.start(w,now,move request,.None) }
     if done { s.news.clear() }
+    if escape && done { for i in 0..s.requests.len() { s.requests[i].passed = true } }
     done
 }
 
@@ -403,10 +450,12 @@ priv fn Session.start(mut s: Session, w: Workers, now: u64, move ask: Request, m
     if !named {
         s.allowed = true
         // Undo can return to the saved text after a failed write. Compare
-        // with the file, so the old error does not stay forever.
-        if s.saved() { page.close(); return s.failure is .Some(_) && s.check_disk(w) }
+        // with the file, so the old error does not stay forever. A page that waited is still written.
+        if s.saved() && page.state == s.doc.state() { page.close(); return s.failure is .Some(_) && s.check_disk(w) }
     }
     let note = s.for_note(ask)
+    // Recreate is about the note itself. If it fails, there is no other place that still waits for the page.
+    let own = note && s.base is .Some(_)
     let escape = s.busy()
     let Request { path, action, approved } = move ask
     s.note_secret()
@@ -416,7 +465,7 @@ priv fn Session.start(mut s: Session, w: Workers, now: u64, move ask: Request, m
     s.issued += 1
     let job = Write { stop:w.stop_for(s.issued), shot: move page, base: move base, path: path.clone(), like, action, approved, ticket: s.issued }
     if !enqueue(mut s,w,move job) { return false }
-    if named && action == .Save { s.destination.begin(path,s.issued,s.rev()) }
+    if named && action == .Save && !own { s.destination.begin(path,s.issued,s.rev()) }
     if escape { s.alternate = .Some(now) }
     else { s.ticket = s.issued; s.started = .Some(now) }
     if action == .Save { s.dirty_since = .None }
@@ -629,11 +678,12 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         }
         if s.started is .Some(_) { s.late += 1 }
         s.ticket = r.ticket
+        s.leave_behind(r.target)
         // A check still waiting on the old disk no longer speaks for this document.
         s.checking = false
         s.check = 0
     }
-    let Receipt { state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, prior, .. } = move r
+    let Receipt { ticket, state, base, notice, error, duplicate, named, action, moved_unsynced, target, replaced, prior, .. } = move r
     let old_path = s.path.clone()
     // The file has this text now, but nobody could read it back. No text counts as saved until then.
     let reached = replaced is .Some(_)
@@ -654,6 +704,10 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
             // The note may have changed or gone. A look tells more than this message.
             if action == .Move { s.recheck = true }
             s.hear(e)
+        } else if named && target == s.path && s.base is .Some(_) {
+            // Recreate, and a file is there again. The look at it goes on from here.
+            s.failure = .Some(move e)
+            s.recheck = true
         } else if named {
             // It failed for its own place. What was in the way of the note still is.
             if s.failure is .None { s.failure = .Some(move e) }
@@ -679,6 +733,8 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         // Saved in another way than by an answer: that ends the rescue too.
         if s.rescued { s.rescued = false; s.behind = .None; s.record_path() }
         if s.base is .Some(f) { s.path = f.path.clone() }
+        // Recreate ends the message of an older Save As, as any save under a chosen name does.
+        if named && action == .Save && s.destination.ticket == 0 && ticket > s.destination.refused { s.destination.blocked = .None; s.destination.target = "" }
         s.clear_failure()
         if named && action == .Save {
             s.settled()
@@ -799,7 +855,7 @@ pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> boo
         s.retry_later(now)
     }
     // The message about a copy or a move stays for a while. Then autosave goes on.
-    if changed && !s.news.is_empty() { s.news_until = now + 8000 }
+    s.date_news(now)
     changed = s.journal(w, now) || changed
     s.look_again(w)
     if s.moves_on() { s.go_on(); queued(mut s,w,now); return true }
@@ -824,6 +880,7 @@ pub fn Session.wait_ms(s: Session, now: u64) -> u64 {
 pub fn Session.ready_to_close(mut s: Session, w: Workers, now: u64) -> bool {
     let safe = s.safe_without_log()
     if s.problem() is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !safe) || s.destination.pending() { return false }
+    if s.moving is .Some(_) || !s.requests.is_empty() { return false }
     if (s.checking && !s.only_checking(now)) || s.started is .Some(_) || s.alternate is .Some(_) || (s.rev() != w.durable() && !safe) { return false }
     if !s.saved() && s.allowed && s.base is .Some(_) {
         let _ = s.autosave(w, now)

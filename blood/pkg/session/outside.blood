@@ -374,7 +374,10 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     s.earlier = move earlier
     if rev != s.rev() {
         if s.alternate is .Some(_) { return .None }
+        let since = s.check_since
         if !s.check_disk(w) { fail .Io }
+        // For a request behind it this is one long wait, however often a key makes the look begin again.
+        if !s.requests.is_empty() { s.check_since = since }
         return .None
     }
     let comparison = match move result {
@@ -384,7 +387,8 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             if !s.failed_destination() {
                 s.failure = .Some(e.clone())
                 s.save_retry = .None
-                if e == .Busy { s.retry_later(now) } else { s.drop_move() }
+                if e == .Busy || e == .Io { s.retry_later(now) }
+                if e != .Busy { s.drop_move() }
             }
             queued(mut s, w, now)
             // The file changed again during this check, so what the check found is old.
@@ -417,7 +421,8 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
     }
-    s.carry(before)
+    let other = if s.base is .Some(old) { old.bytes != file.bytes } else { true }
+    if other { s.carry(before) }
     if saved { s.doc.mark_saved(s.doc.state()); s.dirty_since = .None }
     // A merge can advance the baseline without changing the editor at all.
     // Undo must not call the previous baseline saved.
@@ -434,14 +439,14 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // A read-only disk sample that sees unchanged bytes cannot clear a Busy save
     // failure (such as a Windows FILE_SHARE_READ lock held by another program).
     // A save that met another version is over too, once that version is in the page and the next save compares with it.
-    let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
+    let was = s.failure.clone()
+    let met = if was is .Some(e) { e is .Conflict(_) } else { false }
     let over = if s.failure == .Some(.ReadOnly) { !s.read_only() } else { (s.failure == .Some(.Busy) || met) && changed_on_disk }
-    if s.saved() || over || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular) {
+    if s.saved() || over || s.failure == .Some(.Missing) || s.failure == .Some(.Occupied) || s.failure == .Some(.NotRegular) {
         s.clear_failure()
         s.moved_unsynced = false
     }
-    if s.saved() { s.read_news(now) }
-    s.keep_word(now)
+    s.keep_word(now,if other { .None } else { was })
     queued(mut s, w, now)
     s.look_again(w)
     if move update is .Some(u) {

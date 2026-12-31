@@ -98,7 +98,7 @@ fn Pane.reader_save(mut p: Pane, mut papers: Vec<Paper>, mut o: Office, jobs: st
         let quitting = o.quitting
         p.closing = false
         o.quitting = false
-        let answer = o.save_problem(p.path,session.reason(.Missing),true)
+        let answer = o.save_problem(p.path,session.reason(.Missing),1)
         if answer == 3 { p.closing = true; o.quitting = quitting; return true }
         o.close_queue.clear()
         if answer == 0 { return true }
@@ -255,15 +255,20 @@ fn Office.close_word(mut o: Office) -> str {
     word
 }
 
-/// Recreate or Retry is 1, Save As is 2, Discard is 3 and only for a missing file, Cancel is 0.
-fn Office.save_problem(mut o: Office, path: str, reason: str, missing: bool) -> u32 needs { Mac } {
-    if !o.headless { return Mac.save_problem(path,reason,if missing { 1 } else { 0 }) }
+/// Kind 0 is a note that could not be saved, 1 a missing file, 2 a message to read before the note closes.
+/// Recreate, Retry or Close is 1, Save As is 2, Discard is 3 and only for a missing file, Cancel is 0.
+fn Office.save_problem(mut o: Office, path: str, reason: str, kind: u32) -> u32 needs { Mac } {
+    if !o.headless { return Mac.save_problem(path,reason,kind) }
     let name = if path != "" { name_of(path) } else { "Untitled" }
+    if kind == 2 {
+        o.headless_close_asked.push("Close \u{201c}${name}\u{201d}? $reason")
+        return if o.close_word() == "close" { 1 } else { 0 }
+    }
     o.headless_close_asked.push("Could not save \u{201c}${name}\u{201d}: $reason")
     match o.close_word() {
         "retry" => 1
         "copy" => 2
-        "discard" => if missing { 3 } else { 0 }
+        "discard" => if kind == 1 { 3 } else { 0 }
         _ => 0
     }
 }

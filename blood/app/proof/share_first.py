@@ -44,6 +44,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(8) as pool:
     case("move-auto", "", ["menu 51"], [*typed, "panel @COPY", MOVE, "reader-idle", "close-asked", seen, *leave],
          (None, long, []), **auto)
     case("share-slip", "", ["menu 51", "private-paste before"], [*TYPED[1:3], SHARE, "reader-idle", share, NOT_SHARED, SHOWN], (BODY, None, [WORDS]), **auto)
+    # A copy that is refused just before does not stop the note itself from going out.
+    case("share-after-copy", "", START, ["panel @NOTE", "menu 74", "close-choice save", SHARE, "notice-idle", share, SHARED, "edited 0"], (WORDS, None, [WORDS]))
     case("share-locked", "", ["menu 44", "review 1", "private-paste before"], [SHARE, "reader-idle", "close-asked", SHARED], (BODY, None, []))
     # A save that does not work shares nothing.
     case("share-changed", "changed", START, ["close-choice save", SHARE, "reader-idle", NOT_SHARED, SHOWN], (THEIRS, None, [WORDS]))

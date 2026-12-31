@@ -80,6 +80,8 @@ pub linear struct Session {
     /// Failed copies and moves and versions beside the note, until the user has read them.
     priv news: Vec<store.Problem> = []
     priv news_until: u64 = 0
+    /// One of them is new, and its time has not begun.
+    priv unread: bool = false
     /// Jobs that hung, that a Save As went past and that have not answered yet.
     priv late: u32 = 0
     /// Autosave is on, so a page may be saved that nobody asked for.

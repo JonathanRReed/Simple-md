@@ -39,7 +39,7 @@ daily_static daily_formulas daily_mdx mdx_writing install_command import_setting
 daily_web night_clip night_desktop night_edit typed_again night_ex night_find night_fonts night_format night_launch
 night_motion panel_reveal night_navigation night_offer night_quick night_screen night_side night_source
 night_spelling night_tabs night_tracks night_vim night_vim_keys volumes split_actions split_tabs
-unsaved_close stream_draft missing_reader only_copy written_back picture_flush typed_while_naming picture_new_note ways_out compare_answers share_first change_marks watch_once unwritten_draft recovered_keep outside_cursor save_meets_change
+unsaved_close stream_draft missing_reader only_copy written_back picture_flush typed_while_naming picture_new_note ways_out compare_answers share_first change_marks watch_once unwritten_draft recovered_keep outside_cursor save_meets_change save_parity
 """.split()
 names.extend(["large_passage", "split_sidebar", "read_actions", "read_style", "source_colors"])
 if sys.platform == "darwin":

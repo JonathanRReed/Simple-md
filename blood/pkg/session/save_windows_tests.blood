@@ -1,0 +1,417 @@
+/// Two windows on one note, on a disk that fails for a while, with programs that rename it, and a crash in
+/// the middle of a save. What must be true is told only from what was typed and asked for.
+namespace session
+
+priv struct Window {
+    /// The first letter of every word typed here.
+    letter: str
+    count: u64 = 0
+    typed: Vec<str> = []
+    /// The words that were on the page at the last save by hand.
+    owed: Vec<str> = []
+    auto: bool = false
+    /// Messages about copies and moves, and when each was first there.
+    heard: Vec<(str, u64)> = []
+}
+
+/// A command ends messages. Those that are still there keep their time.
+fn Window.has_read(mut one: Window, s: Session) {
+    let now = [reason(e) for e in s.news]
+    one.heard = [h.clone() for h in one.heard if now.contains(h.0)]
+}
+
+priv struct Room {
+    now: u64 = 10
+    files: u64 = 0
+    /// Words that somebody asked to save, and words that somebody chose to throw away.
+    asked: Vec<str> = []
+    dropped: Vec<str> = []
+    /// The file was renamed or moved. A window can write the note again under its old name, and then the
+    /// words of the other one stay in the renamed file.
+    split: bool = false
+    /// Words that were in a file once.
+    written: Vec<str> = []
+    /// Second files that a message named.
+    named: Vec<str> = []
+    trouble: bool = false
+    loud: bool = false
+    log: str = ""
+    fault: str = ""
+    detail: str = ""
+}
+
+fn Room.wrong(mut r: Room, fault: str, detail: str) { if r.fault == "" { r.fault = fault.clone(); r.detail = detail.clone() } }
+
+/// All words of both windows in a text.
+priv fn both_words(value: str) -> Vec<str> { let all = tagged(value, 'p'); all.append_move(tagged(value, 'q')); all }
+
+priv fn window_told(s: Session) -> str { "${s.told()}${if s.incoming is .Some(_) { "[question]" } else { "" }}${if s.missing { "[missing]" } else { "" }}" }
+
+priv fn folder(m: std.sync.Shared<std.sync.Mutex<Ram>>) -> str {
+    std.sync.Shared.with_mutex(m) { mut d =>
+        let all = ""
+        for n in d.names { if n.path.starts_with("/a/") { all.push("${n.path} = ${std.text.from_utf8_lossy(d.nodes[n.node].bytes)} ; ") } }
+        all.replace("\n", " ")
+    }
+}
+
+/// What holds after every step, whatever the disk does.
+fn Room.look(mut r: Room, m: std.sync.Shared<std.sync.Mutex<Ram>>, mut one: Window, s: Session) {
+    // Without a command a message stays for eight seconds at least, and the name of a second file stays.
+    let now = [reason(e) for e in s.news]
+    for (value, at) in one.heard {
+        if !now.contains(value) && (r.now < at+8000 || value.contains("simplemd-")) { r.wrong("a message went before anybody could read it", "$value, after ${r.now-at} ms") }
+    }
+    let next: Vec<(str, u64)> = []
+    for value in now {
+        let since = r.now
+        for (old, at) in one.heard { if old == value { since = at } }
+        next.push((value.clone(), since))
+    }
+    one.heard = move next
+    let all = folder(m)
+    let there = both_words(all)
+    for x in there {
+        if !r.asked.contains(x) { r.wrong("a word is in a file and nobody asked to save it", "$x in $all") }
+        if !r.written.contains(x) { r.written.push(x.clone()) }
+    }
+    for x in r.written { if !there.contains(x) && !r.dropped.contains(x) { r.wrong("a word that was saved is in no file", "$x, $all") } }
+    let page = both_words(shows(s))
+    for x in one.typed { if !page.contains(x) && !r.dropped.contains(x) && !(r.split && there.contains(x)) { r.wrong("a typed word left the page", "$x, page [${shows(s)}] told [${window_told(s)}]") } }
+    for e in s.news { if e is .Conflict(p) { if beside(p) { r.named.push(p.clone()) } } }
+    if s.failure is .Some(.Conflict(p)) { if beside(p) { r.named.push(p.clone()) } }
+}
+
+fn Room.ask(mut r: Room, s: Session) { for x in both_words(shows(s)) { if !r.asked.contains(x) { r.asked.push(x.clone()) } } }
+
+/// The oldest job runs on the disk, or with `later` the one behind it.
+priv fn window_work(w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>, later: bool) needs { store.Disk } {
+    while w.jobs.try_recv() is .Ok(job) { queue_up(line, move job) }
+    let .Ok(job) = line.try_recv() else { return }
+    if later {
+        if line.try_recv() is .Ok(next) { queue_up(line, move job); job = move next }
+    }
+    if job.compare { assert w.samples.try_send(inspect(move job)) is .Ok(_) }
+    else { assert w.done.try_send(write(move job)) is .Ok(_) }
+}
+
+priv fn window_read(mut r: Room, one: Window, mut s: Session, w: Workers) {
+    let old = s.path.clone()
+    if one.auto { r.ask(s) }
+    let _ = s.poll(w, r.now, one.auto)
+    if s.checking { let _ = try s.outside(w, r.now, false) }
+    let _ = s.poll(w, r.now, one.auto)
+    // The app notes the new name in the recovery log.
+    if s.path != old { s.record_path() }
+}
+
+priv fn window_save(mut r: Room, mut one: Window, mut s: Session, w: Workers) {
+    if s.failed_destination() || s.incoming is .Some(_) { return }
+    r.ask(s)
+    one.owed = both_words(shows(s))
+    let sent = s.save(w, r.now, if s.missing { s.path.clone() } else { "" })
+    one.has_read(s)
+    if !sent {
+        one.owed.clear()
+        if !s.saved() && window_told(s) == "" && s.state(r.now) != .Slow { r.wrong("Command S does nothing and says nothing", "page [${shows(s)}]") }
+    }
+}
+
+/// The user keeps their own version. What only the other one has is thrown away.
+priv fn window_mine(mut r: Room, mut one: Window, mut s: Session, w: Workers) needs { store.Disk } {
+    let .Some(f) = s.incoming else { return }
+    if s.checking { return }
+    let page = both_words(shows(s))
+    for x in both_words(std.text.from_utf8_lossy(f.bytes)) { if !page.contains(x) { r.dropped.push(x.clone()) } }
+    let chosen = (try s.choose(false, r.now)) is .Ok(_)
+    one.has_read(s)
+    if chosen { if s.incoming is .None { window_save(mut r, mut one, mut s, w) } }
+}
+
+/// One thing happens in one window, or to its file.
+priv fn window_step(mut r: Room, mut one: Window, mut s: Session, w: Workers, line: std.sync.Channel<Write>,
+    m: std.sync.Shared<std.sync.Mutex<Ram>>, b: std.sync.Shared<std.sync.Mutex<Break>>, other: str, k: u64, dice: u64)
+    needs { store.Disk } fails { store.Problem } {
+    r.now += 10
+    let what = ""
+    if k < 14 {
+        // Each window has its own line. Now and then both write in the same one.
+        what = "types"
+        one.count += 1
+        let word = "${one.letter}${one.count}"
+        let page = shows(s)
+        let at = if one.letter == "p" || dice % 9 == 0 { 0u64 } else { page.find("end") ?? page.len() }
+        s.place.selection = text.Selection.caret(at)
+        if dice % 3 == 0 { s.end_step() }
+        let _ = s.insert("$word ", .Other, r.now) catch { _ => fail .Sequence }
+        one.typed.push(word)
+        if one.auto { r.ask(s) }
+    } else if k < 26 { what = "Command S"; window_save(mut r, mut one, mut s, w) }
+    else if k < 46 { what = "answer"; window_work(w, line, m, false); window_read(mut r, one, mut s, w) }
+    else if k < 54 { what = "disk"; window_work(w, line, m, dice % 4 == 0) }
+    else if k < 60 { what = "read"; window_read(mut r, one, mut s, w) }
+    else if k < 66 { what = "look"; let _ = s.check_disk(w) }
+    else if k < 69 { what = "waits"; r.now += [900u64, 5000, 60_000][dice % 3]; window_read(mut r, one, mut s, w) }
+    else if k < 78 {
+        r.files += 1
+        let action: FileAction = if k < 72 { .Save } else if k < 75 { .Duplicate } else { .Move }
+        // A new name, a taken one, the note itself, or the other window's file.
+        let way = dice % 5
+        let path = if way < 2 { "/a/new${r.files}.md" } else if way == 2 { "/a/taken${r.files}.md" } else if way == 3 { s.path.clone() } else { other.clone() }
+        if way == 2 { std.sync.Shared.with_mutex(m) { mut d => d.fresh(path, "other\n") } }
+        what = "${if k < 72 { "Save As" } else if k < 75 { "Duplicate" } else { "Move" }} $path"
+        // The panel asks before it replaces a file, and the app reads that file then.
+        let approved: Option<store.File> = .None
+        if action == .Save && way >= 2 && dice % 2 == 0 {
+            if (try store.open(path)) is .Ok(f) { approved = .Some(move f) }
+        }
+        if approved is .Some(f) {
+            what.push(" replace")
+            let page = both_words(shows(s))
+            for x in both_words(std.text.from_utf8_lossy(f.bytes)) { if !page.contains(x) { r.dropped.push(x.clone()) } }
+        }
+        if action == .Move { r.split = true }
+        let before = r.asked.clone()
+        r.ask(s)
+        if !s.request(w, r.now, Request { path, action, approved: move approved }) { r.asked = move before }
+        one.has_read(s)
+    } else if k < 80 {
+        what = "Stop Waiting"
+        if s.stop_waiting(w) {
+            one.owed.clear()
+            one.has_read(s)
+        }
+    } else if k < 84 { what = "keep mine"; window_mine(mut r, mut one, mut s, w) }
+    else if k < 86 { one.auto = !one.auto; what = "autosave ${one.auto}"; if one.auto { r.ask(s) } }
+    else if k < 90 {
+        let problem: store.Problem = match dice % 5 { 0 => .Io, 1 => .Full, 2 => .ReadOnly, 3 => .Busy, _ => .Io }
+        let start = 1 + (dice / 7) % 9
+        r.trouble = true
+        what = "disk trouble ${reason(problem)} from $start"
+        std.sync.Shared.with_mutex(b) { mut d => d.on = true; d.steps = 0; d.at = start; d.after = dice % 2 == 0; d.forever = (dice / 3) % 2 == 0; d.what = problem.clone() }
+    } else if k < 95 { what = "disk well"; std.sync.Shared.with_mutex(b) { mut d => d.on = false } }
+    else if k < 97 {
+        r.files += 1
+        let (from, to) = (s.path.clone(), "/a/renamed${r.files}.md")
+        what = "renamed to $to"
+        r.split = true
+        std.sync.Shared.with_mutex(m) { mut d => for i in 0..d.names.len() { if d.names[i].path == from { d.names[i].path = to.clone() } } }
+        // The app hears of it now or later.
+        if dice % 2 == 0 && s.tracked() is .Some(id) { window_follow(mut s, m, id); what.push(", followed") }
+    } else { what = "follow"; if s.missing { if s.tracked() is .Some(id) { window_follow(mut s, m, id) } } }
+    r.log.push("${one.letter}: $what | ")
+    if r.loud { r.log.push("\n        page [${shows(s)}] told [${window_told(s)}] saved ${s.saved()} files ${folder(m)}\n    ".replace("end\n","end").replace("top\n\n","top/").replace("\n\nend","/end")) }
+    r.look(m, mut one, s)
+}
+
+/// The file with the note's number has another name now.
+priv fn window_follow(mut s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>, id: store.Identity) {
+    let path = std.sync.Shared.with_mutex(m) { mut d =>
+        let found = ""
+        for n in d.names { if n.node+1 == id.inode && n.path.starts_with("/a/") && !beside(n.path) { found = n.path.clone() } }
+        found
+    }
+    if path != "" && path != s.path { s.follow(path); s.record_path() }
+}
+
+/// Peace: the disk works, answers come, and the app looks at the file.
+priv fn window_rest(mut r: Room, mut one: Window, mut s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>)
+    needs { store.Disk } fails { store.Problem } {
+    for _ in 0u32..12 {
+        r.now += 1000
+        window_work(w, line, m, false)
+        window_read(mut r, one, mut s, w)
+        if r.loud { r.log.push("\n  rest ${one.letter}: page [${shows(s)}] told [${window_told(s)}] saved ${s.saved()} started ${s.started is .Some(_)} alt ${s.alternate is .Some(_)} waiting ${s.requests.len()} path ${s.path} files ${folder(m)}".replace("end\n","end").replace("\n\n","/")) }
+        r.look(m, mut one, s)
+    }
+}
+
+priv fn window_right(mut r: Room, one: Window, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>) {
+    let said = "${one.letter}: path ${s.path} page [${shows(s)}] told [${window_told(s)}] saved ${s.saved()} files ${folder(m)}".replace("\n", "/")
+    // A recovered note without a file is a page that was never saved. The app asks for a name.
+    if window_told(s) != "" || s.base is .None { return }
+    let file = disk_text(m, s.path)
+    if s.path != "" && file is .None { r.wrong("the file is gone and nothing says so", said) }
+    let there = both_words(file ?? "")
+    for x in one.owed { if !there.contains(x) && !r.dropped.contains(x) && !(r.split && both_words(folder(m)).contains(x)) { r.wrong("Command S is not done and nothing says so", "$x, $said") } }
+    if s.saved() && file != .Some(shows(s)) { r.wrong("the app says Saved and the file has another text", said) }
+    if !s.requests.is_empty() || s.moving is .Some(_) { r.wrong("something still waits and nothing says so", said) }
+}
+
+/// The user goes on until everything is saved: answers questions, gives another name, presses Command S.
+priv fn window_finish(mut r: Room, mut one: Window, mut s: Session, w: Workers) needs { store.Disk } {
+    if s.incoming is .Some(_) { window_mine(mut r, mut one, mut s, w); return }
+    if s.failed_destination() || s.path == "" || s.base is .None {
+        r.files += 1
+        r.ask(s)
+        let _ = s.request(w, r.now, Request { path: "/a/last${r.files}.md" })
+        one.has_read(s)
+        return
+    }
+    window_save(mut r, mut one, mut s, w)
+}
+
+/// `length` random steps, perhaps a crash of the first window in the middle of its next job, and then peace.
+priv fn window_walk(seed: u64, length: u64, swaps: bool, crash: bool, loud: bool = false) -> (str, str) fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    let b = std.sync.Shared.new_mutex(Break {})
+    defer std.sync.Shared.release_mutex(move b)
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+    let r = Room { loud }
+    let (p, q) = (Window { letter: "p" }, Window { letter: "q" })
+    let rolls = seed.wrapping_mul(0x9e3779b97f4a7c15).wrapping_add(77)
+    provide { RamDisk(m) } { provide { Broken(b) } {
+        let w1 = Workers.new()
+        defer w1.close()?
+        let w2 = Workers.new()
+        defer w2.close()?
+        let w3 = Workers.new()
+        defer w3.close()?
+        let a = open("/log1", .Some(store.open(NOTE)?), false, w1)?
+        defer a.close()
+        let z = open("/log2", .Some(store.open(NOTE)?), false, w2)?
+        defer z.close()
+        let l1 = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move l1) { move job => job.close() }
+        let l2 = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move l2) { move job => job.close() }
+        let l3 = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move l3) { move job => job.close() }
+        let _ = a.poll(w1, 1, false)
+        let _ = z.poll(w2, 1, false)
+        for _ in 0..length {
+            if r.fault != "" { break }
+            rolls = rolls.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let (who, k, dice) = ((rolls >> 60) % 2, (rolls >> 33) % 100, (rolls >> 42) % 65536)
+            if who == 0 { let other = z.path.clone(); window_step(mut r, mut p, mut a, w1, l1, m, b, other, k, dice)? }
+            else { let other = a.path.clone(); window_step(mut r, mut q, mut z, w2, l2, m, b, other, k, dice)? }
+        }
+        std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+        if crash && r.fault == "" {
+            let t = Truth { at: Past { state: 0, text: "" } }
+            t.logged(mut a, w1)?
+            if t.fault != "" { r.wrong(t.fault, t.detail) }
+            // The computer stops at some step of the job that runs. Nothing after that happens.
+            let at = 1 + (rolls >> 20) % 14
+            std.sync.Shared.with_mutex(b) { mut d => d.on = true; d.steps = 0; d.at = at; d.after = false; d.forever = true; d.what = .Io }
+            window_work(w1, l1, m, false)
+            std.sync.Shared.with_mutex(b) { mut d => d.on = false }
+            r.trouble = true
+            r.log.push("crash at $at | ")
+            let page = shows(a)
+            let n = resume("/log3", store.recover(a.log)?, w3)?
+            defer n.close()
+            // It can bring back words that somebody else had taken out.
+            let back = both_words(shows(n))
+            if shows(n) != page && !(!a.robbed.is_empty() && has_all(back, both_words(page))) { r.wrong("the new start shows another page", "[${shows(n)}] and not [$page]") }
+            p.owed.clear()
+            p.heard.clear()
+            window_peace(mut r, mut p, mut n, w3, l3, mut q, mut z, w2, l2, m)?
+        } else { window_peace(mut r, mut p, mut a, w1, l1, mut q, mut z, w2, l2, m)? }
+        (r.fault.clone(), "${r.detail}\n    ${r.log}")
+    } }
+}
+
+/// The disk is well again. First nobody does anything, then the user goes on until everything is saved and closes.
+priv fn window_peace(mut r: Room, mut p: Window, mut a: Session, wa: Workers, la: std.sync.Channel<Write>,
+    mut q: Window, mut z: Session, w2: Workers, l2: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) needs { store.Disk } fails { store.Problem } {
+    for _ in 0u32..3 {
+        if r.fault != "" { break }
+        let _ = a.check_disk(wa)
+        window_rest(mut r, mut p, mut a, wa, la, m)?
+        let _ = z.check_disk(w2)
+        window_rest(mut r, mut q, mut z, w2, l2, m)?
+    }
+    window_right(mut r, p, a, m)
+    window_right(mut r, q, z, m)
+    r.log.push("rest | ")
+    for _ in 0u32..6 {
+        if r.fault != "" { break }
+        window_finish(mut r, mut p, mut a, wa)
+        window_rest(mut r, mut p, mut a, wa, la, m)?
+        let _ = z.check_disk(w2)
+        window_rest(mut r, mut q, mut z, w2, l2, m)?
+        window_finish(mut r, mut q, mut z, w2)
+        window_rest(mut r, mut q, mut z, w2, l2, m)?
+        let _ = a.check_disk(wa)
+        window_rest(mut r, mut p, mut a, wa, la, m)?
+        window_right(mut r, p, a, m)
+        window_right(mut r, q, z, m)
+    }
+    if r.fault == "" {
+        let said = "p ${a.path} [${shows(a)}] told [${window_told(a)}] saved ${a.saved()}; q ${z.path} [${shows(z)}] told [${window_told(z)}] saved ${z.saved()}; files ${folder(m)}".replace("\n", "/")
+        if window_told(a) != "" || window_told(z) != "" { r.wrong("the disk is well, the user saved six times, and a message stays", said) }
+        if !a.saved() || !z.saved() { r.wrong("the disk is well, the user saved six times, and a page is not saved", said) }
+        if a.path == z.path && shows(a) != shows(z) { r.wrong("two windows on one file show different texts", said) }
+        if !r.trouble { for word in folder(m).split(" ") { if word.contains("/simplemd-") && !r.named.contains(word) { r.wrong("a file stays beside the note and no message named it", "$word, $said") } } }
+        for x in [0u32, 1] {
+            let ready = false
+            for _ in 0u32..30 {
+                r.now += 1000
+                if x == 0 { ready = window_closes(mut a, wa, la, m, mut r, mut p)? } else { ready = window_closes(mut z, w2, l2, m, mut r, mut q)? }
+                if ready { break }
+            }
+            if !ready { r.wrong("the window can't close", said) }
+        }
+    }
+}
+
+priv fn window_closes(mut s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>, mut r: Room, mut one: Window) -> bool
+    needs { store.Disk } fails { store.Problem } {
+    if s.ready_to_close(w, r.now) { return true }
+    window_rest(mut r, mut one, mut s, w, line, m)?
+    w.written.store(s.rev(), .Release)
+    w.durable.store(s.rev(), .Release)
+    s.destination.confirmed = s.destination.sent
+    false
+}
+
+priv fn window_walks(first: u64, count: u64, length: u64, crash: bool) -> bool needs { std.tasks.Tasks, std.sys.Stdio } {
+    let good = true
+    for swaps in [true, false] {
+        let seeds: Vec<u64> = [first+i for i in 0..count]
+        let ends = std.tasks.par_map_dynamic(seeds, 16) { x => try window_walk(x, length, swaps, crash, count == 1) }
+        let seen: Vec<str> = []
+        for i in 0..count {
+            let (fault, detail) = match ends[i] { .Ok(e) => (e.0.clone(), e.1.clone()), .Err(p) => ("stopped: ${reason(p)}", "") }
+            if fault == "" || seen.contains(fault) { continue }
+            seen.push(fault.clone())
+            let (times, short, at) = (0u64, detail, i)
+            for j in 0..count { if ends[j] is .Ok(e) { if e.0 == fault { times += 1; if e.1.len() < short.len() { short = e.1.clone(); at = j } } } }
+            std.sys.Stdio.eprintln("swaps $swaps crash $crash: $fault ($times of $count), seed ${first+at}\n    $short")
+            good = false
+        }
+    }
+    good
+}
+
+@timeout(ms: 300000)
+test "save windows: two windows on one note, a failing disk and renames lose nothing and hide nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let good = window_walks(1000, 3000, 8, false)
+        good = window_walks(10_000, 3000, 30, false) && good
+        assert good
+    }
+}
+
+@timeout(ms: 300000)
+test "save windows: a crash in the middle of a save, and a new start" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let good = window_walks(50_000, 3000, 8, true)
+        good = window_walks(60_000, 2000, 25, true) && good
+        assert good
+    }
+}
+
+/// For a long run: SAVE_SEED and SAVE_WALKS. Without them it does nothing. One walk alone tells every step.
+@timeout(ms: 3000000)
+test "save windows seeds: more of them" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let first = std.num.parse_u64(std.sys.Env.var("SAVE_SEED") ?? "") ?? { return }
+        let count = std.num.parse_u64(std.sys.Env.var("SAVE_WALKS") ?? "") ?? 1000
+        let good = true
+        for length in [5u64, 9, 16, 40] { for crash in [false, true] { good = window_walks(first+length*10_000_000, count, length, crash) && good } }
+        assert good
+    }
+}

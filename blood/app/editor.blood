@@ -291,6 +291,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
 fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,NoticeKind) {
     let (words,kind) = note_notice(s,io,now)
     // A failed copy or move, or a second file, is told next to whatever the note itself has to say.
+    // Command S does not repeat it, so it stands behind that.
     let more = s.news_told()
     if more == "" || words.contains(more) { return (words,kind) }
     if kind == .Quiet || kind == .Clear { (more,.SaveFailed) } else { ("$words  $more",kind) }
@@ -310,7 +311,7 @@ priv fn note_notice(s: session.Session, io: session.Workers, now: u64) -> (str,N
     if s.moved_unsynced { return ("Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify.",.SaveFailed) }
     // Another try can't help on a network drive.
     if s.failure == .Some(.Network) { return (session.reason(.Network),.SaveFailed) }
-    if s.failure is .Some(_) && s.state(now) != .Slow { return ("${s.told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
+    if s.failure is .Some(_) && s.state(now) != .Slow { return ("${s.own_told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
     if s.read_only() { return (session.reason(.ReadOnly),.Routine) }
     if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
     match s.state(now) {
@@ -775,9 +776,9 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.tell(s.told(),.SaveFailed)
                 let rev = s.rev()
                 let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
-                let choice = o.save_problem(dialog_path,s.told(),s.missing)
-                // Only about a copy, a move or a second file. It has been read now, and the note can close.
-                let read = s.failure is .None
+                // Only about a copy, a move or a second file. Once it is read, the note can close.
+                let read = s.failure is .None && !s.missing
+                let choice = o.save_problem(dialog_path,s.told(),if s.missing { 1 } else if read { 2 } else { 0 })
                 s.heard()
                 if read && choice == 1 { p.editor.closing = true; o.quitting = quitting; return 5 }
                 if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
