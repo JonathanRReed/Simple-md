@@ -1,6 +1,8 @@
 """Headless checks. Never open an app or download anything."""
 from pathlib import Path
+import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,6 +25,19 @@ class Inputs(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prepare.verify(archive, expected)
 
+    def test_prepare_failure(self):
+        for error in [prepare.ArchiveError("Checksum mismatch"), subprocess.CalledProcessError(1, ["7zz"]),
+                      subprocess.TimeoutExpired(["curl"], 180), FileNotFoundError()]:
+            with patch.object(prepare, "prepare", side_effect=[{}, error, {}, {}]) as attempt:
+                apps = prepare.prepare_all()
+            self.assertEqual(attempt.call_count, len(lib.APPS))
+            self.assertIn("error", apps["markedit"])
+            self.assertEqual(apps["markedit"]["expected_sha256"], prepare.SOURCES["markedit"][2])
+            if isinstance(error, prepare.ArchiveError):
+                self.assertEqual(apps["markedit"]["error"], "Checksum mismatch")
+            self.assertNotIn("sha256", apps["markedit"])
+            self.assertEqual(apps["vscode"], {})
+
     def test_same_notes(self):
         texts = lib.notes()
         self.assertEqual(len(texts['five'].encode()), 5_000_000)
@@ -35,7 +50,12 @@ class Inputs(unittest.TestCase):
                         path = Path(lib.note(app, kind))
                         self.assertEqual(path.read_bytes(), body.encode())
                         self.assertEqual(lib.env(app)['HOME'], lib.home(app))
+                        self.assertNotIn('SIMPLEMD_BLOOD_HOME', lib.env(app))
+                        self.assertEqual(lib.env(app)['CFFIXED_USER_HOME'], lib.home(app))
                         self.assertTrue(lib.command(app, kind)[0].startswith(lib.bundle(app)))
+                        if app == 'vscode':
+                            settings = Path(d, app, 'profile/d/User/settings.json')
+                            self.assertNotEqual(json.loads(settings.read_text()).get('editor.accessibilitySupport'), 'off')
                     self.assertFalse(path.exists())
 
 

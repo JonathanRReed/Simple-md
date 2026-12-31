@@ -26,6 +26,7 @@ def say(name,ok,r):
 def start(a,*o,tool='measure'):
     c=[RUN+'/'+tool,'--check-files','--word',WORD,'--limit','5','--pids',RUN+'/pids',*o]+(['--no-recents'] if a in NO_RECENTS else [])
     if reader == 'picture' and '--memory' not in o: c.append('--picture')
+    if a == 'ours': c += ['--env', 'SIMPLEMD_BLOOD_HOME='+home(a)+'/blood']  # only this test checks recents
     for k,v in env(a).items(): c+=['--env',f'{k}={v}']
     return subprocess.Popen(c+['--']+command(a,'small'),stdout=subprocess.PIPE,text=True)
 def recent():

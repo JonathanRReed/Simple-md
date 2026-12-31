@@ -1,20 +1,28 @@
 """Dry run of both jobs and the final artifact."""
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from lib import APPS, KINDS
 import report
 import rounds
 
 
-def simulate(machine, dialog=None, missing=None):
+def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None, deadline=None):
     data = dict(commit='abc', machine={'boot': machine}, reader='picture', notes={'small': '123'},
-                apps={a: dict(name=a, version='1', sha256=a, download_bytes=10, installed_bytes=20) for a in APPS},
+                apps={a: dict(name=a, executable=a, version='1', sha256=a, download_bytes=10, installed_bytes=20) for a in APPS},
                 runs=[], left_out={})
 
+    if unavailable:
+        data['apps'][unavailable] = dict(name=unavailable, error='download failed')
+        rounds.select_apps(data)
+
     def measure(app, kind, mode, after):
+        if app == 'obsidian' and failure:
+            raise failure
         if (app, kind) == missing:
             return dict(outcome='no word')
         if app == dialog:
@@ -23,7 +31,7 @@ def simulate(machine, dialog=None, missing=None):
             return dict(outcome='ok', window_ms=10 + (app != 'ours'), word_ms=20)
         return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8)
 
-    rounds.collect(data, APPS, measure, offset=machine)
+    rounds.collect(data, APPS, measure, offset=machine, deadline=deadline)
     return data
 
 
@@ -44,6 +52,39 @@ class Plan(unittest.TestCase):
         self.assertIn('sign-in', a['left_out']['obsidian'])
         self.assertEqual(len([r for r in a['runs'] if r['app'] == 'obsidian']), 1)
         self.assertNotIn('obsidian', report.combine([a,b])['deltas']['small'])
+
+    def test_download_failed_on_one_mac(self):
+        a, b = simulate(1, unavailable='markedit'), simulate(2)
+        self.assertFalse(any(r['app'] == 'markedit' for r in a['runs']))
+        result = report.combine([a,b])
+        self.assertIn('download failed', report.table(result))
+        self.assertNotIn('markedit', result['deltas']['small'])
+        self.assertIn('vscode', result['deltas']['small'])
+
+    def test_launch_failure(self):
+        for error in (subprocess.TimeoutExpired('measure', 130), subprocess.CalledProcessError(-9, 'measure'),
+                      json.JSONDecodeError('empty output', '', 0), OSError()):
+            a, b = simulate(1, failure=error), simulate(2)
+            self.assertIn('obsidian', a['left_out'])
+            result = report.combine([a,b])
+            self.assertNotIn('obsidian', result['deltas']['small'])
+            self.assertIn('vscode', result['deltas']['small'])
+
+    def test_time_limit_keeps_complete_notes(self):
+        with patch.object(rounds.time, 'time', side_effect=[1]*263 + [2]):
+            a = simulate(1, deadline=2)
+        self.assertEqual(len(a['runs']), 263)
+        result = report.combine([a, simulate(2)])
+        self.assertEqual(report.table(result).count('time limit'), 1)
+        self.assertIn('vscode', result['deltas']['small'])
+        self.assertEqual(result['deltas']['mdx'], {})
+
+    def test_reading_method(self):
+        pair = [simulate(1), simulate(2)]
+        self.assertIn('Vision', report.table(report.combine(pair)))
+        for data in pair:
+            data['reader'] = 'accessibility'
+        self.assertIn('accessibility', report.table(report.combine(pair)))
 
     def test_missing_note(self):
         a, b = simulate(1, missing=('markedit', 'mdx')), simulate(2)
@@ -81,6 +122,11 @@ class Plan(unittest.TestCase):
         b['reader'] = 'accessibility'
         with self.assertRaises(ValueError):
             report.combine([a,b])
+        with tempfile.TemporaryDirectory() as dest:
+            self.assertFalse(report.save([a,b], Path(dest)))
+            raw = json.loads(Path(dest, 'results.json').read_text())
+            self.assertEqual(raw['machines'], [a,b])
+            self.assertNotIn('deltas', raw)
         b['reader'] = 'picture'
         b['runs'].pop()
         with self.assertRaises(ValueError):

@@ -9,6 +9,10 @@
 int main(int argc, char **argv) { @autoreleasepool {
     assert(!question(@"Sunflower by the water"));
     assert(question(@"Sign in"));
+    assert(question(@"Accept the Terms of Service"));
+    assert(question(@"I agree to the terms and conditions"));
+    assert(question(@"Review our Terms of Use"));
+    assert(question(@"Accept the EULA"));
     assert(question(@"Sunflower by the water\nAccept the license agreement"));
     assert(question(@"Start 15 Days Trial"));
     assert(question(@"Do you want to load this vault?"));

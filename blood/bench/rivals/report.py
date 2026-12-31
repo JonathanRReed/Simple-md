@@ -13,7 +13,12 @@ STARTUP = {
     'ours': 'SimpleMD Blood opens one local note in its reading view.',
     'markedit': 'MarkEdit opens the Markdown source in its editor.',
     'obsidian': 'Obsidian opens a vault and restores its workspace in reading view.',
-    'vscode': 'VS Code starts its workbench and Markdown preview extension. Updates, telemetry, AI and welcome pages are off.',
+    'vscode': 'VS Code starts its workbench with Markdown preview selected. Updates, telemetry, AI and welcome pages are off.',
+}
+READING = {
+    'picture': 'First word uses the timestamp of the first window image in which Vision reads "Sunflower".',
+    'accessibility': 'First word measures when the app exposes "Sunflower" through accessibility. The text can appear earlier or later.',
+    'unavailable': 'Neither screen capture nor accessibility was available.',
 }
 # Published HTTP Content-Length. No launch or local copy of Typora.
 PUBLISHED = dict(name='Typora', version='1.14.18', download_bytes=15711799,
@@ -46,6 +51,8 @@ def combine(pair):
         if first[key] != second[key]:
             raise ValueError(f'Different {key} on each Mac')
     for app in APPS:
+        if any('error' in data['apps'][app] for data in pair):
+            continue
         for key in ('version', 'source' if app == 'ours' else 'sha256'):
             if first['apps'][app].get(key) != second['apps'][app].get(key):
                 raise ValueError(f'Different {app} {key}')
@@ -77,12 +84,16 @@ def table(result):
         for kind in KINDS:
             for app, stats in data['summary'][kind].items():
                 info = data['apps'][app]
-                row = [n, kind, info['name'], info['version'], *(info[k] for k in SIZES)]
+                row = [n, kind, info['name'], info.get('version', '-'), *(info.get(k, '-') for k in SIZES)]
                 for k in METRICS:
                     row.append('{median:g} [{min:g}, {max:g}]'.format(**stats[k]) if stats else '-')
                 row.append(excluded(data, kind, app))
                 lines.append('\t'.join(map(str, row)))
-    lines.extend(['', f'{ROUNDS} rounds per Mac, median [minimum, maximum].', *STARTUP.values(),
+    lines.extend(['', f'{ROUNDS} rounds per Mac, median [minimum, maximum].',
+                  READING[result['machines'][0]['reader']],
+                  'The timer starts just before process launch. The first word can appear before the preview finishes.',
+                  'SimpleMD Blood uses a ZIP of the release build. The other archive sizes come from publisher downloads.',
+                  *STARTUP.values(),
                   'Obsidian and VS Code read the MDX text with a .md extension.',
                   'Typora 1.14.18 published download size in bytes\t' + str(PUBLISHED['download_bytes']),
                   '', 'Note\tApp minus SimpleMD Blood\tMetric\tMac 1\tMac 2'])
@@ -94,8 +105,13 @@ def table(result):
 
 
 def save(pair, dest):
-    result = combine(pair)
     dest.mkdir(exist_ok=True)
+    try:
+        result = combine(pair)
+    except ValueError as e:
+        # The workflow still uploads the raw data when the two Macs cannot be compared.
+        (dest/'results.json').write_text(json.dumps(dict(machines=pair, error=str(e)), indent=2)+'\n')
+        return False
     (dest/'results.json').write_text(json.dumps(result, indent=2)+'\n')
     (dest/'table.txt').write_text(table(result))
     return any(all(not excluded(data, kind, a) for a in ('ours', other) for data in pair)
