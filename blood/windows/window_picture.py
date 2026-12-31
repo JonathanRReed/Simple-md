@@ -49,7 +49,7 @@ for look in ("light", "dark"):
     root = Path(tempfile.mkdtemp())
     home = root/"home"
     home.mkdir()
-    (home/"config").write_text(f"appearance={look}\nmode=read\nui-motion=off\n")
+    (home/"config").write_text(f"appearance={look}\nui-motion=off\n")
     note = root/"Night ride.md"
     note.write_bytes(NOTE.encode())
     env = dict(os.environ, SIMPLEMD_BLOOD_HOME=str(home), SIMPLEMD_BLOOD_SCALE="1.5")
