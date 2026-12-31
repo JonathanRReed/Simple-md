@@ -57,6 +57,27 @@ class Inputs(unittest.TestCase):
         self.assertTrue(url.endswith('/v0.5.0/SimpleMD-0.5.0-mac-arm64.dmg'))
         self.assertEqual(digest, '879be3601a27fc1e10abe5b250f0587067e4998899ccbd6c4aee741fdca1f8aa')
 
+    def test_left_out(self):
+        with patch.object(subprocess, 'run', side_effect=AssertionError):
+            for app in ('zed', 'marktext'):
+                with self.assertRaises(prepare.ArchiveError):
+                    prepare.prepare(app)
+
+    def test_macdown_settings(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(prepare, 'RUN', d), patch.object(lib, 'RUN', d), \
+                patch.object(subprocess, 'run') as run, patch.object(prepare, 'copy_image'), \
+                patch.object(prepare, 'verify', return_value='0'), patch.dict(os.environ, clear=True), \
+                patch.object(prepare, 'check_bundle', return_value={'identifier': 'app.macdown.macdown3000'}):
+            Path(d, 'macdown.dmg').write_bytes(b'')
+            with self.assertRaises(SystemExit):
+                prepare.prepare('macdown')
+            self.assertFalse(any('defaults' in c.args[0] for c in run.call_args_list))
+            Path(d, 'macdown').rmdir()
+            with patch.object(prepare, 'require_runner'):
+                prepare.prepare('macdown')
+            self.assertEqual(run.call_args.args[0], ['defaults', 'import', 'app.macdown.macdown3000', '-'])
+            self.assertEqual(plistlib.loads(run.call_args.kwargs['input'])['firstVersionInstalled'], '3000.0.9')
+
     def test_image(self):
         with tempfile.TemporaryDirectory() as d, patch.object(prepare, 'require_runner'), \
                 patch.object(subprocess, 'run') as run:

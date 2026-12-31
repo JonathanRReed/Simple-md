@@ -6,7 +6,7 @@ import os
 import plistlib
 import subprocess
 
-from lib import APPS, HERE, PROGRAM, RUN, VIEWS, bundle, require_runner
+from lib import APPS, HERE, MACDOWN, PROGRAM, RUN, VIEWS, bundle, require_runner
 
 SOURCES = {
     'macdown': ('3000.0.9', 'https://github.com/schuyler/macdown3000/releases/download/v3000.0.9/MacDown-3000.0.9.dmg',
@@ -98,6 +98,9 @@ def prepare(app):
     # https://github.com/marktext/marktext/releases/tag/v0.24.0 explicitly identifies unsigned builds.
     if app == 'marktext':
         raise ArchiveError('unsigned Mac build (publisher release notes)')
+    # https://zed.dev/terms 13.1 and 13.2, November 18, 2026: performance information is confidential.
+    if app == 'zed':
+        raise ArchiveError('terms treat performance figures as confidential')
     path = Path(bundle(app))
     dest = Path(RUN, app)
     dest.mkdir()
@@ -116,7 +119,12 @@ def prepare(app):
             subprocess.run(['ditto', '-x', '-k', archive, dest], check=True, timeout=90)
         else:
             copy_image(archive, path)
-    return dict(check_bundle(app, path, version), source=source, archive=archive.name,
+    checked = check_bundle(app, path, version)
+    if app == 'macdown':
+        require_runner()  # This writes the settings of the Mac itself.
+        subprocess.run(['defaults', 'import', checked['identifier'], '-'], input=plistlib.dumps(MACDOWN),
+                       check=True, timeout=30)
+    return dict(checked, source=source, archive=archive.name,
                 sha256=digest, download_bytes=archive.stat().st_size)
 
 

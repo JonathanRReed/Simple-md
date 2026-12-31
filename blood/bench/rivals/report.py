@@ -15,7 +15,6 @@ STARTUP = {
     'vscode-source': 'VS Code opens the same file in its source editor with the same startup settings.',
     'zettlr': 'Zettlr opens its formatted editor with onboarding and update checks off.',
     'marktext': 'MarkText is excluded because the publisher reports an unsigned Mac build.',
-    'zed': 'Zed opens source with updates, telemetry and AI off.',
     'macdown': 'MacDown 3000 opens source beside the preview with Help and updates off.',
     'ours': 'SimpleMD Blood opens one local note in its reading view.',
     'markedit': 'Launch Services opens the note in the MarkEdit source editor.',

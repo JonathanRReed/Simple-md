@@ -22,8 +22,8 @@ Each launch gets a fresh note and profile directory. File caches stay warm betwe
 | SimpleMD Blood, Source | The same copy opens the note at line one in Source. |
 | VS Code, source | The same copy opens its usual editor with the preview association removed. |
 | Zettlr 4.11.1 | The formatted editor. The profile names the current version to skip onboarding and turns off update checks. |
-| Zed 1.33.0 | Source. The file argument skips onboarding. Telemetry, AI and updates are off. |
-| MacDown 3000.0.9 | Source beside the preview. The profile skips first-launch Help and turns off the updater. |
+| Zed 1.33.0 | Not downloaded or measured. [Its terms](https://zed.dev/terms) treat performance figures as confidential. |
+| MacDown 3000.0.9 | Source beside the preview. The hosted Mac holds the settings a first launch would write, so Help stays closed. The updater is off. |
 | MarkText 0.24.0 | Excluded. The [publisher](https://github.com/marktext/marktext/releases/tag/v0.24.0) says the Mac build is unsigned. |
 
 The three notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX. Obsidian and VS Code get the MDX text under a `.md` name. The bytes match across apps. The first word can appear while the rest of the note is still loading.

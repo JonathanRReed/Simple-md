@@ -1,6 +1,6 @@
 """Generated files and command lines for the hosted Mac jobs."""
 from contextlib import contextmanager
-import json, os, plistlib, re, shutil
+import json, os, re, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.environ.get('COMPARE_DIR', '')
@@ -30,6 +30,18 @@ STAND={'text':('text',300,50),'web':('web',300,0),'never':('never',200,0),'dialo
 for k in STAND: SOURCE['standin-'+k]='Standin.app'; PROGRAM['standin-'+k]='standin'
 NO_RECENTS=('standin-nonetypes','standin-web')
 COCOA=['-ApplePersistenceIgnoreState','YES','-NSQuitAlwaysKeepsWindows','NO','-NSRecentDocumentsLimit','0']     # for AppKit's document apps: no old windows
+
+
+# A first launch of MacDown 3000 opens Help and copies the settings of the old MacDown. These are the
+# defaults it then writes, so every launch counts as a later one. The settings service of macOS ignores
+# the profile's home folder, so prepare.py puts them in the hosted Mac's own settings.
+# https://github.com/schuyler/macdown3000/blob/v3000.0.9/MacDown/Code/Preferences/MPPreferences.m#L409-L428
+# https://github.com/schuyler/macdown3000/blob/v3000.0.9/MacDown/Code/Application/MPMainController.m#L28-L40
+MACDOWN = dict(firstVersionInstalled='3000.0.9', MPDidMigrateFromLegacyBundleIdentifier=True,
+               extensionIntraEmphasis=False, extensionTables=True, extensionFencedCode=True,
+               extensionFootnotes=True, editorBaseFontInfo=dict(name='Menlo-Regular', size=14.0),
+               editorStyleName='Tomorrow+', editorHorizontalInset=15.0, editorVerticalInset=30.0,
+               editorLineSpacing=3.0, editorSyncScrolling=True, htmlStyleName='GitHub2', documentZoomLevel=1.0)
 
 
 COPIES = {}
@@ -130,15 +142,6 @@ def command(a,kind,typing=False):
                                           'telemetry': {'diagnostics': False, 'metrics': False}})
         return [p, '--user-data-dir', d, n]
     if a == 'macdown':
-        # First launch also opens Help. Preserve all the defaults that branch sets.
-        # https://github.com/schuyler/macdown3000/blob/v3000.0.9/MacDown/Code/Preferences/MPPreferences.m#L409-L428
-        # https://github.com/schuyler/macdown3000/blob/v3000.0.9/MacDown/Code/Application/MPMainController.m#L28-L40
-        prefs = dict(firstVersionInstalled='3000.0.9', extensionIntraEmphasis=False,
-                     extensionTables=True, extensionFencedCode=True, extensionFootnotes=True,
-                     editorBaseFontInfo=dict(name='Menlo-Regular', size=14.0), editorStyleName='Tomorrow+',
-                     editorHorizontalInset=15.0, editorVerticalInset=30.0, editorLineSpacing=3.0,
-                     editorSyncScrolling=True, htmlStyleName='GitHub2', documentZoomLevel=1.0)
-        write(h+'/Library/Preferences/app.macdown.macdown3000.plist', plistlib.dumps(prefs).decode())
         return [p, n, *COCOA, '-MPDisableUpdater', 'YES']
     if a in ('ours', 'ours-source', 'release'):
         folder = 'simplemd' if a == 'release' else 'simplemd-blood'
