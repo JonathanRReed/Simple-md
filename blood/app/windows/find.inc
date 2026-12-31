@@ -287,6 +287,8 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
         auto &v=i?f.replacement:f.query;
         c->text(20,row,w-option_space(w)-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
     }
-    auto count=std::to_wstring(f.match)+L" of "+std::to_wstring(f.hits.size()/2);
-    c->text(w,top,100,32,f.scan?L"Searching":f.issue.empty()?count:f.issue,c->muted,true);
+    auto status=f.scan ? string("Searching") : !f.issue.empty() ? utf8(f.issue.data(),f.issue.size()) :
+        std::to_string(f.match)+" of "+std::to_string(f.hits.size()/2);
+    // panel_text takes RGB, while Canvas stores a GDI COLORREF.
+    find_status(c,w,top,status.c_str(),RGB(GetBValue(c->muted),GetGValue(c->muted),GetRValue(c->muted)));
 }

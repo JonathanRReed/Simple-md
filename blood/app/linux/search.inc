@@ -156,7 +156,7 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
     }
     char count[40];
     snprintf(count, sizeof count, "%d of %u", c->match, c->hits->len / 2);
-    panel_text(cr,w,top,100,32,c->scan?"Searching":c->issue?c->issue:count,c->muted,1);
+    find_status(cr,w,top,c->scan?"Searching":c->issue?c->issue:count,c->muted);
 }
 static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     GString *v = c->replace ? c->replacement : c->query;
