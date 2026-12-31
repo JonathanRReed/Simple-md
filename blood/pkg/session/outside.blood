@@ -32,12 +32,11 @@ struct Earlier {
     open: Option<bool> = .None
 }
 
-// A longer note keeps no earlier texts. Together they stay below about twice this.
+// Together the earlier texts stay below about twice this. Of a longer note the first and the last stay.
 priv const REMEMBERED: u64 = 2_000_000
 
 /// Keep a text that is no longer in the file. With many, every second one of the older half goes.
 fn Session.remember(mut s: Session, move file: store.File, mine: bool, taken: bool = false, open: Option<bool> = .None) {
-    if file.bytes.len() > REMEMBERED { s.earlier.clear(); return }
     s.earlier.push(Earlier { file: move file, mine, taken, open })
     let size = 0u64
     for e in s.earlier { size += e.file.bytes.len() }
@@ -59,7 +58,7 @@ fn Session.ask(mut s: Session, move file: store.File) {
     if same { return }
     let size = 0u64
     for f in s.asked { size += f.bytes.len() }
-    if move old is .Some(f) { if size+f.bytes.len() <= REMEMBERED { s.asked.push(move f) } }
+    if move old is .Some(f) { if s.asked.is_empty() || size+f.bytes.len() <= REMEMBERED { s.asked.push(move f) } }
 }
 
 /// The question is over. The texts it was about come after the one from before it. Meanwhile one can
@@ -383,7 +382,6 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             if !s.failed_destination() {
                 s.failure = .Some(e.clone())
                 s.save_retry = .None
-                s.aside = false
                 if e == .Busy { s.retry_later(now) } else { s.drop_move() }
             }
             queued(mut s, w, now)
@@ -398,8 +396,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
         s.ask(move file)
-        if s.held { s.owed = .None }
-        s.moving = .None
+        s.drop_move()
         queued(mut s, w, now)
         return .None
     }
@@ -424,7 +421,6 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // Undo must not call the previous baseline saved.
     else if s.base is .Some(old) { if old.bytes != file.bytes { s.doc.mark_saved(std.u64.MAX) } }
     let changed_on_disk = if s.base is .Some(old) { old.bytes != file.bytes || old.id != file.id } else { true }
-    let restored = if s.base is .Some(old) { old.id.writable == 0 && file.id.writable != 0 } else { false }
     // The page had all of it already, so this is a save of the user whose answer got lost.
     let ours = bom is .None && (if s.base is .Some(old) { old.bytes != file.bytes } else { false })
     let old = std.mem.replace(mut s.base, .Some(move file))
@@ -437,16 +433,12 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // failure (such as a Windows FILE_SHARE_READ lock held by another program).
     // A save that met another version is over too, once that version is in the page and the next save compares with it.
     let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
-    let busy_resolved = (s.failure == .Some(.Busy) || met) && changed_on_disk
-    // A second version beside the note stays named until the next save.
-    let kept = s.names_second()
-    // A message about a copy or a move stays long enough to be read.
-    let fresh = s.aside && now < (s.save_retry ?? 0)
-    if !s.failed_destination() && !kept && ((s.saved() && !fresh) || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
-        s.failure = .None
+    let over = if s.failure == .Some(.ReadOnly) { !s.read_only() } else { (s.failure == .Some(.Busy) || met) && changed_on_disk }
+    if s.saved() || over || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular) {
+        s.clear_failure()
         s.moved_unsynced = false
-        s.save_retry = .None
     }
+    if s.saved() { s.read_news(now) }
     s.keep_word(now)
     queued(mut s, w, now)
     s.look_again(w)
@@ -537,9 +529,8 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
     s.rescued = false
     s.behind = .None
     s.owed = .None
-    // No earlier save is repeated for a move that still waits.
-    if std.mem.replace(mut s.moving,.None) is .Some(r) { r.page = .Some(std.u64.MAX); s.moving = .Some(move r) }
     s.failure = .None
+    s.news.clear()
     s.missing = false
     s.destination.blocked = .None
     s.destination.target = ""
@@ -564,7 +555,8 @@ pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.
     let f = store.open(s.path)?
     if f.resolved != base.resolved || f.id.links != 1 { fail .ReadOnly }
     if f.bytes.contains(0) || !std.bytes.is_valid_utf8(f.bytes) { fail .Encoding }
-    let fresh = f.bytes != base.bytes || (f.id.inode != base.id.inode && store.Disk.elsewhere(base))
+    // Held: the page had lost this text already, by an Undo.
+    let fresh = s.held || f.bytes != base.bytes || (f.id.inode != base.id.inode && store.Disk.elsewhere(base))
     s.incoming = .Some(move f)
     let update = s.adopt(true,now)?
     if fresh { s.taken.push(s.doc.state()) }

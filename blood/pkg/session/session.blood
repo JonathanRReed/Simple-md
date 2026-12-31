@@ -20,7 +20,7 @@ pub linear struct Session {
     pub retry_at: u64 = 0
     priv delay: u64 = 100
     priv destination: Destination = Destination {}
-    priv requests: Vec<Request> = []
+    priv requests: Vec<Waiting> = Vec.new_linear<Waiting>()
     priv ticket: u64 = 0
     priv issued: u64 = 0
     priv alternate: Option<u64> = .None
@@ -69,26 +69,24 @@ pub linear struct Session {
     priv dirty_since: Option<u64> = .None
     priv save_retry: Option<u64> = .None
     priv backoff: u64 = 2000
-    /// The page of the last save by hand, until its words are in the file or the user decides otherwise.
-    /// The app saves that page again when nothing is in the way any more. A page the user has touched
-    /// since is not saved. The app then says that the file lacks the words.
+    /// The page of the last save by hand, until it is in the file or the user decides otherwise. The app
+    /// saves that page again when nothing is in the way any more. A page the user has touched since is
+    /// not saved again. The app then says that the file lacks the words.
     priv owed: Option<u64> = .None
     priv again: u32 = 0
-    /// What was in the way of the note itself while a copy is made.
-    priv own: Option<store.Problem> = .None
     /// A move that waits for the save above.
     priv moving: Option<Request> = .None
-    /// Messages about a copy, a move or a version beside the note that something else came after.
-    priv unread: Vec<store.Problem> = []
+    /// Failed copies and moves and versions beside the note, until the user has read them.
+    priv news: Vec<store.Problem> = []
+    priv news_until: u64 = 0
     /// Jobs that hung, that a Save As went past and that have not answered yet.
     priv late: u32 = 0
     /// Autosave is on, so a page may be saved that nobody asked for.
-    priv auto: bool = false
-    /// The last failure was about a copy, a move or a version beside the note. The note itself can still be saved.
-    priv aside: bool = false
+    priv auto: bool = true
     pub missing: bool = false
     pub moved_unsynced: bool = false
     priv started: Option<u64> = .None
+    /// What keeps the page out of its file.
     pub failure: Option<store.Problem> = .None
     pub notice: store.Notice = store.Notice {}
 }
@@ -100,7 +98,8 @@ pub fn Session.saved(s: Session) -> bool { !s.missing && s.doc.is_saved() }
 pub fn Session.end_step(mut s: Session) { s.doc.end_step() }
 
 pub fn Session.close(move s: Session) {
-    let Session { doc, tree, records, .. } = move s
+    let Session { doc, tree, records, requests, .. } = move s
+    Vec.drain_with(move requests) { move r => r.close() }
     std.sync.Sink.close(records)
     std.sync.Sink.release(move records)
     tree.close()
@@ -256,6 +255,7 @@ fn letter(c: text.Content, at: u64) -> u64 {
 /// All commands, input, incoming edits and history pass here before the page sees the new tree.
 pub fn Session.apply(mut s: Session, move action: Action, now: u64) -> Option<Update> fails { text.Refused } {
     if action is .Edit { changes, .. } { for c in changes { if c.text.contains("\0") { fail .Nul } } }
+    s.read_news(now)
     apply_file(mut s, move action, now, .None, .None)?
 }
 

@@ -289,6 +289,14 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
 // Quiet progress states are hidden in the normal editor. Preserve the status
 // text for Vim, without reading "Editing" after every save.
 fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,NoticeKind) {
+    let (words,kind) = note_notice(s,io,now)
+    // A failed copy or move, or a second file, is told next to whatever the note itself has to say.
+    let more = s.news_told()
+    if more == "" || words.contains(more) { return (words,kind) }
+    if kind == .Quiet || kind == .Clear { (more,.SaveFailed) } else { ("$words  $more",kind) }
+}
+
+priv fn note_notice(s: session.Session, io: session.Workers, now: u64) -> (str,NoticeKind) {
     if s.log_error == .Some(.DraftLimit) { return (session.reason(.DraftLimit),.RecoveryFailed) }
     // This one stays as long as the note is open, so it may not hide a missing file or a failed save.
     let bare = s.log_error == .Some(.NotEncrypted)
@@ -302,7 +310,7 @@ fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,Noti
     if s.moved_unsynced { return ("Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify.",.SaveFailed) }
     // Another try can't help on a network drive.
     if s.failure == .Some(.Network) { return (session.reason(.Network),.SaveFailed) }
-    if s.failure is .Some(_) { return ("${s.told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
+    if s.failure is .Some(_) && s.state(now) != .Slow { return ("${s.told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
     if s.read_only() { return (session.reason(.ReadOnly),.Routine) }
     if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
     match s.state(now) {
@@ -754,18 +762,22 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             return 5
         }
         p.editor.conflict_read = false
-        if s.failure is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !s.safe_without_log()) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
+        if s.problem() is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !s.safe_without_log()) || p.editor.marked.at != ui.MAC_NONE || !p.editor.recovery.is_empty() {
             p.closing = false
             let quitting = o.quitting
             o.quitting = false
             p.editor.closing = false
             if s.incoming is .Some(_) {
                 p.editor.commands.push(COMPARE)
-            } else if s.failure is .Some(e) {
+            } else if s.problem() is .Some(e) {
                 p.tell(s.told(),.SaveFailed)
                 let rev = s.rev()
                 let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
                 let choice = o.save_problem(dialog_path,s.told(),s.missing)
+                // Only about a copy, a move or a second file. It has been read now, and the note can close.
+                let read = s.failure is .None
+                s.heard()
+                if read && choice == 1 { p.editor.closing = true; o.quitting = quitting; return 5 }
                 if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
                     io.seal_revision(s,.Some(rev)) catch { err => { p.tell(session.reason(err)); return 50 } }
                     p.closing = true
@@ -909,7 +921,6 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
         if !o.headless { wait = std.num.min(wait,p.check_spelling(s,now)) }
     }
     if !p.editor.commands.is_empty() { return 0 }
-    if !o.settings.prefs.autosave && s.log_error is .None { return wait }
     std.num.min(wait,s.wait_ms(now))
 }
 

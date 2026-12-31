@@ -99,9 +99,14 @@ priv struct Expected {
     saved: str = "initial"
     files: Vec<(str,str)> = []
     blocked: bool = false
-    failed: bool = false
+    /// The last save of the note itself did not come.
+    own: bool = false
+    /// The last copy failed.
+    copy: bool = false
     conflict: bool = false
 }
+
+priv fn Expected.failed(e: Expected) -> bool { e.blocked || e.own || e.copy }
 
 priv fn Expected.put(mut e: Expected, path: str, value: str) {
     for i in 0..e.files.len() {
@@ -112,7 +117,7 @@ priv fn Expected.put(mut e: Expected, path: str, value: str) {
 
 priv fn Expected.check(e: Expected, s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
     assert s.path == e.path && s.text().bytes(0,999) == std.bytes.of_str(e.value)
-    assert s.failed_destination() == e.blocked && (s.failure is .Some(_)) == e.failed
+    assert s.failed_destination() == e.blocked && (s.problem() is .Some(_)) == e.failed()
     assert (s.incoming is .Some(_)) == e.conflict
     assert s.saved() == (e.saved == e.value)
     for f in e.files { assert store.open(f.0)?.bytes == std.bytes.of_str(f.1) }
@@ -157,6 +162,8 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             e.value = "v$i"
             s.place.selection = text.Selection { anchor:0,head:s.text().len() }
             let _ = s.insert(e.value,.Other,i)?
+            // Typing on ends the message about a copy once its time is over. Here that time is nothing.
+            e.copy = false
         } else if op <= 5 {
             let copy = op == 5
             let named = op != 3
@@ -169,7 +176,9 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             assert w.done.send(write(move job)) is .Ok(_)
             std.sync.Shared.with_mutex(m) { mut d => d.full = false }
             if !failed { e.put(path,e.value) }
-            e.failed = e.blocked
+            // What is in the way of the note stays told while a copy is made or another place is tried.
+            e.copy = false
+            if !named { e.own = false }
             pending = .Some(ExpectedWrite { name:path, value:e.value.clone(), failed, copy })
             if failed { counts[11] += 1 }
         } else if op == 6 {
@@ -177,23 +186,23 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             for f in e.files { if f.0 == e.path { e.value = f.1.clone() } }
             e.saved = e.value.clone()
             e.conflict = false
-            e.failed = false
+            e.own = false
+            e.copy = false
             e.blocked = false
         } else if op == 7 {
-            if pending is .Some(_) || e.failed || e.conflict { assert !s.ready_to_close(w,i) }
+            if pending is .Some(_) || e.failed() || e.conflict { assert !s.ready_to_close(w,i) }
             else if e.saved == e.value { assert s.ready_to_close(w,i) }
             else { continue }
         } else if op == 8 {
             let .Some(job) = std.mem.take(mut pending) else { continue }
             assert s.receive(w,true)
             if job.failed {
-                if !job.copy && job.name != e.path { e.blocked = true }
-                e.failed = true
+                if job.copy { e.copy = true } else if job.name != e.path { e.blocked = true } else { e.own = true }
             } else if !job.copy {
                 if e.path != job.name { s.record_path() }
                 e.path = job.name.clone()
                 e.saved = job.value.clone()
-                e.failed = false
+                e.own = false
                 e.blocked = false
                 e.conflict = false
             }
@@ -211,10 +220,11 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
             if !e.conflict {
                 e.saved = value.clone()
                 e.value = value.clone()
-                e.failed = e.blocked
+                e.own = false
+                e.copy = false
             }
         } else if op >= 12 {
-            if e.failed || e.conflict { continue }
+            if e.failed() || e.conflict { continue }
             if op == 12 {
                 let name = "/m$i"
                 store.Disk.publish(e.path,name,.Exclusive)?
@@ -243,7 +253,7 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 let stopped = s.stop_waiting(w)
                 assert w.done.send(write(move job)) is .Ok(_)
                 assert slow && stopped && s.receive(w,true) && s.failure == .Some(.Cancelled)
-                e.failed = true
+                e.own = true
             } else if op == 15 {
                 s.place.selection = text.Selection.caret(s.text().len())
                 let _ = s.insert("a",.Other,i)?
@@ -279,7 +289,7 @@ priv fn sequence(m: std.sync.Shared<std.sync.Mutex<MemoryDisk>>, mut rng: u64, m
                 let _ = s.outside(w,i,true)?
             }
         } else {
-            if i < 30 || e.conflict || e.failed { continue }
+            if i < 30 || e.conflict || e.failed() { continue }
             w.seal_revision(s,.Some(s.rev()))?
             assert (try store.open(s.log)) is .Err(.Missing)
             for f in e.files { assert store.open(f.0)?.bytes == std.bytes.of_str(f.1) }

@@ -431,7 +431,7 @@ test "a save by hand is never dropped without a word" {
                     let .Ok(job) = w.jobs.try_recv() else { assert false; return }
                     w.write_now(move job)
                     assert s.poll(w,4,true)
-                    if way == 4 { assert s.failure == .Some(.Busy) } else { assert s.failure == .Some(.Occupied) && !s.due(4000) }
+                    if way == 4 { assert s.failure == .Some(.Busy) } else { assert s.news == [store.Problem.Occupied] && !s.due(4000) }
                     assert s.due(60_000)
                     let _ = s.poll(w,60_000,true)
                     assert s.receive_now(w) && s.saved() && s.failure is .None && std.sys.Fs.read_text(path)? == "one top\n\nend\n"
@@ -516,7 +516,7 @@ test "two programs that write during one save leave both texts and the name of t
             // The look at the file finds nothing wrong with the note. The message stays all the same.
             assert s.check_disk(w)
             answer(mut s,w,3)?
-            let .Some(problem) = s.failure else { assert false; return }
+            let .Some(problem) = s.problem() else { assert false; return }
             assert s.incoming is .None && s.saved() && s.text().bytes(0,99) == std.bytes.of_str("mine base\ntheirs\n")
             assert reason(problem).contains(other) && s.state(4) == .Failed
             w.finish()

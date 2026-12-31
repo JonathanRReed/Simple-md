@@ -89,6 +89,8 @@ priv layer Sim(m: Shared<std.sync.Mutex<Medium>>): Disk {
     fn read(path: str, _follow: bool, _limit: u64) -> File fails { Problem } {
         Shared.with_mutex(m) { mut s =>
             tick(mut s)?
+            // A swap needs no other name.
+            if path.contains("simplemd-old-") { fail Problem.Missing }
             if path == "/doc" {
                 simulated(s.target, if s.swapped || s.unsupported { 2 } else { 1 })
             } else {
