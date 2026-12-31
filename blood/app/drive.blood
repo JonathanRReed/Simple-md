@@ -1567,7 +1567,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "stack" => {
             let p: view Pane=d.panes[k]
-            return p.stacked() && !p.split.right.is_empty() && p.page.width==p.w && p.split.right[0].width==p.w &&
+            return p.stacked() && !p.split.right.is_empty() && p.page.width==p.w-p.left() && p.split.right[0].width==p.w-p.left() &&
                 p.page.height==std.f32.floor(p.total_room()*n.to_f32()/100.0)-28.0 && p.page.height+28.0+p.split.right[0].height==p.total_room()
         }
         "move-stack" => {
@@ -1580,13 +1580,14 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         }
         "ratio" => {
             let p: view Pane=d.panes[k]
-            return !p.split.right.is_empty() && p.page.width==std.f32.floor(p.w*n.to_f32()/100.0) &&
-                p.page.width+p.split.right[0].width==p.w
+            return !p.split.right.is_empty() && p.page.width==std.f32.floor((p.w-p.left())*n.to_f32()/100.0) &&
+                p.page.width+p.split.right[0].width==p.w-p.left()
         }
         "drag-divider" | "move-split" => {
-            let x=if what=="move-split" { d.panes[k].column() } else { d.panes[k].source_width() }
+            let left=d.panes[k].left()
+            let x=if what=="move-split" { d.panes[k].second_x() } else { left+d.panes[k].source_width() }
             let y=d.panes[k].h/2.0
-            let target=n.to_f32()*d.panes[k].w/100.0
+            let target=left+n.to_f32()*(d.panes[k].w-left)/100.0
             d.event(mut papers,host,event(4,1<<18,x,y),jobs)
             d.event(mut papers,host,event(3,0,target,y),jobs)
             d.event(mut papers,host,event(5,0,target,y),jobs)
@@ -2047,6 +2048,11 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
                 }
             }
             return names==rest
+        }
+        "sidebar-pane" => {
+            let p:view Pane=d.panes[k]
+            for c in p.controls() { if c.selected && c.at.x<p.left() && c.label==rest { return true } }
+            return false
         }
         "selected-control" => {
             for control in d.panes[k].controls() { if control.selected && control.label==rest { return true } }

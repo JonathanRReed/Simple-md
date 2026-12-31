@@ -238,11 +238,12 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         if hot!=p.picker.hot_y { d.panes[k].picker.hot_y=hot; d.panes[k].dirty=true }
     }
     if ev.kind==4 || ev.kind==7 { d.panes[k].task_focus=0 }
-    if ev.kind==4 && d.panes[k].picker.kind==0 && !d.panes[k].split.right.is_empty() {
+    if ev.kind==4 && (d.panes[k].picker.kind==0 || d.panes[k].picker.docked) && !d.panes[k].split.right.is_empty() {
         for right in [false,true] {
             let bounds=d.panes[k].title_bounds(right)
             let (x,y)=(ev.a.to_f32()/16.0,ev.b.to_f32()/16.0)
             if bounds.holds(x,y) && !d.panes[k].on_divider(x,y) {
+                if d.panes[k].picker.docked { d.panes[k].picker.focus=false; Mac.picker(host,0) }
                 d.panes[k].focus_reader(right)
                 return
             }
@@ -340,8 +341,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         let x = ev.a.to_f32()/16.0
         let y = ev.b.to_f32()/16.0
         let edge = d.panes[k].left()
-        let top = d.panes[k].down()
         let tabs=d.panes[k].picker.kind==TAB_LIST
+        let top = if tabs { d.panes[k].top } else { d.panes[k].down() }
         if tabs && d.panes[k].picker.focus && !d.panes[k].resizing_side {
             if ev.kind==7 && ev.a==9 && ev.mods&13==0 {
                 d.panes[k].picker.edge_focus=!d.panes[k].picker.edge_focus
@@ -412,7 +413,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         }
         let pointer = ev.kind<=5
         let inside = if ev.kind==6 { d.panes[k].mouse.0<0.0 } else { pointer && x<edge && y>=top }
-        let dragging = d.panes[k].editor.drag || d.panes[k].editor.resizing || !(d.panes[k].drag is .Nothing)
+        let dragging = d.panes[k].split.dragging || d.panes[k].editor.drag || d.panes[k].editor.resizing || !(d.panes[k].drag is .Nothing)
         if ev.kind==4 {
             d.panes[k].picker.focus = inside && d.panes[k].picker.docked
             d.panes[k].outline.focus = inside && d.panes[k].outline.open
@@ -531,12 +532,12 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         let local = if pointer && (y>=d.panes[k].down() || !(d.panes[k].drag is .Nothing)) { x-if right { edge } else { d.panes[k].left() } } else { x }
         if right {
             d.panes[k].swap_reader()
-            d.panes[k].mouse.0-=edge
+            d.panes[k].mouse.0-=edge-d.panes[k].left()
         }
         d.panes[k].reader_event(mut d.office,papers,ev,local,y,jobs)
         if !right { return }
         d.panes[k].swap_reader()
-        d.panes[k].mouse.0+=edge
+        d.panes[k].mouse.0+=edge-d.panes[k].left()
         let h = d.panes[k].room()
         d.panes[k].page.height = h
         d.open_link_tab(k,host,jobs)
@@ -1360,7 +1361,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             Mac.tab_focus(host,0)
         }
         if tag==TAB_LIST {
-            if d.panes[k].split.id!=0 || !d.panes[k].ready { return }
+            if !d.panes[k].ready { return }
             let hide=d.office.settings.prefs.tab_side && !d.office.settings.prefs.tab_collapsed
             d.office.settings.prefs.tab_side=true
             d.office.settings.prefs.tab_collapsed=hide

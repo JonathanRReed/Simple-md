@@ -598,7 +598,7 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(WRAP,1,if now.wrap { 1 } else { 0 })
     Mac.state(LINE_NUMBERS,1,if now.numbers { 1 } else { 0 })
     Mac.state(SPLIT_READ,if now.reader { 1 } else { 0 },if now.split && !now.stacked { 1 } else { 0 })
-    Mac.state(TAB_LIST,if now.page && !now.split { 1 } else { 0 },if now.tab_list { 1 } else { 0 })
+    Mac.state(TAB_LIST,if now.page { 1 } else { 0 },if now.tab_list { 1 } else { 0 })
     Mac.state(STACK_READ,if now.reader { 1 } else { 0 },if now.stacked { 1 } else { 0 })
     Mac.state(ZEN,if now.reader { 1 } else { 0 },if now.zen { 1 } else { 0 })
     for t in [FOLD,UNFOLD,FOLD_ALL,UNFOLD_ALL] { Mac.state(t,if now.can_fold() { 1 } else { 0 },0) }

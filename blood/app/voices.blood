@@ -67,14 +67,16 @@ fn Pane.publish_voices(mut p: Pane) needs { ui.WindowHost, page.Shaper } {
         let g: view Picker = p.picker
         let r = g.frame(p.w,p.h,p.top)
         let item: view Choice = g.items[g.rows[g.selected]]
+        let label=item.title.clone()
+        if item.pane!="" { label.push(", ${item.pane} pane") }
         let y = r.y+g.head()+(g.selected-g.first(r)).to_f32()*32.0
         focus = std.u64.MAX-1
         nodes.push(ui.engine.A11yNode {
             id: focus, parent: 0, x: r.x+INSET, y, w: r.w-16.0, h: ROW
-            label_at: bytes.len().to_u32(), label_len: item.title.len().to_u32(), value_at: 0, value_len: 0
+            label_at: bytes.len().to_u32(), label_len: label.len().to_u32(), value_at: 0, value_len: 0
             pos_in_set: (g.selected+1).to_u32(), set_size: g.rows.len().to_u32(), role: ui.engine.Role.ListItem.raw(), flags: ui.SELECTED, reserved: 0, pad: 0
         })
-        bytes.push_str(item.title)
+        bytes.push_str(label)
         origin.insert(focus,r)
         ids.push(focus)
     }
@@ -138,8 +140,8 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
     if p.picker.docked || (p.outline.open && p.picker.kind==0) {
         let x = 0.0
         let w = (p.left()-INSET*2.0)*0.5
-        let y = p.down()
         let tabs = p.picker.docked && p.picker.kind==TAB_LIST
+        let y=if tabs { p.top } else { p.down() }
         if !tabs {
             out.push(Control { label:"Files",role:.Button,at:box(x+INSET,y+STEP,w,ROW) })
             out.push(Control { label:"Outline",role:.Button,at:box(x+INSET+w,y+STEP,w,ROW) })
@@ -156,7 +158,8 @@ fn Pane.controls(p: Pane) -> Vec<Control> {
                 let label = if item.folder { "Folder ${item.title}" } else { item.title.clone() }
                 if tabs && item.pinned { label.push(", Pinned") }
                 if tabs && item.edited { label.push(", Edited") }
-                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW),selected:tabs && p.id==item.host })
+                if item.pane!="" { label.push(", ${item.pane} pane") }
+                out.push(Control { label,role:.Button,at:box(INSET,top,w*2.0,ROW),selected:tabs && p.focused_id()==item.host })
                 top+=ROW
             }
             for row in g.folder_rows(r) {

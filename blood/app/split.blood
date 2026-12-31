@@ -7,6 +7,7 @@ struct Split {
     other_edited:bool=false
     web_action: str = ""
     pending: u64 = 0
+    restore_focus: bool = false
     id: u64 = 0
     revision: u64 = 0
     right: Vec<page.Page> = []
@@ -65,14 +66,17 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
         let pending = d.panes[k].split.pending
         if pending != 0 {
             if d.pane_of(pending,0) is .Some(j) {
-                if d.panes[j].checking || d.panes[j].part { continue }
+                if d.panes[j].checking || d.panes[j].part || d.panes[k].checking || d.panes[k].part { continue }
                 if d.panes[j].ready && d.panes[k].selected && d.panes[k].editor.client == 0 {
                     d.panes[k].split.clear()
                     d.panes[k].split.id = pending
+                    d.panes[k].split.focused=d.panes[k].split.restore_focus
+                    d.panes[k].tab_changed=true
                     d.panes[k].outline = Outline {}
                     d.panes[k].fit(papers)
                 }
             }
+            d.panes[k].split.restore_focus=false
             d.panes[k].split.pending = 0
         }
         let id = d.panes[k].split.id
@@ -83,6 +87,7 @@ fn Desk.sync_splits(mut d: Desk, papers: Vec<Paper>) needs { page.Shaper } {
             d.panes[k].editor.client != 0 || !d.panes[k].ready || d.panes[k].outline.open {
             d.panes[k].focus_reader(false)
             d.panes[k].split.clear()
+            d.panes[k].tab_changed=true
             d.panes[k].fit(papers)
             continue
         }
@@ -154,7 +159,7 @@ fn Pane.right_frame(mut p: Pane, papers: Vec<Paper>) needs { page.Shaper } {
     let h = p.second_height()
     let pull = p.split.focused && p.pulls()
     let y = p.mouse.1-p.down()-p.second_y()
-    let x = p.mouse.0-p.second_x()
+    let x = p.mouse.0+p.left()-p.second_x()
     for r in mut p.split.right {
         if r.width != w || r.height != h || r.theme.size != p.theme.size || r.theme.zoom != p.theme.zoom ||
             r.theme.dark != p.theme.dark || r.theme.family != p.theme.family || r.theme.github != p.theme.github {
@@ -175,6 +180,8 @@ fn Pane.swap_reader(mut p: Pane) {
     p.split.right.push(std.mem.replace(mut p.page,move other))
     p.split.routing = !p.split.routing
 }
+
+fn Pane.focused_id(p:Pane) -> u64 { if p.split.focused { p.split.id } else { p.id } }
 
 fn Pane.reader_id(p: Pane) -> u64 { if p.split.routing { p.split.id } else { p.id } }
 
@@ -203,7 +210,7 @@ fn Pane.right_event(mut p: Pane,ev: ui.engine.HostEvent,x: f32,y: f32) -> bool {
     if ev.kind==6 { return if p.split.stacked { p.mouse.1>=p.down()+p.room() } else { p.mouse.0>=p.column() } }
     // Keep the same reader throughout a drag, even across the divider.
     if ev.kind>=3 && ev.kind<=5 && p.drag is .Nothing && y>=p.down() && y<p.down()+p.total_room() {
-        let right = if p.split.stacked { y>=p.down()+p.room() } else { x>=p.column() }
+        let right = if p.split.stacked { y>=p.down()+p.room() } else { x>=p.second_x() }
         if ev.kind==4 { p.focus_reader(right) }
         return right
     }
@@ -217,12 +224,12 @@ fn Stage.right_page(mut s: Stage, r: page.Page, mut photos: Photos, scale: f32, 
     s.page(mut photos,scale,down)
     s.seen = move left
     let edge = if focused { r.theme.link } else { r.theme.rule }
-    let rule = if stacked { box(0.0,down-29.0,r.width,1.0) } else { box(split,down,1.0,r.height) }
+    let rule = if stacked { box(split,down-29.0,r.width,1.0) } else { box(split,down,1.0,r.height) }
     s.quad(plain(rule,all,page.solid(edge,255),0,0.0),true)
 }
 
 fn Pane.on_divider(p: Pane, x: f32, y: f32) -> bool {
-    y>=p.down() && if p.split.stacked { std.f32.abs(y-p.down()-p.second_y()+28.0)<=4.0 } else { std.f32.abs(x-p.column())<=4.0 }
+    y>=p.down() && if p.split.stacked { std.f32.abs(y-p.down()-p.second_y()+28.0)<=4.0 } else { std.f32.abs(x-p.second_x())<=4.0 }
 }
 
 fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent, x: f32, y: f32) -> bool needs { page.Shaper } {
@@ -230,8 +237,8 @@ fn Pane.reader_divider(mut p: Pane, papers: Vec<Paper>, ev: ui.engine.HostEvent,
     let stack=p.split.stacked
     let ratio=if stack { p.split.vertical } else { p.split.ratio }
     // The strip with the lower title sits between the two readers.
-    let pos=if stack { y-p.down()+28.0 } else { x }
-    let length=if stack { p.total_room() } else { p.w }
+    let pos=if stack { y-p.down()+28.0 } else { x-p.left() }
+    let length=if stack { p.total_room() } else { p.w-p.left() }
     if ev.kind==4 {
         p.split.adjust = p.on_divider(x,y) && (ev.mods>>16)&3==0
         if !p.split.adjust { return false }
@@ -260,7 +267,7 @@ fn reader_title(p:Pane) -> str {
 }
 
 fn Pane.title_bounds(p:Pane,right:bool) -> page.Rect {
-    let x=if right { p.second_x() } else { 0.0 }
+    let x=if right { p.second_x() } else { p.left() }
     let y=p.bar_height()-28.0+if right { p.second_y() } else { 0.0 }
     box(x,y,if right { p.w-x } else { p.column() },28.0)
 }

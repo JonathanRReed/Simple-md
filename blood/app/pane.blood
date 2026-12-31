@@ -226,7 +226,7 @@ pub fn Pane.bar_height(p: Pane) -> f32 {
 
 fn Pane.stacked(p: Pane) -> bool { p.split.id!=0 && p.split.stacked && p.editor.client==0 }
 
-fn Pane.second_x(p: Pane) -> f32 { if p.stacked() { 0.0 } else { p.column() } }
+fn Pane.second_x(p: Pane) -> f32 { p.left()+if p.stacked() { 0.0 } else { p.column() } }
 fn Pane.second_y(p: Pane) -> f32 {
     if p.stacked() { std.f32.floor(p.total_room()*p.split.vertical.to_f32()/100.0) } else { 0.0 }
 }
@@ -342,7 +342,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         for right in [false,true] {
             let title=if right { p.split.web_action.clone() } else { p.web.action.clone() }
             if title=="" { continue }
-            let edge=if right || p.split.right.is_empty() || p.stacked() { p.w } else { p.column() }
+            let edge=if right || p.split.right.is_empty() || p.stacked() { p.w } else { p.second_x() }
             let y=down+if right { p.second_y() } else { 0.0 }
             let link=page.solid(p.theme.link,255)
             let wide=p.stage.measure(title,13.0,500,link)+24.0
@@ -464,7 +464,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     p.stage.opacity=if p.picker.docked { p.motion.side.opacity } else { p.motion.panel.opacity }
-    if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
+    if p.picker.kind!=0 { p.picker.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.focused_id()) }
     else if p.motion.exit is .Some(previous) { previous.draw(mut p.stage,p.theme,p.w,p.h,p.top,p.path,p.id) }
     if p.picker.kind==TAB_LIST && p.picker.focus && p.picker.edge_focus {
         p.stage.quad(plain(box(p.left()-2.0,p.top,2.0,p.h-p.top),all,page.solid(p.theme.link,255),0,0.0),true)
