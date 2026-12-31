@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for pos in (len(raw),len(raw)//2):
                 profile=root/f"{count}-{mode}-{pos}"
                 note=profile.with_suffix(".md")
-                note.write_text(raw)
+                note.write_bytes(raw.encode())   # Windows would write longer line ends
                 profile.mkdir()
                 (profile/"config").write_text("autosave=false\n")
                 steps.write_text("\n".join([f"open {note}","size 860 710",f"menu {mode}",
