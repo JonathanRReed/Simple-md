@@ -1435,6 +1435,27 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
+    if std.os.target_os()!=1u8 {
+        // The strip groups pins first and keeps pane order within each group.
+        let at=d.focused_tab(k)
+        let active: view Pane=d.panes[k]
+        let pinned=d.panes[at].pinned
+        out.last_tab=active.split.switched && !active.split.right.is_empty()
+        for i in 0..d.panes.len() {
+            let tab: view Pane=d.panes[i]
+            if tab.host!=active.host { out.other_window=true; continue }
+            if i==at { continue }
+            out.multiple_tabs=true
+            if tab.id==active.previous_tab && tab.turn==active.previous_turn { out.last_tab=true }
+            if !tab.pinned {
+                out.close_others=true
+                if pinned || i>at { out.close_right=true }
+            }
+            if tab.pinned==pinned {
+                if i<at { out.move_left=true } else { out.move_right=true }
+            }
+        }
+    }
     out.web = if d.panes[k].split.focused { d.panes[k].split.web_action!="" } else { d.panes[k].web.action!="" }
     out.zen = d.panes[k].zen
     out.wrap = d.office.settings.prefs.wrap

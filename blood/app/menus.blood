@@ -443,6 +443,13 @@ pub struct MenuState {
     git_compare: bool = false
     closed: bool = false
     pinned: bool = false
+    multiple_tabs: bool = false
+    other_window: bool = false
+    last_tab: bool = false
+    close_others: bool = false
+    close_right: bool = false
+    move_left: bool = false
+    move_right: bool = false
     has_path: bool = false
     writable: bool = false
     saved: bool = false
@@ -469,6 +476,20 @@ pub struct MenuState {
     github: bool = false
     size: u32 = 19
     pub theme: u32 = 9
+}
+
+fn MenuState.tab_enabled(s: MenuState, tag: i32) -> bool {
+    match tag {
+        PREV_TAB | NEXT_TAB | DETACH => s.multiple_tabs
+        FOCUS_TABS => s.multiple_tabs || (s.page && s.tab_list)
+        LAST_TAB => s.last_tab
+        MERGE => s.other_window
+        CLOSE_OTHERS => s.close_others
+        CLOSE_RIGHT => s.close_right
+        MOVE_LEFT => s.move_left
+        MOVE_RIGHT => s.move_right
+        _ => true
+    }
 }
 
 fn MenuState.can_write(s: MenuState) -> bool { s.editing && !s.locked && !s.panel }
@@ -547,6 +568,11 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(SHOW_DELETED, if (now.reader || now.preview || (now.editing && !now.source)) && (now.changed || now.has_removals) { 1 } else { 0 }, if now.show_deleted { 1 } else { 0 })
     Mac.state(GIT_COMPARE, if now.saved && now.reader { 1 } else { 0 }, if now.git_compare { 1 } else { 0 })
     Mac.state(FOLLOW, if now.watch { 1 } else { 0 }, if now.following { 1 } else { 0 })
+    if !mac {
+        for t in [PREV_TAB,NEXT_TAB,DETACH,FOCUS_TABS,LAST_TAB,MERGE,CLOSE_OTHERS,CLOSE_RIGHT,MOVE_LEFT,MOVE_RIGHT] {
+            if first || was.tab_enabled(t)!=now.tab_enabled(t) { Mac.state(t,if now.tab_enabled(t) { 1 } else { 0 },0) }
+        }
+    }
     Mac.state(CLOSE_PIN,if now.pinned { 1 } else { 0 },0)
     Mac.state(PIN, if now.saved { 1 } else { 0 }, if now.pinned { 1 } else { 0 })
     Mac.state(TASKS,if now.reader || now.editing { 1 } else { 0 },0)
