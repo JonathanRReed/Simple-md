@@ -177,7 +177,7 @@ pub fn Tables.forget(mut t: Tables) { t.known.clear() }
 
 fn Theme.cell_x(t: Theme) -> f32 { if t.github { 13.0 } else { 12.0 } }
 fn Theme.cell_y(t: Theme) -> f32 { if t.github { 6.0 } else { 8.0 } }
-/// The most columns that are drawn, and the widest a cell wants to be.
+/// Wider tables keep their tabs and wrap as text instead of dropping cells.
 const MOST_COLUMNS: u32 = 200
 
 fn heading_style(style: Style,t: Theme,level: u32) -> Style {
@@ -196,8 +196,10 @@ fn table_style(s: Style, t: Theme) -> Style {
 priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort: bool, x: f32, y: f32, width: f32, s: Style, key: u64, room: Room, t: Theme, mut tables: Tables, mut maths: Maths) -> f32 needs { Shaper } {
     if columns == 0 || cells.is_empty() { return y }
     let style = table_style(s, t)
-    let mine = columns.to_u64()
-    let many = std.num.min(columns, MOST_COLUMNS).to_u64()
+    if columns > MOST_COLUMNS {
+        return lay_text(mut out, cells[0].from, cells[cells.len()-1].to, x, y, width, style, 0, 0, 0, room, t, mut maths)
+    }
+    let many = columns.to_u64()
     let known = tables.known.len()
     for i in 0..tables.known.len() { if tables.known[i].key == key && tables.known[i].width == width && tables.known[i].columns.len() == many { known = i } }
     if known == tables.known.len() {
@@ -205,7 +207,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
             tables.known.remove(0) catch { NotFound => assert false }
             known -= 1
         }
-        tables.known.push(shape_table(out.shown, cells, mine, many, width, style, key, t))
+        tables.known.push(shape_table(out.shown, cells, many, width, style, key, t))
     }
     let widths = tables.known[known].columns.clone()
     let aligns = tables.known[known].aligns.clone()
@@ -217,7 +219,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
     let at = y
     let i: u64 = 0
     while i < cells.len() {
-        let row_end = std.num.min(i + mine, cells.len())
+        let row_end = std.num.min(i + many, cells.len())
         let head = cells[i].head
         let tall: f32 = 0.0
         let left = x
@@ -280,7 +282,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
             let h = tall + t.cell_y() * 2.0
             let edge = solid(t.rule,OPAQUE)
             if head { out.marks.push(area_mark(plain_mark(x,at,whole,1.0,edge),area)) }
-            if !head && (i/mine) % 2 == 0 {
+            if !head && (i/many) % 2 == 0 {
                 put_below(mut out,marks[0],area_mark(plain_mark(x,at,whole,h,solid(t.table_back,OPAQUE)),area))
             }
             let border = x
@@ -311,7 +313,7 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
         at += tall + t.cell_y() * 2.0
         out.marks.push(area_mark(plain_mark(x, at, whole, 1.0, solid(t.rule, OPAQUE)), area))
         at += 1.0
-        i += mine
+        i += many
     }
     if scrolls { out.areas[area.to_u64() - 1].h = at - y }
     at
@@ -319,12 +321,12 @@ priv fn lay_table(mut out: Laid, columns: u32, cells: [Cell], first: bool, sort:
 
 /// How wide the columns of a table are, as browsers do it: all get what they want when there is room,
 /// else at least their longest word, else the table scrolls.
-priv fn shape_table(shown: Shown, cells: [Cell], columns: u64, many: u64, width: f32, s: Style, key: u64, t: Theme) -> TableShape needs { Shaper } {
+priv fn shape_table(shown: Shown, cells: [Cell], columns: u64, width: f32, s: Style, key: u64, t: Theme) -> TableShape needs { Shaper } {
     let wants: Vec<f32> = []
     let needs_: Vec<f32> = []
     let aligns: Vec<u8> = []
     let rows = cells.len() / columns
-    for c in 0..many {
+    for c in 0..columns {
         aligns.push(cells[c].align)
         // Only the longest cells of a column are measured.
         let best: [u64; 3] = [0, 0, 0]
@@ -358,19 +360,19 @@ priv fn shape_table(shown: Shown, cells: [Cell], columns: u64, many: u64, width:
     }
     let all: f32 = 0.0
     let least: f32 = 0.0
-    for c in 0..many {
+    for c in 0..columns {
         needs_[c] = std.num.min(needs_[c], wants[c])
         all += wants[c]
         least += needs_[c]
     }
     let out: Vec<f32> = []
     if all <= width {
-        for c in 0..many { out.push(wants[c] * width / all) }
+        for c in 0..columns { out.push(wants[c] * width / all) }
     } else if least < width {
         let spare = width - least
         let more = std.num.max(all - least, 1.0)
-        for c in 0..many { out.push(needs_[c] + (wants[c] - needs_[c]) * spare / more) }
-    } else { for c in 0..many { out.push(needs_[c]) } }
+        for c in 0..columns { out.push(needs_[c] + (wants[c] - needs_[c]) * spare / more) }
+    } else { for c in 0..columns { out.push(needs_[c]) } }
     TableShape { key, width, columns: out, aligns }
 }
 
