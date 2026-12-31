@@ -21,12 +21,14 @@ static void post(unsigned kind, int tag, uint64_t host, const char *path) {
     g_async_queue_push(orders, m);
     sm_wake();
 }
+static void open_local(uint64_t host);
 uint32_t sm_take(SmOrder *o, uint8_t *out, size_t cap) {
     Message *m = g_async_queue_try_pop(orders);
     if (!m) return 0;
     if (m->order.kind == UINT32_MAX) {
+        // The portal worker cannot run a GTK dialog. Do it on the main thread.
+        open_local(m->order.host);
         g_free(m);
-        unavailable("Open dialog");
         return 0;
     }
     *o = m->order;

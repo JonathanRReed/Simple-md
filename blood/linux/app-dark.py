@@ -115,3 +115,20 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(.3)
         assert dark_page(), "late read replaced the new choice"
     finally: stop(app)
+
+    # This portal only offers Settings. A session bus alone is not a file chooser.
+    app = start(GSETTINGS_BACKEND="memory")
+    try:
+        wid = subprocess.check_output(["xdotool","search","--sync","--onlyvisible","--all","--pid",str(app.pid),
+                                       "--name","Ferry"],timeout=6).splitlines()[0]
+        subprocess.run(["xdotool","windowfocus",wid,"key","ctrl+o"],check=True,timeout=5)
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline:
+            while GLib.MainContext.default().iteration(False): pass
+            if subprocess.run(["xdotool","search","--onlyvisible","--all","--pid",str(app.pid),"--name","^Open$"],
+                              capture_output=True).returncode==0:
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("GTK Open dialog missing without a portal file chooser")
+    finally: stop(app)

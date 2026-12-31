@@ -108,15 +108,18 @@ void sml_closed(uint64_t host) {
     g_free(c);
     windows[host] = NULL;
 }
-static void unavailable(const char *what) {
+static void show_notice(const char *message) {
     Controls *c = controls(sm_key());
-    g_autofree char *message = g_strdup_printf("%s isn't available on Linux yet", what);
     fprintf(stderr, "%s\n", message);
     if (c) {
         g_free(c->notice);
         c->notice = g_strdup(message);
         sml_refresh(c->host);
     }
+}
+static void unavailable(const char *what) {
+    g_autofree char *message = g_strdup_printf("%s isn't available on Linux yet", what);
+    show_notice(message);
 }
 void sm_zen(uint64_t host, uint32_t enabled) {
     Controls *c = controls(host);

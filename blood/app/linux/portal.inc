@@ -74,12 +74,19 @@ static gpointer choose(gpointer data) {
     g_free(c);
     return NULL;
 }
+static void open_local(uint64_t host) {
+    if (!dialogs()) {
+        show_notice("The file chooser needs a desktop session. Start SimpleMD from your desktop.");
+        return;
+    }
+    g_autofree char *path = choose_file(NULL, NULL, "md mdx markdown mdown mkd txt", false);
+    if (path) post(2, 0, host, path);
+}
 void sm_open_panel(void) {
     uint64_t host = sm_key();
     uint64_t xid = sml_xid(host);
     if (!xid || !getenv("DBUS_SESSION_BUS_ADDRESS")) {
-        g_autofree char *path=choose_file(NULL,NULL,"md mdx markdown mdown mkd txt",false);
-        if (path) post(2,0,host,path);
+        open_local(host);
         return;
     }
     if (!g_atomic_int_compare_and_exchange(&chooser_open, 0, 1)) return;
