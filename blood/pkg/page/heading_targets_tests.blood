@@ -1,0 +1,31 @@
+namespace page
+
+// Each fixture starts with "# Port" immediately above the block in question.
+priv fn grow_heading(mut p: Page, tree: markdown.Tree, mut doc: text.Document) -> markdown.Tree needs { Shaper } fails { text.Refused } {
+    p.change(tree,doc.text(),p.theme.for_writing(),560.0,260.0)
+    while !p.settle(tree,doc.text()) {}
+    let delta=doc.replace(4,4,"xyz")?
+    let (next,changes)=tree.edited(doc.text(),delta)
+    p.edited(next,doc.text(),delta,changes)
+    while !p.settle(next,doc.text()) {}
+    move next
+}
+
+test "Live heading edits keep the header pinned while scrolling the next table" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\n\n| A |\n|---|\n${"| B |\n".repeat(30)}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let next=grow_heading(mut p,tree,mut doc)?
+        defer next.close()
+        p.scroll_by(160.0)
+        while !p.settle(next,doc.text()) {}
+        assert p.pinned_header().is_some()
+    }
+}
