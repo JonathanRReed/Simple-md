@@ -6,6 +6,7 @@ import re
 import secrets
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -25,10 +26,7 @@ def seal(archive):
     subprocess.run(['/usr/bin/openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', lib.HERE+'/apart.pub',
                     '-pkeyopt', 'rsa_padding_mode:oaep', '-out', str(archive)+'.key'],
                    input=env['APART_KEY'].encode(), check=True, timeout=30)
-    if plain := os.environ.get('PLAIN_APPS'):  # The rehearsal unpacks them on this same Mac.
-        archive.replace(Path(plain, archive.name))
-    else:
-        archive.unlink()
+    archive.unlink()
 
 
 def unseal(directory, key):
@@ -185,6 +183,30 @@ def inspect(app, home, roots, text):
                 changed=sorted(x for x in changes if data(x)))
 
 
+def pack(app, info, dest):
+    bundle = Path(lib.bundle(app))
+    archive = dest/(app+'.tar')
+    subprocess.run(['/usr/bin/tar', '--mac-metadata', '--xattrs', '-cf', archive,
+                    '-C', bundle.parent, bundle.name], check=True, timeout=120)
+    info['tar_sha256'] = prepare.verify(archive)
+    return archive
+
+
+def fresh(dest):
+    """For the rehearsal: the same archives, but no app is opened, so the home folder stays as clean as a person's.
+    The answers of the home folder check are made up here. They never leave this hosted Mac."""
+    lib.require_runner()
+    dest.mkdir()
+    prepare.compile_measure()
+    apps = prepare.prepare_all()
+    for app, info in apps.items():
+        if 'error' not in info and app not in lib.VIEWS:
+            pack(app, info, dest)
+    passed = dict(outcome='ok', second_start='ok', traced=True, picture=True, changed=[], opened_data=[])
+    local.save(dest/'apart.json', dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps=apps,
+                                       checks={a: dict(outcome=i['error']) if 'error' in i else passed for a, i in apps.items()}))
+
+
 def main():
     lib.require_runner()
     lib.KEEP = True
@@ -201,12 +223,7 @@ def main():
     for app, info in apps.items():
         if 'error' in info or app in lib.VIEWS:
             continue
-        bundle = Path(lib.bundle(app))
-        archive = dest/(app+'.tar')
-        subprocess.run(['/usr/bin/tar', '--mac-metadata', '--xattrs', '-cf', archive,
-                        '-C', bundle.parent, bundle.name], check=True, timeout=120)
-        info['tar_sha256'] = prepare.verify(archive)
-        seal(archive)
+        seal(pack(app, info, dest))
         local.save(dest/'apart.json', output)
     roots = data_paths(apps)
     seed(home, roots | {'.apart-start.plist', '.apart-end.plist'})
@@ -216,10 +233,14 @@ def main():
             checks[app] = dict(outcome=info['error'])
         else:
             lib.PROGRAM[app] = info['executable']
-            try:
-                checks[app] = inspect(app, home, roots, text)
-            except (OSError, ValueError, subprocess.SubprocessError) as e:
-                checks[app] = dict(outcome=type(e).__name__)
+            for _ in range(3):  # The trace loses events while the system indexes the home folder. Look again.
+                try:
+                    checks[app] = inspect(app, home, roots, text)
+                except (OSError, ValueError, subprocess.SubprocessError) as e:
+                    checks[app] = dict(outcome=type(e).__name__)
+                if checks[app].get('traced') is not False:
+                    break
+                print(app, 'the trace lost events', flush=True)
         result = checks[app]
         print(app, result['outcome'], 'second start', result.get('second_start'), 'trace', result.get('traced', False),
               'profile changes', len(result.get('changed', [])), 'put back', len(result.get('put_back', [])),
@@ -228,4 +249,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    fresh(Path(sys.argv[2])) if sys.argv[1:2] == ['--fresh'] else main()

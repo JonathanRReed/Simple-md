@@ -110,10 +110,16 @@ class Pause(Exception):
 def quiet(deadline):
     if time.monotonic() >= deadline:
         raise Pause('time limit')
-    try:
-        result = subprocess.run([QUIET], stdout=subprocess.DEVNULL, timeout=.14)
-    except (OSError, subprocess.TimeoutExpired):
-        raise Pause('idle check unavailable')
+    for limit in (.14, 2):  # A busy moment gets one longer try.
+        try:
+            result = subprocess.run([QUIET], stdout=subprocess.DEVNULL, timeout=limit)
+            break
+        except OSError:
+            raise Pause('idle check unavailable')
+        except subprocess.TimeoutExpired:
+            pass
+    else:
+        raise Pause('idle check too slow')
     if result.returncode:
         raise Pause('Mac in use, locked or asleep')
 
@@ -313,6 +319,9 @@ def run(directory, shipping, minutes, copies, only=(), previews=False, part='all
         save(result, data)
         for app in data.get('attempted', []):
             homes.withdraw(Path(lib.bundle(app)))
+        # The service behind the recent lists may write once more after the last app is gone.
+        time.sleep(3)
+        kept.restore()
         compare(directory, before)
 
 

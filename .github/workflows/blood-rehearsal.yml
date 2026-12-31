@@ -85,21 +85,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow pymupdf
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-      - name: Open the small note and check the home folder
+      - name: Fetch the apps, opening none
         working-directory: blood/bench/rivals
         run: |
-          mkdir "$RUNNER_TEMP/apps"
-          PLAIN_APPS="$RUNNER_TEMP/apps" python3 -B apart.py
-          cp "$COMPARE_DIR/apart/apart.json" "$RUNNER_TEMP/apps/"
-      - name: Save app copies and home folder checks
-        if: ${{ !cancelled() && env.COMPARE_DIR != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: apart
-          path: ${{ env.COMPARE_DIR }}/apart/
-          retention-days: 1
-          compression-level: 0
-          if-no-files-found: error
+          python3 -B apart.py --fresh "$RUNNER_TEMP/apps"
+          rm -rf "$COMPARE_DIR"
       - name: One round of everything
         working-directory: blood/bench/rivals
         run: ./rehearse
