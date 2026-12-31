@@ -567,6 +567,7 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
             p.dismiss_removal()
             p.editor.others.clear()
             p.editor.source.folds.clear()
+            p.editor.fresh_row = .None
             if tag != EDIT {
                 if tag == LIVE && !p.editor.live && p.editor.client != 0 { p.to_reader(s) }
                 if tag != LIVE && p.editor.live && p.editor.client!=0 { p.to_source() }

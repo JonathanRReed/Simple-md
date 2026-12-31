@@ -46,4 +46,11 @@ for mode in (51,84,59):
 quoted = "> "+empty.replace("\n","\r\n> ")
 cases.append(("leave-quoted", [quoted], ["menu 51",f"writing-select {len(quoted)-2} {len(quoted)-2}",
     "key 13 0",source(quoted.replace("|  |  |","\r\n> ")),"menu 54",source(quoted)]))
+start51 = ["menu 51","type | Day | Departure |","key 13 0","type | --- | --- |","key 13 0"]
+cases += [
+    ("mode-clears-fresh", [""], start51+["menu 84","type |",source(header+"\n| | |  |")]),
+    ("client-pipe", [""], start51+["client-insert |",source(header+"\n|"),"menu 54",source(empty)]),
+    ("client-manual", [""], start51+["client-insert | Friday | 18:00 |",source(filled),"menu 54",source(empty)]),
+    ("ime-pipe", [""], start51+["ime-mark |","ime-commit |",source(header+"\n|"),"menu 54",source(empty)]),
+]
 prove(cases)
