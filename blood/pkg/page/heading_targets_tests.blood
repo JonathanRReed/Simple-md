@@ -29,3 +29,33 @@ test "Live heading edits keep the header pinned while scrolling the next table" 
         assert p.pinned_header().is_some()
     }
 }
+
+test "Live heading edits shift code, table and task command targets" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let targets: Vec<str>=[]
+        for body in ["```js\nhello\n```","| A |\n|---|\n| B |","- [ ] Go"] {
+            let raw="# Port\n\n$body"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let next=grow_heading(mut p,tree,mut doc)?
+            defer next.close()
+            if body.starts_with("`") {
+                let at=p.fence() ?? { assert false; return }
+                targets.push(p.code_at(next,doc.text(),at).trim().clone())
+            } else if body.starts_with("|") {
+                targets.push(p.table_tsv(next,doc.text()))
+            } else {
+                for v in p.voices() {
+                    if v.task is .Some(at) { targets.push(std.text.from_utf8_lossy(doc.text().bytes(at,doc.text().len()))) }
+                }
+            }
+        }
+        assert targets==["hello","A\nB","- [ ] Go"]
+    }
+}
