@@ -30,6 +30,10 @@ fn Pane.over_counts(p: Pane) -> bool {
     p.summary.limited && p.mouse.0+p.left()>=p.w-210.0 && p.mouse.1>=p.h-FOOTER
 }
 
+fn selection_count(n:u64,c:u64) -> str {
+    "$n ${if n==1 { "word" } else { "words" }} · $c ${if c==1 { "character" } else { "characters" }} selected"
+}
+
 fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let label = if p.summary.words == 1 { "1 word" } else { "${p.summary.words} words" }
     let time = "${reading_minutes(p.summary.words)} min"
@@ -37,9 +41,7 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     else {
         label.push(" · ${p.summary.characters} ${if p.summary.characters==1 { "character" } else { "characters" }}")
         if p.count_range.0!=p.count_range.1 && p.selected_count.done {
-            let n=p.selected_count.words
-            let c=p.selected_count.characters
-            label="$n ${if n==1 { "word" } else { "words" }} · $c ${if c==1 { "character" } else { "characters" }} selected / $label"
+            label="${selection_count(p.selected_count.words,p.selected_count.characters)} / $label"
         }
     }
     let n=p.summary.tasks.len()
@@ -51,7 +53,7 @@ fn Pane.draw_info(mut p: Pane) needs { page.Shaper } {
     let other=p.stage.measure_hint(time,ink)+p.stage.measure_hint(tasks,link)
     let room=std.num.max(60.0,p.w-other-72.0)
     if p.stage.measure_hint(label,ink)>room && p.count_range.0!=p.count_range.1 && p.selected_count.done {
-        label="${p.selected_count.words} words · ${p.selected_count.characters} characters selected"
+        label=selection_count(p.selected_count.words,p.selected_count.characters)
     }
     let width = p.stage.measure_hint(label,ink)+other
     let edge = p.w
