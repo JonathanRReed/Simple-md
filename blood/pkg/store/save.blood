@@ -171,17 +171,32 @@ priv fn back(old: str, target: str) -> bool needs { Disk } {
     false
 }
 
-/// Only to a free name. If a newer version took it, the older one stays beside it.
-priv fn put_back(old: str, target: str, tmp: str) needs { Disk } fails { Problem } {
-    if !back(old, target) { fail .Conflict(old.clone()) }
-    Disk.sync(folder(target)) catch { _ => fail .Conflict(tmp.clone()) }
+/// Only to a free name. If a newer version took it, the older one stays beside it, or goes if a page
+/// has its words and nobody wrote into it.
+priv fn put_back(old: str, tmp: str, base: File, data: Vec<u8>, staged: Identity, keep: bool) needs { Disk } fails { Problem } {
+    if !back(old, base.resolved) {
+        let taken = (try Disk.read(base.resolved, false, LIMIT)) is .Ok(_)
+        if keep || !taken || !matches(old, base.bytes, base.id) { fail .Conflict(old.clone()) }
+        Disk.remove_version(old, base.id) catch { _ => fail .Conflict(old.clone()) }
+    }
+    Disk.sync(folder(base.resolved)) catch { _ => fail .Conflict(tmp.clone()) }
+    give_way(tmp, base, data, staged, keep)?
+}
+
+/// The note has the other program's version again. The page still has our text, so the file made for it
+/// can go. Without a page (`keep`), or if that file has changed too, it stays beside the note.
+priv fn give_way(tmp: str, base: File, data: Vec<u8>, staged: Identity, keep: bool) needs { Disk } fails { Problem } {
+    if !keep && matches(tmp, data, staged) {
+        Disk.remove_version(tmp, staged) catch { _ => fail .Conflict(tmp.clone()) }
+        fail .Conflict(base.path.clone())
+    }
     fail .Conflict(tmp.clone())
 }
 
 /// For volumes that can't swap two files, but support exclusive rename. The old version steps aside
 /// under a new name, is checked, and is removed only when the new one is in place. A crash in
 /// between leaves both versions under the names of their siblings.
-priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool) needs { Disk } fails { Problem } {
+priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool, keep: bool) needs { Disk } fails { Problem } {
     let dir = folder(base.resolved)
     let old = child_path(dir, "$ASIDE${Disk.nonce()}")
     Disk.publish(base.resolved, old, .Exclusive) catch { e => {
@@ -194,16 +209,37 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut place
             .Err(_) => fail e
         }
     } }
-    if !matches(old, base.bytes, base.id) { put_back(old, base.resolved, tmp)? }
+    if !matches(old, base.bytes, base.id) { put_back(old, tmp, base, data, staged, keep)? }
     // Fails if someone took the name or the disk is failing.
-    Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => if !matches(base.resolved, data, staged) { put_back(old, base.resolved, tmp)? } }
-    if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged) || !matches(old, base.bytes, base.id) {
+    Disk.publish(tmp, base.resolved, .Exclusive) catch { _ => if !matches(base.resolved, data, staged) { put_back(old, tmp, base, data, staged, keep)? } }
+    let synced = (try Disk.sync(dir)) is .Ok(_)
+    if !synced || !matches(base.resolved, data, staged) || !matches(old, base.bytes, base.id) {
+        if !keep && synced { taken_up(old, base, data, staged, mut placed)? }
         // A virus scanner can hold the new file. That is no change by another program,
         // unless the old one also has something new.
         if (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) && matches(old, base.bytes, base.id) { placed = true; fail .Busy }
+        if !keep { step_back(old, tmp, base, data, staged)? }
         fail .Conflict(old)
     }
-    Disk.remove_version(old,base.id) catch { _ => fail .Conflict(old.clone()) }
+    Disk.remove_version(old,base.id) catch { _ => {
+        if !keep {
+            taken_up(old, base, data, staged, mut placed)?
+            step_back(old, tmp, base, data, staged)?
+        }
+        fail .Conflict(old.clone())
+    } }
+}
+
+/// The old version got words of another program after it had stepped aside. It takes its name back,
+/// unless the new one has got some too.
+priv fn step_back(old: str, tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
+    if !matches(base.resolved, data, staged) { return }
+    Disk.publish(base.resolved, tmp, .Exclusive) catch { _ => return }
+    if !matches(tmp, data, staged) {
+        let _ = back(tmp, base.resolved)
+        return
+    }
+    put_back(old, tmp, base, data, staged, false)?
 }
 
 priv fn norm_win_path(path: str) -> str {
@@ -243,8 +279,23 @@ priv fn matches(path: str, data: Vec<u8>, expected: Identity) -> bool needs { Di
     now.id.mode == expected.mode && same_payload(now,data,expected)
 }
 
+/// Another program wrote into the new file as soon as it had the note's name, or put its own file in
+/// its place. That is a change to a saved text, the same as one that comes a moment later, so nothing
+/// has to be taken back. The old version at `old` goes, if nobody wrote into it.
+priv fn taken_up(old: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool) needs { Disk } fails { Problem } {
+    let .Ok(now) = try Disk.read(base.resolved, false, LIMIT) else { return }
+    let ours = now.id.device == staged.device && now.id.inode == staged.inode
+    if ours && (now.id.mode != staged.mode || now.id.links != staged.links || now.bytes == data) { return }
+    placed = ours
+    if !matches(old, base.bytes, base.id) { return }
+    Disk.remove_version(old, base.id) catch { _ => return }
+    fail .Conflict(base.path.clone())
+}
+
 // After the first swap no unconditional cleanup is safe. Every name may hold a foreign write.
-priv fn rollback(tmp: str, target: str, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
+priv fn rollback(tmp: str, base: File, data: Vec<u8>, staged: Identity, keep: bool) needs { Disk } fails { Problem } {
+    let target = base.resolved
+    let returned = false
     if matches(target, data, staged) {
         Disk.publish(tmp, target, .Swap) catch { _ => fail .Conflict(tmp.clone()) }
         // Only swap back for a different file or payload. A chmod on our
@@ -252,9 +303,10 @@ priv fn rollback(tmp: str, target: str, data: Vec<u8>, staged: Identity) needs {
         let .Ok(aside) = try Disk.read(tmp,false,LIMIT) else { fail .Conflict(tmp.clone()) }
         if !same_payload(aside,data,staged) {
             Disk.publish(tmp, target, .Swap) catch { _ => fail .Conflict(tmp.clone()) }
-        }
+        } else { returned = true }
     }
     Disk.sync(folder(target)) catch { _ => fail .Conflict(tmp.clone()) }
+    if returned { give_way(tmp, base, data, staged, keep)? }
     fail .Conflict(tmp.clone())
 }
 
@@ -286,11 +338,14 @@ pub fn save(base: File, shot: text.Snapshot) -> Notice needs { Disk } fails { Pr
 /// `like` is the encrypted note whose words replace this file.
 pub fn save_unless_stopped(base: File, shot: text.Snapshot, stop: Option<view Stop>, like: str = "") -> Notice needs { Disk } fails { Problem } {
     let placed = false
-    save_placed(base,shot,stop,mut placed,like)?
+    save_placed(base,shot,stop,mut placed,like,true)?
 }
 
-/// `placed` tells that the name has the text, also when it could not be read back.
-pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool, like: str = "") -> Notice needs { Disk } fails { Problem } {
+/// `placed` tells that the name has the text, also when it could not be read back or another program
+/// wrote into it right away. With `keep` nobody has the text open, so after a change by another program
+/// both versions stay. Otherwise a file is left beside the note only if both got new words, and the
+/// `Conflict` names it.
+pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut placed: bool, like: str = "", keep: bool = false) -> Notice needs { Disk } fails { Problem } {
     if base.id.network() || Disk.network(folder(base.resolved)) { fail .Network }
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
@@ -317,7 +372,7 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
-            step_in(tmp, base, data, staged.id, mut placed) catch { e => fail gone(e, dir_lock) }
+            step_in(tmp, base, data, staged.id, mut placed, keep) catch { e => fail gone(e, dir_lock) }
             return notice
         }
         e => {
@@ -328,14 +383,17 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
         }
     }
     if !matches(tmp, base.bytes, base.id) {
-        rollback(tmp, base.resolved, data, staged.id)?
+        rollback(tmp, base, data, staged.id, keep)?
     }
-    if (try Disk.sync(dir)) is .Err(_) || !matches(base.resolved, data, staged.id) ||
-        !matches(tmp, base.bytes, base.id) {
-        rollback(tmp, base.resolved, data, staged.id)?
+    let synced = (try Disk.sync(dir)) is .Ok(_)
+    if !synced || !matches(base.resolved, data, staged.id) || !matches(tmp, base.bytes, base.id) {
+        if !keep && synced { taken_up(tmp, base, data, staged.id, mut placed)? }
+        rollback(tmp, base, data, staged.id, keep)?
     }
     Disk.remove_version(tmp,base.id) catch { _ => {
-        if matches(tmp,base.bytes,base.id) { rollback(tmp,base.resolved,data,staged.id)? }
+        if !keep { taken_up(tmp, base, data, staged.id, mut placed)? }
+        // Words that reached the old version in the last moment belong in the note.
+        if !keep || matches(tmp,base.bytes,base.id) { rollback(tmp,base,data,staged.id,keep)? }
         fail .Conflict(tmp.clone())
     } }
     notice

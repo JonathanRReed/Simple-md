@@ -5,10 +5,23 @@ priv struct Drive {
     /// So many times the note gets the same words again when a save has made its new copy. The
     /// times of the file change then, as on a file server that sets them a moment later.
     settling: u64 = 0
+    /// Another program holds the note open, so no save gets through.
+    locked: bool = false
+    /// Another program adds a line as soon as the new version has the note's name.
+    eager: bool = false
+    /// And one more writes into the old version, which it had open.
+    late: bool = false
     /// The drive gives no answer about the note.
     silent: bool = false
     /// The folder is on a network drive.
     network: bool = false
+}
+
+/// Into the file that is there. `write_text` puts a new one in its place.
+priv fn add_line(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path,.Append)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd,std.bytes.of_str("theirs\n"))?
 }
 
 priv layer Far(state: std.sync.Shared<std.sync.Mutex<Drive>>): store.Disk needs { store.Disk, std.sys.Fs } {
@@ -22,6 +35,7 @@ priv layer Far(state: std.sync.Shared<std.sync.Mutex<Drive>>): store.Disk needs 
     fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
     fn nonce() -> u64 { store.Disk.nonce() }
     fn create(path: str) -> i32 fails { store.Problem } {
+        if (std.sync.Shared.with_mutex(state) { mut d => d.locked }) && path.contains("simplemd-conflict-") { fail .Busy }
         let settling = std.sync.Shared.with_mutex(state) { mut d => let n = d.settling; d.settling = n.saturating_sub(1); n > 0 }
         if settling && path.contains("simplemd-conflict-") {
             let note = "${folder_of_test(path)}/note.md"
@@ -38,7 +52,19 @@ priv layer Far(state: std.sync.Shared<std.sync.Mutex<Drive>>): store.Disk needs 
     fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } { store.Disk.publish(a,b,operation)? }
     fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { store.Disk.remove_version(path,expected)? }
     fn remove(path: str) fails { store.Problem } { store.Disk.remove(path)? }
-    fn sync(dir: str) fails { store.Problem } { store.Disk.sync(dir)? }
+    fn sync(dir: str) fails { store.Problem } {
+        store.Disk.sync(dir)?
+        let eager = std.sync.Shared.with_mutex(state) { mut d => let now = d.eager; d.eager = false; now }
+        let late = std.sync.Shared.with_mutex(state) { mut d => let now = d.late; d.late = false; now }
+        if late {
+            for entry in std.sys.Fs.list(dir) catch { _ => fail .Io } {
+                if entry.name.starts_with("simplemd-") { add_line("$dir/${entry.name}") catch { _ => fail .Io } }
+            }
+        }
+        if eager {
+            add_line("$dir/note.md") catch { _ => fail .Io }
+        }
+    }
     fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
     fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
     fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } {
@@ -348,6 +374,186 @@ test "a save on a network drive is refused and keeps every word" {
             assert std.sys.Fs.read_text(path)? == "base" && std.sys.Fs.list("$root/drive")?.len() == 1
             assert s.save(w,5,"$root/here/note.md") && s.receive_now(w)
             assert std.sys.Fs.read_text("$root/here/note.md")? == "mine base" && std.sys.Fs.read_text(path)? == "base"
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+/// A save by hand ends in the file or in words on the screen, whatever happens on the way to it.
+test "a save by hand is never dropped without a word" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for way in 0u32..13 {
+            let td = std.r#test.TempDir.with_prefix("dropped")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let theirs = "top\n\nend\ntheirs\n"
+            std.sys.write_text(path,"top\n\nend\n")?
+            let state = std.sync.Shared.new_mutex(Drive {})
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Far(state) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log",.Some(store.open(path)?),false,w)?
+                defer s.close()
+                let _ = s.insert("one ",.Other,1)?
+                s.end_step()
+                if way < 2 {
+                    // Command S during a look at the file that ends in a question. The question goes away.
+                    std.sys.write_text(path,"yours\n\nend\n")?
+                    assert s.check_disk(w) && s.save(w,2,"")
+                    answer(mut s,w,3)?
+                    assert s.incoming is .Some(_) && !s.receive_now(w)
+                    if way == 1 { let _ = s.insert("two ",.Other,4)? }
+                    std.sys.write_text(path,"top\n\nend\n")?
+                    assert s.check_disk(w)
+                    answer(mut s,w,5)?
+                    if way == 0 { assert s.receive_now(w) && s.saved() && std.sys.Fs.read_text(path)? == "one top\n\nend\n" }
+                    else { assert !s.receive_now(w) && s.failure is .Some(.Conflict(_)) && std.sys.Fs.read_text(path)? == "top\n\nend\n" }
+                } else if way < 4 {
+                    // Command S while the note is gone, and it comes back.
+                    store.Disk.remove(path)?
+                    assert s.save(w,2,"") && s.receive_now(w) && s.failure == .Some(.Missing)
+                    if way == 3 { let _ = s.insert("two ",.Other,3)? }
+                    std.sys.write_text(path,theirs)?
+                    assert s.check_disk(w)
+                    answer(mut s,w,4)?
+                    if way == 2 { assert s.receive_now(w) && s.saved() && std.sys.Fs.read_text(path)? == "one $theirs" }
+                    else { assert !s.receive_now(w) && s.failure is .Some(.Conflict(_)) && std.sys.Fs.read_text(path)? == theirs }
+                } else if way < 6 {
+                    // A copy is made while the note waits for a program that holds it. Autosave goes on.
+                    std.sync.Shared.with_mutex(state) { mut d => d.locked = true }
+                    assert s.save(w,2,"") && s.receive_now(w) && s.failure == .Some(.Busy)
+                    std.sync.Shared.with_mutex(state) { mut d => d.locked = false }
+                    if way == 5 { std.sys.write_text("$root/copy.md","other")? }
+                    assert s.request(w,3,Request { path: "$root/copy.md", action: .Duplicate })
+                    let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+                    w.write_now(move job)
+                    assert s.poll(w,4,true)
+                    if way == 4 { assert s.failure == .Some(.Busy) } else { assert s.failure == .Some(.Occupied) && !s.due(4000) }
+                    assert s.due(60_000)
+                    let _ = s.poll(w,60_000,true)
+                    assert s.receive_now(w) && s.saved() && s.failure is .None && std.sys.Fs.read_text(path)? == "one top\n\nend\n"
+                } else if way < 8 {
+                    // The user went on typing, saw the message and undid it all. The file has that text already.
+                    std.sys.write_text(path,theirs)?
+                    assert s.save(w,2,"") && s.receive_now(w)
+                    std.sys.write_text(path,"top\n\nend\n")?
+                    let _ = s.insert("two ",.Other,3)?
+                    assert s.check_disk(w)
+                    answer(mut s,w,4)?
+                    assert s.failure is .Some(.Conflict(_))
+                    let _ = s.apply(.Undo,5)?
+                    if way == 6 { let _ = s.apply(.Undo,6)? }
+                    if way == 6 {
+                        assert s.saved()
+                        let _ = s.poll(w,60_000,false)
+                        answer(mut s,w,60_001)?
+                        assert s.failure is .None && s.state(60_002) == .Saved
+                    } else { assert !s.saved() && s.failure is .Some(.Conflict(_)) }
+                    assert !s.receive_now(w) && std.sys.Fs.read_text(path)? == "top\n\nend\n"
+                } else if way < 11 {
+                    // Move of a note with unsaved words, whose save meets another version.
+                    std.sys.write_text(path,theirs)?
+                    assert s.request(w,2,Request { path: "$root/moved.md", action: .Move }) && s.receive_now(w)
+                    assert s.failure is .Some(.Conflict(_))
+                    if way == 9 { let _ = s.insert("two ",.Other,3)? }
+                    if way == 10 { assert s.check_disk(w) && s.stop_waiting(w) } else { assert s.check_disk(w) }
+                    answer(mut s,w,4)?
+                    while s.receive_now(w) {}
+                    let there: Option<str> = try std.sys.Fs.read_text("$root/moved.md")
+                    if way == 8 { assert s.saved() && s.path == "$root/moved.md" && there is .Some(_) && std.sys.Fs.read_text("$root/moved.md")? == "one $theirs" }
+                    else { assert !s.saved() && there is .None && std.sys.Fs.read_text(path)? == theirs }
+                    if way == 9 { assert s.failure is .Some(.Conflict(_)) }
+                } else {
+                    // A second Command S while the first one is on its way. Way 12 stops waiting for both.
+                    assert s.save(w,2,"")
+                    let _ = s.insert("two ",.Other,3)?
+                    assert s.save(w,4,"")
+                    let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+                    w.write_now(move job)
+                    if way == 12 { assert s.stop_waiting(w) }
+                    assert s.receive(w,true)
+                    if way == 11 {
+                        std.sys.write_text(path,"one $theirs")?
+                        assert s.receive_now(w) && s.failure is .Some(.Conflict(_)) && s.check_disk(w)
+                        answer(mut s,w,5)?
+                        assert s.receive_now(w) && s.saved() && std.sys.Fs.read_text(path)?.contains("two") && std.sys.Fs.read_text(path)?.contains("theirs")
+                    } else { assert !s.receive_now(w) && !s.saved() && std.sys.Fs.read_text(path)? == "one top\n\nend\n" }
+                }
+                w.finish()
+                w.drain()?
+            }
+        }
+    }
+}
+
+/// One writes into the old version, one into the new version. The words of both are kept, and nothing
+/// says it is fine as long as one of them is only in the second file.
+test "two programs that write during one save leave both texts and the name of the second file" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("late")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/here/note.md"
+        std.sys.Fs.make_dir_all("$root/here")?
+        std.sys.write_text(path,"base\n")?
+        let state = std.sync.Shared.new_mutex(Drive {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Far(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            std.sync.Shared.with_mutex(state) { mut d => d.eager = true; d.late = true }
+            assert s.save(w,2,"") && s.receive_now(w)
+            let other = ""
+            for entry in std.sys.Fs.list("$root/here")? { if entry.name != "note.md" { assert other == ""; other = entry.name.clone() } }
+            assert other != "" && std.sys.Fs.read_text("$root/here/$other")? == "base\ntheirs\n"
+            assert std.sys.Fs.read_text(path)? == "mine base\ntheirs\n"
+            // The look at the file finds nothing wrong with the note. The message stays all the same.
+            assert s.check_disk(w)
+            answer(mut s,w,3)?
+            let .Some(problem) = s.failure else { assert false; return }
+            assert s.incoming is .None && s.saved() && s.text().bytes(0,99) == std.bytes.of_str("mine base\ntheirs\n")
+            assert reason(problem).contains(other) && s.state(4) == .Failed
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+/// The other program writes in the moment between the arrival of the new version and the last look at
+/// it. Both texts are in the file, so there is no question and no second file beside the note.
+test "a line that lands right after a save needs no question" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("eager")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/here/note.md"
+        std.sys.Fs.make_dir_all("$root/here")?
+        std.sys.write_text(path,"base\n")?
+        let state = std.sync.Shared.new_mutex(Drive {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Far(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("mine ",.Typing,1)?
+            std.sync.Shared.with_mutex(state) { mut d => d.eager = true }
+            assert s.save(w,2,"") && s.receive_now(w) && s.failure is .Some(.Conflict(_))
+            assert std.sys.Fs.list("$root/here")?.len() == 1
+            assert s.check_disk(w)
+            answer(mut s,w,3)?
+            while s.receive_now(w) {}
+            assert s.saved() && s.incoming is .None && s.failure is .None
+            assert std.sys.Fs.read_text(path)? == "mine base\ntheirs\n" && s.text().bytes(0,99) == std.bytes.of_str("mine base\ntheirs\n")
+            // Undo asks before it takes the other program's line out of the file.
+            let _ = s.apply(.Undo,4)?
+            assert !s.saved() && !s.due(600_000)
             w.finish()
             w.drain()?
         }

@@ -185,8 +185,15 @@ test "a disk check that answers after Save As cannot bring the old file back" {
 
 fn Session.receive_now(mut s: Session, w: Workers) -> bool needs { store.Disk } {
     let .Ok(job) = w.jobs.try_recv() else { return false }
-    let _ = w.done.send(write(move job))
+    w.write_now(move job)
     s.receive(w,true)
+}
+
+/// As the file worker does it: on Linux it also keeps the saved file open to know it again.
+fn Workers.write_now(w: Workers, move job: Write) needs { store.Disk } {
+    let receipt = write(move job)
+    if receipt.error is .None && receipt.duplicate == "" { if receipt.base is .Some(f) { w.track_file(f) } }
+    let _ = w.done.send(move receipt)
 }
 
 // Recheck of the five saving fixes. "recheck fault" tests fail until the product is fixed.

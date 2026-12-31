@@ -69,11 +69,17 @@ pub linear struct Session {
     priv dirty_since: Option<u64> = .None
     priv save_retry: Option<u64> = .None
     priv backoff: u64 = 2000
-    // The page as it was at a save by hand that met another program and did not reach the file yet,
-    // and how often that save was repeated by itself. Autosave comes back without this.
-    priv by_hand: bool = false
+    /// The page of the last save by hand, until its words are in the file or the user decides otherwise.
+    /// The app saves that page again when nothing is in the way any more. A page the user has touched
+    /// since is not saved. The app then says that the file lacks the words.
     priv owed: Option<u64> = .None
     priv again: u32 = 0
+    /// What was in the way of the note itself while a copy is made.
+    priv own: Option<store.Problem> = .None
+    /// A move that waits for the save above.
+    priv moving: str = ""
+    /// The last failure was about a copy, a move or a version beside the note. The note itself can still be saved.
+    priv aside: bool = false
     pub missing: bool = false
     pub moved_unsynced: bool = false
     priv started: Option<u64> = .None

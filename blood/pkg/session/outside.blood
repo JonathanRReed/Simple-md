@@ -393,6 +393,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     if conflict {
         s.ask(move file)
         if s.held { s.owed = .None }
+        s.moving = ""
         queued(mut s, w, now)
         return .None
     }
@@ -411,6 +412,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
     }
+    if same_page { s.owed = .Some(s.doc.state()) }
     if saved { s.doc.mark_saved(s.doc.state()); s.dirty_since = .None }
     // A merge can advance the baseline without changing the editor at all.
     // Undo must not call the previous baseline saved.
@@ -430,23 +432,14 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     // A save that met another version is over too, once that version is in the page and the next save compares with it.
     let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
     let busy_resolved = (s.failure == .Some(.Busy) || met) && changed_on_disk
-    if !s.failed_destination() && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
+    // A second version beside the note stays named until the next save.
+    let kept = if s.failure is .Some(.Conflict(p)) { beside(p) } else { false }
+    if !s.failed_destination() && !kept && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
         s.moved_unsynced = false
         s.save_retry = .None
     }
-    if s.saved() { s.owed = .None }
-    if s.owed is .Some(_) && s.failure is .None {
-        // The page has both texts, but the file still lacks the words that save was for.
-        if same_page && s.again < 3 {
-            s.again += 1
-            let _ = try s.requests.insert(0, Request { path: "" })
-        } else {
-            // The user went on, or the file keeps changing. They have to know, and decide.
-            s.failure = .Some(.Conflict(s.path.clone()))
-            s.retry_later(now)
-        }
-    }
+    s.keep_word(same_page,now)
     queued(mut s, w, now)
     s.look_again(w)
     move update
@@ -534,7 +527,7 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
     s.held = false
     s.rescued = false
     s.behind = .None
-    s.owed = .None
+    s.forget()
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None

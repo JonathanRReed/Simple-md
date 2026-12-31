@@ -57,7 +57,7 @@ pub fn Session.due(s: Session, now: u64) -> bool {
 
 priv fn Session.deadline(s: Session, now: u64) -> u64 {
     // The text is in its file. Only a look at a busy file can still be open.
-    if s.saved() { return if s.failure == .Some(.Busy) { s.save_retry ?? std.u64.MAX } else { std.u64.MAX } }
+    if s.saved() { return if !s.aside && (s.failure == .Some(.Busy) || s.failure is .Some(.Conflict(_))) { s.save_retry ?? std.u64.MAX } else { std.u64.MAX } }
     if s.base is .None || !s.allowed || s.missing || s.held { return std.u64.MAX }
     if s.state(now) == .Failed { return s.save_retry ?? std.u64.MAX }
     if s.state(now) != .Editing { return std.u64.MAX }
@@ -150,20 +150,49 @@ pub fn Session.stop_waiting(mut s: Session,w: Workers) -> bool {
     if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None && !s.checking) { return false }
     std.sync.Shared.with_mutex(w.stop) { mut last => last = s.issued }
     s.requests.clear()
-    s.owed = .None
+    s.forget()
     true
 }
 
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
-    s.by_hand = true
-    s.again = 0
-    s.request(w,now,Request { path: path.clone() })
+    let sent = s.request(w,now,Request { path: path.clone() })
+    if sent && path.is_empty() && !s.saved() {
+        s.owed = .Some(s.doc.state())
+        s.again = 0
+    }
+    sent
 }
 
-/// Autosave, and the last save of a note that closes.
+/// Autosave, and the last save of a note that closes. Nobody is told when it meets a change. It comes again.
 fn Session.autosave(mut s: Session, w: Workers, now: u64) -> bool {
-    s.by_hand = false
     s.request(w,now,Request { path: "" })
+}
+
+fn Session.save_waits(s: Session) -> bool {
+    for request in s.requests { if request.path.is_empty() { return true } }
+    false
+}
+
+fn Session.forget(mut s: Session) {
+    s.owed = .None
+    s.moving = ""
+}
+
+/// Every look at the file ends here. A save by hand whose words are still not in the file starts
+/// again for the same page, or the app says so. It never stays quiet.
+fn Session.keep_word(mut s: Session, same_page: bool, now: u64) {
+    if s.saved() { s.forget() }
+    if s.owed is .None || s.failure is .Some(_) || s.incoming is .Some(_) { return }
+    if s.save_waits() { return }
+    if same_page && s.again < 3 {
+        s.again += 1
+        let _ = try s.requests.insert(0, Request { path: "" })
+        if s.moving != "" { s.requests.push(Request { path: std.mem.replace(mut s.moving,""), action: .Move }) }
+    } else {
+        s.moving = ""
+        s.failure = .Some(.Conflict(s.path.clone()))
+        s.retry_later(now)
+    }
 }
 
 pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Request) -> bool {
@@ -213,6 +242,7 @@ pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Reque
     else { s.ticket = s.issued; s.started = .Some(now) }
     if action == .Save { s.dirty_since = .None }
     s.save_retry = .None
+    s.own = if action == .Duplicate { s.failure.clone() } else { .None }
     s.failure = s.destination.blocked.clone()
     true
 }
@@ -330,7 +360,10 @@ fn write(move job: Write) -> Receipt needs { store.Disk } {
                 let text: Vec<u8> = []
                 shot.text().read_file() { part => text.push_bytes(part) }
                 replaced = .Some(old.clone())
-                base = .Some(store.File { path: old.path.clone(), resolved: old.resolved.clone(), id: old.id.clone(), bytes: move text, same_name: old.same_name })
+                // It is this file from now on, also while the old one still lies beside it.
+                let id = old.id.clone()
+                if e is .Conflict(_) { if (try store.open(old.path)) is .Ok(now) { if now.resolved == old.resolved { id = now.id.clone() } } }
+                base = .Some(store.File { path: old.path.clone(), resolved: old.resolved.clone(), id: move id, bytes: move text, same_name: old.same_name })
             }
             error = .Some(move e)
         }
@@ -407,13 +440,14 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     if move prior is .Some(f) { if f.path == target { s.remember(move f, true) } }
     s.base = move base
     s.started = .None
+    let own = std.mem.replace(mut s.own,.None)
     s.failure = move error
-    if action == .Duplicate {
-        // A copy beside the note says nothing about the note. That one still waits for its save.
-        if s.failure is .None && s.owed is .Some(_) { s.failure = .Some(.Conflict(s.path.clone())) }
-    } else {
-        let met = if s.failure is .Some(e) { e == .Busy || e is .Conflict(_) } else { false }
-        s.owed = if met && !named && !reached && s.by_hand { .Some(state) } else { .None }
+    let kept = if s.failure is .Some(.Conflict(p)) { beside(p) } else { false }
+    s.aside = (action != .Save || kept) && s.failure is .Some(_) && !moved_unsynced
+    if reached && s.failure is .Some(_) { s.forget() }
+    // A copy beside the note says nothing about the note. That one still waits for its save.
+    if action == .Duplicate && s.failure is .None && s.owed is .Some(_) {
+        if move own is .Some(before) { s.failure = .Some(before.clone()); s.retry_later(started) }
     }
     if moved_unsynced {
         s.path = if s.base is .Some(f) { f.path.clone() } else { target }
@@ -425,6 +459,8 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
         s.duplicate = duplicate
     } else if s.failure is .None {
         s.doc.mark_saved(state)
+        // A save asked for during this one still has to come.
+        if !s.save_waits() { s.forget() }
         s.missing = false
         s.moved_unsynced = false
         s.allowed = true
@@ -453,11 +489,25 @@ fn queued(mut s: Session, w: Workers, started: u64) {
     while !s.requests.is_empty() {
         let request = std.mem.replace(mut s.requests[0],Request { path: "" })
         s.requests.drop_front(1)
+        // The save before this move met another version. Both come again after a look at the file.
+        if request.action == .Move && s.owed is .Some(_) && !s.saved() && (s.failure == .Some(.Busy) || s.failure is .Some(.Conflict(_))) {
+            s.moving = request.path.clone()
+            continue
+        }
         if s.request(w, started, move request) { break }
     }
 }
 
 pub const NO_COPY: str = "Windows could not encrypt a recovery copy of this note, so there is none. Save your changes now."
+
+/// A version that a save had to leave beside the note, see store.save_placed.
+fn beside(path: str) -> bool { file_name(path).starts_with("simplemd-") }
+
+priv fn file_name(path: str) -> str {
+    let from = path.len()
+    while from > 0 && path.byte(from-1) != '/' && path.byte(from-1) != '\\' { from -= 1 }
+    path[from..path.len()].clone()
+}
 
 pub fn reason(p: store.Problem) -> str {
     match p {
@@ -472,7 +522,7 @@ pub fn reason(p: store.Problem) -> str {
         .Corrupt => "The recovery draft is damaged. The original draft is still on disk."
         .Missing => "The file was moved or deleted. Use Save As."
         .Occupied => "That name is taken. Choose another name."
-        .Conflict(_) => "The file changed during saving. Compare versions or use Save As."
+        .Conflict(p) => if beside(p) { "Two programs changed the note at once. A second version is beside it: ${file_name(p)}" } else { "The file changed during saving. Compare versions or use Save As." }
         .TooLarge => "The file is too large to save. Copy your edits."
         .Encoding => "This file is not UTF-8 text. Open a UTF-8 copy."
         .Busy => "The file is busy. Try again."
@@ -549,6 +599,8 @@ pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> boo
     if changed && !s.failed_destination() && (s.failure == .Some(.Full) || s.failure == .Some(.Io) || s.failure == .Some(.Busy)) {
         s.retry_later(now)
     }
+    // The message about a copy or a move stays for a while. Then autosave goes on.
+    if changed && s.aside && !s.failed_destination() { s.save_retry = .Some(now + 8000) }
     changed = s.journal(w, now) || changed
     if s.due(now) && (autosave || s.saved()) {
         s.save_retry = .None

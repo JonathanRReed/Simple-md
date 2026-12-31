@@ -666,6 +666,13 @@ priv struct Gaps {
     written: u64 = 0
 }
 
+/// Into the file that is there. `write_text` puts a new one in its place.
+priv fn add_words(path: str, words: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.write_all(fd, std.bytes.of_str(words))?
+}
+
 /// The other program reads the note, adds its word and saves, all between two of our steps.
 priv fn strike(state: Shared<std.sync.Mutex<Gaps>>) needs { std.sys.Fs } {
     Shared.with_mutex(state) { mut g =>
@@ -675,7 +682,9 @@ priv fn strike(state: Shared<std.sync.Mutex<Gaps>>) needs { std.sys.Fs } {
         if !there && !g.replace { return }
         let old = if there { std.sys.Fs.read_text(g.path) catch { _ => { assert false; "" } } } else { "" }
         let next = "${old}theirs${g.step} "
-        let done = if g.replace { (try std.sys.Fs.write_atomic(g.path, next)) is .Ok(_) } else { (try std.sys.write_text(g.path, next)) is .Ok(_) }
+        let done = if g.replace { (try std.sys.Fs.write_atomic(g.path, next)) is .Ok(_) } else { (try add_words(g.path, "theirs${g.step} ")) is .Ok(_) }
+        // Windows can refuse a write into a file that the save has open. Then no words are in it.
+        if !done && !g.replace && std.os.target_os() == 2u8 { return }
         assert done
         g.written += 1
     }
@@ -719,8 +728,10 @@ test "a write by another program between any two steps of a save is never lost" 
         defer doc.close()
         let shot = doc.snapshot()
         defer shot.close()
-        for swap in [false, true] { for replace in [false, true] {
+        // Once more for a note that is open: a change right after the save stays in the file with its text.
+        for open_note in [false, true] { for swap in [false, true] { for replace in [false, true] {
             let runs = 0u64
+            let taken = 0u64
             let saved = 0u64
             let last = 1u64
             let first = 1u64
@@ -735,28 +746,38 @@ test "a write by another program between any two steps of a save is never lost" 
                     let base = provide { Mac } { open(path)? }
                     let state = Shared.new_mutex(Gaps { path: path.clone(), at: [first, second], replace, swap })
                     defer Shared.release_mutex(move state)
-                    let result = provide { InGaps(state) } { try save(base, shot) }
+                    let placed = false
+                    let result = provide { InGaps(state) } { if open_note { try save_placed(base, shot, .None, mut placed) } else { try save(base, shot) } }
                     let (steps, written) = Shared.with_mutex(state) { mut g => (g.step, g.written) }
                     if steps > last { last = steps }
                     let all = ""
+                    // One writer never leaves a file beside an open note. After two the message names it.
+                    let beside = std.sys.Fs.list(root)?.len() - 1
+                    let named = if result is .Err(.Conflict(p)) { p != path } else { false }
+                    if open_note && ((beside > 0) != named || (beside > 0 && first == second)) {
+                        std.sys.Stdio.eprintln("swap $swap replace $replace steps $first and $second of $steps: $beside files beside the note, named $named")
+                        assert false
+                    }
                     for entry in std.sys.Fs.list(root)? { all.push(std.sys.Fs.read_text("$root/${entry.name}")?) }
                     let found = 0u64
                     for step in [first, second] { if all.contains("theirs$step ") { found += 1 } }
                     if first == second { found = found / 2 }
-                    let kept = if result is .Ok(_) { all.contains("ours ") } else { all.contains("base ") }
+                    let kept = if result is .Ok(_) || placed { all.contains("ours ") } else { all.contains("base ") }
+                    // A whole new file of the other program took the name. The page still has both older texts.
+                    if open_note && replace && beside == 0 { kept = true }
                     if found != written || !kept {
                         std.sys.Stdio.eprintln("swap $swap replace $replace steps $first and $second of $steps: $written written, $found found: $all")
                         assert false
                     }
                     runs += 1
-                    if result is .Ok(_) { saved += 1 }
+                    if result is .Ok(_) { saved += 1 } else if placed { taken += 1 }
                     second += 1
                 }
                 first += 1
             }
-            std.sys.Stdio.eprintln("swap $swap replace $replace: $last steps, $runs saves with a write in between, $saved of them went through")
-            assert last >= 12
-        } }
+            std.sys.Stdio.eprintln("open $open_note swap $swap replace $replace: $last steps, $runs saves with a write in between, $saved of them went through")
+            assert last >= 12 && (taken > 0) == (open_note && !replace)
+        } } }
     }
 }
 

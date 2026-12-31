@@ -52,8 +52,9 @@ def once(root, i):
         code = app.wait(60)
     writer.join()
     got = note.read_bytes()
-    # A program that writes after the app has gone has the last word in the file.
-    return None if (got, code) == (b"Mine-base\ntheirs\n", 0) else (i, wait, got, code, said)
+    beside = {p.name: p.read_bytes() for p in guard.iterdir() if p.name not in ("note.md", ".writer-done") and p.is_file()}
+    # A program that writes after the app has gone has the last word in the file. No copy stays beside it.
+    return None if (got, code, beside) == (b"Mine-base\ntheirs\n", 0, {}) else (i, wait, got, beside, code, said)
 
 
 with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(3) as pool:
