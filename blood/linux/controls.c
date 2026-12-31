@@ -98,6 +98,14 @@ int main(void) {
     c->searching=true;
     assert(sml_input(1,7,0,0,0,0xf706,NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==80);
+    sm_menu_again((const uint8_t *)"File",4);
+    sm_item(52,(const uint8_t *)"Save",4,(const uint8_t *)"s",1,1);
+    sm_item(11,(const uint8_t *)"Copy as Markdown",16,(const uint8_t *)"c",1,5);
+    assert(sml_input(1,7,1,0,0,'s',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==52);
+    assert(sml_input(1,7,5,0,0,'c',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==11);
+    assert(!search_key(c,'x',3,NULL,0));
     c->searching=false;
     sm_menu_again((const uint8_t *)"Edit",4);
     sm_item(15,(const uint8_t *)"Find Next",9,(const uint8_t *)"g",1,1);

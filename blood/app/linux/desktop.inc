@@ -522,7 +522,7 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             sml_refresh(host);
             return 1;
         }
-        if (kind == 7) return search_key(c, key, mods, text, n);
+        if (kind == 7 && search_key(c, key, mods, text, n)) return 1;
     }
     if (kind == 7 && ((mods & 1) || (key == 0xf706 && !mods))) {
         if (key == 'w') {
