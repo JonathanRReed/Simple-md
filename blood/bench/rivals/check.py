@@ -30,15 +30,26 @@ class Inputs(unittest.TestCase):
     def test_prepare_failure(self):
         for error in [prepare.ArchiveError("Checksum mismatch"), subprocess.CalledProcessError(1, ["ditto"]),
                       subprocess.TimeoutExpired(["curl"], 180), FileNotFoundError()]:
-            with patch.object(prepare, "prepare", side_effect=[{}, error, {}, {}, {}]) as attempt:
+            with patch.object(prepare, "prepare", side_effect=[{'name': 'ours'}, error, {}, {'name': 'Code'}] + [{}]*5) as attempt:
                 apps = prepare.prepare_all()
-            self.assertEqual(attempt.call_count, len(lib.APPS))
+            self.assertEqual(attempt.call_count, len(lib.APPS) - len(lib.VIEWS))
             self.assertIn("error", apps["markedit"])
             self.assertEqual(apps["markedit"]["expected_sha256"], prepare.SOURCES["markedit"][2])
             if isinstance(error, prepare.ArchiveError):
                 self.assertEqual(apps["markedit"]["error"], "Checksum mismatch")
             self.assertNotIn("sha256", apps["markedit"])
-            self.assertEqual(apps["vscode"], {})
+            self.assertEqual(apps["vscode"], {'name': 'Code'})
+            self.assertEqual(apps['vscode-source']['name'], 'Code (source)')
+            self.assertEqual(lib.bundle('ours-source'), lib.bundle('ours'))
+
+    def test_unsigned(self):
+        with patch.object(subprocess, 'run') as run:
+            with self.assertRaisesRegex(prepare.ArchiveError, 'unsigned'):
+                prepare.prepare('marktext')
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, stderr='source=Developer ID')
+            with self.assertRaisesRegex(prepare.ArchiveError, 'notarization'):
+                prepare.check_bundle('zed', Path('Zed.app'), '1.33.0')
 
     def test_release(self):
         version, url, digest = prepare.SOURCES['release']
@@ -102,7 +113,7 @@ class Inputs(unittest.TestCase):
                 for mode in ('word', 'memory', 'typing'):
                     rounds.launch(app, 'five', mode, 0, 'picture', 'stand-in')
                     args = popen.call_args.args[0]
-                    self.assertEqual('--document' in args, app == 'markedit')
+                    self.assertEqual('--document' in args, app in ('markedit', 'macdown'))
                     self.assertEqual('--typing' in args, mode == 'typing')
                     self.assertEqual('--edit' in args, mode == 'typing' and app in ('release', 'ours'))
                     self.assertEqual('--memory' in args, mode == 'memory')
@@ -134,6 +145,11 @@ class Inputs(unittest.TestCase):
                         self.assertNotIn('SIMPLEMD_BLOOD_HOME', lib.env(app))
                         self.assertEqual(lib.env(app)['CFFIXED_USER_HOME'], lib.home(app))
                         self.assertTrue(lib.command(app, kind)[0].startswith(lib.bundle(app)))
+                        if app == 'ours-source':
+                            self.assertEqual(lib.command(app, kind)[1], str(path)+':1')
+                        if app == 'vscode-source':
+                            settings = Path(d, app, 'profile/d/User/settings.json')
+                            self.assertEqual(json.loads(settings.read_text())['workbench.editorAssociations'], {})
                         if app == 'vscode':
                             settings = Path(d, app, 'profile/d/User/settings.json')
                             self.assertNotEqual(json.loads(settings.read_text()).get('editor.accessibilitySupport'), 'off')

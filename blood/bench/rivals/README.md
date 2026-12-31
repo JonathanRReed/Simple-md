@@ -2,7 +2,7 @@
 
 Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
 
-The two GitHub Macs run in parallel. Each rotates the start order and makes one warm-up and ten counted rounds. With all five apps that comes to 165 launches for the first word, 165 for memory and 55 for typing on each Mac. Each Mac saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
+The two GitHub Macs run in parallel. Each rotates the start order and makes one warm-up and ten counted rounds. Each view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. Each Mac saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
 
 Download `measurements` for `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` or `pictures-2` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
 
@@ -19,6 +19,12 @@ Each launch gets a fresh note and profile directory. File caches stay warm betwe
 | MarkEdit 1.38.0 | The Markdown source. Launch Services sends the sandboxed editor the file URL as it would on a double click. The time includes that handoff. |
 | Obsidian 1.16.2 | The reading view inside a vault with a saved workspace. |
 | VS Code 1.151.1 | The Markdown preview inside the workbench. Telemetry, AI and the startup editor are off. |
+| SimpleMD Blood, Source | The same copy opens the note at line one in Source. |
+| VS Code, source | The same copy opens its usual editor with the preview association removed. |
+| Zettlr 4.11.1 | The formatted editor. The profile names the current version to skip onboarding and turns off update checks. |
+| Zed 1.33.0 | Source. The file argument skips onboarding. Telemetry, AI and updates are off. |
+| MacDown 3000.0.9 | Source beside the preview. The profile skips first-launch Help and turns off the updater. |
+| MarkText 0.24.0 | Excluded. The [publisher](https://github.com/marktext/marktext/releases/tag/v0.24.0) says the Mac build is unsigned. |
 
 The three notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX. Obsidian and VS Code get the MDX text under a `.md` name. The bytes match across apps. The first word can appear while the rest of the note is still loading.
 

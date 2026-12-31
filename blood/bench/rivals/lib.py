@@ -1,6 +1,6 @@
 """Generated files and command lines for the hosted Mac jobs."""
 from contextlib import contextmanager
-import json, os, re, shutil
+import json, os, plistlib, re, shutil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.environ.get('COMPARE_DIR', '')
@@ -9,6 +9,11 @@ WORD = 'Sunflower'
 SOURCE = {'ours': 'SimpleMD Blood.app', 'markedit': 'MarkEdit.app',
           'obsidian': 'Obsidian.app', 'vscode': 'Visual Studio Code.app', 'release': 'SimpleMD.app'}
 PROGRAM = {'ours': 'simplemd-blood', 'markedit': 'MarkEdit', 'obsidian': 'Obsidian', 'vscode': 'Code', 'release': 'SimpleMD'}
+SOURCE.update(zettlr='Zettlr.app', marktext='MarkText.app', zed='Zed.app', macdown='MacDown 3000.app')
+PROGRAM.update(zettlr='Zettlr', marktext='MarkText', zed='zed', macdown='MacDown 3000')
+VIEWS = {'vscode-source': 'vscode', 'ours-source': 'ours'}
+for view, base in VIEWS.items():
+    SOURCE[view], PROGRAM[view] = SOURCE[base], PROGRAM[base]
 APPS = tuple(SOURCE)
 KINDS = ('small', 'five', 'mdx')
 
@@ -28,6 +33,7 @@ COCOA=['-ApplePersistenceIgnoreState','YES','-NSQuitAlwaysKeepsWindows','NO','-N
 
 
 def bundle(a):
+    a = VIEWS.get(a, a)
     if a == 'ours':
         return os.path.abspath(HERE + '/../../build/' + SOURCE[a])
     return f'{RUN}/{a}/{SOURCE[a]}'
@@ -66,7 +72,7 @@ def profile(a, kind, body):
 def home(a): return f'{RUN}/{a}/profile/h'
 def note(a,kind):
     # Obsidian lists no .mdx files, and VS Code's preview is only for Markdown: both get the same text as .md.
-    ext='.mdx' if kind=='mdx' and a not in ('obsidian','vscode') else '.md'
+    ext='.mdx' if kind=='mdx' and a not in ('obsidian','vscode','vscode-source') else '.md'
     return f'{home(a)}/notes/{kind}/note{ext}'
 def write(p,x):
     os.makedirs(os.path.dirname(p),exist_ok=True)
@@ -94,9 +100,9 @@ def command(a,kind,typing=False):
         write(v+'/.obsidian/workspace.json',{'main':{'id':'1'*16,'type':'split','direction':'vertical','children':[{'id':'2'*16,'type':'tabs','children':[
             {'id':'3'*16,'type':'leaf','state':{'type':'markdown','state':{'file':os.path.basename(n),'mode':view,'source':typing}}}]}]},'active':'3'*16,'lastOpenFiles':[os.path.basename(n)]})
         return [p,'--user-data-dir='+d,'--use-mock-keychain']
-    if a=='vscode':
+    if a in ('vscode', 'vscode-source'):
         d=f'{RUN}/{a}/profile/d'; write(h+'/.zshrc','')
-        write(d+'/User/settings.json',{'workbench.editorAssociations':{} if typing else {'*.md':'vscode.markdown.preview.editor'},'telemetry.telemetryLevel':'off','telemetry.feedback.enabled':False,
+        write(d+'/User/settings.json',{'workbench.editorAssociations':{} if typing or a == 'vscode-source' else {'*.md':'vscode.markdown.preview.editor'},'telemetry.telemetryLevel':'off','telemetry.feedback.enabled':False,
           'update.mode':'none','update.showReleaseNotes':False,'extensions.autoUpdate':False,'extensions.autoCheckUpdates':False,'workbench.startupEditor':'none','workbench.enableExperiments':False,
           'workbench.welcomePage.experimentalOnboarding':False,'workbench.welcomePage.walkthroughs.openOnInstall':False,
           'window.restoreWindows':'none','chat.disableAIFeatures':True,'npm.fetchOnlinePackageInfo':False})
@@ -104,9 +110,37 @@ def command(a,kind,typing=False):
     if a=='markedit':
         write(h+'/Documents/settings.json',{'general.updateBehavior':'never'})
         return [p,n,*COCOA,'-updater.completely-disabled','YES']
-    if a in ('ours', 'release'):
+    if a == 'zettlr':
+        d = h+'/Library/Application Support/Zettlr'
+        # Current version skips onboarding, system.checkForUpdates suppresses the hourly check.
+        # https://github.com/Zettlr/Zettlr/blob/v4.11.1/source/app/service-providers/config/index.ts#L176-L239
+        # https://github.com/Zettlr/Zettlr/blob/v4.11.1/source/app/service-providers/updates/index.ts#L348
+        write(d+'/config.json', {'version': '4.11.1', 'system': {'checkForUpdates': False}})
+        return [p, '--data-dir='+d, '--user-data-dir='+d, '--use-mock-keychain', n]
+    if a == 'zed':
+        # A file argument avoids the empty-workspace welcome screen.
+        # https://github.com/zed-industries/zed/blob/v1.33.0/crates/zed/src/main.rs#L2009
+        # https://github.com/zed-industries/zed/blob/v1.33.0/assets/settings/default.json#L1749-L1764
+        d = h+'/zed'
+        write(d+'/config/settings.json', {'auto_update': False, 'disable_ai': True,
+                                          'telemetry': {'diagnostics': False, 'metrics': False}})
+        return [p, '--user-data-dir', d, n]
+    if a == 'macdown':
+        # First launch also opens Help. Preserve all the defaults that branch sets.
+        # https://github.com/schuyler/macdown3000/blob/v3000.0.9/MacDown/Code/Preferences/MPPreferences.m#L409-L428
+        # https://github.com/schuyler/macdown3000/blob/v3000.0.9/MacDown/Code/Application/MPMainController.m#L28-L40
+        prefs = dict(firstVersionInstalled='3000.0.9', extensionIntraEmphasis=False,
+                     extensionTables=True, extensionFencedCode=True, extensionFootnotes=True,
+                     editorBaseFontInfo=dict(name='Menlo-Regular', size=14.0), editorStyleName='Tomorrow+',
+                     editorHorizontalInset=15.0, editorVerticalInset=30.0, editorLineSpacing=3.0,
+                     editorSyncScrolling=True, htmlStyleName='GitHub2', documentZoomLevel=1.0)
+        write(h+'/Library/Preferences/app.macdown.macdown3000.plist', plistlib.dumps(prefs).decode())
+        return [p, n, *COCOA, '-MPDisableUpdater', 'YES']
+    if a in ('ours', 'ours-source', 'release'):
         folder = 'simplemd' if a == 'release' else 'simplemd-blood'
         write(f'{h}/.config/{folder}/config', 'auto-update = false\nmode = source\n')
+        if a == 'ours-source':
+            return [p, n+':1']  # Desk.launch_file selects Source at the requested line.
         if a == 'release':
             return [p,'--user-data-dir='+h+'/Library/Application Support/SimpleMD','--use-mock-keychain',n]
     return [p,n]

@@ -11,6 +11,12 @@ METRICS = {'window_ms': 'word', 'word_ms': 'word', 'word_step_ms': 'word', 'memo
 TYPING = ('key_ms', 'key_p95_ms', 'key_step_ms', 'key_step_p95_ms')
 SIZES = ('download_bytes', 'installed_bytes')
 STARTUP = {
+    'ours-source': 'SimpleMD Blood opens the note at line one in Source.',
+    'vscode-source': 'VS Code opens the same file in its source editor with the same startup settings.',
+    'zettlr': 'Zettlr opens its formatted editor with onboarding and update checks off.',
+    'marktext': 'MarkText is excluded because the publisher reports an unsigned Mac build.',
+    'zed': 'Zed opens source with updates, telemetry and AI off.',
+    'macdown': 'MacDown 3000 opens source beside the preview with Help and updates off.',
     'ours': 'SimpleMD Blood opens one local note in its reading view.',
     'markedit': 'Launch Services opens the note in the MarkEdit source editor.',
     'release': 'SimpleMD 0.5.0 starts Electron and opens one local note in its reading view.',
@@ -102,7 +108,7 @@ def combine(pair):
     for app in APPS:
         if any('error' in data['apps'][app] for data in pair):
             continue
-        for key in ('version', 'source' if app == 'ours' else 'sha256'):
+        for key in ('version', 'source' if app in ('ours', 'ours-source') else 'sha256'):
             if first['apps'][app].get(key) != second['apps'][app].get(key):
                 raise ValueError(f'Different {app} {key}')
     deltas, ratios = {}, []

@@ -78,7 +78,7 @@ def launch(app, kind, mode, after, reader, body):
         return dict(outcome='window text unavailable')
     if reader == 'picture':
         args.append('--picture')
-    if app == 'markedit':
+    if app in ('markedit', 'macdown'):
         args.append('--document')
     if mode == 'word' and reader == 'picture' and not app.startswith('standin-'):
         pictures = Path(RUN, 'pictures')
