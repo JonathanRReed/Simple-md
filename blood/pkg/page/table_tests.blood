@@ -232,3 +232,22 @@ test "only an overflowing table takes horizontal page and arrow keys" {
         assert p.reader_control(tree,doc.text(),0xF72C,false) && p.aside(a)==0.0
     }
 }
+
+test "cells beyond the table layout limit still have a drawn row" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="${"|Port".repeat(300)}|\n${"|---".repeat(300)}|\n${"|Bay".repeat(299)}|Jetty|"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        let laid:view Laid=p.blocks[0].laid
+        let at=laid.shown.plain(0,laid.shown.here()).find("Jetty") ?? { assert false; return }
+        let drawn=for row in laid.rows { if row.from<=at.to_u32() && row.to>at.to_u32() { break true } } else { false }
+        assert drawn
+    }
+}
