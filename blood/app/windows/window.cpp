@@ -500,7 +500,7 @@ void sm_item(int tag, const u8 *title, size_t n, const u8 *key, size_t m, u32 mo
         s.menu_dirty = true;
     auto code = wide(key, m);
     (building == -2 ? popup : menus[building]).items.push_back(
-        {tag, code.empty() ? 0 : towlower(code[0]), mods, wide(title, n), !(mods & 32), false});
+        {tag, code.empty() ? 0 : desktop_key(towlower(code[0]), mods), mods, wide(title, n), !(mods & 32), false});
 }
 void sm_state(int tag, u32 enabled, u32 on) {
     if (tag <= 0)

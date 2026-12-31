@@ -95,6 +95,27 @@ int main(void) {
     assert(c->menu==&menus[7]);
     c->menu=NULL;
     sml_closed(2);
+    // Shortcut aliases stay reachable but take up no menu rows.
+    sm_menu_again((const uint8_t *)"View",4);
+    sm_item(20,(const uint8_t *)"Zoom In",7,(const uint8_t *)"+",1,1);
+    sm_item(20,(const uint8_t *)"Zoom In",7,(const uint8_t *)"=",1,17);
+    sm_item(21,(const uint8_t *)"Zoom Out",8,(const uint8_t *)"-",1,1);
+    open_menu(c,building,0,31);
+    assert(c->rows==2);
+    assert(sml_input(1,4,0,30,75,1,NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==21);
+    assert(sml_input(1,7,1,0,0,'=',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==20);
+    sm_menu_again((const uint8_t *)"Window",6);
+    sm_item(103,(const uint8_t *)"Previous",8,(const uint8_t *)"{",1,3);
+    sm_item(108,(const uint8_t *)"Select Tab",10,(const uint8_t *)"1",1,17);
+    open_menu(c,building,0,31);
+    assert(c->rows==1);
+    c->menu=NULL;
+    assert(sml_input(1,7,1,0,0,'1',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==108);
+    assert(sml_input(1,7,3,0,0,'[',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==103);
     cairo_scale(context,2,2);
     menu_bar(context,c);
     cairo_identity_matrix(context);

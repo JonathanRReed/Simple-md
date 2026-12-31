@@ -111,6 +111,20 @@ static int next_setting(const Setting *o,int value,int dir) {
     while (count<6 && o->values[count]) count++;
     return (value+count+dir)%count;
 }
+// The ports show New, but the other hidden shortcuts have a visible
+// command already or select a tab by number. Keep them off the menu.
+static int shortcut_only(int tag,unsigned mods,int key) {
+    return (mods&16) && key && tag!=309;
+}
+// Both hosts report the unshifted key with Ctrl held.
+static int desktop_key(int key,unsigned mods) {
+    if ((mods&15)!=3) return key;
+    if (key=='{') return '[';
+    if (key=='}') return ']';
+    if (key=='|') return '\\';
+    return key;
+}
+
 static const int mode_commands[]={187,59,84,51};
 static const char *const mode_labels[]={"Read","Live Preview","Side by Side","Source"};
 static const int mode_edges[]={0,50,150,250,314};
