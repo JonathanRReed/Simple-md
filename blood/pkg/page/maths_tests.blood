@@ -376,6 +376,12 @@ test "math.providecommand leaves existing symbols and operators alone" {
         let html=mathml("\\providecommand{$name}{Z}$name",false)
         assert html.contains(sign) && !html.contains("𝑍")
     }
+    for (name,mark) in [("\\frac","<mfrac>"),("\\sqrt","<msqrt>"),("\\text","<mtext>"),("\\R","ℝ")] {
+        let html=mathml("\\providecommand{$name}{Z}$name{1}{2}",false)
+        assert html.contains(mark) && !html.contains("𝑍")
+    }
+    assert mathml("\\newcommand{\\alpha}{x}\\alpha",false)==""
+    assert mathml("\\renewcommand{\\alpha}{x}\\alpha",false).contains("𝑥")
 }
 
 test "math.delimited parameters lose just one outer group" {
@@ -397,6 +403,17 @@ test "math.equilibrium favors the direction with the longer shaft" {
             }
         }
         assert upper>0.0 && lower>0.0 && (if right { upper>lower } else { lower>upper })
+    }
+}
+
+test "math.primes and indices belong to the same base on paper" {
+    for raw in ["x'_i","x_i'","x_i'^2","x''^{a+b}_i"] {
+        let doc=formula_document(raw,19.0,0.43) ?? { assert false; return }
+        let shared=false
+        for node in doc.nodes {
+            if node is .Scripts { sub:.Some(_),sup:.Some(_),.. } { shared=true }
+        }
+        assert shared
     }
 }
 
@@ -446,4 +463,8 @@ test "math.negating a new relation keeps the stroke in MathML" {
     assert mathml("a\\not\\in b",false).contains("<mo>∉</mo>")
     assert mathml("a\\nVdash b",false).contains("<mo>⊮</mo>")
     assert mathml("a\\nVDash b",false).contains("<mo>⊯</mo>")
+}
+
+test "math.a prime and power share the same choice of script size" {
+    assert mathml("x'^{\\mathchoice{D}{T}{S}{Q}}_i",true).contains("𝑆")
 }

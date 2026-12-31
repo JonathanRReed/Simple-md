@@ -87,7 +87,7 @@ fn extra_accent(mut b:math.tex.MathBox,c:u32,below:bool,em:f32) {
             }
             h=0.21
         }
-        0x30C | 0x23E0 | 0x23E1=>{
+        0x302 | 0x30C | 0x23E0 | 0x23E1=>{
             let check=c==0x30C
             let high=y+d*0.25
             let low=y+d*0.1
@@ -100,7 +100,7 @@ fn extra_accent(mut b:math.tex.MathBox,c:u32,below:bool,em:f32) {
             stroke(mut b,0.0,y+0.22*d,w,y+0.22*d,t)
             for x in [0.0f32,w] { stroke(mut b,x,y+0.22*d,x,y+0.08*d,t) }
         }
-        0x223C=>{
+        0x303 | 0x223C=>{
             for j in 0..12 {
                 let a=j.to_f32()/12.0
                 let z=(j+1).to_f32()/12.0

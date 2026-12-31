@@ -230,8 +230,7 @@ priv fn mixed_text(raw:str,size:f32,exported:bool,depth:u64,display:bool,style:m
 
 // TeX's lexer skips comments and respects control word boundaries.
 // Leave literal text alone. Unknown commands must reach the parser.
-// The font's prime already sits high at full size, so the page keeps it as written.
-// An exported formula says that it is a superscript.
+// Export and indexed expressions need explicit superscripts for primes.
 fn formula_notation(s:str,size:f32,exported:bool,display:bool=false) -> Option<str> {
     notation(s,size,exported,0,display)
 }
@@ -321,6 +320,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                             if starts.len()>=math.tex.MAX_DEPTH { return .None }
                             lex.pos+=1
                             starts.push(out.len()+word.len())
+                            if choices { levels.push(level); level=if level>=2 { 3 } else { 2 } }
                         } else {
                             let next=math.tex.lex_next(data,mut lex) ?? { return .None }
                             let alone=match next.kind {

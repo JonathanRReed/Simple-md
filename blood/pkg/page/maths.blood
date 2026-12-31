@@ -118,7 +118,10 @@ fn formula_document(source: str,size: f32,accent_height: f32,exported: bool=fals
         let ready=if declarations { formula_declarations(source,defs) ?? { return .None } } else { source.clone() }
         formula_macros(ready,defs) ?? { return .None }
     } else { source.clone() }
-    let normalized=formula_notation(input,size,exported,display) ?? { return .None }
+    // A standalone prime sits high in the font. With an index, make
+    // it a script so x'_i and x_i' both place the prime over the i.
+    let scripted=exported || (input.contains("'") && input.contains("_"))
+    let normalized=formula_notation(input,size,scripted,display) ?? { return .None }
     let doc=math.tex.parse(normalized) catch { math.tex.ParseError => { return .None } }
     if !formula_classes(mut doc) { return .None }
     for gap in doc.row_gaps {
@@ -218,10 +221,13 @@ priv fn place_items(box: math.tex.MathBox, font: Tight, size: f32, ink: u32) -> 
                 out.rules.push(plain_mark(x, -(y + h), width, h, color))
             }
             .Line { x0, y0, x1, y1, thickness } => {
-                let steps = std.num.clamp(std.f32.abs(x1 - x0) + std.f32.abs(y1 - y0), 1.0, 200.0).to_u64()
+                // Round up so successive marks touch, including where
+                // two shallow segments meet in a wide tilde.
+                let steps = std.num.clamp(std.f32.ceil(std.f32.abs(x1 - x0) + std.f32.abs(y1 - y0)), 1.0, 200.0).to_u64()
+                let width=std.num.max(std.num.max(thickness,1.0),std.f32.abs(x1-x0)/steps.to_f32())
                 for k in 0..steps {
                     let t = k.to_f32() / steps.to_f32()
-                    out.rules.push(plain_mark(x0 + (x1 - x0) * t, -(y0 + (y1 - y0) * t) - thickness / 2.0, std.num.max(thickness, 1.0), std.num.max(thickness, 1.0), color))
+                    out.rules.push(plain_mark(x0 + (x1 - x0) * t, -(y0 + (y1 - y0) * t) - thickness / 2.0, width, std.num.max(thickness, 1.0), color))
                 }
             }
         }
@@ -282,8 +288,12 @@ priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.Layo
     let total=0u64
     for i in 0..doc.nodes.len() {
         let node=doc.nodes[i]
-        let .Stack { base,annotation,position,.. }=node else { continue }
-        let code=marked(doc,annotation)
+        let (base,code,below)=match node {
+            .Stack { base,annotation,position,.. }=>(base,marked(doc,annotation),position==.Under)
+            .Accent { body,kind:.WideHat }=>(body,0x302u32,false)
+            .Accent { body,kind:.WideTilde }=>(body,0x303u32,false)
+            _=>continue
+        }
         if code==0 { continue }
         if t.parts.len()>=math.tex.MAX_DEPTH { return .None }
         let style=options
@@ -305,14 +315,17 @@ priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.Layo
             doc.root=p.body
             panel=.Some(p)
         }
-        saved.push((i,node))
         let box=math.tex.layout(doc,style,t) ?? { return .None }
+        // Keep the font's accents for short arguments. Its widest
+        // variant can leave both end letters outside a long accent.
+        if (code==0x302 || code==0x303) && box.width<=2.25*t.unit { continue }
+        saved.push((i,node))
         if code>=ARROW_MARK {
             if !labelled_arrow(mut box,code-ARROW_MARK,t.unit) { return .None }
         } else if panel is .Some(p) {
             panel_box(mut box,p,t.unit)
         } else if code>=0x300 && code<FRAC_MARK {
-            extra_accent(mut box,code,position==.Under,t.unit)
+            extra_accent(mut box,code,below,t.unit)
         } else if !adjust_formula_box(mut box,code,t.unit,rules) { return .None }
         let part=t.flatten(move box) ?? { return .None }
         if code==MIRROR_BOX && !mirror_box(mut part,t.font) { return .None }

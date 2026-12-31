@@ -129,11 +129,12 @@ priv struct Definition {
 }
 
 priv fn predefined(name:str) -> bool {
-    let key=std.bytes.of_str(name[1..name.len()])
-    math.tex.lookup_symbol(key) is .Some(_) || math.tex.lookup_operator(key) is .Some(_) ||
-        math.tex.lookup_delimiter_cmd(key) is .Some(_) || math.tex.lookup_space_cmd(key) is .Some(_) ||
-        formula_alias(name)!=name || arrow_code(name)!=0 || accent_code(name)!=0 ||
-        formula_class(name)!=0 || formula_size(name) is .Some(_)
+    // Ask both command readers. A missing argument means the reader
+    // recognized the command, just as it did for a standalone symbol.
+    let normalized=formula_notation(name,19.0,false) ?? { return true }
+    if normalized!=name { return true }
+    if (try math.tex.parse(name)) is .Err(e) { return e.kind!=.UnknownCommand }
+    true
 }
 
 // Translate TeX definitions into the package's bounded
@@ -237,10 +238,13 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
         } else { formula_group(source,data,mut lex) ?? { return .None } }
         if immediate && !fixed_symbols(body,mut fixed) { return .None }
         at=lex.pos
-        if cmd=="\\providecommand" && (known || predefined(name)) { out.push(" "); continue }
+        if !plain && (known || predefined(name)) {
+            if cmd=="\\providecommand" { out.push(" "); continue }
+            if cmd=="\\newcommand" { return .None }
+        } else if cmd=="\\renewcommand" { return .None }
         if !separate { marks.clear() }
         seen.insert(name.clone(),Definition { body:body.clone(),arity,ends:move marks })
-        let how=if cmd=="\\renewcommand" || (plain && known) { "\\renewcommand" } else { "\\newcommand" }
+        let how=if known { "\\renewcommand" } else { "\\newcommand" }
         out.push("$how{$name}[$arity]{$body}")
         if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
     }
