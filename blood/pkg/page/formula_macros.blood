@@ -122,15 +122,28 @@ fn formula_group(s:str,data:[u8],mut lex:math.tex.Lexer) -> Option<str> {
     .None
 }
 
-// Translate undelimited TeX definitions into the package's bounded
+priv struct Definition {
+    body:str
+    arity:u64
+    ends:Vec<u8> = []
+}
+
+priv fn predefined(name:str) -> bool {
+    let key=std.bytes.of_str(name[1..name.len()])
+    math.tex.lookup_symbol(key) is .Some(_) || math.tex.lookup_operator(key) is .Some(_) ||
+        math.tex.lookup_delimiter_cmd(key) is .Some(_) || math.tex.lookup_space_cmd(key) is .Some(_) ||
+        formula_alias(name)!=name || arrow_code(name)!=0 || accent_code(name)!=0 ||
+        formula_class(name)!=0 || formula_size(name) is .Some(_)
+}
+
+// Translate TeX definitions into the package's bounded
 // definition syntax. Never expand a body or evaluate a definition here.
 fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
     let data=std.bytes.of_str(source)
     let lex=math.tex.Lexer.new(data) ?? { return .None }
-    let seen:Vec<str>=[]
+    let seen:Map<str,Definition>=Map.new()
     let fixed:Vec<str>=[]
-    let separators:Map<str,Vec<u8>>=Map.new()
-    for d in defs { seen.push("\\${d.name}") }
+    for d in defs { seen.insert("\\${d.name}",Definition { body:d.body.clone(),arity:d.arity.to_u64() }) }
     let out=""
     let at=0u64
     let depth=0u64
@@ -141,9 +154,9 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
         if t.kind is .RBrace { if depth==0 { return .None }; depth-=1; continue }
         if !(t.kind is .Command { .. }) { continue }
         let cmd=source[a..lex.pos].clone()
-        if separators.get_view(cmd) is .Some(ends) && !ends.is_empty() {
+        if seen.get_view(cmd) is .Some(definition) && !definition.ends.is_empty() {
             out.push(source[at..lex.pos])
-            let args=separated_args(source,data,mut lex,ends.view_of()) ?? { return .None }
+            let args=separated_args(source,data,mut lex,definition.ends.view_of()) ?? { return .None }
             out.push(args)
             if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
             at=lex.pos
@@ -169,12 +182,8 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
             let close=math.tex.lex_next(data,mut lex) ?? { return .None }
             if !(close.kind is .RBrace) { return .None }
         }
-        let known=false
-        for old in seen { if old==name { known=true; break } }
-        if !known {
-            if seen.len()>=256 { return .None }
-            seen.push(name.clone())
-        }
+        let known=seen.contains(name)
+        if !known && seen.len()>=256 { return .None }
         let marks:Vec<u8>=[]
         let separate=false
         let arity=0u64
@@ -213,18 +222,29 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
             let token=math.tex.lex_next(data,mut lex) ?? { return .None }
             if token.kind is .Char { codepoint:61 } { token=math.tex.lex_next(data,mut lex) ?? { return .None } }
             if !(token.kind is .Command { .. } | .Char { .. }) { return .None }
-            source[token.offset.to_u64()..lex.pos].clone()
+            // \let copies the definition now. Expanding the name later
+            // would pick up a redefinition and lose its argument count.
+            let rhs=source[token.offset.to_u64()..lex.pos]
+            if seen.get_view(rhs) is .Some(saved) {
+                arity=saved.arity
+                marks=saved.ends.view_of().to_vec()
+                separate=!marks.is_empty()
+                saved.body.clone()
+            } else {
+                if token.kind is .Command { .. } { fixed.push(rhs.clone()) }
+                rhs.clone()
+            }
         } else { formula_group(source,data,mut lex) ?? { return .None } }
         if immediate && !fixed_symbols(body,mut fixed) { return .None }
         at=lex.pos
-        if cmd=="\\providecommand" && known { out.push(" "); continue }
-        if separate { separators.insert(name.clone(),move marks) }
-        else if known { separators.insert(name.clone(),[]) }
+        if cmd=="\\providecommand" && (known || predefined(name)) { out.push(" "); continue }
+        if !separate { marks.clear() }
+        seen.insert(name.clone(),Definition { body:body.clone(),arity,ends:move marks })
         let how=if cmd=="\\renewcommand" || (plain && known) { "\\renewcommand" } else { "\\newcommand" }
         out.push("$how{$name}[$arity]{$body}")
         if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
     }
-    for word in fixed { for other in seen { if word==other { return .None } } }
+    for word in fixed { if seen.contains(word) { return .None } }
     out.push(source[at..source.len()])
     .Some(move out)
 }
@@ -236,17 +256,22 @@ priv fn separated_args(s:str,data:[u8],mut lex:math.tex.Lexer,ends:[u8]) -> Opti
     let out=""
     for end in ends {
         let first=lex.pos
+        let group_end=0u64
         loop {
             let t=math.tex.lex_next(data,mut lex) ?? { return .None }
             if t.kind is .Eof | .RBrace { return .None }
             let a=t.offset.to_u64()
             if end!=0 && t.kind is .Char { codepoint:c } && c==end.to_u32() {
-                out.push("{${s[first..a]}}")
+                // A single braced parameter is already grouped for
+                // the expander. A second pair would change #1^2.
+                if group_end==a && group_end>first { out.push(s[first..a]) }
+                else { out.push("{${s[first..a]}}") }
                 break
             }
             if t.kind is .LBrace {
                 lex.pos=a
                 let _=formula_group(s,data,mut lex) ?? { return .None }
+                if s[first..a].trim()=="" { group_end=lex.pos }
             }
             if end==0 {
                 if t.kind is .LBrace { out.push(s[a..lex.pos]) }

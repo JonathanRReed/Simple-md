@@ -97,6 +97,12 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
             let style=if tag=="mi" && c<128 { " mathvariant=\"normal\"" } else { "" }
             out.push("<$tag$style>${math_char(c)}</$tag>")
         }
+        .Negate { body } => {
+            // The native layout draws a separate slash for a relation
+            // with no precomposed negation. Keep it in the same operator.
+            let .Glyph { codepoint:c,kind:.Rel,.. }=doc.nodes[body.raw.to_u64()] else { return .None }
+            out.push("<mo>${math_char(c)}${math_char(0x338)}</mo>")
+        }
         .Space { mu } => out.push("<mspace width=\"${mu.to_f32()/18.0}em\"></mspace>")
         .StyleSpace { other_mu,.. } => out.push("<mspace width=\"${other_mu.to_f32()/18.0}em\"></mspace>")
         .Row { items } | .Group { items,.. } => {
@@ -164,7 +170,8 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
         .Stack { base,annotation,position,.. } => {
             let mark=marked(doc,annotation)
             if mark>=ARROW_MARK && doc.nodes[base.raw.to_u64()] is .ExtensibleArrow { above,below,.. } {
-                return math_arrow(doc,above,below,math_char(mark-ARROW_MARK),next)
+                let symbol=match mark-ARROW_MARK { FAVOR_RIGHT=>"⇌", FAVOR_LEFT=>"⇋", c=>math_char(c) }
+                return math_arrow(doc,above,below,symbol,next)
             }
             if mark==DASHED {
                 let (matrix,rules)=array_rules(doc,base) ?? { return .None }

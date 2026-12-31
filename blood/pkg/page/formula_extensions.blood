@@ -32,12 +32,18 @@ fn formula_size(cmd:str) -> Option<u32> {
     }
 }
 
+// The closest Unicode pairs have equal shafts. The native drawing
+// distinguishes the two asymmetric equilibrium arrows.
+const FAVOR_RIGHT:u32=0x3000
+const FAVOR_LEFT:u32=0x3001
+
 fn arrow_code(cmd:str) -> u32 {
     match cmd {
         "\\xLeftarrow"=>0x21D0, "\\xRightarrow"=>0x21D2, "\\xleftrightarrow"=>0x2194, "\\xLeftrightarrow"=>0x21D4
         "\\xhookleftarrow"=>0x21A9, "\\xhookrightarrow"=>0x21AA, "\\xmapsto"=>0x21A6
         "\\xrightharpoondown"=>0x21C1, "\\xrightharpoonup"=>0x21C0, "\\xleftharpoondown"=>0x21BD, "\\xleftharpoonup"=>0x21BC
-        "\\xrightleftharpoons" | "\\xrightequilibrium"=>0x21CC, "\\xleftrightharpoons" | "\\xleftequilibrium"=>0x21CB
+        "\\xrightleftharpoons"=>0x21CC, "\\xleftrightharpoons"=>0x21CB
+        "\\xrightequilibrium"=>FAVOR_RIGHT, "\\xleftequilibrium"=>FAVOR_LEFT
         "\\xlongequal"=>61, "\\xtwoheadrightarrow"=>0x21A0, "\\xtwoheadleftarrow"=>0x219E
         "\\xtofrom" | "\\xrightleftarrows"=>0x21C4
         _=>0

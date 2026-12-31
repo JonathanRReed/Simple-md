@@ -241,7 +241,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
     let lex=math.tex.Lexer.new(data) ?? { return .None }
     let out=""
     let starts:Vec<u64>=[]
-    let scopes:Vec<u64>=[]
+    let scopes:Vec<(u64,u64)>=[]
     let choices=s.contains("\\mathchoice")
     let levels:Vec<u64>=[]
     let level=if display { 0u64 } else { 1u64 }
@@ -257,7 +257,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
         out.push(s[at..a])
         let word=s[a..lex.pos].clone()
         if t.kind is .RBrace | .Amp | .DoubleBackslash || word=="\\end" {
-            while !scopes.is_empty() && scopes[scopes.len()-1]==starts.len() {
+            while !scopes.is_empty() && scopes[scopes.len()-1]==(starts.len(),envs.len()) {
                 let _=scopes.pop() ?? { return .None }
                 out.push("}")
             }
@@ -622,12 +622,12 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                 "\\rm" | "\\it" | "\\bf" | "\\tt" | "\\cal" | "\\sf"=>{
                     let name=match word { "\\rm"=>"mathrm", "\\it"=>"mathit", "\\bf"=>"mathbf", "\\tt"=>"mathtt", "\\cal"=>"mathcal", _=>"mathsf" }
                     word="\\$name{"
-                    scopes.push(starts.len())
+                    scopes.push((starts.len(),envs.len()))
                 }
                 _=>{
                     if formula_size(word) is .Some(index) {
                         word="${formula_marker(SIZE_MARK+index)}{"
-                        scopes.push(starts.len())
+                        scopes.push((starts.len(),envs.len()))
                     } else if formula_class(word)!=0 {
                         word=formula_marker(formula_class(word))
                     } else if arrow_code(word)!=0 {

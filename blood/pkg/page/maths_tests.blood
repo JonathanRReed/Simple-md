@@ -362,3 +362,88 @@ test "math.delimited arguments, literal symbols and mixed array rules" {
     let html=mathml(mixed,true)
     assert html.contains("border-top:1px solid") && html.contains("border-top:1px dashed")
 }
+
+test "math.let keeps the meaning the command had when it was copied" {
+    let saved=mathml("\\def\\a{x}\\let\\b=\\a\\def\\a{y}\\b",false)
+    assert saved.contains("𝑥") && !saved.contains("𝑦")
+    let args=mathml("\\def\\a#1{#1+#1}\\let\\b=\\a\\def\\a#1{z}\\b{x}",false)
+    assert args.contains("<mo>+</mo>") && !args.contains("𝑧")
+    assert mathml("\\b{x}",false)==""
+}
+
+test "math.providecommand leaves existing symbols and operators alone" {
+    for (name,sign) in [("\\alpha","α"),("\\sum","∑"),("\\nVdash","⊮"),("\\sin",">s<")] {
+        let html=mathml("\\providecommand{$name}{Z}$name",false)
+        assert html.contains(sign) && !html.contains("𝑍")
+    }
+}
+
+test "math.delimited parameters lose just one outer group" {
+    let raw="\\def\\f#1,#2;{#1^2+#2}\\f {a+b},c;"
+    let html=mathml(raw,true)
+    assert html.contains("<msup><mi>𝑏</mi><mn>2</mn></msup>")
+    assert mathml("\\def\\f#1,#2;{#1^2+#2}\\f {{a+b}},c;",true).contains("<msup><mrow>")
+}
+
+test "math.equilibrium favors the direction with the longer shaft" {
+    for (name,right) in [("\\xrightequilibrium",true),("\\xleftequilibrium",false)] {
+        let box=math.tex.typeset("\\xrightarrow{x}",math.tex.LayoutOptions.inline(18.0))?
+        assert labelled_arrow(mut box,arrow_code(name),18.0)
+        let upper=0.0f32
+        let lower=0.0f32
+        for item in box.items {
+            if item is .Rule { y,width,.. } {
+                if y>box.axis { upper=width } else { lower=width }
+            }
+        }
+        assert upper>0.0 && lower>0.0 && (if right { upper>lower } else { lower>upper })
+    }
+}
+
+test "math.copy and accessible labels keep the unexpanded source without a math font" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,Even(state) } {
+        let m=Maths.new()
+        for formula in ["\\mathreflectbox{<}","\\reflectbox{abc}","\\def\\privatefoo{x}\\privatefoo","\\privatefoo","\\xmapsto[b]{a}"] {
+            let box=m.typeset(formula,false,19.0,0)
+            assert box.fallback
+            for id in box.texts { Shaper.drop(id) }
+            let raw="See $$$formula$$ here."
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            while !p.settle(tree,doc.text()) {}
+            assert p.plain(tree,doc.text(),0,raw.len())==raw
+            assert p.source(tree,doc.text(),0,raw.len())==raw
+            assert p.formula_source(4)==formula
+            let heard=false
+            for voice in p.voices() { if voice.label==raw { heard=true } }
+            assert heard
+        }
+    }
+}
+
+test "math.grouped definitions cannot change the rest of the formula" {
+    assert mathml("{\\newcommand{\\temp}{x}\\temp}\\temp",true)==""
+    assert mathml("{\\def\\temp{x}\\temp}\\temp",false)==""
+    assert mathml("\\temp",false)==""
+}
+
+test "math.nested sizes do not close at a child array's first separator" {
+    let html=mathml("{\\Large \\begin{matrix}a&b\\\\c&d\\end{matrix}}e",true)
+    assert html.contains("</mtable>") && html.contains("</mstyle>")
+    assert html.find("</mtable>")?<html.find("</mstyle>")?
+    assert html.find("</mstyle>")?<html.find("𝑒")?
+}
+
+test "math.negating a new relation keeps the stroke in MathML" {
+    assert mathml("a\\not\\leqq b",true).contains("<mo>≦̸</mo>")
+    assert mathml("a\\not\\subsetneqq b",false).contains("<mo>⫋̸</mo>")
+    assert mathml("a\\not\\in b",false).contains("<mo>∉</mo>")
+    assert mathml("a\\nVdash b",false).contains("<mo>⊮</mo>")
+    assert mathml("a\\nVDash b",false).contains("<mo>⊯</mo>")
+}

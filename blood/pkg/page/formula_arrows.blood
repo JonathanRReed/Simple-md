@@ -23,12 +23,15 @@ priv fn shaft(mut b:math.tex.MathBox,c:u32,y:f32,em:f32) {
     let left=c==0x2190 || c==0x2194 || c==0x21D0 || c==0x21D4 || c==0x21A9 || c==0x21BC || c==0x21BD || c==0x219E
     let right=c==0x2192 || c==0x2194 || c==0x21D2 || c==0x21D4 || c==0x21AA || c==0x21A6 || c==0x21C0 || c==0x21C1 || c==0x21A0
     let double=c==0x21D0 || c==0x21D2 || c==0x21D4 || c==61
-    if c==0x21CC || c==0x21CB || c==0x21C4 {
+    if c==0x21CC || c==0x21CB || c==0x21C4 || c==FAVOR_RIGHT || c==FAVOR_LEFT {
         let shift=if c==0x21CB { -gap } else { gap }
-        stroke(mut b,0.0,y+shift,w,y+shift,t)
-        stroke(mut b,0.0,y-shift,w,y-shift,t)
-        head(mut b,w,y+shift,-h,t,shift>0.0,shift<0.0 || c==0x21C4)
-        head(mut b,0.0,y-shift,h,t,shift<0.0 || c==0x21C4,shift>0.0)
+        let inset=std.num.min(0.5f32*em,w*0.25)
+        let a=if c==FAVOR_LEFT { inset } else { 0.0 }
+        let z=if c==FAVOR_RIGHT { inset } else { 0.0 }
+        stroke(mut b,a,y+shift,w-a,y+shift,t)
+        stroke(mut b,z,y-shift,w-z,y-shift,t)
+        head(mut b,w-a,y+shift,-h,t,shift>0.0,shift<0.0 || c==0x21C4)
+        head(mut b,z,y-shift,h,t,shift<0.0 || c==0x21C4,shift>0.0)
         return
     }
     if double {
