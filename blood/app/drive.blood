@@ -118,6 +118,32 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             if bytes.len()<n || !same_file(papers[i].content(),bytes.view_of()[0..n]) { return 1 }
             continue
         }
+        // Post a real comparison. Undo before the UI can take its answer.
+        if what=="git-race" {
+            let d=std.hot.box_take<Desk>(id)
+            let k=d.driver_pane()
+            let before=d.panes[k].revision
+            let due=d.panes[k].git_due
+            let ok=d.office.headless && due>ui.WindowHost.now_ns() && !d.panes[k].git_polling
+            if ok {
+                d.panes[k].git_due=ui.WindowHost.now_ns()
+                let _=d.serve(mut papers,jobs)
+                ok=d.panes[k].git_polling && d.panes[k].git_last_good.is_none()
+                let _=d.play(mut at,mut papers,"menu","54",jobs)
+                let _=d.editors(mut papers,io,jobs)
+                let end=ui.WindowHost.now_ns()+3_000_000_000
+                while d.panes[k].git_polling && ui.WindowHost.now_ns()<end {
+                    d.receive(mut papers,news)
+                    Mac.pump(0.001)
+                }
+                ok=ok && d.panes[k].revision!=before && !d.panes[k].git_polling &&
+                    d.panes[k].git_last_good.is_some() && d.panes[k].page.marks.is_empty()
+            }
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { std.sys.Stdio.eprintln("FAILED $line"); return 1 }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what=="web-idle" {
             let until=ui.WindowHost.now_ns()+17_000_000_000
             loop {
@@ -1471,6 +1497,10 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
                 return false
             }
             return true
+        }
+        "git-drawn" => {
+            let p:view Pane=d.panes[k]
+            return p.git_compare && p.git_due==0 && !p.page.marks.is_empty() && p.git_revision==p.revision
         }
         "git-state" => {
             let p: view Pane = d.panes[k]

@@ -146,6 +146,9 @@ pub struct Pane {
     git_compare: bool = false
     git_reason: str = ""
     git_generation: u64 = 0
+    git_revision: u64 = 0
+    git_due: u64 = 0
+    git_notice: bool = false
     git_last_good: Option<Vec<u8>> = .None
     git_head_stamp: str = ""
     git_pending_stamp: str = ""
@@ -357,16 +360,22 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         }
     }
     if p.ready && p.editor.client==0 && p.note.body!="" { p.draw_note(all) }
-    if p.ready && p.source_view.is_none() && (p.editor.client == 0 || p.editor.live || p.editor.split) {
+    if p.ready && p.source_view.is_none() && (p.editor.client == 0 || p.editor.live || p.editor.split || p.git_compare) {
         let is_split_edit = p.editor.client != 0 && p.editor.split
         let page_left = if is_split_edit { p.left() + p.source_width() } else { p.left() }
         let page_w = if is_split_edit { p.preview_width() } else { p.column() }
         let hit_offset = if is_split_edit { p.source_width() } else { 0.0 }
-        let visible_rems = p.page.visible_removals()
+        let source=p.editor.client!=0 && !p.editor.live
+        let visible_rems:Vec<page.VisibleRemoval> = if source && !is_split_edit { [] } else { p.page.visible_removals() }
+        let preview_count=visible_rems.len()
+        if source && p.git_compare && p.editor.marked.at==ui.MAC_NONE { p.source_removals(mut visible_rems) }
         let anchor:Option<page.Rect> = .None
-        for vr in visible_rems {
+        let in_source=false
+        for j in 0..visible_rems.len() {
+            let vr=visible_rems[j]
+            let offset=if j<preview_count { hit_offset } else { 0.0f32 }
             if p.editor.client!=0 && p.editor.live && p.editor.preview.replaces_row(vr.hit.y+vr.hit.h*0.5) { continue }
-            let hit = box(hit_offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
+            let hit = box(offset+vr.hit.x,down+vr.hit.y,vr.hit.w,vr.hit.h)
             if hit.y+hit.h>down && hit.y<down+p.room() {
                 p.buttons.push(Press { at:hit, act:.OpenRemoval { index:vr.index } })
                 if p.removal_focus==.Some(vr.index) && p.editor.client==0 && !p.find.open && p.picker.kind==0 {
@@ -377,7 +386,8 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
                 if p.removal_popup is .Some(rem) && anchor.is_none() &&
                     p.page.removals[vr.index].at==rem.at && p.page.removals[vr.index].text==rem.text {
                     if p.removal_anchor is .Some(at) && !hit.holds(at.x+at.w*0.5,at.y+at.h*0.5) { continue }
-                    anchor = .Some(box(page_left+vr.anchor.x,down+vr.anchor.y,vr.anchor.w,vr.anchor.h))
+                    in_source=j>=preview_count
+                    anchor = .Some(box(p.left()+offset+vr.anchor.x,down+vr.anchor.y,vr.anchor.w,vr.anchor.h))
                 }
             }
         }
@@ -392,6 +402,7 @@ pub fn Pane.draw(mut p: Pane, recent: [Recent], flags: u64) needs { ui.WindowHos
         if p.removal_popup is .Some(rem) && anchor is .Some(at) {
             let can_r = rem.can_restore && !p.locked && !p.damaged && !p.missing && !p.part && p.ready && p.editor.authorized &&
                 (if p.identity is .Some(id) { id.writable != 0 && id.links == 1 } else { false })
+            if in_source { page_left=p.left(); page_w=p.source_width() }
             let drawn = draw_removal_popup(mut p.stage, p.theme, rem, can_r, at, page_left, page_w, down, down+p.room(), p.mouse, p.left(), all, mut p.buttons, mut p.removed)
             p.removal_bounds = box(drawn.x - p.left(), drawn.y, drawn.w, drawn.h)
         } else if p.removal_popup.is_some() { p.dismiss_removal() }

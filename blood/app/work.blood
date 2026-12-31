@@ -4,6 +4,7 @@ namespace app
 pub enum Job {
     Copy { pane: u64, turn: u64, path: str, bytes: Vec<u8>, like: str }
     Move { pane: u64, turn: u64, from: str, to: str, expected: store.Identity }
+    GitDiff { pane:u64, turn:u64, path:str, rev:u64, head:Vec<u8>, body:Vec<u8>, bom:bool }
     GitHead { pane: u64, turn: u64, path: str }
     GitPoll { pane: u64, turn: u64, path: str, stamp: str, pending_stamp: str, pending_at: u64, now_ms: u64 }
     Links { pane: u64, turn: u64, folder: str, source: str }
@@ -24,7 +25,9 @@ pub linear struct News {
     moved_unsynced: bool = false
     resolved: str = ""
     git_head: Option<store.GitBaseline> = .None
-    git_gen: u64 = 0
+    git_diff: Option<page.DocumentChanges> = .None
+    git_rev: u64 = 0
+    git_hash: u64 = 0
     git_polled: bool = false
     git_stamp: str = ""
     git_pending_stamp: str = ""
@@ -78,18 +81,43 @@ priv fn trouble_of(p: store.Problem) -> Trouble {
     }
 }
 
+// Both trees belong to this snapshot. Reference definitions can change a
+// rendered link even if the line containing the link was never edited.
+priv fn compare_text(path:str,head:[u8],body:[u8]) -> page.DocumentChanges {
+    if std.num.max(head.len(),body.len())>page.MAX_WORD_DIFF_DOC_BYTES || head==body {
+        return page.diff_document_changes(head,body,.None,.None)
+    }
+    let options=markdown.Options.for_path(path)
+    let skip=if std.bytes.starts_with(head,b"\xEF\xBB\xBF") { 3u64 } else { 0u64 }
+    let before=markdown.parse(head[skip..head.len()],options)
+    defer before.close()
+    let after=markdown.parse(body,options)
+    defer after.close()
+    page.diff_document_changes(head,body,.Some(before),.Some(after))
+}
+
 /// Does jobs until there are no more.
 pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { store.Disk, store.Native, ChartInk, mactext.Pixels, Bell, std.tasks.Tasks } {
     let git_cache = store.GitCache {}
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed => return }
         match job {
+            .GitDiff { pane,turn,path,rev,head,body,bom } => {
+                let n=news(pane,turn,path)
+                n.git_rev=rev
+                n.git_diff=.Some(compare_text(path,head,body))
+                let hash=14695981039346656037u64
+                if bom { for b in b"\xef\xbb\xbf" { hash=(hash ^ b.to_u64()).wrapping_mul(1099511628211u64) } }
+                for b in body { hash=(hash ^ b.to_u64()).wrapping_mul(1099511628211u64) }
+                n.git_hash=hash
+                n.compared=move head
+                tell(move n,out)
+            }
             .GitHead { pane, turn, path } => {
                 let n = news(pane, turn, path)
-                let (baseline, gen) = git_cache.read(path)
-                n.git_head = .Some(move baseline)
-                n.git_gen = gen
                 n.git_stamp = store.git_stamp_of(path) ?? ""
+                let (baseline, _) = git_cache.read(path)
+                n.git_head = .Some(move baseline)
                 n.git_polled = true
                 tell(move n, out)
             }
@@ -106,9 +134,8 @@ pub fn work(jobs: std.sync.Channel<Job>, out: std.sync.Channel<News>) needs { st
                     n.git_pending_stamp = cur
                     n.git_pending_at = now_ms + store.HEAD_WATCH_DEBOUNCE_MS
                 } else if now_ms >= pending_at {
-                    let (baseline, gen) = git_cache.read(path)
+                    let (baseline, _) = git_cache.read(path)
                     n.git_head = .Some(move baseline)
-                    n.git_gen = gen
                     n.git_stamp = cur
                     n.git_pending_stamp = ""
                     n.git_pending_at = 0

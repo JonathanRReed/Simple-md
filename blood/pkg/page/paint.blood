@@ -306,7 +306,7 @@ fn Page.paint_picked(p: Page, b: Block, y: f32, clips: [Rect], shifts: [f32], mu
 
 fn Page.block_len(p: Page, b: Block) -> u64 { p.index.at(b.i).entry.len }
 
-priv fn has_word_mark_overlap(word_marks: [Match], from: u64, to: u64) -> bool {
+pub fn has_word_mark_overlap(word_marks: [Match], from: u64, to: u64) -> bool {
     if word_marks.is_empty() { return false }
     let lo: u64 = 0
     let hi = word_marks.len()
