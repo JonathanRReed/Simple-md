@@ -143,6 +143,7 @@ static double stepperMax(NSInteger i) {
 static BOOL holdFonts;
 @interface SmPreferences : NSObject
 - (void)fitControls;
+- (void)showIssues:(NSString *)issue;
 @property BOOL fontsDone, opening;
 @property NSTimeInterval duration;
 @property NSString *fontError;
@@ -174,8 +175,7 @@ static void refitGeneral(void) {
     NSString *path = _config.stringValue;
     if (testBoard) {
         if (getenv("SIMPLEMD_BLOOD_TEST_OPEN_FAIL")) {
-            _notice.stringValue = @"Could not open the config file.";
-            _notice.hidden = NO;
+            [self showIssues:@"Could not open the config file."];
             [self fitControls];
             return;
         }
@@ -194,15 +194,13 @@ static void refitGeneral(void) {
                 (void)app;
                 if (!error) return;
                 dispatch_async(dispatch_get_main_queue(),^{
-                    self.notice.stringValue = @"Could not open the config file.";
-                    self.notice.hidden = NO;
+                    [self showIssues:@"Could not open the config file."];
                     [self fitControls];
                 });
             }];
         return;
     }
-    _notice.stringValue = @"Could not open the config file.";
-    _notice.hidden = NO;
+    [self showIssues:@"Could not open the config file."];
     [self fitControls];
 }
 - (void)change:(NSControl *)sender {
@@ -484,8 +482,7 @@ static NSImage *swatch(const uint32_t *colors) {
 void sm_service_notice(const uint8_t *message,size_t length) {
     @autoreleasepool {
         if (!preferences || (!testBoard && !preferences.window.isKeyWindow)) return;
-        preferences.notice.stringValue=text_of(message,length);
-        preferences.notice.hidden=NO;
+        [preferences showIssues:text_of(message,length)];
         [preferences fitControls];
     }
 }
@@ -499,8 +496,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         if (!p) return;
         if (count!=p.fields.count || length!=24) {
             if (open) {
-                p.notice.stringValue=@"Couldn’t load settings. Close this window and open it again.";
-                p.notice.hidden=NO;
+                [p showIssues:@"Couldn’t load settings. Close this window and open it again."];
                 [p fitControls];
                 if (first) [p.window center];
                 if (!testBoard) [p.window makeKeyAndOrderFront:nil];
