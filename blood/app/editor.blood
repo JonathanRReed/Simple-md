@@ -291,6 +291,7 @@ fn status(s: session.Session, io: session.Workers, now: u64) -> str {
 fn editor_notice(s: session.Session, io: session.Workers, now: u64) -> (str,NoticeKind) {
     let (words,kind) = note_notice(s,io,now)
     // A failed copy or move, or a second file, is told next to whatever the note itself has to say.
+    // Command S does not repeat it, so it stands behind that.
     let more = s.news_told()
     if more == "" || words.contains(more) { return (words,kind) }
     if kind == .Quiet || kind == .Clear { (more,.SaveFailed) } else { ("$words  $more",kind) }
@@ -310,7 +311,7 @@ priv fn note_notice(s: session.Session, io: session.Workers, now: u64) -> (str,N
     if s.moved_unsynced { return ("Moved to ${name_of(s.path)}, but the folder could not be synced to disk. ${shortcut_label("⌘S")} to verify.",.SaveFailed) }
     // Another try can't help on a network drive.
     if s.failure == .Some(.Network) { return (session.reason(.Network),.SaveFailed) }
-    if s.failure is .Some(_) && s.state(now) != .Slow { return ("${s.told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
+    if s.failure is .Some(_) && s.state(now) != .Slow { return ("${s.own_told()}  ${shortcut_label("⌘S")} to retry.",.SaveFailed) }
     if s.read_only() { return (session.reason(.ReadOnly),.Routine) }
     if !bare && s.pending(io) > 0 { return ("Writing recovery draft…",.Quiet) }
     match s.state(now) {

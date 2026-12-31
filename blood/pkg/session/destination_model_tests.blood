@@ -118,6 +118,7 @@ priv fn Expected.put(mut e: Expected, path: str, value: str) {
 priv fn Expected.check(e: Expected, s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
     assert s.path == e.path && s.text().bytes(0,999) == std.bytes.of_str(e.value)
     assert s.failed_destination() == e.blocked && (s.problem() is .Some(_)) == e.failed()
+    assert (s.failure is .Some(_)) == (e.blocked || e.own) && !s.news.is_empty() == e.copy
     assert (s.incoming is .Some(_)) == e.conflict
     assert s.saved() == (e.saved == e.value)
     for f in e.files { assert store.open(f.0)?.bytes == std.bytes.of_str(f.1) }

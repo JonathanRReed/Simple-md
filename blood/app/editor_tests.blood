@@ -63,3 +63,25 @@ test "the missing recovery copy is told while words are unsaved, and hides nothi
         assert status(s,w,3).starts_with("File missing")
     }
 }
+
+test "Command S to retry stands behind the note's own trouble, and a refused copy comes after it" {
+    provide { std.sys.Host, store.Native, store.Mac, std.tasks.PoolTasks } {
+        let td = std.r#test.TempDir.with_prefix("retry-line")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        std.sys.write_text("$root/note.md","base")?
+        std.sys.write_text("$root/taken.md","other")?
+        let w = session.Workers.new()
+        defer w.close()?
+        let s = session.open("$root/log",.Some(store.open("$root/note.md")?),false,w)?
+        defer s.close()
+        assert s.request(w,1,session.Request { path: "$root/taken.md", action: .Duplicate })
+        w.finish()
+        w.save_files()
+        let _ = s.poll(w,2,false)
+        let copy = session.reason(.Occupied)
+        assert status(s,w,3) == copy
+        s.failure = .Some(.Full)
+        assert status(s,w,3) == "${session.reason(.Full)}  ${shortcut_label("⌘S")} to retry.  $copy"
+    }
+}

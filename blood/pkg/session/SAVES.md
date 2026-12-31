@@ -7,7 +7,7 @@ The outcomes come from that rule, not from what the code does today. `save_table
 "Told" means that the line in the window names this very thing. There are two kinds of messages, and one never hides the other:
 
 - What keeps the page out of its file (`failure`, the question `incoming`, or `missing`). It stays until that is over.
-- News about a failed copy, a move that did not happen, or a second file beside the note (`news`). It keeps nothing waiting. It stays until the user's next command, or until the user types on after it stood there for eight seconds. The name of a second file only goes with the next command. Closing the note shows it once, and that is enough (choice).
+- News about a failed copy, a move that did not happen, or a second file beside the note (`news`). It keeps nothing waiting. It stays until the user's next command, or until the user types on after it stood there for eight seconds. The name of a second file only goes with the next command. Answers, looks at the file and autosave neither end nor lengthen it. Closing the note shows it once, and that is enough (choice).
 
 Whatever has to wait keeps the page of the moment it was chosen, and that page is written. Words typed later stay unsaved on the page. So does text of another program that came in while a Save As or Duplicate waited (choice).
 
@@ -29,14 +29,14 @@ Whatever has to wait keeps the page of the moment it was chosen, and that page i
 
 | Event | Rest | Look, On its way | Met, Refused | Question | Gone |
 | --- | --- | --- | --- | --- | --- |
-| Command S | The page of this moment is saved. If the file has it already, the news has been read and goes. | It waits. Then the page of the moment it was pressed is saved. If another program's text came in between and the user touched the page as well, nothing is written and that is told (choice). With autosave on, the page of now is saved then. | Tried again. | Not started, the question stays. | Told. Recreate or Save As. |
+| Command S | The page of this moment is saved. If the file has it already, the news has been read and goes. | It waits. Then the page of the moment it was pressed is saved, also when the user typed on or took something back. If a key makes the look begin again, that is one long wait, and it is told after a second. If another program's text came in between and the user touched the page as well, nothing is written and that is told (choice). With autosave on, the page of now is saved then. | Tried again. | Not started, the question stays. | Told. Recreate or Save As. |
 | Types, Undo, Redo | Not saved. | The running save keeps its page. The new text stays unsaved. | The save is not repeated. Told as long as asked-for words are missing in the file. | The question stays. | Still told. |
 | Undo past their text | A question before anything is saved. Redo ends it, the app looks at the file again, and a Command S from before the question is done or told. | The same, once the answer is there. | The same. | It stays. | Still told. |
-| Save As | The note gets the new file. The old one is never written again. | It waits, with its page. If the job hangs, it goes past it and takes the place of a hanging save (choice). | Ends the old message once it succeeds. If it fails, both are told. | The same. | The same. |
+| Save As | The note gets the new file. The old one is never written again. | It waits, with its page. If the job hangs, it goes past it and takes the place of a hanging save (choice). Once it is done, an older Command S that waited for the old file is over, and an older Move is told as not done. | Ends the old message once it succeeds. If it fails, both are told. | The same. | The same. |
 | Duplicate | A copy, or told. The note's own state does not change. | It waits its turn, with its page. Its failure stays readable while the next request runs and after it (choice). | The note's message stays while the copy is made and after it. | The question stays. | The missing file stays told. |
 | Move | Moved, or told. An unsaved page is saved first. | It waits. It saves only the page of the moment it was chosen, and nothing if that page was in the file then. Later words stay unsaved on the page. If its page can't be saved, nothing moves and that is told. | It follows the repeated save, or it is told that it did not happen. | Not started, told. | Not started, told. |
 | Stop Waiting | Nothing. | Nothing asked for is repeated. If the disk had already done it, the app shows what is there: the new name, or the second file. | Nothing. | Nothing. | Nothing. |
-| Recreate | Not offered. | It waits. Then it writes the page of the moment it was chosen, like Command S. | Not offered. | Not offered. | The page becomes the file again. If a file is back under that name, it is not overwritten and that is told. |
+| Recreate | Not offered. | It waits. Then it writes the page of the moment it was chosen, like Command S. | Not offered. | Not offered. | The page becomes the file again. If a file is back under that name, it is not overwritten and that is told. The app looks at that file, and then Command S saves the note there again. |
 | Keep mine | Not offered. | After the look. | Not offered. | Their text offered in the question goes, the page is saved. | Told. |
 | Use theirs, Revert | The page is the file. No earlier save is repeated. | Refused until the answer is there. | The page is the file. | The page is the file. | Told. |
 | Autosave on or off | Decides only about saves that begin later. | The same. | On: tries again later. Off: only repeats the page that was asked for. | Saves nothing. | Saves nothing. |
@@ -49,7 +49,7 @@ Whatever has to wait keeps the page of the moment it was chosen, and that page i
 | Met another version | A look. Different places: both texts are on the page and the untouched page is saved again, three times at most, then it is told. |
 | Met it, and the user touched the page | Nothing is written. Told. |
 | Met it, and the file now has the page already | Done. A Move behind it still happens. |
-| Busy, read-only, missing, name taken | Told until a save works, the reason is gone or the user decides. When a look finds that the file can be written again, the save comes again, by itself for a page that was asked for and with autosave on. |
+| Busy, a read error, read-only, missing, name taken | Told, each time with the true reason, until a save works, the reason is gone or the user decides. When a look finds that the file can be written again, the save comes again, by itself for a page that was asked for and with autosave on. |
 | There is no file, as after a crash in which the note went away | Command S and Move are told: the file is gone. Save As and Duplicate work. |
 | A failure while another request waits | Told while the next one runs and together with its result (choice). |
 | A Duplicate or Move that a Save As went past fails | Told (choice). |

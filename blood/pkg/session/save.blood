@@ -320,10 +320,15 @@ pub fn Session.problem(s: Session) -> Option<store.Problem> {
 
 /// Everything that is open, in one line.
 pub fn Session.told(s: Session) -> str {
+    let own = s.own_told()
+    if s.news.is_empty() { own } else if own == "" { s.news_told() } else { "$own ${s.news_told()}" }
+}
+
+/// Only what keeps the page out of its file.
+pub fn Session.own_told(s: Session) -> str {
     let all: Vec<str> = []
     if s.failure is .Some(e) { all.push(reason(e)) }
     if s.destination.blocked is .Some(e) { if !all.contains(reason(e)) { all.push(reason(e)) } }
-    if !s.news.is_empty() { all.push(s.news_told()) }
     std.text.join(all," ")
 }
 

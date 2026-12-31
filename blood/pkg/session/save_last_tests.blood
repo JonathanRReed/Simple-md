@@ -352,3 +352,41 @@ test "save last: a Command S that waits behind looks that begin again with every
         }
     }
 }
+
+/// Kilobytes of memory in use, or nothing where the system does not say.
+priv fn last_memory() -> u64 needs { std.sys.Fs } {
+    let all = std.sys.Fs.read_text("/proc/self/status") catch { _ => return 0 }
+    for line in all.split("\n") {
+        if line.starts_with("VmRSS:") { return std.num.parse_u64(line.replace("VmRSS:", "").replace("kB", "").trim()) ?? 0 }
+    }
+    0
+}
+
+@timeout(ms: 120000)
+test "save last: Command S held down on a large note while the disk hangs keeps one page waiting, not thousands" {
+    provide { std.sys.Host } {
+        let m = std.sync.Shared.new_mutex(Ram {})
+        defer std.sync.Shared.release_mutex(move m)
+        let large = "a line of a large note\n".repeat(450_000)
+        provide { RamDisk(m) } {
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, large) }
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+            defer s.close()
+            let _ = s.poll(w, 0, false)
+            last_type(mut s, "m0", 1)?
+            assert s.save(w, 2, "")
+            let before = last_memory()
+            for i in 1u64..=3000 {
+                if i % 10 == 0 { last_type(mut s, "m$i", 2+i)? }
+                assert s.save(w, 2+i, "") && s.requests.len() == 1
+            }
+            let more = last_memory().saturating_sub(before)
+            std.sys.Stdio.eprintln("3000 times Command S on ${large.len()} bytes: $more kB more")
+            assert more < 100_000
+            for _ in 0u32..4 { let _ = last_answer(mut s, w, 9000, false) }
+            assert s.saved() && s.told() == "" && s.requests.is_empty() && (disk_text(m, NOTE) ?? "").starts_with("m3000 ")
+        }
+    }
+}
