@@ -1,5 +1,5 @@
-// watch_profile.py counts reads of the generated config and stops the first
-// one with the old inode still open while the parent replaces its name.
+// Pause a selected config read with its inode open while the parent
+// replaces the path. Count watches and reads in the same process.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -63,11 +63,11 @@ ssize_t WATCH_READ(int fd,void *buf,size_t n,off_t offset) {
     path[length]=0;
 #endif
     if (matches(path)) {
-        static int first=1;
+        static int reads;
         record("read");
-        if (first && getenv("HOLD_CONFIG")) {
+        const char *hold=getenv("HOLD_CONFIG");
+        if (hold && ++reads==atoi(hold)) {
             char go;
-            first=0;
             if (read(STDIN_FILENO,&go,1)!=1) _exit(91);
         }
     }

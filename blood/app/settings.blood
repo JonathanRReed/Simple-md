@@ -220,7 +220,7 @@ pub fn Settings.save_checked(mut s: Settings) -> bool needs { std.sys.Fs } {
     false
 }
 
-priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs } {
+priv fn write_file(dir: str, name: str, content: str, base: Option<str> = .None, creating: bool = false) -> bool needs { std.sys.Fs } {
     let target = "$dir/$name"
     try {
         std.sys.Fs.make_dir_all(dir)?
@@ -235,6 +235,18 @@ priv fn write_file(dir: str, name: str, content: str) -> bool needs { std.sys.Fs
         }
         let file = std.sys.AtomicFile.create(target, mode)?
         if (try file.write_all(std.bytes.of_str(content))) is .Err(_) {
+            file.abort()
+            return false
+        }
+        // An outside editor need not take our directory lock. Check again
+        // after staging, before replacing the file we patched.
+        if base is .Some(original) {
+            let same = match try std.sys.Fs.read_regular_bounded(target,999_999) {
+                .Ok(bytes) => bytes.view_of() == std.bytes.of_str(original)
+                .Err(_) => false
+            }
+            if !same { file.abort(); return false }
+        } else if creating && (try std.sys.Fs.stat_os(std.path.OsPath.from_str(target))) is .Ok(_) {
             file.abort()
             return false
         }
@@ -409,28 +421,27 @@ priv fn Settings.refresh(mut s: Settings, initial: bool) needs { std.sys.Fs, Mac
         let saved = {
             let lk = try store.Disk.lock_dir(cfg_dir)
             defer { if lk is .Ok(fd) { store.Disk.unlock_dir(fd) } }
-            if config_path(entry) != path { false }
-            else {
-                let latest = source.clone()
-                let now_exists = exists
-                if (try std.sys.Fs.read_regular_bounded(path, 999_999)) is .Ok(fresh_bytes) {
-                    let v: Option<str> = try std.text.from_utf8(fresh_bytes.view_of().to_vec())
-                    let text = v ?? { "" }
-                    if text == "" && !fresh_bytes.is_empty() { false }
-                    else if text.contains("\0") { false }
-                    else {
-                        latest = text
-                        now_exists = true
-                        let patched = patch_config(latest,s.applied,s.prefs,!now_exists)
-                        if patched.len() >= 1_000_000 || !write_file(cfg_dir,name_of(path),patched) { false }
-                        else { source = patched; true }
-                    }
-                } else {
-                    let patched = patch_config(latest,s.applied,s.prefs,!now_exists)
-                    if patched.len() >= 1_000_000 || !write_file(cfg_dir,name_of(path),patched) { false }
-                    else { source = patched; true }
+            for _ in 0..2 {
+                if config_path(entry) != path { break false }
+                let latest = ""
+                let present = false
+                if (try std.sys.Fs.read_regular_bounded(path,999_999)) is .Ok(bytes) {
+                    let value: Option<str> = try std.text.from_utf8(bytes.view_of().to_vec())
+                    latest = value ?? { break false }
+                    if latest.contains("\0") { break false }
+                    present = true
+                } else if exists || (try std.sys.Fs.stat_os(std.path.OsPath.from_str(path))) is .Ok(_) {
+                    // A failed read of an existing file never means it is empty.
+                    break false
                 }
-            }
+                let patched = patch_config(latest,s.applied,s.prefs,!present)
+                if patched.len() >= 1_000_000 { break false }
+                let base: Option<str> = if present { .Some(latest) } else { .None }
+                if write_file(cfg_dir,name_of(path),patched,base,!present) {
+                    source = patched
+                    break true
+                }
+            } else { false }
         }
         if !saved {
             s.issue = "Could not save the config."
