@@ -148,8 +148,9 @@ int64_t smd_late_due(void) {
     int64_t due = -1, now = mono_ns();
     pthread_mutex_lock(&late_lock);
     for (Late *e = late; e && !late_asked; e = e->next) {
+        if (e->busy) continue;
         int64_t left = e->due > now ? (e->due - now + 999999) / 1000000 : 0;
-        if (!e->busy && (due < 0 || left < due)) due = left;
+        if (due < 0 || left < due) due = left;
     }
     if (!due) late_asked = 1;
     pthread_mutex_unlock(&late_lock);
