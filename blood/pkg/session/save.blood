@@ -366,6 +366,9 @@ fn Session.read_news(mut s: Session, now: u64) {
     s.news = move left
 }
 
+/// Another program's last words could not go into the note any more. They are in this file beside it.
+pub fn Session.second_file(mut s: Session, path: str) { s.hear(.Save, .Conflict(path.clone())) }
+
 /// The user has seen every message about a copy, a move or a second file.
 pub fn Session.heard(mut s: Session) { s.news.clear() }
 

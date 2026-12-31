@@ -143,7 +143,9 @@ priv fn outcome(base: store.File, body: str, mode: str) -> str needs { store.Nat
             .Err(e) => "err ${e}"
         }
     }
-    if doc.text().bytes(0, body.len() + 1) != std.bytes.of_str(body) { word = "lost" }
+    let kept: Vec<u8> = []
+    doc.text().read_file() { part => kept.push_bytes(part) }
+    if kept != std.bytes.of_str(body) { word = "lost" }
     let log = std.sync.Shared.with_mutex(state) { mut t => t.log.clone() }
     "$word$log"
 }
@@ -232,4 +234,33 @@ priv fn save_once(path: str, body: str) needs { store.Disk, store.Native, Proof,
     let said = outcome(store.open(path)?, body, "")
     if !is_word(said, "ok") { std.sys.Stdio.eprintln(said); fail .Corrupt }
     std.sys.Stdio.write_out("saved\n")?
+}
+
+/// Saves a note that another program still writes, `rounds` times, and then looks for its last words as the
+/// app does. A body with a plus in front goes behind the text. `after`: "quit" looks once more and ends,
+/// "move" gives the note another name first.
+priv fn keep_looking(path: str, body: str, rounds: u64, after: str, seconds: u64) needs { store.Disk, store.Native, Proof, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
+    let base = store.open(path)?
+    Proof.signal()
+    Proof.step()
+    for i in 0..rounds {
+        if i > 0 { base = store.open(path)? }
+        let next = if body.starts_with("+") { "${std.text.from_utf8_lossy(base.bytes)}${body[1..body.len()]}\n" } else { body.clone() }
+        let start = std.perf.now_ns()
+        let said = outcome(base, next, "")
+        std.sys.Stdio.write_out("$said ${(std.perf.now_ns()-start)/1_000_000}\n")?
+    }
+    if after == "move" { let _ = store.relocate(store.open(path)?, "$path.moved")? }
+    if after == "quit" { Proof.step() }
+    let end = std.perf.now_ns()+seconds*1_000_000_000
+    while after != "quit" && std.perf.now_ns() < end {
+        let .Some(ms) = store.late_due() else { std.sys.Stdio.write_out("gone\n")?; return }
+        if ms == 0 { tell_late(store.late_words(false))? } else { store.Native.pause(std.num.min(ms,20).to_u32()) }
+    }
+    if after == "quit" { tell_late(store.late_words(true))? }
+    std.sys.Stdio.write_out(if store.late_due() is .Some(_) { "kept\n" } else { "gone\n" })?
+}
+
+priv fn tell_late(all: Vec<store.Late>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for l in all { std.sys.Stdio.write_out(if l.beside == "" { "told\n" } else { "beside ${l.beside}\n" })? }
 }

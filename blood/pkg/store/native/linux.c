@@ -172,6 +172,7 @@ static int fd_path(int fd, const struct stat *st, char *out, size_t cap) {
 
 #include "answers.h"
 #include "leftovers.h"
+#include "late.h"
 
 // While a file on a share is open, this computer goes on answering from memory and through that
 // open file, long after somebody else wrote into the note or put another file in its place. Only an
@@ -589,13 +590,13 @@ int smd_publish(const char *a, size_t an, const char *b, size_t bn, int op) {
         if (lstat(x, &st) || statfs(x, &fs)) return error();
         if (share_type(fs)) {
             int rc = publish_on_share(x, y);
-            if (!rc) staged_drop(x);
+            if (!rc) { staged_drop(x); late_published(x, y, 0); }
             return rc;
         }
     }
     if (op == 2) return linkat(AT_FDCWD, x, AT_FDCWD, y, 0) ? error() : 0;
     unsigned flags = op ? RENAME_EXCHANGE : RENAME_NOREPLACE;
-    if (!renameat2(AT_FDCWD, x, AT_FDCWD, y, flags)) { if (!op) staged_drop(x); return 0; }
+    if (!renameat2(AT_FDCWD, x, AT_FDCWD, y, flags)) { if (!op) staged_drop(x); late_published(x, y, op); return 0; }
     return (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP) ? -5 : error();
 }
 
@@ -708,22 +709,26 @@ static void put_back_exclusive(int dir, const char *p) {
 
 // Another program can still be writing to this version through a file it opened earlier. Its last
 // words would go into a file without a name. Give it a moment to finish, so the comparison after
-// this sees them. Linux refuses a read lease while anyone has the file open for writing.
-static void wait_for_writer(int dir, const char *name) {
+// this sees them. 1 if it is still there after that.
+static int wait_for_writer(int dir, const char *name) {
     int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return;
-    // The signal for a lost lease would end the app. This one is ignored.
-    fcntl(fd, F_SETSIG, SIGURG);
-    for (int i = 0; i < 50; i++) {
-        if (!fcntl(fd, F_SETLEASE, F_RDLCK)) {
-            fcntl(fd, F_SETLEASE, F_UNLCK);
-            break;
-        }
-        // Not our file, or a disk without leases: nothing to go by.
-        if (errno != EAGAIN) break;
+    if (fd < 0) return 0;
+    int left = 50;
+    while (left && written(fd)) {
         nanosleep(&(struct timespec){.tv_nsec = 5000000}, NULL);
+        left--;
     }
     close_now(fd);
+    return !left;
+}
+
+// Linux refuses a read lease while anyone has the file open for writing.
+static int written(int fd) {
+    // The signal for a lost lease would end the app. This one is ignored.
+    fcntl(fd, F_SETSIG, SIGURG);
+    if (!fcntl(fd, F_SETLEASE, F_RDLCK)) { fcntl(fd, F_SETLEASE, F_UNLCK); return 0; }
+    // Anything else: not our file, or a disk without leases. Nothing to go by.
+    return errno == EAGAIN;
 }
 
 // Detach the public name before checking it. Unlink only inside a private
@@ -749,7 +754,7 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
             // Destination is a fresh private 0700 directory that cannot contain "old".
             moved = renameat(AT_FDCWD, p, dir, "old");
         }
-        if (!moved) wait_for_writer(dir, "old");
+        Late *late_old = !moved && wait_for_writer(dir, "old") ? late_open(dir, "old", p) : NULL;
         int known = 1;
         if (!moved && (expected->mode & SHARE)) {
             char old[PATH_MAX];
@@ -768,7 +773,8 @@ int smd_remove_version(const char *s, size_t n, const Identity *expected) {
                    unlinkat(dir, "old", 0)) {
             put_back_exclusive(dir, p);
             rc = -6;
-        }
+            late_free(late_old);
+        } else if (late_old) late_keep(late_old);
     }
     if (dir >= 0) close(dir);
     remove_folder(tmp);

@@ -105,4 +105,6 @@ def race(root,rounds,allowed=()):
 if __name__=='__main__':
     kills()
     with tempfile.TemporaryDirectory() as td:held(Path(td))
+    from late import late
+    late()
     with tempfile.TemporaryDirectory() as td:race(Path(td),3200)

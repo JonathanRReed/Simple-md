@@ -1,0 +1,72 @@
+namespace store
+
+/// Words another program wrote into a version that a save had already replaced. They are in the note
+/// now, or in the file `beside` it. The whole table is in session/SAVES.md.
+@derive(Eq, Show)
+pub struct Late { pub note: str, pub beside: str = "" }
+
+/// Milliseconds until `late_words` has to look again. It says 0 once and then waits for that look.
+/// None while no other program still writes into an old version.
+pub fn late_due() -> Option<u64> needs { Native } {
+    let ms = Native.late_due()
+    if ms < 0 { .None } else { .Some(ms.to_u64()) }
+}
+
+/// Run on a worker. `last` is for the end of the app: nobody looks again after that.
+pub fn late_words(last: bool) -> Vec<Late> needs { Native, Disk } {
+    let all: Vec<Late> = []
+    let name = Vec.filled<u8>(4096, 0)
+    let sizes: [u64; 3] = [0; 3]
+    loop {
+        let which = Native.late_next(if last { 1 } else { 0 }, mut name, mut sizes)
+        if which == 0 { return all }
+        let old = Vec.filled<u8>(sizes[0], 0)
+        let now = Vec.filled<u8>(sizes[1], 0)
+        Native.late_take(which, mut old, mut now)
+        let n: u64 = 0
+        while n < name.len() && name[n] != 0 { n += 1 }
+        let found: Result<Option<Late>, Problem> = match try std.text.from_utf8_slice(name[0..n]) {
+            .Ok(note) => try taken_in(note, old, now, sizes[2] == 0)
+            .Err(_) => .Err(.InvalidPath)
+        }
+        Native.late_done(which, if found is .Ok(_) { 1 } else { 0 })
+        if found is .Ok(.Some(l)) { all.push(l.clone()) }
+    }
+}
+
+priv fn as_text(bytes: Vec<u8>) -> Option<str> {
+    if bytes.contains(0) { return .None }
+    let .Ok(value) = try std.text.from_utf8(bytes) else { return .None }
+    .Some(value.clone())
+}
+
+/// `old` is what the other program had opened, `now` what it made of it. The note can have newer words
+/// of the user, and where both changed the same place both stay. None if it has all of it already.
+priv fn taken_in(note: str, old: Vec<u8>, now: Vec<u8>, belongs: bool) -> Option<Late> needs { Disk } fails { Problem } {
+    for _ in 0..3 {
+        if !belongs { break }
+        let file = open(note) catch { Problem.Missing => break, e => fail e }
+        let (.Some(was), .Some(theirs), .Some(ours)) = (as_text(old), as_text(now), as_text(file.bytes)) else { break }
+        if file.id.links != 1 || file.id.writable == 0 { break }
+        let next = std.bytes.of_str(merge_both(was, ours, theirs))
+        if next == file.bytes { return .None }
+        if next.len() > LIMIT { break }
+        let doc = text.Document.open(move next, text.Options {}) catch { _ => break }
+        defer doc.close()
+        let shot = doc.snapshot()
+        defer shot.close()
+        let placed = false
+        match try save_placed(file, shot, .None, mut placed) {
+            .Ok(_) => return .Some(Late { note: note.clone() })
+            // Two more programs wrote at that moment.
+            .Err(.Conflict(p)) => if p != note { return .Some(Late { note: note.clone(), beside: p.clone() }) }
+            .Err(.Busy) => ()
+            .Err(.ReadOnly) => break
+            .Err(e) => if !placed { fail e.clone() }
+        }
+        if placed { return .Some(Late { note: note.clone() }) }
+    } else { fail .Busy }
+    let beside = child_path(folder(note), "simplemd-conflict-${Disk.nonce()}")
+    create_bytes(beside, now)?
+    .Some(Late { note: note.clone(), beside })
+}
