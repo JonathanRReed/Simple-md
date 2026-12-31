@@ -561,7 +561,22 @@ fn Desk.pick_event(mut d: Desk, k: u64, papers: Vec<Paper>, ev: ui.engine.HostEv
             }
             d.panes[k].dismiss_picker()
             if d.pane_of(item.host,0) is .Some(j) {
-                d.choose_tab(j)
+                // A third note replaces the focused reader. An editing tab
+                // needs its own full view and keeps its cursor there.
+                if j!=k && !d.panes[k].split.right.is_empty() && item.host!=d.panes[k].split.id &&
+                    d.panes[j].ready && !d.panes[j].part && d.panes[j].editor.client==0 && d.panes[j].split.id==0 {
+                    if d.panes[k].split.focused {
+                        d.panes[k].split.clear()
+                        d.panes[k].split.id=item.host
+                        d.panes[k].split.focused=true
+                        d.panes[k].tab_changed=true
+                    } else {
+                        let split=std.mem.replace(mut d.panes[k].split,Split {})
+                        d.panes[j].split=move split
+                        d.panes[j].tab_changed=true
+                        d.select_tab(j)
+                    }
+                } else { d.choose_tab(j) }
                 let owner=d.pane_of(0,host) ?? { return }
                 d.pick(owner,TAB_LIST,papers)
                 if ev.kind==4 && (ev.mods>>16)&3==0 && picker.query=="" {
