@@ -1936,3 +1936,14 @@ int smd_unlock_dir(int fd) {
     ReleaseMutex(m);
     return CloseHandle(m) ? 0 : win_error(GetLastError());
 }
+
+// No save waits for a program that still writes here, and no old version is kept. See session/SAVES.md.
+int64_t smd_late_due(void) { return -1; }
+uint64_t smd_late_next(int last, char *note, size_t cap, uint64_t *sizes, size_t n) {
+    (void)last; (void)note; (void)cap; (void)sizes; (void)n;
+    return 0;
+}
+void smd_late_take(uint64_t which, char *old, size_t old_len, char *now, size_t now_len) {
+    (void)which; (void)old; (void)old_len; (void)now; (void)now_len;
+}
+void smd_late_done(uint64_t which, int taken) { (void)which; (void)taken; }

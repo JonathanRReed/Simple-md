@@ -1,0 +1,209 @@
+"""Another program goes on writing into a version after a save replaced it. See the table in session/SAVES.md.
+Each case has its own folder and its own app, so they run side by side."""
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import sys, subprocess, tempfile, time
+
+exe = Path(sys.argv[1]).resolve()
+BEFORE = b'one\ntwo\nthree\n'
+
+class Case:
+    def __init__(self, body=b'+mine', rounds=1, after='', seconds=20, mode='ab', text=BEFORE):
+        self.box = tempfile.TemporaryDirectory()
+        self.root = Path(self.box.name)
+        self.doc = self.root/'note.md'
+        self.doc.write_bytes(text)
+        self.f = self.doc.open(mode, buffering=0)
+        self.rounds = rounds
+        self.p = subprocess.Popen([exe, 'late', self.doc, body, str(rounds), after, str(seconds)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        assert self.p.stdout.read(1) == b'.'
+    def save(self):
+        self.go()
+        said = [self.p.stdout.readline().split() for _ in range(self.rounds)]
+        assert all(s[0] == b'ok' for s in said), said
+        self.took = [int(s[-1]) for s in said]
+    def go(self):
+        self.p.stdin.write(b'.')
+        self.p.stdin.flush()
+    def line(self): return self.p.stdout.readline().strip()
+    def end(self):
+        self.f.close()
+        rest = self.p.stdout.read().split(b'\n')[:-1]
+        assert self.p.wait() == 0
+        return rest
+    def files(self): return {x.name: x.read_bytes() for x in self.root.iterdir()}
+    def only(self, *words):
+        files = self.files()
+        assert list(files) == ['note.md'], files
+        for w in words: assert files['note.md'].count(w) == 1, (w, files)
+        return files['note.md']
+
+def pause(seconds):
+    c = Case()
+    c.save()
+    time.sleep(seconds)
+    c.f.write(b'theirs\n')
+    c.f.close()
+    assert c.line() == b'told'
+    c.only(b'one\ntwo\nthree\n', b'mine\n', b'theirs\n')
+    assert c.end() == [b'gone']
+
+def halfway(seconds):
+    # It empties the note and writes it anew, with a rest in the middle.
+    c = Case(mode='r+b')
+    c.save()
+    c.f.truncate(0)
+    c.f.write(b'one\ntw')
+    time.sleep(seconds)
+    c.only(b'one\ntwo\nthree\n', b'mine\n')
+    c.f.write(b'o changed\nthree\n')
+    c.f.close()
+    assert c.line() == b'told'
+    assert c.only() == b'one\ntwo changed\nthree\nmine\n', c.files()
+    assert c.end() == [b'gone']
+
+def one_place():
+    c = Case(body=b'one\ntwo of mine\nthree\n', mode='r+b')
+    c.save()
+    time.sleep(.4)
+    c.f.write(b'one\ntwo of theirs\nthree\n')
+    c.f.close()
+    assert c.line() == b'told'
+    c.only(b'two of mine\n', b'two of theirs\n', b'one\n', b'three\n')
+    assert c.end() == [b'gone']
+
+def silent():
+    # A program that only keeps the note open, all day.
+    c = Case(seconds=4)
+    c.save()
+    time.sleep(2)
+    c.only(b'mine\n')
+    assert c.line() == b'kept'
+    c.only(b'mine\n')
+    c.end()
+
+def lets_go(seconds):
+    c = Case()
+    c.save()
+    time.sleep(seconds)
+    c.f.close()
+    assert c.line() == b'gone'
+    c.only(b'mine\n')
+    c.end()
+
+def closes_at_once():
+    c = Case()
+    c.f.close()
+    c.save()
+    assert c.took[0] < 200, c.took
+    assert c.line() == b'gone'
+    c.only(b'mine\n')
+    c.end()
+
+def never_rests():
+    c = Case(seconds=30)
+    c.save()
+    want = [b'part %d.\n' % i for i in range(5)]
+    for part in want:
+        time.sleep(1.6)
+        c.f.write(part)
+    c.f.close()
+    told = [c.line() for _ in range(3)]
+    assert told == [b'told']*3, told
+    rest = c.end()
+    assert rest[-1] == b'gone' and set(rest[:-1]) <= {b'told'}, rest
+    c.only(BEFORE, b'mine\n', b''.join(want))
+
+def ten_saves():
+    c = Case(body=b'+again', rounds=10)
+    c.save()
+    # Only the first save meets the program.
+    assert sorted(c.took)[8] < 200, c.took
+    c.f.write(b'theirs\n')
+    c.f.close()
+    assert c.line() == b'told'
+    assert c.end() == [b'gone']
+    files = c.files()
+    assert list(files) == ['note.md'] and files['note.md'].count(b'again\n') == 10 and files['note.md'].count(b'theirs\n') == 1, files
+
+def killed():
+    c = Case()
+    c.save()
+    c.f.write(b'the')
+    c.p.kill()
+    assert c.p.wait() == -9
+    c.f.write(b'irs\n')
+    c.f.close()
+    assert c.only() == BEFORE+b'mine\n'
+
+def quits(half):
+    c = Case(after='quit', mode='r+b' if half else 'ab')
+    c.save()
+    if half: c.f.truncate(0)
+    c.f.write(b'theirs\n')
+    c.go()
+    said = c.line()
+    if half:
+        assert said.startswith(b'beside '), said
+        name = Path(said[7:].decode()).name
+        assert c.files() == {'note.md': BEFORE+b'mine\n', name: b'theirs\n'}, c.files()
+    else:
+        assert said == b'told', said
+        c.only(BEFORE, b'mine\n', b'theirs\n')
+    assert c.end() == [b'gone']
+
+def beside(what):
+    c = Case()
+    c.save()
+    mine = c.doc.read_bytes()
+    kept = {}
+    if what == 'gone': c.doc.unlink()
+    else:
+        c.doc.rename(c.root/'moved.md')
+        kept = {'moved.md': mine}
+        if what == 'another': c.doc.write_bytes(b'another document\n'); kept['note.md'] = b'another document\n'
+    c.f.write(b'theirs\n')
+    c.f.close()
+    said = c.line()
+    assert said.startswith(b'beside '), said
+    assert c.files() == kept | {Path(said[7:].decode()).name: BEFORE+b'theirs\n'}, c.files()
+    assert c.end() == [b'gone']
+
+def bytes_stay():
+    text = '\ufeffeins\r\nzwei\r\n\r\nä'.encode()
+    c = Case(text=text, body='+\r\nö'.encode())
+    c.save()
+    c.f.write('ü\r\nthéirs'.encode())
+    c.f.close()
+    assert c.line() == b'told'
+    assert c.only().startswith('\ufeffeins\r\nzwei\r\n\r\n'.encode())
+    c.only('ö'.encode(), 'äü'.encode(), 'théirs'.encode())
+    c.end()
+
+def moved_by_app():
+    c = Case(after='move')
+    c.save()
+    time.sleep(.4)
+    c.f.write(b'theirs\n')
+    c.f.close()
+    assert c.line() == b'told'
+    files = c.files()
+    assert list(files) == ['note.md.moved'] and files['note.md.moved'].count(b'theirs\n') == 1 and b'mine\n' in files['note.md.moved'], files
+    c.end()
+
+CASES = [(pause, .3), (pause, 1), (pause, 5), (halfway, .3), (halfway, 1), (halfway, 5), (one_place,), (silent,), (lets_go, .5), (lets_go, 3),
+    (closes_at_once,), (never_rests,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (bytes_stay,), (moved_by_app,)]
+
+def attempt(case):
+    try: case[0](*case[1:]); return True
+    except Exception as e:
+        print('FAILED', case[0].__name__, *case[1:], type(e).__name__, e, flush=True)
+        return False
+
+def late(rounds=1):
+    # Few at once, or the saves wait for each other's disk.
+    with ThreadPoolExecutor(6) as pool: good = list(pool.map(attempt, CASES*rounds))
+    print(sum(good), 'of', len(good), 'cases of late words passed', flush=True)
+    assert all(good)
+
+if __name__ == '__main__': late(int(sys.argv[2]) if len(sys.argv) > 2 else 1)

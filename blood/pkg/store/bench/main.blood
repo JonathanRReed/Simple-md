@@ -65,6 +65,7 @@ pub fn main() fails { store.Problem, text.Refused, std.sys.IoError } {
         if args[0] == "hold-file" || args[0] == "doom-file" { hold_file(args[1], args[0] == "doom-file"); return }
         if args[0] == "hold-lock" { hold_lock(args[1])?; return }
         if args[0] == "wait-lock" { wait_lock(args[1])?; return }
+        if args[0] == "late" { keep_looking(args[1], args[2], std.num.parse_u64(args[3]) ?? 1, args[4], std.num.parse_u64(args[5]) ?? 1)?; return }
         if args[0] == "save-once" { save_once(args[1], args[2])?; return }
         if args.len() == 2 { interrupt(args[1], args[0])?; return }
         let count = std.num.parse_u64(args[0]) ?? 0
