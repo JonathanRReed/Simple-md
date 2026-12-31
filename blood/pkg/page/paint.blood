@@ -22,6 +22,7 @@ pub struct Words {
     pub line: u32
     pub x: f32
     pub base: f32
+    pub reach: f32 = 200.0
     pub clip: Rect
 }
 
@@ -202,7 +203,7 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, spelling: [text.Span
         let reach = std.num.max(40.0, w.size)
         if y+w.base < view_.y-reach || y+w.base > view_.y+view_.h+reach { continue }
         let i = w.area.to_u64()
-        out.words.push(Words { text: w.text, line: w.line, x: shifts[i] + w.x, base: p.snap(y + w.base), clip: clips[i] })
+        out.words.push(Words { text: w.text, line: w.line, x: shifts[i] + w.x, base: p.snap(y + w.base), reach: std.num.max(200.0, reach), clip: clips[i] })
     }
     if hovered {
         for a in l.areas {
