@@ -199,7 +199,10 @@ priv fn place_items(box: math.tex.MathBox, font: Tight, size: f32, ink: u32) -> 
         if box.item_colors.len() == box.items.len() { if box.item_colors[i] is .Some(c) { color = (c.r.to_u32() << 24) | (c.g.to_u32() << 16) | (c.b.to_u32() << 8) | c.a.to_u32() } }
         match box.items[i] {
             .Glyph { x, y, size: s, codepoint, glyph_id } => {
-                if glyph_id != 0 { glyphs.push(Glyph { font: Shaper.math(s), glyph: glyph_id.to_u32(), rgba: color, x, y }) } else {
+                if glyph_id != 0 {
+                    let face=if codepoint>=REVERSED { Shaper.font("math",s,400,MIRROR_FONT).id } else { Shaper.math(s) }
+                    glyphs.push(Glyph { font:face,glyph:glyph_id.to_u32(),rgba:color,x,y })
+                } else {
                     let one = ""
                     one.push_char(std.text.Char(codepoint))
                     words_at(mut out, one, x, y, s, color)
@@ -305,6 +308,7 @@ priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.Layo
             extra_accent(mut box,code,position==.Under,t.unit)
         } else if !adjust_formula_box(mut box,code,t.unit) { return .None }
         let part=t.flatten(move box) ?? { return .None }
+        if code==MIRROR_BOX && !mirror_box(mut part,t.font) { return .None }
         total+=part.items.len()
         if total>math.tex.MAX_ITEMS { return .None }
         doc.nodes[i]=.Glyph { codepoint:FORMULA_MARK+t.parts.len().to_u32(),kind,is_big_op:false,limits:.NoLimits }
@@ -312,7 +316,14 @@ priv fn Tight.measure(mut t:Tight,mut doc:math.tex.MathDoc,options:math.tex.Layo
     }
     doc.root=root
     let result=math.tex.layout(doc,options,t) ?? { return .None }
-    t.flatten(move result)
+    if t.parts.is_empty() { return .Some(move result) }
+    let drawing=t.flatten(move result) ?? { return .None }
+    // A smashed or zero-width box can hide a large nested size from
+    // the enclosing box's extent check. Guard the actual drawing too.
+    for item in drawing.items {
+        if !bounded_item(item) { return .None }
+    }
+    .Some(move drawing)
 }
 
 fn reposition(item:math.tex.PlacedItem,left:f32,base:f32,k:f32) -> math.tex.PlacedItem {
@@ -354,4 +365,16 @@ priv fn Tight.flatten(t:Tight,move box:math.tex.MathBox) -> Option<math.tex.Math
 
 priv fn restore_formula(mut doc:math.tex.MathDoc,saved:[(u64,math.tex.Node)]) {
     for (i,node) in saved { doc.nodes[i]=node }
+}
+
+priv fn within_formula(x:f32) -> bool {
+    std.f32.is_finite(x) && std.f32.abs(x)<=math.tex.MAX_LOGICAL_DIM
+}
+
+priv fn bounded_item(item:math.tex.PlacedItem) -> bool {
+    match item {
+        .Glyph { x,y,size,.. } | .Text { x,y,size,.. }=>within_formula(x) && within_formula(y) && size>0.0 && size<=math.tex.MAX_FONT_SIZE
+        .Rule { x,y,width,height }=>within_formula(x) && within_formula(y) && within_formula(width) && within_formula(height)
+        .Line { x0,y0,x1,y1,thickness }=>within_formula(x0) && within_formula(y0) && within_formula(x1) && within_formula(y1) && within_formula(thickness)
+    }
 }

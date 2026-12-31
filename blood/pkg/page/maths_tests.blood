@@ -287,7 +287,7 @@ test "math.literal macro bodies and lookahead stay bounded" {
 // One example per public command name or environment in the installed
 // KaTeX 0.19.0 tables. The 13 display-only examples use double dollars.
 // Even doesn't have a math font, so measure native drawing separately.
-test "math.command notes reach the typesetter and only unsupported objects show source" {
+test "math.command notes reach the typesetter and only trust commands show source" {
     let state=std.sync.Shared.new_mutex(EvenState.new())
     defer std.sync.Shared.release_mutex(move state)
     provide { std.sys.Host, Even(state) } {
@@ -295,7 +295,6 @@ test "math.command notes reach the typesetter and only unsupported objects show 
         let inline=0u64
         let display=0u64
         let inert=0u64
-        let mirrors=0u64
         for name in ["accents","annotations","arrows","colour","delimiters","environments","extensible","fractions",
                      "letters","macros","operators","relations","sizing","spacing","style","trust"] {
             let bytes=std.sys.Fs.read("$folder/$name.md")?
@@ -310,11 +309,10 @@ test "math.command notes reach the typesetter and only unsupported objects show 
             for block in p.blocks {
                 for item in block.laid.shown.items {
                     let .Formula { source,display:only }=item.thing else { continue }
-                    let mirror=source.contains("reflectbox")
-                    if name=="trust" || mirror {
+                    if name=="trust" {
                         assert formula_document(source,19.0,0.43) is .None
                         assert mathml(source,true)==""
-                        if mirror { mirrors+=1 } else { inert+=1 }
+                        inert+=1
                         continue
                     }
                     assert mathml(source,true)!=""
@@ -326,7 +324,30 @@ test "math.command notes reach the typesetter and only unsupported objects show 
                 }
             }
         }
-        assert inert==7 && mirrors==2
-        assert inline==1036 && display==1049
+        assert inert==7
+        assert inline==1038 && display==1051
     }
+}
+
+test "math.tags stay on their rows, script choices shrink and inner fences stretch" {
+    let rows="\\begin{align}x&=1\\tag{A}\\\\y&=2\\tag*{last}\\end{align}"
+    let html=mathml(rows,true)
+    assert html.contains("(A)") && html.contains(">last<")
+    assert mathml("\\begin{align}a&=2\\tag{a}\\tag{b}\\end{align}",true)==""
+    assert mathml("\\Braket{a|\\frac{b}{c}}",false).contains("stretchy=\"true\">|")
+    assert mathml("\\Set{x|x>0}",false).contains("stretchy=\"true\">|")
+    assert mathml("x_{\\mathchoice{a}{b}{c}{d}}",true).contains("𝑐")
+    assert mathml("x^{y_{\\mathchoice{a}{b}{c}{d}}}",false).contains("𝑑")
+    assert mathml("\\scriptstyle\\mathchoice{a}{b}{c}{d}",false).contains("𝑐")
+    assert mathml("a\\over b\\over c",false)==""
+}
+
+test "math.mirrored formulas retain structure and original characters" {
+    for raw in ["\\reflectbox{Abc}","\\mathreflectbox{\\frac{x}{y}}","\\mathreflectbox{\\mathreflectbox{A}}"] {
+        let html=mathml(raw,true)
+        assert html.contains("scaleX(-1)") && html.contains(raw)
+        assert formula_document(raw,19.0,0.43) is .Some(_)
+    }
+    assert mathml("\\mathreflectbox{\\href{a}{b}}",true)==""
+    assert mathml("\\reflectbox{\\includegraphics{x}}",true)==""
 }

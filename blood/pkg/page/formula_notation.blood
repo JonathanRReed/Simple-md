@@ -242,6 +242,10 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
     let out=""
     let starts:Vec<u64>=[]
     let scopes:Vec<u64>=[]
+    let choices=s.contains("\\mathchoice")
+    let levels:Vec<u64>=[]
+    let level=if display { 0u64 } else { 1u64 }
+    let script=false
     let over=0u64
     let suffix=""
     let rows=false
@@ -258,10 +262,25 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                 out.push("}")
             }
         }
+        if choices {
+            let tier=if script { if level>=2 { 3u64 } else { 2u64 } } else { level }
+            if t.kind is .LBrace { levels.push(level); level=tier }
+            if t.kind is .RBrace { level=levels.pop() ?? { return .None } }
+            match word {
+                "\\displaystyle"=>level=0, "\\textstyle"=>level=1
+                "\\scriptstyle"=>level=2, "\\scriptscriptstyle"=>level=3
+                _=>{}
+            }
+            script=t.kind is .Caret | .Underscore
+        }
         let env=!envs.is_empty()
         if env {
             let i=envs.len()-1
             if starts.len()==envs[i].depth {
+                if (t.kind is .DoubleBackslash || word=="\\end") && envs[i].tag!="" {
+                    out.push(envs[i].tag)
+                    envs[i].tag=""
+                }
                 if t.kind is .Amp {
                     envs[i].column+=1
                     if envs[i].columns!=0 && envs[i].column>envs[i].columns { return .None }
@@ -386,6 +405,9 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                     if depth>=6 { return .None }
                     let body=formula_group(s,data,mut lex) ?? { return .None }
                     let inner=notation(body,size,exported,depth+1,display) ?? { return .None }
+                    if word=="\\Set" || word=="\\Braket" {
+                        inner=middle_bars(inner,word=="\\Set") ?? { return .None }
+                    }
                     word=match word {
                         "\\bra"=>"{\\langle $inner|}"
                         "\\ket"=>"{|$inner\\rangle}"
@@ -466,7 +488,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                 }
                 "\\mathchoice" | "\\TextOrMath"=>{
                     if depth>=6 { return .None }
-                    let choice=if word=="\\TextOrMath" || !display { 1u64 } else { 0u64 }
+                    let choice=if word=="\\TextOrMath" { 1u64 } else { level }
                     let n=if word=="\\TextOrMath" { 2u64 } else { 4u64 }
                     for i in 0..n {
                         let part=formula_group(s,data,mut lex) ?? { return .None }
@@ -475,6 +497,12 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                             word="{$inner}"
                         }
                     }
+                }
+                "\\mathreflectbox"=>word=formula_marker(MIRROR_BOX)
+                "\\reflectbox"=>{
+                    let body=formula_group(s,data,mut lex) ?? { return .None }
+                    let label=mixed_text("{$body}",size,exported,depth,display,.Roman) ?? { return .None }
+                    word="${formula_marker(MIRROR_BOX)}$label"
                 }
                 "\\mathllap" | "\\llap"=>word=formula_marker(LAP_LEFT)
                 "\\mathrlap" | "\\rlap"=>word=formula_marker(LAP_RIGHT)
@@ -574,11 +602,22 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                     }
                 }
                 "\\hspace" | "\\tag"=>{
-                    if word=="\\tag" && lex.pos<s.len() && s.byte(lex.pos)==42 { lex.pos+=1 }
+                    let bare=word=="\\tag" && lex.pos<s.len() && s.byte(lex.pos)==42
+                    if bare { lex.pos+=1 }
                     let text=formula_group(s,data,mut lex) ?? { return .None }
                     if text.contains("\\") || text.contains("%") { return .None }
                     if word=="\\hspace" { word=horizontal_space(text,size) ?? { return .None } }
-                    else { word=s[a..lex.pos].clone() }
+                    else if env && envs[envs.len()-1].depth==starts.len() {
+                        let i=envs.len()-1
+                        let name=envs[i].name.clone()
+                        if name=="align" || name=="align*" || name=="alignat" || name=="alignat*" || name=="gather" || name=="gather*" {
+                            if envs[i].tag!="" { return .None }
+                            let label=if bare { text.clone() } else { "($text)" }
+                            let cell=if name.starts_with("align") { "&" } else { "" }
+                            envs[i].tag="$cell\\qquad\\text{$label}"
+                            word=" "
+                        } else { word=s[a..lex.pos].clone() }
+                    } else { word=s[a..lex.pos].clone() }
                 }
                 "\\rm" | "\\it" | "\\bf" | "\\tt" | "\\cal" | "\\sf"=>{
                     let name=match word { "\\rm"=>"mathrm", "\\it"=>"mathit", "\\bf"=>"mathbf", "\\tt"=>"mathtt", "\\cal"=>"mathcal", _=>"mathsf" }
@@ -622,4 +661,37 @@ priv fn bare_length(s:str,mut lex:math.tex.Lexer) -> Option<str> {
     if lex.pos+2>s.len() || s.byte(lex.pos)>=128 || s.byte(lex.pos+1)>=128 { return .None }
     lex.pos+=2
     .Some(s[start..lex.pos].clone())
+}
+
+// Scale only separators at this level. A bar inside a text group,
+// a norm or another delimiter pair has its own meaning.
+priv fn middle_bars(s:str,first_only:bool) -> Option<str> {
+    let data=std.bytes.of_str(s)
+    let lex=math.tex.Lexer.new(data) ?? { return .None }
+    let from=0u64
+    let out=""
+    let depth=0u64
+    while lex.pos<s.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        let a=t.offset.to_u64()
+        let word=s[a..lex.pos]
+        if t.kind is .LBrace || word=="\\left" { depth+=1; continue }
+        if t.kind is .RBrace || word=="\\right" {
+            if depth==0 { return .None }
+            depth-=1
+            if word=="\\right" { let _=math.tex.lex_next(data,mut lex) ?? { return .None } }
+            continue
+        }
+        if depth!=0 || (word!="|" && word!="\\|") { continue }
+        let double=word=="\\|"
+        if !double && lex.pos<s.len() && s.byte(lex.pos)==124 { double=true; lex.pos+=1 }
+        let space=if first_only { "\\;" } else { "\\," }
+        let bar=if double { "\\Vert " } else { "|" }
+        out.push(s[from..a])
+        out.push("$space\\middle$bar$space")
+        from=lex.pos
+        if first_only { break }
+    }
+    out.push(s[from..s.len()])
+    .Some(move out)
 }

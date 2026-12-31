@@ -181,6 +181,8 @@ priv fn math_node(doc:math.tex.MathDoc,id:math.tex.NodeId,depth:u64,display:bool
             } else if mark==LAP_LEFT || mark==LAP_RIGHT || mark==LAP_CENTER {
                 let offset=if mark==LAP_LEFT { "-1width" } else if mark==LAP_CENTER { "-0.5width" } else { "0" }
                 out="<mpadded width=\"0\" lspace=\"$offset\">$a</mpadded>"
+            } else if mark==MIRROR_BOX {
+                out="<mrow style=\"display:inline-block;transform:scaleX(-1)\">$a</mrow>"
             } else if mark==DASHED {
                 out=a.replace("border-top:1px solid","border-top:1px dashed").replace("border-bottom:1px solid","border-bottom:1px dashed")
             } else if mark==SMASH {

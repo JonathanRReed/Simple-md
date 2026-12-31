@@ -122,3 +122,49 @@ fn adjust_formula_box(mut b:math.tex.MathBox,code:u32,em:f32) -> bool {
     }
     true
 }
+
+// Reflections are done after layout. The pen starts at the opposite
+// edge of the box, and the math face reverses the glyph's outline.
+// These flags never enter the parser or the font's character map.
+const MIRROR_BOX:u32=19
+const MIRROR_FONT:u32=8
+const REVERSED:u32=0x80000000
+
+priv fn reverse_glyph(c:u32) -> u32 {
+    if c>=REVERSED { c-REVERSED } else { c+REVERSED }
+}
+
+fn mirror_box(mut box:math.tex.MathBox,font:math.tex.MathFont) -> bool {
+    let items:Vec<math.tex.PlacedItem>=[]
+    let colors:Vec<Option<math.tex.Color>>=[]
+    let w=box.width
+    for i in 0..box.items.len() {
+        let ink=box.item_color(i)
+        match box.items[i] {
+            .Glyph { x,y,size,codepoint,glyph_id }=>{
+                if glyph_id==0 { return false }
+                items.push(.Glyph { x:w-x,y,size,codepoint:reverse_glyph(codepoint),glyph_id })
+            }
+            .Text { x,y,size,byte_off,byte_len }=>{
+                let word=box.text[byte_off.to_u64()..(byte_off+byte_len).to_u64()]
+                let at=w-x
+                for c in word.chars() {
+                    let code=c.to_u64().to_u32()
+                    let glyph_id=font.lookup_glyph(code)
+                    if glyph_id==0 || items.len()>=math.tex.MAX_ITEMS { return false }
+                    items.push(.Glyph { x:at,y,size,codepoint:reverse_glyph(code),glyph_id })
+                    colors.push(ink)
+                    at-=font.advance_width(glyph_id)*size
+                }
+                continue
+            }
+            .Rule { x,y,width,height }=>items.push(.Rule { x:w-x-width,y,width,height })
+            .Line { x0,y0,x1,y1,thickness }=>items.push(.Line { x0:w-x0,y0,x1:w-x1,y1,thickness })
+        }
+        if items.len()>math.tex.MAX_ITEMS { return false }
+        colors.push(ink)
+    }
+    box.items=move items
+    box.item_colors=move colors
+    true
+}

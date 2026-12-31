@@ -10,6 +10,7 @@ struct FormulaEnv {
     column:u64 = 1
     depth:u64
     pending:bool = true
+    tag:str = ""
     dashed:bool = false
     ruled:bool = false
     start:u64
