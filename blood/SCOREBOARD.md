@@ -97,6 +97,30 @@ The clock started at the scripted key event and stopped after drawing the first 
 
 The [raw samples](bench/structural-keys.jsonl) came from one release build of `6eda1694` on the M4 Pro. One-minute load averaged 7.10 at the start and 6.87 at the end. To repeat the run from `blood/`, use `~/.t3/projects/simple-md-blood/heavy 420 python3 -B app/proof/structural_keys.py`.
 
+## Compare with Last Commit while writing, December 31
+
+With a 100 KB note, the median across all key presses was 0.470 ms with comparison off and 0.447 ms with it on. Two of the 36 pairs exceeded the 0.3 ms allowance. Both closed an MDX component at the end of the note. The median rose by 0.326 ms in Live Preview and 0.313 ms in Side by side.
+
+I repeated both cases six times each, alternating which setting went first. Across 180 keys per setting the median rose 0.073 ms in Live Preview and fell 0.027 ms in Side by side. One Live pair still cost 0.482 ms extra. The same repeats for the largest increase at 10 KB and 1 MB gave increases of 0.060 and 0.059 ms. One-minute load ranged from 3.89 to 5.01 during the repeats. The records with a `pair` number are these repeats.
+
+Each cell gives median milliseconds with comparison **off / on**, pooling the top, middle and end of the note. Each position had 30 repetitions per setting. The 1 MB Live Preview case for an ordinary MDX letter at the end had the largest increase, 1.263 ms. One-minute load ranged from 7.37 to 23.72 during the three runs.
+
+| KB | Mode | Letter in Markdown | Open fence | Letter in MDX | Close component |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 10 | Source | 0.198/0.216 | 0.846/1.025 | 0.194/0.219 | 0.178/0.203 |
+| 10 | Live | 0.219/0.241 | 1.053/0.964 | 0.420/0.388 | 1.461/1.476 |
+| 10 | Side | 0.312/0.340 | 1.478/1.482 | 0.361/0.342 | 1.202/1.278 |
+| 100 | Source | 0.161/0.160 | 0.785/0.845 | 0.241/0.196 | 0.442/0.426 |
+| 100 | Live | 0.232/0.209 | 1.382/1.374 | 0.340/0.374 | 2.170/2.405 |
+| 100 | Side | 0.235/0.236 | 1.637/1.597 | 0.363/0.268 | 1.558/1.539 |
+| 1000 | Source | 0.234/0.219 | 2.004/1.880 | 0.249/0.253 | 3.097/3.291 |
+| 1000 | Live | 0.266/0.267 | 2.415/2.583 | 0.362/0.370 | 6.169/4.843 |
+| 1000 | Side | 0.350/0.349 | 2.885/2.784 | 0.340/0.369 | 4.088/4.460 |
+
+Run `~/.t3/projects/simple-md-blood/heavy 360 python3 -B app/proof/structural_keys.py --git 100000` from `blood/`. Repeat with `10000` and `1000000`, adding `--reuse` to keep the same instrumented release build. The [samples](bench/git-keys.jsonl) used `cf7b8e63` on the M4 Pro. The runs alternated which setting went first. Each pair used the same note with a one-word change since the last commit. The driver checked for marks before the first key and again after the last undo.
+
+These timings end at the first edited CPU frame. After 180 ms without another edit, the UI copies the current bytes and a worker compares them with the commit. The timings exclude that later work and physical display delay. See the marks in [light](pictures/git-light.png) and [dark](pictures/git-dark.png) appearances.
+
 ## What no test here can show
 
 Taste, trust and habit. Pictures side by side, and Jonathan using it every day, decide those. We also start on one platform, so any rival on Windows or Linux beats us there for now.
