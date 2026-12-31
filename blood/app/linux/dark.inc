@@ -29,7 +29,8 @@ uint32_t sm_dark(void) {
     return look ? look == 1 : dark_theme();
 }
 static void look_changed(void) { post(3, 0, 0, NULL); }
-static void take_look(GVariant *value) {
+static gboolean portal_changed;
+static void take_look(GVariant *value, gboolean change) {
     g_autoptr(GVariant) v = g_variant_ref(value);
     while (g_variant_is_of_type(v, G_VARIANT_TYPE_VARIANT)) {
         GVariant *inner = g_variant_get_variant(v);
@@ -39,6 +40,7 @@ static void take_look(GVariant *value) {
     if (!g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32)) return;
     gint look = (gint)g_variant_get_uint32(v);
     if (look < 0 || look > 2) return;
+    if (change) portal_changed = TRUE;
     if (look == g_atomic_int_get(&wanted_look)) return;
     g_atomic_int_set(&wanted_look, look);
     look_changed();
@@ -49,13 +51,14 @@ static void look_signal(GDBusConnection *bus, const char *sender, const char *pa
     g_autoptr(GVariant) value = NULL;
     if (!g_variant_is_of_type(params, G_VARIANT_TYPE("(ssv)"))) return;
     g_variant_get(params, "(&s&sv)", &group, &key, &value);
-    if (!strcmp(group, APPEARANCE) && !strcmp(key, "color-scheme")) take_look(value);
+    if (!strcmp(group, APPEARANCE) && !strcmp(key, "color-scheme")) take_look(value, TRUE);
 }
 static void look_answer(GObject *bus, GAsyncResult *result, gpointer data) {
     g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, NULL);
-    if (!reply) return;
+    // A valid SettingChanged supersedes even a Read that finishes later.
+    if (!reply || portal_changed) return;
     g_autoptr(GVariant) value = g_variant_get_child_value(reply, 0);
-    take_look(value);
+    take_look(value, FALSE);
 }
 static void look_bus(GObject *source, GAsyncResult *result, gpointer data) {
     // The one connection stays open for changes, so it is never released.

@@ -25,6 +25,10 @@ class Portal(dbus.service.Object):
     @dbus.service.method(SETTINGS, in_signature="ss", out_signature="v")
     def Read(self, group, key):
         assert (group, key) == LOOK
+        if self.look is None:
+            # A new choice reaches the app before the old read completes.
+            self.SettingChanged(*LOOK, dbus.UInt32(1, variant_level=1))
+            return dbus.UInt32(2, variant_level=1)
         return dbus.UInt32(self.look, variant_level=1)
 
     @dbus.service.signal(SETTINGS, signature="ssv")
@@ -101,3 +105,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 time.sleep(.2)
                 follows(want, f"portal value {value} on dark GNOME")
         finally: stop(app)
+
+    portal.look = None
+    app = start()
+    try:
+        follows(True, "new choice before the initial answer")
+        time.sleep(.3)
+        assert dark_page(), "late read replaced the new choice"
+    finally: stop(app)
