@@ -120,14 +120,14 @@ def streaming(root, lines=150):
 
     def write():
         with front.open("ab", 0) as a, hidden.open("ab", 0) as b:
-            last = time.monotonic()
+            last = time.perf_counter()
             # Half of the early reads end inside a character and are not shown, so there must be many of them.
             for i in range(50 if told_late else lines):
                 for part in (line[:4], line[4:]):  # The first part ends inside a character.
                     a.write(part)
                     b.write(part)
                     time.sleep(.008)
-                    now = time.monotonic()
+                    now = time.perf_counter()
                     gaps.append(now - last)
                     last = now
 
@@ -159,17 +159,17 @@ def paused_rewrite(root):
     front, hidden = root / "front.md", root / "hidden.md"
     for path in (front, hidden):
         put(path, "original\n")
-    gaps = []
+    gaps = []  # perf_counter: monotonic moves in steps of 16 ms on Windows.
 
     def write():
         with front.open("wb", 0) as a, hidden.open("wb", 0) as b:
-            begin = time.monotonic()
+            begin = time.perf_counter()
             for part in (b"# Prefix\n", b"second part\n", b"third part\n", b"final paragraph\n"):
                 a.write(part)
                 b.write(part)
-                gaps.append(time.monotonic() - begin)
-                begin = time.monotonic()
-                while time.monotonic() - begin < .05:  # A Mac may stretch a sleep to 0.2 s.
+                gaps.append(time.perf_counter() - begin)
+                begin = time.perf_counter()
+                while time.perf_counter() - begin < .05:  # A Mac may stretch a sleep to 0.2 s.
                     pass
 
     def start():
