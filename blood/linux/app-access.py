@@ -1,5 +1,7 @@
 """A second process uses AT-SPI on its own bus and virtual display."""
 import os
+import re
+from gi.repository import GLib
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,105 @@ def target(name):
                 return node
         time.sleep(.1)
     raise AssertionError([(n.getRoleName(),n.name) for n in objects(at.Registry.getDesktop(0))][:30])
+def pump(seconds):
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        GLib.MainContext.default().iteration(False)
+        time.sleep(.005)
+
+def names(parent):
+    return [n.name for n in parent]
+def focused(obj):
+    return obj.getState().contains(at.STATE_FOCUSED)
+def menus(editor, wid, note):
+    events=[]
+    def changed(event):
+        if event.detail1 and event.source.get_process_id()==p.pid:
+            events.append(event.source.name)
+    def expect(obj):
+        pump(.25)
+        assert focused(obj) and events and events[-1]==obj.name,(obj.name,events)
+        events.clear()
+    def press(obj):
+        assert obj.queryAction().doAction(0),obj.name
+        pump(.25)
+    at.Registry.registerEventListener(changed,"object:state-changed:focused")
+    try:
+        call("xdotool","mousemove","--window",wid,"100","16","click","1")
+        pump(.3)
+        bar=target("Menu bar")
+        assert bar.getRole()==at.ROLE_MENU_BAR
+        assert names(bar)==["SimpleMD","File","Recent","Edit","Format","Table","View","Go","Window","Help"],names(bar)
+        file=bar[1]
+        assert file.getRole()==at.ROLE_MENU and "New Tab" in names(file),names(file)
+        key("Escape")
+        expect(editor)
+        assert not names(file)
+        key("F10","Right","Right","Right","Right","Right")
+        table=bar[5]
+        expect(table)
+        book=Path("app/menus.blood").read_text().split('book.menu("Table"',1)[1].split('book.menu("View"',1)[0]
+        labels=re.findall(r'book.item\([^,]+, "([^"]+)"',book)
+        assert labels and names(table)==labels,names(table)
+        key("Down")
+        expect(table[0])
+        assert not focused(editor) and table[0].getState().contains(at.STATE_ENABLED)
+        key("Down")
+        expect(table[1])
+        assert not table[1].getState().contains(at.STATE_ENABLED)
+        assert not table[1].queryAction().doAction(0)
+        key("Up")
+        expect(table[0])
+        key("Escape")
+        expect(editor)
+        assert not names(table)
+        view=bar[6]
+        press(view)
+        system=view[names(view).index("Match System")]
+        assert system.getRole()==at.ROLE_CHECK_MENU_ITEM and system.getState().contains(at.STATE_CHECKED)
+        assert not view[names(view).index("Dark")].getState().contains(at.STATE_CHECKED)
+        key("Escape")
+        press(bar[4])
+        bold=bar[4][0]
+        assert bold.name=="Bold" and bold.queryAction().getKeyBinding(0).endswith("Ctrl+B")
+        key("Down")
+        expect(bold)
+        key("Return")
+        expect(editor)
+        assert "****" in editor.queryText().getText(0,-1)
+        key("ctrl+z")
+        call("xdotool","mousemove","--window",wid,"350","250","click","3")
+        pump(.4)
+        popup=target("Context menu")
+        assert names(popup)[:3]==["Cut","Copy","Paste"],names(popup)
+        key("Down")
+        expect(popup[0])
+        key("Escape")
+        expect(editor)
+        press(file)
+        assert "Reload" in names(file)
+        note.unlink()
+        for _ in range(50):
+            pump(.1)
+            if not names(file): break
+        assert not names(file),names(file)
+        key("Return")
+        expect(editor)
+        press(file)
+        assert "Recreate Missing File" in names(file) and "Reload" not in names(file),names(file)
+        press(file[names(file).index("New Window")])
+        pump(.5)
+        bars=[n for n in objects(at.Registry.getDesktop(0)) if n.getRole()==at.ROLE_MENU_BAR]
+        assert len(bars)==2,bars
+        other=next(n for n in bars if n!=bar)
+        press(other[1])
+        assert names(other[1]) and not names(file)
+        key("Escape")
+        assert not names(other[1])
+        print("AT-SPI menu bar, rows, focus events, commands, context menu, changing rows and two windows passed")
+    finally:
+        at.Registry.deregisterEventListener(changed,"object:state-changed:focused")
+
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     note=root/"Harbor.md"
@@ -68,23 +169,19 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(.4)
         assert text.getText(0,-1)==raw
         assert not any("Outline" in n.name and n.getRoleName()=="list item" for n in objects(at.Registry.getDesktop(0)))
+        menus(editor,wid,note)
         print("AT-SPI heading, text, Unicode range, bounds, selection, caret and picker focus passed")
     finally:
         p.terminate()
         p.wait(5)
 
 # Orca subscribes to this event. AT-SPI puts the live priority in detail1.
-from gi.repository import GLib, Atspi
+from gi.repository import Atspi
 events=[]
 def received(event):
     if event.source.get_process_id()==p.pid:
         events.append((event.detail1,event.any_data))
         print("AT-SPI",*events[-1],flush=True)
-def pump(seconds):
-    deadline=time.monotonic()+seconds
-    while time.monotonic()<deadline:
-        GLib.MainContext.default().iteration(False)
-        time.sleep(.005)
 
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
