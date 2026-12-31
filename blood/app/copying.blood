@@ -219,8 +219,10 @@ fn paste_as_markdown(html: str,plain: str) -> str {
 }
 
 /// Keep an unmatched parenthesis from ending a Markdown destination early.
-fn paste_address(value: str) -> Option<str> {
-    if !value.starts_with("https://") && !value.starts_with("http://") { return .None }
+fn paste_address(raw: str) -> Option<str> {
+    let value=raw.trim()
+    if !(value.starts_with("https://") && value.len()>8) && !(value.starts_with("http://") && value.len()>7) { return .None }
+    for ch in value.chars() { if std.text.is_whitespace(ch) || ch.to_u64()==0xfeff { return .None } }
     let balance = 0i32
     let uneven = false
     for ch in std.bytes.of_str(value) {

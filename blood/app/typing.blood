@@ -368,7 +368,7 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                 value = value.replace("\0","")
                 p.tell("Pasted without invisible NUL characters. A text file can't hold them.")
             }
-            if tag == PASTE_MARKDOWN || (tag != PLAIN_PASTE && !o.headless) {
+            if tag == PASTE_MARKDOWN {
                 let html = if o.headless { o.private_html.clone() } else { "" }
                 if !o.headless {
                     let empty: Vec<u8> = []
@@ -380,12 +380,10 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
                         if Mac.table_html(mut out) == n { html = std.text.from_utf8_lossy(out) }
                     }
                 }
-                if html!="" || tag==PASTE_MARKDOWN || (value.contains("\t") && value.contains("\n")) {
-                    let converted=paste_as_markdown(html,value)
-                    if converted!="" {
-                        let inserted=separate_table(s.text(),a,b,converted)
-                        value=inserted.replace("\r\n","\n").replace("\r","\n").replace("\n",s.text().file().ending().text())
-                    }
+                let converted=paste_as_markdown(html,value)
+                if converted!="" {
+                    let inserted=separate_table(s.text(),a,b,converted)
+                    value=inserted.replace("\r\n","\n").replace("\r","\n").replace("\n",s.text().file().ending().text())
                 }
             }
             if !p.editor.others.is_empty() && value!="" {
