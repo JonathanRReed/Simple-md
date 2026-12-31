@@ -175,9 +175,12 @@ priv fn back(old: str, target: str) -> bool needs { Disk } {
 /// has its words and nobody wrote into it.
 priv fn put_back(old: str, tmp: str, base: File, data: Vec<u8>, staged: Identity, keep: bool) needs { Disk } fails { Problem } {
     if !back(old, base.resolved) {
-        let taken = (try Disk.read(base.resolved, false, LIMIT)) is .Ok(_)
-        if keep || !taken || !matches(old, base.bytes, base.id) { fail .Conflict(old.clone()) }
-        Disk.remove_version(old, base.id) catch { _ => fail .Conflict(old.clone()) }
+        let ours = !keep && (try Disk.read(base.resolved, false, LIMIT)) is .Ok(_)
+        if !ours || !matches(old, base.bytes, base.id) || (try Disk.remove_version(old, base.id)) is .Err(_) {
+            // The page has our words. Of two files beside the note only one could be named.
+            if ours && matches(tmp, data, staged) { let _ = try Disk.remove_version(tmp, staged) }
+            fail .Conflict(old.clone())
+        }
     }
     Disk.sync(folder(base.resolved)) catch { _ => fail .Conflict(tmp.clone()) }
     give_way(tmp, base, data, staged, keep)?

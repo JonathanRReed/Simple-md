@@ -264,7 +264,13 @@ fn Session.hold(mut s: Session) {
     let state = s.taken[s.taken.len()-1]
     let now = s.doc.state()
     if now < state { s.held = true; s.back = now }
-    else if s.held && now == state { s.held = false; s.incoming = .None }
+    else if s.held && now == state {
+        s.held = false
+        // The file can have more than this page by now. While a job has the base, nobody can tell.
+        let same = if s.incoming is .Some(f) && s.base is .Some(b) { f.bytes == b.bytes } else { false }
+        if !same { s.recheck = true }
+        s.incoming = .None
+    }
     s.offer()
 }
 
@@ -377,7 +383,8 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             if !s.failed_destination() {
                 s.failure = .Some(e.clone())
                 s.save_retry = .None
-                if e == .Busy { s.retry_later(now) }
+                s.aside = false
+                if e == .Busy { s.retry_later(now) } else { s.drop_move() }
             }
             queued(mut s, w, now)
             // The file changed again during this check, so what the check found is old.
@@ -385,15 +392,14 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             fail e
         }
     }
-    // Whether the page is still what that save by hand was for.
-    let same_page = s.owed == .Some(s.doc.state())
+    let before = s.doc.state()
     let Comparison { file, saved, changes, conflict, bom, robbed, whole } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
         s.ask(move file)
         if s.held { s.owed = .None }
-        s.moving = ""
+        s.moving = .None
         queued(mut s, w, now)
         return .None
     }
@@ -412,7 +418,7 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
         s.allowed = was_allowed
         s.changed = if saved { 0 } else { changed }
     }
-    if same_page { s.owed = .Some(s.doc.state()) }
+    s.carry(before)
     if saved { s.doc.mark_saved(s.doc.state()); s.dirty_since = .None }
     // A merge can advance the baseline without changing the editor at all.
     // Undo must not call the previous baseline saved.
@@ -433,23 +439,26 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
     let busy_resolved = (s.failure == .Some(.Busy) || met) && changed_on_disk
     // A second version beside the note stays named until the next save.
-    let kept = if s.failure is .Some(.Conflict(p)) { beside(p) } else { false }
-    if !s.failed_destination() && !kept && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
+    let kept = s.names_second()
+    // A message about a copy or a move stays long enough to be read.
+    let fresh = s.aside && now < (s.save_retry ?? 0)
+    if !s.failed_destination() && !kept && ((s.saved() && !fresh) || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
         s.failure = .None
         s.moved_unsynced = false
         s.save_retry = .None
     }
-    s.keep_word(same_page,now)
+    s.keep_word(now)
     queued(mut s, w, now)
     s.look_again(w)
     move update
 }
 
+fn Session.looks_again(s: Session) -> bool {
+    s.recheck && s.incoming is .None && s.base is .Some(_) && s.started is .None && s.alternate is .None && !s.checking
+}
+
 fn Session.look_again(mut s: Session, w: Workers) {
-    if s.recheck && s.incoming is .None && s.started is .None && s.alternate is .None && !s.checking {
-        s.recheck = false
-        let _ = s.check_disk(w)
-    }
+    if s.looks_again() { s.recheck = false; let _ = s.check_disk(w) }
 }
 
 /// The user's choice always refers to the bytes actually offered. store.save
@@ -527,7 +536,9 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
     s.held = false
     s.rescued = false
     s.behind = .None
-    s.forget()
+    s.owed = .None
+    // No earlier save is repeated for a move that still waits.
+    if std.mem.replace(mut s.moving,.None) is .Some(r) { r.page = .Some(std.u64.MAX); s.moving = .Some(move r) }
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None
