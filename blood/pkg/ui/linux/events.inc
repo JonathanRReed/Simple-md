@@ -59,8 +59,10 @@ uint64_t sml_xid(uint64_t host) {
 }
 void sml_refresh(uint64_t host) {
     Surface *s = surface(host);
-    if (s)
+    if (s) {
+        s->x.controls_dirty = true;
         present(s);
+    }
 }
 uint64_t blood_ui_set_visible(uint64_t host, uint64_t visible) {
     Surface *s = surface(host);
@@ -288,6 +290,7 @@ void sm_picker(uint64_t host, uint32_t open) {
 }
 static gboolean focus(GtkWidget *win, GdkEventFocus *ev, Surface *s) {
     Native *x = &s->x;
+    x->controls_dirty = true;
     if (ev->in) {
         active = x->host;
         gtk_im_context_focus_in(x->im);
@@ -443,7 +446,8 @@ uint64_t blood_ui_poll_live(uint64_t host, uint64_t wait, HostEvent *out, uint64
         atk_object_set_role(obj, role);
         atk_object_set_name(obj, role == ATK_ROLE_TEXT ? "Editor" : "Markdown");
     }
-    if (((NoteAccessible *)obj)->menu_open) read_menus((NoteAccessible *)obj, x);
+    NoteAccessible *note = (NoteAccessible *)obj;
+    if (note->controls && (x->controls_dirty || note->menu_open)) read_controls(note, x);
     if (e && e->box && !x->picking) {
         if (e->notify && g_getenv("DBUS_SESSION_BUS_ADDRESS")) {
             if (e->notify & 1)

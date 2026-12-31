@@ -67,7 +67,7 @@ uint64_t blood_ui_close(uint64_t host) {
     surfaces[host] = NULL;
     if (active == host) active = 0;
     if (answering == host) answering = 0;
-    return 1;
+    return 0; // A nonzero result tells Window.close to retain its live resize state.
 }
 uint64_t sm_key(void) { return active; }
 uint64_t blood_ui_set_theme(uint64_t host, uint64_t light) {
