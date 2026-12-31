@@ -30,7 +30,7 @@ fn Pane.share_saved(mut p:Pane,s:session.Session,mut o:Office) needs { ui.Window
     if s.rev()!=sharing.rev { p.editor.sharing=.None; p.tell("The text changed. Choose Share again.") }
     else if p.editor.clean { p.editor.sharing=.None; p.share(mut o,sharing.at.0,sharing.at.1) }
     else if s.incoming is .Some(f) { p.editor.sharing=.None; p.tell("${session.reason(.Conflict(f.path.clone()))} The file was not shared.",.Conflict) }
-    else if s.failure is .Some(e) { p.editor.sharing=.None; p.tell("${session.reason(e)} The file was not shared.",.SaveFailed) }
+    else if s.failure is .Some(_) { p.editor.sharing=.None; p.tell("${s.own_told()} The file was not shared.",.SaveFailed) }
 }
 
 fn Pane.share_item(p:Pane) needs { Mac } {

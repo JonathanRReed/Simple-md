@@ -109,7 +109,7 @@ test "save message: a second file beside the note doesn't keep the next Command 
 
 test "save message: a failed Duplicate is told next to the note's own trouble and after it" {
     provide { std.sys.Host } {
-        let taken = reason(.Occupied)
+        let taken = failed(.Duplicate, .Occupied)
         for swaps in [true, false] {
             let all = scene([(.Type, 0), (.ReadOnly, 0), (.Save, 0), (.Answer, 0), (.DuplicateTaken, 0), (.Answer, 0), (.ReadOnly, 0), (.Look, 0), (.Answer, 0)], swaps)?
             assert all[5].failure && all[5].told.contains(reason(.ReadOnly)) && all[5].told.contains(taken)
@@ -120,7 +120,7 @@ test "save message: a failed Duplicate is told next to the note's own trouble an
 
 test "save message: typing on ends a failed Duplicate after eight seconds and not before" {
     provide { std.sys.Host } {
-        let taken = reason(.Occupied)
+        let taken = failed(.Duplicate, .Occupied)
         for swaps in [true, false] {
             let all = scene([(.DuplicateTaken, 0), (.Answer, 0), (.Type, 100), (.Look, 5000), (.Answer, 0), (.Type, 2000), (.Type, 4000), (.Look, 0), (.Answer, 0)], swaps)?
             for i in 1..6 { assert all[i].told == taken }
@@ -138,7 +138,7 @@ test "save message: what the user has read never comes back" {
             for i in 7..all.len() { assert all[i].told == "" }
             // A copy that works ends the message about the one that failed.
             let copies = scene([(.DuplicateTaken, 0), (.Answer, 0), (.Duplicate, 0), (.Answer, 0), (.Look, 0), (.Answer, 0)], swaps)?
-            assert copies[1].told == reason(.Occupied)
+            assert copies[1].told == failed(.Duplicate, .Occupied)
             for i in 2..copies.len() { assert copies[i].told == "" }
         }
     }

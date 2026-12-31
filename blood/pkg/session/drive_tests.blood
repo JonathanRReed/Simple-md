@@ -431,7 +431,7 @@ test "a save by hand is never dropped without a word" {
                     let .Ok(job) = w.jobs.try_recv() else { assert false; return }
                     w.write_now(move job)
                     assert s.poll(w,4,true)
-                    if way == 4 { assert s.failure == .Some(.Busy) } else { assert s.news == [store.Problem.Occupied] && !s.due(4000) }
+                    if way == 4 { assert s.failure == .Some(.Busy) } else { assert s.news == [News { action: .Duplicate, why: .Occupied }] && !s.due(4000) }
                     assert s.due(60_000)
                     let _ = s.poll(w,60_000,true)
                     assert s.receive_now(w) && s.saved() && s.failure is .None && std.sys.Fs.read_text(path)? == "one top\n\nend\n"
