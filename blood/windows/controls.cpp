@@ -60,6 +60,30 @@ int main() {
     s.menu_dirty=false;
     sm_state(194,1,1);
     assert(!s.menu_dirty);
+    sm_menu((const u8 *)"File",4,0,0);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(1,(const u8 *)"Open",4,nullptr,0,0);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(181,(const u8 *)"Next",4,(const u8 *)"]",1,5);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(45,(const u8 *)"Print",5,nullptr,0,32);
+    sm_item(0,nullptr,0,nullptr,0,0);
+    sm_item(119,(const u8 *)"Recreate",8,nullptr,0,0);
+    s.menu_dirty=false;
+    sm_state(181,2,0);
+    sm_state(119,2,0);
+    assert(s.menu_dirty && !menus.back().items[3].enabled);
+    menu=section_menu(menus.back());
+    assert(GetMenuItemCount(menu)==3 && GetMenuItemID(menu,0)==1 && GetMenuItemID(menu,2)==45);
+    assert(GetMenuState(menu,1,MF_BYPOSITION)&MF_SEPARATOR);
+    assert(GetMenuState(menu,45,MF_BYCOMMAND)&MF_GRAYED);
+    DestroyMenu(menu);
+    s.menu_dirty=false;
+    sm_state(181,1,0);
+    assert(s.menu_dirty && menus.back().items[3].enabled);
+    menu=section_menu(menus.back());
+    assert(GetMenuItemCount(menu)==5 && GetMenuItemID(menu,2)==181);
+    DestroyMenu(menu);
 #endif
     s.scale=2;
     for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {

@@ -509,11 +509,13 @@ void sm_state(int tag, u32 enabled, u32 on) {
         for (auto &item : section.items) {
             if (item.tag == tag) {
                 // Win32 copied the labels when it built each window's menu.
-                if ((tag == 194 || tag == 44 || tag == 39) && item.checked != bool(on))
+                if (item.hidden != (enabled == 2) ||
+                    ((tag == 194 || tag == 44 || tag == 39) && item.checked != bool(on)))
                     for (auto &[id, s] : windows) s.menu_dirty = true;
                 if (tag == 194) item.title = on ? L"Hide Tab Sidebar" : L"Show Tab Sidebar";
                 if (tag == 44) item.title = on ? L"Unlock Tab" : L"Lock for Review";
                 if (tag == 39) item.title = on ? L"Unpin Tab" : L"Pin Tab";
+                item.hidden = enabled == 2;
                 item.enabled = enabled == 1;
                 item.checked = on;
             }

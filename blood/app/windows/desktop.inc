@@ -5,7 +5,7 @@ struct Item {
     int tag, key;
     u32 mods;
     wstring title;
-    bool enabled, checked;
+    bool enabled, checked, hidden = false;
 };
 struct Menu {
     wstring label;
@@ -54,21 +54,28 @@ static wstring menu_label(const Item &item) {
     if (item.mods&2) title+=L"Shift+";
     return title+wchar_t(towupper(item.key));
 }
+static HMENU section_menu(const Menu &section) {
+    HMENU popup = CreatePopupMenu();
+    bool hasItem = false, gap = false;
+    for (const auto &item : section.items) {
+        if (item.hidden || shortcut_only(item.tag,item.mods,item.key)) continue;
+        if (item.title.empty()) { gap = hasItem; continue; }
+        if (gap) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        gap = false;
+        hasItem = true;
+        UINT flags = MF_STRING;
+        if (!item.enabled || item.tag <= 0) flags |= MF_GRAYED;
+        if (item.checked) flags |= MF_CHECKED;
+        AppendMenuW(popup, flags, item.tag, menu_label(item).c_str());
+    }
+    return popup;
+}
 static void update_menu(Surface &s) {
     if (!s.hwnd)
         return;
     HMENU bar = CreateMenu();
     for (auto &section : menus) {
-        HMENU popup = CreatePopupMenu();
-        for (auto &item : section.items) {
-            if (shortcut_only(item.tag,item.mods,item.key)) continue;
-            UINT flags = item.title.empty() ? MF_SEPARATOR : MF_STRING;
-            if (!item.enabled || item.tag <= 0)
-                flags |= MF_GRAYED;
-            if (item.checked)
-                flags |= MF_CHECKED;
-            AppendMenuW(popup, flags, item.tag, menu_label(item).c_str());
-        }
+        HMENU popup = section_menu(section);
         AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, menu_title(section.label));
     }
     HMENU old = GetMenu(s.hwnd);
