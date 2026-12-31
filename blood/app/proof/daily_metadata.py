@@ -32,3 +32,15 @@ for nl in ["\n", "\r\n", "\r"]:
                     "menu 54", source(raw)]
         cases.append((f"yaml{len(cases)}", [bom+raw], actions))
 prove(cases)
+
+# The summary can cross both the byte and line limits of a layout slice.
+cases = []
+for name, fields in [
+    ("folded", "title: >-\r  Ferry\r  Times"),
+    ("long", "#" + "a"*16368 + "\rtitle: Ferry Times"),
+    ("lines", "# Comment.\r\n"*65 + "title: Ferry Times"),
+    ("sliced", "# This line is a metadata comment.\r\n"*65 + "title: Ferry Times"),
+]:
+    raw = "---\r"+fields+"\r---\r# Heading"
+    cases.append((name, [raw], ["drawn-block Ferry Times", "no-block >-", "at Heading", source(raw)]))
+prove(cases)
