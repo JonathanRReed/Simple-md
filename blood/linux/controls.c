@@ -106,6 +106,7 @@ int main(void) {
     assert(sml_input(1,7,5,0,0,'c',NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==11);
     assert(!search_key(c,'x',3,NULL,0));
+    assert(!search_key(c,'g',1,NULL,0));
     c->searching=false;
     sm_menu_again((const uint8_t *)"Edit",4);
     sm_item(15,(const uint8_t *)"Find Next",9,(const uint8_t *)"\xef\x9c\x86",3,0);

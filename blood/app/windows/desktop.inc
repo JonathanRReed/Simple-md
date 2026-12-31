@@ -273,8 +273,6 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
-        // Ctrl+G opens Go to Line outside the Find field. Keep Find Next
-        // reachable from the reader with the standard Windows F3 key.
         if (wp==VK_F3 && !m) {
             command(host,s.find.open?80:15);
             return 0;

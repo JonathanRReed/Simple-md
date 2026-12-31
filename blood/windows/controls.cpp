@@ -141,6 +141,7 @@ int main() {
     assert(sm_search_ready(1) && sm_matches(1,0,pairs,4)==2);
     assert(pairs[0]==4 && pairs[1]==8 && pairs[2]==9 && pairs[3]==13);
     assert(!find_key(s,1,'C',5) && !find_key(s,1,'C',3) && !find_key(s,1,'X',3));
+    assert(!find_key(s,1,'G',1));
     find_key(s,1,VK_TAB,0);
     find_character(s,1,'x');
     u8 value[32];
