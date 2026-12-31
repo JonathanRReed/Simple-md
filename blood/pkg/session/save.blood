@@ -200,16 +200,18 @@ priv fn Session.wait_for(mut s: Session, move ask: Request) {
     s.requests.push_linear(Waiting { ask: move ask, shot: move shot })
 }
 
-/// Another program's text came in. What waited for the page before it now waits for this one. A save of
-/// an older page would take that text out of the file again.
+/// Another program's text came in. A save of an older page would take it out of the file again, so what
+/// waited for the page before it now waits for this one. A copy has the page it was asked for, and what
+/// comes after a Save As goes into that new file. A page that just lost words the user had saved is not the
+/// one they asked for.
 fn Session.carry(mut s: Session, from: u64) {
-    let to = s.doc.state()
-    if s.owed == .Some(from) { s.owed = .Some(to) }
+    let robbed = s.doc.state() != from && s.words_taken()
+    if s.owed == .Some(from) && !robbed { s.owed = .Some(s.doc.state()) }
     for i in 0..s.requests.len() {
+        if !s.for_note(s.requests[i].ask) { if s.requests[i].ask.action == .Save { return }; continue }
         let page = if s.requests[i].shot is .Some(shot) { shot.state } else { continue }
-        // A copy keeps the user's words that an older text just took off the page.
-        if page == from && (s.for_note(s.requests[i].ask) || !s.words_taken()) { let now = s.doc.snapshot(); s.requests[i].turn_to(.Some(move now)) }
-        else if s.for_note(s.requests[i].ask) { s.requests[i].turn_to(.None) }
+        let now: Option<text.Snapshot> = if page == from && !robbed { .Some(s.doc.snapshot()) } else { .None }
+        s.requests[i].turn_to(move now)
     }
 }
 

@@ -32,12 +32,11 @@ struct Earlier {
     open: Option<bool> = .None
 }
 
-// A longer note keeps no earlier texts. Together they stay below about twice this.
+// Together the earlier texts stay below about twice this. Of a longer note the first and the last stay.
 priv const REMEMBERED: u64 = 2_000_000
 
 /// Keep a text that is no longer in the file. With many, every second one of the older half goes.
 fn Session.remember(mut s: Session, move file: store.File, mine: bool, taken: bool = false, open: Option<bool> = .None) {
-    if file.bytes.len() > REMEMBERED { s.earlier.clear(); return }
     s.earlier.push(Earlier { file: move file, mine, taken, open })
     let size = 0u64
     for e in s.earlier { size += e.file.bytes.len() }
@@ -59,7 +58,7 @@ fn Session.ask(mut s: Session, move file: store.File) {
     if same { return }
     let size = 0u64
     for f in s.asked { size += f.bytes.len() }
-    if move old is .Some(f) { if size+f.bytes.len() <= REMEMBERED { s.asked.push(move f) } }
+    if move old is .Some(f) { if s.asked.is_empty() || size+f.bytes.len() <= REMEMBERED { s.asked.push(move f) } }
 }
 
 /// The question is over. The texts it was about come after the one from before it. Meanwhile one can
@@ -397,7 +396,6 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
         s.ask(move file)
-        if s.held { s.owed = .None }
         s.drop_move()
         queued(mut s, w, now)
         return .None
@@ -557,7 +555,8 @@ pub fn Session.revert(mut s: Session, now: u64) -> Option<Update> needs { store.
     let f = store.open(s.path)?
     if f.resolved != base.resolved || f.id.links != 1 { fail .ReadOnly }
     if f.bytes.contains(0) || !std.bytes.is_valid_utf8(f.bytes) { fail .Encoding }
-    let fresh = f.bytes != base.bytes || (f.id.inode != base.id.inode && store.Disk.elsewhere(base))
+    // Held: the page had lost this text already, by an Undo.
+    let fresh = s.held || f.bytes != base.bytes || (f.id.inode != base.id.inode && store.Disk.elsewhere(base))
     s.incoming = .Some(move f)
     let update = s.adopt(true,now)?
     if fresh { s.taken.push(s.doc.state()) }

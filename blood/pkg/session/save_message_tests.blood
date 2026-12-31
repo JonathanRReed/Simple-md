@@ -1,0 +1,154 @@
+/// The app as its window runs it: it sleeps as long as `wait_ms` says and wakes when the disk answers.
+/// What the walk in save_table_tests.blood helps along with looks of its own has to happen by itself here.
+namespace session
+
+@derive(Show)
+priv struct Seen {
+    told: str
+    /// The note itself is in trouble.
+    failure: bool
+    wait: u64
+    page: str
+    file: str
+    path: str
+    saved: bool
+}
+
+priv fn seen(s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>, now: u64) -> Seen {
+    Seen { told: s.told(), failure: s.failure is .Some(_), wait: s.wait_ms(now), page: shows(s), file: disk_text(m, s.path) ?? "none", path: s.path.clone(), saved: s.saved() }
+}
+
+/// What the user sees after each step, and at last when the app has been alone for half a minute.
+/// Each step comes so many milliseconds after the one before.
+priv fn scene(steps: [(Deed, u64)], swaps: bool) -> Vec<Seen> fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+    provide { RamDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+        defer s.close()
+        let line = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move line) { move job => job.close() }
+        let t = Truth { at: Past { state: s.doc.state(), text: "$START" }, first: "$START" }
+        let out: Vec<Seen> = []
+        for step in steps {
+            t.now += step.1
+            assert t.take(mut s, w, line, m, step.0)?
+            // Revert has read the file itself.
+            if step.0 == .Revert { t.seen = true }
+            out.push(seen(s, m, t.now))
+        }
+        let end = t.now+30_000
+        let zeros = 0u32
+        // The watcher of the folder saw what other programs did. The app looks as soon as it can.
+        let changed = !t.seen
+        while t.now < end {
+            if changed && s.check_disk(w) { changed = false }
+            t.collect(s, w, line, m)
+            if t.waiting.is_empty() {
+                let wait = s.wait_ms(t.now)
+                if wait == 0 { zeros += 1 }
+                assert zeros < 20
+                t.now += wait+1
+                if t.now >= end { break }
+            } else {
+                t.work(s, w, line, m)
+                t.after_disk(m)
+                if !t.seen { changed = true }
+            }
+            t.read(mut s, w)
+        }
+        assert t.fault == ""
+        out.push(seen(s, m, t.now))
+        out
+    }
+}
+
+priv fn last(all: Vec<Seen>) -> Seen { all[all.len()-1].clone() }
+
+test "save message: a Command S that waits for a look takes in what the look found" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let end = last(scene([(.Look, 0), (.Type, 0), (.Elsewhere, 0), (.Save, 0)], swaps)?)
+            assert end.saved && end.told == "" && end.page.contains("m1") && end.page.contains("t1") && end.file == end.page
+        }
+    }
+}
+
+test "save message: a Move that waited goes on as soon as the user has decided" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let all = scene([(.Type, 0), (.Elsewhere, 0), (.Move, 0), (.Work, 0), (.Read, 0), (.Revert, 0)], swaps)?
+            assert all[5].wait == 0
+            let end = last(all)
+            assert end.path == "/a/new1.md" && end.told == "" && end.saved && end.page.contains("t1")
+        }
+    }
+}
+
+test "save message: Redo ends the question, and the app looks at the file again at once" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let all = scene([(.SamePlace, 0), (.Look, 0), (.Answer, 0), (.Undo, 0), (.Elsewhere, 0), (.Look, 0), (.Answer, 0), (.Redo, 0)], swaps)?
+            assert all[7].wait == 0
+            assert last(all).page.contains("t2")
+        }
+    }
+}
+
+test "save message: a second file beside the note doesn't keep the next Command S out of the file" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let end = last(scene([(.Type, 0), (.BlowBoth, 0), (.Save, 0), (.Type, 0), (.Save, 0)], swaps)?)
+            assert end.saved && end.page.contains("m2") && end.file == end.page && end.told.contains("simplemd-")
+        }
+    }
+}
+
+test "save message: a failed Duplicate is told next to the note's own trouble and after it" {
+    provide { std.sys.Host } {
+        let taken = reason(.Occupied)
+        for swaps in [true, false] {
+            let all = scene([(.Type, 0), (.ReadOnly, 0), (.Save, 0), (.Answer, 0), (.DuplicateTaken, 0), (.Answer, 0), (.ReadOnly, 0), (.Look, 0), (.Answer, 0)], swaps)?
+            assert all[5].failure && all[5].told.contains(reason(.ReadOnly)) && all[5].told.contains(taken)
+            assert !all[8].failure && all[8].told == taken
+        }
+    }
+}
+
+test "save message: typing on ends a failed Duplicate after eight seconds and not before" {
+    provide { std.sys.Host } {
+        let taken = reason(.Occupied)
+        for swaps in [true, false] {
+            let all = scene([(.DuplicateTaken, 0), (.Answer, 0), (.Type, 100), (.Look, 5000), (.Answer, 0), (.Type, 2000), (.Type, 4000), (.Look, 0), (.Answer, 0)], swaps)?
+            for i in 1..6 { assert all[i].told == taken }
+            for i in 6..all.len() { assert all[i].told == "" }
+        }
+    }
+}
+
+test "save message: what the user has read never comes back" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            // Typing leaves the name of a second file, and the next command ends it.
+            let all = scene([(.Type, 0), (.BlowBoth, 0), (.Save, 0), (.Answer, 0), (.Look, 0), (.Answer, 0), (.Type, 20_000), (.Save, 0), (.Answer, 0), (.Type, 0), (.Save, 0), (.Answer, 0)], swaps)?
+            for i in 3..7 { assert all[i].told.contains("simplemd-") }
+            for i in 7..all.len() { assert all[i].told == "" }
+            // A copy that works ends the message about the one that failed.
+            let copies = scene([(.DuplicateTaken, 0), (.Answer, 0), (.Duplicate, 0), (.Answer, 0), (.Look, 0), (.Answer, 0)], swaps)?
+            assert copies[1].told == reason(.Occupied)
+            for i in 2..copies.len() { assert copies[i].told == "" }
+        }
+    }
+}
+
+test "save message: a Move that waited is told when a Save As goes first" {
+    provide { std.sys.Host } {
+        for swaps in [true, false] {
+            let all = scene([(.Type, 0), (.Elsewhere, 0), (.Move, 0), (.Work, 0), (.Read, 0), (.SaveAs, 0), (.Work, 0), (.Read, 0)], swaps)?
+            assert last(all).path == "/a/new2.md" && all[7].told == reason(.NotMoved)
+        }
+    }
+}

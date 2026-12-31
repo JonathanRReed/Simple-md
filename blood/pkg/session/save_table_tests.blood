@@ -843,6 +843,8 @@ fn Truth.check(mut t: Truth, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>
         for n in d.names { if n.path.starts_with("/a/simplemd-") { out.push(n.path.clone()) } }
         out
     }
+    // The line can name it while another answer is still on its way.
+    for f in files { if s.told().contains(file_name(f)) && !t.beside.contains(f) { t.beside.push(f.clone()) } }
     if t.writes == 0 {
         for f in files {
             if t.beside.contains(f) { continue }
@@ -1492,5 +1494,26 @@ test "save table faults on real files: 5 and 8" {
 test "save table fault 13: a Save As that goes past a look that hangs takes nothing with it" {
     provide { std.sys.Host } {
         assert both([[.Look, .DuplicateTaken, .Minute, .SaveAs], [.Look, .Move, .Minute, .SaveAs], [.Look, .SaveAs, .Minute, .SaveAsTaken]])?
+    }
+}
+
+test "save table fault 14: another program's text changes what waits for another file" {
+    provide { std.sys.Host } {
+        assert both([[.BlowBoth, .Type, .MoveTaken, .Answer, .OldText, .Answer, .Type, .Save, .Undo],
+            [.Type, .SaveAs, .Undo, .MoveTaken, .Save, .Answer, .Answer, .Answer, .SaveAs, .OldText],
+            [.Type, .BlowFresh, .Autosave, .MoveTaken, .Answer, .OldText, .Answer, .Autosave, .SaveAs, .Move],
+            [.Look, .Replace, .SaveAs, .Type, .Save, .Answer, .Answer, .Answer, .Answer, .OldText, .Move]])?
+    }
+}
+
+test "save table fault 15: Undo past another program's text and Redo forget the Command S before them" {
+    provide { std.sys.Host } {
+        assert both([[.Type, .BlowOld, .Elsewhere, .Look, .Save, .Answer, .Answer, .Undo, .Look, .Answer, .Redo]])?
+    }
+}
+
+test "save table fault 16: Undo of a Revert takes another program's words out of a file that came back" {
+    provide { std.sys.Host } {
+        assert both([[.SamePlace, .Look, .Answer, .Undo, .Remove, .Theirs, .Type, .Back, .Revert, .Undo]])?
     }
 }
