@@ -10,6 +10,7 @@ const ANGLE:u32=14
 const PHASE:u32=15
 const BACKGROUND:u32=16
 const FRAME:u32=17
+const DASHED:u32=18
 const LIFT_MARK:u32=0x5000
 const LIFT_ZERO:u32=0x6000
 const RULE_MARK:u32=0x7000
@@ -82,6 +83,25 @@ fn adjust_formula_box(mut b:math.tex.MathBox,code:u32,em:f32) -> bool {
         let x=if code==LAP_LEFT { -b.width } else if code==LAP_CENTER { -b.width/2.0 } else { 0.0 }
         shift_items(mut b,x,0.0)
         b.width=0.0
+    } else if code==DASHED {
+        let items:Vec<math.tex.PlacedItem>=[]
+        let colors:Vec<Option<math.tex.Color>>=[]
+        for i in 0..b.items.len() {
+            if b.items[i] is .Rule { x,y,width,height } && x==0.0 && width==b.width && height<em*0.2 {
+                let n=std.num.max(1u64,std.f32.round(width/(0.5*em)).to_u64())
+                let step=width/n.to_f32()
+                if items.len()+n>math.tex.MAX_ITEMS { return false }
+                for j in 0..n {
+                    items.push(.Rule { x:step*(j.to_f32()+0.15),y,width:step*0.7,height })
+                    colors.push(b.item_color(i))
+                }
+            } else {
+                items.push(b.items[i])
+                colors.push(b.item_color(i))
+            }
+        }
+        b.items=move items
+        b.item_colors=move colors
     } else if code==SMASH {
         b.height=0.0
         b.depth=0.0

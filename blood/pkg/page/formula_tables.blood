@@ -10,11 +10,14 @@ struct FormulaEnv {
     column:u64 = 1
     depth:u64
     pending:bool = true
+    dashed:bool = false
+    ruled:bool = false
+    start:u64
 }
 
-fn formula_begin(name:str,s:str,data:[u8],mut lex:math.tex.Lexer,depth:u64,mut envs:Vec<FormulaEnv>) -> Option<str> {
+fn formula_begin(name:str,s:str,data:[u8],mut lex:math.tex.Lexer,depth:u64,start:u64,mut envs:Vec<FormulaEnv>) -> Option<str> {
     if envs.len()>=math.tex.MAX_DEPTH { return .None }
-    let env=FormulaEnv { name:name.clone(),close:"\\end{$name}",depth }
+    let env=FormulaEnv { name:name.clone(),close:"\\end{$name}",depth,start }
     let open="\\begin{$name}"
     match name {
         "equation" | "equation*"=>{ open=" "; env.close=" " }
@@ -48,4 +51,79 @@ fn formula_begin(name:str,s:str,data:[u8],mut lex:math.tex.Lexer,depth:u64,mut e
     }
     envs.push(move env)
     .Some(move open)
+}
+
+// A CD row alternates between objects and arrows. The next row starts
+// with a vertical arrow under the first object. Only an ungrouped marker
+// ends a label, so an inequality in braces can appear above an arrow.
+priv fn diagram_label(s:str,data:[u8],mut lex:math.tex.Lexer,mark:u32) -> Option<str> {
+    let start=lex.pos
+    let depth=0u64
+    while lex.pos<s.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        if depth==0 {
+            if t.kind is .Char { codepoint:c } && c==mark { return .Some(s[start..t.offset.to_u64()].clone()) }
+            if t.kind is .DoubleBackslash | .Char { codepoint:64 } { return .None }
+        }
+        if t.kind is .LBrace { depth+=1; if depth>math.tex.MAX_DEPTH { return .None } }
+        if t.kind is .RBrace { if depth==0 { return .None }; depth-=1 }
+    }
+    .None
+}
+
+fn formula_diagram(s:str,data:[u8],mut lex:math.tex.Lexer) -> Option<str> {
+    let out="\\begin{matrix}\\displaystyle "
+    let vertical=false
+    let first=true
+    let start=lex.pos
+    while lex.pos<s.len() {
+        let t=math.tex.lex_next(data,mut lex) ?? { return .None }
+        let a=t.offset.to_u64()
+        if t.kind is .LBrace {
+            lex.pos=a
+            let _=formula_group(s,data,mut lex) ?? { return .None }
+            continue
+        }
+        if t.kind is .DoubleBackslash {
+            out.push(s[start..a])
+            vertical=!vertical
+            out.push(if vertical { "\\\\" } else { "\\\\\\displaystyle " })
+            first=true
+        } else if t.kind is .Command { .. } && s[a..lex.pos]=="\\end" {
+            let name=formula_group(s,data,mut lex) ?? { return .None }
+            if name!="CD" { return .None }
+            out.push(s[start..a])
+            out.push("\\end{matrix}")
+            return .Some(move out)
+        } else if t.kind is .Char { codepoint:64 } {
+            out.push(s[start..a])
+            if vertical {
+                if !first { out.push("&&") }
+            } else { out.push("&") }
+            let dir=math.tex.lex_next(data,mut lex) ?? { return .None }
+            let .Char { codepoint:c }=dir.kind else { return .None }
+            match c {
+                46=>out.push("{}")
+                61=>out.push("\\xlongequal{}")
+                124=>out.push("\\Big\\Vert ")
+                60 | 62 | 65 | 86=>{
+                    let one=diagram_label(s,data,mut lex,c) ?? { return .None }
+                    let two=diagram_label(s,data,mut lex,c) ?? { return .None }
+                    if c==60 || c==62 {
+                        let arrow=if c==60 { "\\xleftarrow" } else { "\\xrightarrow" }
+                        out.push("$arrow[{$two}]{$one}")
+                    } else {
+                        let arrow=if c==65 { "\\uparrow" } else { "\\downarrow" }
+                        out.push("{\\scriptstyle $one}$arrow {\\scriptstyle $two}")
+                    }
+                }
+                _=>return .None
+            }
+            if !vertical { out.push("&\\displaystyle ") }
+            first=false
+        } else { continue }
+        start=lex.pos
+        if out.len()>math.tex.MAX_INPUT_BYTES { return .None }
+    }
+    .None
 }

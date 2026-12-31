@@ -260,3 +260,73 @@ test "math.annotations occupy their own space and keep the content" {
     assert mathml("\\colorbox{url(foo)}{x}",true)==""
     assert mathml("\\raisebox{500in}{x}",true)==""
 }
+
+test "math.diagram arrows and dashed arrays retain their rows" {
+    let cd="\\begin{CD}A @>f>> B\\\\ @VgVV @VVhV\\\\ C @>>k> D\\end{CD}"
+    let html=mathml(cd,true)
+    assert html.contains("<mtable>") && html.contains("→") && html.contains("↓")
+    assert html.split("<mtr>").len()==4
+    assert mathml("\\begin{CD}A @>f> B\\end{CD}",true)==""
+    let table="\\begin{array}{c|c}a&b\\\\\\hdashline c&d\\end{array}"
+    assert mathml(table,true).contains("dashed")
+    assert mathml("\\hdashline",false)==""
+}
+
+test "math.literal macro bodies and lookahead stay bounded" {
+    for raw in ["\\edef\\sq#1{#1^2}\\sq{x}","\\xdef\\sq#1{#1^2}\\sq{x}"] {
+        assert mathml(raw,true).contains("<msup>")
+    }
+    assert mathml("\\futurelet\\look ab\\look",true).split("𝑏").len()==3
+    assert mathml("\\expandafter x\\alpha",true).contains("α")
+    assert mathml("\\noexpand x",true).contains("𝑥")
+    assert mathml("\\edef\\x{\\x}\\x",true)==""
+    let calls="\\square x".repeat(1001)
+    assert mathml("\\def\\square#1{#1^2}$calls",true)==""
+}
+
+// One example per public command name or environment in the installed
+// KaTeX 0.19.0 tables. The 13 display-only examples use double dollars.
+// Even doesn't have a math font, so measure native drawing separately.
+test "math.command notes reach the typesetter and only unsupported objects show source" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host, Even(state) } {
+        let folder=if std.sys.Fs.exists("pkg/page/proof/math")? { "pkg/page/proof/math" } else { "proof/math" }
+        let inline=0u64
+        let display=0u64
+        let inert=0u64
+        let mirrors=0u64
+        for name in ["accents","annotations","arrows","colour","delimiters","environments","extensible","fractions",
+                     "letters","macros","operators","relations","sizing","spacing","style","trust"] {
+            let bytes=std.sys.Fs.read("$folder/$name.md")?
+            let tree=markdown.parse(bytes,markdown.Options.github())
+            defer tree.close()
+            let doc=text.Document.open(move bytes,text.Options {})?
+            defer doc.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.height=100000.0
+            while !p.settle(tree,doc.text()) {}
+            for block in p.blocks {
+                for item in block.laid.shown.items {
+                    let .Formula { source,display:only }=item.thing else { continue }
+                    let mirror=source.contains("reflectbox")
+                    if name=="trust" || mirror {
+                        assert formula_document(source,19.0,0.43) is .None
+                        assert mathml(source,true)==""
+                        if mirror { mirrors+=1 } else { inert+=1 }
+                        continue
+                    }
+                    assert mathml(source,true)!=""
+                    display+=1
+                    if !only {
+                        assert formula_document(source,19.0,0.43) is .Some(_)
+                        inline+=1
+                    }
+                }
+            }
+        }
+        assert inert==7 && mirrors==2
+        assert inline==1036 && display==1049
+    }
+}

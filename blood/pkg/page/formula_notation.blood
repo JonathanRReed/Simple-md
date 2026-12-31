@@ -269,7 +269,7 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                 } else if t.kind is .DoubleBackslash {
                     envs[i].column=1
                     envs[i].pending=true
-                } else if envs[i].pending && word!="\\end" && word!="\\hline" {
+                } else if envs[i].pending && word!="\\end" && word!="\\hline" && word!="\\hdashline" {
                     out.push(envs[i].style)
                     envs[i].pending=false
                 }
@@ -333,13 +333,37 @@ priv fn notation(s:str,size:f32,exported:bool,depth:u64,display:bool) -> Option<
                 "\\\n" | "\\\r"=>word="\\ "
                 "\\begin" | "\\end"=>{
                     let name=formula_group(s,data,mut lex) ?? { return .None }
-                    if word=="\\begin" {
-                        word=formula_begin(name,s,data,mut lex,starts.len(),mut envs) ?? { return .None }
+                    if word=="\\begin" && name=="CD" {
+                        if depth>=6 { return .None }
+                        let matrix=formula_diagram(s,data,mut lex) ?? { return .None }
+                        word=notation(matrix,size,exported,depth+1,true) ?? { return .None }
+                    } else if word=="\\begin" {
+                        word=formula_begin(name,s,data,mut lex,starts.len(),out.len(),mut envs) ?? { return .None }
                     } else {
                         let last=envs.pop() ?? { return .None }
                         if last.name!=name || last.depth!=starts.len() { return .None }
                         word=last.close
+                        if last.dashed {
+                            if last.ruled || last.start>out.len() { return .None }
+                            out="${out[0..last.start]}${formula_marker(DASHED)}{${out[last.start..out.len()]}"
+                            word.push("}")
+                        }
                     }
+                }
+                "\\hline" | "\\hdashline"=>{
+                    if !env { return .None }
+                    let i=envs.len()-1
+                    if word=="\\hdashline" {
+                        envs[i].dashed=true
+                        word="\\hline "
+                    } else { envs[i].ruled=true }
+                }
+                "\\noexpand" | "\\expandafter"=>{
+                    // Neither directive changes an ordinary character.
+                    let probe=lex
+                    let t=math.tex.lex_next(data,mut probe) ?? { return .None }
+                    if !(t.kind is .Char { .. }) { return .None }
+                    word=" "
                 }
                 "\\kern" | "\\mkern" | "\\hskip" | "\\mskip"=>{
                     let dim=bare_length(s,mut lex) ?? { return .None }

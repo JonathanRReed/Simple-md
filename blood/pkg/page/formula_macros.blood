@@ -144,7 +144,8 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
             cmd=source[next.offset.to_u64()..lex.pos].clone()
             if cmd!="\\def" && cmd!="\\gdef" && cmd!="\\let" { return .None }
         }
-        let plain=cmd=="\\def" || cmd=="\\gdef" || cmd=="\\let"
+        let immediate=cmd=="\\edef" || cmd=="\\xdef"
+        let plain=immediate || cmd=="\\def" || cmd=="\\gdef" || cmd=="\\let" || cmd=="\\futurelet"
         if !plain && cmd!="\\providecommand" && cmd!="\\newcommand" && cmd!="\\renewcommand" { continue }
         if depth!=0 { return .None }
         out.push(source[at..a])
@@ -182,12 +183,21 @@ fn formula_declarations(source:str,defs:[math.tex.Macro]) -> Option<str> {
                 lex.pos=peek.pos+2
             }
         }
-        let body=if cmd=="\\let" {
+        let body=if cmd=="\\futurelet" {
+            let next=lex
+            let first=math.tex.lex_next(data,mut next) ?? { return .None }
+            let second=math.tex.lex_next(data,mut next) ?? { return .None }
+            if !(first.kind is .Char { .. } | .Command { .. }) || !(second.kind is .Char { .. }) { return .None }
+            source[second.offset.to_u64()..next.pos].clone()
+        } else if cmd=="\\let" {
             let token=math.tex.lex_next(data,mut lex) ?? { return .None }
             if token.kind is .Char { codepoint:61 } { token=math.tex.lex_next(data,mut lex) ?? { return .None } }
             if !(token.kind is .Command { .. } | .Char { .. }) { return .None }
             source[token.offset.to_u64()..lex.pos].clone()
         } else { formula_group(source,data,mut lex) ?? { return .None } }
+        // Early and late expansion agree for a literal body. Let the
+        // source show when a control word would need early binding.
+        if immediate && body.contains("\\") { return .None }
         at=lex.pos
         if cmd=="\\providecommand" && known { out.push(" "); continue }
         let how=if cmd=="\\renewcommand" || (plain && known) { "\\renewcommand" } else { "\\newcommand" }
