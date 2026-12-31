@@ -1,4 +1,4 @@
-// Only a GitHub-hosted Mac can reach the event code. No clicks, Return or dialog responses.
+// No clicks, Return or dialog responses.
 enum { Letters = 60 };
 static void ensureEditor(CGWindowID wanted) {
     check();
@@ -107,6 +107,7 @@ static NSString *selection(CGWindowID wanted) {
     NSInteger cleared = [board clearContents];
     shortcut(wanted, 8, kCGEventFlagMaskCommand, 100); // Copy
     for (int i = 0; i < 40 && cleared == board.changeCount; i++) rest(50);
+    ownCopy = board.changeCount;
     return [board stringForType:NSPasteboardTypeString];
 }
 static BOOL typedMiddle(NSString *text) {
@@ -127,12 +128,17 @@ static void typeLetters(BOOL edit, double after) {
         if (now() > end) finish(@"typing note unavailable", nil);
         rest(500);
     }
+#ifdef LOCAL_MAC
+    // Don't read or replace someone's clipboard. Only our generated text may be left here.
+    if (NSPasteboard.generalPasteboard.types.count) finish(@"clipboard in use", nil);
+#endif
     CGEventFlags cmd = kCGEventFlagMaskCommand;
     if (edit) shortcut(wanted, 14, cmd, 1200); // Read or Edit, with Source selected
     shortcut(wanted, 3, cmd, 500);           // Find
     shortcut(wanted, 0, cmd, 100);           // Select the query
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setString:@"meadow" forType:NSPasteboardTypeString];
+    ownCopy = NSPasteboard.generalPasteboard.changeCount;
     shortcut(wanted, 9, cmd, 1200);          // Paste
     shortcut(wanted, 5, cmd, 500);           // Find Next
     shortcut(wanted, 53, 0, 300);            // Escape

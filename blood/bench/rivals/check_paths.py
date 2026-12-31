@@ -67,6 +67,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert (out.read_text().strip() == 'requested=true') == want
 print('Only a small run file changed on its own starts the Mac jobs.')
 
+apart = 'blood/bench/rivals/APART'
+workflow = yaml.load((workflows/'blood-apart.yml').read_text(), Loader=yaml.BaseLoader)
+assert workflow['on'] == {'push': {'branches': ['blood'], 'paths': [apart]}}
+assert workflow['permissions'] == {'contents': 'read'}
+assert not starts(main, 'blood', [apart])
+assert starts(main, 'blood', [apart, source])
+assert not starts(compare['push'], 'blood', [apart])
+assert not starts(workflow['on']['push'], 'blood', [marker])
+request = workflow['jobs']['request']
+assert [step['run'] for step in request['steps'] if step.get('id') == 'files'] == [script.replace(marker, apart)]
+mac = workflow['jobs']['apart']
+assert mac['if'] == "needs.request.outputs.requested == 'true'"
+assert mac['runs-on'] == 'macos-26' and int(mac['timeout-minutes']) <= 30
+assert 'strategy' not in mac
+assert [step['with']['retention-days'] for step in mac['steps'] if 'upload-artifact' in step.get('uses','')] == ['1','1']
+print('The home check uses the same single-file rule on one Mac.')
+
 # Check the native tool requirements without running any disk tool.
 steps = yaml.load((workflows/'blood-compare.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['measure']['steps']
 check, = [s['run'] for s in steps if s.get('name') == 'Check the unpacker']

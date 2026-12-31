@@ -2,7 +2,7 @@
 
 Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
 
-The two GitHub Macs run in parallel. Each rotates the start order and makes one warm-up and ten counted rounds. With all five apps that comes to 165 launches for the first word, 165 for memory and 55 for typing on each Mac. Each Mac saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
+The two GitHub Macs run in parallel. Each Mac rotates the start order and makes one warm-up and ten counted rounds. A view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. The job saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
 
 Download `measurements` for `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` or `pictures-2` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
 
@@ -19,6 +19,12 @@ Each launch gets a fresh note and profile directory. File caches stay warm betwe
 | MarkEdit 1.38.0 | The Markdown source. Launch Services sends the sandboxed editor the file URL as it would on a double click. The time includes that handoff. |
 | Obsidian 1.16.2 | The reading view inside a vault with a saved workspace. |
 | VS Code 1.151.1 | The Markdown preview inside the workbench. Telemetry, AI and the startup editor are off. |
+| SimpleMD Blood, Source | The same copy opens the note at line one in Source. |
+| VS Code, source | The same copy opens its usual editor with the preview association removed. |
+| Zettlr 4.11.1 | The formatted editor. The profile names the current version to skip onboarding and turns off update checks. |
+| Zed 1.33.0 | Source. The file argument skips onboarding. Telemetry, AI and updates are off. |
+| MacDown 3000.0.9 | Source beside the preview. The profile skips first-launch Help and turns off the updater. |
+| MarkText 0.24.0 | Excluded. The [publisher](https://github.com/marktext/marktext/releases/tag/v0.24.0) says the Mac build is unsigned. |
 
 The three notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX. Obsidian and VS Code get the MDX text under a `.md` name. The bytes match across apps. The first word can appear while the rest of the note is still loading.
 
@@ -58,4 +64,34 @@ In the second run, MarkEdit had one uncovered window on each note on both Macs. 
 
 ## Local checks
 
-From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. The app launches and downloads require a GitHub-hosted Mac.
+From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. Run `python3 -B check_local.py` to test interruption and cleanup on generated data.
+
+## Scrolling on a 120 Hz Mac
+
+The recorder watches a moving pattern for five seconds. If it misses 12 of the 600 refreshes, the run has no scrolling results. The hosted jobs skip scrolling.
+
+The Mac opens the 5 MB note in the same view as the opening test. It waits five seconds after the estimated opening time, checks the heading, then sends 600 downward wheel events to that process at 120 per second. Each moves 40 points. The target is the window center, or the center of the left pane in MacDown.
+
+Each frame records elapsed milliseconds, movement and whether the area looks empty. The recorder samples every other pixel in the middle half of the window height across a third of its width. A change of 35 brightness levels in at least 0.2% of samples counts as movement. Fewer than 0.1% of neighboring samples that far apart counts as empty. A refresh without a new frame repeats the previous picture. The results give the share of still and empty refreshes and the longest run of still refreshes in milliseconds. A very sparse page can look empty by this rule.
+
+## Check the home folder first
+
+Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. The app copies in it are encrypted for the holder of the key to `apart.pub`, since not every app may be passed on. `apart.unseal(folder, key)` unpacks them. Both artifacts expire after one day.
+
+The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. If either view touches a real profile, the local runner skips both views. A small note can't prove that every other operation will stay inside the test folder.
+
+## One Mac
+
+Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. Preparation downloads the VS Code ZIP directly. The run command copies the shipping SimpleMD Blood you supply and checks signatures again. Apps distributed as disk images come from the hosted Mac as tar files. A missing home check, a change to home data or an open file in an app's real profile rules that app out.
+
+```sh
+python3 -B local.py state before.json
+python3 -B local.py prepare DIR --apart apart
+python3 -B local.py run DIR --minutes 180 --app "/path/to/SimpleMD Blood.app"
+python3 -B local.py clean DIR
+python3 -B local.py state before.json
+```
+
+The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner skips bundles with Finder extensions and apps already running.
+
+Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a new file only when the app had no trace before the run and the file still matches the after inventory. It leaves the results and app copies in DIR.

@@ -72,13 +72,21 @@ def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=
                         checkpoint()
 
 
-def launch(app, kind, mode, after, reader, body):
+def launch(app, kind, mode, after, reader, body, guard=None, audit=False):
     args = [RUN+'/measure', '--word', WORD]
+    if audit:
+        args.append('--check-files')
+    if mode == 'scroll':
+        args += ['--scroll', '--after', str(after)]
+        if app == 'macdown':
+            args.append('--split')
+    if mode == 'calibrate':
+        args.append('--calibrate')
     if reader == 'unavailable':
         return dict(outcome='window text unavailable')
     if reader == 'picture':
         args.append('--picture')
-    if app == 'markedit':
+    if app in ('markedit', 'macdown'):
         args.append('--document')
     if mode == 'word' and reader == 'picture' and not app.startswith('standin-'):
         pictures = Path(RUN, 'pictures')
@@ -102,10 +110,23 @@ def launch(app, kind, mode, after, reader, body):
     with profile(app, kind, body):
         for k, v in env(app).items():
             args += ['--env', f'{k}={v}']
-        p = subprocess.Popen(args + ['--'] + command(app, kind, typing=mode == 'typing'), stdout=subprocess.PIPE,
-                             text=True, start_new_session=True)
+        target = [RUN+'/moving'] if mode == 'calibrate' else command(app, kind, typing=mode == 'typing')
+        if guard:
+            guard()
+        p = subprocess.Popen(args + ['--'] + target, stdout=subprocess.PIPE,
+                             text=True, start_new_session=True, cwd=env(app)['HOME'])
         try:
-            output = p.communicate(timeout=130)[0]
+            end = time.monotonic() + 130
+            while True:
+                try:
+                    output = p.communicate(timeout=.55 if guard else 130)[0]
+                    break
+                except subprocess.TimeoutExpired:
+                    if not guard or time.monotonic() >= end:
+                        raise
+                    guard()
+            if guard:
+                guard()
             if p.returncode:
                 raise subprocess.CalledProcessError(p.returncode, p.args)
         except BaseException:
@@ -124,7 +145,8 @@ def launch(app, kind, mode, after, reader, body):
             raise
         row = json.loads(output)
         row.pop('program', None)
-        row.pop('outside', None)
+        if not audit:
+            row.pop('outside', None)
         row['load'] = round(os.getloadavg()[0], 2)
         return row
 

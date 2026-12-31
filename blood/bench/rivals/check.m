@@ -192,5 +192,21 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkPictures(contents(argv[1]));
     checkTyping(contents(argv[2]));
+    for (int misses = 0; misses <= 12; misses++) {
+        ScrollPictures *scroll = [ScrollPictures new];
+        NSMutableData *ink = [NSMutableData dataWithLength:5000];
+        uint8_t *p = ink.mutableBytes;
+        for (size_t i = 0; i < ink.length; i++) p[i] = (i % 3) ? 255 : 0;
+        NSData *blank = [NSMutableData dataWithLength:5000];
+        [scroll accept:ink at:0];
+        scroll.start = 100;
+        for (int i = misses; i < Ticks; i++)
+            [scroll accept:(i-misses)%2 ? ink : blank at:100+(i+.5)*1000/Hz];
+        NSDictionary *stats = scroll.result;
+        assert([stats[@"still"] intValue] == misses);
+        assert(([stats[@"still_share"] doubleValue] >= .02) == (misses >= 12));
+        assert(fabs([stats[@"standstill_ms"] doubleValue] - misses*1000.0/Hz) < .001);
+        assert([stats[@"empty_share"] doubleValue] == ((Ticks-misses+1)/2)/(double)Ticks);
+    }
     puts("Stand-in checks passed");
 } }

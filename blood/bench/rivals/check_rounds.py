@@ -129,9 +129,10 @@ class Plan(unittest.TestCase):
             self.assertIn('vscode', result['deltas']['small'])
 
     def test_time_limit_keeps_complete_notes(self):
-        with patch.object(rounds.time, 'time', side_effect=[1]*384 + [2]):
-            a = simulate(4, deadline=2)  # Our last MDX launch comes last in this rotation.
-        self.assertEqual(len(a['runs']), 384)
+        count = 11 * len(APPS) * 7 - 1
+        with patch.object(rounds.time, 'time', side_effect=[1]*count + [2]):
+            a = simulate(-12 + 1, deadline=2)  # Our last MDX launch comes last in this rotation.
+        self.assertEqual(len(a['runs']), count)
         result = report.combine([a, simulate(2)])
         self.assertEqual(report.table(result).count('time limit'), 1)
         self.assertIn('vscode', result['deltas']['small'])

@@ -1,0 +1,215 @@
+"""Disposable hosted Mac only. Collect names of files, never their contents."""
+import os
+from pathlib import Path
+import plistlib
+import re
+import secrets
+import signal
+import subprocess
+import threading
+import time
+
+import homes
+import lib
+import local
+import prepare
+import rounds
+
+
+def seal(archive):
+    # The run's files are public, the apps aren't all free to pass on.
+    # Only the holder of the key to apart.pub can unpack them.
+    env = dict(os.environ, APART_KEY=secrets.token_hex(32))
+    subprocess.run(['/usr/bin/openssl', 'enc', '-aes-256-cbc', '-pbkdf2', '-salt', '-pass', 'env:APART_KEY',
+                    '-in', archive, '-out', str(archive)+'.sealed'], check=True, timeout=120, env=env)
+    subprocess.run(['/usr/bin/openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', lib.HERE+'/apart.pub',
+                    '-pkeyopt', 'rsa_padding_mode:oaep', '-out', str(archive)+'.key'],
+                   input=env['APART_KEY'].encode(), check=True, timeout=30)
+    archive.unlink()
+
+
+def unseal(directory, key):
+    for sealed in sorted(directory.glob('*.tar.sealed')):
+        archive = sealed.with_suffix('')
+        secret = subprocess.check_output(['/usr/bin/openssl', 'pkeyutl', '-decrypt', '-inkey', key,
+                                          '-pkeyopt', 'rsa_padding_mode:oaep', '-in', str(archive)+'.key'])
+        subprocess.run(['/usr/bin/openssl', 'enc', '-d', '-aes-256-cbc', '-pbkdf2', '-pass', 'env:APART_KEY',
+                        '-in', sealed, '-out', archive], check=True, env=dict(os.environ, APART_KEY=secret.decode()))
+
+
+def data_paths(apps):
+    paths = set()
+    for app in homes.IDS:
+        paths.update(homes.roots(app))
+        ident = apps[app].get('identifier')
+        if ident and re.fullmatch(r'[A-Za-z0-9.-]+', ident):
+            paths.update(homes.roots(app, ident))
+    return paths
+
+
+def seed(home, roots):
+    for name in sorted(roots):
+        path = home/name
+        if path.parent.resolve() != path.parent:
+            raise ValueError('indirect profile path')
+        if path.suffix not in ('.plist', '.binarycookies', '.sfl4'):
+            path = path/'sample.txt'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_symlink() and not path.exists():
+            with path.open('xb') as f:
+                f.write(plistlib.dumps({'sample': True}) if path.suffix == '.plist' else b'sample\n')
+
+
+def inventory(home):
+    files = {}
+    def failed(error):
+        raise error
+    for folder, dirs, names in os.walk(home, onerror=failed):
+        for name in names + dirs:
+            path = os.path.join(folder, name)
+            try:
+                s = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            files[os.path.relpath(path, home)] = (s.st_size, s.st_mtime_ns, s.st_ctime_ns, s.st_ino)
+    return files
+
+
+def opened(line, home):
+    # Wide fs_usage rows end with elapsed seconds, optional W and process.thread.
+    if not re.search(r'\s(?:open\w*|creat|fopen|guarded_open\w*)\s', line):
+        return None
+    start = line.find(str(home)+'/')
+    if start < 0:
+        return None
+    tail = line[start+len(str(home))+1:]
+    fields = re.split(r'\s+\d+\.\d{6,}\s+', tail, maxsplit=1)
+    return fields[0].strip() if len(fields) == 2 else ''
+
+
+class Trace:
+    """Check both ends of the open trace with a known read. A partial trace cannot qualify an app."""
+    def __init__(self, home):
+        self.home = home
+        self.paths = set()
+        self.bad = False
+
+    def read(self):
+        for line in self.process.stdout:
+            if re.search('lost events|events lost|dropped events|buffer overrun', line, re.I):
+                self.bad = True
+            path = opened(line, self.home)
+            if path == '':
+                self.bad = True
+            elif path:
+                self.paths.add(path)
+
+    def probe(self, name):
+        end = time.monotonic()+3
+        while self.process.poll() is None and time.monotonic() < end:
+            with (self.home/name).open('rb'):
+                pass
+            time.sleep(.1)
+            if name in self.paths:
+                return True
+        return False
+
+    def __enter__(self):
+        self.process = subprocess.Popen(
+            ['sudo', '-n', '/usr/bin/fs_usage', '-w', '-f', 'filesys', '-t', '160'],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        self.thread = threading.Thread(target=self.read, daemon=True)
+        self.thread.start()
+        self.started = self.probe('.apart-start.plist')
+        return self
+
+    def __exit__(self, *args):
+        self.traced = self.started and self.probe('.apart-end.plist')
+        if self.process.poll() is None:
+            self.process.send_signal(signal.SIGINT)
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.terminate()
+            self.process.wait(timeout=5)
+        self.thread.join(timeout=3)
+        self.traced &= not self.bad and not self.thread.is_alive()
+        self.paths.difference_update(('.apart-start.plist', '.apart-end.plist'))
+
+
+def inspect(app, home, roots, text):
+    before = inventory(home)
+    with Trace(home) as trace:
+        try:
+            row = rounds.launch(app, 'small', 'word', 0, 'picture', text, audit=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            row = dict(outcome=type(e).__name__)
+        time.sleep(1)
+    after = inventory(home)
+    paths = trace.paths
+    for path in row.pop('outside', []):
+        if path.startswith(str(home)+'/'):
+            paths.add(os.path.relpath(path, home))
+    changes = {k: 'new' if k not in before else 'removed' if k not in after else 'changed'
+               for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+
+    def data(path):
+        if any(path == p or path.startswith(p+'/') for p in roots):
+            return True
+        # Also catch new locations such as ByHost preferences, extension
+        # containers, helper caches or crash logs outside the seeded paths.
+        if not path.startswith('Library/'):
+            return False
+        return bool(re.search(r'obsidian|markedit|simplemd|macdown|marktext|zettlr|vscode|'
+                              r'visual studio code|(?:^|[/. ])zed(?:$|[/. ])', path, re.I))
+
+    picture = Path(lib.RUN, 'pictures', app+'-small.png')
+    if row.get('covered'):
+        row['outcome'] = 'covered window'
+    return dict(row, traced=trace.traced, picture=picture.is_file(), opened=sorted(paths),
+                opened_data=sorted(x for x in paths if data(x)), home_changes=changes,
+                changed=sorted(x for x in changes if data(x)))
+
+
+def main():
+    lib.require_runner()
+    home = Path.home()
+    if home != Path('/Users/runner'):
+        raise SystemExit('Expected the disposable hosted home')
+    dest = Path(lib.RUN, 'apart')
+    dest.mkdir()
+    prepare.compile_measure()
+    apps = prepare.prepare_all()
+    checks = {}
+    output = dict(recipe=local.recipe(), commit=os.environ['GITHUB_SHA'], apps=apps, checks=checks)
+    local.save(dest/'apart.json', output)
+    for app, info in apps.items():
+        if 'error' in info or app in lib.VIEWS:
+            continue
+        bundle = Path(lib.bundle(app))
+        archive = dest/(app+'.tar')
+        subprocess.run(['/usr/bin/tar', '--mac-metadata', '--xattrs', '-cf', archive,
+                        '-C', bundle.parent, bundle.name], check=True, timeout=120)
+        info['tar_sha256'] = prepare.verify(archive)
+        seal(archive)
+        local.save(dest/'apart.json', output)
+    roots = data_paths(apps)
+    seed(home, roots | {'.apart-start.plist', '.apart-end.plist'})
+    text = lib.notes()['small']
+    for app, info in apps.items():
+        if 'error' in info:
+            checks[app] = dict(outcome=info['error'])
+        else:
+            lib.PROGRAM[app] = info['executable']
+            try:
+                checks[app] = inspect(app, home, roots, text)
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                checks[app] = dict(outcome=type(e).__name__)
+        result = checks[app]
+        print(app, result['outcome'], 'trace', result.get('traced', False),
+              'profile changes', len(result.get('changed', [])), flush=True)
+        local.save(dest/'apart.json', output)
+
+
+if __name__ == '__main__':
+    main()
