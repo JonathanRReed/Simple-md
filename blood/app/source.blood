@@ -113,7 +113,7 @@ fn Pane.prepare_source(mut p: Pane, mut s: session.Session) needs { page.Shaper,
 fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: text.Selection, mut c: ui.MacClient)
     needs { page.Shaper } {
     let down = p.down()
-    let height = p.room() - 24.0
+    let height = p.room() - page.SOURCE_FOOT
     if sel.anchor != sel.head { p.editor.source.reveal_selection(now,sel) }
     let margin: f32=if p.editor.search && p.editor.reveal && sel.anchor!=sel.head { 64.0 } else { 0.0 }
     p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal,margin,.Some(std.num.min(sel.anchor,sel.head)))
@@ -124,7 +124,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let ascii = now.sum().utf16()==now.len()
     let inset = p.left()
     for r in p.editor.source.rows {
-        if r.y + p.editor.source.pitch < 0.0 || r.y >= height { continue }
+        if r.y + p.editor.source.pitch < 0.0 || r.y >= p.room() { continue }
         let key = (r.generation, r.line, r.x+inset)
         p.editor.geometry.push(key)
         let pos = if ascii { r.from } else { now.utf16_at(r.from) }
@@ -168,7 +168,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
 fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
     let down = p.down()
     let left = p.left()
-    let clip = box(left, down, p.source_width(), p.h - down - 24.0)
+    let clip = box(left, down, p.source_width(), p.h - down)
     let pitch = p.editor.source.pitch
     let sel = p.editor.last
     let lo = std.num.min(sel.anchor, sel.head)
@@ -281,7 +281,7 @@ fn Pane.drop_cursor(mut p:Pane,x:f32,y:f32) needs { page.Shaper } {
     let offset=y-p.down()
     let at:Option<u64>=.None
     if p.editor.client!=0 && !p.editor.live && !p.editor.search && p.editor.marked.at==ui.MAC_NONE &&
-        !p.locked && local>=0.0 && local<p.source_width() && offset>=0.0 && offset<p.room()-24.0 {
+        !p.locked && local>=0.0 && local<p.source_width() && offset>=0.0 && offset<p.room() {
         at=.Some(p.editor.source.hit(local,offset))
     }
     if p.editor.drop_at!=at { p.editor.drop_at=at; p.dirty=true }
@@ -296,10 +296,10 @@ fn Pane.source_removals(mut p:Pane,mut visible:Vec<page.VisibleRemoval>) needs {
         let r=p.editor.source.rows[index]
         let x=r.caret(rem.at)
         let y=if rem.block { r.y+1.0 } else { r.y+pitch*0.74+3.0 }
-        if x<0.0 || x>=p.source_width() || y<0.0 || y>=p.room()-24.0 { continue }
+        if x<0.0 || x>=p.source_width() || y<0.0 || y>=p.room() { continue }
         let mark=if rem.block { box(x,y,18.0,2.0) } else { box(x-1.75,y,3.5,3.5) }
         let hit=box(mark.x-4.0,mark.y-3.0,mark.w+8.0,mark.h+6.0)
-        let clip=box(p.left(),p.down(),p.source_width(),p.room()-24.0)
+        let clip=box(p.left(),p.down(),p.source_width(),p.room())
         p.stage.quad(plain(page.Rect { x:p.left()+mark.x,y:p.down()+mark.y,..mark },clip,
             page.solid(p.theme.deleted_ink(),if rem.block { 195 } else { 220 }),0,1.5),true)
         visible.push(page.VisibleRemoval { index:i,mark,hit,anchor:hit,block:rem.block })

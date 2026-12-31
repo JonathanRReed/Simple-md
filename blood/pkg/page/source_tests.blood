@@ -302,3 +302,27 @@ test "a jump to the end of Source fills the page with the lines above" {
         assert s.top == 800
     }
 }
+
+test "after every move in Source a row reaches the lower edge of the window" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw = "A line.\n".repeat(400)
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let theme = Theme.make(false, 1.0)
+        for margin in [0.0f32, 64.0] {
+            for line in 0..60u64 {
+                let s = Source.new()
+                defer s.clear()
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, 0, true, margin)
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, line*8, true, margin)
+                let at = s.rows[s.row(line*8) ?? { assert false; return }]
+                assert at.y >= 0.0 && at.y + s.pitch <= 500.0
+                assert s.rows[s.rows.len()-1].y + s.pitch >= 500.0 + SOURCE_FOOT
+            }
+        }
+    }
+}
