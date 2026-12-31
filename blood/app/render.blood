@@ -163,7 +163,8 @@ pub fn render_bytes(job: RenderJob, move bytes: Vec<u8>) -> u8 needs { Bell, ui.
             let vr = visible_rems[0]
             let rem = p.removals[vr.index].clone()
             let anchor = box(page_left + vr.anchor.x, vr.anchor.y, vr.anchor.w, vr.anchor.h)
-            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor, page_left, width, 0.0, job.height, (-1.0, -1.0), 0.0, all, mut dummy)
+            let removed=RemovalBody {}
+            let _ = draw_removal_popup(mut s, p.theme, rem, rem.can_restore, anchor, page_left, width, 0.0, job.height, (-1.0, -1.0), 0.0, all, mut dummy, mut removed)
         }
     }
     if job.picker != 0 {
