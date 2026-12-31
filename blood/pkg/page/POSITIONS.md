@@ -45,3 +45,16 @@ A plain Live edit can shift a later component through the old and new paragraph 
 - Frame parents, groups, panel numbers, selected tab and focus are indices. Module names, files, constants, picture and import names, URLs, literal data and tab triggers use text keys. Rebuilding checks the import binding before reusing a preview.
 
 The test in `position_tests.blood` lists the retained fields. When a field changes, record its rule here and compare its effect with an independently read page. The test compares visible results for caches whose contents depend on which blocks the reader has visited.
+
+## Verification
+
+On the Mac, all three reviewer tests failed at `f3ce664b`. All 294 page tests passed at `61999903` with the verdict cache off. The new test runs 96 cases with an edit, undo and redo in each. It compares the retained page with a new parse and recreates the controls from the edited text.
+
+I ran `../../bloodw test -k 'page.Retained page positions'` from the page package in a separate copy. The unchanged copy passed. Each row below changes only one thing.
+
+| Change | First failure |
+| --- | --- |
+| Map the first body byte with `.After` | Case 9, edit, collapsed ranges differ |
+| Skip the update to `facts.flipped` | Case 0, edit, open diagram keys differ |
+| Skip the update to `Piece.list_start` | Case 0, edit, the retained block differs |
+| Add an untracked field to `Piece` | The declaration check names `Piece` before the first edit |
