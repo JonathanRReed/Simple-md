@@ -218,18 +218,20 @@ extern "C" u32 smt_glyphs(const Glyph *list, u64 count) {
     auto t = std::make_unique<Text>();
     t->formula = std::make_unique<Formula>();
     auto &f = *t->formula;
-    f.glyphs.assign(list, list + count);
+    f.glyphs.reserve(count);
     // Limit the scratch copy to the formula, even in a clipped split pane.
-    for (const auto &g : f.glyphs) {
+    for (u64 i = 0; i < count; ++i) {
+        const auto &g = list[i];
         float box[4];
         if (!smt_glyph_boxes(g.font, g.glyph, 1, box, 4)) continue;
+        f.glyphs.push_back(g);
         auto &font = faces[g.font];
         f.left = std::min(f.left, g.x + font.size * (font.mirror ? -box[2] : box[0]));
         f.right = std::max(f.right, g.x + font.size * (font.mirror ? -box[0] : box[2]));
         f.top = std::min(f.top, -g.y - font.size * box[3]);
         f.bottom = std::max(f.bottom, -g.y - font.size * box[1]);
     }
-    return keep(std::move(t));
+    return f.glyphs.empty() ? 0 : keep(std::move(t));
 }
 extern "C" u64 smt_shape(const u8 *p, u64 n, const Run *runs, u64 count, float width, float tab, u32 how,
                          Line *out, u64 cap) {
