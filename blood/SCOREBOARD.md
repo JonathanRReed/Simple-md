@@ -57,6 +57,46 @@ Why each target is where it is: [LIMITS.md](LIMITS.md). The targets are the lead
 | HTML | [60 README comparisons](pkg/page/MDX.md#pictures-and-readmes) | Preserve structure offline | **Partly**. List structures agree on all 60. Explicit alignment counts differ on six, down from eight on the joined base. The 22 old list differences and 11 alignment differences were checked against github.com. Links and offline images still differ. |
 | Clipboard | [Private pasteboard](pkg/page/MDX.md#clipboard) | Markdown, HTML and RTF | **Partly**. The private board returned all three formats. Textutil dropped HTML list bullets. RTF tables use tabs. No receiving app was opened. |
 
+## One keystroke to a finished frame, December 31
+
+At 100 KB, the slowest of 1,080 edits took 3.58 ms. That opened a code fence in the middle of a note with Side by side on. All edits came in under the 8 ms cutoff for this size, so the editing code stayed as measured. At 1 MB, closing a component in the middle took 8.30 ms at the median in Live Preview and peaked at 14.24 ms in Source.
+
+Each cell gives **median / worst in milliseconds** for 30 repetitions. Live means Live Preview and Side means Side by side. The notes use decimal KB. Typing the third backtick opened a Markdown fence. Typing `>` finished `</Callout>` in MDX. The controls added an `x` to prose in each format. Undo returned the note to its starting text between keys.
+
+The clock started at the scripted key event and stopped after drawing the first edited frame on the CPU at 900 by 640 points. Each run checked the frame length, caret, editing mode and final text. The measurement excludes physical keyboard and display latency.
+
+| KB | Mode | Position | Letter in Markdown | Open fence | Letter in MDX | Close component |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 10 | Source | top | 0.24/0.36 | 0.85/0.96 | 0.23/0.75 | 0.27/0.50 |
+| 10 | Source | middle | 0.22/0.32 | 0.79/1.04 | 0.30/0.37 | 0.27/1.71 |
+| 10 | Source | end | 0.22/0.39 | 0.18/0.27 | 0.29/0.34 | 0.25/0.29 |
+| 10 | Live | top | 0.27/0.64 | 1.73/6.56 | 0.42/0.61 | 1.95/3.77 |
+| 10 | Live | middle | 0.31/0.37 | 1.29/4.57 | 0.39/0.46 | 2.03/2.38 |
+| 10 | Live | end | 0.28/0.41 | 0.61/2.07 | 0.51/0.70 | 1.83/2.16 |
+| 10 | Side | top | 0.40/0.75 | 1.72/4.39 | 0.33/0.41 | 1.02/1.13 |
+| 10 | Side | middle | 0.39/0.51 | 1.82/3.60 | 0.35/0.40 | 1.29/2.34 |
+| 10 | Side | end | 0.36/1.21 | 1.07/2.35 | 0.48/0.59 | 1.91/2.72 |
+| 100 | Source | top | 0.39/0.78 | 1.50/2.76 | 0.25/0.28 | 0.47/0.53 |
+| 100 | Source | middle | 0.24/0.30 | 0.86/1.53 | 0.20/0.24 | 0.45/0.60 |
+| 100 | Source | end | 0.20/0.33 | 0.19/0.25 | 0.48/0.60 | 0.46/0.55 |
+| 100 | Live | top | 0.27/0.37 | 1.60/3.42 | 0.33/0.42 | 1.71/2.04 |
+| 100 | Live | middle | 0.28/0.36 | 1.27/2.99 | 0.36/0.49 | 2.14/2.40 |
+| 100 | Live | end | 0.28/0.45 | 0.65/1.52 | 0.78/0.87 | 2.01/2.16 |
+| 100 | Side | top | 0.31/0.39 | 1.46/3.05 | 0.29/0.42 | 1.49/1.73 |
+| 100 | Side | middle | 0.35/0.48 | 1.77/3.58 | 0.35/0.39 | 1.53/2.31 |
+| 100 | Side | end | 0.32/1.07 | 0.94/1.90 | 0.72/1.88 | 2.12/2.37 |
+| 1000 | Source | top | 0.24/0.30 | 2.04/2.13 | 0.26/0.33 | 3.13/3.35 |
+| 1000 | Source | middle | 0.23/0.48 | 2.11/2.48 | 0.24/0.30 | 3.26/14.24 |
+| 1000 | Source | end | 0.24/1.76 | 0.21/0.41 | 4.31/4.69 | 5.10/5.59 |
+| 1000 | Live | top | 0.28/0.33 | 2.53/4.23 | 0.33/0.38 | 4.29/4.67 |
+| 1000 | Live | middle | 0.28/0.42 | 2.49/3.79 | 0.46/0.68 | 8.30/10.48 |
+| 1000 | Live | end | 0.34/0.59 | 0.78/1.67 | 4.14/4.46 | 6.15/6.74 |
+| 1000 | Side | top | 0.29/0.36 | 2.52/3.96 | 0.35/0.41 | 4.38/4.61 |
+| 1000 | Side | middle | 0.46/0.69 | 3.85/6.00 | 0.44/0.55 | 5.43/7.10 |
+| 1000 | Side | end | 0.42/1.78 | 1.56/2.75 | 4.38/6.70 | 5.23/6.18 |
+
+The [raw samples](bench/structural-keys.jsonl) came from one release build of `6eda1694` on the M4 Pro. One-minute load averaged 7.10 at the start and 6.87 at the end. To repeat the run from `blood/`, use `~/.t3/projects/simple-md-blood/heavy 420 python3 -B app/proof/structural_keys.py`.
+
 ## What no test here can show
 
 Taste, trust and habit. Pictures side by side, and Jonathan using it every day, decide those. We also start on one platform, so any rival on Windows or Linux beats us there for now.
