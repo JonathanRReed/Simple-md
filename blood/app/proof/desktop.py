@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from PIL import ImageChops
 
@@ -87,6 +88,31 @@ def changed(before,after,minimum):
     assert count>minimum, (stage,"changed",count)
 
 
+def steady(part):
+    """Ask Windows for one repaint after another. The controls must never be missing from the screen."""
+    global stage
+    stage="steady controls"
+    asking=True
+    def ask():
+        while asking:
+            ui.gui.InvalidateRect(window,None,False)
+            time.sleep(.001)
+    first=ui.shot(window).crop(part)
+    looks=missing=0
+    thread=threading.Thread(target=ask)
+    thread.start()
+    try:
+        end=time.monotonic()+5
+        while time.monotonic()<end:
+            looks+=1
+            missing+=sum(ImageChops.difference(first,ui.shot(window).crop(part)).convert("L").histogram()[22:])>200
+    finally:
+        asking=False
+        thread.join()
+    print("Controls missing in",missing,"of",looks,"looks",flush=True)
+    assert looks>=30 and not missing, (stage,missing,looks)
+
+
 def edit_text(expected,busy=False):
     ui.clipboard("pending")
     key("ctrl","a")
@@ -168,6 +194,7 @@ def exercise(path,second,config,log):
         # Require the editor toolbar to change even if the caret or selection moves.
         top=(0,round(32*scale),source.width,round(72*scale))
         changed(source.crop(top),search.crop(top),500)
+        steady((round(source.width*.55),round(36*scale),source.width-2,round(66*scale)))
         key("Escape")
     key("ctrl","Home")
     ui.type_text("draft")

@@ -1081,27 +1081,47 @@ jobs:
           CONF
           : > "$root/rights.conf"
           printf 'notes-only\nnotes-only\n' | sudo "$(brew --prefix samba)/bin/smbpasswd" -c "$root/smb.conf" -s -a "$USER"
-          # Without root the server acts as this user and changes no identity, which macOS refuses.
-          sudo chown -R "$USER" "$root/s"
-          # A Mac sends the rights of a new folder as an access list. A server that doesn't run as root
-          # can turn that into no rights for anybody, so take the first setting that works.
           ready=
-          for rights in "nt acl support = no" "vfs objects = catia fruit streams_xattr" "acl allow execute always = yes"; do
-            echo "$rights" > "$root/rights.conf"
-            "$smbd" -D -s "$root/smb.conf"
-            for i in $(seq 40); do nc -z 127.0.0.1 1445 && break; sleep 0.25; done
-            mount_smbfs "//$USER:notes-only@127.0.0.1:1445/notes" "$guard/drive"
-            mount | grep session-proof
-            if mkdir "$guard/drive/first" && echo word > "$guard/drive/first/note.md" && rm -r "$guard/drive/first"; then ready=1; echo "The share works with: $rights"; break; fi
-            ls -lae "$root/server" "$guard/drive"
-            umount "$guard/drive"
-            pkill -f "$(basename "$smbd")" || true
-            sleep 2
-            chmod -R u+rwx "$root/server"
-            rm -rf "${root:?}/server/first"
-          done
-          [ -n "$ready" ] || { tail -40 "$root/s/log"; exit 1; }
-          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$(basename "$smbd")" || { tail -40 "$root/s/log"; exit 1; }
+          works() {
+            mount | grep session-proof || return 1
+            if mkdir "$guard/drive/first" && echo word > "$guard/drive/first/note.md" && rm -r "$guard/drive/first"; then
+              echo "The share works with: $1"; ready=1; return 0
+            fi
+            ls -lae "$root/server" "$guard/drive" || true
+            umount "$guard/drive" || true
+            sudo rm -rf "${root:?}/server/first"
+            return 1
+          }
+          # Samba makes a folder without any rights and opens it to set them. On a Mac only root can
+          # open such a folder, so the server works as root and gives new files to the folder's owner.
+          {
+            echo "admin users = $USER"
+            echo "inherit owner = yes"
+          } > "$root/rights.conf"
+          server="$(basename "$smbd")"
+          sudo "$smbd" -D -s "$root/smb.conf"
+          for i in $(seq 40); do nc -z 127.0.0.1 1445 && break; sleep 0.25; done
+          mount_smbfs "//$USER:notes-only@127.0.0.1:1445/notes" "$guard/drive" || true
+          if ! works "Samba as root"; then
+            sudo tail -40 "$root/s/log" || true
+            sudo pkill -f "$server" || true
+            # The Mac's own file sharing, with a user made for it.
+            sudo sysadminctl -addUser sharer -password notes-Only-4 -home /Users/sharer || true
+            sudo pwpolicy -u sharer -sethashtypes SMB-NT on || true
+            sudo dscl . -passwd /Users/sharer notes-Only-4 || true
+            sudo launchctl enable system/com.apple.smbd || true
+            sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.smbd.plist || true
+            sudo sharing -a "$root/server" -S notes -n notes -s 001 -g 000 || true
+            sudo chmod +a "sharer allow list,add_file,search,delete,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown,file_inherit,directory_inherit" "$root/server"
+            sudo chmod +a "$USER allow read,write,append,list,add_file,search,delete,add_subdirectory,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,writesecurity,chown,file_inherit,directory_inherit" "$root/server"
+            sharing -l || true
+            for i in $(seq 40); do nc -z 127.0.0.1 445 && break; sleep 0.25; done
+            mount_smbfs "//sharer:notes-Only-4@127.0.0.1/notes" "$guard/drive" || true
+            works "the Mac's own file sharing" || true
+            server=/usr/sbin/smbd
+          fi
+          [ -n "$ready" ] || exit 1
+          python3 -B app/proof/share_notes.py "$APP" "$guard/drive" "$root/server" "$server" || { sudo tail -40 "$root/s/log"; exit 1; }
 
   macos-install:
     name: Mac installation beside SimpleMD
