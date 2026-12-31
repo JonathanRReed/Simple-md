@@ -38,7 +38,8 @@ def build(stage):
     patch("app/links.blood","ui.WindowHost.now_ns()+LINK_WAIT_NS",'ui.WindowHost.now_ns()+if folder.ends_with("/normal") || folder.ends_with("/early") { LINK_WAIT_NS } else { 400_000_000u64 }')
     patch("app/viewer.blood",'title:"$w × $h    ${c.caption}"','title:"$h × $w    ${c.caption}"')
     patch("app/input.blood","std.f32.abs(y-start)>3.0","std.f32.abs(y-start)>=3.0")
-    patch("app/frame.blood","let n=p.selected_count.words","let n=p.selected_count.words+1")
+    patch("app/frame.blood","selection_count(p.selected_count.words,p.selected_count.characters)} / $label",
+          "selection_count(p.selected_count.words+1,p.selected_count.characters)} / $label")
     patch("app/outline.blood","p.motion && !reduce","!reduce")
     patch("app/menus.blood",'"Strikethrough", "X", CMD | SHIFT','"Strikethrough", "Y", CMD | SHIFT')
     patch("app/menus.blood",'"Side by Side", "2", CMD | ALT','"Side by Side", "6", CMD | ALT')
