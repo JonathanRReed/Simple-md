@@ -102,13 +102,13 @@ fn Pane.editor_menu(mut p: Pane,mut o: Office,papers: Vec<Paper>,x: f32,y: f32) 
     Mac.popup_show(p.host,x,y)
 }
 
-fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32,jobs: std.sync.Channel<Job>)
+fn Pane.context_action(mut p: Pane,mut o: Office,papers: Vec<Paper>,tag: i32)
     needs { ui.WindowHost,Mac,page.Shaper } {
     let (id,link,path,x,y)=o.asked
     if !p.asked_valid(o) || !p.ready { return }
     if tag==FOLLOW_LINK || tag==SHOW_LINK_FILE {
         let target=menu_target(p.page.room.folder,link)
-        if tag==FOLLOW_LINK && target is .Follow { return p.follow(mut o,papers,link,0,jobs) }
+        if tag==FOLLOW_LINK && target is .Follow { return p.follow(mut o,papers,link,0) }
         if tag==SHOW_LINK_FILE && target is .Reveal(file) {
             if o.testing || o.headless { o.copied="reveal $file" }
             else { Mac.reveal(file) }

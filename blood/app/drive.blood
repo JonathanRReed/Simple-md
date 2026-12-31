@@ -2127,6 +2127,7 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             if a=="follow" { return target is .Follow }
             p.set_asked(mut d.office,b.clone(),"",0.0,0.0)
             if a=="show" && target is .Reveal(_) { d.command(papers,SHOW_LINK_FILE,host,jobs); return true }
+            if a=="open" && target is .Follow { d.command(papers,FOLLOW_LINK,host,jobs); return true }
             if a=="tab" && target is .Follow { d.command(papers,OPEN_LINK_TAB,host,jobs); return true }
             return false
         }

@@ -209,14 +209,32 @@ fn Pane.scroll_by(mut p: Pane, by: f32) {
     p.dirty = true
 }
 
-// A link must not replace an active editor or grant permission to edit another file.
-fn Desk.open_link_tab(mut d: Desk,k: u64,host: u64,jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
-    if std.mem.take(mut d.panes[k].split.link) is .Some(link) {
-        let id = d.open_window(host)
-        if id==0 { return }
-        let other = d.pane_of(id,0) ?? { return }
-        d.panes[other].read_note(d.office.settings,link,jobs)
+// Look up the checked destination before replacing the reader or opening
+// a new tab. A link must never grant permission to edit the target.
+fn Desk.follow_link(mut d: Desk,k: u64,papers: Vec<Paper>,jobs: std.sync.Channel<Job>,beside: bool) needs { ui.WindowHost, Mac, page.Shaper } {
+    let link=std.mem.take(mut d.panes[k].split.link) ?? { return }
+    let keep=beside || d.panes[k].editor.active || d.panes[k].missing
+    for i in 0..d.panes.len() {
+        if d.panes[i].closing || (i==k && !keep) { continue }
+        if d.panes[i].path==link.path || d.panes[i].path==link.checked {
+            d.panes[i].anchor=link.anchor.clone()
+            return d.select_tab(i)
+        }
     }
+    if keep {
+        let id=d.open_window(d.panes[k].host)
+        if id==0 { return }
+        let other=d.pane_of(id,0) ?? { return }
+        return d.panes[other].read_note(d.office.settings,link,jobs)
+    }
+    if d.panes[k].stop() is .Some(s) { d.panes[k].back.push(s) }
+    d.panes[k].ahead.clear()
+    if d.panes[k].path!=link.path {
+        d.panes[k].go_to(mut d.office,papers,link.checked,.None,jobs)
+        d.panes[k].path=link.path.clone()
+    }
+    d.panes[k].anchor=link.anchor.clone()
+    d.panes[k].dirty=true
 }
 
 pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.HostEvent, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
@@ -431,7 +449,7 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
         } else if d.panes[k].picker.kind==0 && ((inside && !dragging) || (ev.kind>=7 && d.panes[k].outline.focus)) {
             d.panes[k].reader_event(mut d.office,papers,ev,if pointer { x-edge } else { x },y,jobs)
             if !d.panes[k].outline.focus { Mac.picker(host,0) }
-            return
+            return d.follow_link(k,papers,jobs,false)
         }
     }
     if d.panes[k].picker.kind != 0 && !d.panes[k].picker.docked && ev.kind >= 3 && ev.kind <= 8 {
@@ -477,8 +495,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             let dx=ev.a.to_f32()/16.0-d.panes[k].left()-d.panes[k].source_width()
             let dy=ev.b.to_f32()/16.0-d.panes[k].down()
             if dx>5.0 && d.panes[k].page.under(dx,dy) is .Link { url,note,.. } {
-                d.panes[k].follow(mut d.office,papers,url,note,jobs)
-                return d.open_link_tab(k,host,jobs)
+                d.panes[k].follow(mut d.office,papers,url,note)
+                return d.follow_link(k,papers,jobs,true)
             }
         }
         if ev.kind==4 && ev.mods & 13!=0 && (ev.mods>>16)&3==0 && d.panes[k].editor.live &&
@@ -494,8 +512,8 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
                 }
             } else if d.panes[k].page.under(x-d.panes[k].left(),y-d.panes[k].down()) is .Link { url,note,.. } {
                 if note==0 {
-                    d.panes[k].follow(mut d.office,papers,url,note,jobs)
-                    return d.open_link_tab(k,host,jobs)
+                    d.panes[k].follow(mut d.office,papers,url,note)
+                    return d.follow_link(k,papers,jobs,true)
                 }
             }
         }
@@ -535,12 +553,12 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
             d.panes[k].mouse.0-=edge-d.panes[k].left()
         }
         d.panes[k].reader_event(mut d.office,papers,ev,local,y,jobs)
-        if !right { return }
+        if !right { return d.follow_link(k,papers,jobs,false) }
         d.panes[k].swap_reader()
         d.panes[k].mouse.0+=edge-d.panes[k].left()
         let h = d.panes[k].room()
         d.panes[k].page.height = h
-        d.open_link_tab(k,host,jobs)
+        d.follow_link(k,papers,jobs,true)
         return
     }
     match ev.kind {
@@ -716,7 +734,7 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         let url=p.note.url.clone()
         p.note=NotePopup {}
         p.dirty=true
-        if ev.kind==7 && ev.a==13 { return p.follow(mut o,papers,url,0,jobs) }
+        if ev.kind==7 && ev.a==13 { return p.follow(mut o,papers,url,0) }
         if ev.kind==7 && ev.a==27 { return }
     }
     if p.note.number!=0 && p.note_drag(ev.kind,x,y) { return }
@@ -726,7 +744,7 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
         let inside=ev.kind==4 && p.note.bounds.holds(x,y)
         p.note=NotePopup {}
         p.dirty=true
-        if activated || inside { return p.follow(mut o,papers,"",note,jobs) }
+        if activated || inside { return p.follow(mut o,papers,"",note) }
         if ev.kind==7 && ev.a==27 { return }
     }
     if ev.kind==7 && p.ready && !p.part && !p.split.routing && !p.find.open && !p.outline.focus {
@@ -739,7 +757,7 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
             if p.focus_note(back) { return }
         }
         if ev.a==13 && ev.mods==0 && p.page.control_at is .None {
-            if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0,jobs) }
+            if p.picture_link() is .Some(url) { return p.follow(mut o,papers,url,0) }
         }
     }
     match ev.kind {
@@ -749,7 +767,7 @@ fn Pane.reader_event(mut p: Pane,mut o: Office,papers: Vec<Paper>,ev: ui.engine.
             p.moved(x, y)
             if button == 1 || ev.mods & 8 != 0 { p.ask_menu(mut o, x, y) } else if button == 0 { p.pressed(mut o, papers, x, y, ev.mods & 2 != 0, std.num.max(ev.mods >> 18, 1), jobs) }
         }
-        5 => if (ev.mods >> 16) & 3 == 0 { p.released(mut o, papers, x, y, jobs) }
+        5 => if (ev.mods >> 16) & 3 == 0 { p.released(mut o, papers, x, y) }
         6 => {
             if p.mouse.0>=0.0 && p.mouse.0<22.0 && p.has_rail() {
                 if ev.mods & 8!=0 { return }
@@ -1120,7 +1138,7 @@ fn Pane.write_copy(p: Pane, mut o: Office, s: str) -> bool needs { ui.WindowHost
     true
 }
 
-fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32) needs { ui.WindowHost, Mac, page.Shaper } {
     p.find.held_x = -1.0
     p.page.held_knob = .None
     let was = p.drag
@@ -1138,7 +1156,7 @@ fn Pane.released(mut p: Pane, mut o: Office, papers: Vec<Paper>, x: f32, y: f32,
     if !p.ready { return }
     if !click || p.page.chosen() is .Some(_) { return }
     let under = p.page.under(x,y-p.down())
-    if under is .Link { url, note, .. } { p.follow(mut o,papers,url,note,jobs) }
+    if under is .Link { url, note, .. } { p.follow(mut o,papers,url,note) }
     else if under is .Hint { full } { p.tell(full) }
     else if under is .Picture { path } && p.photos.loaded(path) {
         if page.is_chart(path) { p.view_chart(path) } else { p.view_picture() }
@@ -1157,7 +1175,7 @@ fn Office.open_external(mut o: Office, url: str) needs { Mac } {
     if !o.headless && !o.testing { let _ = Mac.open_link(url) }
 }
 
-fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u64) needs { ui.WindowHost, Mac, page.Shaper } {
     p.note=NotePopup {}
     let low = url.lower()
     if note == 0 && (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("mailto:")) {
@@ -1165,12 +1183,11 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         return
     }
     let i = paper_of(papers, p.reader_id()) ?? { return }
-    let here: Option<Stop> = if p.split.routing { .None } else { p.stop() }
     let place: Option<u64> = .None
     if note > 0 { if p.ready { place = p.page.note_at(note) } } else if url.starts_with("#") { place = anchor_in(papers[i], unescaped(url[1..url.len()].clone())) }
     if note > 0 || url.starts_with("#") {
         let at = place ?? { return p.tell("There is no $url in this document") }
-        if here is .Some(s) { p.back.push(s); p.ahead.clear() }
+        if !p.split.routing && p.stop() is .Some(s) { p.back.push(s); p.ahead.clear() }
         if p.ready {
             p.page.navigate(papers[i].syntax(), papers[i].content(), at, 12.0)
             p.preview_anchor(at)
@@ -1191,16 +1208,7 @@ fn Pane.follow(mut p: Pane, mut o: Office, papers: Vec<Paper>, url: str, note: u
         if !note_name(file) { return p.tell("Only Markdown files open here: $file") }
         return p.tell("${name_of(file)} isn't there or can't be opened.")
     }
-    // A page whose file is gone is the only copy of its text, so it stays.
-    if p.split.routing || p.editor.active || p.missing {
-        p.split.link = .Some(link)
-        return
-    }
-    if here is .Some(s) { p.back.push(s) }
-    p.ahead.clear()
-    if p.path!=link.path { p.go_to(mut o,papers,link.checked,.None,jobs); p.path=link.path.clone() }
-    p.anchor=link.anchor.clone()
-    p.dirty=true
+    p.split.link=.Some(link)
 }
 
 /// Another file in the same window.
@@ -1478,17 +1486,8 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             if d.office.asked_revision!=rev || d.office.asked_folder!=folder_of(d.panes[j].path) { return }
             if d.panes[j].stdin_name!="" { return }
             let link=checked_note(folder_of(d.panes[j].path),d.office.asked.1) ?? { return }
-            for existing in 0..d.panes.len() {
-                if d.panes[existing].path==link.path || d.panes[existing].path==link.checked {
-                    d.panes[existing].anchor=link.anchor.clone()
-                    return d.select_tab(existing)
-                }
-            }
-            let number=d.open_window(host)
-            if number==0 { return }
-            let other=d.pane_of(number,0) ?? { return }
-            d.panes[other].read_note(d.office.settings,link,jobs)
-            return
+            d.panes[k].split.link=.Some(link)
+            return d.follow_link(k,papers,jobs,true)
         }
         if tag == HEADING_LINK || tag==PROJECT_HEADING {
             let o: view Outline = d.panes[k].outline
@@ -1686,7 +1685,7 @@ pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: 
             let h = d.panes[k].room()
             d.panes[k].page.height = h
         }
-        if tag==FOLLOW_LINK { return d.open_link_tab(k,host,jobs) }
+        if tag==FOLLOW_LINK { return d.follow_link(k,papers,jobs,right) }
     }
 }
 
@@ -1710,7 +1709,7 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         return
     }
     if tag==SHARE_FILE || tag==LOOK_UP || tag==SHOW_LINK_FILE || (tag>=FOLLOW_LINK && tag<=VIEW_IMAGE) {
-        return p.context_action(mut o,papers,tag,jobs)
+        return p.context_action(mut o,papers,tag)
     }
     if tag==TASK && p.editor.client==0 {
         let pair=p.page.picked ?? { return }
