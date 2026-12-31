@@ -13,6 +13,7 @@ import time
 from lib import APPS, KINDS, NO_RECENTS, PROGRAM, RUN, STAND, WORD, command, env, notes, profile, require_runner
 
 ROUNDS = 10
+LETTERS = 60
 
 
 def select_apps(data):
@@ -23,23 +24,33 @@ def select_apps(data):
             PROGRAM[app] = info['executable']
 
 
-def collect(data, apps, measure, offset, trial=False, deadline=None):
+def collect(data, apps, measure, offset, trial=False, deadline=None, checkpoint=None):
     rows = data['runs']
     excluded = data['left_out']
     missing = data.setdefault('missing', {k: {} for k in KINDS})
+    no_typing = data.setdefault('no_typing', {})
     for i in range(1 if trial else ROUNDS+1):
         for j, kind in enumerate(KINDS):
             start = (offset + i + j) % len(apps)
             for app in apps[start:] + apps[:start]:
-                for mode in ('word',) if trial else ('word', 'memory'):
+                modes = ['word'] if trial else ['word', 'memory']
+                if not trial and kind == 'five' and app not in no_typing:
+                    modes.append('typing')
+                for mode in modes:
                     if app in excluded or app in missing[kind]:
                         break
                     prior = [r for r in rows if r['app'] == app and r['kind'] == kind]
                     if any(r['round'] == i and r['mode'] == mode for r in prior):
                         continue
-                    after = max((r['word_ms'] for r in prior if r['mode'] == 'word'), default=0)
+                    times = [r['word_ms'] for r in prior if r['mode'] == 'word']
+                    # Allow headroom for startup variation. Don't carry a slow first launch
+                    # into every memory run or all ten counted capture intervals.
+                    after = max(times[1:] or times, default=0) if mode == 'word' else times[-1]
                     if deadline is not None and time.time() >= deadline:
-                        missing[kind][app] = 'time limit'
+                        if mode == 'typing':
+                            no_typing[app] = 'time limit'
+                        else:
+                            missing[kind][app] = 'time limit'
                         break
                     try:
                         row = measure(app, kind, mode, after)
@@ -49,12 +60,16 @@ def collect(data, apps, measure, offset, trial=False, deadline=None):
                         row = dict(outcome='measurement failed', why=type(e).__name__)
                     row.update(app=app, kind=kind, mode=mode, round=i)
                     rows.append(row)
-                    if row['outcome'] in ('no word', 'no window'):
+                    if mode == 'typing' and row['outcome'] not in ('ok', 'dialog'):
+                        no_typing[app] = row.get('why', row['outcome'])
+                    elif row['outcome'] in ('no word', 'no window'):
                         missing[kind][app] = row['outcome']
                     elif row['outcome'] != 'ok':
                         excluded[app] = row.get('why', row['outcome'])
                     elif row.get('covered'):
                         excluded[app] = 'covered window'
+                    if checkpoint:
+                        checkpoint()
 
 
 def launch(app, kind, mode, after, reader, body):
@@ -68,8 +83,14 @@ def launch(app, kind, mode, after, reader, body):
     if mode == 'word' and reader == 'picture' and not app.startswith('standin-'):
         pictures = Path(RUN, 'pictures')
         pictures.mkdir(exist_ok=True)
-        duration = min(25000, max(6000, 2000 + 2*after)) if after else 25000
+        duration = min(25000, max(5000, 2500 + 1.6*after)) if after else 25000
         args += ['--last', str(pictures/f'{app}-{kind}.png'), '--capture', str(duration)]
+    if mode == 'typing':
+        if reader != 'picture':
+            return dict(outcome='typing needs pictures')
+        args += ['--typing', '--after', str(after)]
+        if app in ('ours', 'release'):
+            args.append('--edit')
     if mode == 'memory':
         args += ['--memory', '--after', str(after)]
     if app.startswith('standin-'):
@@ -81,7 +102,7 @@ def launch(app, kind, mode, after, reader, body):
     with profile(app, kind, body):
         for k, v in env(app).items():
             args += ['--env', f'{k}={v}']
-        p = subprocess.Popen(args + ['--'] + command(app, kind), stdout=subprocess.PIPE,
+        p = subprocess.Popen(args + ['--'] + command(app, kind, typing=mode == 'typing'), stdout=subprocess.PIPE,
                              text=True, start_new_session=True)
         try:
             output = p.communicate(timeout=130)[0]
@@ -143,8 +164,13 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     # The Mac creates RUN before the build. Reserve time for the last launch and upload.
     deadline = Path(RUN).stat().st_birthtime + 170 * 60
-    collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial, deadline)
-    args.out.write_text(json.dumps(data, indent=2))
+    def checkpoint():
+        temp = args.out.with_suffix('.tmp')
+        temp.write_text(json.dumps(data, indent=2))
+        temp.replace(args.out)
+
+    collect(data, args.standins or APPS, measure, int(os.getenv('MAC_NUMBER', 1))-1, args.trial, deadline, checkpoint)
+    checkpoint()
 
 
 if __name__ == '__main__':

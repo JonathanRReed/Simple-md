@@ -42,7 +42,13 @@ def notes():
         return (''.join(out)[:size].rsplit('\n\n',1)[0]+'\n').ljust(size, '\n')
     more=lambda i:f'## Part {i}\n\n- one\n- two\n\n```text\nPart {i}\n```\n\n' if i%8==0 else ''
     jsx=lambda i:f'<Card title="Card {i}" size={{{i}}}>\n\nText **inside** card {i}.\n\n</Card>\n\n' if i%5==0 else ''
-    return {'small':fill(head,1450),'five':fill(head,5_000_000,more),'mdx':fill(head,100_000,jsx)}
+    # The caret after Meadow is exactly halfway through the same note in all modes.
+    five = fill(head,5_000_000,more)
+    middle = 2_500_000
+    marker = '\n\nMeadow'
+    i = middle - len(marker)
+    five = (five[:i] + marker + '\n\n' + five[i:])[:len(five)]
+    return {'small':fill(head,1450),'five':five,'mdx':fill(head,100_000,jsx)}
 
 
 @contextmanager
@@ -74,7 +80,7 @@ def env(a):
     # SIMPLEMD_BLOOD_HOME would skip normal startup work such as checking login items.
     if a.startswith('standin-'): e['RUNNER_ENVIRONMENT']=os.getenv('RUNNER_ENVIRONMENT', '')
     return e
-def command(a,kind):
+def command(a,kind,typing=False):
     """Puts the app's own settings back as they were and gives the command line."""
     h=home(a); n=note(a,kind); p=f'{bundle(a)}/Contents/MacOS/{PROGRAM[a]}'; os.makedirs(f'{RUN}/{a}/profile/t',exist_ok=True)
     if a.startswith('standin-'):
@@ -83,13 +89,14 @@ def command(a,kind):
     if a=='obsidian':
         d=h+'/Library/Application Support/obsidian'; v=os.path.dirname(n)
         write(d+'/obsidian.json',{'updateDisabled':True,'vaults':{'a'*16:{'path':v,'ts':1,'open':True}}})
-        write(v+'/.obsidian/app.json',{'defaultViewMode':'preview'})
+        view = 'source' if typing else 'preview'
+        write(v+'/.obsidian/app.json',{'defaultViewMode':view, 'livePreview':not typing})
         write(v+'/.obsidian/workspace.json',{'main':{'id':'1'*16,'type':'split','direction':'vertical','children':[{'id':'2'*16,'type':'tabs','children':[
-            {'id':'3'*16,'type':'leaf','state':{'type':'markdown','state':{'file':os.path.basename(n),'mode':'preview','source':False}}}]}]},'active':'3'*16,'lastOpenFiles':[os.path.basename(n)]})
+            {'id':'3'*16,'type':'leaf','state':{'type':'markdown','state':{'file':os.path.basename(n),'mode':view,'source':typing}}}]}]},'active':'3'*16,'lastOpenFiles':[os.path.basename(n)]})
         return [p,'--user-data-dir='+d,'--use-mock-keychain']
     if a=='vscode':
         d=f'{RUN}/{a}/profile/d'; write(h+'/.zshrc','')
-        write(d+'/User/settings.json',{'workbench.editorAssociations':{'*.md':'vscode.markdown.preview.editor'},'telemetry.telemetryLevel':'off','telemetry.feedback.enabled':False,
+        write(d+'/User/settings.json',{'workbench.editorAssociations':{} if typing else {'*.md':'vscode.markdown.preview.editor'},'telemetry.telemetryLevel':'off','telemetry.feedback.enabled':False,
           'update.mode':'none','update.showReleaseNotes':False,'extensions.autoUpdate':False,'extensions.autoCheckUpdates':False,'workbench.startupEditor':'none','workbench.enableExperiments':False,
           'workbench.welcomePage.experimentalOnboarding':False,'workbench.welcomePage.walkthroughs.openOnInstall':False,
           'window.restoreWindows':'none','chat.disableAIFeatures':True,'npm.fetchOnlinePackageInfo':False})

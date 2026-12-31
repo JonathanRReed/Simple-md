@@ -11,7 +11,7 @@ import report
 import rounds
 
 
-def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None, deadline=None):
+def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None, deadline=None, no_keys=None):
     data = dict(commit='abc', machine={'boot': machine}, reader='picture', notes={'small': '123'},
                 apps={a: dict(name=a, executable=a, version='1', sha256=a, download_bytes=10, installed_bytes=20) for a in APPS},
                 runs=[], left_out={})
@@ -27,6 +27,10 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
             return dict(outcome='no word')
         if app == dialog:
             return dict(outcome='dialog', why='sign-in, licence or question')
+        if mode == 'typing':
+            if app == no_keys:
+                return dict(outcome='posting keys unavailable')
+            return dict(outcome='ok', letters=[dict(key_ms=n, step_ms=17) for n in range(1, 61)])
         if mode == 'word':
             return dict(outcome='ok', window_ms=10 + (app != 'ours'), word_ms=20, word_step_ms=4 if app == 'ours' else 7)
         return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8)
@@ -38,14 +42,68 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
 class Plan(unittest.TestCase):
     def test_order(self):
         data = simulate(1)
-        self.assertEqual(len(data['runs']), len(APPS) * 3 * 2 * 11)
+        self.assertEqual(len(data['runs']), len(APPS) * 7 * 11)
         for kind in KINDS:
-            for mode in ('word', 'memory'):
+            for mode in ('word', 'memory', 'typing') if kind == 'five' else ('word', 'memory'):
                 rows = [r for r in data['runs'] if r['kind'] == kind and r['mode'] == mode]
                 order = [[r['app'] for r in rows if r['round'] == i] for i in range(11)]
                 for group in order:
                     self.assertCountEqual(group, APPS)
                 self.assertEqual(len({g[0] for g in order}), len(APPS))
+
+    def test_typing(self):
+        pair = [simulate(1), simulate(2, no_keys='markedit')]
+        for r in pair[0]['runs']:
+            if r['mode'] == 'typing' and not r['round']:
+                r['letters'] = [dict(key_ms=900, step_ms=800)]*60
+        result = report.combine(pair)
+        stats = pair[0]['summary']['five']['markedit']
+        self.assertEqual(stats['key_ms']['value'], 30.5)
+        self.assertEqual(stats['key_p95_ms']['value'], 57)
+        self.assertEqual(stats['key_step_ms']['value'], 17)
+        self.assertNotIn('key_ms', pair[1]['summary']['five']['markedit'])
+        self.assertIn('memory_mb', pair[1]['summary']['five']['markedit'])
+        self.assertIn('posting keys unavailable', report.table(result))
+        self.assertNotIn('key_ms', pair[0]['summary']['small']['ours'])
+        self.assertNotIn('key_ms', result['deltas']['five']['markedit'])
+
+    def test_coarse_or_incomplete(self):
+        pair = [simulate(1), simulate(2)]
+        trials = [r for r in pair[0]['runs'] if r['mode'] == 'typing' and r['app'] == 'ours']
+        for row in trials:
+            for letter in row['letters'][-4:]:
+                letter['step_ms'] = 51
+        result = report.combine(pair)
+        self.assertNotIn('key_ms', pair[0]['summary']['five']['ours'])
+        self.assertIn('pictures too far apart', report.table(result))
+        trials[-1]['letters'].pop()
+        with self.assertRaises(ValueError):
+            report.combine(pair)
+
+    def test_ranges(self):
+        a, b = simulate(1), simulate(2)
+        def window():
+            result = report.combine([a,b])
+            rows = [row for row in result['ratios'] if row['metric'] == 'window_ms'
+                    and row['kind'] == 'small' and row['app'] == 'release']
+            self.assertEqual(len(rows), 1)
+            return rows[0]
+        self.assertTrue(window()['agree'])
+        for r in b['runs']:
+            if r['app'] == 'release' and r['mode'] == 'word' and r['round'] == 1:
+                r['window_ms'] = 10
+        self.assertEqual(window()['ratios'], [1.1, 1.1])
+        self.assertFalse(window()['agree'])  # touching ranges
+        for r in b['runs']:
+            if r['app'] == 'release' and r['mode'] == 'word':
+                r['window_ms'] = 9
+        self.assertEqual(window()['ratios'], [1.1, 0.9])
+        self.assertFalse(window()['agree'])
+        for r in a['runs']:
+            if r['app'] == 'ours' and r['mode'] == 'word':
+                r['window_ms'] = 0
+        self.assertEqual(window()['ratios'], [None, 0.9])
+        self.assertFalse(window()['agree'])
 
     def test_dialog(self):
         a, b = simulate(1, 'obsidian'), simulate(2)
@@ -71,9 +129,9 @@ class Plan(unittest.TestCase):
             self.assertIn('vscode', result['deltas']['small'])
 
     def test_time_limit_keeps_complete_notes(self):
-        with patch.object(rounds.time, 'time', side_effect=[1]*329 + [2]):
+        with patch.object(rounds.time, 'time', side_effect=[1]*384 + [2]):
             a = simulate(4, deadline=2)  # Our last MDX launch comes last in this rotation.
-        self.assertEqual(len(a['runs']), 329)
+        self.assertEqual(len(a['runs']), 384)
         result = report.combine([a, simulate(2)])
         self.assertEqual(report.table(result).count('time limit'), 1)
         self.assertIn('vscode', result['deltas']['small'])

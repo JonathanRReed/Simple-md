@@ -1,7 +1,8 @@
 // measure: starts one app with one note, measures it, closes it by its process id. One line of JSON on stdout.
-//   measure [--memory] [--picture] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
-// Without --memory: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
+//   measure [--memory | --typing [--edit]] [--document] [--picture] [--last PNG] [--capture MS] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
+// By default: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
 // With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 3 s after the window (or after --after).
+// --document: open the URL through Launch Services. --typing: time keys in a separate source editor run.
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
 //   Only for apps without a sandbox of their own inside: Chromium's helpers do not start in one.
@@ -256,9 +257,10 @@ static BOOL readable(AXUIElementRef ax) {
     return found;
 }
 
-static BOOL recognize(CGImageRef frame) {
+static BOOL locate(CGImageRef frame, CGRect *middle) {
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.minimumTextHeight = .008;  // Small source text can be shorter than a heading.
     request.recognitionLanguages = @[@"en-US"];
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame options:@{}];
     if (![handler performRequests:@[request] error:nil]) finish(@"recognition failed", nil);
@@ -266,10 +268,17 @@ static BOOL recognize(CGImageRef frame) {
     for (VNRecognizedTextObservation *line in request.results) {
         NSString *text = [line topCandidates:1].firstObject.string;
         if (question(text)) finish(@"dialog", @"sign-in, licence or question");
-        if (hasWord(text)) found = YES;
+        if (middle) {
+            if ([text localizedCaseInsensitiveContainsString:@"Meadow"]) {
+                *middle = line.boundingBox;
+                found = YES;
+            }
+        } else if (hasWord(text)) found = YES;
     }
     return found;
 }
+
+static BOOL recognize(CGImageRef frame) { return locate(frame, NULL); }
 
 #include "pictures.inc"
 
@@ -289,7 +298,7 @@ static SCWindow *appWindow(void) {
     return window;
 }
 
-static double recordWord(SCWindow *window, double seen, double end) {
+static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queue_t queue) {
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     CGSize size = window.frame.size;
@@ -301,12 +310,27 @@ static double recordWord(SCWindow *window, double seen, double end) {
     config.showsCursor = NO;
     config.ignoreShadowsSingleWindow = YES;
     config.shouldBeOpaque = YES;
-    Pictures *pictures = [Pictures new];
-    dispatch_queue_t queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
     SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:pictures];
     if (![stream addStreamOutput:pictures type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:nil])
         finish(@"capture failed", nil);
     [stream startCaptureWithCompletionHandler:^(NSError *error) { if (error) pictures.failure = @"capture failed"; }];
+    return stream;
+}
+static void stopStream(SCStream *stream, Pictures *pictures, dispatch_queue_t queue) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [stream stopCaptureWithCompletionHandler:^(NSError *error) {
+        if (error) pictures.failure = @"capture failed";
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
+        finish(@"capture timeout", nil);
+    dispatch_sync(queue, ^{});  // Drain callbacks before reading the pictures.
+}
+
+static double recordWord(SCWindow *window, double seen, double end) {
+    Pictures *pictures = [Pictures new];
+    dispatch_queue_t queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
+    SCStream *stream = startStream(window, pictures, queue);
     while (now() < end && !pictures.failure) { @autoreleasepool {
         check();
         systemPrompt();
@@ -317,19 +341,12 @@ static double recordWord(SCWindow *window, double seen, double end) {
         if (covered) finish(@"covered window", nil);
         usleep(50000);
     } }
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [stream stopCaptureWithCompletionHandler:^(NSError *error) {
-        if (error) pictures.failure = @"capture failed";
-        dispatch_semaphore_signal(done);
-    }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
-        finish(@"capture timeout", nil);
-    dispatch_sync(queue, ^{});  // Drain callbacks before reading the pictures.
+    stopStream(stream, pictures, queue);
     return firstWord(pictures, seen);
 }
 
 // Verify that the note stayed open. This picture never supplies a timing.
-static BOOL picture(void) {
+static BOOL snapshot(CGRect *middle) {
     SCWindow *window = appWindow();
     if (!window) return NO;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
@@ -347,10 +364,12 @@ static BOOL picture(void) {
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"capture timeout", nil);
     if (!frame) return NO;
-    BOOL found = recognize(frame);
+    BOOL found = locate(frame, middle);
     CGImageRelease(frame);
     return found;
 }
+
+#include "typing.inc"
 
 int main(int argc, char **argv) { @autoreleasepool {
     if (strcmp(getenv("GITHUB_ACTIONS") ?: "", "true") ||
@@ -361,10 +380,12 @@ int main(int argc, char **argv) { @autoreleasepool {
         else puts("unavailable");
         return 0;
     }
-    BOOL document = NO, checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60, capture = 25000; const char *log = "/dev/null", *pids = NULL;
+    BOOL typing = NO, edit = NO, document = NO, checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60, capture = 25000; const char *log = "/dev/null", *pids = NULL;
     char *env[64]; int envs = 0, i = 1;
     for (; i < argc && strcmp(argv[i], "--"); i++) {
         if (!strcmp(argv[i], "--memory")) memory = YES;
+        else if (!strcmp(argv[i], "--typing")) typing = YES;
+        else if (!strcmp(argv[i], "--edit")) edit = YES;
         else if (!strcmp(argv[i], "--document")) document = YES;
         else if (!strcmp(argv[i], "--check-files")) checkFiles = YES;
         else if (!strcmp(argv[i], "--picture")) screen = YES;
@@ -383,7 +404,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     }
     env[envs] = NULL; argv += i + 1;
     if (i + 1 >= argc || (document && !argv[1])) return 2;
-    out = [@{@"program": @(argv[0]), @"mode": memory ? @"memory" : @"word"} mutableCopy];
+    out = [@{@"program": @(argv[0]), @"mode": memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
+    if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
     if (screen && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
     if (!screen && !memory && !AXIsProcessTrusted()) finish(@"no accessibility", @"the program this runs from may not use accessibility");
     known = prompts();
@@ -426,7 +449,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     AXUIElementRef ax = (memory || screen) ? NULL : AXUIElementCreateApplication(app);
     if (ax) AXUIElementSetMessagingTimeout(ax, 1);
     double end = t0 + limit * 1000, seen = 0, read = 0, before = 0;
-    while (now() < end && (!seen || (!memory && !read))) { @autoreleasepool {
+    while (now() < end && (!seen || (!memory && !typing && !read))) { @autoreleasepool {
         check();
         if (!handed) {
             NSRunningApplication *r = [NSRunningApplication runningApplicationWithProcessIdentifier:app];
@@ -436,7 +459,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         int n = windows(&blocked);
         if (n > 1) finish(@"dialog", @"more than one window");
         if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
-        if (n && !blocked && screen && !memory) {
+        if (n && !blocked && screen && !memory && !typing) {
             SCWindow *window = appWindow();
             if (window) {
                 read = recordWord(window, seen, MIN(end, seen + capture));
@@ -456,11 +479,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         usleep(seen ? 10000 : 4000);
     } }
     if (!seen) finish(@"no window", nil);
+    if (typing) typeLetters(edit, after);
     if (!memory) {
         if (read) {
-
             systemPrompt();
-            if (!(screen ? picture() : readable(ax))) finish(@"no word", nil);
+            if (!(screen ? snapshot(NULL) : readable(ax))) finish(@"no word", nil);
         }
         int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
         NSString *ours = [[[out[@"program"] componentsSeparatedByString:@"/Contents/"][0] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
@@ -495,7 +518,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     systemPrompt();
     if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
     out[@"covered"] = @(covered);
-    if (screen && !picture()) finish(@"no word", nil);
+    if (screen && !snapshot(NULL)) finish(@"no word", nil);
     for (id p in c1) cpu += [c1[p] doubleValue] - [c0[p] doubleValue];
     out[@"cpu_ms_in_10s"] = @(round(cpu * 10000 / took * 10) / 10);
     finish(@"ok", nil);

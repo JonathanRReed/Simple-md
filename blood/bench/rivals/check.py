@@ -75,6 +75,8 @@ class Inputs(unittest.TestCase):
         texts = lib.notes()
         self.assertEqual(len(texts['five'].encode()), 5_000_000)
         self.assertIn('<Card', texts['mdx'])
+        self.assertEqual(texts['five'].count('Meadow'), 1)
+        self.assertEqual(texts['five'][2499992:2500002], '\n\nMeadow\n\n')
         with tempfile.TemporaryDirectory() as d, patch.object(lib, "RUN", d):
             for app in lib.APPS:
                 for kind, body in texts.items():
@@ -89,6 +91,17 @@ class Inputs(unittest.TestCase):
                         if app == 'vscode':
                             settings = Path(d, app, 'profile/d/User/settings.json')
                             self.assertNotEqual(json.loads(settings.read_text()).get('editor.accessibilitySupport'), 'off')
+                            self.assertIn('*.md', json.loads(settings.read_text())['workbench.editorAssociations'])
+                            lib.command(app, kind, typing=True)
+                            self.assertEqual(json.loads(settings.read_text())['workbench.editorAssociations'], {})
+                        if app == 'obsidian':
+                            settings = path.parent/'.obsidian/workspace.json'
+                            self.assertIn('"mode": "preview"', settings.read_text())
+                            lib.command(app, kind, typing=True)
+                            self.assertIn('"mode": "source"', settings.read_text())
+                        if app in ('ours', 'release'):
+                            config, = Path(lib.home(app), '.config').glob('*/config')
+                            self.assertIn('auto-update = false', config.read_text())
                     self.assertFalse(path.exists())
 
 
