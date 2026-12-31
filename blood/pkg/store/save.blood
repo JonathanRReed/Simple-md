@@ -163,9 +163,8 @@ priv fn back(old: str, target: str) -> bool needs { Disk } {
             .Ok(_) => return true
             // It never left, or it is back already and only the answer got lost.
             .Err(.Missing) => if (try Disk.read(target, false, LIMIT)) is .Ok(_) { return true }
-            // Windows calls it a refusal while a scanner has the file.
-            .Err(.Io) | .Err(.Busy) | .Err(.ReadOnly) => ()
-            .Err(_) => return false
+            .Err(.Occupied) => return false
+            .Err(_) => ()
         }
     }
     false
@@ -199,15 +198,14 @@ priv fn give_way(tmp: str, base: File, data: Vec<u8>, staged: Identity, keep: bo
 /// For volumes that can't swap two files, but support exclusive rename. The old version steps aside
 /// under a new name, is checked, and is removed only when the new one is in place. A crash in
 /// between leaves both versions under the names of their siblings.
-priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool, keep: bool) needs { Disk } fails { Problem } {
+priv fn step_in(tmp: str, old: str, base: File, data: Vec<u8>, staged: Identity, mut placed: bool, keep: bool) needs { Disk } fails { Problem } {
     let dir = folder(base.resolved)
-    let old = child_path(dir, "$ASIDE${Disk.nonce()}")
     Disk.publish(base.resolved, old, .Exclusive) catch { e => {
         // It can be done all the same, with only the answer lost.
         if back(old, base.resolved) { Disk.remove(tmp)?; fail e }
         // Our words stay beside the note until it surely has its name.
         match try Disk.read(old, false, LIMIT) {
-            .Ok(_) => fail .Conflict(old)
+            .Ok(_) => fail .Conflict(old.clone())
             .Err(.Missing) => { Disk.remove(tmp)?; fail e }
             .Err(_) => fail e
         }
@@ -220,9 +218,13 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut place
         if !keep && synced { taken_up(old, base, data, staged, mut placed)? }
         // A virus scanner can hold the new file. That is no change by another program,
         // unless the old one also has something new.
-        if (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) && matches(old, base.bytes, base.id) { placed = true; fail .Busy }
+        if synced && (try Disk.read(base.resolved, false, LIMIT)) is .Err(.Busy) && matches(old, base.bytes, base.id) {
+            placed = true
+            Disk.remove_version(old, base.id)?
+            fail .Busy
+        }
         if !keep { step_back(old, tmp, base, data, staged)? }
-        fail .Conflict(old)
+        fail .Conflict(old.clone())
     }
     Disk.remove_version(old,base.id) catch { _ => {
         if !keep {
@@ -237,7 +239,7 @@ priv fn step_in(tmp: str, base: File, data: Vec<u8>, staged: Identity, mut place
 /// unless the new one has got some too.
 priv fn step_back(old: str, tmp: str, base: File, data: Vec<u8>, staged: Identity) needs { Disk } fails { Problem } {
     if !matches(base.resolved, data, staged) { return }
-    Disk.publish(base.resolved, tmp, .Exclusive) catch { _ => return }
+    Disk.publish(base.resolved, tmp, .Exclusive) catch { _ => if !matches(tmp, data, staged) { return } }
     if !matches(tmp, data, staged) {
         let _ = back(tmp, base.resolved)
         return
@@ -352,8 +354,8 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
     if base.id.network() || Disk.network(folder(base.resolved)) { fail .Network }
     if base.id.writable == 0 || base.id.links != 1 { fail .ReadOnly }
     if !std.bytes.is_valid_utf8(base.bytes) || base.bytes.contains(0) { fail .Encoding }
-    let dir = folder(base.resolved)
-    let tmp = child_path(dir, "simplemd-conflict-${Disk.nonce()}")
+    let (dir, name) = (folder(base.resolved), Disk.nonce())
+    let (tmp, old) = (child_path(dir, "simplemd-conflict-$name"), child_path(dir, "$ASIDE$name"))
     let data = encoded(shot)?
     let notice = stage(tmp, data, .Some(base), like) catch {
         Problem.Busy | Problem.Missing => {
@@ -362,21 +364,45 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
         }
         e => fail e
     }
+    exchange(base, data, stop, mut placed, keep, tmp, old) catch { e => {
+        // Any step can be done with only its answer lost. So look what is really left beside the note.
+        if there(old) { fail .Conflict(old) }
+        if there(tmp) { fail .Conflict(tmp) }
+        fail if e is .Conflict(_) { Problem.Conflict(base.path.clone()) } else { e }
+    } }
+    notice
+}
+
+priv fn there(path: str) -> bool needs { Disk } {
+    for _ in 0..3 {
+        match try Disk.read(path, false, LIMIT) {
+            .Ok(_) => return true
+            .Err(.Missing) => return false
+            .Err(_) => ()
+        }
+    }
+    false
+}
+
+/// The new version at `tmp` takes the place of the note. Where two files can't be swapped, the note
+/// steps aside to `old`.
+priv fn exchange(base: File, data: Vec<u8>, stop: Option<view Stop>, mut placed: bool, keep: bool, tmp: str, old: str) needs { Disk } fails { Problem } {
+    let dir = folder(base.resolved)
     let staged = Disk.read(tmp, false, LIMIT) catch { e => { Disk.remove(tmp)?; fail e } }
-    if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp) }
+    if staged.bytes != data || staged.id.links != 1 { fail .Conflict(tmp.clone()) }
     if cancelled(stop) { Disk.remove_version(tmp, staged.id)?; fail .Cancelled }
     let dir_lock = try Disk.lock_dir(dir)
     defer { if dir_lock is .Ok(lock) { Disk.unlock_dir(lock) } }
     let current = open(base.path) catch { e => { Disk.remove(tmp)?; fail gone(e, dir_lock) } }
     if !unchanged(current, base) {
         if (try Disk.remove_version(tmp, staged.id)) is .Ok(_) { fail .Conflict(base.path.clone()) }
-        fail .Conflict(tmp)
+        fail .Conflict(tmp.clone())
     }
     if cancelled(stop) { Disk.remove_version(tmp,staged.id)?; fail .Cancelled }
     Disk.publish(tmp, base.resolved, .Swap) catch {
         Problem.Unsupported => {
-            step_in(tmp, base, data, staged.id, mut placed, keep) catch { e => fail gone(e, dir_lock) }
-            return notice
+            step_in(tmp, old, base, data, staged.id, mut placed, keep) catch { e => fail gone(e, dir_lock) }
+            return
         }
         e => {
             // The answer of a drive can get lost after the work was done. Then another version is
@@ -399,7 +425,6 @@ pub fn save_placed(base: File, shot: text.Snapshot, stop: Option<view Stop>, mut
         if !keep || matches(tmp,base.bytes,base.id) { rollback(tmp,base,data,staged.id,keep)? }
         fail .Conflict(tmp.clone())
     } }
-    notice
 }
 
 /// An exclusive rename only. Never delete the source as a fallback if
