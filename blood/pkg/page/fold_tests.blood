@@ -44,3 +44,35 @@ test "a quote ends its own section and Fold All skips children" {
         assert s.folds.len()==2 && s.folded(0) && s.folded(11)
     }
 }
+
+test "Retained fold hides an insertion at the start of its first body line" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\nNorth\n\n# Next"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        p.fold_sections(tree,doc.text(),true,true)
+        while !p.settle(tree,doc.text()) {}
+        let at=raw.find("North")?
+        assert p.in_section(at)
+        let delta=doc.replace(at,at,"Go ")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        while !p.settle(next,doc.text()) {}
+        let fresh=new_page(next,doc.text())
+        defer fresh.forget_all()
+        while !fresh.settle(next,doc.text()) {}
+        fresh.fold_sections(next,doc.text(),true,true)
+        while !fresh.settle(next,doc.text()) {}
+        assert fresh.in_section(at)
+        assert p.blocks.len()==fresh.blocks.len()
+        assert p.collapsed==fresh.collapsed
+    }
+}

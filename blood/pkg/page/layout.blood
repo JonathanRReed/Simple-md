@@ -194,10 +194,25 @@ pub fn Laid.drop(l: Laid) needs { Shaper } { for id in l.texts { Shaper.drop(id)
 
 /// The document before it grew or shrank by some bytes.
 pub fn Laid.moved(mut l: Laid, by: |u64| -> u64) {
+    for frame in mut l.print_frames { frame.from=by(frame.from) }
     for box in mut l.cell_boxes { box.source = by(box.source) }
     for m in mut l.shown.map { m.from = by(m.from) }
     for a in mut l.areas { a.key = by(a.key) }
-    for piece in mut l.shown.pieces { if piece.card>0 { piece.key=by(piece.key) } }
+    // A palette change builds the hit boxes again from these pieces.
+    for piece in mut l.shown.pieces {
+        if piece.card>0 { piece.key=by(piece.key) }
+        // HTML lists use one plus the opening byte. Zero means no list.
+        if piece.list_start>0 { piece.list_start=by(piece.list_start-1)+1 }
+        let part = std.mem.replace(mut piece.part,Part.Text)
+        piece.part = match move part {
+            .Table { columns,cells,first,last } => {
+                for cell in mut cells { if cell.source!=std.u64.MAX { cell.source=by(cell.source) } }
+                .Table { columns,cells:move cells,first,last }
+            }
+            .Summary { fold,open } => .Summary { fold:by(fold),open }
+            other => move other
+        }
+    }
     for h in mut l.hits {
         let what: Deed = match h.what {
             .CopyMath { at } => .CopyMath { at:by(at) }

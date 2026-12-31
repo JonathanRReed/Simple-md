@@ -12,6 +12,8 @@ def missing(items):
 
 
 headings = "# Dock\n\n# Port\n\n[Second](#port-1) [Third](#port-2)"
+live = "See[^n].\n\n## Port\n\n[Here](#port) [There](#ports)\n\n[^n]: Harbor."
+end = live.index("Port")+4
 refs = "[Port][link]\n\n![Photo][photo]\n\n[link]: old.md\n[photo]: old.png"
 notes = "First[^a] repeated[^a] and second[^b].\n\n[^b]: Bravo\n\n[^a]: Alpha"
 stats = "North **pier**"
@@ -30,6 +32,10 @@ prove([
     ("duplicates", [headings], [*missing("#port-1|#port-2"),"menu 51",
         *replace(headings,"Dock","Port"),"menu 187",*missing("#port-2"),*missing("#port-2"),
         "menu 51","menu 54",source(headings),"menu 187",*missing("#port-1|#port-2")]),
+    ("live-heading", [live], ["menu 59", *missing("#ports"), f"writing-select {end} {end}",
+        "type s", source(live.replace("Port", "Ports")), *missing("#port"),
+        "note-target reference", "command-click", f"carets {live.rindex('[^n]')+5},{live.rindex('[^n]')+5}",
+        "menu 54", source(live), *missing("#ports")]),
     ("references", [refs], [*missing("old.md|old.png"),"menu 51",
         *replace(refs,"old.md","new.md"),*replace(refs.replace("old.md","new.md"),"old.png","new.png"),
         "menu 187",*missing("new.md|new.png")]),

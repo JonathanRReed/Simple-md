@@ -1,0 +1,298 @@
+namespace page
+
+// An extra field on a retained type needs a decision in POSITIONS.md and
+// an observation below, even when its default happens to be zero in every fixture.
+// Read declarations, ignoring comments and the braces of nested enum payloads.
+priv fn fields_of(source:str,name:str) -> str {
+    let start=source.find("$name {") ?? { return "missing" }
+    let d=std.bytes.of_str(source)
+    let at=start+name.len()+2
+    let depth=1u64
+    let names=""
+    while at<d.len() && depth>0 {
+        let b=d[at]
+        if b=='/' && at+1<d.len() && d[at+1]=='/' {
+            at=std.bytes.find_byte(d,at,d.len(),'\n')
+            continue
+        }
+        if b=='{' { depth+=1 }
+        if b=='}' { depth-=1 }
+        if b==':' {
+            let end=at
+            while end>0 && d[end-1]<=32 { end-=1 }
+            let i=end
+            while i>0 && (letter(d[i-1]) || d[i-1]=='_' || (d[i-1]>='0' && d[i-1]<='9')) { i-=1 }
+            if names!="" { names.push(" ") }
+            names.push(source[i..end])
+        }
+        at+=1
+    }
+    names
+}
+
+priv fn check_retained_fields() needs { std.sys.Host } {
+    let file=""
+    let source=""
+    for (path,name,expected) in [
+        ("around","struct Side","leaf frames"),
+        ("around","struct Around","before me after notes_start"),
+        ("chart","struct ChartLabel","box from to"),
+        ("chart","struct Chart","labels description caption w h smallest error"),
+        ("context","struct Frame","kind value from number"),
+        ("context","struct Counted","list item number"),
+        ("context","struct Numbers","known"),
+        ("data","struct Choice","label href"),
+        ("html","struct HtmlMark","at to kind value"),
+        ("html","struct Fold","from body to open"),
+        ("html","struct Aligned","from to align"),
+        ("html","struct Regions","folds aligned shut"),
+        ("index","struct Entry","len height kind flags"),
+        ("index","struct Chunk","list bytes height counted"),
+        ("index","struct Index","chunks count bytes height"),
+        ("layout","struct Row","text line x base top height width from to origin area"),
+        ("layout","struct Label","text line x base width size area quiet"),
+        ("layout","struct Mark","x y w h fill edge line radii area cut task quiet"),
+        ("layout","struct Icon","name x y size rgba"),
+        ("layout","struct Pic","path alt x y w h area at"),
+        ("layout","struct Area","x y w h inner key"),
+        ("layout","enum Deed","at at at col at at"),
+        ("layout","struct Hit","x y w h what area"),
+        ("layout","struct DeletedHit","index rect area block"),
+        ("layout","struct Target","rect detail url"),
+        ("layout","struct Laid","targets deleted_hits height top shown rows table_rows cell_boxes print_frames callout labels marks icons pics areas hits texts"),
+        ("layout","struct HeldImage","path start stop w h"),
+        ("layout","struct WebPicture","url token state"),
+        ("layout","struct Room","mdx web editing width folder wrapped printing order charts copied"),
+        ("literals","struct Include","at file area symbol url doc_kind display tag before after close extent preview binding exact data"),
+        ("live","struct CellBox","rect area source first end"),
+        ("look","struct Look","to bits ink role link"),
+        ("look","struct Stretch","at from len same"),
+        ("look","struct Link","url title at to note"),
+        ("look","enum Thing","address sources alt title width height part source display done"),
+        ("look","struct Item","at thing"),
+        ("look","struct Cell","from to align head span source"),
+        ("look","enum Part","level language first last filename columns cells first last fold open cells open first last language"),
+        ("look","struct Piece","imported diagram_open symbol card key part from to align indent list_start mark"),
+        ("look","struct InlineDeleted","index from to"),
+        ("look","struct BlockDeletion","index text after"),
+        ("look","struct Detail","at source"),
+        ("look","struct Expression","at to source"),
+        ("look","struct Shown","new_run note_marker definitions expressions details inline_deleted block_deleted group step alert tags columns cards join_table text looks map links items pieces"),
+        ("mdx","struct Component","start body end after parent group panel accent framed grid card fold summary_at html_details initially_open steps"),
+        ("mdx","struct Caption","title choices file hint credits original actions preview demo wrapper excerpt records initially_open icon href extra description field kind required session default_value items columns image dark_image static_image alt number tab"),
+        ("mdx","struct Panel","at label"),
+        ("mdx","struct TabRow","triggers items code panels selected"),
+        ("mdx","struct Components","paragraph original_end current_end files sources modules templates by_template replacements pictures exact by_start includes values declarations_end markup_end multiline silent directives grids tables headings cuts rows focus captions frames problem at nested expand has_demo page_url compact imported"),
+        ("page","struct Block","i place from laid around knows"),
+        ("page","struct Sideways","key x inner"),
+        ("page","struct Page","theme room width height left scale facts index len moved blocks first into jump_to_end wheel_start sideways table_slices tables maths numbers rules colors made reads revealed picked marks word_marks removals show_deleted mark_index changed collapsed matches match_now show_scroll held_knob table_focus control_at mouse"),
+        ("page","struct Match","from to"),
+        ("pictures","struct PictureSource","on_image media candidates"),
+        ("pieces","struct Tables","known"),
+        ("pieces","struct TableShape","key width columns aligns"),
+        ("print","struct Band","top bottom head"),
+        ("read","struct Facts","components links notes refs limited_refs order marks regions flipped"),
+        ("reading","struct Moved","place from"),
+        ("survey","struct NoteRef","at key"),
+        ("survey","struct NoteBody","from to key"),
+        ("survey","struct CardPart","plain at to kind card"),
+        ("table","struct Column","at index descending"),
+        ("table_keys","struct TableFocus","at column"),
+        ("word_changes","struct Removal","at text inline block can_restore replace_from replace_to restore_text expected_text"),
+    ] {
+        if path!=file {
+            file=path.clone()
+            source=std.sys.Fs.read_text("pkg/page/$path.blood") catch { _ =>
+                std.sys.Fs.read_text("$path.blood") catch { _ => "" }
+            }
+        }
+        let actual=fields_of(source,name)
+        if actual!=expected { std.sys.Stdio.eprintln("Update the position checks for $name in $path") }
+        assert actual==expected
+    }
+}
+
+// Recreate the same choices by finding the targets in the new source.
+// The reference page never uses Delta.map or positions from the retained one.
+priv fn prepare_positions(mut p:Page,t:markdown.Tree,c:text.Content,raw:str,kind:u64,live:bool) needs { Shaper } {
+    p.received("L:graph TD\nA -->",Chart { w:0.0,h:0.0,error:"Line 2: missing endpoint" })
+    if live && t.options.mdx { p.expand_components() }
+    let theme=Theme.make(false,1.0)
+    p.change(t,c,if live { theme.for_writing() } else { theme },560.0,2800.0)
+    while !p.settle(t,c) {}
+    if kind==1 { p.fold_sections(t,c,false,true) }
+    let tag=if kind==2 { "<details>" } else if kind==3 { "<Accordion" } else { "```mermaid" }
+    let fold=raw.find(tag) ?? { assert false; return }
+    p.fold(t,c,fold)
+    p.control_at=.Some(fold)
+    let table=raw.find("| Name") ?? { assert false; return }
+    p.table_focus=.Some(TableFocus { at:table,column:0 })
+    let code=raw.find("```js") ?? { assert false; return }
+    p.wrap(code)
+    p.copied(.Some(code))
+    while !p.settle(t,c) {}
+    let wide:Option<Area>=.None
+    for b in p.blocks {
+        for a in b.laid.areas {
+            if a.key==table && a.inner>a.w { wide=.Some(a) }
+        }
+    }
+    if wide is .Some(area) { let _=p.slide(area,12.0) }
+}
+
+priv fn page_positions(p:Page) -> str {
+    let s="${p.len} ${entries(p.index)}"
+    for m in p.moved { s.push(" moved ${m.from} ${m.place}") }
+    for r in p.facts.refs { s.push(" ref ${r.at} ${r.key}") }
+    for n in p.facts.notes { s.push(" note ${n.from} ${n.to} ${n.key}") }
+    for f in p.facts.regions.folds { s.push(" fold ${f.from} ${f.body} ${f.to} ${f.open}") }
+    for a in p.facts.regions.aligned { s.push(" aligned ${a.from} ${a.to} ${a.align}") }
+    for a in p.sideways { s.push(" scroll ${a.key} ${a.x} ${a.inner}") }
+    let c:view Components=p.facts.components
+    s.push(" mdx ${c.expand} ${c.declarations_end} ${c.markup_end} ${c.at} ${c.focus}")
+    for i in 0..c.frames.len() {
+        let f=c.frame(i)
+        s.push(" tag ${f.start} ${f.body} ${f.end} ${f.after} ${f.summary_at} ${f.parent} ${f.group}")
+        if c.captions.get_view(c.frames[i].start) is .Some(cap) {
+            for span in [cap.title,cap.icon,cap.description] {
+                if c.span(span) is .Some(r) { s.push(" caption ${r.from} ${r.to}") }
+            }
+        }
+    }
+    for cut in c.cuts { s.push(" cut ${c.current(cut)}") }
+    for row in c.rows {
+        s.push(" tab ${row.selected}")
+        for panel in row.panels { s.push(" panel ${c.current(panel.at)} ${panel.label}") }
+    }
+    for item in c.includes { s.push(" include ${item.at} ${item.file} ${item.close} ${item.extent}") }
+    s
+}
+
+priv fn compare_positions(mut p:Page,t:markdown.Tree,c:text.Content,kind:u64,live:bool) needs { Shaper } {
+    let raw=std.text.from_utf8_lossy(c.bytes(0,c.len()))
+    let full=markdown.parse(raw,t.options)
+    defer full.close()
+    let fresh=new_page(full,c)
+    defer fresh.forget_all()
+    prepare_positions(mut fresh,full,c,raw,kind,live)
+    while !p.settle(t,c) {}
+    assert p.reading()==fresh.reading()
+    assert p.visible_source_span()==fresh.visible_source_span()
+    assert p.collapsed==fresh.collapsed
+    assert p.facts.flipped==fresh.facts.flipped
+    assert p.facts.marks==fresh.facts.marks && p.facts.regions.shut==fresh.facts.regions.shut
+    assert p.facts.order==fresh.facts.order && p.facts.limited_refs==fresh.facts.limited_refs
+    assert p.facts.links.len()==fresh.facts.links.len()
+    for (key,value) in fresh.facts.links.entries() { assert p.facts.links.get_view(key) is .Some(v) && v.0==value.0 && v.1==value.1 }
+    assert p.room.wrapped==fresh.room.wrapped && p.room.copied==fresh.room.copied
+    assert p.control_at==fresh.control_at && p.table_focus==fresh.table_focus
+    assert p.room.order.is_none() && p.table_slices.is_empty()
+    assert p.picked.is_none() && p.revealed.is_none() && p.room.editing.is_none()
+    assert p.matches.is_empty() && p.match_now==0
+    assert p.marks.is_empty() && p.word_marks.is_empty() && p.removals.is_empty()
+    assert p.changed.is_none() && p.mark_index.is_none()
+    assert page_positions(p)==page_positions(fresh)
+    assert review_links(t,c)==review_links(full,c)
+    assert p.blocks.len()==fresh.blocks.len()
+    let voices=p.voices()
+    let expected_voices=fresh.voices()
+    assert voices.len()==expected_voices.len()
+    for i in 0..voices.len() {
+        assert voices[i].id==expected_voices[i].id && voices[i].parent==expected_voices[i].parent
+        assert voices[i].task==expected_voices[i].task && voices[i].label==expected_voices[i].label
+    }
+    for i in 0..p.blocks.len() {
+        let b:view Block=p.blocks[i]
+        let f:view Block=fresh.blocks[i]
+        assert b.i==f.i && b.knows==f.knows
+        assert review_block(b)==review_block(f)
+        assert b.laid.shown.map==f.laid.shown.map && b.laid.shown.looks==f.laid.shown.looks
+        assert b.laid.shown.definitions==f.laid.shown.definitions
+        assert b.laid.print_frames==f.laid.print_frames
+    }
+    let query=Search.new("route",false)
+    let other=Search.new("route",false)
+    while !query.done { p.search_on(t,c,mut query,64) }
+    while !other.done { fresh.search_on(full,c,mut other,64) }
+    assert !fresh.matches.is_empty() && p.matches==fresh.matches
+    let seen=Picture.new()
+    let expected=Picture.new()
+    p.paint(mut seen)
+    fresh.paint(mut expected)
+    assert seen.shots.len()==expected.shots.len()
+    for i in 0..seen.shots.len() {
+        assert p.image_span(seen.shots[i])==fresh.image_span(expected.shots[i])
+    }
+}
+
+test "Retained page positions agree with fresh pages through edits and history" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.Host,Even(state) } {
+        check_retained_fields()
+        let dice=Dice { x:931041 }
+        for seed in 0..96u64 {
+            let kind=seed%4
+            let live=seed%8>=4
+            let extra=match kind {
+                2 => "<details>\n<summary>More</summary>\n\nA route.\n\n</details>"
+                3 => "<Accordion title='More'>\n\nA route.\n\n</Accordion>"
+                _ => "```mermaid\ngraph TD\nA -->\n```"
+            }
+            let tail="Route[^n]. [Pier][ref] ![Photo](40x30.png)\n\n- [ ] Go\n\n[ref]: pier.md\n\n[^n]: Route note."
+            let raw="# Port\nNorth\n\n# Bay\n\n$extra\n\n<ol><li>Ship</li></ol>\n\n```js\n// route\n```\n\n| Name | B |\n|---|---|\n| ${"wide".repeat(32)} |  |\n| Turn | Two |\n\n$tail"
+            let options=if kind==3 { markdown.Options.for_path("note.mdx") } else { markdown.Options.github() }
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,options)
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            prepare_positions(mut p,tree,doc.text(),raw,kind,live)
+            let action=seed/8
+            let at=match action {
+                0 => 4u64
+                1 => raw.find("North")?
+                2 => raw.find("<ol>")?
+                3 => raw.find("| Name")?
+                4 => raw.find("Ship")?+4
+                5 => raw.find("Turn")?+1
+                6 => raw.find("Route note")?+3
+                7 => raw.find("pier.md")?+1
+                8 => raw.find("# Bay")?
+                9 => raw.len()
+                _ => 2+dice.roll(4)
+            }
+            let cut=if action>=10 || action==5 || action==7 { 1u64 } else { 0u64 }
+            let add=if action==10 { "" } else if action==2 || action==3 || action==8 { "\n" } else { ["xyz","海","k","Whole "][dice.roll(4)] }
+            // Populate transient state, so a missed invalidation cannot pass
+            // just because both pages started with empty results.
+            if action==5 && !live {
+                p.cycle(Column { at:raw.find("| Name")?,index:0 })
+                while !p.settle(tree,doc.text()) {}
+                assert p.room.order.is_some()
+            }
+            if action==0 && live {
+                let image=raw.find("![Photo]")?
+                p.room.editing=.Some(HeldImage { path:"40x30.png",start:image,stop:image+"![Photo](40x30.png)".len(),w:40.0,h:30.0 })
+                let link=raw.find("[Pier]")?
+                p.revealed=.Some(text.Span { from:link,to:link+11 })
+            }
+            for step in 0..3u64 {
+                p.picked=.Some((2,4))
+                p.marks=[Match { from:2,to:4 }]
+                p.word_marks=[Match { from:2,to:4 }]
+                p.changed=.Some((2,4))
+                p.mark_index=.Some(0)
+                p.removals=[Removal { at:2,text:"old",inline:"old",replace_from:2,replace_to:4 }]
+                p.match_now=1
+                let delta=if step==0 { doc.replace(at,at+cut,add)? } else if step==1 { (doc.undo() ?? { assert false; return }).delta } else { (doc.redo() ?? { assert false; return }).delta }
+                let (next,changes)=tree.edited(doc.text(),delta)
+                std.mem.replace(mut tree,next).close()
+                p.edited(tree,doc.text(),delta,changes)
+                std.sys.Stdio.eprintln("position seed $seed step $step")
+                compare_positions(mut p,tree,doc.text(),kind,live)
+            }
+        }
+    }
+}

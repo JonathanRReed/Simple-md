@@ -1,0 +1,194 @@
+namespace page
+
+test "Retained image disappears when an unrelated edit releases it" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Orchard\n\nA long path.\n\n![Plum](40x30.png)"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        let image=raw.find("![")?
+        let address=raw.find("40x30")?
+        p.room.editing=.Some(HeldImage { path:"/x/40x30.png",start:image,stop:raw.len(),w:40.0,h:30.0 })
+        for step in 0..2u64 {
+            let delta=if step==0 { doc.replace(address,address+5,"bad")? } else { doc.replace(5,5,"s")? }
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            let pic=Picture.new()
+            p.paint(mut pic)
+            if step==0 {
+                assert p.room.editing is .Some(old) && old.stop==doc.text().len()
+                assert pic.shots.len()==1
+            } else {
+                assert p.room.editing.is_none()
+                assert pic.shots.is_empty()
+            }
+        }
+    }
+}
+
+test "Retained fold never transfers to the heading above a deleted heading" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        // Remove, join, rename or demote the second heading.
+        for action in 0..4u64 {
+            let raw="# Apples\n# Pears\nHidden\n# End"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.fold_sections(tree,doc.text(),true,true)
+            assert p.collapsed.len()==1 && p.in_section(raw.find("Hidden")?)
+            let at=raw.find("# Pears")?
+            let delta=match action {
+                0 => doc.replace(at,raw.find("Hidden")?,"")?
+                1 => doc.replace(at-1,at,"")?
+                2 => doc.replace(at+2,at+7,"Lemons")?
+                _ => doc.replace(at,at,"#")?
+            }
+            let (next,changes)=tree.edited(doc.text(),delta)
+            defer next.close()
+            p.edited(next,doc.text(),delta,changes)
+            let edited=std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))
+            let body=edited.find("Hidden")?
+            assert p.in_section(body)==(action>=2)
+            assert !p.in_section(edited.find("# End")?)
+        }
+    }
+}
+
+test "Retained layouts survive typing beside a folded section" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Apples\n\nVisible text.\n\n# Pears\nHidden\n# End"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        p.fold_sections(tree,doc.text(),true,true)
+        p.expand_section(raw.find("Visible")?)
+        while !p.settle(tree,doc.text()) {}
+        for (at,letter) in [(4u64,"s"),(14,"s"),(15,"م"),(4,"🍎")] {
+            let before=p.made
+            let delta=doc.replace(at,at,letter)?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+            while !p.settle(tree,doc.text()) {}
+            let s=std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))
+            assert p.collapsed==[text.Span { from:s.find("Hidden")?,to:s.find("# End")? }]
+            assert p.made==before+1
+        }
+    }
+}
+
+test "Retained scroll stays at the second endnote across two edits before drawing" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Apricots\n\nSee [^a], [^b], [^a], [^b].\n\n[^b]: Pears\n\n    Chives\n\n    ${"after ".repeat(120)}\n\n[^a]: Basil\n"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.change(tree,doc.text(),p.theme.for_writing(),400.0,130.0)
+        p.go(tree,doc.text(),p.display_place(raw.find("Chives")?),0.0)
+        while !p.settle(tree,doc.text()) {}
+        assert p.reading().0>=p.len
+        for at in [raw.find("Basil")?+2,6u64] {
+            let delta=doc.replace(at,at,"😀")?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            std.mem.replace(mut tree,next).close()
+            p.edited(tree,doc.text(),delta,changes)
+        }
+        while !p.settle(tree,doc.text()) {}
+        let edited=std.text.from_utf8_lossy(doc.text().bytes(0,doc.text().len()))
+        let full=markdown.parse(edited,tree.options)
+        defer full.close()
+        let f=new_page(full,doc.text())
+        defer f.forget_all()
+        f.change(full,doc.text(),f.theme.for_writing(),400.0,130.0)
+        f.go(full,doc.text(),f.display_place(edited.find("Chives")?),0.0)
+        while !f.settle(full,doc.text()) {}
+        assert p.reading()==f.reading() && p.visible_source_span()==f.visible_source_span()
+        assert p.place_at(80.0,10.0)==f.place_at(80.0,10.0)
+    }
+}
+
+test "Retained sorted table returns to source order and separate slices on edit" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Produce\n\n| Name | Count |\n|---|---|\n"
+        for i in 0..160u64 { raw.push("| Pears | ${160-i} |\n") }
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        while !p.settle(tree,doc.text()) {}
+        p.cycle(Column { at:raw.find("| Name")?,index:1 })
+        while !p.settle(tree,doc.text()) {}
+        assert p.table_slices.len()>1 && p.table_tsv(tree,doc.text()).starts_with("Name\tCount\nPears\t1\n")
+        let delta=doc.replace(5,5,"x")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        while !p.settle(next,doc.text()) {}
+        assert p.room.order.is_none() && p.table_slices.is_empty()
+        let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+        defer full.close()
+        let fresh=new_page(full,doc.text())
+        defer fresh.forget_all()
+        while !fresh.settle(full,doc.text()) {}
+        assert entries(p.index)==entries(fresh.index)
+        assert p.table_tsv(next,doc.text())==fresh.table_tsv(full,doc.text())
+    }
+}
+
+test "Retained MDX ranges follow edits without a component frame" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for raw in ["# Herbs\n\n{price}", "Note:\n\n```js\nHerbs\n```", "Tea\n\n```js\nHerbs\n```"] {
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("mint.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            let at=raw.find("Herbs")?+2
+            let delta=doc.replace(at,at,"x")?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            defer next.close()
+            p.edited(next,doc.text(),delta,changes)
+            let full=markdown.parse(doc.text().bytes(0,doc.text().len()),tree.options)
+            defer full.close()
+            let f=new_page(full,doc.text())
+            defer f.forget_all()
+            assert p.facts.components.frames.is_empty() && f.facts.components.frames.is_empty()
+            assert p.facts.components.markup_end==f.facts.components.markup_end
+            p.restore_components(next,doc.text())
+            assert p.facts.components.markup_end==f.facts.components.markup_end
+        }
+    }
+}

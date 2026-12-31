@@ -984,11 +984,9 @@ pub fn Page.change(mut p: Page, tree: markdown.Tree, now: text.Content, move the
             b.laid.drop()
             let Block { i, place: at, from, laid, around, knows } = b
             let Laid { shown, .. } = laid
-            if !shown.inline_deleted.is_empty() {
-                let del_ink = p.theme.deleted_ink()
-                for lk in mut shown.looks {
-                    if lk.bits & DELETED != 0 && lk.bits & STRIKE != 0 { lk.ink = del_ink }
-                }
+            for lk in mut shown.looks {
+                if lk.role != 0 { lk.ink = p.theme.role_color(lk.role) }
+                if lk.bits & DELETED != 0 && lk.bits & STRIKE != 0 { lk.ink = p.theme.deleted_ink() }
             }
             p.made += 1
             let new = lay_block(shown, around, p.facts, p.room, p.theme, mut p.tables, mut p.maths)

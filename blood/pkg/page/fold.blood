@@ -160,3 +160,28 @@ fn Page.in_section(p: Page,at: u64) -> bool {
     }
     lo>0 && at<p.collapsed[lo-1].to
 }
+
+// The first body byte belongs inside a collapsed section. Match the new
+// heading boundary, then take the current end from the new outline so a
+// removed heading cannot hide its former neighbours.
+fn Page.move_sections(mut p:Page,tree:markdown.Tree,c:text.Content,delta:text.Delta) {
+    let old=std.mem.take(mut p.collapsed)
+    let i=0u64
+    let covered=0u64
+    for r in sections(tree,c) {
+        if r.to<=r.from+1 || r.from<covered { continue }
+        let body=c.line_start(r.from+1)
+        while i<old.len() && delta.map(old[i].from,.Before)<body { i+=1 }
+        if i==old.len() { break }
+        if delta.map(old[i].from,.Before)!=body { continue }
+        // Adjacent headings can end at the same mapped byte when the
+        // second one is removed or joined to the first.
+        let start=p.index.holding(old[i].from-1).from
+        let mapped=delta.map(start,.After)
+        if mapped>=body || (start>0 && target_after(delta,start-1).is_none() && mapped>c.line_start(r.from)) { continue }
+        let end=if r.to>=c.line_count() { c.len() } else { c.line_start(r.to) }
+        p.collapsed.push(text.Span { from:body,to:end })
+        covered=r.to
+        i+=1
+    }
+}

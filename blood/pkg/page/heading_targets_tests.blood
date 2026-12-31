@@ -1,0 +1,145 @@
+namespace page
+
+// Each fixture starts with "# Port" immediately above the block in question.
+priv fn grow_heading(mut p: Page, tree: markdown.Tree, mut doc: text.Document) -> markdown.Tree needs { Shaper } fails { text.Refused } {
+    p.change(tree,doc.text(),p.theme.for_writing(),560.0,260.0)
+    while !p.settle(tree,doc.text()) {}
+    let delta=doc.replace(4,4,"xyz")?
+    let (next,changes)=tree.edited(doc.text(),delta)
+    p.edited(next,doc.text(),delta,changes)
+    while !p.settle(next,doc.text()) {}
+    move next
+}
+
+test "Live heading edits keep the header pinned while scrolling the next table" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\n\n| A |\n|---|\n${"| B |\n".repeat(30)}"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let next=grow_heading(mut p,tree,mut doc)?
+        defer next.close()
+        p.scroll_by(160.0)
+        while !p.settle(next,doc.text()) {}
+        assert p.pinned_header().is_some()
+    }
+}
+
+test "Live heading edits shift code, table and task command targets" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let targets: Vec<str>=[]
+        for body in ["```js\nhello\n```","| A |\n|---|\n| B |","- [ ] Go"] {
+            let raw="# Port\n\n$body"
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.github())
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            let next=grow_heading(mut p,tree,mut doc)?
+            defer next.close()
+            if body.starts_with("`") {
+                let at=p.fence() ?? { assert false; return }
+                targets.push(p.code_at(next,doc.text(),at).trim().clone())
+            } else if body.starts_with("|") {
+                targets.push(p.table_tsv(next,doc.text()))
+            } else {
+                for v in p.voices() {
+                    if v.task is .Some(at) { targets.push(std.text.from_utf8_lossy(doc.text().bytes(at,doc.text().len()))) }
+                }
+            }
+        }
+        assert targets==["hello","A\nB","- [ ] Go"]
+    }
+}
+
+test "Live heading edits keep empty table cells clickable after a color change" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\n\n| A |\n|---|\n|  |"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let next=grow_heading(mut p,tree,mut doc)?
+        defer next.close()
+        let before=p.blocks[1].laid.cell_boxes[1].source
+        assert before==raw.len()-1+3
+        p.change(next,doc.text(),Theme.make(true,1.0).for_writing(),560.0,260.0)
+        while !p.settle(next,doc.text()) {}
+        let cell=p.blocks[1].laid.cell_boxes[1]
+        let x=p.left+cell.rect.x+1.0
+        let y=p.blocks[0].laid.height+cell.rect.y+cell.rect.h/2.0-p.into
+        let at=p.cell_hit(x,y) ?? { assert false; return }
+        assert at==before
+    }
+}
+
+test "Retained HTML list starts follow a heading edit" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let raw="# Port\n\n<ol><li>North</li></ol>"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        let next=grow_heading(mut p,tree,mut doc)?
+        defer next.close()
+        let fresh=new_page(next,doc.text())
+        defer fresh.forget_all()
+        fresh.change(next,doc.text(),fresh.theme.for_writing(),560.0,260.0)
+        while !fresh.settle(next,doc.text()) {}
+        let expected=fresh.blocks[1].laid.shown.pieces[0].list_start
+        assert expected==raw.find("<ol>")?+3+1
+        assert p.blocks[1].laid.shown.pieces[0].list_start==expected
+    }
+}
+
+test "Retained diagram details stay open on returning to Read after a heading edit" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let code="graph TD\nA -->"
+        let raw="# Port\n\n```mermaid\n$code\n```"
+        let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+        defer doc.close()
+        let tree=markdown.parse(raw,markdown.Options.github())
+        defer tree.close()
+        let p=new_page(tree,doc.text())
+        defer p.forget_all()
+        p.received("L:$code",Chart { w:0.0,h:0.0,error:"Line 2: no endpoint" })
+        while !p.settle(tree,doc.text()) {}
+        assert p.reader_control(tree,doc.text(),9,false)
+        assert p.reader_control(tree,doc.text(),13,false)
+        while !p.settle(tree,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+        while !p.settle(tree,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        let delta=doc.replace(4,4,"x")?
+        let (next,changes)=tree.edited(doc.text(),delta)
+        defer next.close()
+        p.edited(next,doc.text(),delta,changes)
+        while !p.settle(next,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        p.change(next,doc.text(),Theme.make(false,1.0),560.0,700.0)
+        while !p.settle(next,doc.text()) {}
+        assert p.blocks[1].laid.shown.pieces[0].diagram_open
+        assert p.reader_control(next,doc.text(),13,false)
+        while !p.settle(next,doc.text()) {}
+        assert !p.blocks[1].laid.shown.pieces[0].diagram_open
+    }
+}
