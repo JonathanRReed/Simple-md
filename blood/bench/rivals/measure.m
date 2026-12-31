@@ -119,8 +119,15 @@ static void closeApp(void) {
     }
     app = 0;
 }
+static volatile sig_atomic_t told;
+static BOOL diagnostic;
+static void saveWindow(void);
 static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
     out[@"outcome"] = outcome; if (why) out[@"why"] = why;
+    if (diagnostic && app > 0 && lastPath && !told) {
+        diagnostic = NO;
+        saveWindow();
+    }
     closeApp();
 #ifdef LOCAL_MAC
     if (ownCopy && ownCopy == NSPasteboard.generalPasteboard.changeCount)
@@ -130,7 +137,6 @@ static __attribute__((noreturn)) void finish(NSString *outcome, NSString *why) {
     fwrite(d.bytes, 1, d.length, stdout); puts(""); fflush(stdout);
     _exit([outcome isEqual:@"input"] || [outcome isEqual:@"not quiet"] ? 3 : 0);
 }
-static volatile sig_atomic_t told;
 static void tell(int s) {
     told = 1;
 #ifdef LOCAL_MAC
@@ -310,6 +316,29 @@ static SCWindow *appWindow(void) {
     return window;
 }
 
+// A dialog can stop the hosted home check before the normal stream has a
+// last frame. Keep a diagnostic picture of that process's window only.
+static void saveWindow(void) {
+    if (!target || [NSFileManager.defaultManager fileExistsAtPath:lastPath]) return;
+    SCWindow *window = appWindow();
+    if (!window || !window.frame.size.width) return;
+    SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+    SCStreamConfiguration *config = [SCStreamConfiguration new];
+    config.width = MIN(800, window.frame.size.width);
+    config.height = ceil(config.width * window.frame.size.height / window.frame.size.width);
+    config.showsCursor = NO;
+    config.ignoreShadowsSingleWindow = YES;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *e) {
+        if (image) {
+            NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
+            [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:lastPath atomically:YES];
+        }
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC));
+}
+
 static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queue_t queue) {
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
@@ -433,6 +462,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
     if (screen && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
     if (!screen && !memory && !AXIsProcessTrusted()) finish(@"no accessibility", @"the program this runs from may not use accessibility");
+    diagnostic = checkFiles && screen;
     known = prompts();
 #ifdef IDLE_FILE
     if (idle() < 900000) finish(@"not quiet", nil);

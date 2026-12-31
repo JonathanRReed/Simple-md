@@ -2,7 +2,7 @@
 
 Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
 
-The two GitHub Macs run in parallel. Each rotates the start order and makes one warm-up and ten counted rounds. Each view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. Each Mac saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
+The two GitHub Macs run in parallel. Each Mac rotates the start order and makes one warm-up and ten counted rounds. A view adds 33 launches for the first word, 33 for memory and 11 for typing on each Mac. The job saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
 
 Download `measurements` for `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` or `pictures-2` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
 
@@ -74,9 +74,15 @@ The Mac opens the 5 MB note in the same view as the opening test. It waits five 
 
 Each frame records elapsed milliseconds, movement and whether the area looks empty. The recorder samples every other pixel in the middle half of the window height across a third of its width. A change of 35 brightness levels in at least 0.2% of samples counts as movement. Fewer than 0.1% of neighboring samples that far apart counts as empty. A refresh without a new frame repeats the previous picture. The results give the share of still and empty refreshes and the longest run of still refreshes in milliseconds. A very sparse page can look empty by this rule.
 
+## Check the home folder first
+
+Change only `blood/bench/rivals/APART` on `blood`. One hosted Mac creates sample files in the usual app folders and opens the small note once per view. The `windows` artifact holds the final pictures. In `apart/apart.json`, each entry lists the files that changed in the home folder and the paths seen open during that launch. Both artifacts expire after one day.
+
+The file trace covers the whole Mac. Other processes can open files during the same interval. The job checks that it saw a known file open at both ends of each launch. It also checks the app and its helpers for files still open at the end. If either view touches a real profile, the local runner skips both views. A small note can't prove that every other operation will stay inside the test folder.
+
 ## One Mac
 
-Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. The local tools never mount an image. They download the VS Code ZIP directly, copy the shipping SimpleMD Blood you supply and check signatures again. The disk image apps come from the hosted Mac as tar files. A missing home check, a change to home data or an open file in an app's real profile rules that app out.
+Use the unpacked `apart` artifact from the same scripts. Choose a short, empty folder for the measurements so the apps can create their sockets. Preparation downloads the VS Code ZIP directly. The run command copies the shipping SimpleMD Blood you supply and checks signatures again. Apps distributed as disk images come from the hosted Mac as tar files. A missing home check, a change to home data or an open file in an app's real profile rules that app out.
 
 ```sh
 python3 -B local.py state before.json
@@ -88,4 +94,4 @@ python3 -B local.py state before.json
 
 The Mac needs power, an unlocked display, permission to capture windows and permission to post events. The idle check at `~/.t3/projects/simple-md-blood/compare-3/quiet` must report 15 minutes without input. Input stops the run. Repeat the run command on the same boot to resume at the interrupted launch. Each view has one warm-up round and ten counted rounds on the two Markdown notes. Only complete sets enter the summary in `DIR/local.json`. The typing test skips a nonempty clipboard. The runner skips bundles with Finder extensions and apps already running.
 
-The first state command saves a baseline. The second lists differences against it. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a new file only when the app had no trace before the run and the file still matches the after inventory. It leaves the results and app copies in DIR.
+Run the state command once to save a baseline and again to list differences. The runner also saves its own before and after inventories. It records only metadata for protected profiles, without opening them. Cleanup unregisters the test copies. It removes a new file only when the app had no trace before the run and the file still matches the after inventory. It leaves the results and app copies in DIR.

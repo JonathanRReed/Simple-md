@@ -37,7 +37,7 @@ def configure(directory):
 
 def recipe():
     digest = hashlib.sha256()
-    for name in ('lib.py', 'prepare.py', 'rounds.py', 'measure.m', 'homes.py', 'local.py', 'moving.m',
+    for name in ('lib.py', 'prepare.py', 'rounds.py', 'measure.m', 'homes.py', 'local.py', 'moving.m', 'apart.py',
                  'pictures.inc', 'typing.inc', 'scroll.inc'):
         digest.update((Path(lib.HERE)/name).read_bytes())
     return digest.hexdigest()
@@ -80,8 +80,12 @@ def prepare_local(directory, artifact):
         return unpack(directory, artifact, app, info)
 
     apps = prepare.prepare_all(loader)
+    unsafe = {lib.VIEWS.get(a, a) for a, check in report['checks'].items()
+              if check.get('changed') or check.get('opened_data')}
     for app, info in apps.items():
         proof = report['checks'].get(app, {})
+        if lib.VIEWS.get(app, app) in unsafe:
+            info.setdefault('error', 'real profile accessed')
         if (proof.get('outcome') != 'ok' or not proof.get('traced') or not proof.get('picture')
                 or proof.get('changed') != [] or proof.get('opened_data') != []):
             info.setdefault('error', 'home folder or window check did not pass')
@@ -193,6 +197,8 @@ def run(directory, shipping, minutes):
         digest = prepare.verify(path/exe, prepare.verify(shipping/exe))
         for app in ('ours', 'ours-source'):
             apps[app].update(supplied, sha256=digest, source='shipping executable')
+            if app == 'ours-source':
+                apps[app]['name'] += ' (source)'
             for key in ('archive', 'download_bytes', 'tar_sha256'):
                 apps[app].pop(key, None)
     for app, info in apps.items():
@@ -214,6 +220,9 @@ def run(directory, shipping, minutes):
     if data['apps'] != apps or data['machine']['boot'] != machine['boot']:
         raise SystemExit('Different apps or Mac session')
     rounds.select_apps(data)
+    if len(data['left_out']) == len(apps):
+        save(result, data)
+        raise SystemExit('No eligible apps')
     os.environ['LOCAL_MEASURE'] = 'quiet'
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
 
@@ -265,7 +274,9 @@ def clean(directory):
     started = set(data.get('attempted', []))
     for app in homes.IDS:
         path = directory/app/lib.SOURCE[app]
-        if app in started and path.is_dir() and path.resolve() == path:
+        registered = 'registered '+str(path)
+        added = registered in after[app] and registered not in before[app]
+        if (added or app in started) and path.is_dir() and path.resolve() == path:
             subprocess.run([homes.REGISTER, '-u', path], check=True)
         if app in started:
             homes.remove_new(Path.home(), app, before, after)

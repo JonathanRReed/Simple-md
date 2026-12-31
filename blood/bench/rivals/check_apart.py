@@ -1,0 +1,70 @@
+"""Home and open trace checks on generated files. No live tracing."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import apart
+import homes
+import lib
+import local
+
+
+class Apart(unittest.TestCase):
+    def test_trace(self):
+        home = Path('/Users/runner')
+        name = 'Library/Application Support/obsidian/a b'
+        line = '10:20:30.100123  openat  F=20 (R__________) '+str(home)+'/'+name+'    0.000132 W Obsidian.400'
+        self.assertEqual(apart.opened(line, home), name)
+        self.assertIsNone(apart.opened(line.replace('openat', 'stat64'), home))
+        self.assertIsNone(apart.opened(line.replace('runner', 'else'), home))
+        self.assertEqual(apart.opened(line.split('0.000132')[0], home), '')
+
+    def test_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(lib, 'RUN', tmp), \
+                patch.object(apart, 'Trace') as trace, patch.object(apart.time, 'sleep'), \
+                patch.object(apart.rounds, 'launch') as launch:
+            home = Path(tmp).resolve()/'user'
+            apps = {app:{} for app in lib.APPS}
+            roots = apart.data_paths(apps)
+            apart.seed(home, roots)
+            for path in homes.PRIVATE:
+                self.assertTrue((home/path).exists())
+            for path in roots:
+                self.assertTrue((home/path).is_file() or (home/path/'sample.txt').is_file())
+            sample = '.vscode/sample.txt'
+            def simulate(*args, **kwargs):
+                (home/sample).write_text('changed')
+                (home/'other').touch()
+                return dict(outcome='ok', outside=[str(home/'Library/Preferences/md.obsidian.plist')])
+            launch.side_effect = simulate
+            reader = trace.return_value.__enter__.return_value
+            reader.traced, reader.paths = True, {sample}
+            result = apart.inspect('vscode', home, roots, 'small')
+            self.assertEqual(result['changed'], [sample])
+            self.assertEqual(result['home_changes']['other'], 'new')
+            self.assertEqual(result['opened_data'], [sample, 'Library/Preferences/md.obsidian.plist'])
+            self.assertFalse(result['picture'])
+            self.assertTrue(launch.call_args.kwargs['audit'])
+
+    def test_required_proof(self):
+        ok = dict(outcome='ok', traced=True, picture=True, changed=[], opened_data=[])
+        for field in ok:
+            with tempfile.TemporaryDirectory() as tmp, patch.object(local.prepare, 'compile_measure'), \
+                    patch.object(local.homes, 'state', return_value={}), patch.object(local, 'unpack', side_effect=lambda *args: {'name':'app'}), patch('builtins.print'):
+                root = Path(tmp)
+                apps = {app: dict(name=app) for app in lib.APPS}
+                checks = dict.fromkeys(lib.APPS, ok)
+                checks['vscode-source'] = dict(ok, changed=['Library/Caches/Code/a'])
+                checks['obsidian'] = {k:v for k,v in ok.items() if k != field}
+                local.save(root/'apart.json', dict(recipe=local.recipe(), commit='a', apps=apps, checks=checks))
+                local.prepare_local(root/'new', root)
+                ready = local.load(root/'new/ready.json')['apps']
+                self.assertIn('error', ready['obsidian'])
+                self.assertIn('error', ready['vscode'])
+                self.assertIn('error', ready['vscode-source'])
+                self.assertNotIn('error', ready['ours'])
+
+
+if __name__ == '__main__':
+    unittest.main()

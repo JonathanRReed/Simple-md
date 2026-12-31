@@ -1,5 +1,4 @@
 """Synthetic profiles and process doubles only. No screen, real home or downloads."""
-import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,6 +35,19 @@ class Local(unittest.TestCase):
         self.assertEqual(len(set(keys)), 11*6*len(apps))
         self.assertEqual([row[2] for row in keys[::18]][:3], apps)
         self.assertFalse(any(k[-1] == 'scroll' for k in local.plan(apps, False)))
+
+    def test_summary(self):
+        data = dict(apps=['ours'], runs=[], left_out={}, missing={'small': {}, 'five': {}},
+                    skipped={'typing': {}, 'scroll': {}}, scroll=True)
+        def measure(app, kind, mode, after):
+            return dict(outcome='ok', word_ms=10, word_step_ms=5, window_ms=4, memory_mb=7, cpu_ms_in_10s=0,
+                        letters=[dict(key_ms=10, step_ms=8)]*60, still_share=.1, empty_share=0, standstill_ms=40)
+        local.collect(data, measure, lambda: None)
+        self.assertEqual(local.summarize(data)['five']['ours']['still_share']['median'], .1)
+        data['scroll'] = False
+        self.assertNotIn('still_share', local.summarize(data)['five']['ours'])
+        data['complete_through'] = 9
+        self.assertEqual(local.summarize(data), {})
 
     def test_guard(self):
         with patch.object(subprocess, 'run', return_value=Mock(returncode=1)) as call:

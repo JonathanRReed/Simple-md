@@ -61,7 +61,7 @@ def snapshot(home, app):
             files[str(path)] = ['indirect']
         else:
             visit(path, name in PRIVATE)
-    for folder in (Path('/Applications'), home/'Applications'):
+    for folder in ([Path('/Applications'), home/'Applications'] if home == Path.home() else [home/'Applications']):
         visit(folder/SOURCE[app], True)
     return files
 
@@ -71,6 +71,20 @@ def state(home):
     registrations = subprocess.check_output([REGISTER, '-dump'], text=True, errors='replace')
     plugins = subprocess.check_output(['pluginkit', '-m', '-v'], text=True, errors='replace')
     for app, ident in IDS.items():
+        # Inventory additional names, without following or cleaning them.
+        keys = (ident.lower(), Path(SOURCE[app]).stem.lower())
+        for folder in ('Caches', 'Application Support', 'Preferences', 'Preferences/ByHost', 'Logs',
+                       'Containers', 'Group Containers', 'HTTPStorages', 'WebKit', 'Saved Application State'):
+            parent = home/'Library'/folder
+            if parent.resolve() != parent:
+                continue
+            try:
+                for path in parent.iterdir():
+                    if any(k in path.name.lower() for k in keys) and str(path) not in result[app]:
+                        item = path.lstat()
+                        result[app][str(path)] = ['name', item.st_size, item.st_mtime_ns]
+            except FileNotFoundError:
+                pass
         paths = [line.split('path:', 1)[1].split(' (0x')[0].strip() for line in registrations.splitlines()
                  if line.startswith('path:') and SOURCE[app].lower() in line.lower()]
         for path in paths:
