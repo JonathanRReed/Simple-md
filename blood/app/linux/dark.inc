@@ -18,9 +18,11 @@ static gboolean dark_theme(void) {
     gboolean dark = FALSE;
     g_autofree char *name = NULL;
     g_object_get(settings, "gtk-application-prefer-dark-theme", &dark, "gtk-theme-name", &name, NULL);
-    g_autofree char *lower = name ? g_ascii_strdown(name, -1) : NULL;
     const char *forced = g_getenv("GTK_THEME");
-    return dark || (lower && g_str_has_suffix(lower, "-dark")) || (forced && g_str_has_suffix(forced, ":dark"));
+    const char *theme = forced && *forced ? forced : name;
+    g_autofree char *lower = theme ? g_ascii_strdown(theme, -1) : NULL;
+    return dark || (lower && (g_str_has_suffix(lower, "-dark") || g_str_has_suffix(lower, ":dark") ||
+                              !strcmp(lower, "highcontrastinverse")));
 }
 uint32_t sm_dark(void) {
     if (offscreen) return 0;

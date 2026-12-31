@@ -70,9 +70,11 @@ with tempfile.TemporaryDirectory() as tmp:
     app = start()
     try: follows(False, "light desktop")
     finally: stop(app)
-    app = start(GTK_THEME="Adwaita:dark")
-    try: follows(True, "dark GTK theme")
-    finally: stop(app)
+    for theme, dark in [("Adwaita:dark", True), ("Adwaita-dark", True),
+                        ("HighContrast", False), ("HighContrastInverse", True)]:
+        app = start(GTK_THEME=theme)
+        try: follows(dark, theme)
+        finally: stop(app)
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     name = dbus.service.BusName("org.freedesktop.portal.Desktop", bus)
