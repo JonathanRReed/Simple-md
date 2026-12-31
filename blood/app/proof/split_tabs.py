@@ -4,6 +4,8 @@ from drive_cases import prove
 notes = ["Coast", "Hill"]
 for layout in (92, 193):
     right = ["open {1}", f"menu {layout}", "menu 93", "focused-reader {0}"]
+    prove([("across", ["[Harbor](across-1.md)", "Harbor"], [*right, "at-right Harbor", "click",
+            "tab-count 2", "focused-reader {1}", "menu 117", "clipboard-is {1}"])])
     for tag in (184, 185):
         prove([("bulk", notes, [*right, f"menu {tag}", "split closed", "at Coast",
                                 "menu 194", "choices bulk-0.md"])])

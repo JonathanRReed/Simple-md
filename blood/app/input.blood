@@ -218,6 +218,8 @@ fn Desk.follow_link(mut d: Desk,k: u64,papers: Vec<Paper>,jobs: std.sync.Channel
         if d.panes[i].closing || (i==k && !keep) { continue }
         if d.panes[i].path==link.path || d.panes[i].path==link.checked {
             d.panes[i].anchor=link.anchor.clone()
+            // A selected tab can still have keyboard focus in its borrowed reader.
+            d.panes[i].focus_reader(false)
             return d.select_tab(i)
         }
     }
