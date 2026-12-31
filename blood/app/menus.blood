@@ -583,11 +583,14 @@ pub fn show_state(was: MenuState, now: MenuState) needs { Mac } {
     Mac.state(REDO,if now.field_history || (now.page && !now.panel && !now.locked && !now.reader) { 1 } else { 0 },0)
     if first || was.found != now.found { for t in [NEXT, PREVIOUS] { Mac.state(t, if now.found { 1 } else { 0 }, 0) } }
     let writing=now.can_write()
-    for tag in [BOLD,ITALIC,LINK,HEADING,CODE,TABLE,FORMAT_TABLE,INSERT_IMAGE,PASTE_MARKDOWN] {
+    for tag in [BOLD,ITALIC,LINK,HEADING,CODE,TABLE,INSERT_IMAGE,PASTE_MARKDOWN] {
         Mac.state(tag,if writing { 1 } else { 0 },0)
     }
     Mac.state(TASK,if now.can_toggle() { 1 } else { 0 },0)
-    for tag in ROW_ABOVE..PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
+    let table = if writing && now.table { 1u32 } else { 0u32 }
+    Mac.state(FORMAT_TABLE,table,0)
+    for tag in ROW_ABOVE..=ALIGN_NONE { Mac.state(tag,table,0) }
+    for tag in STRIKE..PLAIN_PASTE { Mac.state(tag,if writing { 1 } else { 0 },0) }
     Mac.state(PLAIN_PASTE,if writing || now.field { 1 } else { 0 },0)
     Mac.state(COMPLETE_LINK,if writing { 1 } else { 0 },0)
     Mac.state(VIM_KEYS,if now.editing { 1 } else { 0 },0)

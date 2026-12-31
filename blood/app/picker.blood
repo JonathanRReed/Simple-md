@@ -320,13 +320,6 @@ fn Desk.pick(mut d: Desk, k: u64, kind: i32, papers: Vec<Paper>, query: str = ""
             if state.can_save_as() { picker.items.push(Choice { title:"Save As…",hint:"This file",tag:SAVE_AS }) }
         }
         for r in d.office.settings.recent { picker.file(r.path,0) }
-        if state.editing && paper_of(papers,d.panes[k].id) is .Some(i) {
-            let at=d.panes[k].editor.last.head
-            let line=papers[i].content().line_span(papers[i].content().point_at(at).line)
-            papers[i].syntax().tokens(line.from,line.to) { token =>
-                if token.kind==markdown.ROW || token.kind==markdown.TABLE_LINE { state.table=true }
-            }
-        }
         picker.commands(d.office.logs != "",state)
     } else if kind == SORT_TABLE {
         let p: view Pane = d.panes[k]

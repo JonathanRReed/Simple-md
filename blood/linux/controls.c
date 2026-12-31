@@ -184,6 +184,14 @@ int main(void) {
     assert(sml_input(1,7,0,0,0,0xf701,NULL,0));
     assert(sml_input(1,7,0,0,0,13,NULL,0));
     assert(sm_take(&moved,message,sizeof message) && moved.tag==181);
+    // A file change can hide the highlighted command before Return.
+    // The keystroke still belongs to the menu, never the editor below it.
+    open_menu(c,building,0,31);
+    assert(sml_input(1,7,0,0,0,0xf701,NULL,0));
+    assert(sml_input(1,7,0,0,0,0xf701,NULL,0));
+    sm_state(181,2,0);
+    assert(sml_input(1,7,0,0,0,13,NULL,0));
+    assert(!c->menu && !g_async_queue_length(orders));
     cairo_scale(context,2,2);
     menu_bar(context,c);
     cairo_identity_matrix(context);

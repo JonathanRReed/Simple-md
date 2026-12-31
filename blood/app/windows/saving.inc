@@ -136,7 +136,6 @@ static DWORD WINAPI watch_worker(void *param) {
             if (!ReadDirectoryChangesW(w->dir_h, buf.data(), (DWORD)buf.size(), FALSE, dir_filter, nullptr, &ov, nullptr))
                 break;
             dir_armed = true;
-            if (w->config_ready) SetEvent(w->config_ready);
         }
         if (pov_ev && !parent_armed) {
             ResetEvent(pov_ev);
@@ -149,6 +148,12 @@ static DWORD WINAPI watch_worker(void *param) {
                 CloseHandle(pov_ev);
                 pov_ev = nullptr;
             }
+        }
+        if (w->config_ready) {
+            // A replacement profile won't send events to the old directory.
+            // Fall back to retries if the parent watch couldn't be armed.
+            if (!w->dir_leaf.empty() && !parent_armed) break;
+            SetEvent(w->config_ready);
         }
         if (tov_ev && !target_armed) {
             ResetEvent(tov_ev);
@@ -317,8 +322,8 @@ extern "C" int32_t sm_watch(int32_t id, const u8 *path, size_t n) {
     w->dir_h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
-    // Also watch the parent of dir so renaming the folder containing the note notifies us immediately.
-    if (id > 0 && w->dir_h != INVALID_HANDLE_VALUE) {
+    // Watch the parent for a rename of the note or config folder itself.
+    if ((id > 0 || id == -1) && w->dir_h != INVALID_HANDLE_VALUE) {
         auto psep = dir.rfind(L'\\');
         if (psep != wstring::npos && psep + 1 < dir.size()) {
             wstring grand = win_parent_dir(dir, psep);
@@ -329,6 +334,8 @@ extern "C" int32_t sm_watch(int32_t id, const u8 *path, size_t n) {
                                           nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
             }
         }
+    }
+    if (id > 0 && w->dir_h != INVALID_HANDLE_VALUE) {
         // If full is a symlink/junction target in another directory, watch the target folder too.
         wstring target_full;
         HANDLE th = CreateFileW(full.c_str(), FILE_READ_ATTRIBUTES,

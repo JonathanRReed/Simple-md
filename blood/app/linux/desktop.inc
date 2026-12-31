@@ -487,7 +487,13 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
         if (kind == 7 || kind == 4) sml_refresh(host);
         return 1;
     }
-    if (c->menu && c->scroll + c->rows > menu_rows(c->menu)) c->menu = NULL;
+    if (c->menu && c->scroll + c->rows > menu_rows(c->menu)) {
+        // The rows changed while this menu owned the keyboard and pointer.
+        // Don't dispatch the pending click or key to the note underneath.
+        c->menu = NULL;
+        sml_refresh(host);
+        return 1;
+    }
     if (c->menu) {
         int row = -1;
         if (x >= c->left && x < c->left + 310) {

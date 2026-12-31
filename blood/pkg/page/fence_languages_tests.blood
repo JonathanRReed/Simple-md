@@ -39,7 +39,8 @@ test "Source colors each fence alias in both appearances" {
                 defer tree.close()
                 for dark in [false,true] {
                     let theme=Theme.make(dark,1.0)
-                    let runs=source_runs(tree,doc.text(),theme,doc.text().line_span(1),0,mut rules)
+                    let table=false
+                    let runs=source_runs(tree,doc.text(),theme,doc.text().line_span(1),0,mut rules,mut table)
                     let colored=false
                     for run in runs { if run.rgba!=solid(theme.ink,255) { colored=true } }
                     if !colored { std.sys.Stdio.eprintln("No color for $name"); failed=true }
@@ -64,7 +65,8 @@ test "F sharp aliases distinguish bindings, strings and line comments" {
             for dark in [false,true] {
                 let theme=Theme.make(dark,1.0)
                 let span=doc.text().line_span(1)
-                let runs=source_runs(tree,doc.text(),theme,span,0,mut rules)
+                let table=false
+                let runs=source_runs(tree,doc.text(),theme,span,0,mut rules,mut table)
                 assert runs[0].to==3 && runs[0].rgba==solid(theme.keyword,255)
                 let string=false
                 let comment=false

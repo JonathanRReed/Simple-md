@@ -115,7 +115,7 @@ fn Pane.layout_source(mut p: Pane, now: text.Content, tree: markdown.Tree, sel: 
     let height = p.room() - 24.0
     if sel.anchor != sel.head { p.editor.source.reveal_selection(now,sel) }
     let margin: f32=if p.editor.search && p.editor.reveal && sel.anchor!=sel.head { 64.0 } else { 0.0 }
-    p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal,margin)
+    p.editor.source.layout(tree, now, p.theme, p.source_width(), height, sel.head, p.editor.reveal,margin,.Some(std.num.min(sel.anchor,sel.head)))
     p.editor.reveal = false
     p.editor.last = sel
     let old = std.mem.take(mut c.rows)

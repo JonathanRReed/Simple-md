@@ -25,6 +25,10 @@ class Portal(dbus.service.Object):
     @dbus.service.method(SETTINGS, in_signature="ss", out_signature="v")
     def Read(self, group, key):
         assert (group, key) == LOOK
+        if self.look is None:
+            # A new choice reaches the app before the old read completes.
+            self.SettingChanged(*LOOK, dbus.UInt32(1, variant_level=1))
+            return dbus.UInt32(2, variant_level=1)
         return dbus.UInt32(self.look, variant_level=1)
 
     @dbus.service.signal(SETTINGS, signature="ssv")
@@ -66,9 +70,11 @@ with tempfile.TemporaryDirectory() as tmp:
     app = start()
     try: follows(False, "light desktop")
     finally: stop(app)
-    app = start(GTK_THEME="Adwaita:dark")
-    try: follows(True, "dark GTK theme")
-    finally: stop(app)
+    for theme, dark in [("Adwaita:dark", True), ("Adwaita-dark", True),
+                        ("HighContrast", False), ("HighContrastInverse", True)]:
+        app = start(GTK_THEME=theme)
+        try: follows(dark, theme)
+        finally: stop(app)
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     name = dbus.service.BusName("org.freedesktop.portal.Desktop", bus)
@@ -79,4 +85,33 @@ with tempfile.TemporaryDirectory() as tmp:
         for portal.look in (2, 1):
             portal.SettingChanged(*LOOK, dbus.UInt32(portal.look, variant_level=1))
             follows(portal.look == 1, "changed to "+("dark" if portal.look == 1 else "light"))
+    finally: stop(app)
+
+    # Keep the GNOME settings in the disposable profile. The portal can
+    # decline to choose, or send an unusable value.
+    gnome = dict(GSETTINGS_BACKEND="keyfile", XDG_CONFIG_HOME=tmp)
+    def prefer(value):
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", value],
+                       env={**os.environ, **gnome}, check=True)
+
+    if "org.gnome.desktop.interface" in subprocess.check_output(["gsettings", "list-schemas"], text=True).splitlines():
+        prefer("prefer-light")
+        portal.look = 0
+        app = start(**gnome)
+        try:
+            follows(False, "GNOME light")
+            prefer("prefer-dark")
+            follows(True, "GNOME changed while the portal has no preference")
+            for value, want in [(2, False), (0, True), (2, False), (99, False), (1, True)]:
+                portal.SettingChanged(*LOOK, dbus.UInt32(value, variant_level=1))
+                time.sleep(.2)
+                follows(want, f"portal value {value} on dark GNOME")
+        finally: stop(app)
+
+    portal.look = None
+    app = start()
+    try:
+        follows(True, "new choice before the initial answer")
+        time.sleep(.3)
+        assert dark_page(), "late read replaced the new choice"
     finally: stop(app)
