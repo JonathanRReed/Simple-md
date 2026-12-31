@@ -1770,6 +1770,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
         let i=paper_of(papers,p.reader_id()) ?? { return }
         return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
     }
+    if std.os.target_os()!=1u8 && p.editor.client!=0 && (tag==TOP || tag==BOTTOM) {
+        p.editor.commands.push(tag)
+        return
+    }
     if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT && tag != INFO) || (p.editor.client != 0 && (tag == FIND_SELECTED || tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)
         return

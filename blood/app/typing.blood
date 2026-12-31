@@ -136,6 +136,9 @@ fn Pane.edit_command(mut p: Pane, mut s: session.Session, mut o: Office, tag: i3
     if p.preview_pick && p.editor.split && a<b && (tag==COPY_SOURCE || tag==COPY_HTML || tag==COPY_RICH) {
         return p.copy_reader(mut o,s.tree(),s.text(),tag)
     }
+    if tag==TOP || tag==BOTTOM {
+        return p.press_key(mut s,if tag==TOP { 0xF700 } else { 0xF701 },1,now)
+    }
     if tag==FIND_SELECTED {
         if a<b && (b-a>196608 || Mac.find_write(source_string(s.text(),a,b))==0) { p.tell("Could not copy the selection to Find.") }
         return
