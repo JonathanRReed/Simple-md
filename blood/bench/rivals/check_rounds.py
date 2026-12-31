@@ -72,7 +72,7 @@ class Plan(unittest.TestCase):
 
     def test_time_limit_keeps_complete_notes(self):
         with patch.object(rounds.time, 'time', side_effect=[1]*329 + [2]):
-            a = simulate(1, deadline=2)
+            a = simulate(4, deadline=2)  # Our last MDX launch comes last in this rotation.
         self.assertEqual(len(a['runs']), 329)
         result = report.combine([a, simulate(2)])
         self.assertEqual(report.table(result).count('time limit'), 1)
