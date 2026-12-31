@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import lib
 import prepare
+import rounds
 
 
 class Inputs(unittest.TestCase):
@@ -26,9 +28,9 @@ class Inputs(unittest.TestCase):
                     prepare.verify(archive, expected)
 
     def test_prepare_failure(self):
-        for error in [prepare.ArchiveError("Checksum mismatch"), subprocess.CalledProcessError(1, ["7zz"]),
+        for error in [prepare.ArchiveError("Checksum mismatch"), subprocess.CalledProcessError(1, ["ditto"]),
                       subprocess.TimeoutExpired(["curl"], 180), FileNotFoundError()]:
-            with patch.object(prepare, "prepare", side_effect=[{}, error, {}, {}]) as attempt:
+            with patch.object(prepare, "prepare", side_effect=[{}, error, {}, {}, {}]) as attempt:
                 apps = prepare.prepare_all()
             self.assertEqual(attempt.call_count, len(lib.APPS))
             self.assertIn("error", apps["markedit"])
@@ -38,10 +40,89 @@ class Inputs(unittest.TestCase):
             self.assertNotIn("sha256", apps["markedit"])
             self.assertEqual(apps["vscode"], {})
 
+    def test_release(self):
+        version, url, digest = prepare.SOURCES['release']
+        self.assertEqual(version, '0.5.0')
+        self.assertTrue(url.endswith('/v0.5.0/SimpleMD-0.5.0-mac-arm64.dmg'))
+        self.assertEqual(digest, '879be3601a27fc1e10abe5b250f0587067e4998899ccbd6c4aee741fdca1f8aa')
+
+    def test_image(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(prepare, 'require_runner'), \
+                patch.object(subprocess, 'run') as run:
+            root = Path(d)
+            archive, app = root/'test.dmg', root/'Test.app'
+            mount = root/'volume'
+            (mount/app.name).mkdir(parents=True)
+            for licensed in (True, False):
+                run.reset_mock()
+                run.return_value.stdout = plistlib.dumps({'Properties': {'Software License Agreement': licensed}})
+                if licensed:
+                    with self.assertRaisesRegex(prepare.ArchiveError, 'licence'):
+                        prepare.copy_image(archive, app)
+                    self.assertEqual(run.call_count, 1)
+                    continue
+                prepare.copy_image(archive, app)
+                commands = [c.args[0] for c in run.call_args_list]
+                self.assertEqual(commands[1][:5], ['hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen'])
+                self.assertEqual(run.call_args_list[1].kwargs['stdin'], subprocess.DEVNULL)
+                self.assertEqual(commands[2], ['ditto', mount/app.name, app])
+                self.assertEqual(commands[3], ['hdiutil', 'detach', mount])
+                run.side_effect = [run.return_value, None, OSError(), None]
+                with self.assertRaises(OSError):
+                    prepare.copy_image(archive, app)
+                self.assertEqual(run.call_args.args[0], commands[3])
+
+    def test_strict_verification(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(lib, 'RUN', d), patch.object(prepare, 'RUN', d), \
+                patch.object(subprocess, 'run') as run, patch.object(prepare, 'copy_image') as copy:
+            for app in ('obsidian', 'release'):
+                with self.subTest(app=app):
+                    with patch.object(prepare, 'verify', side_effect=prepare.ArchiveError('checksum')):
+                        with self.assertRaisesRegex(prepare.ArchiveError, 'checksum'):
+                            prepare.prepare(app)
+                    copy.assert_not_called()
+                    Path(d, app).rmdir()
+                    run.side_effect = [None, subprocess.CalledProcessError(1, ['codesign'])]
+                    with patch.object(prepare, 'verify', return_value='digest') as verify:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            prepare.prepare(app)
+                        verify.assert_called_once_with(Path(d, app+'.dmg'), prepare.SOURCES[app][2])
+                    copy.assert_called_once_with(Path(d, app+'.dmg'), Path(lib.bundle(app)))
+                    self.assertEqual(run.call_args.args[0],
+                                     ['codesign', '--verify', '--deep', '--strict', Path(lib.bundle(app))])
+                    run.side_effect = None
+                    copy.reset_mock()
+
+    def test_launch_commands(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(lib, 'RUN', d), patch.object(rounds, 'RUN', d), \
+                patch.object(subprocess, 'Popen') as popen:
+            popen.return_value.communicate.return_value = ('{"outcome":"ok"}', None)
+            popen.return_value.returncode = 0
+            for app in lib.APPS:
+                for mode in ('word', 'memory', 'typing'):
+                    rounds.launch(app, 'five', mode, 0, 'picture', 'stand-in')
+                    args = popen.call_args.args[0]
+                    self.assertEqual('--document' in args, app == 'markedit')
+                    self.assertEqual('--typing' in args, mode == 'typing')
+                    self.assertEqual('--edit' in args, mode == 'typing' and app in ('release', 'ours'))
+                    self.assertEqual('--memory' in args, mode == 'memory')
+                    self.assertEqual('--last' in args, mode == 'word')
+                    if mode == 'word':
+                        self.assertEqual(args[args.index('--last')+1], f'{d}/pictures/{app}-five.png')
+                        self.assertEqual(args[args.index('--capture')+1], '25000')
+                    if app == 'markedit':
+                        self.assertEqual(args[args.index('--')+2], lib.note(app, 'five'))
+            popen.reset_mock()
+            row = rounds.launch('ours', 'five', 'typing', 0, 'accessibility', '')
+            self.assertEqual(row['outcome'], 'typing needs pictures')
+            popen.assert_not_called()
+
     def test_same_notes(self):
         texts = lib.notes()
         self.assertEqual(len(texts['five'].encode()), 5_000_000)
         self.assertIn('<Card', texts['mdx'])
+        self.assertEqual(texts['five'].count('Meadow'), 1)
+        self.assertEqual(texts['five'][2499992:2500002], '\n\nMeadow\n\n')
         with tempfile.TemporaryDirectory() as d, patch.object(lib, "RUN", d):
             for app in lib.APPS:
                 for kind, body in texts.items():
@@ -56,6 +137,17 @@ class Inputs(unittest.TestCase):
                         if app == 'vscode':
                             settings = Path(d, app, 'profile/d/User/settings.json')
                             self.assertNotEqual(json.loads(settings.read_text()).get('editor.accessibilitySupport'), 'off')
+                            self.assertIn('*.md', json.loads(settings.read_text())['workbench.editorAssociations'])
+                            lib.command(app, kind, typing=True)
+                            self.assertEqual(json.loads(settings.read_text())['workbench.editorAssociations'], {})
+                        if app == 'obsidian':
+                            settings = path.parent/'.obsidian/workspace.json'
+                            self.assertIn('"mode": "preview"', settings.read_text())
+                            lib.command(app, kind, typing=True)
+                            self.assertIn('"mode": "source"', settings.read_text())
+                        if app in ('ours', 'release'):
+                            config, = Path(lib.home(app), '.config').glob('*/config')
+                            self.assertIn('auto-update = false', config.read_text())
                     self.assertFalse(path.exists())
 
 

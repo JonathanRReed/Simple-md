@@ -2,31 +2,49 @@
 
 Once the workflow is on `blood`, change just `blood/bench/rivals/RUN` on that branch and push it. Create the file the first time. A UTC timestamp on one line is enough. The Mac jobs skip mixed pushes, empty files and files over 128 bytes.
 
-The Macs run in parallel. With all four apps, each Mac spends 88 minutes on 132 picture runs of 22 seconds each and 132 memory runs with 18 seconds of waiting each. Allow time for the build, launches and text recognition too. After 170 minutes, the Mac finishes the current launch and uploads its results before the 180-minute job limit.
+The two GitHub Macs run in parallel. Each rotates the start order and makes one warm-up and ten counted rounds. With all five apps that comes to 165 launches for the first word, 165 for memory and 55 for typing on each Mac. Each Mac saves the data after every launch. It stops starting apps after 170 minutes to leave time for the last launch and uploads within the three-hour job. Incomplete sets get no estimate.
 
-Download the `measurements` artifact for `table.txt` and `results.json`. The JSON includes the source commit, machine details, versions, archive checksums, note checksums, start order, load and individual samples. Each Mac's input to the table stays available for one day. If the Macs use different reading methods, the JSON explains why there's no table.
+Download `measurements` for `table.txt` and `results.json`. The JSON includes the commit, machine details, versions, checksums, start order, load and individual samples. For one day you can also get each Mac's raw file and its `pictures-1` or `pictures-2` artifact. Each PNG shows only the measured window, up to 800 pixels wide. The last capture for an app and note replaces the previous one even if the word never appeared.
 
-## What runs
+## What opens
 
-Each Mac checks that 7zz lists DMG, HFS and APFS support before it builds SimpleMD Blood at the pushed commit. It checks the publishers' SHA-256 values before unpacking MarkEdit 1.38.0, Obsidian 1.16.2 and VS Code 1.151.1. It verifies the app signatures and runs the original executables. The size columns count archive bytes and the total bytes in regular files inside each bundle. For SimpleMD Blood the archive is a ZIP of that job's build. For Typora we list only the size the publisher reports for its [1.14.18 Mac download](https://downloads.typora.io/mac/Typora-1.14.18.dmg).
+Each Mac builds SimpleMD Blood at the pushed commit. The job checks the publishers' SHA-256 values before unpacking downloads, including [the Mac checksum for SimpleMD 0.5.0](https://github.com/JonathanRReed/Simple-md/releases/download/v0.5.0/SHA256SUMS-mac-arm64). It mounts disk images read-only on the hosted Mac, copies the bundles with `ditto` and detaches the images. It skips images that ask for a licence and requires strict signature verification of every app and its nested code.
 
-Every launch gets a new home and profile. The Mac keeps its file caches between launches. SimpleMD Blood opens a local note. MarkEdit opens the source. Obsidian opens a vault and restores its workspace in reading view. VS Code starts its workbench with Markdown preview selected and updates, telemetry, AI and welcome pages off. Obsidian and VS Code get the MDX text under a `.md` name. The note bytes match across apps.
+Each launch gets a fresh note and profile directory. File caches stay warm between launches. Where the app provides a setting, the job turns off update checks and skips welcome pages. Timing starts just before the launch request. The job records the first uncovered window at least 200 by 100 points across, then the first picture where Vision can read "Sunflower" near the top of the note.
 
-## What counts
+| App | What the first word shows |
+| --- | --- |
+| SimpleMD Blood | The reading view of a local note. |
+| SimpleMD 0.5.0 | The reading view of the same note in Electron. |
+| MarkEdit 1.38.0 | The Markdown source. Launch Services sends the sandboxed editor the file URL as it would on a double click. The time includes that handoff. |
+| Obsidian 1.16.2 | The reading view inside a vault with a saved workspace. |
+| VS Code 1.151.1 | The Markdown preview inside the workbench. Telemetry, AI and the startup editor are off. |
 
-Each Mac rotates the start order and runs a warm-up and ten rounds for each note and measurement. The notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX.
+The three notes contain 1,450 bytes of Markdown, 5,000,000 bytes of Markdown and 100,000 bytes of MDX. Obsidian and VS Code get the MDX text under a `.md` name. The bytes match across apps. The first word can appear while the rest of the note is still loading.
 
-Window time starts just before process launch and ends at the first uncovered window at least 200 by 100 points across. For the next 22 seconds the job asks for up to 60 pictures a second of that window. It records when each picture arrives and keeps compressed grayscale copies in memory. Each picture fits within 1,440 by 960 pixels. The job skips the app if a run would store more than 1,600 pictures or 128 MiB of compressed data.
+The size columns count archive bytes and bytes in regular files inside each bundle. SimpleMD Blood uses a ZIP of that job's build. For Typora we list only the size the publisher reports for its [1.14.18 Mac download](https://downloads.typora.io/mac/Typora-1.14.18.dmg).
 
-Once capture stops, Vision checks the last picture for "Sunflower" and halves the search interval until it finds the first picture with that word. This assumes the word stays visible. A separate picture checks that the note stayed open. The first word alone can't tell us when the whole preview finishes.
+## Pictures and memory
 
-The table shows the gap between that first readable picture and the one before it as `Word step ms`. If the first picture already shows the word, the gap starts when the window appeared. We aim for gaps under 50 ms, though the Mac may send fewer pictures when the window hasn't changed. The table gives the median and range of the actual gaps. Each run has its own `word_step_ms` in the JSON.
+The job asks for 60 pictures a second of one window. It records arrival times and keeps compressed grayscale copies up to 1,440 by 960 pixels. Identical consecutive pictures share storage and keep their own times. The limits are 1,600 pictures and 128 MiB of compressed data per run.
 
-If screen capture is unavailable, the job checks when the app exposes the word through accessibility. That can happen before or after the text appears. The step then measures the time since the previous check started. Both Macs must use the same method.
+The warm-up allows 25 seconds after the window appears. The first counted round uses the warm-up word time to set the capture length. Later rounds use the longest counted word time so far for that app and note. Each capture lasts 1.6 times that time plus 2.5 seconds, with a minimum of 5 and a maximum of 25 seconds.
 
-Memory runs never ask for accessibility. The job waits for the window to appear and for the longest first word time so far for that app and note to pass. It then waits eight more seconds. The measurement adds up the physical footprint in MiB of the app, its children and helpers macOS assigns to it. Over the next ten seconds it samples their processor time every half second. Short-lived helpers can exit between samples. If pictures are available, the job checks for the word after it finishes measuring CPU time.
+After capture, Vision checks the last picture, then halves the search interval until it finds the first picture with the word. This assumes the word stays visible. A separate picture verifies that the note stayed open. The word step measures the gap since the preceding picture, or since the window appeared for the first picture. If the Mac can't capture pictures, the job times when the app exposes the word through accessibility. This can happen before or after it appears. Both Macs must use the same method for the table.
 
-The tool clicks nothing. The job skips an app if its download or verification fails, a measurement times out or the app asks a question. That includes sign-in and licence prompts. If a note never opens or the word stays unreadable, the table gives the reason for that note. Each Mac reports its own median and range for each complete set of rounds. The last rows subtract SimpleMD Blood's numbers on each Mac and show a difference only when both have the same sign.
+Memory runs never use accessibility. The job waits for the window and for that round's first word time to pass, then waits three more seconds. It adds up the physical footprint in MiB of the app, its children and helpers macOS assigns to it. It samples their CPU time every half second for ten seconds. Short-lived helpers can exit between samples. If pictures are available, the job checks for the word after the CPU measurement.
+
+## Typing
+
+A separate launch opens the 5 MB note for each round. Both SimpleMD versions switch to Source. MarkEdit, Obsidian and VS Code open the source editor directly. Once the heading is visible, the job uses Find and checks that the selected line reads "Meadow". Its last letter ends at byte 2,500,000. Vision locates that line before typing begins.
+
+The job posts 60 lowercase x keys to the app, one at a time. Each timer starts at key down and ends when the first picture arrives with a change on that line or its continuation. The job ignores a blinking caret and waits for 80 ms of quiet between letters. It checks the finished text at the same byte offset. Other changes in the same strip can affect the timing.
+
+The table gives the median and 95th percentile of the 600 counted key times on each Mac beside the same figures for the gaps between pictures. Brackets give the range of the ten individual round estimates. If the Mac can't post keys, the location or text check fails, or the 95th percentile of picture gaps exceeds 50 ms, the timing stays blank with a reason. The raw samples stay in the JSON.
+
+## Reading the table
+
+The job never clicks or answers a question. A sign-in, licence or other prompt excludes the app. Each Mac reports its own median and range for completed runs. Ratios divide the app's value by SimpleMD Blood's value on the same Mac. The table says "agree" only when the two ranges are separate on each Mac and point the same way on both. Sizes use one observation per Mac. Missing measurements and zero denominators have no ratio. Picture gaps describe the Mac's sampling rate and have no app ratio.
 
 ## Warm-up
 
@@ -36,8 +54,8 @@ In the first run, SimpleMD Blood took longer in round one to show both the windo
 
 VS Code took longer to show its window in round one on all three notes on both Macs. Its first word took longer on the 5 MB and MDX notes. The Macs differed on the small note. Neither Mac could unpack MarkEdit or Obsidian in that run. We keep all ten counted rounds.
 
-The original reader sometimes went seconds between pictures. Its longest recorded wait between the window and the word was 21,084 ms, so we chose 22 seconds of pictures for every app.
+In the second run, MarkEdit had one uncovered window on each note on both Macs. Each recorded over 1,100 pictures per note, but the word never registered. The JSON kept only the counts. We couldn't tell whether the note opened. Obsidian failed signature verification after extraction, before launch.
 
 ## Local checks
 
-From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks the picture times and search without opening a window. The app launches and downloads require a GitHub-hosted Mac.
+From this folder, run `python3 -B check.py`, `python3 -B check_rounds.py` and `python3 -B check_paths.py` with PyYAML available. On a Mac, `../../tools/light ./check-native` draws the stand-in text in memory and checks picture times, the search, thumbnails and typing changes without opening a window. The app launches and downloads require a GitHub-hosted Mac.

@@ -64,7 +64,12 @@ static void checkPictures(NSString *body) {
         assert(start <= p.frames[i].stamp && p.frames[i].stamp <= now());
     }
     assert(!p.failure && p.frames.count == 32 && !p.reads && p.bytes < MaxBytes);
+    lastPath = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     double found = firstWord(p, t0);
+    NSBitmapImageRep *saved = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:lastPath]];
+    assert(saved.pixelsWide == 800 && saved.pixelsHigh == 450);
+    assert([NSFileManager.defaultManager removeItemAtPath:lastPath error:nil]);
+    lastPath = nil;
     assert(found == p.frames[13].stamp && p.reads <= 6);
     assert([out[@"word_ms"] doubleValue] == round(found - t0));
     assert([out[@"word_step_ms"] doubleValue] == round(found - p.frames[12].stamp));
@@ -92,6 +97,70 @@ static void checkPictures(NSString *body) {
     CFRelease(idle);
 }
 
+static void checkTyping(NSString *body) {
+    NSMutableString *note = [body mutableCopy];
+    assert(!typedMiddle(note));
+    NSString *keys = [@"" stringByPaddingToLength:60 withString:@"x" startingAtIndex:0];
+    [note insertString:keys atIndex:2500000];
+    assert(typedMiddle(note));
+    [note deleteCharactersInRange:NSMakeRange(2500000, 1)];
+    assert(!typedMiddle(note));
+    [note insertString:@"x" atIndex:2499999];
+    assert(!typedMiddle(note));
+
+    LetterPictures *pictures = [LetterPictures new];
+    CMSampleBufferRef a = sample(@"Meadow", SCFrameStatusComplete);
+    CMSampleBufferRef b = sample(@"Meadowx", SCFrameStatusComplete);
+    CMSampleBufferRef idle = sample(@"Meadowx", SCFrameStatusIdle);
+    Pictures *reference = [Pictures new];
+    [reference save:a];
+    CGImageRef image = [reference copyFrame:0];
+    CGRect line;
+    assert(locate(image, &line));
+    CGImageRelease(image);
+    pictures.line = line;
+    [pictures save:a];
+    pictures.before = pictures.latest;
+    pictures.posted = now();
+    [pictures save:idle];
+    [pictures save:a];
+    assert(!pictures.samples.count);
+    [pictures save:b];
+    assert(pictures.samples.count == 1 && !pictures.failure);
+    [pictures save:b];
+    assert(pictures.samples.count == 1);
+    pictures.line = CGRectMake(.05, .2, .1, .06); // The text above the strip cannot count.
+    [pictures save:a];
+    pictures.before = pictures.latest;
+    pictures.posted = now();
+    [pictures save:b];
+    assert(pictures.samples.count == 1);
+    CFRelease(a);
+    CFRelease(b);
+    CFRelease(idle);
+
+    uint8_t ink[96] = {0};
+    NSData *blank = [NSData dataWithBytes:ink length:sizeof ink];
+    for (int i = 0; i < 8; i++) memset(ink + i*12, 255, 2);
+    NSData *caret = [NSData dataWithBytes:ink length:sizeof ink];
+    assert(!changed(blank, caret, 12));
+    memset(ink + 12, 255, 6);
+    memset(ink + 24, 255, 6);
+    NSData *letter = [NSData dataWithBytes:ink length:sizeof ink];
+    pictures = [LetterPictures new];
+    for (int i = 0; i < 60; i++) {
+        double start = 200*i + 40;
+        [pictures accept:blank width:12 at:start-10];
+        pictures.before = pictures.latest;
+        pictures.posted = start;
+        [pictures accept:caret width:12 at:start+5];
+        [pictures accept:letter width:12 at:start+27];
+        assert(pictures.samples.count == i+1);
+        assert([pictures.samples[i][@"key_ms"] doubleValue] == 27);
+        assert([pictures.samples[i][@"step_ms"] doubleValue] == 22);
+    }
+}
+
 int main(int argc, char **argv) { @autoreleasepool {
     assert(!question(@"Sunflower by the water"));
     assert(question(@"Sign in"));
@@ -115,6 +184,13 @@ int main(int argc, char **argv) { @autoreleasepool {
         assert(question(standinText(@"dialog", body)));
         assert(!question(body));
     }
+    char *args[] = {"app", "note.md", "-ApplePersistenceIgnoreState", "YES", NULL};
+    char *env[] = {"HOME=/test=h", NULL};
+    NSWorkspaceOpenConfiguration *config = configuration(args, env);
+    assert(config.createsNewApplicationInstance && !config.addsToRecentItems && !config.promptsUserIfNeeded);
+    assert(config.arguments.count == 2 && [config.arguments[0] isEqual:@"-ApplePersistenceIgnoreState"]);
+    assert([config.environment[@"HOME"] isEqual:@"/test=h"]);
     checkPictures(contents(argv[1]));
+    checkTyping(contents(argv[2]));
     puts("Stand-in checks passed");
 } }

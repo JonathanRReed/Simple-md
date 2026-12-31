@@ -1,11 +1,12 @@
 // measure: starts one app with one note, measures it, closes it by its process id. One line of JSON on stdout.
-//   measure [--memory] [--picture] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
-// Without --memory: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
-// With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 8 s after the window (or after --after).
+//   measure [--memory | --typing [--edit]] [--document] [--picture] [--last PNG] [--capture MS] [--after MS] [--limit S] [--front] [--no-recents] [--word W] [--pids FILE] [--log FILE] [--env K=V]... -- PROGRAM ARGS...
+// By default: time until the app's window is on the screen, and until WORD can be read in it by OCR or accessibility.
+// With --memory: never uses accessibility. Footprint and CPU of the app and its helpers, 3 s after the window (or after --after).
+// --document: open the URL through Launch Services. --typing: time keys in a separate source editor run.
 // --front: this program takes the front first and hands it to the app, as a start from the Dock would.
 // --no-recents: the app cannot reach macOS's list of recent documents. AppKit adds a note there even with a limit of 0.
 //   Only for apps without a sandbox of their own inside: Chromium's helpers do not start in one.
-// The runner selects one reader for every app. Only stand-in tests simulate keyboard input.
+// The runner selects one reader for every app. Only typing runs post keys.
 #import <Cocoa/Cocoa.h>
 #import <Vision/Vision.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -17,6 +18,8 @@
 #include <sys/wait.h>
 
 static pid_t app;
+static NSRunningApplication *opened;
+static NSString *lastPath;
 static double t0;
 static NSMutableDictionary *out;
 static NSString *word = @"Sunflower";
@@ -95,9 +98,16 @@ static NSArray *names(NSSet *pids) {
 static void closeApp(void) {
     if (app <= 0) return;
     NSSet *pids = family(); int status;
-    kill(app, SIGTERM);
-    for (int i = 0; i < 150 && !waitpid(app, &status, WNOHANG); i++) usleep(20000);
-    if (!waitpid(app, &status, WNOHANG)) { kill(app, SIGKILL); waitpid(app, &status, 0); }
+    if (opened) {
+        // Launch Services owns this process. It isn't a child we can waitpid().
+        [opened forceTerminate];
+        for (int i = 0; i < 150 && !opened.terminated; i++)
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    } else {
+        kill(app, SIGTERM);
+        for (int i = 0; i < 150 && !waitpid(app, &status, WNOHANG); i++) usleep(20000);
+        if (!waitpid(app, &status, WNOHANG)) { kill(app, SIGKILL); waitpid(app, &status, 0); }
+    }
     usleep(200000);
     // Helpers normally leave with the app. A number can be reused, so look at the program's path again.
     NSString *root = [out[@"program"] componentsSeparatedByString:@"/Contents/"][0];
@@ -119,7 +129,8 @@ static void tell(int s) { told = 1; }
 static void check(void) {
     int status;
     if (told || getppid() == 1) finish(@"input", @"asked to stop");
-    if (waitpid(app, &status, WNOHANG) == app) { app = 0; finish(@"died", [NSString stringWithFormat:@"status %d", status]); }
+    if (opened && kill(app, 0) && errno == ESRCH) { app = 0; finish(@"died", @"document app closed"); }
+    if (!opened && waitpid(app, &status, WNOHANG) == app) { app = 0; finish(@"died", [NSString stringWithFormat:@"status %d", status]); }
 #ifdef IDLE_FILE
     if (idle() < now() - t0) finish(@"input", @"keyboard or mouse");
 #endif
@@ -151,6 +162,54 @@ static int windows(BOOL *covered) {
 }
 static void systemPrompt(void) {
     for (id w in prompts()) if (![known containsObject:w]) finish(@"dialog", @"a question from macOS itself");
+}
+
+// Give a sandboxed document app the URL and its access grant in the same open event.
+static NSWorkspaceOpenConfiguration *configuration(char **argv, char **env) {
+    NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration];
+    config.createsNewApplicationInstance = YES;
+    config.addsToRecentItems = NO;
+    config.promptsUserIfNeeded = NO;
+    NSMutableArray *args = [NSMutableArray new];
+    for (char **p = argv + 2; *p; p++) [args addObject:@(*p)];
+    config.arguments = args;
+    NSMutableDictionary *vars = [NSMutableDictionary new];
+    for (char **p = env; *p; p++) {
+        NSString *pair = @(*p);
+        NSRange split = [pair rangeOfString:@"="];
+        if (split.location == NSNotFound) finish(@"bad environment", nil);
+        vars[[pair substringToIndex:split.location]] = [pair substringFromIndex:NSMaxRange(split)];
+    }
+    config.environment = vars;
+    return config;
+}
+static void openDocument(char **argv, char **env) {
+    NSURL *file = [NSURL fileURLWithPath:@(argv[1])];
+    NSURL *exe = [NSURL fileURLWithPath:@(argv[0])].URLByResolvingSymlinksInPath;
+    NSURL *bundle = exe.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent;
+    NSWorkspaceOpenConfiguration *config = configuration(argv, env);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    __block NSRunningApplication *received;
+    t0 = now();
+    [workspace openURLs:@[file] withApplicationAtURL:bundle configuration:config
+        completionHandler:^(NSRunningApplication *running, NSError *error) {
+        received = running;
+        dispatch_semaphore_signal(done);
+    }];
+    // The callback can come after the first window. Observe the process from the start.
+    while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW)) {
+        for (NSRunningApplication *r in workspace.runningApplications)
+            if ([r.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path]) { opened = r; break; }
+        if (opened) break;
+        if (told || now() - t0 > 30000) finish(@"document launch timed out", nil);
+        systemPrompt();
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+    }
+    if (!opened) opened = received;
+    if (opened.processIdentifier <= 0 || ![opened.executableURL.URLByResolvingSymlinksInPath.path isEqual:exe.path])
+        finish(@"document launch failed", nil);
+    app = opened.processIdentifier;
 }
 
 // ---- reading the window's text by accessibility
@@ -198,9 +257,10 @@ static BOOL readable(AXUIElementRef ax) {
     return found;
 }
 
-static BOOL recognize(CGImageRef frame) {
+static BOOL locate(CGImageRef frame, CGRect *middle) {
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
     request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    request.minimumTextHeight = .008;  // Small source text can be shorter than a heading.
     request.recognitionLanguages = @[@"en-US"];
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:frame options:@{}];
     if (![handler performRequests:@[request] error:nil]) finish(@"recognition failed", nil);
@@ -208,10 +268,17 @@ static BOOL recognize(CGImageRef frame) {
     for (VNRecognizedTextObservation *line in request.results) {
         NSString *text = [line topCandidates:1].firstObject.string;
         if (question(text)) finish(@"dialog", @"sign-in, licence or question");
-        if (hasWord(text)) found = YES;
+        if (middle) {
+            if ([text localizedCaseInsensitiveContainsString:@"Meadow"]) {
+                *middle = line.boundingBox;
+                found = YES;
+            }
+        } else if (hasWord(text)) found = YES;
     }
     return found;
 }
+
+static BOOL recognize(CGImageRef frame) { return locate(frame, NULL); }
 
 #include "pictures.inc"
 
@@ -231,7 +298,7 @@ static SCWindow *appWindow(void) {
     return window;
 }
 
-static double recordWord(SCWindow *window, double seen, double end) {
+static SCStream *startStream(SCWindow *window, Pictures *pictures, dispatch_queue_t queue) {
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *config = [SCStreamConfiguration new];
     CGSize size = window.frame.size;
@@ -243,12 +310,27 @@ static double recordWord(SCWindow *window, double seen, double end) {
     config.showsCursor = NO;
     config.ignoreShadowsSingleWindow = YES;
     config.shouldBeOpaque = YES;
-    Pictures *pictures = [Pictures new];
-    dispatch_queue_t queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
     SCStream *stream = [[SCStream alloc] initWithFilter:filter configuration:config delegate:pictures];
     if (![stream addStreamOutput:pictures type:SCStreamOutputTypeScreen sampleHandlerQueue:queue error:nil])
         finish(@"capture failed", nil);
     [stream startCaptureWithCompletionHandler:^(NSError *error) { if (error) pictures.failure = @"capture failed"; }];
+    return stream;
+}
+static void stopStream(SCStream *stream, Pictures *pictures, dispatch_queue_t queue) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [stream stopCaptureWithCompletionHandler:^(NSError *error) {
+        if (error) pictures.failure = @"capture failed";
+        dispatch_semaphore_signal(done);
+    }];
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
+        finish(@"capture timeout", nil);
+    dispatch_sync(queue, ^{});  // Drain callbacks before reading the pictures.
+}
+
+static double recordWord(SCWindow *window, double seen, double end) {
+    Pictures *pictures = [Pictures new];
+    dispatch_queue_t queue = dispatch_queue_create("pictures", DISPATCH_QUEUE_SERIAL);
+    SCStream *stream = startStream(window, pictures, queue);
     while (now() < end && !pictures.failure) { @autoreleasepool {
         check();
         systemPrompt();
@@ -259,19 +341,12 @@ static double recordWord(SCWindow *window, double seen, double end) {
         if (covered) finish(@"covered window", nil);
         usleep(50000);
     } }
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [stream stopCaptureWithCompletionHandler:^(NSError *error) {
-        if (error) pictures.failure = @"capture failed";
-        dispatch_semaphore_signal(done);
-    }];
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
-        finish(@"capture timeout", nil);
-    dispatch_sync(queue, ^{});  // Drain callbacks before reading the pictures.
+    stopStream(stream, pictures, queue);
     return firstWord(pictures, seen);
 }
 
 // Verify that the note stayed open. This picture never supplies a timing.
-static BOOL picture(void) {
+static BOOL snapshot(CGRect *middle) {
     SCWindow *window = appWindow();
     if (!window) return NO;
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
@@ -289,10 +364,12 @@ static BOOL picture(void) {
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)))
         finish(@"capture timeout", nil);
     if (!frame) return NO;
-    BOOL found = recognize(frame);
+    BOOL found = locate(frame, middle);
     CGImageRelease(frame);
     return found;
 }
+
+#include "typing.inc"
 
 int main(int argc, char **argv) { @autoreleasepool {
     if (strcmp(getenv("GITHUB_ACTIONS") ?: "", "true") ||
@@ -303,15 +380,20 @@ int main(int argc, char **argv) { @autoreleasepool {
         else puts("unavailable");
         return 0;
     }
-    BOOL checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60; const char *log = "/dev/null", *pids = NULL;
+    BOOL typing = NO, edit = NO, document = NO, checkFiles = NO, screen = NO, memory = NO, front = NO, recents = YES; double after = 0, limit = 60, capture = 25000; const char *log = "/dev/null", *pids = NULL;
     char *env[64]; int envs = 0, i = 1;
     for (; i < argc && strcmp(argv[i], "--"); i++) {
         if (!strcmp(argv[i], "--memory")) memory = YES;
+        else if (!strcmp(argv[i], "--typing")) typing = YES;
+        else if (!strcmp(argv[i], "--edit")) edit = YES;
+        else if (!strcmp(argv[i], "--document")) document = YES;
         else if (!strcmp(argv[i], "--check-files")) checkFiles = YES;
         else if (!strcmp(argv[i], "--picture")) screen = YES;
         else if (!strcmp(argv[i], "--front")) front = YES;
         else if (!strcmp(argv[i], "--no-recents")) recents = NO;
         else if (i + 1 >= argc) return 2;
+        else if (!strcmp(argv[i], "--last")) lastPath = @(argv[++i]);
+        else if (!strcmp(argv[i], "--capture")) capture = atof(argv[++i]);
         else if (!strcmp(argv[i], "--after")) after = atof(argv[++i]);
         else if (!strcmp(argv[i], "--limit")) limit = atof(argv[++i]);
         else if (!strcmp(argv[i], "--word")) word = @(argv[++i]);
@@ -321,8 +403,10 @@ int main(int argc, char **argv) { @autoreleasepool {
         else return 2;
     }
     env[envs] = NULL; argv += i + 1;
-    if (i + 1 >= argc) return 2;
-    out = [@{@"program": @(argv[0]), @"mode": memory ? @"memory" : @"word"} mutableCopy];
+    if (i + 1 >= argc || (document && !argv[1])) return 2;
+    out = [@{@"program": @(argv[0]), @"mode": memory ? @"memory" : typing ? @"typing" : @"word"} mutableCopy];
+    if (typing && (!screen || memory)) finish(@"typing needs pictures", nil);
+    if (typing && !CGPreflightPostEventAccess()) finish(@"posting keys unavailable", nil);
     if (screen && !CGPreflightScreenCaptureAccess()) finish(@"capture unavailable", nil);
     if (!screen && !memory && !AXIsProcessTrusted()) finish(@"no accessibility", @"the program this runs from may not use accessibility");
     known = prompts();
@@ -342,7 +426,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     // Its own responsible program, as when Finder starts it: macOS then charges WebKit's helpers to it.
     int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
     BOOL separate = disclaim && !disclaim(&a, 1);
-    if (memory && (!separate || !dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid")))
+    if (memory && ((!document && !separate) || !dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid")))
         finish(@"helper accounting unavailable", nil);
     posix_spawn_file_actions_t f; posix_spawn_file_actions_init(&f);
     posix_spawn_file_actions_addopen(&f, 0, "/dev/null", O_RDONLY, 0);
@@ -355,14 +439,17 @@ int main(int argc, char **argv) { @autoreleasepool {
         for (char **p = argv; *p; p++) with[n++] = *p;
         argv = with;
     }
-    t0 = now();
-    if (posix_spawn(&app, argv[0], &f, &a, argv, env)) { app = 0; finish(@"died", @"could not start"); }
+    if (document) openDocument(argv, env);
+    else {
+        t0 = now();
+        if (posix_spawn(&app, argv[0], &f, &a, argv, env)) { app = 0; finish(@"died", @"could not start"); }
+    }
     if (pids) { FILE *p = fopen(pids, "a"); if (p) { fprintf(p, "%d\n", app); fclose(p); } }
     BOOL covered = NO, handed = !front;
     AXUIElementRef ax = (memory || screen) ? NULL : AXUIElementCreateApplication(app);
     if (ax) AXUIElementSetMessagingTimeout(ax, 1);
     double end = t0 + limit * 1000, seen = 0, read = 0, before = 0;
-    while (now() < end && (!seen || (!memory && !read))) { @autoreleasepool {
+    while (now() < end && (!seen || (!memory && !typing && !read))) { @autoreleasepool {
         check();
         if (!handed) {
             NSRunningApplication *r = [NSRunningApplication runningApplicationWithProcessIdentifier:app];
@@ -372,10 +459,10 @@ int main(int argc, char **argv) { @autoreleasepool {
         int n = windows(&blocked);
         if (n > 1) finish(@"dialog", @"more than one window");
         if (n && !blocked && !seen) out[@"window_ms"] = @(round((seen = now()) - t0));
-        if (n && !blocked && screen && !memory) {
+        if (n && !blocked && screen && !memory && !typing) {
             SCWindow *window = appWindow();
             if (window) {
-                read = recordWord(window, seen, MIN(end, seen + 22000));
+                read = recordWord(window, seen, MIN(end, seen + capture));
                 break;
             }
         }
@@ -392,11 +479,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         usleep(seen ? 10000 : 4000);
     } }
     if (!seen) finish(@"no window", nil);
+    if (typing) typeLetters(edit, after);
     if (!memory) {
         if (read) {
-            rest(1000);
             systemPrompt();
-            if (!(screen ? picture() : readable(ax))) finish(@"no word", nil);
+            if (!(screen ? snapshot(NULL) : readable(ax))) finish(@"no word", nil);
         }
         int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
         NSString *ours = [[[out[@"program"] componentsSeparatedByString:@"/Contents/"][0] stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
@@ -407,7 +494,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         finish(read ? @"ok" : @"no word", nil);
     }
     // Keep recognition out of the memory and CPU measurements too.
-    rest(MAX(seen, t0 + after) + 8000 - now());
+    rest(MAX(seen, t0 + after) + 3000 - now());
     systemPrompt();
     int n = windows(&covered); out[@"covered"] = @(covered); out[@"windows"] = @(n);
     if (n != 1) finish(n ? @"dialog" : @"no window", n ? @"more than one window" : @"it closed again");
@@ -431,7 +518,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     systemPrompt();
     if (windows(&covered) != 1) finish(@"dialog", @"window count changed");
     out[@"covered"] = @(covered);
-    if (screen && !picture()) finish(@"no word", nil);
+    if (screen && !snapshot(NULL)) finish(@"no word", nil);
     for (id p in c1) cpu += [c1[p] doubleValue] - [c0[p] doubleValue];
     out[@"cpu_ms_in_10s"] = @(round(cpu * 10000 / took * 10) / 10);
     finish(@"ok", nil);

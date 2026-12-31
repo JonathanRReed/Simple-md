@@ -53,7 +53,10 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
             WordPicture *frame = [WordPicture new];
             frame.stamp = stamp;
             frame.bytes = [gray compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
-            if (!frame.bytes) self.failure = @"picture compression failed";
+            if ([frame.bytes isEqual:_frames.lastObject.bytes]) {
+                frame.bytes = _frames.lastObject.bytes;
+                [_frames addObject:frame];
+            } else if (!frame.bytes) self.failure = @"picture compression failed";
             else if (_bytes + frame.bytes.length > MaxBytes) self.failure = @"picture memory limit";
             else {
                 _bytes += frame.bytes.length;
@@ -63,7 +66,7 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
         CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
     }
 }
-- (BOOL)read:(NSUInteger)i {
+- (CGImageRef)copyFrame:(NSUInteger)i {
     @autoreleasepool {
         NSData *gray = [_frames[i].bytes decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
         if (gray.length != _stride * _height) finish(@"unreadable picture", nil);
@@ -74,10 +77,33 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
         CGColorSpaceRelease(space);
         CGDataProviderRelease(provider);
         if (!frame) finish(@"unreadable picture", nil);
+        return frame;
+    }
+}
+- (BOOL)read:(NSUInteger)i {
+    @autoreleasepool {
+        CGImageRef frame = [self copyFrame:i];
         BOOL found = recognize(frame);
         CGImageRelease(frame);
         return found;
     }
+}
+- (void)saveLast:(NSString *)path {
+    CGImageRef frame = [self copyFrame:_frames.count - 1];
+    double scale = MIN(1, 800.0 / _width);
+    size_t w = ceil(_width*scale), h = ceil(_height*scale);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
+    CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(space);
+    if (!c) finish(@"thumbnail failed", nil);
+    CGContextDrawImage(c, CGRectMake(0, 0, w, h), frame);
+    CGImageRelease(frame);
+    CGImageRef small = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithCGImage:small];
+    CGImageRelease(small);
+    if (![[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES])
+        finish(@"thumbnail failed", nil);
 }
 @end
 
@@ -85,15 +111,18 @@ enum { MaxWidth = 1440, MaxHeight = 960, MaxPictures = 1600, MaxBytes = 128 * 10
 // then halve the remaining interval until the two pictures are adjacent.
 static double firstWord(Pictures *pictures, double seen) {
     NSArray<WordPicture *> *frames = pictures.frames;
+    if (lastPath && frames.count) [pictures saveLast:lastPath];
     if (pictures.failure) finish(pictures.failure, nil);
     if (!frames.count) finish(@"no pictures", nil);
     out[@"pictures"] = @(frames.count);
     out[@"first_picture_ms"] = @(round(frames.firstObject.stamp - t0));
     NSUInteger low = 0, high = frames.count - 1;
     if (![pictures read:high]) return 0;
+    // The reader assumes the word stays visible. Skip identical pictures at either bound.
     while (low < high) {
         NSUInteger mid = low + (high - low) / 2;
-        if ([pictures read:mid]) high = mid;
+        if (low && frames[mid].bytes == frames[low-1].bytes) low = mid + 1;
+        else if (frames[mid].bytes == frames[high].bytes || [pictures read:mid]) high = mid;
         else low = mid + 1;
     }
     double stamp = frames[low].stamp;
