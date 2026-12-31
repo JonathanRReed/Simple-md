@@ -11,13 +11,13 @@ typedef struct Late {
     int at;                            // the note itself, open as the last save left it
     int64_t size, modified;            // the old version when it was looked at last
     int64_t kept, due, fresh, moved;   // fresh: since when it has words that are not in the note, or 0
-    size_t old_len, now_len;
-    char *old, *now;                   // the text that is in the note, and the one that is not yet
+    size_t old_len, now_len, put_len;
+    char *old, *now, *put;             // the text that is in the note, the one that is not yet, and the one in a file beside it
     char note[PATH_MAX];
 } Late;
 
 static pthread_mutex_t late_lock = PTHREAD_MUTEX_INITIALIZER;
-static Late *late;
+static Late *late_list;
 static int late_asked;
 
 #ifdef __APPLE__
@@ -44,13 +44,6 @@ static void late_at(Late *e) {
     e->at = open(e->note, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 }
 
-// The file that has the note's name is another one, and the note lives on under a new name.
-static int late_elsewhere(const Late *e) {
-    struct stat held, named;
-    return e->at >= 0 && !fstat(e->at, &held) && held.st_nlink && !lstat(e->note, &named) &&
-        (held.st_dev != named.st_dev || held.st_ino != named.st_ino);
-}
-
 static void late_published(const char *from, const char *to, int swap) {
     int away = !swap && spare(to), stepping = !away && spare(from);
     if (away || stepping) {
@@ -63,7 +56,7 @@ static void late_published(const char *from, const char *to, int swap) {
     }
     // Saved again, or moved. Its old versions go along.
     pthread_mutex_lock(&late_lock);
-    for (Late *e = late; e; e = e->next) {
+    for (Late *e = late_list; e; e = e->next) {
         if (strcmp(e->note, from) && (!stepping || strcmp(e->note, to))) continue;
         if (strcmp(e->note, to)) strcpy(e->note, to);
         late_at(e);
@@ -77,6 +70,7 @@ static void late_free(Late *e) {
     if (e->at >= 0) close(e->at);
     free(e->old);
     free(e->now);
+    free(e->put);
     free(e);
 }
 
@@ -126,7 +120,7 @@ static void late_keep(Late *e) {
     for (;;) {
         size_t count = 1, bytes = e->old_len;
         Late **oldest = NULL;
-        for (Late **at = &late; *at; at = &(*at)->next) {
+        for (Late **at = &late_list; *at; at = &(*at)->next) {
             struct stat st;
             count++;
             bytes += (*at)->old_len;
@@ -138,7 +132,7 @@ static void late_keep(Late *e) {
         *oldest = gone->next;
         late_free(gone);
     }
-    if (e) { e->next = late; late = e; }
+    if (e) { e->next = late_list; late_list = e; }
     pthread_mutex_unlock(&late_lock);
 }
 
@@ -146,7 +140,7 @@ static void late_keep(Late *e) {
 int64_t smd_late_due(void) {
     int64_t due = -1, now = mono_ns();
     pthread_mutex_lock(&late_lock);
-    for (Late *e = late; e && !late_asked; e = e->next) {
+    for (Late *e = late_list; e && !late_asked; e = e->next) {
         if (e->busy) continue;
         int64_t left = e->due > now ? (e->due - now + 999999) / 1000000 : 0;
         if (due < 0 || left < due) due = left;
@@ -161,7 +155,9 @@ static int64_t late_pause(const Late *e, int64_t now) {
     return now + (rest < LATE_SOON ? LATE_SOON : rest > LATE_SLOW ? LATE_SLOW : rest);
 }
 
-// 1 if there are words for the note, 2 if they are only half of a new version, 0 to look again later,
+static int late_is(const Late *e, const char *text, size_t len) { return e->now_len == len && !memcmp(e->now, text, len); }
+
+// 1 if there are new words, 2 if they may be only half of a new version, 0 to look again later,
 // -1 if it can go.
 static int late_look(Late *e, int last) {
     // First the program, then the file. The other way round its last words could come in between.
@@ -177,18 +173,23 @@ static int late_look(Late *e, int last) {
     }
     int less = (size_t)st.st_size < e->old_len;
     int still = e->fresh && (now - e->moved >= (less ? LATE_SLOW : LATE_STILL) || (!less && now - e->fresh >= 10 * LATE_STILL));
-    if (open && !still && !last) {
-        e->due = e->fresh ? now + LATE_SOON : late_pause(e, now);
+    // A program that goes on after that gets one more file, when it is done, and not one for each look.
+    if (open && !last && (!still || e->put)) {
+        e->due = e->fresh && !e->put ? now + LATE_SOON : late_pause(e, now);
         return 0;
     }
     free(e->now);
     e->now = late_read(e->fd, &st);
     // It can change just now. At the end there is no later look.
     for (int i = 0; last && !e->now && i < 50; i++) { usleep(5000); e->now = late_read(e->fd, &st); }
-    if (!e->now) { e->due = now + LATE_SOON; return last || (!open && e->size > (int64_t)LATE_NOTE) ? -1 : 0; }
+    if (!e->now) {
+        int large = st.st_size > (int64_t)LATE_NOTE;
+        e->due = now + (large ? LATE_SLOW : LATE_SOON);
+        return last || (!open && large) ? -1 : 0;
+    }
     e->now_len = st.st_size;
     e->last = last;
-    if (e->now_len && (e->now_len != e->old_len || memcmp(e->now, e->old, e->old_len))) return last && open && e->now_len < e->old_len ? 2 : 1;
+    if (e->now_len && !late_is(e, e->old, e->old_len) && !(e->put && late_is(e, e->put, e->put_len))) return open && e->now_len < e->old_len ? 2 : 1;
     if (!open || last) return -1;
     e->fresh = 0;
     e->due = late_pause(e, now);
@@ -196,15 +197,14 @@ static int late_look(Late *e, int last) {
 }
 
 // The next old version with new words, or 0. It is the caller's until smd_late_done. `sizes`: both
-// texts, and 1 if they do not belong in the note: another document has its name, or the app
-// ends while the program is halfway through a new version.
+// texts, and 1 if the program may be halfway through a new version.
 uint64_t smd_late_next(int last, char *note, size_t cap, uint64_t *sizes, size_t n) {
     if (cap < PATH_MAX || n < 3) return 0;
     for (int tries = 0;;) {
         int64_t now = mono_ns();
         int busy = 0;
         pthread_mutex_lock(&late_lock);
-        Late *e = late;
+        Late *e = late_list;
         while (e && (e->busy || (!last && e->due > now))) { busy |= e->busy; e = e->next; }
         if (e) e->busy = 1; else late_asked = 0;
         pthread_mutex_unlock(&late_lock);
@@ -213,10 +213,10 @@ uint64_t smd_late_next(int last, char *note, size_t cap, uint64_t *sizes, size_t
         if (!e) return 0;
         int found = late_look(e, last);
         pthread_mutex_lock(&late_lock);
-        if (found > 0) { strcpy(note, e->note); found += late_elsewhere(e); }
+        if (found > 0) strcpy(note, e->note);
         else if (!found) e->busy = 0;
         else {
-            Late **p = &late;
+            Late **p = &late_list;
             while (*p != e) p = &(*p)->next;
             *p = e->next;
             late_free(e);
@@ -236,21 +236,33 @@ void smd_late_take(uint64_t which, char *old, size_t old_len, char *now, size_t 
     if (now_len == e->now_len) memcpy(now, e->now, now_len);
 }
 
-// `taken`: the words are on the disk under a name.
+// Whether this file is the one that the app's last save left under the note's name.
+int smd_late_home(uint64_t which, uint64_t device, uint64_t inode) {
+    Late *e = (Late *)(uintptr_t)which;
+    struct stat st;
+    pthread_mutex_lock(&late_lock);
+    int home = e->at >= 0 && !fstat(e->at, &st) && (uint64_t)st.st_dev == device && (uint64_t)st.st_ino == inode;
+    pthread_mutex_unlock(&late_lock);
+    return home;
+}
+
+// `taken`: the words are on the disk, in the note (1) or in a file beside it (2).
 void smd_late_done(uint64_t which, int taken) {
     Late *e = (Late *)(uintptr_t)which;
     int64_t now = mono_ns();
     pthread_mutex_lock(&late_lock);
     if (e->last) {
-        Late **p = &late;
+        Late **p = &late_list;
         while (*p != e) p = &(*p)->next;
         *p = e->next;
         late_free(e);
     } else {
         if (taken) {
-            free(e->old);
-            e->old = e->now;
-            e->old_len = e->now_len;
+            // What went beside the note is not in it. The next words are still compared with what is.
+            char **to = taken == 2 ? &e->put : &e->old;
+            free(*to);
+            *to = e->now;
+            *(taken == 2 ? &e->put_len : &e->old_len) = e->now_len;
             e->now = NULL;
             e->fresh = 0;
             e->kept = now;

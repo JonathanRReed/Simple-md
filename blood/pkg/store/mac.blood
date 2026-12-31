@@ -26,6 +26,7 @@ pub shareable extern service Native {
     fn late_due() -> i64 = "smd_late_due"
     fn late_next(last: i32, mut note: [u8], mut sizes: [u64]) -> u64 = "smd_late_next"
     fn late_take(which: u64, mut old: [u8], mut now: [u8]) = "smd_late_take"
+    fn late_home(which: u64, device: u64, inode: u64) -> i32 = "smd_late_home"
     fn late_done(which: u64, taken: i32) = "smd_late_done"
     fn remove(path: [u8]) -> i32 = "smd_remove"
     fn sync(dir: [u8]) -> i32 = "smd_sync"

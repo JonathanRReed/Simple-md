@@ -2,13 +2,13 @@
 Each case has its own folder and its own app, so they run side by side."""
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import os, sys, subprocess, tempfile, time
+import os, sys, subprocess, tempfile, time, traceback
 
 exe = Path(sys.argv[1]).resolve()
 BEFORE = b'one\ntwo\nthree\n'
 
 class Case:
-    def __init__(self, body=b'+mine', rounds=1, after='', seconds=20, mode='ab', text=BEFORE):
+    def __init__(self, body=b'^mine', rounds=1, after='', seconds=20, mode='ab', text=BEFORE):
         self.box = tempfile.TemporaryDirectory()
         self.root = Path(self.box.name).resolve()
         self.doc = self.root/'note.md'
@@ -31,6 +31,10 @@ class Case:
         rest = self.p.stdout.read().split(b'\n')[:-1]
         assert self.p.wait() == 0
         return rest
+    def name(self, said):
+        assert said.startswith(b'beside '), said
+        return Path(said[7:].decode()).name
+    def beside(self, said, kept, text): assert self.files() == kept | {self.name(said): text}, self.files()
     def files(self): return {x.name: x.read_bytes() for x in self.root.iterdir()}
     def only(self, *words):
         files = self.files()
@@ -45,7 +49,7 @@ def pause(seconds):
     c.f.write(b'theirs\n')
     c.f.close()
     assert c.line() == b'told'
-    c.only(b'one\ntwo\nthree\n', b'mine\n', b'theirs\n')
+    c.only(b'mine\none\ntwo\nthree\ntheirs\n')
     assert c.end() == [b'gone']
 
 def halfway(seconds):
@@ -59,7 +63,7 @@ def halfway(seconds):
     c.f.write(b'o changed\nthree\n')
     c.f.close()
     assert c.line() == b'told'
-    assert c.only() == b'one\ntwo changed\nthree\nmine\n', c.files()
+    assert c.only() == b'mine\none\ntwo changed\nthree\n', c.files()
     assert c.end() == [b'gone']
 
 def one_place():
@@ -68,8 +72,17 @@ def one_place():
     time.sleep(.4)
     c.f.write(b'one\ntwo of theirs\nthree\n')
     c.f.close()
-    assert c.line() == b'told'
-    c.only(b'two of mine\n', b'two of theirs\n', b'one\n', b'three\n')
+    c.beside(c.line(), {'note.md': b'one\ntwo of mine\nthree\n'}, b'one\ntwo of theirs\nthree\n')
+    assert c.end() == [b'gone']
+
+def one_end():
+    # Both wrote at the end. Nobody but the user can say in which order.
+    c = Case(body=b'+mine')
+    c.save()
+    time.sleep(.4)
+    c.f.write(b'theirs\n')
+    c.f.close()
+    c.beside(c.line(), {'note.md': BEFORE+b'mine\n'}, BEFORE+b'theirs\n')
     assert c.end() == [b'gone']
 
 def silent():
@@ -137,12 +150,36 @@ def shorter():
     c.f.write(b'one\nthree\n')
     time.sleep(25)
     c.only(BEFORE, b'mine\n')
+    first = c.line()
+    c.beside(first, {'note.md': b'mine\n'+BEFORE}, b'one\nthree\n')
+    # It was only halfway. The rest goes where it belongs.
+    c.f.write(b'four\n')
+    c.f.close()
     assert c.line() == b'told'
-    assert c.only() == b'one\nthree\nmine\n', c.files()
-    c.end()
+    c.beside(first, {'note.md': b'mine\none\nthree\nfour\n'}, b'one\nthree\n')
+    assert c.end() == [b'gone']
+
+def goes_on():
+    # Its words don't fit, and it keeps writing. One file now, and one when it is done.
+    c = Case(body=b'one\ntwo of mine\nthree\n', mode='r+b', seconds=60)
+    c.save()
+    note = {'note.md': b'one\ntwo of mine\nthree\n'}
+    text = b'one\ntwo of theirs\nthree\n'
+    c.f.write(text)
+    first = c.line()
+    c.beside(first, note, text)
+    words = b''
+    for i in range(12):
+        c.f.write(b'%d.\n' % i)
+        words += b'%d.\n' % i
+        time.sleep(1.1)
+    c.beside(first, note, text)
+    c.f.close()
+    c.beside(c.line(), note | {c.name(first): text}, text+words)
+    assert c.end() == [b'gone']
 
 def ten_saves():
-    c = Case(body=b'+again', rounds=10)
+    c = Case(body=b'^again', rounds=10)
     c.save()
     # Only the first save meets the program.
     assert sorted(c.took)[8] < 200, c.took
@@ -161,7 +198,7 @@ def killed():
     assert c.p.wait() == -9
     c.f.write(b'irs\n')
     c.f.close()
-    assert c.only() == BEFORE+b'mine\n'
+    assert c.only() == b'mine\n'+BEFORE
 
 def quits(half):
     c = Case(after='quit', mode='r+b' if half else 'ab')
@@ -173,7 +210,7 @@ def quits(half):
     if half:
         assert said.startswith(b'beside '), said
         name = Path(said[7:].decode()).name
-        assert c.files() == {'note.md': BEFORE+b'mine\n', name: b'theirs\n'}, c.files()
+        assert c.files() == {'note.md': b'mine\n'+BEFORE, name: b'theirs\n'}, c.files()
     else:
         assert said == b'told', said
         c.only(BEFORE, b'mine\n', b'theirs\n')
@@ -191,6 +228,12 @@ def beside(what):
         other.write_bytes(b'unrelated\n')
         c.doc.symlink_to(other)
         kept = {'unrelated.md': b'unrelated\n', 'note.md': b'unrelated\n'}
+    elif what == 'replaced':
+        # The same words, put there by a third program. It could be any file.
+        new = c.root/'new'
+        new.write_bytes(mine)
+        new.replace(c.doc)
+        kept = {'note.md': mine}
     elif what == 'unreadable':
         os.chmod(c.doc, 0)
         kept = {'note.md': mine}
@@ -218,13 +261,12 @@ def beside(what):
 
 def bytes_stay():
     text = '\ufeffeins\r\nzwei\r\n\r\nä'.encode()
-    c = Case(text=text, body='+\r\nö'.encode())
+    c = Case(text=text, body='^ö'.encode())
     c.save()
     c.f.write('ü\r\nthéirs'.encode())
     c.f.close()
     assert c.line() == b'told'
-    assert c.only().startswith('\ufeffeins\r\nzwei\r\n\r\n'.encode())
-    c.only('ö'.encode(), 'äü'.encode(), 'théirs'.encode())
+    assert c.only() in ('\ufefföXeins\r\nzwei\r\n\r\näü\r\nthéirs'.replace('X', e).encode() for e in ('\n', '\r\n')), c.files()
     c.end()
 
 def moved_by_app():
@@ -238,13 +280,13 @@ def moved_by_app():
     assert list(files) == ['note.md.moved'] and files['note.md.moved'].count(b'theirs\n') == 1 and b'mine\n' in files['note.md.moved'], files
     c.end()
 
-CASES = [(pause, .3), (pause, 1), (pause, 5), (halfway, .3), (halfway, 1), (halfway, 5), (one_place,), (silent,), (lets_go, .5), (lets_go, 3),
-    (closes_at_once,), (never_rests,), (chatter,), (shorter,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (beside, 'symlink'), (beside, 'unreadable'), (beside, 'dir'), (beside, 'huge'), (bytes_stay,), (moved_by_app,)]
+CASES = [(pause, .3), (pause, 1), (pause, 5), (halfway, .3), (halfway, 1), (halfway, 5), (one_place,), (one_end,), (silent,), (lets_go, .5), (lets_go, 3),
+    (closes_at_once,), (never_rests,), (chatter,), (shorter,), (goes_on,), (ten_saves,), (killed,), (quits, False), (quits, True), (beside, 'gone'), (beside, 'moved'), (beside, 'another'), (beside, 'symlink'), (beside, 'replaced'), (beside, 'unreadable'), (beside, 'dir'), (beside, 'huge'), (bytes_stay,), (moved_by_app,)]
 
 def attempt(case):
     try: case[0](*case[1:]); return True
     except Exception as e:
-        print('FAILED', case[0].__name__, *case[1:], type(e).__name__, e, flush=True)
+        print('FAILED', case[0].__name__, *case[1:], type(e).__name__, traceback.format_exc()[-700:], flush=True)
         return False
 
 def late(rounds=1):

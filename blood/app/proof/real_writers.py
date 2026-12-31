@@ -13,6 +13,8 @@ import tempfile
 import time
 
 exe = Path(sys.argv[1]).resolve()
+# macOS can refuse writes inside an app that was just signed.
+base = exe.parents[3] if exe.parent.name == "MacOS" else exe.parent
 small = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 TEXT = "title\n\nmiddle\n\nend\n"
 TIMES = 14
@@ -41,7 +43,8 @@ def tee(note, rng):
 
 
 def replaces(note, rng):
-    """`sed -i` reads the note, writes a new one and puts it in its place."""
+    """`sed -i` reads the note, writes a new one and puts it in its place. If the app saved in between, sed
+    took a word of ours out of the file. The app can't stop that. It has to say so, and Undo has the word."""
     for i in range(TIMES):
         subprocess.run(["sed", "-i", *([""] if sys.platform == "darwin" else []), "-e", f"s/^title.*/&,theirs-{i}./", note], check=True)
         time.sleep(rng.choice([.1, .5, 1]))
@@ -57,7 +60,7 @@ def stays(note, rng):
 
 def play(writer, seed):
     rng = random.Random(seed)
-    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
         root = Path(tmp).resolve()/"session-proof"
         (root/"home").mkdir(parents=True, mode=0o700)
         (root/"home/config").write_text("autosave = true\n")
@@ -65,7 +68,7 @@ def play(writer, seed):
         note.write_text(TEXT)
         ours = [f"ours{i}x" for i in range(24)]
         steps = [f"open {note}", "menu 51", f"writing-select {len(TEXT)-5} {len(TEXT)-5}", "say"]
-        for word in ours: steps += [f"type {word} ", "menu 52", f"stay {rng.choice([50, 200, 500, 700])}"]
+        for word in ours: steps += [f"type {word} ", "menu 52", f"stay {rng.choice([50, 200, 500, 700])}", "say"]
         # The last words, and one more look at the note.
         steps += ["wait-for-writer", "stay 3500", "menu 52", "stay 500", "say", "menu 7", "quit?"]
         script.write_text("\n".join(steps)+"\n")
@@ -84,6 +87,8 @@ def play(writer, seed):
         # Every word is in the note, or in a file that the app named. In the note it stands once.
         everything = "\n".join(files.values())
         lost = [w for w in ours+theirs if w not in everything]
+        if writer is replaces and len(lost) <= said.count("toast [Another program removed words you typed.]"):
+            lost = [w for w in lost if w in theirs]
         double = [w for w in ours+theirs if files["note.md"].count(w) > 1]
         unnamed = [n for n in files if n != "note.md" and n not in said]
         assert not (code or lost or double or unnamed), (writer.__name__, seed, code, "lost", lost, "double", double, "unnamed", unnamed, files, said[-1500:])
@@ -91,7 +96,7 @@ def play(writer, seed):
 
 def full_disk():
     """The disk is full when the last words come. They stay with the app and go into the note once there is room."""
-    with tempfile.TemporaryDirectory(dir=exe.parent) as tmp:
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
         root = small/"session-proof"
         root.mkdir()
         home = Path(tmp).resolve()

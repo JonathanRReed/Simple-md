@@ -60,10 +60,11 @@ def unsaved():
 
 
 def one_line():
-    # Both changed the first line, and the user typed on. Both texts are on the page, and the unsaved word is not in the file.
-    text, beside, log = play("one line", ["type more", "stay 3500", shows("title of theirs\nminemore"+TEXT)], 1, autosave=False,
+    # Both changed the first line. The note and the page stay as they are, and the other version is in a file with a name.
+    text, beside, log = play("one line", ["type more", "stay 3500", shows("minemore"+TEXT)], 1, autosave=False,
         theirs=TEXT.replace("title", "title of theirs"), whole=True)
-    assert text == "title of theirs\nmine"+TEXT and not beside and TOLD in log, (text, beside, log[-900:])
+    assert text == "mine"+TEXT and list(beside.values()) == [TEXT.replace("title", "title of theirs")], (text, beside, log[-900:])
+    assert list(beside)[0] in log and TOLD not in log, (beside, log[-900:])
 
 
 def question():

@@ -1946,4 +1946,5 @@ uint64_t smd_late_next(int last, char *note, size_t cap, uint64_t *sizes, size_t
 void smd_late_take(uint64_t which, char *old, size_t old_len, char *now, size_t now_len) {
     (void)which; (void)old; (void)old_len; (void)now; (void)now_len;
 }
+int smd_late_home(uint64_t which, uint64_t device, uint64_t inode) { (void)which; (void)device; (void)inode; return 0; }
 void smd_late_done(uint64_t which, int taken) { (void)which; (void)taken; }

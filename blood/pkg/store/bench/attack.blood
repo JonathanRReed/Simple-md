@@ -237,7 +237,7 @@ priv fn save_once(path: str, body: str) needs { store.Disk, store.Native, Proof,
 }
 
 /// Saves a note that another program still writes, `rounds` times, and then looks for its last words as the
-/// app does. A body with a plus in front goes behind the text. `after`: "quit" looks once more and ends,
+/// app does. A body with a plus in front goes behind the text, one with ^ before it. `after`: "quit" looks once more and ends,
 /// "move" gives the note another name first.
 priv fn keep_looking(path: str, body: str, rounds: u64, after: str, seconds: u64) needs { store.Disk, store.Native, Proof, std.sys.Stdio } fails { store.Problem, std.sys.IoError } {
     let base = store.open(path)?
@@ -245,7 +245,11 @@ priv fn keep_looking(path: str, body: str, rounds: u64, after: str, seconds: u64
     Proof.step()
     for i in 0..rounds {
         if i > 0 { base = store.open(path)? }
-        let next = if body.starts_with("+") { "${std.text.from_utf8_lossy(base.bytes)}${body[1..body.len()]}\n" } else { body.clone() }
+        let whole = std.text.from_utf8_lossy(base.bytes)
+        let mark = if whole.starts_with("\u{feff}") { 3u64 } else { 0 }
+        let next = if body.starts_with("+") { "$whole${body[1..body.len()]}\n" }
+            else if body.starts_with("^") { "${whole[0..mark]}${body[1..body.len()]}\n${whole[mark..whole.len()]}" }
+            else { body.clone() }
         let start = std.perf.now_ns()
         let said = outcome(base, next, "")
         std.sys.Stdio.write_out("$said ${(std.perf.now_ns()-start)/1_000_000}\n")?

@@ -41,6 +41,10 @@ echo "=== $stops forced SIGKILL stops ==="
 echo "=== 2,000 concurrent folder-lock rounds (threads + processes + SIGKILL while locked) ==="
 python3 -B pkg/store/bench/concurrent_lock.py "$bench" 2000
 
+echo "=== Two threads with old versions that other programs still write (thread sanitizer) ==="
+cc -O1 -g -fsanitize=thread pkg/store/native/late_tests.c -lpthread -o build/late-tests
+build/late-tests
+
 echo "=== 240 interrupt kills + 3,200 concurrent races ==="
 python3 -B -u -c '
 import sys, tempfile

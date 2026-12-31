@@ -100,7 +100,7 @@ static void test_due_race(void) {
     for (int i = 0; i < 12; i++) {
         usleep(15000);
         pthread_mutex_lock(&late_lock);
-        if (late && !late->busy) late->due = 0;
+        if (late_list && !late_list->busy) late_list->due = 0;
         pthread_mutex_unlock(&late_lock);
         uint64_t w = smd_late_next(0, out_note, sizeof out_note, sizes, 3);
         if (w) smd_late_done(w, 1);
@@ -159,8 +159,8 @@ static void test_stale_less(void) {
     assert(smd_remove_version(staged, strlen(staged), &exp) == 0);
 
     pthread_mutex_lock(&late_lock);
-    assert(late != NULL);
-    atomic_store(&g_hook_fd, late->fd);
+    assert(late_list != NULL);
+    atomic_store(&g_hook_fd, late_list->fd);
     pthread_mutex_unlock(&late_lock);
     g_hook_cmd = p_cmd[1];
     g_hook_ack = p_ack[0];
