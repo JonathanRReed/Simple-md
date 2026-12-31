@@ -104,7 +104,7 @@ priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.S
             let opening = c.line_span(c.point_at(leaf.from).line)
             let lang = ""
             tree.tokens(opening.from,opening.to) { token =>
-                if token.kind == markdown.INFO { lang = std.text.from_utf8_lossy(c.bytes(token.from,token.to)).trim() }
+                if token.kind == markdown.INFO { lang = fence_language(std.text.from_utf8_lossy(c.bytes(token.from,token.to)),tree.options) }
             }
             if lang.is_empty() { break }
             if rules is .None { rules = .Some(code.rules()) }

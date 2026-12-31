@@ -16,8 +16,8 @@ int main(void) {
     const char *titles[]={"SimpleMD","File","Edit","View","Window","Help"};
     for (int i=0;i<6;i++) sm_menu((const uint8_t *)titles[i],strlen(titles[i]),0,0);
     const char *names[]={"North · Plan.md","South · Plan.md","Walk.md"};
-    for (int dark=0;dark<2;dark++) for (int test=0;test<7;test++) {
-        int w=test==1?680:test==2?420:860,h=test<2?66:test==2?130:700;
+    for (int dark=0;dark<2;dark++) for (int test=0;test<9;test++) {
+        int w=test>=7?420:test==1?680:test==2?420:860,h=test>=7?320:test<2?66:test==2?130:700;
         unsigned back=dark?0x191918:0xf8f6f0,ink=dark?0xeeeeec:0x272726;
         sm_tabs(1,3,2,back,ink,0);
         for (int i=0;i<3;i++) {
@@ -42,9 +42,16 @@ int main(void) {
 #ifdef BEFORE
         c->section=test<=4?0:test-4;
 #else
-        c->sheet.section=test>=3?test-3:0;
+        c->sheet.section=test>=7?2:test>=3?test-3:0;
         if (test==0) assert(!tab_layout(w,3,1,0,1).compact);
         if (test==1) assert(tab_layout(w,3,1,0,1).compact);
+        if (test>=7) {
+            uint32_t current[30];
+            memcpy(current,prefs,sizeof current);
+            sm_preferences(0,current,30,NULL,0,(const uint8_t *)config_problems,
+                test==7?strlen(config_problems):0,NULL,0,NULL,0,2,0);
+            assert((settings_issue[0]!=0)==(test==7));
+        }
 #endif
         cairo_surface_t *image=cairo_image_surface_create(CAIRO_FORMAT_RGB24,w*2,h*2);
         cairo_t *cr=cairo_create(image);
@@ -54,6 +61,7 @@ int main(void) {
 #ifndef BEFORE
         cairo_surface_flush(image);
         if (test==3) check_panel_pixels((const uint32_t *)cairo_image_surface_get_data(image),w*2,back,ink);
+        if (test==7) check_notice_pixels((const uint32_t *)cairo_image_surface_get_data(image),w*2,back);
 #endif
         char file[64];
         snprintf(file,sizeof file,"linux-%s-%d.png",dark?"dark":"light",test);

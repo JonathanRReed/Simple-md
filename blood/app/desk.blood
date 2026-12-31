@@ -952,10 +952,12 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
 }
 
 /// Orders from the menus and the system.
-fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, first: Order = Order {}) needs { ui.WindowHost, Mac, page.Shaper } {
     let text = Vec.filled<u8>(8192, 0)
-    let o = Order {}
-    while Mac.take(mut o, mut text) != 0 {
+    let o = first
+    let supplied = first.kind!=0
+    while supplied || Mac.take(mut o, mut text) != 0 {
+        supplied=false
         let path = std.text.from_utf8_lossy(text.view_of()[0..std.num.min(o.len, 8192)])
         match o.kind {
             14 => if d.pane_of(o.host,0) is .Some(k) {
@@ -1099,7 +1101,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 d.office.associations.ask(ui.WindowHost.now_ns()/1_000_000)
             }
             ORDER_REOPEN => d.reopen(o.tag==2)
-            ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
+            ORDER_FILE => if o.tag == -1 {
+                // Editors can truncate and rewrite, or rename several times.
+                // Let the last notification set one wakeup for the whole burst.
+                d.office.settings.reload_at = ui.WindowHost.now_ns()/1_000_000+CONFIG_QUIET_MS
+            } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
                 // Windows gives no more news of this folder.
                 if o.host == 1 { d.panes[k].unsure = d.panes[k].unsure | 2 }
                 if ((d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0) ||
@@ -1130,7 +1136,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     d.update_tabs(papers)
     d.sync_splits(papers)
     d.restore_sidebar(papers)
-    let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
+    let config_due=if d.office.settings.reload_at!=0 { d.office.settings.reload_at } else { d.office.settings.retry }
+    let wait = if config_due == 0 { IDLE } else { config_due.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     if d.office.feed.pane!=0 { wait=std.num.min(wait,25) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()

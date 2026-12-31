@@ -330,6 +330,49 @@ int main(void) {
             assert(!NSIntersectsRect(scroll.frame,preferences.notice.frame));
         }
 
+        // Keep the full message accessible even when only a few lines fit.
+        NSMutableString *many=[NSMutableString stringWithString:@"50 config problems. Line 1: Expected true or false for vim."];
+        for (int i=2;i<=50;i++) [many appendFormat:@"\nLine %d: Expected key = value.",i];
+        for (int dark=0;dark<2;dark++) {
+            v[0]=1+dark;
+            v[1]=v[2]=0;
+            sm_preferences(0,v,30,colors,24,(const uint8_t *)many.UTF8String,strlen(many.UTF8String),NULL,0,NULL,0,0,0);
+            for (int width=720;width>=440;width-=140) {
+                [preferences.window setFrame:NSMakeRect(0,0,width,480) display:NO];
+                NSView *view=preferences.window.contentView;
+                view.appearance=preferences.window.appearance;
+                [view layoutSubtreeIfNeeded];
+                NSTextField *notice=preferences.notice;
+                fprintf(stderr,"Width %d notice %s scroll %s\n",width,NSStringFromRect(notice.frame).UTF8String,NSStringFromRect(scroll.frame).UTF8String);
+                if (getenv("SETTINGS_PICTURES") && width==440) {
+                    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                        pixelsWide:width*2 pixelsHigh:NSHeight(view.bounds)*2 bitsPerSample:8 samplesPerPixel:4
+                        hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+                    rep.size=view.bounds.size;
+                    [view.appearance performAsCurrentDrawingAppearance:^{
+                        [NSGraphicsContext saveGraphicsState];
+                        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+                        [preferences.window.backgroundColor setFill];
+                        NSRectFill(view.bounds);
+                        [view displayRectIgnoringOpacity:view.bounds inContext:NSGraphicsContext.currentContext];
+                        [NSGraphicsContext restoreGraphicsState];
+                    }];
+                    NSString *path=[NSString stringWithFormat:@"%s-%@.png",getenv("SETTINGS_PICTURES"),dark?@"dark":@"light"];
+                    assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
+                }
+                assert([notice.accessibilityValue containsString:many]);
+                assert([notice.accessibilityValue hasPrefix:preferences.fontError]);
+                assert(notice.cell.truncatesLastVisibleLine && notice.maximumNumberOfLines==5);
+                assert(!notice.hidden && NSHeight(notice.frame)>=80);
+                assert(NSContainsRect(view.bounds,notice.frame) && !NSIntersectsRect(scroll.frame,notice.frame));
+                assert(NSHeight(scroll.frame)>280 && NSHeight(notice.frame)<=125);
+            }
+        }
+        sm_preferences(0,v,30,colors,24,NULL,0,NULL,0,NULL,0,0,0);
+        assert([preferences.notice.stringValue isEqual:preferences.fontError]);
+        [both showIssues:@""];
+        assert([both.notice.stringValue isEqual:both.fontError]);
+
         // A failed Open or default-app request must not hide the font warning.
         setenv("SIMPLEMD_BLOOD_TEST_OPEN_FAIL", "1", 1);
         [preferences configAction:preferences.openConfig];
