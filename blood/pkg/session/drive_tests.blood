@@ -197,10 +197,62 @@ test "a save that keeps meeting changes ends with a message" {
     }
 }
 
+/// What happens between the save that met another program and the look at the file. Only an untouched page
+/// is saved again. In every other case the file keeps the other program's text and the app says so.
 test "a save repeats itself only for the person who still wants it" {
     provide { std.sys.Host, store.Native, store.Mac } {
-        for way in 0u32..3 {
+        for way in 0u32..9 {
             let td = std.r#test.TempDir.with_prefix("wants")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let theirs = if way == 1 { "yours\n\nend\n" } else { "top\n\nend\ntheirs\n" }
+            std.sys.write_text(path,"top\n\nend\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log",.Some(store.open(path)?),false,w)?
+            defer s.close()
+            let _ = s.insert("one ",.Typing,1)?
+            s.end_step()
+            let _ = s.insert("two ",.Other,2)?
+            std.sys.write_text(path,theirs)?
+            if way == 2 { assert s.check_disk(w) }
+            else if way == 3 { assert s.autosave(w,3) && s.receive_now(w) }
+            else {
+                assert s.save(w,3,"")
+                if way == 8 { assert s.request(w,3,Request { path: "$root/copy.md", action: .Duplicate }) }
+                assert s.receive_now(w)
+            }
+            if way != 2 && way != 8 { assert s.failure is .Some(.Conflict(_)) }
+            if way == 7 { assert s.request(w,3,Request { path: "$root/copy.md", action: .Duplicate }) && s.receive_now(w) }
+            if way == 8 { assert s.receive_now(w) }
+            if way == 4 { let _ = s.apply(.Undo,4)? }
+            if way == 5 { let _ = s.insert("three ",.Other,4)? }
+            if way != 2 { assert s.check_disk(w) }
+            if way == 6 { assert s.request(w,4,Request { path: "$root/copy.md", action: .Duplicate }) }
+            if way == 0 { assert s.stop_waiting(w) }
+            answer(mut s,w,5)?
+            if way >= 6 {
+                // A copy made meanwhile, before, during or after the save, changes nothing about it.
+                while s.receive_now(w) {}
+                assert s.saved() && std.sys.Fs.read_text(path)? == "one two top\n\nend\ntheirs\n"
+            } else {
+                assert !s.receive_now(w) && !s.saved() && std.sys.Fs.read_text(path)? == theirs
+                assert (s.incoming is .Some(_)) == (way == 1)
+                assert (s.failure is .Some(.Conflict(_))) == (way == 4 || way == 5 || way == 1)
+            }
+            w.finish()
+            w.drain()?
+        }
+    }
+}
+
+/// The page asked which text to keep, and then the other program put its old text back. The question
+/// goes, and the save that led to it is done. After Revert or once the user went on, nothing is saved.
+test "a save is not forgotten when its question goes away" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        for way in 0u32..3 {
+            let td = std.r#test.TempDir.with_prefix("question")?
             defer std.r#test.TempDir.close_quiet(move td)
             let root = std.r#test.TempDir.path(td)
             let path = "$root/note.md"
@@ -210,19 +262,57 @@ test "a save repeats itself only for the person who still wants it" {
             let s = open("$root/log",.Some(store.open(path)?),false,w)?
             defer s.close()
             let _ = s.insert("mine ",.Typing,1)?
-            // 0: Stop Waiting. 1: both changed the same line, so there is a question first. 2: nobody asked for a save.
-            let theirs = if way == 1 { "yours\n\nend\n" } else { "top\n\nend\ntheirs\n" }
-            std.sys.write_text(path,theirs)?
-            if way < 2 { assert s.save(w,2,"") && s.receive_now(w) && s.failure is .Some(.Conflict(_)) }
-            assert s.check_disk(w)
-            if way == 0 { assert s.stop_waiting(w) }
+            std.sys.write_text(path,"yours\n\nend\n")?
+            assert s.save(w,2,"") && s.receive_now(w) && s.check_disk(w)
             answer(mut s,w,3)?
-            assert !s.receive_now(w) && !s.saved()
-            assert (s.incoming is .Some(_)) == (way == 1)
-            assert std.sys.Fs.read_text(path)? == theirs
+            assert s.incoming is .Some(_)
+            if way == 1 { let _ = s.insert("more ",.Other,4)? }
+            if way == 2 {
+                let _ = s.choose(true,4)?
+                let _ = s.insert("later ",.Typing,5)?
+            }
+            std.sys.write_text(path,if way == 2 { "yours\n\nend\nmore\n" } else { "top\n\nend\n" })?
+            assert s.check_disk(w)
+            answer(mut s,w,6)?
+            assert s.incoming is .None
+            if way == 0 { assert s.receive_now(w) && s.saved() && std.sys.Fs.read_text(path)? == "mine top\n\nend\n" }
+            else {
+                assert !s.receive_now(w) && !s.saved() && !std.sys.Fs.read_text(path)?.contains("mine")
+                assert (s.failure is .Some(.Conflict(_))) == (way == 1)
+            }
             w.finish()
             w.drain()?
         }
+    }
+}
+
+/// Command S while the note was gone, two times Undo, and the note is back. Its text stays as it is.
+test "a note that comes back is not saved over by an older wish" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("older")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        let path = "$root/note.md"
+        std.sys.write_text(path,"base\n")?
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("$root/log",.Some(store.open(path)?),false,w)?
+        defer s.close()
+        let _ = s.insert("one ",.Other,1)?
+        assert s.save(w,2,"") && s.receive_now(w) && s.saved()
+        let _ = s.insert("two ",.Other,3)?
+        store.Disk.remove(path)?
+        let _ = s.save(w,4,"")
+        let _ = s.receive_now(w)
+        let _ = s.apply(.Undo,5)?
+        let _ = s.apply(.Undo,6)?
+        std.sys.write_text(path,"one base\n")?
+        assert s.check_disk(w)
+        answer(mut s,w,7)?
+        while s.receive_now(w) {}
+        assert std.sys.Fs.read_text(path)? == "one base\n"
+        w.finish()
+        w.drain()?
     }
 }
 

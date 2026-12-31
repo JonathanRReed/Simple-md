@@ -385,12 +385,14 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
             fail e
         }
     }
+    // Whether the page is still what that save by hand was for.
+    let same_page = s.owed == .Some(s.doc.state())
     let Comparison { file, saved, changes, conflict, bom, robbed, whole } = move comparison
     s.missing = false
     if file.path.lower() == s.path.lower() { s.path = file.path.clone() }
     if conflict {
         s.ask(move file)
-        s.owed = false
+        if s.held { s.owed = .None }
         queued(mut s, w, now)
         return .None
     }
@@ -429,21 +431,20 @@ pub fn Session.outside(mut s: Session, w: Workers, now: u64, wait: bool) -> Opti
     let met = if s.failure is .Some(e) { e is .Conflict(_) } else { false }
     let busy_resolved = (s.failure == .Some(.Busy) || met) && changed_on_disk
     if !s.failed_destination() && (s.saved() || restored || busy_resolved || s.failure == .Some(.Missing) || s.failure == .Some(.NotRegular)) {
-        let owed = s.owed && !s.saved()
-        if owed && s.again == 3 {
-            // The file keeps changing. Now the user has to know that their words are not in it.
+        s.failure = .None
+        s.moved_unsynced = false
+        s.save_retry = .None
+    }
+    if s.saved() { s.owed = .None }
+    if s.owed is .Some(_) && s.failure is .None {
+        // The page has both texts, but the file still lacks the words that save was for.
+        if same_page && s.again < 3 {
+            s.again += 1
+            let _ = try s.requests.insert(0, Request { path: "" })
+        } else {
+            // The user went on, or the file keeps changing. They have to know, and decide.
             s.failure = .Some(.Conflict(s.path.clone()))
             s.retry_later(now)
-        } else {
-            s.failure = .None
-            s.moved_unsynced = false
-            s.save_retry = .None
-            s.owed = false
-            // The page has both texts, but the file still lacks the words this save was for.
-            if owed {
-                s.again += 1
-                if s.requests.is_empty() { s.requests.push(Request { path: "" }) }
-            }
         }
     }
     queued(mut s, w, now)
@@ -533,6 +534,7 @@ fn Session.adopt(mut s: Session, disk: bool, now: u64) -> Option<Update> needs {
     s.held = false
     s.rescued = false
     s.behind = .None
+    s.owed = .None
     s.failure = .None
     s.missing = false
     s.destination.blocked = .None

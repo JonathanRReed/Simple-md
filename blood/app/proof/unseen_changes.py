@@ -139,8 +139,8 @@ def silent(n, act):
         assert shown(reads)[1] == ["back\n"], said
     else:
         replace = act == "replaced"
-        reads, timers, said = n.play(f"open {n.note}", "stay 500", "say-reads", lambda: n.write("one\n", replace), "stay 4500", "say-reads", "stay 9000", "say-reads", "menu 7", "quit?")
-        # Seen once, and an unchanged note is not read again.
+        reads, timers, said = n.play(f"open {n.note}", "stay 500", "say-reads", lambda: n.write("one\n", replace), "stay 4500", "say-reads", "stay 11000", "say-reads", "menu 7", "quit?")
+        # Seen once, and an unchanged note is not read again. A look takes up to half a second on a slow Mac.
         assert shown(reads) == [["base\n"], ["one\n"], []] and 2 <= timers[-1] <= 4, (timers, said)
 
 

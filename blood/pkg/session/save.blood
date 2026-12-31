@@ -150,13 +150,20 @@ pub fn Session.stop_waiting(mut s: Session,w: Workers) -> bool {
     if w.key() != s.doc.source() || (s.started is .None && s.alternate is .None && !s.checking) { return false }
     std.sync.Shared.with_mutex(w.stop) { mut last => last = s.issued }
     s.requests.clear()
-    s.owed = false
+    s.owed = .None
     true
 }
 
 pub fn Session.save(mut s: Session, w: Workers, now: u64, path: str) -> bool {
+    s.by_hand = true
     s.again = 0
     s.request(w,now,Request { path: path.clone() })
+}
+
+/// Autosave, and the last save of a note that closes.
+fn Session.autosave(mut s: Session, w: Workers, now: u64) -> bool {
+    s.by_hand = false
+    s.request(w,now,Request { path: "" })
 }
 
 pub fn Session.request(mut s: Session, w: Workers, now: u64, move request: Request) -> bool {
@@ -401,8 +408,13 @@ pub fn Session.receive(mut s: Session, w: Workers, wait: bool) -> bool {
     s.base = move base
     s.started = .None
     s.failure = move error
-    if s.failure is .None || s.failure == .Some(.Cancelled) || reached { s.owed = false }
-    else if !named { s.owed = true }
+    if action == .Duplicate {
+        // A copy beside the note says nothing about the note. That one still waits for its save.
+        if s.failure is .None && s.owed is .Some(_) { s.failure = .Some(.Conflict(s.path.clone())) }
+    } else {
+        let met = if s.failure is .Some(e) { e == .Busy || e is .Conflict(_) } else { false }
+        s.owed = if met && !named && !reached && s.by_hand { .Some(state) } else { .None }
+    }
     if moved_unsynced {
         s.path = if s.base is .Some(f) { f.path.clone() } else { target }
         s.missing = false
@@ -540,7 +552,7 @@ pub fn Session.poll(mut s: Session, w: Workers, now: u64, autosave: bool) -> boo
     changed = s.journal(w, now) || changed
     if s.due(now) && (autosave || s.saved()) {
         s.save_retry = .None
-        return if s.saved() { s.check_disk(w) } else { s.save(w, now, "") }
+        return if s.saved() { s.check_disk(w) } else { s.autosave(w, now) }
     }
     changed
 }
@@ -559,7 +571,7 @@ pub fn Session.ready_to_close(mut s: Session, w: Workers, now: u64) -> bool {
     if s.failure is .Some(_) || s.incoming is .Some(_) || (s.log_error is .Some(_) && !safe) || s.destination.pending() { return false }
     if (s.checking && !s.only_checking(now)) || s.started is .Some(_) || s.alternate is .Some(_) || (s.rev() != w.durable() && !safe) { return false }
     if !s.saved() && s.allowed && s.base is .Some(_) {
-        let _ = s.save(w, now, "")
+        let _ = s.autosave(w, now)
         return false
     }
     true

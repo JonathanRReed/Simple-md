@@ -69,8 +69,10 @@ pub linear struct Session {
     priv dirty_since: Option<u64> = .None
     priv save_retry: Option<u64> = .None
     priv backoff: u64 = 2000
-    // A save was asked for and did not reach the file yet, and how often it was repeated by itself.
-    priv owed: bool = false
+    // The page as it was at a save by hand that met another program and did not reach the file yet,
+    // and how often that save was repeated by itself. Autosave comes back without this.
+    priv by_hand: bool = false
+    priv owed: Option<u64> = .None
     priv again: u32 = 0
     pub missing: bool = false
     pub moved_unsynced: bool = false

@@ -78,7 +78,8 @@ test "review: a disk check that never answers is shown as slow and Save As still
 
 fn answer(mut s: Session, w: Workers, now: u64) needs { store.Disk } fails { store.Problem } {
     let .Ok(job) = w.jobs.try_recv() else { assert false; return }
-    let _ = w.samples.send(inspect(move job))
+    // As the file worker does it: on Linux it also keeps the new file open to know it again.
+    let _ = w.send_sample(inspect(move job))
     let _ = s.outside(w,now,true)?
 }
 

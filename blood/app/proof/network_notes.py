@@ -95,5 +95,6 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         cases()
     finally:
-        shutil.rmtree(drive)
+        for p in (drive, guard/".drafts", *guard.glob("*-here")):
+            shutil.rmtree(p, ignore_errors=True)
     print("Notes on a network drive are only read, and no word is lost.")
