@@ -440,18 +440,19 @@ uint32_t sm_close_choice(const uint8_t *path, size_t n, uint32_t kind) {
     return (res == 1 || res == 2) ? (uint32_t)res : 0;
 }
 
-uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t missing) {
+uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t kind) {
     if (!dialogs()) return 0;
     g_autofree char *p = n ? g_strndup((const char *)path, n) : NULL;
     g_autofree char *name = p ? g_path_get_basename(p) : g_strdup("Untitled");
     g_autofree char *msg = g_strndup((const char *)reason, m);
     GtkWidget *alert = gtk_message_dialog_new(NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
-                                              "Could not save \"%s\"", name);
+                                              kind == 2 ? "Close \"%s\"?" : "Could not save \"%s\"", name);
     if (p) gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s\n%s", msg, p);
     else gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(alert), "%s", msg);
-    if (missing) gtk_dialog_add_button(GTK_DIALOG(alert), "Discard Changes", 3);
-    gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Save As…", 2,
-                           missing ? "Recreate File" : "Retry", 1, NULL);
+    if (kind == 1) gtk_dialog_add_button(GTK_DIALOG(alert), "Discard Changes", 3);
+    if (kind == 2) gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Close", 1, NULL);
+    else gtk_dialog_add_buttons(GTK_DIALOG(alert), "Cancel", 0, "Save As…", 2,
+                                kind == 1 ? "Recreate File" : "Retry", 1, NULL);
     int res = gtk_dialog_run(GTK_DIALOG(alert));
     gtk_widget_destroy(alert);
     return (res >= 1 && res <= 3) ? (uint32_t)res : 0;

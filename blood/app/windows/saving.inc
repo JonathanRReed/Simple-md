@@ -633,15 +633,16 @@ extern "C" u32 sm_close_choice(const u8 *path, size_t n, u32 kind) {
     return res == IDOK || res == IDYES ? 1 : res == IDNO ? 2 : 0;
 }
 
-extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_t m, u32 missing) {
+extern "C" u32 sm_save_problem(const u8 *path, size_t n, const u8 *reason, size_t m, u32 kind) {
     if (offscreen) return 0;
     auto p = wide(path, n);
     auto sep = p.find_last_of(L"/\\");
     auto name = p.empty() ? wstring(L"Untitled") : (sep == wstring::npos ? p : p.substr(sep + 1));
-    wstring msg = L"Could not save \"" + name + L"\".\n\n" + wide(reason, m);
+    wstring msg = (kind == 2 ? L"Close \"" + name + L"\"?" : L"Could not save \"" + name + L"\".") + L"\n\n" + wide(reason, m);
     if (!p.empty()) msg += L"\n" + p;
     HWND owner = surface(active) ? surface(active)->hwnd : nullptr;
-    if (missing) {
+    if (kind == 2) return MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_OKCANCEL | MB_ICONWARNING) == IDOK;
+    if (kind == 1) {
         msg += L"\n\nYes: Recreate File\nNo: Save As... or Discard Changes\nCancel: Cancel";
         int res = MessageBoxW(owner, msg.c_str(), L"SimpleMD Blood", MB_YESNOCANCEL | MB_ICONWARNING);
         if (res == IDYES) return 1;

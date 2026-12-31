@@ -665,7 +665,7 @@ uint64_t sm_project(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
     }
 }
 
-uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t missing) {
+uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, size_t m, uint32_t kind) {
     @autoreleasepool {
         if (testBoard) {
             NSString *answer = [panelPath componentsSeparatedByString:@" "].firstObject;
@@ -674,8 +674,14 @@ uint32_t sm_save_problem(const uint8_t *path, size_t n, const uint8_t *reason, s
         }
         NSAlert *alert = [NSAlert new];
         NSString *name = n ? text_of(path,n).lastPathComponent : @"Untitled";
-        alert.messageText = [NSString stringWithFormat:@"Could not save “%@”",name];
+        BOOL missing = kind == 1;
+        alert.messageText = [NSString stringWithFormat:kind == 2 ? @"Close “%@”?" : @"Could not save “%@”",name];
         alert.informativeText = n ? [NSString stringWithFormat:@"%@\n%@",text_of(reason,m),text_of(path,n)] : text_of(reason,m);
+        if (kind == 2) {
+            [alert addButtonWithTitle:@"Close"];
+            [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+            return showSheet(alert,current(),nil) == NSAlertFirstButtonReturn;
+        }
         [alert addButtonWithTitle:@"Save As…"];
         [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
         [alert addButtonWithTitle:missing ? @"Recreate File" : @"Retry"];

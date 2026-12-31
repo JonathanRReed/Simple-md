@@ -773,9 +773,9 @@ fn Pane.edit_turn(mut p: Pane, mut s: session.Session, io: session.Workers, mut 
                 p.tell(s.told(),.SaveFailed)
                 let rev = s.rev()
                 let dialog_path = if s.path != "" { s.path.clone() } else { p.draft_path.clone() }
-                let choice = o.save_problem(dialog_path,s.told(),s.missing)
-                // Only about a copy, a move or a second file. It has been read now, and the note can close.
-                let read = s.failure is .None
+                // Only about a copy, a move or a second file. Once it is read, the note can close.
+                let read = s.failure is .None && !s.missing
+                let choice = o.save_problem(dialog_path,s.told(),if s.missing { 1 } else if read { 2 } else { 0 })
                 s.heard()
                 if read && choice == 1 { p.editor.closing = true; o.quitting = quitting; return 5 }
                 if choice == 3 && s.missing && p.editor.marked.at == ui.MAC_NONE && p.editor.recovery.is_empty() {
