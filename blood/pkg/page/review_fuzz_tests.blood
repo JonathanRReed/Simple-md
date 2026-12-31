@@ -253,3 +253,49 @@ test "Review painted search and change marks after an edit above links, images a
         assert review_paint(mut p,next,doc.text(),old)==expected
     }
 }
+
+test "Review MDX comment positions and children after editing above a component" {
+    let state=std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        for nl in ["\r","\n","\r\n"] {
+            let raw="# Port\n\n<Tip>\n\n{/* hidden */}\n\n[Route](map.md)\n\n</Tip>".replace("\n",nl)
+            let doc=text.Document.open(std.bytes.of_str(raw),text.Options {})?
+            defer doc.close()
+            let tree=markdown.parse(raw,markdown.Options.for_path("note.mdx"))
+            defer tree.close()
+            let p=new_page(tree,doc.text())
+            defer p.forget_all()
+            p.expand_components()
+            p.change(tree,doc.text(),p.theme.for_writing(),560.0,700.0)
+            while !p.settle(tree,doc.text()) {}
+            let delta=doc.replace(4,4,"海")?
+            let (next,changes)=tree.edited(doc.text(),delta)
+            defer next.close()
+            p.edited(next,doc.text(),delta,changes)
+            while !p.settle(next,doc.text()) {}
+            let bytes=doc.text().bytes(0,doc.text().len())
+            let full=markdown.parse(bytes,tree.options)
+            defer full.close()
+            let spans=next.mdx_ranges(bytes)
+            assert spans==full.mdx_ranges(bytes)
+            let seen=false
+            for r in spans.ranges {
+                if r.kind=="mdx-comment" {
+                    assert r.start==raw.find("{/*")?+3 && r.end==raw.find("*/}")?+6
+                    seen=true
+                }
+            }
+            assert seen
+            let fresh=new_page(full,doc.text())
+            defer fresh.forget_all()
+            fresh.expand_components()
+            fresh.change(full,doc.text(),fresh.theme.for_writing(),560.0,700.0)
+            while !fresh.settle(full,doc.text()) {}
+            assert p.blocks.len()==fresh.blocks.len()
+            for i in 0..p.blocks.len() {
+                assert review_block(p.blocks[i])==review_block(fresh.blocks[i])
+            }
+        }
+    }
+}
