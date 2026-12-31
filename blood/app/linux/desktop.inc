@@ -524,10 +524,6 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             command(c, 101);
             return 1;
         }
-        if (key == 's' && mods == 3) {
-            command(c, 53);
-            return 1;
-        }
         for (int j = 0; j < nmenus; j++)
             for (unsigned i = 0; i < menus[j].items->len; i++) {
                 Item it = g_array_index(menus[j].items, Item, i);

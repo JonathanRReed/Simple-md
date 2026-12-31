@@ -108,6 +108,13 @@ int main(void) {
     assert(!search_key(c,'x',3,NULL,0));
     assert(!search_key(c,'g',1,NULL,0));
     c->searching=false;
+    sm_item(53,(const uint8_t *)"Save As",7,(const uint8_t *)"S",1,3);
+    sm_state(53,0,0);
+    assert(!sml_input(1,7,3,0,0,'s',NULL,0));
+    assert(!g_async_queue_length(orders));
+    sm_state(53,1,0);
+    assert(sml_input(1,7,3,0,0,'s',NULL,0));
+    assert(sm_take(&moved,message,sizeof message) && moved.tag==53);
     sm_menu_again((const uint8_t *)"Edit",4);
     sm_item(15,(const uint8_t *)"Find Next",9,(const uint8_t *)"\xef\x9c\x86",3,0);
     sm_item(70,(const uint8_t *)"Go to Line",10,(const uint8_t *)"g",1,1);
