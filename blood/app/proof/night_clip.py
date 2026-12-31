@@ -25,3 +25,24 @@ else:
           "notice-is SVG copied.","deny-copy","click","notice-is Could not copy the diagram."]),
     ])
     prove(cases)
+    # Non-UTF-8 Copy as Markdown checks the focused reader in split view and the copied bytes.
+    from pathlib import Path
+    import os, subprocess, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        root=Path(td).resolve()
+        clean=root/"clean.md"; clean.write_text("Clean right")
+        bad=root/"bad.md"; bad.write_bytes(b"Bad \xff right")
+        sliced=root/"sliced.md"; sliced.write_bytes(b"Clean\n\nBad \xff right")
+        warn="Markdown copied. \ufffd stands for what isn't UTF-8."
+        for name,actions in [
+            ("split-right-bad",[f"open {bad}",f"open {clean}","menu 92","menu 93","menu 11","clipboard-is Bad \ufffd right",f"notice-is {warn}"]),
+            ("split-right-clean",[f"open {clean}",f"open {bad}","menu 92","menu 93","menu 11","clipboard-is Clean right","notice-is Markdown copied."]),
+            ("clean-slice",[f"open {sliced}","size 800 500","drag Clean","menu 11","notice-is Markdown copied."]),
+        ]:
+            home=root/name; home.mkdir()
+            (home/"config").write_text("autosave = false\n")
+            steps=root/"steps"; steps.write_text("\n".join(actions))
+            r=subprocess.run([sys.argv[1],"--headless-drive",steps],env=dict(os.environ,
+                SIMPLEMD_BLOOD_HOME=str(home),SIMPLEMD_BLOOD_EDIT_ONLY=str(root),SIMPLEMD_BLOOD_DRAW="cpu"),
+                capture_output=True,text=True,timeout=15)
+            assert r.returncode==0,(name,r.stderr[-400:])
