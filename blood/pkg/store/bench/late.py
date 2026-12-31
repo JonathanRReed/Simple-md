@@ -10,7 +10,7 @@ BEFORE = b'one\ntwo\nthree\n'
 class Case:
     def __init__(self, body=b'+mine', rounds=1, after='', seconds=20, mode='ab', text=BEFORE):
         self.box = tempfile.TemporaryDirectory()
-        self.root = Path(self.box.name)
+        self.root = Path(self.box.name).resolve()
         self.doc = self.root/'note.md'
         self.doc.write_bytes(text)
         self.f = self.doc.open(mode, buffering=0)

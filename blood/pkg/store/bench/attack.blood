@@ -143,7 +143,9 @@ priv fn outcome(base: store.File, body: str, mode: str) -> str needs { store.Nat
             .Err(e) => "err ${e}"
         }
     }
-    if doc.text().bytes(0, body.len() + 1) != std.bytes.of_str(body) { word = "lost" }
+    let kept: Vec<u8> = []
+    doc.text().read_file() { part => kept.push_bytes(part) }
+    if kept != std.bytes.of_str(body) { word = "lost" }
     let log = std.sync.Shared.with_mutex(state) { mut t => t.log.clone() }
     "$word$log"
 }
