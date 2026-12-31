@@ -130,7 +130,7 @@ priv fn source_runs(tree: markdown.Tree, c: text.Content, t: Theme, span: text.S
 /// Keep one preceding logical line for vertical motion. Scroll positions are
 /// source offsets, including when the top row starts inside a wrapped line.
 pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: Theme, width: f32, height: f32,
-    head: u64, reveal: bool, reveal_margin: f32 = 0.0, selection_start: Option<u64> = .None) needs { Shaper } {
+    head: u64, reveal: bool, reveal_margin: f32 = 0.0, selection_start: Option<u64> = .None, fill: bool = false) needs { Shaper } {
     // Table commands act on the first byte of a selection. Reuse the
     // syntax walk that paints that line, including in Live Preview.
     let target = selection_start ?? head
@@ -153,7 +153,8 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
     }
     let at = s.before_fold(c.point_at(s.top).line)
     let extra=std.num.min((capacity-1)/2,std.f32.ceil(reveal_margin/s.pitch).to_u64())
-    let line = s.before_fold(at.saturating_sub(1+extra))
+    // A jump near the end needs a page of rows above it to fill the window.
+    let line = s.before_fold(at.saturating_sub(if fill { capacity } else { 1+extra }))
     let start = 0u64
     while line < c.line_count() {
         let span = c.line_span(line)
@@ -211,6 +212,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
         line = s.after_fold(line+1)
     }
     for entry in old { if entry.id != 0 { Shaper.drop(entry.id) } }
+    if fill { start = std.num.min(start, s.rows.len().saturating_sub(capacity)) }
     if reveal || extra>0 {
         if s.row(head) is .Some(i) {
             if i < start+extra { start = i.saturating_sub(extra) }
@@ -221,7 +223,7 @@ pub fn Source.layout(mut s: Source, tree: markdown.Tree, c: text.Content, t: The
             }
         } else if reveal {
             s.top = head
-            return s.layout(tree, c, t, width, height, head, false, reveal_margin, selection_start)
+            return s.layout(tree, c, t, width, height, head, false, reveal_margin, selection_start, true)
         }
     }
     if !seen && !s.plain_message {

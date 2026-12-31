@@ -246,3 +246,43 @@ test "Source search leaves room above and below a distant match without moving o
         }
     }
 }
+
+test "a jump to the end of Source fills the page with the lines above" {
+    let state = std.sync.Shared.new_mutex(EvenState.new())
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Even(state) } {
+        let long = "one long wrapped line ".repeat(1200)
+        for (body, tail) in [("A line.\n".repeat(400), "The end\n"), ("A line that has to wrap in this window.\n".repeat(400), "The end"), ("Short.\n", long.clone()), ("${long}\n", "The end")] {
+            let raw = "${body}${tail}"
+            let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+            defer doc.close()
+            let tree = markdown.parse(raw, markdown.Options.github())
+            defer tree.close()
+            let s = Source.new()
+            defer s.clear()
+            let theme = Theme.make(false, 1.0)
+            for margin in [0.0f32, 64.0] {
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, 0, true, margin)
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, raw.len(), true, margin)
+                let last = s.rows[s.row(raw.len()) ?? { assert false; return }]
+                assert last.y + s.pitch <= 500.0
+                if margin == 0.0 { assert last.y + 2.0*s.pitch > 500.0 - theme.top }
+                // Drawing again without a jump keeps the page where it is.
+                let top = s.top
+                s.layout(tree, doc.text(), theme, 300.0, 500.0, raw.len(), false, margin)
+                if margin == 0.0 { assert s.top == top }
+            }
+        }
+        // A jump into the middle still starts at the wanted line.
+        let raw = "A line.\n".repeat(400)
+        let doc = text.Document.open(std.bytes.of_str(raw), text.Options {})?
+        defer doc.close()
+        let tree = markdown.parse(raw, markdown.Options.github())
+        defer tree.close()
+        let s = Source.new()
+        defer s.clear()
+        s.layout(tree, doc.text(), Theme.make(false, 1.0), 300.0, 500.0, 0, true)
+        s.layout(tree, doc.text(), Theme.make(false, 1.0), 300.0, 500.0, 800, true)
+        assert s.top == 800
+    }
+}
