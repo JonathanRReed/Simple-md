@@ -279,9 +279,10 @@ fn Pane.draw_source(mut p: Pane, all: page.Rect) needs { page.Shaper } {
 fn Pane.drop_cursor(mut p:Pane,x:f32,y:f32) needs { page.Shaper } {
     let local=x-p.left()
     let offset=y-p.down()
+    let limit=p.room()-if p.status_bar() { page.SOURCE_FOOT } else { 0.0 }
     let at:Option<u64>=.None
     if p.editor.client!=0 && !p.editor.live && !p.editor.search && p.editor.marked.at==ui.MAC_NONE &&
-        !p.locked && local>=0.0 && local<p.source_width() && offset>=0.0 && offset<p.room() {
+        !p.locked && local>=0.0 && local<p.source_width() && offset>=0.0 && offset<limit {
         at=.Some(p.editor.source.hit(local,offset))
     }
     if p.editor.drop_at!=at { p.editor.drop_at=at; p.dirty=true }
@@ -290,16 +291,17 @@ fn Pane.drop_cursor(mut p:Pane,x:f32,y:f32) needs { page.Shaper } {
 // Source and the left half of Side by side use the editor's wrapped rows.
 fn Pane.source_removals(mut p:Pane,mut visible:Vec<page.VisibleRemoval>) needs { page.Shaper } {
     let pitch=p.editor.source.pitch
+    let limit=p.room()-if p.status_bar() { page.SOURCE_FOOT } else { 0.0 }
     for i in 0..p.page.removals.len() {
         let rem:view page.Removal=p.page.removals[i]
         let index=p.editor.source.row(rem.at) ?? { continue }
         let r=p.editor.source.rows[index]
         let x=r.caret(rem.at)
         let y=if rem.block { r.y+1.0 } else { r.y+pitch*0.74+3.0 }
-        if x<0.0 || x>=p.source_width() || y<0.0 || y>=p.room() { continue }
+        if x<0.0 || x>=p.source_width() || y<0.0 || y>=limit { continue }
         let mark=if rem.block { box(x,y,18.0,2.0) } else { box(x-1.75,y,3.5,3.5) }
         let hit=box(mark.x-4.0,mark.y-3.0,mark.w+8.0,mark.h+6.0)
-        let clip=box(p.left(),p.down(),p.source_width(),p.room())
+        let clip=box(p.left(),p.down(),p.source_width(),limit)
         p.stage.quad(plain(page.Rect { x:p.left()+mark.x,y:p.down()+mark.y,..mark },clip,
             page.solid(p.theme.deleted_ink(),if rem.block { 195 } else { 220 }),0,1.5),true)
         visible.push(page.VisibleRemoval { index:i,mark,hit,anchor:hit,block:rem.block })
