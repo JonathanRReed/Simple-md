@@ -17,9 +17,9 @@ if sys.argv[1] == "build":
     disk = mirror/"pkg/store/native"/("linux.c" if sys.platform=="linux" else "files.c")
     drive = mirror/"app/drive.blood"
     original = disk.read_text(), drive.read_text()
-    assert original[0].count("    rmdir(tmp);") == 1
+    assert original[0].count("    remove_folder(tmp);") == 1
     try:
-        disk.write_text(original[0].replace("    rmdir(tmp);",'''    rmdir(tmp);
+        disk.write_text(original[0].replace("    remove_folder(tmp);",'''    remove_folder(tmp);
     if (!rc && getenv("HOLD")) {
         for (int i=0; i<900 && !access(getenv("HOLD"),F_OK); ++i) usleep(10000);
     }'''))
