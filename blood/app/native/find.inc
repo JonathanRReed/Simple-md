@@ -97,10 +97,14 @@ static void scanText(SmScan *scan) {
     self.words.frame = NSMakeRect(options,36,96,22);
     self.selection.frame = NSMakeRect(options,6,96,22);
     self.count.preferredMaxLayoutWidth=countWidth;
-    self.count.frame = countWidth<126 ? NSMakeRect(options+100,1,countWidth,32)
-                                     : NSMakeRect(options+100,8,countWidth,20);
-    self.pattern.frame = NSMakeRect(options+100,36,60,22);
-    self.exact.frame = NSMakeRect(options+162,36,41,22);
+    // Larger labels can wrap even at the full width. The buttons below
+    // have four points to spare without changing the editor's 64-point inset.
+    BOOL large=self.count.font.pointSize>13;
+    self.count.frame = large ? NSMakeRect(options+100,1,countWidth,38)
+                     : countWidth<126 ? NSMakeRect(options+100,1,countWidth,32)
+                                      : NSMakeRect(options+100,8,countWidth,20);
+    self.pattern.frame = NSMakeRect(options+100,large?40:36,60,22);
+    self.exact.frame = NSMakeRect(options+162,large?40:36,41,22);
     for (NSView *v in self.subviews) {
         if (![v isKindOfClass:NSButton.class]) continue;
         if (v.tag == Forward || v.tag == Backward) v.frame = NSMakeRect(w-(v.tag==Forward?116:150),2,30,28);

@@ -82,6 +82,34 @@ static void counts(SmSearch *bar, NSUInteger n) {
     assert(([bar.count.stringValue isEqual:[NSString stringWithFormat:@"%lu of %@",n,total]]));
 }
 
+static void checkLayout(SmSearch *bar, NSAppearanceName appearance, CGFloat size) {
+    bar.appearance=[NSAppearance appearanceNamed:appearance];
+    bar.count.font=[NSFont systemFontOfSize:size];
+    bar.needsLayout=YES;
+    for (NSNumber *n in @[@420,@445,@465,@466,@480,@520,@620,@860,@1440,@420]) {
+        [bar setFrameSize:NSMakeSize(n.doubleValue,64)];
+        [bar layoutSubtreeIfNeeded];
+        for (NSString *message in @[@"100000 of 1000+",@"1,000,000 of 1000+",@"1000+ matches",@"Search timed out",@"Pattern too long",@"Invalid pattern",@"Search failed",@"Too many matches"]) {
+            bar.count.stringValue=message;
+            assert([bar.count.accessibilityValue isEqual:message]);
+            NSSize need=bar.count.intrinsicContentSize;
+            if (need.width>NSWidth(bar.count.frame) || need.height>NSHeight(bar.count.frame))
+                fprintf(stderr,"%s needs %s in %s\n",message.UTF8String,NSStringFromSize(need).UTF8String,
+                    NSStringFromSize(bar.count.frame.size).UTF8String);
+            assert(need.width<=NSWidth(bar.count.frame) && need.height<=NSHeight(bar.count.frame));
+        }
+        for (NSButton *button in @[bar.words,bar.selection,bar.pattern,bar.exact]) {
+            CGFloat wanted=button.intrinsicContentSize.width;
+            if (wanted>NSWidth(button.frame)) fprintf(stderr,"%s needs %.1f got %.1f\n",
+                button.title.UTF8String,wanted,NSWidth(button.frame));
+            assert(wanted<=NSWidth(button.frame));
+            for (NSView *other in bar.subviews)
+                if (other!=button) assert(!NSIntersectsRect(button.frame,other.frame));
+        }
+        assert(NSWidth(bar.query.frame)>=70 && NSWidth(bar.query.frame)==NSWidth(bar.replacement.frame));
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -94,27 +122,13 @@ int main(void) {
         counts(bar,1000);
         counts(bar,1001);
         counts(bar,10000);
-        for (NSNumber *n in @[@420,@445,@465,@466,@480,@520,@620,@860,@1440,@420]) {
-            [bar setFrameSize:NSMakeSize(n.doubleValue,64)];
-            [bar layoutSubtreeIfNeeded];
-            for (NSString *message in @[@"100000 of 1000+",@"1000+ matches",@"Search timed out",@"Pattern too long",@"Invalid pattern",@"Too many matches"]) {
-                bar.count.stringValue=message;
-                NSSize need=bar.count.intrinsicContentSize;
-                if (need.width>NSWidth(bar.count.frame) || need.height>NSHeight(bar.count.frame))
-                    fprintf(stderr,"%s needs %s in %s\n",message.UTF8String,NSStringFromSize(need).UTF8String,
-                        NSStringFromSize(bar.count.frame.size).UTF8String);
-                assert(need.width<=NSWidth(bar.count.frame) && need.height<=NSHeight(bar.count.frame));
-            }
-            for (NSButton *button in @[bar.words,bar.selection,bar.pattern,bar.exact]) {
-                CGFloat wanted=button.intrinsicContentSize.width;
-                if (wanted>NSWidth(button.frame)) fprintf(stderr,"%s needs %.1f got %.1f\n",
-                    button.title.UTF8String,wanted,NSWidth(button.frame));
-                assert(wanted<=NSWidth(button.frame));
-                for (NSView *other in bar.subviews)
-                    if (other!=button) assert(!NSIntersectsRect(button.frame,other.frame));
-            }
-            assert(NSWidth(bar.query.frame)>=70 && NSWidth(bar.query.frame)==NSWidth(bar.replacement.frame));
-        }
+        bar.pattern.state=NSControlStateValueOn;
+        bar.query.stringValue=[@"" stringByPaddingToLength:65536 withString:@"[" startingAtIndex:0];
+        assert(!sm_begin_search(1,0,0) && [bar.count.accessibilityValue isEqual:@"Pattern too long"]);
+        checkLayout(bar,NSAppearanceNameAqua,12);
+        checkLayout(bar,NSAppearanceNameDarkAqua,12);
+        checkLayout(bar,NSAppearanceNameAccessibilityHighContrastDarkAqua,16);
+        checkLayout(bar,NSAppearanceNameAccessibilityHighContrastAqua,16);
         fieldHistory(bar);
         puts("Find counts, errors and options fit before and after resize");
     }
