@@ -240,10 +240,10 @@ static bool find_key(Surface &s,u64 host,int key,int mods) {
     auto &f=s.find;
     auto &v=f.replace?f.replacement:f.query;
     if (key==VK_ESCAPE) command(host,79);
-    else if (key==VK_RETURN || ((mods&1) && key=='G')) command(host,mods&2?81:80);
+    else if (key==VK_RETURN || (mods==3 && key=='G')) command(host,mods&2?81:80);
     else if (key==VK_TAB) { f.replace=!f.replace; f.all=true; }
-    else if ((mods&1) && key=='A') f.all=true;
-    else if ((mods&1) && (key=='C' || key=='X' || key=='V')) sm_field_action(host,key=='C'?10:key=='X'?57:12);
+    else if (mods==1 && key=='A') f.all=true;
+    else if ((mods==1 && (key=='C' || key=='X' || key=='V')) || (mods==3 && key=='V')) sm_field_action(host,key=='C'?10:key=='X'?57:12);
     else if (key==VK_BACK || key==VK_DELETE) {
         if (f.all) v.clear();
         if (!v.empty()) {
@@ -287,6 +287,8 @@ static void search_bar(Surface &s,u64 host,Canvas *c,int x,int y) {
         auto &v=i?f.replacement:f.query;
         c->text(20,row,w-option_space(w)-36,32,v.empty()?(i?L"Replace":L"Find"):v,v.empty()?c->muted:c->ink);
     }
-    auto count=std::to_wstring(f.match)+L" of "+std::to_wstring(f.hits.size()/2);
-    c->text(w,top,100,32,f.scan?L"Searching":f.issue.empty()?count:f.issue,c->muted,true);
+    auto status=f.scan ? string("Searching") : !f.issue.empty() ? utf8(f.issue.data(),f.issue.size()) :
+        std::to_string(f.match)+" of "+std::to_string(f.hits.size()/2);
+    // panel_text takes RGB, while Canvas stores a GDI COLORREF.
+    find_status(c,w,top,status.c_str(),RGB(GetBValue(c->muted),GetGValue(c->muted),GetRValue(c->muted)));
 }

@@ -17,13 +17,17 @@ static TabWindow *owner;
 static NSWindow *window_of(uint64_t host) { assert(host==1); return (id)owner; }
 static NSWindow *current(void) { return nil; }
 static uint64_t host_of(NSWindow *w) { assert(!w); return 1; }
-static NSMenuItem *find_item(NSMenu *m,int tag) { (void)m;(void)tag;return nil; }
+static NSMenuItem *find_item(NSMenu *m,int tag) {
+    (void)m;
+    return [[NSMenuItem alloc] initWithTitle:@(tag).stringValue action:nil keyEquivalent:@""];
+}
 static NSString *text_of(const uint8_t *raw,size_t n) {
     return [[NSString alloc] initWithBytes:raw length:n encoding:NSUTF8StringEncoding];
 }
+static int contextTag,contextTab;
 static int received, activations, closes, lastClosed, searches;
 static void add(int kind,int tag,uint64_t host,NSString *text) {
-    (void)host;
+    if (kind==14) { contextTag=tag; contextTab=(int)host; }
     if (kind==1 && tag==35 && host==1) searches++;
     if (kind==10) activations++;
     if (kind==11) { closes++; lastClosed=tag; }
@@ -48,6 +52,32 @@ static void add(int kind,int tag,uint64_t host,NSString *text) {
 - (BOOL)reduceMotion { return self.reduced; }
 - (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)v { (void)v;return p; }
 @end
+// Keep the right-click target even if selection changes while the menu is open.
+static void contextMenu(Detached *bar, Mouse *mouse) {
+    mouse.locationInWindow=NSMakePoint(NSMidX([bar tabRect:1]),14);
+    SmTab *tab=bar.tabs[1];
+    for (int mode=0;mode<3;mode++) {
+        tab.path=mode ? @"/Generated/Pier.md" : @"Untitled";
+        tab.pinned=mode==2;
+        bar.selected=0;
+        NSMenu *menu=[bar menuForEvent:(id)mouse];
+        assert(menu.numberOfItems==10);
+        bar.selected=2;
+        for (NSNumber *tag in @[@117,@118,@5,@74,@75,@39,@104,@184,@185,tab.pinned ? @192 : @101]) {
+            NSMenuItem *item=[menu itemWithTag:tag.intValue];
+            BOOL needsFile=[@[@117,@118,@5,@74,@75,@39] containsObject:tag];
+            assert(item && item.enabled==(!needsFile || mode!=0));
+            if (!item.enabled) continue;
+            contextTag=contextTab=0;
+            [menu performActionForItemAtIndex:[menu indexOfItem:item]];
+            assert(contextTag==tag.intValue && contextTab==(int)tab.number);
+        }
+    }
+    tab.path=nil;
+    tab.pinned=NO;
+    bar.selected=0;
+}
+
 // A folder may share a long prefix with its neighbours. Read the actual
 // caption passed to AppKit, including after widening and narrowing again.
 static void captions(Detached *bar) {
@@ -303,7 +333,20 @@ int main(void) {
         mouse.modifierFlags=NSEventModifierFlagControl;
         [bar scrollWheel:(id)mouse];
         assert(bar.offset==72);
-        bar.offset=0;
+        mouse.modifierFlags=0;
+        bar.pins=1;
+        NSRect pin=[bar tabRect:0];
+        mouse.scrollingDeltaY=-bar.lane;
+        [bar scrollWheel:(id)mouse];
+        assert(bar.offset==72+bar.lane && NSEqualRects(pin,[bar tabRect:0]));
+        mouse.scrollingDeltaY=-10000;
+        [bar scrollWheel:(id)mouse];
+        assert(bar.offset==bar.limit && NSEqualRects(pin,[bar tabRect:0]));
+        mouse.scrollingDeltaY=10000;
+        [bar scrollWheel:(id)mouse];
+        assert(!bar.offset);
+        bar.pins=0;
+        contextMenu(bar,mouse);
         for (int action=0;action<3;action++) {
             received=0;
             mouse.locationInWindow=NSMakePoint(50,14);

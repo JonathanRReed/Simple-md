@@ -1,0 +1,1468 @@
+/// Walks through every way a save can go. SAVES.md says what is right. Nothing here knows how the app does it.
+namespace session
+
+// ---- A small disk in memory. A file keeps its number when it gets another name, and other programs
+// ---- write between any two steps of a save.
+
+priv const NOTE: str = "/a/note.md"
+priv const START: str = "top\n\nmiddle\n\nend\n"
+
+priv struct Inode { bytes: Vec<u8> = [], changed: u64 = 0, writable: u64 = 1 }
+priv struct Named { path: str, node: u64 }
+
+/// Another program that writes during the next save of the note.
+@derive(Copy, Eq)
+priv enum Blow {
+    /// Adds a line to the file that has the note's name.
+    Current
+    /// Adds a line to the old version, which it still has open.
+    Old
+    /// Puts a new file in place, made from what the note has at that moment.
+    Fresh
+    /// Puts a new file in place, made from what it read before the save.
+    Stale
+}
+/// `at` counts the disk steps of the save. 0 is the moment right after the new version has the name.
+@derive(Copy)
+priv struct Strike { at: u64, blow: Blow, done: bool = false }
+
+priv struct Ram {
+    nodes: Vec<Inode> = []
+    names: Vec<Named> = []
+    clock: u64 = 1
+    /// Whether two files can change places in one step.
+    swaps: bool = true
+    locked: bool = false
+    strikes: Vec<Strike> = []
+    /// Of the save that runs now: the note, its old version, what was read before, and the steps so far.
+    note: str = ""
+    old: u64 = 0
+    read: str = ""
+    steps: u64 = 0
+    longest: u64 = 0
+    /// Words of other programs so far, those they wrote and those they threw away themselves.
+    count: u64 = 0
+    wrote: Vec<str> = []
+    dropped: Vec<str> = []
+}
+
+priv fn Ram.find(d: Ram, path: str) -> Option<u64> {
+    for n in d.names { if n.path == path { return .Some(n.node) } }
+    .None
+}
+
+priv fn Ram.unname(mut d: Ram, path: str) {
+    for i in 0..d.names.len() { if d.names[i].path == path { let _ = try d.names.remove(i); return } }
+}
+
+priv fn Ram.text(d: Ram, path: str) -> Option<str> {
+    let .Some(i) = d.find(path) else { return .None }
+    .Some(std.text.from_utf8_lossy(d.nodes[i].bytes))
+}
+
+priv fn Ram.fresh(mut d: Ram, path: str, value: str) {
+    d.clock += 1
+    d.unname(path)
+    d.nodes.push(Inode { bytes: std.bytes.of_str(value), changed: d.clock })
+    d.names.push(Named { path: path.clone(), node: d.nodes.len()-1 })
+}
+
+priv fn Ram.over(mut d: Ram, path: str, value: str) {
+    let .Some(i) = d.find(path) else { return }
+    d.clock += 1
+    d.nodes[i].bytes = std.bytes.of_str(value)
+    d.nodes[i].changed = d.clock
+}
+
+priv fn Ram.id(d: Ram, i: u64) -> store.Identity {
+    let links: u64 = 0
+    for n in d.names { if n.node == i { links += 1 } }
+    store.Identity { device: 1, inode: i+1, size: d.nodes[i].bytes.len(), modified_ns: d.nodes[i].changed.to_i64(),
+        changed_ns: d.nodes[i].changed.to_i64(), created_ns: 1, mode: 420, links, writable: d.nodes[i].writable }
+}
+
+/// A new word of another program.
+priv fn Ram.word(mut d: Ram) -> str {
+    d.count += 1
+    let w = "t${d.count}"
+    d.wrote.push(w.clone())
+    w
+}
+
+/// Another program puts this text where the old one was. The words it left out are its own doing.
+priv fn Ram.leaves_out(mut d: Ram, old: str, next: str) {
+    let now = tagged(next, 116)
+    for w in tagged(old, 116) { if !now.contains(w) { d.dropped.push(w.clone()) } }
+}
+
+priv fn Ram.strike(mut d: Ram, blow: Blow) {
+    let note = d.note.clone()
+    match blow {
+        .Current => if d.find(note) is .Some(_) { let w = d.word(); d.over(note, "${d.text(note) ?? ""}$w\n") }
+        .Old => {
+            for n in 0..d.names.len() {
+                if d.names[n].node == d.old {
+                    let path = d.names[n].path.clone()
+                    let w = d.word()
+                    d.over(path, "${d.text(path) ?? ""}$w\n")
+                    break
+                }
+            }
+        }
+        .Fresh => { let w = d.word(); let old = d.text(note) ?? ""; d.fresh(note, "$old$w\n") }
+        .Stale => {
+            let w = d.word()
+            let old = d.text(note) ?? ""
+            let next = "${d.read}$w\n"
+            d.leaves_out(old, next)
+            d.fresh(note, next)
+        }
+    }
+}
+
+/// Before every step on the disk.
+priv fn Ram.step(mut d: Ram) {
+    if d.note == "" { return }
+    d.steps += 1
+    d.longest = std.num.max(d.longest, d.steps)
+    let ours = if d.find(d.note) is .Some(i) { i != d.old } else { false }
+    for k in 0..d.strikes.len() {
+        let s = d.strikes[k]
+        if s.done || (s.at != d.steps && !(s.at == 0 && ours)) { continue }
+        d.strikes[k].done = true
+        d.strike(s.blow)
+    }
+}
+
+priv layer RamDisk(m: std.sync.Shared<std.sync.Mutex<Ram>>): store.Disk {
+    fn track(_file: store.File) -> i32 fails { store.Problem } { fail .Unsupported }
+    fn locate(_fd: i32) -> str { "" }
+    fn network(_dir: str) -> bool { false }
+    fn elsewhere(file: store.File) -> bool {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            let found = false
+            for n in d.names { if n.node+1 == file.id.inode && n.path != file.path { found = true } }
+            found
+        }
+    }
+    fn reserve(_dir: str, _bytes: u64, _replacing: i32) -> i32 { -1 }
+    fn secure(_dir: str) {}
+    fn verify_name(fd: i32, path: str) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d => if d.find(path) != .Some(fd.to_u64()) { fail store.Problem.Busy } }
+    }
+    fn claim(path: str) -> i32 fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d => (d.find(path) ?? { fail store.Problem.Missing }).to_i32() }
+    }
+    fn nonce() -> u64 { std.sync.Shared.with_mutex(m) { mut d => d.clock += 1; d.clock } }
+    fn create(path: str) -> i32 fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.step()
+            if d.find(path) is .Some(_) { fail store.Problem.Occupied }
+            d.fresh(path, "")
+            (d.nodes.len()-1).to_i32()
+        }
+    }
+    fn encrypt(_fd: i32, _like: str) fails { store.Problem } { fail .NotEncrypted }
+    fn write(fd: i32, data: [u8]) {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.step()
+            d.clock += 1
+            d.nodes[fd.to_u64()].bytes.push_bytes(data)
+            d.nodes[fd.to_u64()].changed = d.clock
+        }
+    }
+    fn metadata(_fd: i32, _file: store.File) -> store.Notice { std.sync.Shared.with_mutex(m) { mut d => d.step() }; store.Notice {} }
+    fn flush(_fd: i32) { std.sync.Shared.with_mutex(m) { mut d => d.step() } }
+    fn close(_fd: i32) {}
+    fn publish(a: str, b: str, op: store.Publish) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.step()
+            if op is .Link || (op is .Swap && !d.swaps) { fail store.Problem.Unsupported }
+            // The program that holds the note lets nobody rename it or put another file in its place.
+            if d.locked && d.note != "" && (a == d.note || b == d.note) { fail store.Problem.Busy }
+            let i = d.find(a) ?? { fail store.Problem.Missing }
+            if d.find(b) is .Some(j) {
+                if !(op is .Swap) { fail store.Problem.Occupied }
+                d.unname(a)
+                d.unname(b)
+                d.names.push(Named { path: a.clone(), node: j })
+            } else {
+                if op is .Swap { fail store.Problem.Missing }
+                d.unname(a)
+            }
+            d.names.push(Named { path: b.clone(), node: i })
+        }
+    }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.step()
+            let i = d.find(path) ?? { fail store.Problem.Missing }
+            let now = d.id(i)
+            if now.inode != expected.inode || now.size != expected.size || now.modified_ns != expected.modified_ns { fail store.Problem.Busy }
+            d.unname(path)
+        }
+    }
+    fn remove(path: str) fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.step()
+            if d.find(path) is .None { fail store.Problem.Missing }
+            d.unname(path)
+        }
+    }
+    fn sync(_dir: str) { std.sync.Shared.with_mutex(m) { mut d => d.step() } }
+    fn lock_dir(_dir: str) -> i32 { std.sync.Shared.with_mutex(m) { mut d => d.step() }; 0 }
+    fn unlock_dir(_fd: i32) {}
+    fn read(path: str, _follow: bool, _limit: u64) -> store.File fails { store.Problem } {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.step()
+            let i = d.find(path) ?? { fail store.Problem.Missing }
+            store.File { path: path.clone(), resolved: path.clone(), id: d.id(i), bytes: d.nodes[i].bytes.clone() }
+        }
+    }
+}
+
+// ---- What a person and the other programs can do.
+
+@derive(Copy, Eq)
+priv enum Deed {
+    Type
+    Undo
+    Redo
+    Save
+    SaveAs
+    SaveAsTaken
+    Duplicate
+    DuplicateTaken
+    Move
+    MoveTaken
+    Stop
+    Mine
+    Theirs
+    Revert
+    Recreate
+    Autosave
+    /// The oldest waiting job is done and its answer read at once.
+    Answer
+    /// It is done, and its answer still on its way.
+    Work
+    /// The answer that was on its way.
+    Read
+    /// Of two waiting jobs the later one is done first.
+    Other
+    Look
+    Minute
+    Elsewhere
+    SamePlace
+    OldText
+    Replace
+    Remove
+    Back
+    Lock
+    ReadOnly
+    BlowCurrent
+    BlowOld
+    BlowBoth
+    BlowFresh
+    BlowStale
+}
+
+priv const DEEDS: [Deed; 35] = [.Type, .Undo, .Redo, .Save, .SaveAs, .SaveAsTaken, .Duplicate, .DuplicateTaken, .Move, .MoveTaken,
+    .Stop, .Mine, .Theirs, .Revert, .Recreate, .Autosave, .Answer, .Work, .Read, .Other, .Look, .Minute, .Elsewhere, .SamePlace,
+    .OldText, .Replace, .Remove, .Back, .Lock, .ReadOnly, .BlowCurrent, .BlowOld, .BlowBoth, .BlowFresh, .BlowStale]
+
+priv fn Deed.name(s: Deed) -> str {
+    match s {
+        .Type => "type"
+        .Undo => "Undo"
+        .Redo => "Redo"
+        .Save => "Command S"
+        .SaveAs => "Save As"
+        .SaveAsTaken => "Save As (name taken)"
+        .Duplicate => "Duplicate"
+        .DuplicateTaken => "Duplicate (name taken)"
+        .Move => "Move"
+        .MoveTaken => "Move (name taken)"
+        .Stop => "Stop Waiting"
+        .Mine => "keep mine"
+        .Theirs => "use theirs"
+        .Revert => "Revert"
+        .Recreate => "Recreate"
+        .Autosave => "autosave on/off"
+        .Answer => "answer"
+        .Work => "done on disk"
+        .Read => "answer read"
+        .Other => "later job first"
+        .Look => "look"
+        .Minute => "a minute"
+        .Elsewhere => "they add a line"
+        .SamePlace => "they change the same line"
+        .OldText => "they put the first text back"
+        .Replace => "they replace the file"
+        .Remove => "file removed"
+        .Back => "file back"
+        .Lock => "lock on/off"
+        .ReadOnly => "read-only on/off"
+        .BlowCurrent => "[next save: they write into the new version]"
+        .BlowOld => "[next save: they write into the old version]"
+        .BlowBoth => "[next save: one writes into the old, one into the new version]"
+        .BlowFresh => "[next save: they replace the new version]"
+        .BlowStale => "[next save: they replace the new version with older text]"
+    }
+}
+
+priv fn tagged(value: str, letter: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in value.replace("\n"," ").split(" ") {
+        if w.len() > 1 && w.byte(0) == letter && w.byte(1) >= '0' && w.byte(1) <= '9' { out.push(w.clone()) }
+    }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum Wish { Save, As, Copy, Move }
+
+/// Something the user asked for and that is not done, reported or taken back yet.
+priv struct Ask {
+    wish: Wish
+    path: str = ""
+    /// The user's words on the page then, and those taken off it that the file still had.
+    with: Vec<str>
+    without: Vec<str> = []
+}
+
+priv struct Past { state: u64, text: str }
+
+/// What must be true, told only from what the user and the other programs did.
+priv struct Truth {
+    now: u64 = 1
+    typed: u64 = 0
+    files: u64 = 0
+    mine: Vec<str> = []
+    theirs: Vec<str> = []
+    asks: Vec<Ask> = []
+    /// Pages the user asked to save, by their own words.
+    pages: Vec<str> = []
+    auto: bool = false
+    /// The last look began after the last change by another program.
+    seen: bool = true
+    gone: Option<str> = .None
+    gone_with: Vec<str> = []
+    beside: Vec<str> = []
+    undo: Vec<Past> = []
+    redo: Vec<Past> = []
+    at: Past
+    saved: str = "start"
+    /// Jobs that wait, and answers that wait, described for the comparison of states.
+    waiting: Vec<str> = []
+    answers: Vec<str> = []
+    /// Names of the jobs that wait, and of those that are done and not answered.
+    out: Vec<str> = []
+    done: Vec<str> = []
+    /// The numbers of all jobs that are not read yet.
+    numbers: Vec<u64> = []
+    writes: u64 = 0
+    looks: u64 = 0
+    /// Answers are being read, so a new job comes from the queue or from the app itself.
+    reading: bool = false
+    /// A Command S waited in the queue before they were read.
+    queued: bool = false
+    fault: str = ""
+    detail: str = ""
+    /// Faults with a cause that is clear, so that the walk can go on behind them.
+    known: Vec<(str, str)> = []
+    /// The first text of the file that is open now, and the files that a Save As left behind.
+    first: str = ""
+    left: Vec<(str, str)> = []
+    arrived: bool = false
+    loud: bool = false
+    /// Jobs that hung while a Save As went past them.
+    passed: Vec<str> = []
+    /// A Move waits in `moving` for the repeated save.
+    held_move: bool = false
+    old_path: str = ""
+}
+
+priv fn Truth.also(mut t: Truth, fault: str, detail: str) {
+    for k in t.known { if k.0 == fault { return } }
+    t.known.push((fault.clone(), detail.clone()))
+}
+
+priv fn Truth.wrong(mut t: Truth, fault: str, detail: str) { if t.fault == "" { t.fault = fault.clone(); t.detail = detail.clone() } }
+
+priv fn shows(s: Session) -> str { std.text.from_utf8_lossy(s.text().bytes(0, s.text().len())) }
+
+priv fn disk_text(m: std.sync.Shared<std.sync.Mutex<Ram>>, path: str) -> Option<str> { std.sync.Shared.with_mutex(m) { mut d => d.text(path) } }
+
+/// The status line says that the save is not done. A missing file is told there without a failure too.
+priv fn told(s: Session) -> bool { s.failure is .Some(_) || s.incoming is .Some(_) || s.missing }
+
+priv fn waits_to_move(s: Session) -> str { if s.moving is .Some(r) { r.path.clone() } else { "" } }
+
+priv fn has_all(have: Vec<str>, want: Vec<str>) -> bool { for w in want { if !have.contains(w) { return false } }; true }
+
+/// Where a state of the document is among those the user can reach.
+priv fn Truth.mark(t: Truth, state: u64) -> str {
+    if state == std.u64.MAX { return "never" }
+    if t.at.state == state { return "now" }
+    for i in 0..t.undo.len() { if t.undo[i].state == state { return "u$i" } }
+    for i in 0..t.redo.len() { if t.redo[i].state == state { return "r$i" } }
+    if t.at.state < state { return "later" }
+    "gone"
+}
+
+priv fn Ask.settle_with(mut a: Ask, page: Vec<str>) {
+    let with: Vec<str> = []
+    for w in a.with { if page.contains(w) { with.push(w.clone()) } }
+    let without: Vec<str> = []
+    for w in a.without { if !page.contains(w) { without.push(w.clone()) } }
+    a.with = move with
+    a.without = move without
+}
+
+/// The user changed the page. What they took back is no longer asked for.
+priv fn Truth.took_back(mut t: Truth, s: Session) {
+    let page = tagged(shows(s), 109)
+    t.mine = page.clone()
+    let left: Vec<Ask> = []
+    for a in t.asks {
+        let some = !a.with.is_empty() || !a.without.is_empty()
+        let next = Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }
+        next.settle_with(page)
+        if a.wish != .Save || !some || !next.with.is_empty() || !next.without.is_empty() { left.push(move next) }
+    }
+    t.asks = move left
+}
+
+priv fn Truth.forget_saves(mut t: Truth) {
+    let left: Vec<Ask> = []
+    for a in t.asks { if a.wish != .Save { left.push(Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }) } }
+    t.asks = move left
+    t.pages.clear()
+}
+
+priv fn Truth.ask_save(mut t: Truth, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>) {
+    let page = tagged(shows(s), 109)
+    let without: Vec<str> = []
+    for w in tagged(disk_text(m, s.path) ?? "", 109) { if !page.contains(w) { without.push(w.clone()) } }
+    t.pages.push(std.text.join(page, " "))
+    t.asks.push(Ask { wish: .Save, with: move page, without: move without })
+}
+
+/// The document moved from one state to another in a way of its own.
+priv fn Truth.follow(mut t: Truth, s: Session, how: Deed) {
+    let state = s.doc.state()
+    if state == t.at.state { return }
+    let old = std.mem.replace(mut t.at, Past { state, text: shows(s) })
+    if how == .Undo { let _ = try t.undo.pop(); t.redo.push(move old) }
+    else if how == .Redo { let _ = try t.redo.pop(); t.undo.push(move old) }
+    else { t.undo.push(move old); t.redo.clear() }
+}
+
+priv fn told_of(f: Option<store.File>, m: std.sync.Shared<std.sync.Mutex<Ram>>) -> str {
+    let .Some(file) = f else { return "-" }
+    let place = std.sync.Shared.with_mutex(m) { mut d =>
+        let names = ""
+        for n in d.names { if n.node+1 == file.id.inode { names.push(if n.path.contains("simplemd-") { "beside" } else { n.path }) } }
+        let same = file.id.inode > 0 && file.id.inode <= d.nodes.len() && d.nodes[file.id.inode-1].changed.to_i64() == file.id.modified_ns
+        "$names,$same"
+    }
+    "${file.path}[${std.text.from_utf8_lossy(file.bytes)}]${file.id.writable}$place"
+}
+
+priv fn queue_up(line: std.sync.Channel<Write>, move job: Write) {
+    match line.try_send(move job) {
+        .Ok(_) => {}
+        .Err(back) => { match move back { .Full { item } => item.close(), .Closed { item } => item.close() }; assert false }
+    }
+}
+
+/// Take the new jobs of the session, and look at each save of the note that begins.
+priv fn Truth.collect(mut t: Truth, s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) {
+    while w.jobs.try_recv() is .Ok(job) {
+        // What began while autosave was on may be finished when it is off.
+        if !job.compare && job.action == .Save && job.path == "" && t.auto { t.pages.push(std.text.join(tagged(shows(s), 109), " ")) }
+        if !job.compare && job.action == .Save && job.path == "" && !t.auto {
+            let page = tagged(shows(s), 109)
+            let asked = t.pages.contains(std.text.join(page, " "))
+            if !asked {
+                let more = for p in t.pages { if has_all(page, tagged(p, 109)) && p != "" { break true } } else { false }
+                let moves = for a in t.asks { if a.wish == .Move { break true } } else { false }
+                t.also("${if moves { "a Move that waited" } else if t.queued { "a Command S that waited" } else if t.reading { "a repeated save" } else { "a save" }}${if more { " saved words that nobody asked to save" } else { " saved a page that nobody asked to save" }}",
+                    "page [${std.text.join(page, " ")}], asked for [${std.text.join(t.pages, "] [")}]")
+                t.pages.push(std.text.join(page, " "))
+            }
+        }
+        if job.compare { t.seen = true }
+        t.waiting.push("${job.compare}${job.action == .Duplicate}${job.action == .Move}${job.path}|${t.mark(job.shot.state)}|${told_of(job.base, m)}|${job.held}")
+        if !job.compare { t.out.push(job.path.clone()) }
+        t.numbers.push(job.ticket)
+        queue_up(line, move job)
+    }
+}
+
+/// One job on the disk. Its answer waits for `read`.
+priv fn Truth.work(mut t: Truth, s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) needs { store.Disk } {
+    let .Ok(job) = line.try_recv() else { return }
+    let _ = try t.waiting.remove(0)
+    if job.compare {
+        let sample = inspect(move job)
+        let what = match sample.result {
+            .Ok(c) => {
+                let edits = ""
+                for e in c.changes { edits.push("${e.from}-${e.to}${e.text};") }
+                "${c.conflict}${c.saved}$edits${c.robbed is .Some(_)}${c.whole is .Some(_)}${told_of(.Some(c.file.clone()), m)}"
+            }
+            .Err(e) => reason(e)
+        }
+        t.answers.push("look ${sample.rev == s.rev()}$what")
+        t.looks += 1
+        assert w.samples.try_send(move sample) is .Ok(_)
+        return
+    }
+    for i in 0..t.out.len() { if t.out[i] == job.path { let _ = try t.out.remove(i); break } }
+    t.done.push(job.path.clone())
+    let note = job.action == .Save && job.path == ""
+    let path = s.path.clone()
+    if note {
+        std.sync.Shared.with_mutex(m) { mut d =>
+            d.note = path.clone()
+            d.old = d.find(path) ?? std.u64.MAX
+            d.read = d.text(path) ?? ""
+            d.steps = 0
+        }
+    }
+    let receipt = write(move job)
+    std.sync.Shared.with_mutex(m) { mut d =>
+        if d.note != "" { d.note = ""; d.strikes.clear() }
+        if !d.wrote.is_empty() { t.seen = false }
+    }
+    let error = if receipt.error is .Some(e) { reason(e) } else { "" }
+    if receipt.error is .Some(.Conflict(p)) { if beside(p) { error = "beside" } }
+    t.answers.push("save ${receipt.named}${receipt.duplicate}${t.mark(receipt.state)}|$error|${told_of(receipt.base, m)}|${told_of(receipt.prior, m)}|${told_of(receipt.replaced, m)}")
+    t.writes += 1
+    assert w.done.try_send(move receipt) is .Ok(_)
+}
+
+/// The document has a file of its own now. The old one keeps everything, and the app never writes it again.
+priv fn Truth.new_file(mut t: Truth, s: Session, old: str) {
+    t.theirs.clear()
+    t.arrived = true
+    t.old_path = old.clone()
+}
+
+/// The app reads what came in, as one turn of its window does.
+priv fn Truth.read(mut t: Truth, mut s: Session, w: Workers) {
+    let before = t.at.state
+    let old_path = s.path.clone()
+    t.reading = true
+    t.queued = s.save_waits()
+    let came = t.writes > 0
+    if came { t.writes -= 1; let _ = try t.done.remove(0) }
+    let _ = s.poll(w, t.now, t.auto)
+    if s.failure is .Some(.Conflict(p)) { if beside(p) && !t.beside.contains(p) { t.beside.push(p.clone()) } }
+    if s.path != old_path {
+        s.record_path()
+        let moved = for a in t.asks { if a.wish == .Move && a.path == s.path { break true } } else { false }
+        if !moved { t.new_file(s, old_path) }
+    }
+    let took = false
+    while t.looks > 0 && s.checking {
+        t.looks -= 1
+        let _ = try s.outside(w, t.now, false)
+        took = true
+    }
+    if t.waiting.is_empty() && t.looks == 0 && t.writes == 0 { t.numbers.clear() }
+    if t.looks == 0 && t.writes == 0 { t.answers.clear() } else { t.answers.push("read") }
+    t.follow(s, .Read)
+    t.saved = if s.doc.is_saved() { t.mark(s.doc.state()) } else { "${t.saved}/$took${s.failure is .Some(_)}" }
+    if before != t.at.state {
+        // Another program's text came in. The user's words stay, or the app says that they were taken.
+        let page = tagged(shows(s), 109)
+        for word in t.mine {
+            if !page.contains(word) {
+                if !s.words_taken() { t.wrong("a typed word left the page without a word", "$word is not in [${shows(s)}]") }
+            }
+        }
+        t.took_back(s)
+    }
+}
+
+priv fn Session.earlier_of(s: Session) -> str {
+    let out = ""
+    for e in s.earlier { out.push("[${std.text.from_utf8_lossy(e.file.bytes)} mine ${e.mine}]") }
+    out
+}
+
+priv fn Truth.show(t: Truth, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>, what: str) {
+    let asks = ""
+    for a in t.asks { asks.push("${match a.wish { .Save => "S", .As => "As", .Copy => "Copy", .Move => "Move" }}${a.path}[${std.text.join(a.with, " ")}] ") }
+    let line = "$what: page [${shows(s)}] file ${s.path} [${disk_text(m, s.path) ?? "none"}] failure ${if s.failure is .Some(e) { reason(e) } else { "-" }} question ${s.incoming is .Some(_)} saved ${s.saved()} missing ${s.missing} busy ${s.started is .Some(_)}${s.checking} queue ${s.requests.len()} moving ${waits_to_move(s)} owed ${s.owed is .Some(_)} asks $asks earlier ${s.earlier_of()} robbed ${s.robbed.len()} fault ${t.fault} known ${t.known.len()}"
+    let _ = dbg(line.replace("\n", "/"))
+}
+
+/// One thing happens. False if it can't at this moment.
+priv fn Truth.take(mut t: Truth, mut s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>, step: Deed) -> bool
+    needs { store.Disk } fails { store.Problem } {
+    t.now += 10
+    let file = disk_text(m, s.path)
+    match step {
+        .Type => {
+            t.typed += 1
+            s.place.selection = text.Selection.caret(0)
+            let _ = s.insert("m${t.typed} ", .Other, t.now) catch { _ => fail .Sequence }
+            t.follow(s, step)
+            t.saved = if s.doc.is_saved() { "now" } else { "${t.saved}+" }
+            t.took_back(s)
+        }
+        .Undo | .Redo => {
+            let done = s.apply(if step == .Undo { .Undo } else { .Redo }, t.now) catch { _ => fail .Sequence }
+            if done is .None { return false }
+            t.follow(s, step)
+            if s.doc.is_saved() { t.saved = "now" }
+            t.took_back(s)
+        }
+        .Save => {
+            // The app asks for another name after a failed Save As, and shows the question while one is open.
+            if s.failed_destination() || s.incoming is .Some(_) { return false }
+            t.ask_save(s, m)
+            let _ = s.save(w, t.now, "")
+        }
+        .Recreate => {
+            if !s.missing { return false }
+            t.files += 1
+            t.ask_save(s, m)
+            if !s.save(w, t.now, s.path.clone()) { t.forget_saves() }
+        }
+        .SaveAs | .SaveAsTaken | .Duplicate | .DuplicateTaken | .Move | .MoveTaken => {
+            t.files += 1
+            let taken = step == .SaveAsTaken || step == .DuplicateTaken || step == .MoveTaken
+            let path = if taken { "/a/taken${t.files}.md" } else { "/a/new${t.files}.md" }
+            if taken { std.sync.Shared.with_mutex(m) { mut d => d.fresh(path, "other\n") } }
+            let action: FileAction = if step == .SaveAs || step == .SaveAsTaken { .Save } else if step == .Duplicate || step == .DuplicateTaken { .Duplicate } else { .Move }
+            // Move saves first. The app asks before that when autosave is off.
+            let page = tagged(shows(s), 109)
+            let old_pages = t.pages.clone()
+            if action == .Move && !s.saved() { t.pages.push(std.text.join(page, " ")) }
+            if s.request(w, t.now, Request { path: path.clone(), action }) {
+                if s.alternate is .Some(_) { t.passed.append_move(t.out.clone()); t.passed.append_move(t.done.clone()) }
+                t.asks.push(Ask { wish: if action == .Save { .As } else if action == .Duplicate { .Copy } else { .Move }, path, with: move page })
+            } else { t.pages = move old_pages }
+        }
+        .Stop => {
+            if !s.stop_waiting(w) { return false }
+            t.asks.clear()
+            t.pages.clear()
+        }
+        .Mine | .Theirs => {
+            let .Some(offer) = s.incoming else { return false }
+            if s.checking { return false }
+            let seen = tagged(std.text.from_utf8_lossy(offer.bytes), 116)
+            let page = tagged(shows(s), 116)
+            if (try s.choose(step == .Theirs, t.now)) is .Ok(_) {
+                t.forget_saves()
+                t.follow(s, step)
+                t.saved = if s.doc.is_saved() { "now" } else { "never" }
+                if step == .Theirs { t.took_back(s) }
+                else {
+                    let left: Vec<str> = []
+                    for word in t.theirs { if page.contains(word) || !seen.contains(word) { left.push(word.clone()) } }
+                    t.theirs = move left
+                    if s.incoming is .None { t.ask_save(s, m); let _ = s.save(w, t.now, "") }
+                }
+            } else { t.saved = "${t.saved}/choice" }
+        }
+        .Revert => {
+            if s.checking || s.incoming is .Some(_) { return false }
+            if (try s.revert(t.now)) is .Ok(_) {
+                t.forget_saves()
+                t.follow(s, step)
+                t.saved = "now"
+                t.took_back(s)
+            } else { t.saved = "${t.saved}/revert" }
+        }
+        .Autosave => t.auto = !t.auto
+        .Answer => {
+            if t.waiting.is_empty() || t.writes+t.looks > 0 { return false }
+            t.work(s, w, line, m)
+            t.after_disk(m)
+            t.read(mut s, w)
+        }
+        .Work => { if t.waiting.is_empty() { return false }; t.work(s, w, line, m) }
+        .Read => { if t.writes+t.looks == 0 { return false }; t.read(mut s, w) }
+        .Other => {
+            if t.waiting.len() < 2 { return false }
+            let .Ok(job) = line.try_recv() else { return false }
+            queue_up(line, move job)
+            let first = t.waiting[0].clone()
+            let _ = try t.waiting.remove(0)
+            t.waiting.push(move first)
+        }
+        .Look => { if !s.check_disk(w) { return false } }
+        .Minute => { t.now += 60_000; t.read(mut s, w) }
+        .Elsewhere | .Replace | .SamePlace | .OldText => {
+            let .Some(old) = file else { return false }
+            if step == .OldText && old == t.first { return false }
+            std.sync.Shared.with_mutex(m) { mut d =>
+                let next = t.first.clone()
+                if step == .SamePlace {
+                    let end = old.find("\n") ?? old.len()
+                    let start = end
+                    while start > 0 && old.byte(start-1) != ' ' { start -= 1 }
+                    next = "${old[0..start]}${d.word()}${old[end..old.len()]}"
+                } else if step != .OldText { next = "$old${d.word()}\n" }
+                d.leaves_out(old, next)
+                if step == .Replace { d.fresh(s.path, next) } else { d.over(s.path, next) }
+            }
+            t.seen = false
+        }
+        .Remove => {
+            let .Some(old) = file else { return false }
+            t.gone = .Some(old.clone())
+            t.gone_with = [w.clone() for w in t.theirs if tagged(old, 116).contains(w)]
+            std.sync.Shared.with_mutex(m) { mut d => d.leaves_out(old, ""); d.unname(s.path) }
+            t.seen = false
+        }
+        .Back => {
+            if file is .Some(_) { return false }
+            let .Some(old) = std.mem.replace(mut t.gone, .None) else { return false }
+            std.sync.Shared.with_mutex(m) { mut d => d.fresh(s.path, old); for word in t.gone_with { d.wrote.push(word.clone()) } }
+            t.seen = false
+        }
+        .Lock => std.sync.Shared.with_mutex(m) { mut d => d.locked = !d.locked }
+        .ReadOnly => {
+            if file is .None { return false }
+            std.sync.Shared.with_mutex(m) { mut d => if d.find(s.path) is .Some(i) { d.nodes[i].writable = 1-d.nodes[i].writable } }
+            t.seen = false
+        }
+        .BlowCurrent => std.sync.Shared.with_mutex(m) { mut d => d.strikes = [Strike { at: 0, blow: .Current }] }
+        .BlowOld => std.sync.Shared.with_mutex(m) { mut d => d.strikes = [Strike { at: 0, blow: .Old }] }
+        .BlowBoth => std.sync.Shared.with_mutex(m) { mut d => d.strikes = [Strike { at: 0, blow: .Old }, Strike { at: 0, blow: .Current }] }
+        .BlowFresh => std.sync.Shared.with_mutex(m) { mut d => d.strikes = [Strike { at: 0, blow: .Fresh }] }
+        .BlowStale => std.sync.Shared.with_mutex(m) { mut d => d.strikes = [Strike { at: 0, blow: .Stale }] }
+    }
+    t.collect(s, w, line, m)
+    t.after_disk(m)
+    t.check(s, m)
+    t.reading = false
+    if t.loud { t.show(s, m, step.name()) }
+    true
+}
+
+/// The words of other programs are in some file, whatever the app did on the disk.
+priv fn Truth.after_disk(mut t: Truth, m: std.sync.Shared<std.sync.Mutex<Ram>>) {
+    let (wrote, dropped, all, copies) = std.sync.Shared.with_mutex(m) { mut d =>
+        let all = ""
+        let copies = 0u64
+        for n in d.names {
+            if !n.path.starts_with("/a/") { continue }
+            all.push(std.text.from_utf8_lossy(d.nodes[n.node].bytes))
+            all.push(" ")
+            if n.path.contains("simplemd-") { copies += 1 }
+        }
+        (std.mem.take(mut d.wrote), std.mem.take(mut d.dropped), all, copies)
+    }
+    let next: Vec<str> = []
+    for word in t.theirs { if !dropped.contains(word) { next.push(word.clone()) } }
+    for word in wrote { if !dropped.contains(word) { next.push(word.clone()) } }
+    t.theirs = move next
+    let there = tagged(all, 116)
+    for word in t.theirs { if !there.contains(word) { t.wrong("another program's word is in no file", "$word, $copies files beside the note") } }
+}
+
+priv fn Ask.done(a: Ask, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>) -> bool {
+    if a.wish == .Move { return s.path == a.path || (disk_text(m, a.path) is .Some(_) && !a.path.starts_with("/a/taken")) }
+    let .Some(now) = disk_text(m, if a.wish == .Save { s.path } else { a.path }) else { return false }
+    let words = tagged(now, 109)
+    if a.path.starts_with("/a/taken") || !has_all(words, a.with) { return false }
+    for word in a.without { if words.contains(word) { return false } }
+    true
+}
+
+priv fn Truth.quiet(t: Truth, s: Session) -> bool {
+    s.started is .None && s.alternate is .None && !s.checking && !s.recheck && s.requests.is_empty() && t.writes == 0
+}
+
+/// Everything that has to be true at every moment.
+priv fn Truth.check(mut t: Truth, s: Session, m: std.sync.Shared<std.sync.Mutex<Ram>>) {
+    if t.arrived {
+        t.arrived = false
+        t.first = disk_text(m, s.path) ?? ""
+        t.gone = .None
+        if disk_text(m, t.old_path) is .Some(all) { t.left.push((t.old_path.clone(), all)) }
+    }
+    for f in t.left { if f.0 != s.path && disk_text(m, f.0) != .Some(f.1.clone()) && t.passed.is_empty() { t.wrong("a file that Save As left behind has changed", f.0) } }
+    let page = shows(s)
+    let own = tagged(page, 109)
+    for word in t.mine { if !own.contains(word) { t.wrong("a typed word left the page", "$word is not in [$page]") } }
+    let quiet = t.quiet(s)
+    let left: Vec<Ask> = []
+    let held = s.moving is .Some(_)
+    for a in t.asks {
+        if a.done(s, m) { continue }
+        let waits = if a.wish == .Save { !quiet } else { t.out.contains(a.path) || t.done.contains(a.path) || waits_to_move(s) == a.path ||
+            (for r in s.requests { if r.path == a.path { break true } } else { false }) }
+        if !waits && !told(s) {
+            // A change that no look has seen yet can't be told.
+            if a.wish == .Save && !t.seen { left.push(Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }); continue }
+            let what = match a.wish { .Save => "Command S", .As => "Save As", .Copy => "Duplicate", .Move => "Move" }
+            let detail = "wanted [${std.text.join(a.with, " ")}] without [${std.text.join(a.without, " ")}], file [${disk_text(m, s.path) ?? "none"}], page [$page]"
+            // The next request in the queue began in the same moment, and with it the message went.
+            // A Save As that goes past one that hangs takes its place.
+            if t.passed.contains(a.path) && a.wish == .As { continue }
+            if t.passed.contains(a.path) { t.also("$what hung, a Save As went past it, and its failure is never told", detail) }
+            else if a.wish == .Move && t.held_move { t.also("a Move that waited for its save is forgotten", detail) }
+            else if t.reading && !quiet { t.also("$what ended quietly, because the next request wiped its message", detail) } else { t.wrong("$what ended quietly", detail) }
+        }
+        // A copy or a move that failed was reported once. A save stays asked for.
+        if waits || a.wish == .Save { left.push(Ask { wish: a.wish, path: a.path.clone(), with: a.with.clone(), without: a.without.clone() }) }
+    }
+    t.asks = move left
+    t.held_move = held
+    let files = std.sync.Shared.with_mutex(m) { mut d =>
+        let out: Vec<str> = []
+        for n in d.names { if n.path.starts_with("/a/simplemd-") { out.push(n.path.clone()) } }
+        out
+    }
+    if t.writes == 0 {
+        for f in files {
+            if t.beside.contains(f) { continue }
+            let named = s.told().contains(file_name(f))
+            if !named {
+                let detail = "[${disk_text(m, f) ?? ""}], failure ${if s.failure is .Some(e) { reason(e) } else { "none" }}"
+                if t.reading && !quiet { t.also("a file beside the note is never named, because the next request wiped its message", detail) } else { t.wrong("a file beside the note that nobody was told about", detail) }
+            }
+        }
+        for f in files { if !t.beside.contains(f) { t.beside.push(f.clone()) } }
+    }
+    if quiet && t.seen && s.state(t.now) == .Saved {
+        if disk_text(m, s.path) != .Some(page.clone()) { t.wrong("the app says Saved and the file has another text", "file [${disk_text(m, s.path) ?? "none"}], page [$page]") }
+    }
+}
+
+/// The app goes on by itself until nothing is left to do: answers come in, and it looks at the file after a
+/// change and once after a save that was busy or met another version.
+priv fn Truth.rest(mut t: Truth, mut s: Session, w: Workers, line: std.sync.Channel<Write>, m: std.sync.Shared<std.sync.Mutex<Ram>>) needs { store.Disk } fails { store.Problem } {
+    let looked = false
+    for _ in 0u64..60 {
+        if t.fault != "" { return }
+        t.now += 200
+        if !t.waiting.is_empty() { t.work(s, w, line, m); t.after_disk(m) }
+        if t.writes+t.looks > 0 || s.recheck { t.read(mut s, w) }
+        t.collect(s, w, line, m)
+        t.check(s, m)
+        t.reading = false
+        if t.loud { t.show(s, m, "rest") }
+        if !t.waiting.is_empty() || t.writes > 0 || s.checking { continue }
+        let met = if s.failure is .Some(e) { e == .Busy || (e is .Conflict(_) && s.incoming is .None) } else { false }
+        if !met { looked = false }
+        if !t.seen || (met && !s.failed_destination() && !looked) {
+            if met { looked = true }
+            if !s.check_disk(w) { t.seen = true }
+            t.collect(s, w, line, m)
+            continue
+        }
+        let page = shows(s)
+        let file = disk_text(m, s.path)
+        // Nothing is in the way and nothing is said. Then what others wrote is on the page too.
+        if !told(s) && !s.missing && file is .Some(all) {
+            for word in t.theirs { if tagged(all, 116).contains(word) && !tagged(page, 116).contains(word) { t.wrong("the page lacks another program's word and says nothing", "$word, page [$page]") } }
+        }
+        if file is .None && !s.missing && !told(s) { t.wrong("the file is gone and nothing is said", "") }
+        return
+    }
+    t.wrong("the app never comes to rest", "")
+}
+
+/// The recovery log gives back the page.
+priv fn Truth.logged(mut t: Truth, mut s: Session, w: Workers) needs { store.Disk } fails { store.Problem } {
+    for _ in 0u32..99 {
+        if s.pending(w) == 0 { break }
+        let pool = Pool.new()
+        defer pool.close()?
+        w.dispatch(pool, s)?
+        pool.finish()
+        pool.journal()?
+        while pool.next() is .Some(r) { w.accept(move r)? }
+        let _ = s.journal(w, t.now)
+    }
+    if s.log_error is .Some(e) { t.wrong("the recovery log failed", reason(e)); return }
+    let draft = store.recover(s.log)?
+    let text = std.text.from_utf8_lossy(draft.doc.text().bytes(0, draft.doc.text().len()))
+    let (torn, path) = (draft.torn, draft.path.clone())
+    draft.close()?
+    if torn || text != shows(s) || path != s.path { t.wrong("the recovery log has another page", "log [$text] $path, page [${shows(s)}]") }
+}
+
+priv fn hashed(value: str) -> (u64, u64) {
+    let a = 14695981039346656037u64
+    let b = 0x9e3779b97f4a7c15u64
+    for i in 0..value.len() {
+        let c = value.byte(i).to_u64()
+        a = (a ^ c).wrapping_mul(1099511628211)
+        b = b.wrapping_mul(6364136223846793005).wrapping_add(c.wrapping_add(1442695040888963407))
+    }
+    (a, b)
+}
+
+/// Everything that can make a difference for what comes next. Two sequences with the same picture go on as one.
+priv fn Truth.picture(t: Truth, s: Session, w: Workers, m: std.sync.Shared<std.sync.Mutex<Ram>>) -> (u64, u64) {
+    let p = "${shows(s)}|${t.saved}|${t.auto}${t.seen}|${t.typed}|${t.gone ?? "-"}|"
+    for x in t.undo { p.push("<${x.text}") }
+    for x in t.redo { p.push(">${x.text}") }
+    for a in t.asks { p.push("a${a.wish == .Save}${a.wish == .As}${a.wish == .Copy}${a.path}${std.text.join(a.with, ",")}!${std.text.join(a.without, ",")}") }
+    p.push("|${std.text.join(t.mine, ",")}|${std.text.join(t.theirs, ",")}|${std.text.join(t.pages, ";")}|${std.text.join(t.waiting, "&")}|${std.text.join(t.answers, "&")}|${t.writes}${t.looks}|")
+    p.push("${t.first}|${t.known.len()}|${std.text.join(t.passed, ",")}${t.held_move}|${std.text.join(t.out, ",")}|${std.text.join(t.done, ",")}|")
+    p.push("${s.path}|${s.missing}${s.held}${s.answer}${s.marked}${s.aside}${s.moved_unsynced}${s.recheck}${s.checking}${s.allowed}${s.again}|${t.mark(s.back)}|")
+    for x in s.taken { p.push("t${t.mark(x)}") }
+    for x in s.robbed { p.push("r${t.mark(x)}") }
+    p.push(if s.failure is .Some(e) { if e is .Conflict(f) { if beside(f) { "beside" } else { reason(e) } } else { reason(e) } } else { "" })
+    p.push("|${if s.own is .Some(e) { reason(e) } else { "" }}|${if s.owed is .Some(x) { t.mark(x) } else { "" }}|${if s.moving is .Some(r) { "${r.path}${if r.page is .Some(x) { t.mark(x) } else { "" }}" } else { "" }}|${std.text.join([if kept_beside(e) { "beside" } else { reason(e) } for e in s.unread], "+")}${s.late}${s.auto}|${s.destination.target}${s.failed_destination()}${s.destination.ticket == s.ticket}|")
+    let stopped = std.sync.Shared.with_mutex(w.stop) { mut last => last }
+    for n in t.numbers { p.push("n${n == s.ticket}${n < s.ticket}${n == s.check}${n <= stopped}") }
+    for r in s.requests { p.push("q${r.path}${r.action == .Move}${r.action == .Duplicate}${if r.page is .Some(x) { t.mark(x) } else { "" }}") }
+    p.push("|${s.started is .Some(_)}${s.alternate is .Some(_)}${s.state(t.now) == .Slow}${s.save_retry is .Some(_)}|")
+    p.push("${told_of(s.base, m)}|${told_of(s.incoming, m)}|")
+    for e in s.earlier { p.push("e${std.text.from_utf8_lossy(e.file.bytes)}${e.mine}${e.taken}${e.open is .Some(_)}${e.open == .Some(true)}") }
+    for f in s.asked { p.push("k${std.text.from_utf8_lossy(f.bytes)}") }
+    std.sync.Shared.with_mutex(m) { mut d =>
+        p.push("|${d.locked}${d.count}")
+        for k in d.strikes { p.push("s${k.at}${k.blow == .Current}${k.blow == .Old}${k.blow == .Fresh}") }
+        let rows: Vec<str> = []
+        for n in d.names {
+            if !n.path.starts_with("/a/") { continue }
+            rows.push("${if n.path.contains("simplemd-") { "beside" } else { n.path }}=${std.text.from_utf8_lossy(d.nodes[n.node].bytes)}${d.nodes[n.node].writable}")
+        }
+        rows.sort()
+        p.push(std.text.join(rows, "/"))
+    }
+    hashed(p)
+}
+
+priv struct End { able: bool = false, a: u64 = 0, b: u64 = 0, fault: str = "", detail: str = "", known: Vec<(str, str)> = [], longest: u64 = 0, beside: u64 = 0 }
+
+/// From an open saved note through all steps. The strikes wait from step `arm` on. With `rest` the app then goes on until nothing is left to do.
+priv fn live(steps: [Deed], strikes: [Strike], arm: u64, swaps: bool, rest: bool, loud: bool = false, skip: bool = false) -> End fails { store.Problem } {
+    let m = std.sync.Shared.new_mutex(Ram { swaps })
+    defer std.sync.Shared.release_mutex(move m)
+    std.sync.Shared.with_mutex(m) { mut d => d.fresh(NOTE, START) }
+    provide { RamDisk(m) } {
+        let w = Workers.new()
+        defer w.close()?
+        let s = open("/log", .Some(store.open(NOTE)?), false, w)?
+        defer s.close()
+        let line = std.sync.Channel.new<Write>(0)
+        defer std.sync.Channel.close_drain(move line) { move job => job.close() }
+        let t = Truth { at: Past { state: s.doc.state(), text: "$START" }, first: "$START", loud }
+        let end = End {}
+        for i in 0..steps.len() {
+            if i == arm { std.sync.Shared.with_mutex(m) { mut d => for k in strikes { d.strikes.push(k) } } }
+            if !t.take(mut s, w, line, m, steps[i])? { if skip { continue }; return end }
+            if t.fault != "" { break }
+        }
+        end.able = true
+        if t.fault == "" { t.logged(mut s, w)? }
+        let (a, b) = t.picture(s, w, m)
+        end.a = a
+        end.b = b
+        if rest && t.fault == "" { t.rest(mut s, w, line, m)? }
+        if rest && t.fault == "" { t.logged(mut s, w)? }
+        end.fault = t.fault.clone()
+        end.known = t.known.clone()
+        end.detail = t.detail.clone()
+        end.beside = t.beside.len()
+        end.longest = std.sync.Shared.with_mutex(m) { mut d => d.longest }
+        end
+    }
+}
+
+priv fn told_steps(steps: [Deed]) -> str {
+    let names: Vec<str> = []
+    for s in steps { names.push(s.name()) }
+    std.text.join(names, ", ")
+}
+
+
+priv struct Found { fault: str, detail: str, steps: Vec<Deed>, times: u64 = 1 }
+
+priv fn note_fault(mut all: Vec<Found>, e: End, steps: Vec<Deed>) {
+    for k in e.known { note_one(mut all, k.0, k.1, steps) }
+    if e.fault != "" { note_one(mut all, e.fault, e.detail, steps) }
+}
+
+priv fn note_one(mut all: Vec<Found>, fault: str, detail: str, steps: Vec<Deed>) {
+    for i in 0..all.len() { if all[i].fault == fault { all[i].times += 1; return } }
+    all.push(Found { fault: fault.clone(), detail: detail.clone(), steps: steps.clone() })
+}
+
+priv fn tell(all: Vec<Found>, how: str) needs { std.sys.Stdio } {
+    for f in all { std.sys.Stdio.eprintln("  $how: ${f.fault} (${f.times} times)\n    ${told_steps(f.steps)}\n    ${f.detail.replace("\n","/")}") }
+}
+
+/// Every sequence that begins with one of `starts`, up to `depth` steps longer. Sequences that lead to the same
+/// picture are continued once. One that ends in a fault is not continued.
+priv fn walk(starts: Vec<Vec<Deed>>, depth: u64, swaps: bool, how: str, plain: bool = false) -> Vec<Found> needs { std.tasks.Tasks, std.sys.Stdio } {
+    let seen = Map.new<u64, u64>()
+    let found: Vec<Found> = []
+    let edge: Vec<Vec<Deed>> = starts.clone()
+    let runs = 0u64
+    for level in 1u64..=depth {
+        let next: Vec<Vec<Deed>> = []
+        let from = 0u64
+        while from < edge.len() {
+            let to = std.num.min(edge.len(), from+256)
+            let tries: Vec<Vec<Deed>> = []
+            for i in from..to { for d in DEEDS { let one = edge[i].clone(); one.push(d); tries.push(move one) } }
+            let ends = std.tasks.par_map_dynamic(tries, 64) { steps => try live(steps, [], 0, swaps, false) }
+            let fresh: Vec<Vec<Deed>> = []
+            for i in 0..tries.len() {
+                let e: End = match ends[i] { .Ok(e) => e.clone(), .Err(p) => End { able: true, a: i, fault: "the walk stopped", detail: reason(p) } }
+                if !e.able { continue }
+                runs += 1
+                if e.fault != "" { note_one(mut found, e.fault, e.detail, tries[i]); continue }
+                if !plain && seen.lookup(e.a) == .Some(e.b) { continue }
+                seen.insert(e.a, e.b)
+                fresh.push(tries[i].clone())
+            }
+            let rests = std.tasks.par_map_dynamic(fresh, 64) { steps => try live(steps, [], 0, swaps, true) }
+            for i in 0..fresh.len() {
+                let e: End = match rests[i] { .Ok(e) => e.clone(), .Err(p) => End { fault: "the walk stopped", detail: reason(p) } }
+                note_fault(mut found, e, fresh[i])
+                next.push(fresh[i].clone())
+            }
+            from = to
+        }
+        std.sys.Stdio.eprintln("$how length $level: $runs sequences so far, ${next.len()} new pictures")
+        edge = move next
+    }
+    found
+}
+
+/// Moments from which it is worth going further than from a note that was just opened.
+priv fn moments() -> Vec<Vec<Deed>> {
+    [
+        [.Type, .Save, .Answer, .Type]
+        [.Type, .Elsewhere, .Save, .Answer]
+        [.Type, .SamePlace, .Save, .Answer, .Look, .Answer]
+        [.Type, .Remove, .Save, .Answer, .Look, .Answer]
+        [.Type, .Lock, .Save, .Answer, .Lock]
+        [.Type, .SaveAsTaken, .Answer]
+        [.Type, .Save, .Minute]
+        [.Type, .Elsewhere, .Look, .Answer, .Undo]
+        [.Type, .Save, .Answer, .OldText, .Look, .Answer]
+        [.Type, .Elsewhere, .Move, .Answer]
+        [.Type, .ReadOnly, .Save, .Answer]
+        [.Type, .BlowBoth, .Save, .Answer]
+        [.Type, .BlowCurrent, .Save, .Answer]
+        [.Type, .BlowStale, .Save, .Answer]
+        [.Type, .BlowFresh, .Save, .Answer]
+        [.Autosave, .Type, .Minute]
+        [.Autosave, .Type, .Elsewhere, .Minute, .Answer]
+    ]
+}
+
+/// One and two programs write at any two disk steps of a save, each in four ways. `more` happens between the
+/// answer and the rest.
+priv fn exchange(before: Vec<Deed>, more: Vec<Vec<Deed>>, swaps: bool, how: str) -> Vec<Found> needs { std.tasks.Tasks, std.sys.Stdio } fails { store.Problem } {
+    let base = before.clone()
+    base.append_copy([.Type, .Save, .Answer])
+    let last = live(base, [], 0, swaps, true)?.longest
+    let blows: [Blow; 4] = [.Current, .Old, .Fresh, .Stale]
+    let one: Vec<Strike> = []
+    // A save that meets something takes more steps than one that doesn't.
+    for at in 1..=last+8 { for b in blows { one.push(Strike { at, blow: b }) } }
+    let cases: Vec<(Vec<Strike>, Vec<Deed>)> = []
+    for m in more {
+        let steps = base.clone()
+        steps.append_copy(m)
+        for i in 0..one.len() {
+            cases.push(([one[i]], steps.clone()))
+            for j in i..one.len() { cases.push(([one[i], one[j]], steps.clone())) }
+        }
+    }
+    let arm = before.len()
+    let ends = std.tasks.par_map_dynamic(cases, 64) { c => try live(c.1, c.0, arm, swaps, true) }
+    let found: Vec<Found> = []
+    let beside = 0u64
+    for i in 0..cases.len() {
+        let e: End = match ends[i] { .Ok(e) => e.clone(), .Err(p) => End { fault: "the walk stopped", detail: reason(p) } }
+        let where_ = ""
+        for k in cases[i].0 { where_.push("step ${k.at} ${match k.blow { .Current => "into the note", .Old => "into the old version", .Fresh => "a new file", .Stale => "a new file from the old text" }}; ") }
+        e.detail = "$where_${e.detail}"
+        if e.beside > 0 { beside += 1; if cases[i].0.len() == 1 { note_one(mut found, "one program wrote and a second file stays beside the note", e.detail, cases[i].1) } }
+        note_fault(mut found, e, cases[i].1)
+    }
+    std.sys.Stdio.eprintln("$how: ${cases.len()} saves of $last steps with one or two writers, $beside left a second file")
+    found
+}
+
+/// Take steps away as long as the same fault stays.
+priv fn shorten(steps: Vec<Deed>, fault: str, swaps: bool) -> Vec<Deed> {
+    let now = steps.clone()
+    let i = 0u64
+    while i < now.len() {
+        let less = now.clone()
+        let _ = try less.remove(i)
+        let same = match try live(less, [], 0, swaps, true, false, true) {
+            .Ok(e) => e.able && (e.fault == fault || (for k in e.known { if k.0 == fault { break true } } else { false }))
+            .Err(_) => false
+        }
+        if same { now = move less; i = 0 } else { i += 1 }
+    }
+    now
+}
+
+/// Long sequences. What can't happen at its moment is left out.
+priv fn wander(seed: u64, count: u64, length: u64, swaps: bool, how: str) -> Vec<Found> needs { std.tasks.Tasks, std.sys.Stdio } {
+    let rolls = seed
+    let all: Vec<Vec<Deed>> = []
+    for _ in 0..count {
+        let steps: Vec<Deed> = []
+        for _ in 0..length {
+            rolls = rolls.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let k = (rolls >> 33) % (DEEDS.len()+14)
+            steps.push(if k < DEEDS.len() { DEEDS[k] } else if k < DEEDS.len()+8 { .Answer } else if k < DEEDS.len()+10 { .Type } else if k < DEEDS.len()+12 { .Save } else { .Look })
+        }
+        all.push(move steps)
+    }
+    let ends = std.tasks.par_map_dynamic(all, 16) { steps => try live(steps, [], 0, swaps, true, false, true) }
+    let found: Vec<Found> = []
+    for i in 0..all.len() {
+        let e: End = match ends[i] { .Ok(e) => e.clone(), .Err(p) => End { fault: "the walk stopped", detail: reason(p) } }
+        note_fault(mut found, e, all[i])
+    }
+    for f in mut found { f.steps = shorten(f.steps, f.fault, swaps) }
+    std.sys.Stdio.eprintln("$how: $count sequences of $length steps, seed $seed")
+    found
+}
+
+// ---- The walks. They fail as long as there is a fault and print its shortest sequence.
+
+test "save table: going on once from equal pictures hides no fault" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for swaps in [true, false] {
+            let all = walk([[]], 3, swaps, "every sequence, swaps $swaps", true)
+            let once = walk([[]], 3, swaps, "merged, swaps $swaps")
+            assert all.len() == once.len()
+            for f in all { assert (for g in once { if f.fault == g.fault && f.steps.len() == g.steps.len() { break true } } else { false }) }
+        }
+    }
+}
+
+@timeout(ms: 600000)
+test "save table: every sequence from a note that was just opened" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let found = walk([[]], 5, true, "opened, files can be swapped")
+        tell(found, "opened, files can be swapped")
+        let slow = walk([[]], 4, false, "opened, files can't be swapped")
+        tell(slow, "opened, files can't be swapped")
+        assert found.is_empty() && slow.is_empty()
+    }
+}
+
+@timeout(ms: 600000)
+test "save table: every sequence from the moments after something went wrong" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let good = true
+        for swaps in [true, false] {
+            let found = walk(moments(), 3, swaps, "moments, swaps $swaps")
+            tell(found, "moments, swaps $swaps")
+            good = good && found.is_empty()
+        }
+        assert good
+    }
+}
+
+@timeout(ms: 600000)
+test "save table: one or two programs write between any steps of the exchange" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let good = true
+        for swaps in [true, false] {
+            let first = exchange([], [[], [.Type], [.Undo], [.Save], [.OldText], [.Duplicate]], swaps, "exchange, swaps $swaps")?
+            tell(first, "exchange, swaps $swaps")
+            let second = exchange([.Type, .Save, .Answer], [[], [.OldText]], swaps, "second save, swaps $swaps")?
+            tell(second, "second save, swaps $swaps")
+            good = good && first.is_empty() && second.is_empty()
+        }
+        assert good
+    }
+}
+
+@timeout(ms: 600000)
+test "save table: long random sequences" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let good = true
+        for swaps in [true, false] {
+            let found = wander(20261230, 80000, 24, swaps, "random, swaps $swaps")
+            tell(found, "random, swaps $swaps")
+            good = good && found.is_empty()
+        }
+        assert good
+    }
+}
+
+// ---- What the walks found, as the shortest sequences.
+
+/// Prints the moments one by one if the sequence still ends in a fault.
+priv fn clean(steps: Vec<Deed>, strikes: Vec<Strike>, swaps: bool) -> bool needs { std.sys.Stdio } fails { store.Problem } {
+    let e = live(steps, strikes, 0, swaps, true)?
+    assert e.able
+    if e.fault == "" && e.known.is_empty() { return true }
+    let _ = live(steps, strikes, 0, swaps, true, true)?
+    std.sys.Stdio.eprintln("${told_steps(steps)}, swaps $swaps: ${e.fault}")
+    for k in e.known { std.sys.Stdio.eprintln("  ${k.0}") }
+    false
+}
+
+priv fn both(cases: Vec<Vec<Deed>>) -> bool needs { std.sys.Stdio } fails { store.Problem } {
+    let good = true
+    for steps in cases { for swaps in [true, false] { good = clean(steps, [], swaps)? && good } }
+    good
+}
+
+test "save table fault 1: the next request in the queue wipes the message of the one before" {
+    provide { std.sys.Host } {
+        assert both([[.DuplicateTaken, .Duplicate], [.MoveTaken, .SaveAs], [.Type, .BlowBoth, .Save, .Save]])?
+    }
+}
+
+test "save table fault 2: a Command S or Move that waited saves the page of later, also words that were typed or taken back since" {
+    provide { std.sys.Host } {
+        assert both([[.Look, .Save, .Type], [.Type, .Save, .Save, .Undo], [.Type, .Move, .Type], [.Type, .Move, .Undo],
+            [.Look, .Remove, .Answer, .Recreate, .Recreate, .Type]])?
+    }
+}
+
+test "save table fault 3: a Move whose save met another program is forgotten" {
+    provide { std.sys.Host } { assert both([[.Type, .Move, .BlowFresh], [.Type, .Elsewhere, .Move, .Answer, .Undo]])? }
+}
+
+test "save table fault 4: the second Command S is forgotten when another program writes right after the first" {
+    provide { std.sys.Host } { assert both([[.Type, .BlowCurrent, .Save, .Type, .Save]])? }
+}
+
+test "save table fault 5: words saved in the moment another program wrote can later be taken out unannounced" {
+    provide { std.sys.Host } {
+        assert both([[.Type, .BlowFresh, .Save, .Answer, .Look, .Answer, .OldText], [.Type, .BlowBoth, .Save, .Answer, .Revert, .OldText]])?
+    }
+}
+
+test "save table fault 6: Stop Waiting after the disk was done hides what happened there" {
+    provide { std.sys.Host } { assert both([[.Move, .Work, .Stop, .Read, .Look], [.Type, .BlowBoth, .Save, .Work, .Stop]])? }
+}
+
+test "save table fault 7: a Duplicate or Move that hung fails without a word after a Save As went past it" {
+    provide { std.sys.Host } { assert both([[.DuplicateTaken, .Minute, .SaveAs, .Other], [.MoveTaken, .Minute, .SaveAs, .Other]])? }
+}
+
+/// Only where files can't be swapped: the old version got words, and a new file took the free name.
+test "save table fault 8: two files stay beside the note and only one is named" {
+    provide { std.sys.Host } {
+        assert clean([.Type, .Save, .Answer], [Strike { at: 8, blow: .Current }, Strike { at: 10, blow: .Fresh }], false)?
+    }
+}
+
+test "save table fault 9: Redo ends the question, and what others wrote in the meantime never comes" {
+    provide { std.sys.Host } {
+        assert both([[.SamePlace, .Look, .Answer, .Undo, .Elsewhere, .Look, .Answer, .Redo],
+            [.SamePlace, .Look, .Answer, .Undo, .Elsewhere, .Look, .Answer, .Duplicate, .Redo]])?
+    }
+}
+
+test "save table fault 10: of two second files in a row only the first is named" {
+    provide { std.sys.Host } {
+        assert both([[.BlowBoth, .Look, .Type, .Answer, .Move, .Look, .Answer, .Answer, .BlowBoth, .Type, .Save, .Duplicate]])?
+    }
+}
+
+test "save table fault 11: a Move after a failed Save As and a failed Duplicate waits forever" {
+    provide { std.sys.Host } { assert both([[.Type, .SaveAsTaken, .Answer, .DuplicateTaken, .Answer, .Move], [.Type, .SaveAsTaken, .DuplicateTaken, .Move]])? }
+}
+
+/// The message of a refused Move stays for a moment. Command S on a saved page ends it, so closing asks nothing.
+test "save table fault 12: Save does not end the message of a refused Move" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let td = std.r#test.TempDir.with_prefix("save-table")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let root = std.r#test.TempDir.path(td)
+        std.sys.write_text("$root/note.md", "words\n")?
+        std.sys.write_text("$root/taken.md", "other")?
+        let state = std.sync.Shared.new_mutex(Drive {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Far(state) } {
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log", .Some(store.open("$root/note.md")?), false, w)?
+            defer s.close()
+            assert s.request(w, 1, Request { path: "$root/taken.md", action: .Move })
+            let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+            w.write_now(move job)
+            assert s.poll(w, 2, false) && s.failure is .Some(_) && s.saved()
+            // Without a word of the user it stays that long.
+            assert s.check_disk(w)
+            answer(mut s, w, 3)?
+            assert s.failure is .Some(_)
+            assert s.save(w, 4, "")
+            answer(mut s, w, 5)?
+            assert s.failure is .None && s.saved()
+        }
+        assert std.sys.Fs.read_text("$root/note.md")? == "words\n" && std.sys.Fs.read_text("$root/taken.md")? == "other"
+    }
+}
+
+/// The same with the real store in a real folder.
+test "save table faults on real files: 1, 2, 3, 4, 6 and 7" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let bad: Vec<str> = []
+        for way in [1u32, 2, 3, 4, 6, 7] {
+            let td = std.r#test.TempDir.with_prefix("save-table")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/note.md"
+            let theirs = "top\n\nend\ntheirs\n"
+            std.sys.write_text(path, "top\n\nend\n")?
+            std.sys.write_text("$root/taken.md", "other")?
+            let state = std.sync.Shared.new_mutex(Drive {})
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Far(state) } {
+                let w = Workers.new()
+                defer w.close()?
+                let s = open("$root/log", .Some(store.open(path)?), false, w)?
+                defer s.close()
+                let copy = Request { path: "$root/taken.md", action: .Duplicate }
+                if way == 1 {
+                    assert s.request(w, 1, move copy) && s.request(w, 1, Request { path: "$root/copy.md", action: .Duplicate })
+                    assert s.receive_now(w)
+                    if s.failure is .None { bad.push("1: the failed Duplicate is not told") }
+                } else if way == 2 {
+                    assert s.check_disk(w)
+                    let _ = s.save(w, 1, "")
+                    let _ = s.insert("later ", .Other, 2)?
+                    // The look begins again after the word, and then the save goes on.
+                    answer(mut s, w, 3)?
+                    if s.checking { answer(mut s, w, 3)? }
+                    while s.receive_now(w) {}
+                    if std.sys.Fs.read_text(path)?.contains("later") { bad.push("2: a word typed after Command S is in the file") }
+                    let _ = s.insert("one ", .Other, 4)?
+                    let undone = s.text().bytes(0, 999)
+                    assert s.save(w, 5, "") && s.save(w, 6, "")
+                    let _ = s.apply(.Undo, 7)?
+                    while s.receive_now(w) {}
+                    if std.sys.Fs.read_text(path)? != std.text.from_utf8_lossy(undone) { bad.push("2: the page after Undo was saved, and nobody asked for it") }
+                } else if way == 3 {
+                    let _ = s.insert("one ", .Other, 1)?
+                    std.sys.write_text(path, theirs)?
+                    assert s.request(w, 2, Request { path: "$root/moved.md", action: .Move }) && s.receive_now(w)
+                    let _ = s.apply(.Undo, 3)?
+                    assert s.check_disk(w)
+                    answer(mut s, w, 4)?
+                    while s.receive_now(w) {}
+                    if s.path == path && s.failure is .None && s.incoming is .None { bad.push("3: the note did not move and nothing says so") }
+                } else if way == 4 {
+                    let _ = s.insert("one ", .Other, 1)?
+                    std.sync.Shared.with_mutex(state) { mut d => d.eager = true }
+                    assert s.save(w, 2, "")
+                    let _ = s.insert("two ", .Other, 3)?
+                    assert s.save(w, 4, "") && s.receive_now(w) && s.receive_now(w) && s.check_disk(w)
+                    answer(mut s, w, 5)?
+                    while s.receive_now(w) {}
+                    if !std.sys.Fs.read_text(path)?.contains("two") && s.failure is .None && s.incoming is .None { bad.push("4: the second Command S is not in the file and nothing says so") }
+                } else if way == 6 {
+                    assert s.request(w, 1, Request { path: "$root/moved.md", action: .Move })
+                    let .Ok(job) = w.jobs.try_recv() else { assert false; return }
+                    w.write_now(move job)
+                    assert s.stop_waiting(w) && s.receive(w, true) && s.check_disk(w)
+                    answer(mut s, w, 2)?
+                    if s.path == path && !std.sys.Fs.exists(path)? && s.failure is .None && !s.missing { bad.push("6: the note has moved, the app shows the old name and says nothing") }
+                } else {
+                    assert s.request(w, 1, move copy)
+                    let .Ok(stuck) = w.jobs.try_recv() else { assert false; return }
+                    assert s.save(w, 5000, "$root/new.md") && s.receive_now(w) && s.path == "$root/new.md"
+                    w.write_now(move stuck)
+                    let _ = s.receive(w, false)
+                    let _ = s.poll(w, 5001, false)
+                    if s.failure is .None { bad.push("7: the Duplicate that hung has failed and nothing says so") }
+                }
+                w.finish()
+                w.drain()?
+            }
+        }
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.is_empty()
+    }
+}
+
+/// Another program is there in the one moment that matters. Where files can be swapped, it replaces the new
+/// version at once with one that has a line more. Where they can't, it writes into the note just before that
+/// steps aside, and then puts a file of its own under the free name.
+priv layer Moment(swaps: bool): store.Disk needs { store.Disk, std.sys.Fs } {
+    fn track(file: store.File) -> i32 fails { store.Problem } { store.Disk.track(file)? }
+    fn locate(fd: i32) -> str fails { store.Problem } { store.Disk.locate(fd)? }
+    fn network(_dir: str) -> bool { false }
+    fn elsewhere(file: store.File) -> bool { store.Disk.elsewhere(file) }
+    fn reserve(dir: str, bytes: u64, replacing: i32) -> i32 fails { store.Problem } { store.Disk.reserve(dir,bytes,replacing)? }
+    fn secure(dir: str) fails { store.Problem } { store.Disk.secure(dir)? }
+    fn verify_name(fd: i32, path: str) fails { store.Problem } { store.Disk.verify_name(fd,path)? }
+    fn claim(path: str) -> i32 fails { store.Problem } { store.Disk.claim(path)? }
+    fn nonce() -> u64 { store.Disk.nonce() }
+    fn create(path: str) -> i32 fails { store.Problem } { store.Disk.create(path)? }
+    fn encrypt(fd: i32, like: str) fails { store.Problem } { store.Disk.encrypt(fd,like)? }
+    fn write(fd: i32, data: [u8]) fails { store.Problem } { store.Disk.write(fd,data)? }
+    fn metadata(fd: i32, file: store.File) -> store.Notice fails { store.Problem } { store.Disk.metadata(fd,file)? }
+    fn flush(fd: i32) fails { store.Problem } { store.Disk.flush(fd)? }
+    fn close(fd: i32) fails { store.Problem } { store.Disk.close(fd)? }
+    fn publish(a: str, b: str, operation: store.Publish) fails { store.Problem } {
+        if operation is .Swap && !swaps { add_line(b) catch { _ => fail .Io }; fail .Unsupported }
+        store.Disk.publish(a,b,operation)?
+        // Windows has no swap. There the new version arrives with a rename.
+        if swaps && b.ends_with("/note.md") {
+            let now = std.sys.Fs.read_text(b) catch { _ => fail .Io }
+            std.sys.Fs.write_atomic(b,"${now}theirs\n") catch { _ => fail .Io }
+        }
+        if !swaps && a.ends_with("/note.md") { std.sys.write_text(a,"a new file\n") catch { _ => fail .Io } }
+    }
+    fn remove_version(path: str, expected: store.Identity) fails { store.Problem } { store.Disk.remove_version(path,expected)? }
+    fn remove(path: str) fails { store.Problem } { store.Disk.remove(path)? }
+    fn sync(dir: str) fails { store.Problem } { store.Disk.sync(dir)? }
+    fn lock_dir(dir: str) -> i32 fails { store.Problem } { store.Disk.lock_dir(dir)? }
+    fn unlock_dir(fd: i32) { store.Disk.unlock_dir(fd) }
+    fn read(path: str, follow: bool, limit: u64) -> store.File fails { store.Problem } { store.Disk.read(path,follow,limit)? }
+}
+
+test "save table faults on real files: 5 and 8" {
+    provide { std.sys.Host, store.Native, store.Mac } {
+        let bad: Vec<str> = []
+        for swaps in [true, false] {
+            let td = std.r#test.TempDir.with_prefix("save-moment")?
+            defer std.r#test.TempDir.close_quiet(move td)
+            let root = std.r#test.TempDir.path(td)
+            let path = "$root/here/note.md"
+            std.sys.Fs.make_dir_all("$root/here")?
+            std.sys.write_text(path, "top\n\nend\n")?
+            let w = Workers.new()
+            defer w.close()?
+            let s = open("$root/log", .Some(store.open(path)?), false, w)?
+            defer s.close()
+            let _ = s.insert("one ", .Other, 1)?
+            assert s.save(w, 2, "")
+            provide { Moment(swaps) } { assert s.receive_now(w) }
+            if swaps {
+                assert std.sys.Fs.read_text(path)? == "one top\n\nend\ntheirs\n" && s.check_disk(w)
+                answer(mut s, w, 3)?
+                assert s.saved()
+                std.sys.write_text(path, "top\n\nend\n")?
+                assert s.check_disk(w)
+                answer(mut s, w, 4)?
+                if !std.text.from_utf8_lossy(s.text().bytes(0, 999)).contains("one") && !s.words_taken() { bad.push("5: a saved word was taken out and nothing says so") }
+            } else {
+                let .Some(problem) = s.failure else { assert false; return }
+                for entry in std.sys.Fs.list("$root/here")? {
+                    if entry.name != "note.md" && !reason(problem).contains(entry.name) { bad.push("8: ${std.sys.Fs.read_text("$root/here/${entry.name}")?.replace("\n", "/")} is in a second file that no message names") }
+                }
+            }
+            w.finish()
+            w.drain()?
+        }
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.is_empty()
+    }
+}

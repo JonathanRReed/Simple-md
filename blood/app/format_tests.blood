@@ -6,7 +6,9 @@ test "writing shortcuts dispatch the formatting menu tags" {
         (146,"0",9),(65,"1",9),(148,"2",9),(149,"3",9),(150,"4",9),(151,"5",9),(152,"6",9)] {
         let matches=0u64
         for entry in book.entries {
-            if entry.key==key && entry.keys==mask {
+            if mask==9 && std.os.target_os()!=1u8 {
+                if entry.tag==tag { assert entry.key=="" && entry.keys==0; matches+=1 }
+            } else if entry.key==key && entry.keys==mask {
                 assert entry.tag==tag
                 matches+=1
             }
@@ -27,7 +29,7 @@ test "menu command IDs and Mac key equivalents are unique" {
                 // Command + and Command = are aliases for the same Zoom In command.
                 if a.tag==b.tag {
                     assert a.tag==LARGER && a.keys & HIDDEN!=0 && a.label==b.label
-                    assert a.key=="=" && b.key=="+"
+                    assert a.key=="=" && b.key==if std.os.target_os()==1u8 { "+" } else { "=" }
                 }
                 if a.key!="" && a.keys & 15==b.keys & 15 { assert a.key.lower()!=b.key.lower() }
             }
@@ -82,7 +84,9 @@ test "Mac application commands own the writing and pane shortcuts, including hid
         (LIVE,"1",5),(SIDE,"2",5),(SOURCE,"3",5),(READ_MODE,"0",5),(PREV_CHANGE,"\u{F700}",5),(NEXT_CHANGE,"\u{F701}",5)] {
         let found=0u64
         for entry in commands.entries {
-            if entry.key==key && entry.keys==mask { assert entry.tag==tag; found+=1 }
+            if tag==NEXT && std.os.target_os()!=1u8 {
+                if entry.tag==NEXT { assert entry.key=="\u{F706}" && entry.keys==0; found+=1 }
+            } else if entry.key==key && entry.keys==mask { assert entry.tag==tag; found+=1 }
         }
         assert found==1
     }
@@ -139,8 +143,8 @@ test "format.each host has one visible command per ID and no ambiguous key" {
                 }
                 if entry.tag<=0 { continue }
                 if entry.tag==TAB_LIST {
-                    assert entry.key==if os==0 { "b" } else { "s" }
-                    assert entry.keys==if os==0 { 5u32 } else { 9u32 }
+                    assert entry.key==if os!=1 { "b" } else { "s" }
+                    assert entry.keys==if os!=1 { 5u32 } else { 9u32 }
                 }
                 if entry.keys & HIDDEN==0 {
                     assert ids.insert(entry.tag)
@@ -181,6 +185,188 @@ test "format.menu offers Install Command once on the Mac" {
                 }
             }
             assert count==if os==1 { 1u64 } else { 0u64 }
+        }
+    }
+}
+
+test "format.About is actionable and only AppKit gets responder commands" {
+    for os in [0u8,1u8,2u8] {
+        for editable in [true,false] {
+            let about=0u64
+            for e in platform_menu(editable,os).entries {
+                if e.label=="About SimpleMD Blood" {
+                    assert if os==1 { e.tag== -1 } else { e.tag>0 }
+                    about+=1
+                }
+                if os!=1 && e.tag!= -10 && e.tag!= -11 { assert e.tag>=0 }
+            }
+            assert about==1
+        }
+    }
+}
+
+test "format.the welcome page has no document for Save As" {
+    let state=MenuState {}
+    assert !state.can_save_as()
+    state.page=true
+    assert state.can_save_as()
+    state.locked=true
+    assert !state.can_save_as()
+    state.missing=true
+    assert state.can_save_as()
+    state.damaged=true
+    assert !state.can_save_as()
+}
+
+test "format.desktop shortcuts are reachable and unique after key translation" {
+    for os in [0u8,2u8] {
+        for editable in [false,true] {
+            let keys: Set<str>=Set.new()
+            // Both hosts handle Ctrl+W before walking the menu.
+            assert keys.insert("1:w")
+            for e in platform_menu(editable,os).entries {
+                if e.tag<=0 || e.key=="" { continue }
+                let mods=e.keys & 15
+                let key=e.key.lower()
+                // desktop_key uses the unshifted physical key for these three.
+                if mods==3 { key=match key { "{"=>"[", "}"=>"]", "|"=>"\\", _=>key } }
+                if e.tag==FOCUS_TABS { assert mods==1 && key=="\u{F709}" }
+                if e.tag==NEXT { assert key=="\u{F706}" && mods==0 }
+                else {
+                    // Neither host produces the Mac Control bit.
+                    assert mods==1 || mods==3 || mods==5 || mods==7
+                    assert (key.len()==1 && "abcdefghijklmnopqrstuvwxyz0123456789,/-=[]\\".contains(key)) ||
+                        key=="\u{F700}" || key=="\u{F701}" || key=="\u{F703}" || key=="\u{F709}"
+                }
+                if key=="s" && mods==1 { assert e.tag==SAVE }
+                if key=="s" && mods==3 { assert e.tag==SAVE_AS }
+                assert keys.insert("$mods:$key")
+            }
+        }
+    }
+}
+
+test "format.desktop version commands follow the pending choice" {
+    if std.os.target_os()!=1u8 {
+        for conflict in [false,true] {
+            for locked in [false,true] {
+                let s=MenuState { page:true,editing:true,saved:true,conflict,locked }
+                assert s.can_save_as()==(!locked || conflict)
+                let picker=Picker { kind:PALETTE }
+                picker.commands(true,s)
+                let tags: Set<i32>=Set.new()
+                for item in picker.items { let _=tags.insert(item.tag) }
+                assert tags.contains(COMPARE)==conflict
+                assert tags.contains(KEEP)==(conflict && !locked)
+                assert tags.contains(ACCEPT)==(conflict && !locked)
+                assert tags.contains(REVERT)==(!conflict && !locked)
+            }
+        }
+    }
+}
+
+test "format.menu rows follow the document, tab and folder on each host" {
+    provide { std.sys.Host } { check_menu_rows() }
+}
+
+fn check_menu_rows() needs { std.sys.Stdio } {
+    let fresh=MenuState { page:true, editing:true, source:true }
+    let saved=MenuState { page:true, saved:true, has_path:true, reader:true, folders:true, watch:true }
+    let edited=saved
+    edited.reader=false
+    edited.watch=false
+    edited.editing=true
+    edited.source=true
+    edited.previous_selection=true
+    let waiting=edited
+    waiting.waiting=true
+    let missing=edited
+    missing.missing=true
+    let conflict=edited
+    conflict.conflict=true
+    let review=saved
+    review.locked=true
+    review.inspectable=true
+    let locked=review
+    locked.conflict=true
+    let tabs=saved
+    tabs.multiple_tabs=true
+    tabs.close_others=true
+    tabs.close_right=true
+    tabs.move_right=true
+    tabs.last_tab=true
+    tabs.closed=true
+    let pinned=tabs
+    pinned.pinned=true
+    pinned.move_right=false
+    let changed=saved
+    changed.changed=true
+    changed.fence=true
+    changed.table=true
+    changed.sortable=true
+    changed.picture=true
+    changed.split=true
+    changed.web=true
+    for os in [0u8,1,2] {
+        let book=platform_menu(true,os)
+        for (name,s) in [("new",fresh),("saved",saved),("edited",edited),("waiting",waiting),
+            ("missing",missing),("conflict",conflict),("read only",review),("locked conflict",locked),
+            ("tabs",tabs),("pinned",pinned),("changed on disk",changed)] {
+            let picker=Picker { kind:PALETTE }
+            picker.commands(true,s)
+            let palette:Set<i32>=Set.new()
+            for item in picker.items { if item.tag>0 { assert palette.insert(item.tag) } }
+            for (tag,shown,_) in s.context_rows() { assert palette.contains(tag)==shown }
+            let visible:Set<i32>=Set.new()
+            let section=""
+            let line=""
+            let gap=false
+            let file:Vec<i32>=[]
+            let groups=0u64
+            for e in book.entries {
+                if e.tag== -10 || e.tag== -11 {
+                    if line!="" {
+                        std.sys.Stdio.eprintln("$os $name $section $line")
+                        if section=="Table" { assert groups==3 }
+                        if section=="Edit" { assert groups==5 }
+                    }
+                    section=e.label.clone()
+                    line=""
+                    gap=false
+                    groups=0
+                    continue
+                }
+                if e.tag==0 { gap=line!=""; continue }
+                if !s.visible(e.tag) || (e.keys&HIDDEN!=0 && e.tag!=NEW_DOCUMENT) { continue }
+                if gap { line.push(" |"); groups+=1; gap=false }
+                line.push(" [${e.label}]")
+                assert visible.insert(e.tag)
+                if section=="File" { file.push(e.tag) }
+            }
+            std.sys.Stdio.eprintln("$os $name $section $line")
+            assert file[0]==NEW_DOCUMENT && file[1]==NEW_TAB && file[2]==NEW_WINDOW
+            assert file[3]==OPEN && file[4]==QUICK
+            if s.closed { assert file[5]==REOPEN_TAB && file[6]==SIBLINGS }
+            for tag in [SAVE,UNDO,PRINT,PASTE,ALL,TABLE,DELETE_COLUMN] { assert visible.contains(tag) }
+            for tag in [NEXT_FILE,PREV_FILE,SIBLINGS] { assert visible.contains(tag)==s.folders }
+            for tag in [RELOAD,REVEAL,COPY_PATH,RELATIVE_PATH] {
+                assert visible.contains(tag)==(s.has_path && (tag!=RELOAD || !s.missing))
+            }
+            assert visible.contains(ADD_NEXT)==s.source
+            assert visible.contains(UNDO_SELECTION)==s.previous_selection
+            assert visible.contains(REGEX)==s.reader
+            assert visible.contains(STOP_WAIT)==s.waiting
+            assert visible.contains(RECREATE)==s.missing
+            assert visible.contains(COMPARE)==s.conflict
+            for tag in [KEEP,ACCEPT] { assert visible.contains(tag)==(s.conflict && !s.locked) }
+            assert visible.contains(CLOSE_PIN)==s.pinned
+            assert visible.contains(DETACH)==s.multiple_tabs
+            assert visible.contains(MOVE_RIGHT)==s.move_right
+            assert visible.contains(VIEW_SOURCE)==s.inspectable
+            for tag in [NEXT_CHANGE,PREV_CHANGE,MARK_SEEN,SHOW_DELETED,COPY_CODE,SORT_TABLE,FOCUS_OTHER,PICTURE,LOAD_PICTURES] {
+                assert visible.contains(tag)==(name=="changed on disk")
+            }
+            for (tag,shown,_) in s.context_rows() { assert visible.contains(tag)==shown }
         }
     }
 }

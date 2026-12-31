@@ -952,10 +952,12 @@ fn Desk.receive(mut d: Desk, mut papers: Vec<Paper>, news: std.sync.Channel<News
 }
 
 /// Orders from the menus and the system.
-fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
+fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>, first: Order = Order {}) needs { ui.WindowHost, Mac, page.Shaper } {
     let text = Vec.filled<u8>(8192, 0)
-    let o = Order {}
-    while Mac.take(mut o, mut text) != 0 {
+    let o = first
+    let supplied = first.kind!=0
+    while supplied || Mac.take(mut o, mut text) != 0 {
+        supplied=false
         let path = std.text.from_utf8_lossy(text.view_of()[0..std.num.min(o.len, 8192)])
         match o.kind {
             14 => if d.pane_of(o.host,0) is .Some(k) {
@@ -1099,7 +1101,11 @@ fn Desk.take_orders(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<
                 d.office.associations.ask(ui.WindowHost.now_ns()/1_000_000)
             }
             ORDER_REOPEN => d.reopen(o.tag==2)
-            ORDER_FILE => if o.tag == -1 { d.office.settings.reload = true } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
+            ORDER_FILE => if o.tag == -1 {
+                // Editors can truncate and rewrite, or rename several times.
+                // Let the last notification set one wakeup for the whole burst.
+                d.office.settings.reload_at = ui.WindowHost.now_ns()/1_000_000+CONFIG_QUIET_MS
+            } else if d.pane_of(o.tag.to_u64(), 0) is .Some(k) {
                 // Windows gives no more news of this folder.
                 if o.host == 1 { d.panes[k].unsure = d.panes[k].unsure | 2 }
                 if ((d.panes[k].picker.kind == SIBLINGS && d.panes[k].picker.direction == 0) ||
@@ -1130,7 +1136,8 @@ fn Desk.serve(mut d: Desk, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job>) 
     d.update_tabs(papers)
     d.sync_splits(papers)
     d.restore_sidebar(papers)
-    let wait = if d.office.settings.retry == 0 { IDLE } else { d.office.settings.retry.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
+    let config_due=if d.office.settings.reload_at!=0 { d.office.settings.reload_at } else { d.office.settings.retry }
+    let wait = if config_due == 0 { IDLE } else { config_due.saturating_sub(ui.WindowHost.now_ns()/1_000_000) }
     if d.office.feed.pane!=0 { wait=std.num.min(wait,25) }
     let off: u64 = if d.office.headless { ui.PRESENT_OFFSCREEN } else { 0 }
     let recent = d.office.settings.recent.clone()
@@ -1429,12 +1436,33 @@ fn Desk.state(d: Desk) -> MenuState needs { Mac } {
     let panel=d.panes[k].panel_focus()
     state.panel=panel!=0 || (d.panes[k].editor.search && Mac.field_action(d.panes[k].host,0)!=0)
     state.field=state.panel && panel!=PICTURE && panel!=FOCUS_TABS && !d.panes[k].picker.scope_focus
+    // Only AppKit and the Blood filter fields implement text undo.
+    state.field_history=state.field && (panel!=0 || std.os.target_os()==1u8)
     state.diagram=panel==PICTURE && d.panes[k].picker.diagram_open()
     state
 }
 
 fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     let out = MenuState { theme: d.office.settings.prefs.theme, family: d.office.settings.prefs.family(d.office.dark), github: d.office.settings.prefs.github, size: d.office.settings.prefs.reading_size, closed: !d.office.closed.is_empty() }
+    // The strip groups pins first and keeps pane order within each group.
+    let at=d.focused_tab(k)
+    let active: view Pane=d.panes[k]
+    let pinned=d.panes[at].pinned
+    out.last_tab=active.split.switched && !active.split.right.is_empty()
+    for i in 0..d.panes.len() {
+        let tab: view Pane=d.panes[i]
+        if tab.host!=active.host { out.other_window=true; continue }
+        if i==at { continue }
+        out.multiple_tabs=true
+        if tab.id==active.previous_tab && tab.turn==active.previous_turn { out.last_tab=true }
+        if !tab.pinned {
+            out.close_others=true
+            if pinned || i>at { out.close_right=true }
+        }
+        if tab.pinned==pinned {
+            if i<at { out.move_left=true } else { out.move_right=true }
+        }
+    }
     out.web = if d.panes[k].split.focused { d.panes[k].split.web_action!="" } else { d.panes[k].web.action!="" }
     out.zen = d.panes[k].zen
     out.wrap = d.office.settings.prefs.wrap
@@ -1445,7 +1473,8 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
     out.split = d.panes[k].split.id != 0
     out.back = !d.panes[k].back.is_empty()
     out.forward = !d.panes[k].ahead.is_empty()
-    out.has_path = !d.panes[k].part && d.panes[k].path != ""
+    let file=if active.split.focused { d.pane_of(active.split.id,0) ?? k } else { k }
+    out.has_path = !d.panes[file].part && d.panes[file].path != ""
     if d.panes[k].ready {
         out.page = true
         out.writable = !d.panes[k].split.focused && d.panes[k].can_edit_reading(d.office)
@@ -1453,6 +1482,8 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.links = d.panes[k].stdin_name == "" && !d.panes[k].part && !d.panes[k].split.focused && !d.panes[k].damaged
         out.waiting = d.panes[k].editor.waiting
         out.missing = d.panes[k].missing
+        out.missing_reader = out.missing && !d.panes[k].editor.active
+        out.conflict = d.panes[k].editor.conflict
         out.damaged = d.panes[k].damaged
         out.inspectable=d.panes[k].can_inspect()
         out.inspecting=d.panes[k].source_view.is_some()
@@ -1463,13 +1494,21 @@ fn Desk.menu_for(d: Desk, k: u64) -> MenuState {
         out.has_removals = !d.panes[k].page.removals.is_empty()
         out.git_compare = d.panes[k].git_compare
         out.watch = !d.panes[k].part && d.panes[k].path != "" && d.panes[k].editor.client == 0 && (!d.panes[k].editor.active || d.panes[k].editor.clean || out.locked)
-        out.pinned = d.panes[d.focused_tab(k)].pinned
+        out.pinned = pinned
         out.saved = !d.panes[k].part && d.panes[k].path != ""
         out.pattern = d.panes[k].find.pattern
         out.source = d.panes[k].editor.client != 0 && !d.panes[k].editor.live
         out.preview = d.panes[k].editor.split && !d.panes[k].part
         out.reader = !d.panes[k].part && d.panes[k].editor.client == 0
+        if (out.reader || out.preview) && !active.editor.search {
+            for shot in active.stage.seen.shots {
+                if active.photos.loaded(shot.path) { out.picture=true; break }
+            }
+        }
+        out.previous_selection = !active.previous_ranges.is_empty()
+        out.later_selection = !active.later_ranges.is_empty()
         out.words_taken = d.panes[k].editor.words_taken
+        if active.editor.client!=0 { out.table=active.editor.source.in_table }
         if d.panes[k].editor.client != 0 { out.editing = true; out.picked = true; out.found = d.panes[k].editor.search; return out }
         let reader: view page.Page = if d.panes[k].split.focused { d.panes[k].split.right[0] } else { d.panes[k].page }
         if out.reader && reader.fence() is .Some(at) {

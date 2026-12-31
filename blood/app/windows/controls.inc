@@ -64,6 +64,21 @@ static TabLayout strip(Surface &s) {
     if (!tabs) l.count=0;
     return l;
 }
+// Keep the edited dot and pin diamond distinct even without symbol fonts.
+static void tab_mark(Canvas *c,int x,bool edited) {
+    auto r=c->rect(x-4,12,8,8);
+    auto brush=SelectObject(c->dc,GetStockObject(DC_BRUSH));
+    auto pen=SelectObject(c->dc,GetStockObject(NULL_PEN));
+    SetDCBrushColor(c->dc,c->muted);
+    if (edited) Ellipse(c->dc,r.left,r.top,r.right,r.bottom);
+    else {
+        LONG cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+        POINT corners[]={{cx,r.top},{r.right,cy},{cx,r.bottom},{r.left,cy}};
+        Polygon(c->dc,corners,4);
+    }
+    SelectObject(c->dc,pen);
+    SelectObject(c->dc,brush);
+}
 static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
     auto l=strip(s);
     if (c) c->fill(0,0,int(s.w/s.scale),32,c->bar);
@@ -73,7 +88,8 @@ static void toolbar(Surface &s,u64 host,Canvas *c,int x) {
         if (c) {
             if (tab.id==s.selected) panel_box(c,left+3,2,l.width-6,28,5,s.back);
             c->text(left+12,0,l.width-40,32,tab.title,tab.id==s.focused?c->accent:c->ink);
-            c->text(left+l.width-30,0,26,32,tab.flags&1?L"●":tab.flags&2?L"◆":L"×",c->muted,true);
+            if (tab.flags&3) tab_mark(c,left+l.width-17,tab.flags&1);
+            else c->text(left+l.width-30,0,26,32,L"×",c->muted,true);
         } else if (x>=left && x<left+l.width) {
             post(1,0,host,"pointer");
             post(x>=left+l.width-26?11:10,int(tab.id),host);
@@ -136,6 +152,13 @@ static void settings_key(Surface &s,u64 host,int key,int mods) {
 }
 static void panel_text(Canvas *c,int x,int y,int w,int h,const char *s,unsigned rgb,int center) {
     c->text(x,y,w,h,label(s),RGB(rgb>>16,rgb>>8,rgb),center);
+}
+static void panel_notice(Canvas *c,int x,int y,int w,int h,const char *s,unsigned rgb) {
+    auto r=c->rect(x,y,w,h);
+    TEXTMETRICW metrics{};
+    if (GetTextMetricsW(c->dc,&metrics)) r.bottom=std::min(r.bottom,r.top+3*metrics.tmHeight);
+    SetTextColor(c->dc,RGB(rgb>>16,rgb>>8,rgb));
+    DrawTextW(c->dc,label(s).c_str(),-1,&r,DT_WORDBREAK|DT_EDITCONTROL|DT_END_ELLIPSIS|DT_NOPREFIX);
 }
 static const char *panel_font(int i) { return font_names[i].empty()?nullptr:font_names[i].c_str(); }
 #include "../shared/settings.inc"

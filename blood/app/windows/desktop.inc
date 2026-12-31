@@ -5,7 +5,7 @@ struct Item {
     int tag, key;
     u32 mods;
     wstring title;
-    bool enabled, checked;
+    bool enabled, checked, hidden = false;
 };
 struct Menu {
     wstring label;
@@ -54,20 +54,28 @@ static wstring menu_label(const Item &item) {
     if (item.mods&2) title+=L"Shift+";
     return title+wchar_t(towupper(item.key));
 }
+static HMENU section_menu(const Menu &section) {
+    HMENU popup = CreatePopupMenu();
+    bool hasItem = false, gap = false;
+    for (const auto &item : section.items) {
+        if (item.hidden || shortcut_only(item.tag,item.mods,item.key)) continue;
+        if (item.title.empty()) { gap = hasItem; continue; }
+        if (gap) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        gap = false;
+        hasItem = true;
+        UINT flags = MF_STRING;
+        if (!item.enabled || item.tag <= 0) flags |= MF_GRAYED;
+        if (item.checked) flags |= MF_CHECKED;
+        AppendMenuW(popup, flags, item.tag, menu_label(item).c_str());
+    }
+    return popup;
+}
 static void update_menu(Surface &s) {
     if (!s.hwnd)
         return;
     HMENU bar = CreateMenu();
     for (auto &section : menus) {
-        HMENU popup = CreatePopupMenu();
-        for (auto &item : section.items) {
-            UINT flags = item.title.empty() ? MF_SEPARATOR : MF_STRING;
-            if (!item.enabled || item.tag <= 0)
-                flags |= MF_GRAYED;
-            if (item.checked)
-                flags |= MF_CHECKED;
-            AppendMenuW(popup, flags, item.tag, menu_label(item).c_str());
-        }
+        HMENU popup = section_menu(section);
         AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, menu_title(section.label));
     }
     HMENU old = GetMenu(s.hwnd);
@@ -272,8 +280,6 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(hwnd,nullptr,FALSE);
             return 0;
         }
-        // Ctrl+G opens Go to Line outside the Find field. Keep Find Next
-        // reachable from the reader with the standard Windows F3 key.
         if (wp==VK_F3 && !m) {
             command(host,s.find.open?80:15);
             return 0;
@@ -286,18 +292,17 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 command(host,101);
                 return 0;
             }
-            if (key == 's') {
+            if (key == 's' && m == 1) {
                 command(host, 52);
                 return 0;
             }
-            // Find owns Ctrl+G while its field is open. Elsewhere map
-            // Control to the command book's Mac Control modifier.
-            if (key == 'g' && m == 1) m = 8;
             if (key == 9)
                 m = (m & 2) | 8;
             for (auto &section : menus)
                 for (auto &item : section.items)
-                    if (item.enabled && key && key == item.key && u32(m) == (item.mods & 15)) {
+                    if (key && key == item.key && u32(m) == (item.mods & 15)) {
+                        if (item.hidden) return 0;
+                        if (!item.enabled) continue;
                         command(host, item.tag);
                         return 0;
                     }

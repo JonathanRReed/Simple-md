@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include "../shared/controls.h"
 // Native controls only. The command book, enabled states, tabs, layout,
 // search navigation, edits and settings all belong to the Blood desk.
 extern uint64_t sm_key(void);
@@ -14,19 +15,43 @@ typedef struct {
 typedef struct {
     int tag, key, mods;
     char *label, *path;
-    bool enabled, on;
+    bool enabled, on, hidden;
 } Item;
 typedef struct {
+    unsigned item;
+    int y;
+} MenuRow;
+typedef struct {
     char *title;
-    GArray *items;
+    GArray *items, *rows;
 } Menu;
+// Store only selectable or grey commands. A separator adds space before
+// the next visible command, so it never takes a click or a keyboard stop.
+static void layout_menu(Menu *menu) {
+    if (!menu->rows) menu->rows = g_array_new(FALSE, FALSE, sizeof(MenuRow));
+    g_array_set_size(menu->rows, 0);
+    int y = 0, gap = 0;
+    for (unsigned i = 0; i < menu->items->len; i++) {
+        Item *it = &g_array_index(menu->items, Item, i);
+        if (it->hidden || shortcut_only(it->tag, it->mods, it->key)) continue;
+        if (!it->label[0]) { if (y) gap = 9; continue; }
+        MenuRow row = {i, y + gap};
+        g_array_append_val(menu->rows, row);
+        y = row.y + 27;
+        gap = 0;
+    }
+}
+static int menu_rows(Menu *menu) { return menu->rows ? (int)menu->rows->len : 0; }
+static MenuRow menu_row(Menu *menu, int i) { return g_array_index(menu->rows, MenuRow, i); }
+static Item *menu_item(Menu *menu, int i) {
+    return &g_array_index(menu->items, Item, menu_row(menu, i).item);
+}
 typedef struct {
     PangoLayout *label;
     int x,width,height;
 } MenuTitle;
 static Menu menus[20], popup, *building;
 static int nmenus;
-#include "../shared/controls.h"
 static unsigned default_state;
 static uint32_t prefs[30];
 static char *fonts[3];
@@ -151,14 +176,16 @@ void sm_menu(const uint8_t *title, size_t n, int32_t at, uint32_t under) {
 }
 void sm_menu_again(const uint8_t *title, size_t n) { sm_menu(title, n, 0, 0); }
 void sm_item(int32_t tag, const uint8_t *title, size_t n, const uint8_t *key, size_t m, uint32_t keys) {
-    if (!building || !n) return;
+    if (!building) return;
     int code = m ? g_unichar_tolower(g_utf8_get_char((char *)key)) : 0;
     if (tag == 101) {
         code = 'w';
         keys = 1;
     }
-    Item item = {tag, code, keys, g_strndup((char *)title, n), NULL, !(keys & 32), false};
+    Item item = {tag, desktop_key(code, keys), keys, n ? g_strndup((char *)title, n) : g_strdup(""),
+                 NULL, n && !(keys & 32), false, false};
     g_array_append_val(building->items, item);
+    if (building->rows) g_array_set_size(building->rows, 0);
 }
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     for (int j = 0; j < nmenus; j++)
@@ -168,6 +195,9 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
                 if (tag == 194) { g_free(it->label); it->label = g_strdup(on ? "Hide Tab Sidebar" : "Show Tab Sidebar"); }
                 if (tag == 44) { g_free(it->label); it->label = g_strdup(on ? "Unlock Tab" : "Lock for Review"); }
                 if (tag == 39) { g_free(it->label); it->label = g_strdup(on ? "Unpin Tab" : "Pin Tab"); }
+                if (it->hidden != (enabled == 2) && menus[j].rows)
+                    g_array_set_size(menus[j].rows, 0);
+                it->hidden = enabled == 2;
                 it->enabled = enabled == 1;
                 it->on = on;
             }
@@ -199,7 +229,7 @@ void sm_recent(const uint8_t *paths,size_t n,const uint8_t *labels,size_t count,
     g_auto(GStrv) titles=g_strsplit(names,"\n",-1);
     for (int i=0;files[i] && titles[i];i++) {
         if (*files[i]!='/') continue;
-        Item it={0,0,0,g_strdup(titles[i]),g_strdup(files[i]),true,false};
+        Item it={0,0,0,g_strdup(titles[i]),g_strdup(files[i]),true,false,false};
         g_array_append_val(building->items,it);
     }
     if (!n) sm_item(0,(const uint8_t *)"No Recent Files",15,NULL,0,32);
@@ -214,32 +244,46 @@ void sm_popup(void) {
     g_array_set_size(popup.items, 0);
     building = &popup;
 }
+static int row_top(Controls *c, int i) {
+    return menu_row(c->menu, c->scroll+i).y - menu_row(c->menu, c->scroll).y;
+}
+static int menu_height(Controls *c) {
+    return c->rows ? row_top(c, c->rows-1) + 27 : 0;
+}
 static void open_menu(Controls *c, Menu *menu, int x, int y) {
+    layout_menu(menu);
     c->menu = menu;
     c->scroll = 0;
     c->hover = -1;
-    c->rows = MIN((int)menu->items->len, MAX(1, (c->height - 50) / 27));
+    int n = menu_rows(menu);
+    // Allow for the group gaps even after the user scrolls.
+    int gaps = n ? menu_row(menu, n-1).y - (n-1)*27 : 0;
+    c->rows = MIN(n, MAX(1, (c->height - 50 - gaps) / 27));
     c->left = CLAMP(x, 0, MAX(0, c->width - 315));
-    c->top = MIN(y, c->height - 12 - c->rows * 27);
+    c->top = MIN(y, c->height - 12 - menu_height(c));
     sml_refresh(c->host);
 }
 void sm_popup_show(uint64_t host, float x, float y) {
     Controls *c = controls(host);
     if (c) open_menu(c, &popup, x, y);
 }
+static void set_settings_issue(const uint8_t *text,size_t n);
 void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32_t *colors, size_t length,
                     const uint8_t *issue, size_t n, const uint8_t *names, size_t sizeNames, const uint8_t *config,
                     size_t pathLen, uint32_t section, uint32_t motion_ms) {
 
+    set_settings_issue(issue,n);
     memcpy(prefs, v, MIN(count, G_N_ELEMENTS(prefs)) * sizeof(uint32_t));
     Controls *c = controls(sm_key());
-    if (!c) return;
+    for (size_t i=0;i<G_N_ELEMENTS(windows);i++)
+        if (windows[i] && windows[i]!=c && windows[i]->settings) sml_refresh(windows[i]->host);
     g_autofree char *text=sizeNames?g_strndup((const char *)names,sizeNames):g_strdup("");
     g_auto(GStrv) parts=g_strsplit(text,"\n",3);
     for (unsigned i=0;i<3;i++) {
         g_free(fonts[i]);
         fonts[i]=i<g_strv_length(parts)?g_strdup(parts[i]):NULL;
     }
+    if (!c) return;
     c->sheet.motion=sm_reduce_motion()?0:motion_ms;
     if (open) {
         c->settings=true;
@@ -326,23 +370,27 @@ static void panel(cairo_t *cr, Controls *c, int x, int y, int w, int h) {
 }
 static void draw_menu(cairo_t *cr, Controls *c) {
     int x = c->left, y = c->top;
-    panel(cr, c, x, y, 310, c->rows * 27 + 8);
+    panel(cr, c, x, y, 310, menu_height(c) + 8);
     for (int i = 0; i < c->rows; i++) {
-        Item it = g_array_index(c->menu->items, Item, c->scroll + i);
-        int row = y + 4 + i * 27;
+        Item it = *menu_item(c->menu, c->scroll + i);
+        int row = y + 4 + row_top(c, i);
+        if (i && row_top(c, i) > row_top(c, i-1) + 27)
+            box(cr, x+9, row-5, 292, 1, tint(c->back,c->ink,22));
         if (c->hover == i) panel_box(cr,x+4,row,302,27,5,tint(c->back,c->accent,14));
         if (it.on) caption(cr, "✓", x + 7, row + 13, 16, 13, 600, c->accent);
         caption(cr, it.label, x + 25, row + 13, 180, 13, 450, it.enabled ? c->ink : c->muted);
-        if (it.key && it.key < 127 && (it.mods&9)!=9) {
+        if (it.key == 0xf706)
+            caption_align(cr,"F3",x+202,row+13,94,12,400,c->muted,PANGO_ALIGN_RIGHT);
+        else if (it.key && it.key < 127 && (it.mods&9)!=9) {
             char text[40];
             snprintf(text, sizeof text, "%s%s%s%c", it.mods & 9 ? "Ctrl+" : "", it.mods & 4 ? "Alt+" : "",
                      it.mods & 2 ? "Shift+" : "", g_ascii_toupper(it.key));
             caption_align(cr,text,x+202,row+13,94,12,400,c->muted,PANGO_ALIGN_RIGHT);
         }
     }
-    int total = c->menu->items->len;
+    int total = menu_rows(c->menu);
     if (total > c->rows)
-        box(cr, x + 305, y + 4 + c->scroll * c->rows * 27 / total, 3, c->rows * c->rows * 27 / total, c->muted);
+        box(cr, x + 305, y + 4 + c->scroll * menu_height(c) / total, 3, c->rows * menu_height(c) / total, c->muted);
 }
 #include "search.inc"
 static TabLayout strip(Controls *c) {
@@ -410,7 +458,7 @@ void sml_controls(uint64_t host, cairo_t *cr, int width, int height) {
         panel(cr, c, 12, height - 52, MIN(width - 24, 414), 38);
         caption(cr, c->notice, 24, height - 33, width - 54, 13, 550, c->ink);
     }
-    if (c->menu && c->scroll + c->rows <= (int)c->menu->items->len) draw_menu(cr, c);
+    if (c->menu && c->scroll + c->rows <= menu_rows(c->menu)) draw_menu(cr, c);
     if (c->settings) settings(c, cr, 0, 0);
 }
 void sml_close_request(uint64_t host) { post(1, 7, host, NULL); }
@@ -439,10 +487,22 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
         if (kind == 7 || kind == 4) sml_refresh(host);
         return 1;
     }
-    if (c->menu && c->scroll + c->rows > (int)c->menu->items->len) c->menu = NULL;
+    if (c->menu && c->scroll + c->rows > menu_rows(c->menu)) {
+        // The rows changed while this menu owned the keyboard and pointer.
+        // Don't dispatch the pending click or key to the note underneath.
+        c->menu = NULL;
+        sml_refresh(host);
+        return 1;
+    }
     if (c->menu) {
-        int row = (y - c->top - 4) / 27;
-        if (x < c->left || x >= c->left + 310 || y < c->top + 4 || row >= c->rows) row = -1;
+        int row = -1;
+        if (x >= c->left && x < c->left + 310) {
+            for (int i = 0; i < c->rows; i++) {
+                int top = c->top + 4 + row_top(c, i);
+                if (y >= top && y < top + 27) { row = i; break; }
+            }
+            if (row < 0 && kind == 4 && key == 1 && y >= c->top && y < c->top + 8 + menu_height(c)) return 1;
+        }
         if (kind == 3) {
             if (row != c->hover) {
                 c->hover = row;
@@ -456,11 +516,11 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             if (kind == 7 && c->hover + step >= 0 && c->hover + step < c->rows)
                 c->hover += step;
             else
-                c->scroll = CLAMP(c->scroll + step, 0, (int)c->menu->items->len - c->rows);
+                c->scroll = CLAMP(c->scroll + step, 0, menu_rows(c->menu) - c->rows);
         } else {
             if (kind == 7) row = key == 13 ? c->hover : -1;
             if (row >= 0) {
-                Item it = g_array_index(c->menu->items, Item, c->scroll + row);
+                Item it = *menu_item(c->menu, c->scroll + row);
                 if (it.path)
                     post(2, 0, host, it.path);
                 else if (it.enabled) {
@@ -503,23 +563,19 @@ int sml_input(uint64_t host, int kind, int mods, int x, int y, int key, const ch
             sml_refresh(host);
             return 1;
         }
-        if (kind == 7) return search_key(c, key, mods, text, n);
+        if (kind == 7 && search_key(c, key, mods, text, n)) return 1;
     }
-    if (kind == 7 && (mods & 1)) {
-        if (key == 'w') {
+    if (kind == 7 && ((mods & 1) || (key == 0xf706 && !mods))) {
+        if (key == 'w' && mods == 1) {
             command(c, 101);
             return 1;
         }
-        if (key == 's' && mods == 3) {
-            command(c, 53);
-            return 1;
-        }
-        // Find has had its turn. The menu keeps Go to Line under the Mac's Control key.
-        if (key == 'g' && mods == 1) mods = 8;
         for (int j = 0; j < nmenus; j++)
             for (unsigned i = 0; i < menus[j].items->len; i++) {
                 Item it = g_array_index(menus[j].items, Item, i);
-                if ((it.mods & 15) == mods && it.key && it.key == key && it.enabled) {
+                if ((it.mods & 15) == mods && it.key && it.key == key) {
+                    if (it.hidden) return 1;
+                    if (!it.enabled) continue;
                     if (it.path)
                         post(2, 0, host, it.path);
                     else

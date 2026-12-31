@@ -67,7 +67,11 @@ G_GNUC_END_IGNORE_DEPRECATIONS
 uint32_t sm_menu_proof(uint32_t which,uint32_t index,const uint8_t *title,size_t n,int32_t tag,uint32_t enabled) {
     if (!offscreen) return 0;
     const char *name=NULL;
-    if (which==0 && recent_menu && index<recent_menu->items->len) {
+    if (which==7 && popup.items && index<popup.items->len) {
+        Item row=g_array_index(popup.items,Item,index);
+        if (enabled!=1 || !row.enabled || row.tag!=tag) return 0;
+        name=row.label;
+    } else if (which==0 && recent_menu && index<recent_menu->items->len) {
         Item row=g_array_index(recent_menu->items,Item,index);
         if (row.enabled!=enabled || (enabled && row.tag!=tag)) return 0;
         name=row.label;

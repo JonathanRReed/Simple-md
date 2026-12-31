@@ -88,7 +88,8 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["/usr/bin/clang", "-dynamiclib", "-O1", "-Wall", "-Werror", Path(__file__).with_name("network_disk.c"), "-o", layer], check=True)
         # Only a plain signature lets the layer in.
         shutil.copytree(exe.parents[2], plain, symlinks=True)
-        subprocess.run(["codesign", "--force", "--deep", "-s", "-", plain], check=True, capture_output=True)
+        signed = subprocess.run(["codesign", "--force", "--deep", "-s", "-", plain], capture_output=True, text=True)
+        assert not signed.returncode, signed.stderr
         exe = plain/"Contents/MacOS"/exe.name
         env |= {"DYLD_INSERT_LIBRARIES": str(layer), "NETWORK_FOLDER": str(drive)}
     drive.mkdir(parents=True)

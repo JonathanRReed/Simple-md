@@ -156,20 +156,20 @@ static void search_bar(Controls *c, cairo_t *cr, int x, int y) {
     }
     char count[40];
     snprintf(count, sizeof count, "%d of %u", c->match, c->hits->len / 2);
-    panel_text(cr,w,top,100,32,c->scan?"Searching":c->issue?c->issue:count,c->muted,1);
+    find_status(cr,w,top,c->scan?"Searching":c->issue?c->issue:count,c->muted);
 }
 static int search_key(Controls *c, int key, int mods, const char *text, int n) {
     GString *v = c->replace ? c->replacement : c->query;
     if (key == 27)
         post(1, 79, c->host, NULL);
-    else if (key == 13 || ((mods & 1) && key == 'g'))
+    else if (key == 13 || (key == 0xf706 && !mods) || (mods == 3 && key == 'g'))
         post(1, mods & 2 ? 81 : 80, c->host, NULL);
     else if (key == 9) {
         c->replace = !c->replace;
         c->all = true;
-    } else if ((mods & 1) && key == 'a')
+    } else if (mods == 1 && key == 'a')
         c->all = true;
-    else if ((mods & 1) && (key == 'c' || key == 'x')) {
+    else if (mods == 1 && (key == 'c' || key == 'x')) {
         if (c->all && v->len && blood_ui_clipboard_write(c->host, (uint8_t *)v->str, v->len) && key == 'x') {
             g_string_truncate(v, 0);
             c->all = false;
@@ -177,7 +177,7 @@ static int search_key(Controls *c, int key, int mods, const char *text, int n) {
         }
     } else {
         uint8_t paste[4096];
-        if ((mods & 1) && key == 'v') {
+        if ((mods == 1 || mods == 3) && key == 'v') {
             n = blood_ui_clipboard_read(c->host, paste, sizeof paste);
             text = (char *)paste;
             if (!n) return 1;

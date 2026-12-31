@@ -132,6 +132,24 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
             settle(id,mut papers,jobs,news,io)
             continue
         }
+        // A writer can finish before the file notification reaches the app.
+        // Only retry observations. Never repeat an edit or a menu action.
+        if what=="await" {
+            let (check,want)=cut(rest,' ')
+            if check!="config-watch" && check!="at" { return 1 }
+            let until=ui.WindowHost.now_ns()+5_000_000_000
+            loop {
+                let _=round(id,mut papers,jobs,news,io,0)
+                let d=std.hot.box_take<Desk>(id)
+                let ok=d.play(mut at,mut papers,check,want,jobs)
+                std.hot.box_put<Desk>(id,move d)
+                if ok { break }
+                if ui.WindowHost.now_ns()>until { std.sys.Stdio.eprintln("FAILED $line"); return 1 }
+                Mac.pump(0.01)
+            }
+            settle(id,mut papers,jobs,news,io)
+            continue
+        }
         if what=="reader-idle" || what=="notice-idle" {
             let until=ui.WindowHost.now_ns()+if what=="notice-idle" { 2_200_000_000u64 } else { 380_000_000u64 }
             while ui.WindowHost.now_ns()<until { Mac.pump(0.01) }
@@ -183,6 +201,37 @@ fn drive(steps: str, id: u64, mut papers: Vec<Paper>, jobs: std.sync.Channel<Job
                 }
             }
             std.hot.box_put<Desk>(id, move d)
+            continue
+        }
+        if what=="pending-pattern" {
+            // Let a real pattern search run for one slice, then leave a gap
+            // between frames without charging that time to the regex engine.
+            let d=std.hot.box_take<Desk>(id)
+            let k=d.driver_pane()
+            let ok=d.office.headless && d.panes[k].find.pattern && d.play(mut at,mut papers,"type",rest,jobs)
+            std.hot.box_put<Desk>(id,move d)
+            if !ok { return 1 }
+            for pass in 0..2 {
+                let _=round(id,mut papers,jobs,news,io,0)
+                let after=std.hot.box_take<Desk>(id)
+                let pane:view Pane=after.panes[k]
+                let visible=false
+                for label in pane.stage.said {
+                    if label.text!="Searching…" { continue }
+                    for run in pane.stage.runs { if run.byte_off==label.id { visible=true } }
+                }
+                let pending=pane.find.open && !pane.find.search.done && pane.find.problem==""
+                std.hot.box_put<Desk>(id,move after)
+                if !pending || visible!=(pass==1) {
+                    std.sys.Stdio.eprintln("FAILED $line frame $pass pending $pending visible $visible")
+                    return 1
+                }
+                if pass==0 {
+                    let end=ui.WindowHost.now_ns()+160_000_000
+                    while ui.WindowHost.now_ns()<end { Mac.pump(0.005) }
+                }
+            }
+            settle(id,mut papers,jobs,news,io)
             continue
         }
         if what=="cancel-search" {
@@ -326,6 +375,7 @@ fn Pane.waits(p: Pane) -> bool {
 }
 
 fn Desk.waits(d: Desk) -> bool {
+    if d.office.settings.reload_at!=0 { return true }
     if !d.office.scheme_requests.is_empty() || !d.office.close_queue.is_empty() { return true }
     if d.office.pin_probes>if d.office.blocked_pin.is_some() { 1u64 } else { 0u64 } { return true }
     for p in d.panes { if p.waits() { return true } }
@@ -517,6 +567,16 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless || d.office.guard=="" { return false }
             d.event(mut papers,host,event(4,(1<<16)|(1<<18),at.x,at.y),jobs)
             return (Mac.context_item(LOOK_UP)!=0)==(n!=0.0) && (Mac.context_item(SHARE_FILE)!=0)==(m!=0.0)
+        }
+        "tab-action" => {
+            // The detached strip checks the native item up to this order.
+            // Feed its tab ID into the same dispatcher as a right click.
+            if !d.office.headless || d.office.guard=="" { return false }
+            let group=d.tab_indices(host)
+            let slot=std.num.parse_u64(a) ?? { return false }
+            if slot>=group.len() || group[slot]==k { return false }
+            let id=d.panes[group[slot]].id
+            d.take_orders(mut papers,jobs,Order { kind:14, tag:m.to_i32(), host:id })
         }
         "right-tab" => {
             if !d.office.headless || d.panes[k].picker.kind!=TAB_LIST { return false }
@@ -1075,6 +1135,27 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             }
             return false
         }
+        "read-layout" => {
+            let p:view Pane=d.panes[k]
+            if !d.office.headless || p.editor.client!=0 || !p.ready { return false }
+            std.sys.Stdio.eprintln("frame $rest ${p.page.reads}")
+            for block in p.page.blocks {
+                for row in block.laid.rows {
+                    for word in p.stage.seen.words {
+                        if word.text!=row.text || word.line!=row.line { continue }
+                        let y=word.base+row.top-row.base
+                        std.sys.Stdio.eprintln("line ${block.i} ${word.x} $y ${row.height}")
+                        break
+                    }
+                }
+            }
+            for q in p.stage.seen.quads {
+                if q.fill==page.solid(p.theme.rule,255) || q.fill==page.solid(p.theme.table_back,255) {
+                    std.sys.Stdio.eprintln("box ${q.at.x} ${q.at.y} ${q.at.w} ${q.at.h} ${q.fill}")
+                }
+            }
+            return true
+        }
         "info-has" | "info-lacks" => {
             for line in d.panes[k].stage.said { if line.text.contains(rest) { return what=="info-has" } }
             return what=="info-lacks"
@@ -1281,7 +1362,7 @@ priv fn Desk.play_more(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         "plain-source" => {
             let p: view Pane=d.panes[k]
             let s: view page.Source=p.editor.source
-            return p.editor.client!=0 && !p.editor.live && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
+            return p.editor.client!=0 && !p.editor.live && s.plain_message && s.wrap && !s.numbers && s.rows.len()>1 && s.rows[1].line>0
         }
         "writing-menu" => {
             let s=d.menu_for(k)
@@ -1782,6 +1863,9 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
         "config-watch" => {
             let retry=d.office.settings.retry
             let now=ui.WindowHost.now_ns()/1_000_000
+            if rest=="pending" {
+                return d.office.settings.reload_at>now && d.office.settings.issue=="" && d.panes[k].toast==""
+            }
             if rest=="healthy" { return retry==0 }
             return rest=="retry" && retry>now && retry<=now+2000
         }
@@ -1856,7 +1940,7 @@ priv fn Desk.play_tail(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, k: u
             d.panes[k].toast=""
             d.panes[k].toast_until=0
             d.panes[k].dirty=true
-            d.office.settings.reload=true
+            d.office.settings.reload_at=1
         }
         "notice-is" => return d.panes[k].toast==rest
         "config-details" => return d.office.settings.details.replace("\n", " | ") == rest

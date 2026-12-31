@@ -77,7 +77,13 @@ pub linear struct Session {
     /// What was in the way of the note itself while a copy is made.
     priv own: Option<store.Problem> = .None
     /// A move that waits for the save above.
-    priv moving: str = ""
+    priv moving: Option<Request> = .None
+    /// Messages about a copy, a move or a version beside the note that something else came after.
+    priv unread: Vec<store.Problem> = []
+    /// Jobs that hung, that a Save As went past and that have not answered yet.
+    priv late: u32 = 0
+    /// Autosave is on, so a page may be saved that nobody asked for.
+    priv auto: bool = false
     /// The last failure was about a copy, a move or a version beside the note. The note itself can still be saved.
     priv aside: bool = false
     pub missing: bool = false

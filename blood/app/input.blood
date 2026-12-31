@@ -226,7 +226,10 @@ pub fn Desk.event(mut d: Desk, mut papers: Vec<Paper>, host: u64, ev: ui.engine.
     if ev.kind==7 && ev.mods&1!=0 && d.panes[k].picker.kind==0 && !d.panes[k].editor.search {
         let tag=physical_command(ev.b,ev.mods)
         if tag==0 && (ev.mods&15)==5 { tag = if ev.a==63233 { NEXT_CHANGE } else if ev.a==63232 { PREV_CHANGE } else { 0 } }
-        if tag!=0 { return d.command(papers,tag,host,jobs) }
+        if tag!=0 {
+            if !d.menu_for(k).visible(tag) { return }
+            return d.command(papers,tag,host,jobs)
+        }
     }
     if d.panes[k].picker.kind==TAB_LIST && d.drag_sidebar(k,ev) { return }
     if d.panes[k].picker.kind!=0 && d.panes[k].picker.kind!=PICTURE && (ev.kind==3 || ev.kind==6 || ev.kind==7 || ev.kind==8) {
@@ -1307,6 +1310,10 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if tag == LATEST_VERSION { return d.office.open_external(RELEASES) }
+    if tag == ABOUT {
+        if !d.office.headless && !d.office.testing { Mac.about(std.bytes.of_str(APP_VERSION)) }
+        return
+    }
     if tag == LICENSES {
         let proof = d.office.headless || d.office.testing
         let bytes = Mac.licenses(if proof { 0 } else { 1 })
@@ -1765,6 +1772,10 @@ fn Pane.command(mut p: Pane, mut o: Office, papers: Vec<Paper>, tag: i32, jobs: 
     if (tag==COPY_RICH || tag==COPY_HTML) && p.editor.client==0 && p.ready {
         let i=paper_of(papers,p.reader_id()) ?? { return }
         return p.copy_reader(mut o,papers[i].syntax(),papers[i].content(),tag)
+    }
+    if std.os.target_os()!=1u8 && p.editor.client!=0 && (tag==TOP || tag==BOTTOM) {
+        p.editor.commands.push(tag)
+        return
     }
     if o.logs != "" && (tag == SOURCE || tag == EDIT || tag == LIVE || tag == SIDE || (p.editor.active && tag >= EDIT && tag != INFO) || (p.editor.client != 0 && (tag == FIND_SELECTED || tag == FIND || tag == NEXT || tag == PREVIOUS || tag == ALL || tag == PASTE || tag == COPY || tag == COPY_SOURCE))) {
         p.editor.commands.push(tag)

@@ -541,6 +541,22 @@ static NSMenuItem *find_item(NSMenu *m, int32_t tag) {
 
 #include "toolbar.inc"
 
+// A hidden group must not leave a leading, trailing or second separator.
+static void menuSeparators(NSMenu *list) {
+    NSMenuItem *gap = nil;
+    BOOL hasItem = NO;
+    for (NSMenuItem *row in list.itemArray) {
+        if (row.separatorItem) {
+            row.hidden = YES;
+            if (hasItem) gap = row;
+        } else if (!row.hidden) {
+            gap.hidden = NO;
+            gap = nil;
+            hasItem = YES;
+        }
+    }
+}
+
 void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
     menuRevision++;
     @autoreleasepool {
@@ -551,7 +567,10 @@ void sm_state(int32_t tag, uint32_t enabled, uint32_t on) {
         }
         if (tag == 44) i.title = on ? @"Unlock Tab" : @"Lock for Review";
         if (tag == 39) i.title = on ? @"Unpin Tab" : @"Pin Tab";
-        if (tag == 37 || tag == 181 || tag == 182 || tag == 312) i.hidden = enabled == 2;
+        if (i && i.hidden != (enabled == 2)) {
+            i.hidden = enabled == 2;
+            menuSeparators(i.menu);
+        }
         i.enabled = enabled == 1;
         i.state = on ? NSControlStateValueOn : NSControlStateValueOff;
     }
@@ -860,6 +879,10 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "sheet.inc"
 #include "settings.inc"
 
+void sm_about(const uint8_t *version, size_t n) {
+    (void)version; (void)n; // AppKit reads the version from the bundle.
+    if (!privateFind) [NSApp orderFrontStandardAboutPanelWithOptions:aboutText()];
+}
 uint64_t sm_licenses(uint32_t show) {
     @autoreleasepool {
         // The command in the terminal is a link to the program, and a link has no bundle around it.

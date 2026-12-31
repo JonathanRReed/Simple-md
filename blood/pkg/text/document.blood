@@ -178,6 +178,9 @@ pub fn Document.mark_saved(mut d: Document, state: u64) {
 @inline
 pub fn Document.is_saved(d: Document) -> bool { d.saved == d.state }
 
+/// The state that counts as saved, also when the page has gone on.
+pub fn Document.saved_state(d: Document) -> u64 { d.saved }
+
 /// Ends the open undo step, for example when the caret moves.
 pub fn Document.end_step(mut d: Document) { d.history.open = false }
 

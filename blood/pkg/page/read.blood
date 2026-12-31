@@ -719,6 +719,15 @@ priv fn is_formula(s: Shown, from: u32, to: u32) -> bool {
     false
 }
 
+priv fn fence_language(info: str, options: markdown.Options) -> str {
+    let word=first_word(info)
+    if options.mdx {
+        let stop=word.find(":") ?? word.len()
+        if stop<word.len() { word=word[0..stop].clone() }
+    }
+    markdown.decode(word, options)
+}
+
 priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markdown.Token, from: u64, to: u64, last: bool, rules: code.Rules, colors: code.Theme, plain_code:bool, components: Components) -> Shown {
     let out = Shown.new()
     let info = ""
@@ -731,12 +740,7 @@ priv fn read_code(tree: markdown.Tree, now: text.Content, src: [u8], leaf: markd
             if t.kind == markdown.LINE_END || t.kind == markdown.CODE_TEXT || t.kind == markdown.CODE_END && t.from > leaf.from { first_line = true }
         }
     }
-    let word=first_word(info)
-    if tree.options.mdx {
-        let stop=word.find(":") ?? word.len()
-        if stop<word.len() { word=word[0..stop].clone() }
-    }
-    let language = markdown.decode(word, tree.options)
+    let language=fence_language(info,tree.options)
     let filename=if tree.options.mdx || components.imported { fence_filename(info) } else { "" }
     if components.expand && leaf.from==from {
         if components.captions.get_view(components.original(from)) is .Some(label) && label.tab!="" && label.tab!=filename && label.tab!=language {
@@ -835,11 +839,9 @@ priv fn color_code(now: text.Content, d: std.bytes.Bytes, language: str, leaf: m
         let state = code.start()
         let tokens: Vec<code.Token> = []
         if from > leaf.from {
-            // The opening Markdown fence belongs to the host document.
-            // Feeding it to the inner scanner starts a spurious nested fence.
-            let start=if lang==code.MARKDOWN || lang==code.MDX {
-                std.num.min(from,now.line_start(now.point_at(leaf.from).line+1))
-            } else { leaf.from }
+            // Backticks in the opening fence can start a template string
+            // or a nested Markdown fence. Only scan the code inside it.
+            let start=std.num.min(from,now.line_start(now.point_at(leaf.from).line+1))
             let before = now.bytes(std.num.max(start, from.saturating_sub(SLICE * 2)), from)
             each_line(before) { line, base => code.line(rules, lang, mut state, line, base, mut tokens) }
             tokens.clear()

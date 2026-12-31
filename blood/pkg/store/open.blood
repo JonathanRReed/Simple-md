@@ -23,6 +23,10 @@ pub enum Problem {
     Corrupt
     Sequence
     Conflict(str)
+    /// The save had to wait, and the page is another one by now. Only the page that was asked for is saved.
+    NotSaved
+    /// The save before a move did not come.
+    NotMoved
     /// The drive did not answer in time. Only the window's own thread stops waiting.
     Silent
     Io

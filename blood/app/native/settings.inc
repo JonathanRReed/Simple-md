@@ -143,6 +143,7 @@ static double stepperMax(NSInteger i) {
 static BOOL holdFonts;
 @interface SmPreferences : NSObject
 - (void)fitControls;
+- (void)showIssues:(NSString *)issue;
 @property BOOL fontsDone, opening;
 @property NSTimeInterval duration;
 @property NSString *fontError;
@@ -154,7 +155,7 @@ static BOOL holdFonts;
 @property NSArray<NSControl *> *fields;
 @property NSTextField *notice, *sample;
 @property NSView *more;
-@property NSLayoutConstraint *minimumBodyHeight;
+@property NSLayoutConstraint *minimumBodyHeight, *belowNotice, *fullHeight;
 @property NSButton *disclosure;
 @property NSMutableDictionary<NSNumber *,NSTextField *> *values;
 @end
@@ -174,8 +175,7 @@ static void refitGeneral(void) {
     NSString *path = _config.stringValue;
     if (testBoard) {
         if (getenv("SIMPLEMD_BLOOD_TEST_OPEN_FAIL")) {
-            _notice.stringValue = @"Could not open the config file.";
-            _notice.hidden = NO;
+            [self showIssues:@"Could not open the config file."];
             [self fitControls];
             return;
         }
@@ -194,15 +194,13 @@ static void refitGeneral(void) {
                 (void)app;
                 if (!error) return;
                 dispatch_async(dispatch_get_main_queue(),^{
-                    self.notice.stringValue = @"Could not open the config file.";
-                    self.notice.hidden = NO;
+                    [self showIssues:@"Could not open the config file."];
                     [self fitControls];
                 });
             }];
         return;
     }
-    _notice.stringValue = @"Could not open the config file.";
-    _notice.hidden = NO;
+    [self showIssues:@"Could not open the config file."];
     [self fitControls];
 }
 - (void)change:(NSControl *)sender {
@@ -243,10 +241,19 @@ static void refitGeneral(void) {
             } completionHandler:nil];
         } else [_window setFrame:frame display:NO];
     }
-    NSRect bounds=_window.contentView.bounds;
-    bounds.size.height=MAX(100,NSHeight(bounds)-warning);
-    scroll.frame=bounds;
     [_window.contentView layoutSubtreeIfNeeded];
+}
+- (void)showIssues:(NSString *)issue {
+    if (_fontError.length) {
+        // Keep the font warning above the list so only config details can be truncated.
+        issue = issue.length ? [_fontError stringByAppendingFormat:@"\n%@",issue] : _fontError;
+    }
+    _notice.maximumNumberOfLines = _fontError.length ? 5 : 3;
+    _notice.stringValue = issue;
+    _notice.hidden = !issue.length;
+    _belowNotice.active = NO;
+    _fullHeight.active = _notice.hidden;
+    _belowNotice.active = !_notice.hidden;
 }
 // Core Text can enumerate without touching AppKit controls. Complete
 // exactly once on the main thread, including when the deadline wins.
@@ -255,11 +262,8 @@ static void refitGeneral(void) {
     _fontsDone = YES;
     if (!names.count) {
         _fontError = @"Installed fonts could not be listed. System fonts are still available.";
-        if (_notice.hidden) {
-            _notice.stringValue = _fontError;
-            _notice.hidden = NO;
-            [self fitControls];
-        }
+        [self showIssues:_notice.hidden ? @"" : _notice.stringValue];
+        [self fitControls];
         return;
     }
     for (NSNumber *i in @[@10,@18,@19]) {
@@ -339,7 +343,7 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
     body.edgeInsets = NSEdgeInsetsMake(18,0,20,0);
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:_window.contentView.bounds];
     scroll.contentView=[SmTopClip new];
-    scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
     [_window.contentView addSubview:scroll];
@@ -371,9 +375,16 @@ static NSArray<NSString *> *filterFonts(NSArray<NSString *> *all, NSUInteger byt
     [body setCustomSpacing:16 afterView:_sections];
     _notice = [NSTextField wrappingLabelWithString:@""];
     _notice.accessibilityLabel = @"Settings notice";
+    _notice.cell.truncatesLastVisibleLine = YES;
+    _belowNotice=[scroll.topAnchor constraintEqualToAnchor:_notice.bottomAnchor constant:8];
+    _fullHeight=[scroll.topAnchor constraintEqualToAnchor:_window.contentView.topAnchor];
     _notice.translatesAutoresizingMaskIntoConstraints=NO;
     [_window.contentView addSubview:_notice];
     [NSLayoutConstraint activateConstraints:@[
+        [scroll.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:_window.contentView.bottomAnchor],
+        _fullHeight,
         [_notice.leadingAnchor constraintEqualToAnchor:_window.contentView.leadingAnchor constant:24],
         [_notice.trailingAnchor constraintEqualToAnchor:_window.contentView.trailingAnchor constant:-24],
         [_notice.topAnchor constraintEqualToAnchor:_window.contentView.topAnchor constant:8]
@@ -480,8 +491,7 @@ static NSImage *swatch(const uint32_t *colors) {
 void sm_service_notice(const uint8_t *message,size_t length) {
     @autoreleasepool {
         if (!preferences || (!testBoard && !preferences.window.isKeyWindow)) return;
-        preferences.notice.stringValue=text_of(message,length);
-        preferences.notice.hidden=NO;
+        [preferences showIssues:text_of(message,length)];
         [preferences fitControls];
     }
 }
@@ -495,8 +505,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         if (!p) return;
         if (count!=p.fields.count || length!=24) {
             if (open) {
-                p.notice.stringValue=@"Couldn’t load settings. Close this window and open it again.";
-                p.notice.hidden=NO;
+                [p showIssues:@"Couldn’t load settings. Close this window and open it again."];
                 [p fitControls];
                 if (first) [p.window center];
                 if (!testBoard) [p.window makeKeyAndOrderFront:nil];
@@ -523,8 +532,7 @@ void sm_preferences(uint32_t open, const uint32_t *v, size_t count, const uint32
         for (NSNumber *i in @[@4,@10,@11,@12]) p.fields[i.unsignedIntegerValue].enabled = !v[3];
         for (NSInteger i=0;i<8;i++)
             [(NSSegmentedControl *)p.fields[1+i/4] setImage:swatch(colors+3*i) forSegment:i%4];
-        p.notice.stringValue=n ? text_of(issue,n) : (p.fontError ?: @"");
-        p.notice.hidden=!p.notice.stringValue.length;
+        [p showIssues:n ? text_of(issue,n) : @""];
         BOOL dark=v[0]==0 ? sm_dark() : v[0]==2;
         const uint32_t *theme=colors+3*(dark ? 4+v[2] : v[1]);
         p.window.appearance=[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
