@@ -860,6 +860,9 @@ void sm_test_copy(const uint8_t *s, size_t n) {
 #include "sheet.inc"
 #include "settings.inc"
 
+void sm_about(const uint8_t *version, size_t n) {
+    if (!privateFind) [NSApp orderFrontStandardAboutPanelWithOptions:aboutText()];
+}
 uint64_t sm_licenses(uint32_t show) {
     @autoreleasepool {
         // The command in the terminal is a link to the program, and a link has no bundle around it.

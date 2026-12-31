@@ -184,3 +184,19 @@ test "format.menu offers Install Command once on the Mac" {
         }
     }
 }
+
+test "format.About is actionable and only AppKit gets responder commands" {
+    for os in [0u8,1u8,2u8] {
+        for editable in [true,false] {
+            let about=0u64
+            for e in platform_menu(editable,os).entries {
+                if e.label=="About SimpleMD Blood" {
+                    assert if os==1 { e.tag== -1 } else { e.tag>0 }
+                    about+=1
+                }
+                if os!=1 && e.tag!= -10 && e.tag!= -11 { assert e.tag>=0 }
+            }
+            assert about==1
+        }
+    }
+}

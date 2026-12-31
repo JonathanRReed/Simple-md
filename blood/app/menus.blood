@@ -27,6 +27,7 @@ const NUMBER_TAB: i32 = 108
 const NEW_DOCUMENT:i32 = 309
 const LATEST_VERSION: i32 = 331
 const LICENSES: i32 = 332
+const ABOUT: i32 = 333
 const RELEASES: str = "https://github.com/JonathanRReed/Simple-md/releases"
 pub const NEW_TAB: i32 = 3
 pub const RELOAD: i32 = 4
@@ -206,7 +207,7 @@ fn menu_book(editable: bool) -> MenuBook { platform_menu(editable,std.os.target_
 fn platform_menu(editable: bool,os: u8) -> MenuBook {
     let book = MenuBook {}
     book.menu_again("SimpleMD Blood")
-    book.item(-1, "About SimpleMD Blood", "", 0)
+    book.item(if os==1 { -1 } else { ABOUT }, "About SimpleMD Blood", "", 0)
     book.item(SETTINGS, "Settings…", ",", CMD)
     if os==1 { book.item(-6, "Install Command…", "", 0) }
     book.item(QUIT, "Quit SimpleMD Blood", "q", CMD)
@@ -377,8 +378,10 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(SYSTEM, "Match System", "", 0)
     book.item(LIGHT, "Light", "", 0)
     book.item(DARK, "Dark", "", 0)
-    book.item(0, "", "", 0)
-    book.item(-4, "Enter Full Screen", "f", CMD | 8)
+    if os==1 {
+        book.item(0, "", "", 0)
+        book.item(-4, "Enter Full Screen", "f", CMD | 8)
+    }
     book.menu("Go", 4, 0)
     book.item(BACK, "Back", "[", CMD)
     book.item(FORWARD, "Forward", "]", CMD)
@@ -386,8 +389,10 @@ fn platform_menu(editable: bool,os: u8) -> MenuBook {
     book.item(TOP, "Top", "\u{F700}", CMD)
     book.item(BOTTOM, "Bottom", "\u{F701}", CMD)
     book.menu_again("Window")
-    book.item(-5,"Bring All to Front","",0)
-    book.item(0, "", "", 0)
+    if os==1 {
+        book.item(-5,"Bring All to Front","",0)
+        book.item(0, "", "", 0)
+    }
     book.item(PIN, "Pin Tab", "", 0)
     book.item(CLOSE_PIN, "Close Pinned Tab", "", 0)
     book.item(CLOSE_OTHERS, "Close Other Tabs", "", 0)

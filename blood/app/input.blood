@@ -1307,6 +1307,10 @@ fn Pane.step(mut p: Pane, papers: Vec<Paper>, next: bool) needs { page.Shaper } 
 /// A command of a menu, for the window `host`.
 pub fn Desk.command(mut d: Desk, papers: Vec<Paper>, tag: i32, host: u64, jobs: std.sync.Channel<Job>) needs { ui.WindowHost, Mac, page.Shaper } {
     if tag == LATEST_VERSION { return d.office.open_external(RELEASES) }
+    if tag == ABOUT {
+        if !d.office.headless && !d.office.testing { Mac.about(std.bytes.of_str(APP_VERSION)) }
+        return
+    }
     if tag == LICENSES {
         let proof = d.office.headless || d.office.testing
         let bytes = Mac.licenses(if proof { 0 } else { 1 })
