@@ -15,6 +15,7 @@ test "reader metadata opens on its summary and contains wide values" {
         let hit=p.blocks[0].laid.hits[0]
         let x=p.left+hit.x+hit.w/2.0
         let y=hit.y+hit.h/2.0-p.into
+        assert p.edit_start(x,y) is .None
         assert !p.blocks[0].laid.shown.plain(0,p.blocks[0].laid.shown.here()).contains("Alexandria")
         if p.under(x,y) is .Press { what } && what is .Fold { at } {
             p.fold(tree,doc.text(),at)
@@ -43,6 +44,9 @@ test "reader constrains a wide picture without stretching it" {
         assert seen.shots.len()==1 && p.caption(seen.shots[0])=="Lake"
         let r=seen.shots[0].at
         assert r.w>0.0 && r.w<=p.room.width && r.w==2.0*r.h
+        let (x,y)=(r.x+r.w/2.0,r.y+r.h/2.0)
+        assert p.under(x,y) is .Picture { .. }
+        assert p.edit_start(x,y) is .None
     }
 }
 
