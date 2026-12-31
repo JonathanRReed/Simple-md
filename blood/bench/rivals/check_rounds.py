@@ -28,7 +28,7 @@ def simulate(machine, dialog=None, missing=None, failure=None, unavailable=None,
         if app == dialog:
             return dict(outcome='dialog', why='sign-in, licence or question')
         if mode == 'word':
-            return dict(outcome='ok', window_ms=10 + (app != 'ours'), word_ms=20)
+            return dict(outcome='ok', window_ms=10 + (app != 'ours'), word_ms=20, word_step_ms=4 if app == 'ours' else 7)
         return dict(outcome='ok', memory_mb=25, cpu_ms_in_10s=8)
 
     rounds.collect(data, APPS, measure, offset=machine, deadline=deadline)
@@ -78,6 +78,18 @@ class Plan(unittest.TestCase):
         self.assertEqual(report.table(result).count('time limit'), 1)
         self.assertIn('vscode', result['deltas']['small'])
         self.assertEqual(result['deltas']['mdx'], {})
+
+    def test_word_step(self):
+        pair = [simulate(1), simulate(2)]
+        for r in pair[0]['runs']:
+            if r['mode'] == 'word' and r['app'] == 'ours':
+                r['word_step_ms'] = 999 if r['round'] == 0 else r['round']
+        result = report.combine(pair)
+        lines = report.table(result).splitlines()
+        column = lines[0].split('\t').index('Word step ms')
+        self.assertEqual(lines[1].split('\t')[column], '5.5 [1, 10]')
+        self.assertEqual(lines[2].split('\t')[column], '7 [7, 7]')
+        self.assertNotIn('word_step_ms', result['deltas']['small']['markedit'])
 
     def test_reading_method(self):
         pair = [simulate(1), simulate(2)]

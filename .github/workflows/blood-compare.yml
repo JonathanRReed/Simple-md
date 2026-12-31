@@ -42,7 +42,7 @@ jobs:
       matrix:
         mac: [1, 2]
     runs-on: macos-26
-    timeout-minutes: 150
+    timeout-minutes: 180
     env:
       MAC_NUMBER: ${{ matrix.mac }}
       MAC_SLOT_HELD: ci
@@ -65,12 +65,26 @@ jobs:
           curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz -o "$archive"
           echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $archive" | shasum -a 256 -c -
           tar -xzf "$archive" -C "$dest"
+      - name: Prepare the unpacker
+        run: |
+          set -euo pipefail
           if ! command -v 7zz >/dev/null; then
             brew fetch --force-bottle sevenzip
-            tar -xzf "$(brew --cache --force-bottle sevenzip)" -C "$notes"
-            tool=$(find "$notes/sevenzip" -name 7zz -type f -print -quit)
-            test -x "$tool"
-            dirname "$tool" >> "$GITHUB_PATH"
+            tar -xzf "$(brew --cache --force-bottle sevenzip)" -C "$COMPARE_DIR"
+            # New bottles put a launcher with an unexpanded Cellar path in bin.
+            for tool in "$COMPARE_DIR"/sevenzip/*/{libexec,bin}/7zz; do
+              if [[ -x "$tool" ]]; then
+                dirname "$tool" >> "$GITHUB_PATH"
+                break
+              fi
+            done
+          fi
+      - name: Check the unpacker
+        run: |
+          if ! formats=$(7zz i) || ! grep -qw Dmg <<< "$formats" ||
+             ! grep -qw HFS <<< "$formats" || ! grep -qw APFS <<< "$formats"; then
+            echo '7zz cannot run or lacks DMG, HFS or APFS support.' >&2
+            exit 1
           fi
       - name: Build SimpleMD Blood
         working-directory: blood
