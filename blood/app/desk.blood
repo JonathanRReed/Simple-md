@@ -230,7 +230,11 @@ pub fn Pane.read(mut p: Pane, settings: Settings, path: str, jobs: std.sync.Chan
 }
 
 fn Pane.begin_read(mut p: Pane, settings: Settings, path: str) needs { Mac } {
-    if p.path!=path { p.drop_pictures() }
+    if p.path!=path {
+        p.drop_pictures()
+        // Back can leave a linked note before its heading has been resolved.
+        p.anchor=""
+    }
     let goal = settings.place_in(path)
     p.changes = page.ChangesOnDisk {}
     p.dismiss_removal()

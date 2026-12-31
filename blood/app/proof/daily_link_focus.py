@@ -9,6 +9,8 @@ prove([
     ("preview",[raw],["menu 84","preview-at Local","info-has next.md","to 10 410","info-lacks next.md",source(raw)]),
     ("live",[raw],["menu 59","writing-select 4 4","info-has next.md","writing-select 18 18","info-lacks next.md",source(raw)]),
     ("relative",["[Peer](./notes/peer.md#top)"],["at Peer","info-has notes/peer.md#top","info-lacks ./notes/peer.md"]),
+    ("back",["# Origin\n\n[Visit](back-1.md#dock)\n\n"+"Waves.\n\n"*100+"# Dock","# Dock"],
+        ["at Visit","click-back","tab-count 1","at Origin","off-page Dock"]),
 ])
 
 # The tab may already be editing a different passage when the link arrives.

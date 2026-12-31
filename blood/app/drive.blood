@@ -558,6 +558,14 @@ fn Desk.play(mut d: Desk, mut at: Driver, mut papers: Vec<Paper>, what: str, res
             if !d.office.headless { return false }
             d.event(mut papers,host,if what=="pointer-down" { event(4,1<<18,at.x,at.y) } else { event(5,0,at.x,at.y) },jobs)
         }
+        "click-back" => {
+            // Back must arrive before the worker's reply is taken.
+            if !d.office.headless || d.office.guard=="" { return false }
+            d.event(mut papers,host,event(4,1<<18,at.x,at.y),jobs)
+            d.event(mut papers,host,event(5,0,at.x,at.y),jobs)
+            if !d.panes[k].checking || d.panes[k].anchor=="" || !d.menu_for(k).back { return false }
+            d.command(papers,BACK,host,jobs)
+        }
         "click" | "shift-click" | "command-click" | "control-click" | "middle-click" | "option-click" => {
             let times = std.num.max(n.to_u32(), 1)
             let keys: u32 = match what { "command-click" => 1, "control-click" => 8, "middle-click" => 2<<16, "shift-click" => 2, "option-click" => 4, _ => 0 }
