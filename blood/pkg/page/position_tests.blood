@@ -176,6 +176,8 @@ priv fn compare_positions(mut p:Page,t:markdown.Tree,c:text.Content,kind:u64,liv
     defer fresh.forget_all()
     prepare_positions(mut fresh,full,c,raw,kind,live)
     while !p.settle(t,c) {}
+    assert p.reading()==fresh.reading()
+    assert p.visible_source_span()==fresh.visible_source_span()
     assert p.collapsed==fresh.collapsed
     assert p.facts.flipped==fresh.facts.flipped
     assert p.facts.marks==fresh.facts.marks && p.facts.regions.shut==fresh.facts.regions.shut
@@ -192,6 +194,13 @@ priv fn compare_positions(mut p:Page,t:markdown.Tree,c:text.Content,kind:u64,liv
     assert page_positions(p)==page_positions(fresh)
     assert review_links(t,c)==review_links(full,c)
     assert p.blocks.len()==fresh.blocks.len()
+    let voices=p.voices()
+    let expected_voices=fresh.voices()
+    assert voices.len()==expected_voices.len()
+    for i in 0..voices.len() {
+        assert voices[i].id==expected_voices[i].id && voices[i].parent==expected_voices[i].parent
+        assert voices[i].task==expected_voices[i].task && voices[i].label==expected_voices[i].label
+    }
     for i in 0..p.blocks.len() {
         let b:view Block=p.blocks[i]
         let f:view Block=fresh.blocks[i]
@@ -256,12 +265,27 @@ test "Retained page positions agree with fresh pages through edits and history" 
             }
             let cut=if action>=10 || action==5 || action==7 { 1u64 } else { 0u64 }
             let add=if action==10 { "" } else if action==2 || action==3 || action==8 { "\n" } else { ["xyz","海","k","Whole "][dice.roll(4)] }
+            // Populate transient state, so a missed invalidation cannot pass
+            // just because both pages started with empty results.
+            if action==5 && !live {
+                p.cycle(Column { at:raw.find("| Name")?,index:0 })
+                while !p.settle(tree,doc.text()) {}
+                assert p.room.order.is_some()
+            }
+            if action==0 && live {
+                let image=raw.find("![Photo]")?
+                p.room.editing=.Some(HeldImage { path:"40x30.png",start:image,stop:image+"![Photo](40x30.png)".len(),w:40.0,h:30.0 })
+                let link=raw.find("[Pier]")?
+                p.revealed=.Some(text.Span { from:link,to:link+11 })
+            }
             for step in 0..3u64 {
                 p.picked=.Some((2,4))
                 p.marks=[Match { from:2,to:4 }]
                 p.word_marks=[Match { from:2,to:4 }]
                 p.changed=.Some((2,4))
                 p.mark_index=.Some(0)
+                p.removals=[Removal { at:2,text:"old",inline:"old",replace_from:2,replace_to:4 }]
+                p.match_now=1
                 let delta=if step==0 { doc.replace(at,at+cut,add)? } else if step==1 { (doc.undo() ?? { assert false; return }).delta } else { (doc.redo() ?? { assert false; return }).delta }
                 let (next,changes)=tree.edited(doc.text(),delta)
                 std.mem.replace(mut tree,next).close()
