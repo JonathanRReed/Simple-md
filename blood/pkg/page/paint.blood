@@ -198,7 +198,9 @@ fn Page.paint_block(p: Page, b: Block, y: f32, view_: Rect, spelling: [text.Span
     }
     for w in l.labels {
         if w.quiet && !hovered { continue }
-        if y+w.base < view_.y-40.0 || y+w.base > view_.y+view_.h+40.0 { continue }
+        // A matrix can fill the view while its baseline is off screen.
+        let reach = std.num.max(40.0, w.size)
+        if y+w.base < view_.y-reach || y+w.base > view_.y+view_.h+reach { continue }
         let i = w.area.to_u64()
         out.words.push(Words { text: w.text, line: w.line, x: shifts[i] + w.x, base: p.snap(y + w.base), clip: clips[i] })
     }

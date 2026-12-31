@@ -32,10 +32,11 @@ with tempfile.TemporaryDirectory() as tmp:
     def run(*args):
         subprocess.run([exe, *args], env=env, check=True, timeout=20)
 
-    def render(source, name, height):
+    def render(source, name, height, scroll=0):
         note.write_bytes(source.encode())
         png = root/(name+".png")
-        run("--headless-render", note, png, "--width", "760", "--height", str(height), "--theme", "light")
+        run("--headless-render", note, png, "--width", "760", "--height", str(height),
+            "--theme", "light", "--scroll", str(scroll))
         return png
 
     blocks = [cases[0]] + [display(s) for s in cases[1:]]
@@ -66,4 +67,10 @@ with tempfile.TemporaryDirectory() as tmp:
         contrast = gray.getpixel((0, 0)) - gray.getextrema()[0]
         expected = 66 if sys.platform == "darwin" else 123
         assert abs(contrast - expected) < 20, contrast
+
+    tall = display(r"\begin{matrix}" + r" \\ ".join(["M"]*32) + r"\end{matrix}")
+    for scroll in (0, 2000):
+        with Image.open(render(tall, f"matrix-{scroll}", 240, scroll)) as image:
+            middle = image.crop((image.width//3, 0, 2*image.width//3, image.height))
+            assert middle.convert("L").getextrema()[0] < 128, scroll
 print("Inline and display formulas have ink. The reflected sign points right.")
